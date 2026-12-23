@@ -390,7 +390,7 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
   if (token.value === 'null') return null;
   if (/^-?\d+$/u.test(token.value)) {
     const value = Number(token.value);
-    if (Number.isSafeInteger(value)) return value;
+    if (Number.isSafeInteger(value)) return Object.is(value, -0) ? 0 : value;
   }
   throw new Error(`Invalid V5 EQL literal: ${token.value}.`);
 }
@@ -438,6 +438,34 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
       (typeof plan.search !== 'string' || plan.search.length === 0))
   )
     throw new Error('Malformed V5 query plan.');
+  for (let i = 0; i < plan.filters.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(plan.filters, i)) {
+      throw new Error('Malformed V5 query plan filter.');
+    }
+    const filter = plan.filters[i];
+    if (
+      !filter ||
+      typeof filter !== 'object' ||
+      Array.isArray(filter) ||
+      typeof filter.field !== 'string' ||
+      !isSupportedField(filter.field) ||
+      filter.op !== '=' ||
+      !isScalar(filter.value) ||
+      (typeof filter.value === 'number' && Object.is(filter.value, -0))
+    ) {
+      throw new Error('Malformed V5 query plan filter.');
+    }
+  }
+  if (plan.joins !== undefined) {
+    if (!Array.isArray(plan.joins) || plan.joins.length > 4) {
+      throw new Error('Malformed V5 query plan joins.');
+    }
+    for (let i = 0; i < plan.joins.length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(plan.joins, i)) {
+        throw new Error('Malformed V5 query plan joins.');
+      }
+    }
+  }
   if (
     plan.orderBy !== undefined &&
     (!plan.orderBy ||
@@ -459,7 +487,11 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   ) {
     throw new Error('Malformed V5 text query.');
   }
-  for (const term of textQuery.terms) {
+  for (let i = 0; i < textQuery.terms.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(textQuery.terms, i)) {
+      throw new Error('Malformed V5 text query term.');
+    }
+    const term = textQuery.terms[i];
     if (
       !term ||
       typeof term.text !== 'string' ||
