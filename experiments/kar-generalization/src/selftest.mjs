@@ -4,20 +4,54 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { activate } from './activate.mjs';
 import { semanticArtifactRoot } from './canonicalize.mjs';
 import { artifactFromClaims, claimsFromModel, cleanAlias, sentenceGated } from './compile.mjs';
 
-const BANNED = ['cancel', 'terminate', 'revoke', 'rescind', 'berth', 'reservation', 'irrevocable', 'occupied', 'lexicon.mjs', 'grandfathered'];
+const BANNED = Object.freeze(['cancel', 'terminate', 'revoke', 'rescind', 'berth', 'reservation', 'irrevocable', 'occupied', 'lexicon.mjs', 'grandfathered']);
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function readUtf8Fatal(filePath) {
+  return UTF8_FATAL.decode(readFileSync(filePath));
+}
+
+function assertTokenizer(tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('tokenize must be a function');
+  }
+  const sample = tokenize('lantern watch');
+  if (!Array.isArray(sample)) {
+    throw new TypeError('tokenize must return an array of token objects');
+  }
+  for (let i = 0; i < sample.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(sample, i)) {
+      throw new TypeError(`tokenize returned a sparse array at index ${i}`);
+    }
+    const token = sample[i];
+    if (typeof token !== 'object' || token === null || typeof token.term !== 'string') {
+      throw new TypeError(`tokenize returned invalid token at index ${i}`);
+    }
+  }
+}
+
+export function defaultDistDir(env = process.env) {
+  const configured = env && typeof env.KNOLO_DIST === 'string' && env.KNOLO_DIST.trim().length > 0
+    ? env.KNOLO_DIST
+    : path.join(tmpdir(), 'knolo-kar-dist');
+  return path.resolve(configured);
+}
+
 export function selfTestGeneralization(tokenize) {
-  const source = readFileSync(path.join(import.meta.dirname, 'compile.mjs'), 'utf8')
-    + readFileSync(path.join(import.meta.dirname, 'activate.mjs'), 'utf8');
+  assertTokenizer(tokenize);
+  const source = readUtf8Fatal(path.join(import.meta.dirname, 'compile.mjs'))
+    + readUtf8Fatal(path.join(import.meta.dirname, 'activate.mjs'));
   for (const banned of BANNED) {
     assert(!source.toLowerCase().includes(banned), `Compiler contains banned text ${banned}`);
   }
@@ -108,11 +142,10 @@ export function selfTestGeneralization(tokenize) {
   assert(first.root === second.root, 'Canonical root changed across a reload');
 }
 
-const invoked = process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href;
+const invoked = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invoked) {
-  const { pathToFileURL } = await import('node:url');
-  const dist = process.env.KNOLO_DIST ?? '/tmp/knolo-kar-dist';
-  const tokenize = (await import(pathToFileURL(`${dist}/tokenize.js`).href)).tokenize;
+  const dist = defaultDistDir();
+  const tokenize = (await import(pathToFileURL(path.join(dist, 'tokenize.js')).href)).tokenize;
   selfTestGeneralization(tokenize);
   process.stdout.write('self-test ok\n');
 }
