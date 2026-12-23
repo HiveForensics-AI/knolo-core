@@ -45,12 +45,107 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
         ?.get
     : undefined;
 
+const REFLECT_APPLY = Reflect.apply;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  const zeroArgProbes: Array<((...args: never[]) => unknown) | undefined> = [
+    DATE_GET_TIME,
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    BIGINT_VALUE_OF,
+    WEAK_REF_DEREF,
+  ];
+  for (const probe of zeroArgProbes) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  const argProbes: Array<[Function | undefined, unknown[]]> = [
+    [MAP_HAS, [undefined]],
+    [SET_HAS, [undefined]],
+    [WEAK_MAP_HAS, [WEAK_PROBE]],
+    [WEAK_SET_HAS, [WEAK_PROBE]],
+    [PROMISE_THEN, [NOOP, NOOP]],
+    [FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]],
+  ];
+  for (const [probe, args] of argProbes) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value)) return false;
-    const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [SYMBOL_TO_STRING_TAG])) return false;
+    if (hasBuiltinBrand(value)) return false;
+    return REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]';
   } catch {
     return false;
   }
