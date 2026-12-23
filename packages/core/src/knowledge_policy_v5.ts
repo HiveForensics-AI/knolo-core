@@ -14,6 +14,33 @@ import {
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KnowledgePolicyActionV1 = 'query' | 'read';
 export type KnowledgeAuthorizationDecisionV1 = 'allow' | 'partial' | 'deny';
 export type KnowledgeAuthorizationResultV1 = {
@@ -97,7 +124,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
 }
 
 function hasOwn(value: object, key: string | number): boolean {
