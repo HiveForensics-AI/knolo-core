@@ -26,15 +26,62 @@ const DENY_BASENAMES = new Set([
   'updates.jsonl',
 ]);
 
+function stripTrailingDotsAndSpaces(value: string): string {
+  let end = value.length;
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code === 0x2e || code === 0x20) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function segmentCandidates(part: string): string[] {
+  const lower = part.toLowerCase();
+  const candidates = new Set<string>();
+  const add = (value: string): void => {
+    if (!value) return;
+    candidates.add(value);
+    const trimmed = stripTrailingDotsAndSpaces(value);
+    if (trimmed) candidates.add(trimmed);
+  };
+  add(lower);
+  const colon = lower.indexOf(':');
+  if (colon > 0) {
+    const first = lower.charCodeAt(0);
+    const isDriveLetter = colon === 1 && first >= 0x61 && first <= 0x7a;
+    if (isDriveLetter) {
+      if (lower.length > 2) {
+        const rest = lower.slice(2);
+        add(rest);
+        const restColon = rest.indexOf(':');
+        if (restColon > 0) add(rest.slice(0, restColon));
+      }
+    } else {
+      add(lower.slice(0, colon));
+    }
+  }
+  return [...candidates];
+}
+
 export function isDeniedInitPath(filePath: string): boolean {
   if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
   if (isDeniedPath(filePath)) return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
-    const lower = part.toLowerCase().replace(/[. ]+$/u, '');
-    if (lower === 'secrets' || lower.includes('connector-secret')) return true;
-    if (lower.startsWith('cookie-seed') || lower.startsWith('cookie_seed')) {
-      return true;
+    for (const candidate of segmentCandidates(part)) {
+      if (candidate === 'secrets' || candidate.includes('connector-secret')) {
+        return true;
+      }
+      if (
+        candidate.startsWith('cookie-seed') ||
+        candidate.startsWith('cookie_seed')
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -44,10 +91,7 @@ export function isDeniedPath(filePath: string): boolean {
   if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
-    const lower = part.toLowerCase();
-    const trimmed = lower.replace(/[. ]+$/u, '');
-    for (const candidate of [lower, trimmed]) {
-      if (!candidate) continue;
+    for (const candidate of segmentCandidates(part)) {
       if (DENY_SEGMENTS.has(candidate)) return true;
       if (DENY_BASENAMES.has(candidate)) return true;
       if (candidate === '.env' || candidate.startsWith('.env.')) return true;

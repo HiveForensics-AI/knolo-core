@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { KnoloPluginError } from '@knolo/tools';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { configPathFromArgs } from './config.js';
@@ -7,6 +8,14 @@ const USAGE = `knolo-mcp --config <absolute-path>
 
 Reads a pinned Knowledge Image config from --config or KNOLO_MCP_CONFIG.
 Logs go to stderr. Stdout is MCP JSON-RPC only.`;
+
+function formatArg(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
 
 export async function startKnoloMcpCli(
   argv: readonly string[] = process.argv.slice(2),
@@ -21,11 +30,12 @@ export async function startKnoloMcpCli(
   let help = false;
   let seenConfig = false;
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (typeof arg !== 'string') {
+    const hasArg = Object.prototype.hasOwnProperty.call(argv, index);
+    const arg = hasArg ? argv[index] : undefined;
+    if (!hasArg || typeof arg !== 'string') {
       throw new KnoloPluginError(
         'QUERY_INVALID',
-        `Unknown argument ${String(arg)}.`
+        `Unknown argument ${formatArg(arg)}.`
       );
     }
     if (arg === '--help' || arg === '-h') {
@@ -39,8 +49,16 @@ export async function startKnoloMcpCli(
           '--config may only be specified once.'
         );
       }
-      const value = argv[index + 1];
-      if (typeof value !== 'string' || !value || value.startsWith('--')) {
+      const hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
+      const value = hasValue ? argv[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value === '-h' ||
+        value.startsWith('--') ||
+        !path.isAbsolute(value)
+      ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'

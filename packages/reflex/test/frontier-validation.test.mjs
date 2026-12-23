@@ -107,3 +107,75 @@ test('lookupReflexMRSFrontierV1 rejects malformed options, non-string candidates
   );
   assert.deepEqual(selected?.selectedAtomIds, ['atom.cheap']);
 });
+
+test('validateReflexMRSFrontierV1 rejects sparse arrays, -0 metrics, and avoids NUL collisions', () => {
+  const frontier = buildReflexMRSFrontierV1(baseProblem());
+
+  const sparseCandidates = ['atom.cheap'];
+  sparseCandidates.length = 2;
+  assert.throws(
+    () =>
+      validateReflexMRSFrontierV1({
+        ...frontier,
+        candidateAtomIds: sparseCandidates,
+      }),
+    /Invalid Reflex frontier candidateAtomIds/
+  );
+
+  const sparseSelected = ['atom.cheap'];
+  sparseSelected.length = 2;
+  assert.throws(
+    () =>
+      validateReflexMRSFrontierV1({
+        ...frontier,
+        entries: [{ ...frontier.entries[0], selectedAtomIds: sparseSelected }],
+      }),
+    /Invalid Reflex frontier entry atom IDs/
+  );
+
+  assert.throws(
+    () =>
+      validateReflexMRSFrontierV1({
+        ...frontier,
+        entries: [{ ...frontier.entries[0], tokenCost: -0 }],
+      }),
+    /Invalid Reflex frontier entry metrics/
+  );
+
+  const sparseLookup = ['atom.cheap'];
+  sparseLookup.length = 2;
+  assert.throws(
+    () => lookupReflexMRSFrontierV1(frontier, sparseLookup),
+    /lookup candidates must be unique/
+  );
+
+  assert.throws(
+    () =>
+      lookupReflexMRSFrontierV1(frontier, ['atom.cheap'], {
+        maxInputTokens: -0,
+      }),
+    /non-negative safe integer/
+  );
+
+  assert.throws(
+    () =>
+      validateReflexMRSFrontierV1({
+        ...frontier,
+        candidateAtomIds: ['a\0b', 'c', 'a', 'b\0c'],
+        requiredAtomIds: [],
+        entries: [
+          {
+            selectedAtomIds: ['a\0b', 'c'],
+            tokenCost: 2,
+            predictedSuccess: 0.9,
+          },
+          {
+            selectedAtomIds: ['a', 'b\0c'],
+            tokenCost: 3,
+            predictedSuccess: 0.9,
+          },
+        ],
+      }),
+    /Reflex frontier digest mismatch/
+  );
+});

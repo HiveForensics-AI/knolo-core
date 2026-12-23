@@ -730,7 +730,12 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
   );
   const nonCanonicalSigRes = run(['persona', 'verify', nonCanonicalSigPath], parent);
   assert.notEqual(nonCanonicalSigRes.status, 0);
-  assert.match(nonCanonicalSigRes.stderr, /invalid creator signature/);
+  // A trailing space is not canonical base64, so the signature is rejected
+  // before it is ever checked cryptographically.
+  assert.match(
+    nonCanonicalSigRes.stderr,
+    /PERSONA_SIGNATURE_INVALID: malformed base64 signature/
+  );
 
   const badProfilePath = path.join(dir, 'dist', 'bad-profile.knolo');
   writeFileSync(

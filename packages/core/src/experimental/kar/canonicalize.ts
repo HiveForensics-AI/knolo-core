@@ -28,6 +28,10 @@ function canonicalizeValue(value: unknown, seen: Set<object>): string {
     }
   }
   if (value && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError('Unsupported non-JSON object in KAR canonicalize.');
+    }
     if (seen.has(value)) {
       throw new TypeError('Circular structure in KAR canonicalize.');
     }
@@ -42,6 +46,9 @@ function canonicalizeValue(value: unknown, seen: Set<object>): string {
   }
   if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
     throw new TypeError(`Unsupported non-JSON value (${typeof value}) in KAR canonicalize.`);
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new TypeError('Unsupported non-finite number in KAR canonicalize.');
   }
   return JSON.stringify(value ?? null);
 }

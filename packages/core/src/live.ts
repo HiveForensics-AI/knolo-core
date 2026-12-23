@@ -42,6 +42,7 @@ export class LivePack {
   public readonly base: Readonly<Pack>;
 
   private readonly graph: NormalizedLivePackOptions['graph'];
+  private readonly analyzer: BuildPackOptions['analyzer'] | undefined;
   private readonly actor: string;
   private patchClock = 0;
   private patchOps: PatchOpV1[] = [];
@@ -54,17 +55,22 @@ export class LivePack {
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(base: Pack, opts: LivePackOptions = {}) {
+    assertValidBasePack(base);
+    if (!isRecordObject(opts)) {
+      throw new Error('LivePack options must be an object.');
+    }
     this.base = base;
     this.graph = normalizeLiveGraphOptions(base, opts);
-    this.actor = normalizeLiveActor(opts.actor);
+    this.analyzer = extractBaseAnalyzer(base);
+    this.actor = normalizeLiveActor(ownField(opts, 'actor'));
     this.baseEntries = extractBaseEntries(base);
     this.baseDocsById = indexBaseEntries(this.baseEntries);
     this.merged = base;
   }
 
   public async addDocument(doc: LiveDoc): Promise<this> {
+    const nextDoc = normalizeLiveDocument(doc);
     return this.enqueueMutation(async () => {
-      const nextDoc = normalizeLiveDocument(doc);
       const nextOverlay = new Map(this.overlay);
       const nextTombstones = new Set(this.tombstones);
 
@@ -76,7 +82,8 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta.agents,
+        this.analyzer
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -86,8 +93,8 @@ export class LivePack {
   }
 
   public async updateDocument(doc: LiveDocumentPatch): Promise<this> {
+    const patch = normalizeLivePatch(doc);
     return this.enqueueMutation(async () => {
-      const patch = normalizeLivePatch(doc);
       const current = this.getMutableDoc(patch.id);
       if (!current) {
         throw new Error(
@@ -107,7 +114,8 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta.agents,
+        this.analyzer
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -117,8 +125,8 @@ export class LivePack {
   }
 
   public async removeDocument(id: string): Promise<this> {
+    const normalizedId = normalizeLiveId(id, 'LivePack.removeDocument(...)');
     return this.enqueueMutation(async () => {
-      const normalizedId = normalizeLiveId(id, 'LivePack.removeDocument(...)');
       const current = this.getMutableDoc(normalizedId);
       if (!current) {
         throw new Error(
@@ -137,7 +145,8 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta.agents,
+        this.analyzer
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -147,28 +156,21 @@ export class LivePack {
   }
 
   public query(q: string, opts: QueryOptions = {}): Hit[] {
-    validateLiveQueryOptions(opts);
-    return queryPack(this.merged, q, sanitizeLiveQueryOptions(opts));
+    if (typeof q !== 'string') {
+      throw new Error('LivePack.query(...): query must be a string.');
+    }
+    const sanitized = prepareLiveQueryOptions(opts);
+    return queryPack(this.merged, q, sanitized);
   }
 
   public async serialize(): Promise<Uint8Array> {
     await this.mutationQueue;
     const docs = this.collectMergedDocs();
-    const buildOpts: Parameters<typeof buildPack>[1] = this.graph.enabled
-      ? {
-          graph: {
-            enabled: true,
-            ...(this.graph.maxEdgesPerDoc !== undefined
-              ? { maxEdgesPerDoc: this.graph.maxEdgesPerDoc }
-              : {}),
-          },
-          ...(this.base.meta.agents ? { agents: this.base.meta.agents } : {}),
-        }
-      : {
-          graph: { enabled: false },
-          ...(this.base.meta.agents ? { agents: this.base.meta.agents } : {}),
-        };
-
+    const buildOpts = createBuildPackOptions(
+      this.graph,
+      this.base.meta.agents,
+      this.analyzer
+    );
     return await buildPack(docs, buildOpts);
   }
 
@@ -240,8 +242,18 @@ export async function createLivePack(
   docs: LiveDoc[] = [],
   opts: LivePackOptions = {}
 ): Promise<LivePack> {
+  if (!Array.isArray(docs)) {
+    throw new Error('createLivePack(...): docs must be an array.');
+  }
+  const normalizedDocs: LiveDoc[] = [];
+  for (let i = 0; i < docs.length; i += 1) {
+    if (!own(docs, i)) {
+      throw new Error('createLivePack(...): docs array must not be sparse.');
+    }
+    normalizedDocs.push(normalizeLiveDocument(docs[i]));
+  }
   const live = new LivePack(base, opts);
-  for (const doc of docs) {
+  for (const doc of normalizedDocs) {
     await live.addDocument(doc);
   }
   return live;
@@ -254,16 +266,95 @@ type LiveDocumentPatch = {
   namespace?: string;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  if (
+    ArrayBuffer.isView(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof ArrayBuffer ||
+    value instanceof String ||
+    value instanceof Number ||
+    value instanceof Boolean
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function assertValidBasePack(base: unknown): asserts base is Pack {
+  if (!isRecordObject(base)) {
+    throw new Error('LivePack base must be a mounted Pack object.');
+  }
+  const meta = ownField(base, 'meta');
+  const blocks = ownField(base, 'blocks');
+  if (!isRecordObject(meta) || !Array.isArray(blocks)) {
+    throw new Error('LivePack base must be a mounted Pack object.');
+  }
+}
+
+function extractBaseAnalyzer(
+  base: Pack
+): BuildPackOptions['analyzer'] | undefined {
+  const analyzer = ownField(base.meta, 'analyzer');
+  if (!isRecordObject(analyzer)) return undefined;
+  const id = ownField(analyzer, 'id');
+  return typeof id === 'string' && id.trim()
+    ? (id as BuildPackOptions['analyzer'])
+    : undefined;
+}
+
 function normalizeLiveGraphOptions(
   base: Pack,
   opts: LivePackOptions
 ): NormalizedLivePackOptions['graph'] {
-  const graphRequested = opts.graph?.enabled;
+  const rawGraph = ownField(opts, 'graph');
+  let graphRequested: boolean | undefined;
+  let maxEdgesPerDoc: number | undefined;
+
+  if (rawGraph !== undefined) {
+    if (!isRecordObject(rawGraph)) {
+      throw new Error('LivePack graph options must be an object.');
+    }
+    const rawEnabled = ownField(rawGraph, 'enabled');
+    if (rawEnabled !== undefined && typeof rawEnabled !== 'boolean') {
+      throw new Error('LivePack graph.enabled must be a boolean.');
+    }
+    graphRequested = rawEnabled;
+
+    const rawMaxEdges = ownField(rawGraph, 'maxEdgesPerDoc');
+    if (rawMaxEdges !== undefined) {
+      if (
+        typeof rawMaxEdges !== 'number' ||
+        !Number.isSafeInteger(rawMaxEdges) ||
+        rawMaxEdges < 1 ||
+        Object.is(rawMaxEdges, -0)
+      ) {
+        throw new Error(
+          'LivePack graph.maxEdgesPerDoc must be a positive safe integer.'
+        );
+      }
+      maxEdgesPerDoc = rawMaxEdges;
+    }
+  }
+
   const inferredEnabled =
     graphRequested ??
-    (opts.graph?.maxEdgesPerDoc !== undefined
-      ? true
-      : Boolean(base.meta.claimGraph));
+    (maxEdgesPerDoc !== undefined ? true : Boolean(base.meta.claimGraph));
 
   if (!inferredEnabled) {
     return { enabled: false };
@@ -271,9 +362,7 @@ function normalizeLiveGraphOptions(
 
   return {
     enabled: true,
-    ...(opts.graph?.maxEdgesPerDoc !== undefined
-      ? { maxEdgesPerDoc: opts.graph.maxEdgesPerDoc }
-      : {}),
+    ...(maxEdgesPerDoc !== undefined ? { maxEdgesPerDoc } : {}),
   };
 }
 
@@ -308,14 +397,25 @@ function normalizeBaseDocId(id: string | null | undefined): string | undefined {
 }
 
 function normalizeLiveDocument(doc: LiveDoc): LiveDoc {
-  if (!doc || typeof doc !== 'object') {
+  if (!isRecordObject(doc)) {
     throw new Error('LivePack expects document objects with stable ids.');
   }
 
-  const id = normalizeLiveId(doc.id, 'LivePack document');
-  const text = normalizeLiveText(doc.text, `LivePack document "${id}"`);
-  const heading = validateOptionalString(doc.heading, 'heading', id);
-  const namespace = validateOptionalString(doc.namespace, 'namespace', id);
+  const id = normalizeLiveId(ownField(doc, 'id'), 'LivePack document');
+  const text = normalizeLiveText(
+    ownField(doc, 'text'),
+    `LivePack document "${id}"`
+  );
+  const heading = validateOptionalString(
+    ownField(doc, 'heading'),
+    'heading',
+    id
+  );
+  const namespace = validateOptionalString(
+    ownField(doc, 'namespace'),
+    'namespace',
+    id
+  );
 
   return {
     id,
@@ -326,26 +426,29 @@ function normalizeLiveDocument(doc: LiveDoc): LiveDoc {
 }
 
 function normalizeLivePatch(patch: LiveDocumentPatch): LiveDocumentPatch {
-  if (!patch || typeof patch !== 'object') {
+  if (!isRecordObject(patch)) {
     throw new Error(
       'LivePack.updateDocument(...) expects an object with an id.'
     );
   }
 
-  const id = normalizeLiveId(patch.id, 'LivePack.updateDocument(...)');
+  const id = normalizeLiveId(
+    ownField(patch, 'id'),
+    'LivePack.updateDocument(...)'
+  );
   const out: LiveDocumentPatch = { id };
 
-  if (patch.text !== undefined) {
-    out.text = normalizeLiveText(
-      patch.text,
-      `LivePack.updateDocument("${id}")`
-    );
+  const rawText = ownField(patch, 'text');
+  if (rawText !== undefined) {
+    out.text = normalizeLiveText(rawText, `LivePack.updateDocument("${id}")`);
   }
-  if (patch.heading !== undefined) {
-    out.heading = validateOptionalString(patch.heading, 'heading', id);
+  const rawHeading = ownField(patch, 'heading');
+  if (rawHeading !== undefined) {
+    out.heading = validateOptionalString(rawHeading, 'heading', id);
   }
-  if (patch.namespace !== undefined) {
-    out.namespace = validateOptionalString(patch.namespace, 'namespace', id);
+  const rawNamespace = ownField(patch, 'namespace');
+  if (rawNamespace !== undefined) {
+    out.namespace = validateOptionalString(rawNamespace, 'namespace', id);
   }
   return out;
 }
@@ -385,48 +488,62 @@ function baseEntryToDoc(entry: BaseDocEntry): BuildInputDoc {
   };
 }
 
-function validateLiveQueryOptions(opts: QueryOptions): void {
-  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+function prepareLiveQueryOptions(opts: QueryOptions): QueryOptions {
+  if (!isRecordObject(opts)) {
     throw new Error('LivePack.query(...): options must be an object.');
   }
-  const semantic = Object.prototype.hasOwnProperty.call(opts, 'semantic')
-    ? (opts as Record<string, unknown>).semantic
-    : undefined;
-  if (semantic !== undefined) {
-    if (!semantic || typeof semantic !== 'object' || Array.isArray(semantic)) {
+  const sanitizedRecord: Record<string, unknown> = {};
+  let hasOwnSemantic = false;
+  let semantic: unknown = undefined;
+
+  const optsRecord = opts as Record<string, unknown>;
+  for (const key of Object.keys(optsRecord)) {
+    const value = optsRecord[key];
+    if (key === 'semantic') {
+      hasOwnSemantic = true;
+      semantic = value;
+      continue;
+    }
+    sanitizedRecord[key] = value;
+  }
+  if (!hasOwnSemantic && own(opts, 'semantic')) {
+    hasOwnSemantic = true;
+    semantic = (opts as Record<string, unknown>).semantic;
+  }
+
+  if (hasOwnSemantic && semantic !== undefined) {
+    if (!isRecordObject(semantic)) {
       throw new Error(
         'LivePack.query(...): semantic query options must be an object.'
       );
     }
-    const semanticRecord = semantic as Record<string, unknown>;
-    const enabled = Object.prototype.hasOwnProperty.call(
-      semanticRecord,
-      'enabled'
-    )
-      ? semanticRecord.enabled
-      : undefined;
+    const semanticRecord = semantic as Record<PropertyKey, unknown>;
+    let enabled: unknown = undefined;
+    let hasOtherSemanticOption = false;
+    for (const key of Reflect.ownKeys(semanticRecord)) {
+      const value = semanticRecord[key];
+      if (key === 'enabled') {
+        enabled = value;
+      } else if (value !== undefined) {
+        hasOtherSemanticOption = true;
+      }
+    }
     if (enabled !== undefined && typeof enabled !== 'boolean') {
       throw new Error(
         'LivePack.query(...): semantic.enabled must be a boolean.'
       );
     }
-    const semanticEntries = Object.entries(semanticRecord).filter(
-      ([key, value]) => key !== 'enabled' && value !== undefined
-    );
-    if (enabled === true || semanticEntries.length > 0) {
+    if (enabled === true || hasOtherSemanticOption) {
       throw new Error(
         'LivePack.query(...): semantic query options are not supported in v1.'
       );
     }
   }
-  validateQueryOptions({ ...opts, semantic: undefined });
-}
 
-function sanitizeLiveQueryOptions(opts: QueryOptions): QueryOptions {
-  return {
-    ...opts,
-    semantic: undefined,
-  };
+  sanitizedRecord.semantic = undefined;
+  const sanitized = sanitizedRecord as QueryOptions;
+  validateQueryOptions(sanitized);
+  return sanitized;
 }
 
 async function buildMergedPack(
@@ -434,10 +551,14 @@ async function buildMergedPack(
   overlay: Map<string, LiveDoc>,
   tombstones: Set<string>,
   graph: NormalizedLivePackOptions['graph'],
-  agents?: BuildPackOptions['agents']
+  agents?: BuildPackOptions['agents'],
+  analyzer?: BuildPackOptions['analyzer']
 ): Promise<Pack> {
   const docs = collectMergedDocsFromState(baseEntries, overlay, tombstones);
-  const bytes = await buildPack(docs, createBuildPackOptions(graph, agents));
+  const bytes = await buildPack(
+    docs,
+    createBuildPackOptions(graph, agents, analyzer)
+  );
   return await mountPack({ src: bytes });
 }
 
@@ -474,7 +595,8 @@ function collectMergedDocsFromState(
 
 function createBuildPackOptions(
   graph: NormalizedLivePackOptions['graph'],
-  agents?: BuildPackOptions['agents']
+  agents?: BuildPackOptions['agents'],
+  analyzer?: BuildPackOptions['analyzer']
 ): BuildPackOptions {
   return graph.enabled
     ? {
@@ -485,10 +607,12 @@ function createBuildPackOptions(
             : {}),
         },
         ...(agents ? { agents } : {}),
+        ...(analyzer ? { analyzer } : {}),
       }
     : {
         graph: { enabled: false },
         ...(agents ? { agents } : {}),
+        ...(analyzer ? { analyzer } : {}),
       };
 }
 

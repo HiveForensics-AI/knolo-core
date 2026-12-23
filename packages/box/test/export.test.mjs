@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
 import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
+import { sliceText } from '../dist/chunk.js';
 
 const CLEAN =
   'The packguide refund note says annual enterprise refunds stay within 30 days.\n';
@@ -74,10 +83,31 @@ async function runExport(home, args) {
   }
 }
 
-test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
-  const lines = ['# First', 'Alpha', '## Second', 'Beta'];
+/**
+ * Create a directory link. Windows junctions need no admin privilege, so this
+ * keeps the `--out` symlink branch exercised on unprivileged Windows runners
+ * instead of skipping it. Both entry types report `isSymbolicLink()` to lstat.
+ */
+async function linkDirectory(target, link) {
+  try {
+    await symlink(target, link, 'dir');
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'EINVAL'].includes(error?.code)) {
+      throw error;
+    }
+    await symlink(target, link, 'junction');
+  }
+}
+
+async function assertMarkdownCitations(lines, ranges) {
   const endings = { LF: '\n', CRLF: '\r\n', CR: '\r' };
   const source = 'source: skills/refund-notes/SKILL.md';
+  const expected = ranges.map(([start, end]) => {
+    const locator = `lines ${start}-${end}`;
+    const body = lines.slice(start - 1, end).join('\n');
+    return { locator, text: `${source}\nlocator: ${locator}\n\n${body}` };
+  });
   for (const [name, eol] of Object.entries(endings)) {
     const { home, output } = await builtBox({ skill: lines.join(eol) });
     try {
@@ -90,24 +120,87 @@ test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR
           text: Buffer.from(bytes).toString('utf8'),
         }))
         .sort((a, b) => a.locator.localeCompare(b.locator));
-      assert.deepEqual(
-        chunks,
-        [
-          {
-            locator: 'lines 1-2',
-            text: `${source}\nlocator: lines 1-2\n\n# First\nAlpha`,
-          },
-          {
-            locator: 'lines 3-4',
-            text: `${source}\nlocator: lines 3-4\n\n## Second\nBeta`,
-          },
-        ],
-        name
-      );
+      assert.deepEqual(chunks, expected, name);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
   }
+}
+
+test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
+  await assertMarkdownCitations(
+    ['# First', 'Alpha', '## Second', 'Beta'],
+    [
+      [1, 2],
+      [3, 4],
+    ]
+  );
+});
+
+test('Markdown citations keep shell comments with their fenced example', async () => {
+  await assertMarkdownCitations(
+    [
+      '## Build',
+      '```bash',
+      '# Step: upstream',
+      'npm ci',
+      '```',
+      '## Next',
+      'Done',
+    ],
+    [
+      [1, 5],
+      [6, 7],
+    ]
+  );
+});
+
+function markdownRanges(lines) {
+  return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
+    startLine,
+    endLine,
+  ]);
+}
+
+test('Markdown fences close only on a matching run with optional whitespace', () => {
+  for (const marker of ['`', '~']) {
+    const fence = marker.repeat(4);
+    const lines = [
+      `   ${fence}sh`,
+      '# comment',
+      marker.repeat(3),
+      '## shorter',
+      marker === '`' ? '~~~~' : '````',
+      '## different marker',
+      `${fence} text`,
+      '## trailing text',
+      `    ${fence}`,
+      '## too indented',
+      `  ${marker.repeat(5)} \t`,
+      '## Heading',
+    ];
+    assert.deepEqual(markdownRanges(lines), [
+      [1, 11],
+      [12, 12],
+    ]);
+  }
+});
+
+test('Markdown fence lookalikes do not swallow later headings', () => {
+  for (const line of ['    ```', '~~', '```bad`info', 'inline ```']) {
+    assert.deepEqual(markdownRanges([line, '## Heading']), [
+      [1, 1],
+      [2, 2],
+    ]);
+  }
+});
+
+test('Markdown unclosed fences still respect the 80-line window', () => {
+  const lines = ['~~~sh', ...Array(80).fill('# comment'), 'echo done'];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+  ]);
 });
 
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
@@ -147,6 +240,171 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     assert.equal(saved.ok, true);
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('refuses an --out that is an existing regular file and leaves it untouched', async () => {
+  const { home, configPath } = await builtBox();
+  const out = path.join(home, 'export-is-a-file');
+  try {
+    await writeFile(out, 'not a directory');
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /BOX_EXPORT/);
+    assert.match(result.stderr, /must be a directory or absent/);
+    assert.match(
+      result.stderr,
+      /Nothing was written|No export image or report/
+    );
+    assert.equal(await readFile(out, 'utf8'), 'not a directory');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('refuses a symlinked --out, live or dangling, and writes nothing through it', async (t) => {
+  for (const dangling of [false, true]) {
+    const { home, configPath } = await builtBox();
+    const out = path.join(home, 'export-out-link');
+    const target = path.join(home, dangling ? 'missing-dir' : 'linked-dir');
+    try {
+      if (!dangling) await mkdir(target);
+      try {
+        await linkDirectory(target, out);
+      } catch (error) {
+        if (
+          error?.code === 'EPERM' ||
+          error?.code === 'EACCES' ||
+          error?.code === 'ENOSYS'
+        ) {
+          t.skip('symlink privilege unavailable on Windows');
+          return;
+        }
+        throw error;
+      }
+      const result = await runExport(home, [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        out,
+        '--license',
+        'Apache-2.0',
+      ]);
+      assert.equal(result.code, 1, `dangling=${dangling}`);
+      assert.match(result.stderr, /BOX_EXPORT/);
+      assert.match(result.stderr, /must be a directory or absent/);
+      await assert.rejects(readFile(path.join(out, 'skills.v5')));
+      if (!dangling) {
+        assert.deepEqual(await readdir(target), []);
+      } else {
+        await assert.rejects(readFile(target));
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('refuses a directory at an image or report destination before writing any other file', async (t) => {
+  for (const name of ['skills.v5', 'export-report.json']) {
+    const { home, configPath } = await builtBox();
+    const out = path.join(home, 'export');
+    try {
+      await mkdir(path.join(out, name), { recursive: true });
+      const result = await runExport(home, [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        out,
+        '--license',
+        'Apache-2.0',
+      ]);
+      assert.equal(result.code, 1, name);
+      assert.match(result.stderr, /BOX_EXPORT/);
+      assert.ok(result.stderr.includes(name));
+      assert.match(result.stderr, /must be a regular file or absent/);
+      // The other artifact was never created: nothing partial is left behind.
+      const others = ['skills.v5', 'export-report.json'].filter(
+        (other) => other !== name
+      );
+      for (const other of others) {
+        await assert.rejects(readFile(path.join(out, other)), undefined, other);
+      }
+      assert.deepEqual(await readdir(out), [name]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('refuses a symlink, live or dangling, at an image or report destination', async (t) => {
+  for (const name of ['skills.v5', 'export-report.json']) {
+    for (const dangling of [false, true]) {
+      const { home, configPath } = await builtBox();
+      const out = path.join(home, 'export');
+      const target = path.join(
+        home,
+        dangling ? 'absent-target' : 'unrelated.txt'
+      );
+      try {
+        await mkdir(out);
+        if (!dangling) await writeFile(target, 'keep this file');
+        try {
+          await symlink(target, path.join(out, name), 'file');
+        } catch (error) {
+          if (
+            error?.code === 'EPERM' ||
+            error?.code === 'EACCES' ||
+            error?.code === 'ENOSYS'
+          ) {
+            t.skip('symlink privilege unavailable on Windows');
+            return;
+          }
+          throw error;
+        }
+        const result = await runExport(home, [
+          'export',
+          '--config',
+          configPath,
+          '--out',
+          out,
+          '--license',
+          'Apache-2.0',
+        ]);
+        assert.equal(result.code, 1, `${name} dangling=${dangling}`);
+        assert.match(result.stderr, /BOX_EXPORT/);
+        assert.ok(result.stderr.includes(name));
+        // Nothing was written through the link, and nothing else was created.
+        if (!dangling) {
+          assert.equal(await readFile(target, 'utf8'), 'keep this file');
+        } else {
+          await assert.rejects(readFile(target));
+        }
+        const others = ['skills.v5', 'export-report.json'].filter(
+          (other) => other !== name
+        );
+        for (const other of others) {
+          await assert.rejects(
+            readFile(path.join(out, other)),
+            undefined,
+            other
+          );
+        }
+        assert.deepEqual(await readdir(out), [name]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    }
   }
 });
 
