@@ -9,22 +9,180 @@ const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  try {
-    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
-    if (value instanceof Error) return false;
-    let proto = OBJ_GET_PROTOTYPE_OF(value);
-    while (proto !== null && proto !== Object.prototype) {
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-      proto = OBJ_GET_PROTOTYPE_OF(proto);
+const __KNOLO_ARRAY_IS_ARRAY = Array.isArray;
+const __KNOLO_OBJ_GET_PROTO = Object.getPrototypeOf;
+const __KNOLO_OBJ_TO_STRING = Object.prototype.toString;
+const __KNOLO_HAS_OWN = Object.prototype.hasOwnProperty;
+const __KNOLO_DATE_VALUE_OF = Date.prototype.valueOf;
+const __KNOLO_MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const __KNOLO_SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const __KNOLO_REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const __KNOLO_AB_LEN_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_DV_LEN_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_TA_TAG_GET = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const __KNOLO_SAB_LEN_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const __KNOLO_PROMISE_THEN = Promise.prototype.then;
+const __KNOLO_WEAK_MAP_HAS = WeakMap.prototype.has;
+const __KNOLO_WEAK_SET_HAS = WeakSet.prototype.has;
+const __KNOLO_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const __KNOLO_FINAL_REG_UNREG =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const __KNOLO_BOOL_VAL = Boolean.prototype.valueOf;
+const __KNOLO_NUM_VAL = Number.prototype.valueOf;
+const __KNOLO_STR_VAL = String.prototype.valueOf;
+const __KNOLO_BIGINT_VAL = BigInt.prototype.valueOf;
+const __KNOLO_SYM_VAL = Symbol.prototype.valueOf;
+const __KNOLO_ERR_IS_ERR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const __KNOLO_NOOP = () => {};
+
+function __knoloHasExoticBrand(value) {
+  if (__KNOLO_ERR_IS_ERR !== undefined) {
+    try {
+      if (__KNOLO_ERR_IS_ERR(value)) return true;
+    } catch {
+      return true;
     }
-    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
     return true;
+  }
+  try {
+    __KNOLO_DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  if (__KNOLO_REGEXP_SOURCE_GET !== undefined) {
+    try {
+      __KNOLO_REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_MAP_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_MAP_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SET_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_SET_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_AB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_AB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SAB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_SAB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_DV_LEN_GET !== undefined) {
+    try {
+      __KNOLO_DV_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_TA_TAG_GET !== undefined) {
+    try {
+      if (__KNOLO_TA_TAG_GET.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_PROMISE_THEN.call(value, __KNOLO_NOOP, __KNOLO_NOOP);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (__KNOLO_WEAK_REF_DEREF !== undefined) {
+    try {
+      __KNOLO_WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_FINAL_REG_UNREG !== undefined) {
+    try {
+      __KNOLO_FINAL_REG_UNREG.call(value, value);
+      return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_BOOL_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_NUM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_STR_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_BIGINT_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_SYM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    if (__KNOLO_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (__KNOLO_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== 'object') return false;
+  let proto;
+  try {
+    if (__KNOLO_ARRAY_IS_ARRAY(value)) return false;
+    proto = __KNOLO_OBJ_GET_PROTO(value);
   } catch {
     return false;
   }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !__knoloHasExoticBrand(value);
 }
 
 function ownProp(record, key) {
@@ -107,28 +265,56 @@ export function renderReport(summary) {
       : 'INCONCLUSIVE';
   const model = isPlainRecord(ownProp(summary, 'model')) ? summary.model : {};
   const gates = isPlainRecord(ownProp(summary, 'gates')) ? summary.gates : {};
-  const holdout = isPlainRecord(ownProp(summary, 'holdout')) ? summary.holdout : {};
-  const development = isPlainRecord(ownProp(summary, 'development')) ? summary.development : {};
-  const damage = isPlainRecord(ownProp(summary, 'damage')) ? summary.damage : {};
+  const holdout = isPlainRecord(ownProp(summary, 'holdout'))
+    ? summary.holdout
+    : {};
+  const development = isPlainRecord(ownProp(summary, 'development'))
+    ? summary.development
+    : {};
+  const damage = isPlainRecord(ownProp(summary, 'damage'))
+    ? summary.damage
+    : {};
   const methods = ['b0', 'l0', 'g1', 'oracle'];
-  const header = '| Method | Support@50 | Opposition@50 | Qualifier@50 |\n| --- | --- | --- | --- |';
-  const table = (block) => [header, ...methods.map((method) => `| ${method} | ${cell(block, method, 'support')} | ${cell(block, method, 'opposition')} | ${cell(block, method, 'qualifier')} |`)].join('\n');
+  const header =
+    '| Method | Support@50 | Opposition@50 | Qualifier@50 |\n| --- | --- | --- | --- |';
+  const table = (block) =>
+    [
+      header,
+      ...methods.map(
+        (method) =>
+          `| ${method} | ${cell(block, method, 'support')} | ${cell(block, method, 'opposition')} | ${cell(block, method, 'qualifier')} |`
+      ),
+    ].join('\n');
   const ablationsHoldout = ownProp(ownProp(summary, 'ablations'), 'holdout');
-  const ablationHeader = '| Ablation | Opposition@50 | Qualifier@50 | Support@50 |\n| --- | --- | --- | --- |';
-  const ablationRows = Object.entries(isPlainRecord(ablationsHoldout) ? ablationsHoldout : {}).map(([name, metrics]) => (
-    `| ${escapeCell(name)} | ${pct(ownProp(metrics, 'opposition'))} | ${pct(ownProp(metrics, 'qualifier'))} | ${pct(ownProp(metrics, 'support'))} |`
-  ));
+  const ablationHeader =
+    '| Ablation | Opposition@50 | Qualifier@50 | Support@50 |\n| --- | --- | --- | --- |';
+  const ablationRows = Object.entries(
+    isPlainRecord(ablationsHoldout) ? ablationsHoldout : {}
+  ).map(
+    ([name, metrics]) =>
+      `| ${escapeCell(name)} | ${pct(ownProp(metrics, 'opposition'))} | ${pct(ownProp(metrics, 'qualifier'))} | ${pct(ownProp(metrics, 'support'))} |`
+  );
   const holdoutDomains = ownProp(summary, 'holdoutDomains');
-  const domainRows = Object.entries(isPlainRecord(holdoutDomains) ? holdoutDomains : {}).map(([name, metrics]) => (
-    `| ${escapeCell(name)} | ${pct(ownProp(metrics, 'opposition'))} | ${pct(ownProp(metrics, 'qualifier'))} |`
-  ));
-  const justify = decision === 'GO_TO_KAR_SPEC'
-    ? 'The unseen-wording gates passed. The evidence justifies writing the formal KAR specification. This experiment does not write it.'
-    : 'The evidence does not justify writing the formal KAR specification. This experiment does not write it.';
+  const domainRows = Object.entries(
+    isPlainRecord(holdoutDomains) ? holdoutDomains : {}
+  ).map(
+    ([name, metrics]) =>
+      `| ${escapeCell(name)} | ${pct(ownProp(metrics, 'opposition'))} | ${pct(ownProp(metrics, 'qualifier'))} |`
+  );
+  const justify =
+    decision === 'GO_TO_KAR_SPEC'
+      ? 'The unseen-wording gates passed. The evidence justifies writing the formal KAR specification. This experiment does not write it.'
+      : 'The evidence does not justify writing the formal KAR specification. This experiment does not write it.';
   const relationTotals = Array.isArray(ownProp(summary, 'relationTotals'))
     ? summary.relationTotals
-        .filter((item) => isPlainRecord(item) && typeof ownProp(item, 'relation') === 'string')
-        .map((item) => `${escapeCell(item.relation)} ${ownProp(item, 'count') ?? 0}`)
+        .filter(
+          (item) =>
+            isPlainRecord(item) && typeof ownProp(item, 'relation') === 'string'
+        )
+        .map(
+          (item) =>
+            `${escapeCell(item.relation)} ${ownProp(item, 'count') ?? 0}`
+        )
         .join(', ')
     : '';
   return `# KAR Experiment 5 — Vocabulary-independent Semantic Compilation
