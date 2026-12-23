@@ -150,24 +150,52 @@ test('check-reflex-benchmark rejects extra args, flags, non-object JSON, and for
   }
 });
 
-test('checkReflexBenchmarkReport ignores prototype-inherited generationOptions and thinking', async () => {
+test('checkReflexBenchmarkReport rejects custom-prototype, exotic-brand, and revoked-Proxy inputs while accepting null-prototype reports', async () => {
   const { checkReflexBenchmarkReport } =
     await import('../../../scripts/check-reflex-benchmark.mjs');
   const report = makeReport();
-  Object.defineProperty(Object.prototype, 'generationOptions', {
-    value: { temperature: 9 },
-    configurable: true,
-    writable: true,
+
+  const nullProtoReport = Object.assign(Object.create(null), {
+    ...report,
+    benchmark: Object.assign(Object.create(null), report.benchmark),
   });
-  Object.defineProperty(Object.prototype, 'thinking', {
-    value: true,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.doesNotThrow(() => checkReflexBenchmarkReport(report));
-  } finally {
-    delete Object.prototype.generationOptions;
-    delete Object.prototype.thinking;
-  }
+  assert.doesNotThrow(() => checkReflexBenchmarkReport(nullProtoReport));
+
+  const inheritedProto = {
+    generationOptions: { temperature: 9 },
+    thinking: true,
+  };
+  const customProtoBenchmark = Object.assign(
+    Object.create(inheritedProto),
+    report.benchmark
+  );
+  assert.throws(
+    () =>
+      checkReflexBenchmarkReport({
+        ...report,
+        benchmark: customProtoBenchmark,
+      }),
+    /Benchmark metadata must be a JSON object/
+  );
+
+  const strippedWeakRef = new WeakRef({});
+  Object.setPrototypeOf(strippedWeakRef, Object.prototype);
+  assert.throws(
+    () => checkReflexBenchmarkReport(strippedWeakRef),
+    /Benchmark report must be a JSON object/
+  );
+
+  const strippedRegistry = new FinalizationRegistry(() => {});
+  Object.setPrototypeOf(strippedRegistry, Object.prototype);
+  assert.throws(
+    () => checkReflexBenchmarkReport(strippedRegistry),
+    /Benchmark report must be a JSON object/
+  );
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => checkReflexBenchmarkReport(revoked.proxy),
+    /Benchmark report must be a JSON object/
+  );
 });
