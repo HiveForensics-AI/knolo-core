@@ -32,6 +32,13 @@ const MAP_ENTRIES = Map.prototype.entries;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
@@ -40,10 +47,8 @@ const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   DataView.prototype,
@@ -102,28 +107,119 @@ function hasExoticBrand(value: object): boolean {
       // Non-TypedArray throws or returns undefined.
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    MAP_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    SET_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {
+    /* not RegExp */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (DATA_VIEW_BYTE_LENGTH) {
-    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
+    try {
+      DATA_VIEW_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
   if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_REGISTRY_PROBE);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   return false;
 }
@@ -182,7 +278,9 @@ function snapshotDenseArray(value: unknown): unknown[] | null {
   return value.length === len ? out : null;
 }
 
-function snapshotIndexMap(value: unknown): Map<string, Record<string, unknown>[]> | null {
+function snapshotIndexMap(
+  value: unknown
+): Map<string, Record<string, unknown>[]> | null {
   const entries = readRealMapEntries(value);
   if (!entries) return null;
   const out = new Map<string, Record<string, unknown>[]>();
@@ -217,7 +315,8 @@ function snapshotPlanInput(
     try {
       for (let i = 0; i < len; i += 1) {
         if (value.length !== len) return { ok: false };
-        if (!Object.prototype.hasOwnProperty.call(value, i)) return { ok: false };
+        if (!Object.prototype.hasOwnProperty.call(value, i))
+          return { ok: false };
         let raw: unknown;
         try {
           raw = value[i];
@@ -265,43 +364,75 @@ function snapshotPlanInput(
  * Advisory exact-cover cost estimate.
  * It does not select evidence and it does not change later evaluations.
  */
-export function inspectKarComplexity(session: KarSession, planInput: unknown, proposition = ''): KarComplexity {
+export function inspectKarComplexity(
+  session: KarSession,
+  planInput: unknown,
+  proposition = ''
+): KarComplexity {
   if (!isPlainObject(session)) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
   const graphField = safeOwnField(session, 'graph');
   const textsField = safeOwnField(session, 'texts');
   const nodeByIdField = safeOwnField(session, 'nodeById');
   const indexesField = safeOwnField(session, 'indexes');
-  if (!graphField.ok || !textsField.ok || !nodeByIdField.ok || !indexesField.ok) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+  if (
+    !graphField.ok ||
+    !textsField.ok ||
+    !nodeByIdField.ok ||
+    !indexesField.ok
+  ) {
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
   const rawGraph = graphField.value;
   const rawIndexes = indexesField.value;
   if (!isPlainObject(rawGraph) || !isPlainObject(rawIndexes)) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
   const bindingsField = safeOwnField(rawGraph, 'bindings');
-  const bindingsList = bindingsField.ok ? snapshotDenseArray(bindingsField.value) : null;
+  const bindingsList = bindingsField.ok
+    ? snapshotDenseArray(bindingsField.value)
+    : null;
   if (!bindingsList) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
   const textEntries = readRealMapEntries(textsField.value);
   const nodeEntries = readRealMapEntries(nodeByIdField.value);
   if (!textEntries || !nodeEntries) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
   const safeTexts = new Map<string, string>();
   for (const [k, v] of textEntries) {
     if (typeof k !== 'string' || typeof v !== 'string') {
-      return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+      return unknown(
+        'KAR_GRAPH_INVALID',
+        'The KAR session is not valid, so cover cost was not estimated.'
+      );
     }
     safeTexts.set(k, v);
   }
   const nodeIds = new Set<string>();
   for (const [k] of nodeEntries) {
     if (typeof k !== 'string') {
-      return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+      return unknown(
+        'KAR_GRAPH_INVALID',
+        'The KAR session is not valid, so cover cost was not estimated.'
+      );
     }
     nodeIds.add(k);
   }
@@ -309,12 +440,22 @@ export function inspectKarComplexity(session: KarSession, planInput: unknown, pr
   const byNodeField = safeOwnField(rawIndexes, 'bindingsByNode');
   const byEvField = safeOwnField(rawIndexes, 'bindingsByEvidence');
   const relationsByFrom = relField.ok ? snapshotIndexMap(relField.value) : null;
-  const bindingsByNode = byNodeField.ok ? snapshotIndexMap(byNodeField.value) : null;
-  const bindingsByEvidence = byEvField.ok ? snapshotIndexMap(byEvField.value) : null;
+  const bindingsByNode = byNodeField.ok
+    ? snapshotIndexMap(byNodeField.value)
+    : null;
+  const bindingsByEvidence = byEvField.ok
+    ? snapshotIndexMap(byEvField.value)
+    : null;
   if (!relationsByFrom || !bindingsByNode || !bindingsByEvidence) {
-    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_GRAPH_INVALID',
+      'The KAR session is not valid, so cover cost was not estimated.'
+    );
   }
-  const safeGraph = { ...rawGraph, bindings: bindingsList } as unknown as KarSession['graph'];
+  const safeGraph = {
+    ...rawGraph,
+    bindings: bindingsList,
+  } as unknown as KarSession['graph'];
   const safeIndexes = {
     relationsByFrom,
     bindingsByNode,
@@ -322,32 +463,50 @@ export function inspectKarComplexity(session: KarSession, planInput: unknown, pr
   } as unknown as KarSession['indexes'];
 
   if (typeof proposition !== 'string' || !isPlainObject(planInput)) {
-    return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_PLAN_INVALID',
+      'The plan is not valid, so cover cost was not estimated.'
+    );
   }
   const planSnap = snapshotPlanInput(planInput, new Set(), 0);
   if (!planSnap.ok) {
-    return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_PLAN_INVALID',
+      'The plan is not valid, so cover cost was not estimated.'
+    );
   }
   const plan = validatePlan(planSnap.value);
   if (!plan) {
-    return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
+    return unknown(
+      'KAR_PLAN_INVALID',
+      'The plan is not valid, so cover cost was not estimated.'
+    );
   }
   if (plan.lexical) {
     for (const evidenceId of plan.lexical.evidenceIds) {
       if (!safeTexts.has(evidenceId)) {
-        return unknown('KAR_GRAPH_NOT_BOUND', 'The plan lexical evidence is not bound to this knowledge image.');
+        return unknown(
+          'KAR_GRAPH_NOT_BOUND',
+          'The plan lexical evidence is not bound to this knowledge image.'
+        );
       }
     }
   }
   const resolved = resolveAnchor(proposition, nodeIds, plan.anchor);
   const propositionNodes = resolved.commitment.nodes;
   if (plan.anchor.mode === 'supplied' && resolved.rejected) {
-    return unknown('KAR_ANCHOR_REJECTED', 'The supplied anchor names a node outside the committed graph.');
+    return unknown(
+      'KAR_ANCHOR_REJECTED',
+      'The supplied anchor names a node outside the committed graph.'
+    );
   }
   const closed = closeFrontiers(safeGraph, plan, propositionNodes, safeIndexes);
   if (!closed.ok) {
     return {
-      ...unknown('KAR_CLOSURE_BOUND_EXCEEDED', 'Closure exceeded a resource bound, so the cover pool was not estimated.'),
+      ...unknown(
+        'KAR_CLOSURE_BOUND_EXCEEDED',
+        'Closure exceeded a resource bound, so the cover pool was not estimated.'
+      ),
       risk: 'high',
     };
   }
@@ -355,8 +514,17 @@ export function inspectKarComplexity(session: KarSession, planInput: unknown, pr
   const maxSize = Math.min(plan.cardinalityBound, shape.searchPool);
   const upper = combinationUpperBound(shape.searchPool, maxSize);
   let risk: KarComplexityRisk = 'low';
-  if (upper.capped || upper.value > plan.bounds.maxCoverVisits || shape.distinctRequirementMasks >= 15) risk = 'high';
-  else if (shape.distinctRequirementMasks >= 9 || upper.value > plan.bounds.maxCoverVisits / 4) risk = 'moderate';
+  if (
+    upper.capped ||
+    upper.value > plan.bounds.maxCoverVisits ||
+    shape.distinctRequirementMasks >= 15
+  )
+    risk = 'high';
+  else if (
+    shape.distinctRequirementMasks >= 9 ||
+    upper.value > plan.bounds.maxCoverVisits / 4
+  )
+    risk = 'moderate';
   return {
     advisory: true,
     candidates: shape.candidates,
@@ -372,7 +540,10 @@ export function inspectKarComplexity(session: KarSession, planInput: unknown, pr
   };
 }
 
-function combinationUpperBound(pool: number, maxSize: number): { value: number; capped: boolean } {
+function combinationUpperBound(
+  pool: number,
+  maxSize: number
+): { value: number; capped: boolean } {
   if (pool < 0 || maxSize < 0) return { value: 0, capped: false };
   const limit = Math.min(maxSize, pool);
   let term = 1;
@@ -380,7 +551,8 @@ function combinationUpperBound(pool: number, maxSize: number): { value: number; 
   for (let size = 1; size <= limit; size += 1) {
     term = (term * (pool - size + 1)) / size;
     sum += term;
-    if (!Number.isFinite(sum) || sum > COMBINATION_CAP) return { value: COMBINATION_CAP, capped: true };
+    if (!Number.isFinite(sum) || sum > COMBINATION_CAP)
+      return { value: COMBINATION_CAP, capped: true };
   }
   return { value: Math.round(sum), capped: false };
 }
