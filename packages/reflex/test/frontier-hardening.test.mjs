@@ -143,3 +143,27 @@ test('frontier validators and lookup reject built-ins, arguments objects, and pr
     );
   })();
 });
+
+function revoked(target) {
+  const { proxy, revoke } = Proxy.revocable(target, {});
+  revoke();
+  return proxy;
+}
+
+test('frontier entry points reject revoked proxies and stripped weak built-ins without a raw TypeError', () => {
+  const frontier = buildReflexMRSFrontierV1(makeProblem());
+  const stripped = [new WeakRef({}), new FinalizationRegistry(() => {})].map(
+    (value) =>
+      Object.assign(Object.setPrototypeOf(value, Object.prototype), frontier)
+  );
+  const calls = [
+    () => validateReflexMRSFrontierV1(revoked({})),
+    () => validateReflexMRSFrontierV1({ ...frontier, entries: revoked([]) }),
+    () => buildReflexMRSFrontierV1(revoked({})),
+    () => buildReflexMRSFrontierV1({ ...makeProblem(), atoms: revoked([]) }),
+    ...stripped.map((value) => () => validateReflexMRSFrontierV1(value)),
+  ];
+  for (const call of calls) {
+    assert.throws(call, (err) => !/revoked/i.test(err.message));
+  }
+});

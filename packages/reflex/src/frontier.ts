@@ -68,6 +68,15 @@ export function buildReflexMRSFrontierV1(
   };
 }
 
+// Array.isArray throws on a revoked Proxy; report it as an unusable value.
+function isArray(value: unknown): value is any[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -77,7 +86,7 @@ function ownValue(record: Record<string, unknown>, key: string): unknown {
 }
 
 function snapshotDenseArray(value: unknown, errorMessage: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(errorMessage);
+  if (!isArray(value)) throw new Error(errorMessage);
   const length = value.length;
   const out = new Array<unknown>(length);
   for (let index = 0; index < length; index += 1) {
@@ -103,12 +112,19 @@ function snapshotOptionalStringArray(
 function snapshotValidatedProblem(
   problem: ReflexMRSProblemV1
 ): ReflexMRSProblemV1 {
+  const invalid = 'Invalid Reflex MRS problem.';
+  if (isRevokedProxy(problem)) throw new Error(invalid);
+  for (const key of ['atoms', 'interactions', 'requiredAtomIds']) {
+    if (isRecord(problem) && isRevokedProxy(ownValue(problem, key))) {
+      throw new Error(invalid);
+    }
+  }
   if (!isRecord(problem)) {
     validateReflexMRSProblemV1(problem);
   }
   const record = problem as unknown as Record<string, unknown>;
   const rawAtoms = ownValue(record, 'atoms');
-  const atoms = Array.isArray(rawAtoms)
+  const atoms = isArray(rawAtoms)
     ? snapshotDenseArray(rawAtoms, 'Reflex MRS problem atoms are invalid.').map(
         (rawAtom) => {
           if (!isRecord(rawAtom)) return rawAtom as never;
@@ -134,7 +150,7 @@ function snapshotValidatedProblem(
     : (rawAtoms as never);
 
   const rawInteractions = ownValue(record, 'interactions');
-  const interactions = Array.isArray(rawInteractions)
+  const interactions = isArray(rawInteractions)
     ? snapshotDenseArray(
         rawInteractions,
         'Invalid Reflex MRS interactions.'
@@ -156,7 +172,7 @@ function snapshotValidatedProblem(
     : (rawInteractions as never);
 
   const rawRequired = ownValue(record, 'requiredAtomIds');
-  const requiredAtomIds = Array.isArray(rawRequired)
+  const requiredAtomIds = isArray(rawRequired)
     ? snapshotOptionalStringArray(
         rawRequired,
         'Invalid Reflex MRS requiredAtomIds.'
@@ -500,7 +516,7 @@ function snapshotEntryAtomIds(
   value: unknown,
   candidates: Set<string>
 ): string[] {
-  if (!Array.isArray(value)) throw new Error('Invalid Reflex frontier entry.');
+  if (!isArray(value)) throw new Error('Invalid Reflex frontier entry.');
   const items = snapshotDenseArray(
     value,
     'Invalid Reflex frontier entry atom IDs.'
@@ -565,6 +581,19 @@ const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
 
+function hasSlotWithArg(
+  method: ((token: object) => boolean) | undefined,
+  value: object
+): boolean {
+  if (!method) return false;
+  try {
+    method.call(value, {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasErrorBrand(value: object): boolean {
   if (typeof ERROR_IS_ERROR === 'function') {
     return ERROR_IS_ERROR(value);
@@ -586,50 +615,66 @@ function hasErrorBrand(value: object): boolean {
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  if (hasOwn(value, Symbol.toStringTag) || hasErrorBrand(value)) {
-    return false;
-  }
-  if (Object.prototype.toString.call(value) !== '[object Object]') {
-    return false;
-  }
-  if (
-    value instanceof Date ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
-    return false;
-  }
-  if (
-    typeof SharedArrayBuffer === 'function' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return false;
-  }
-  if (
-    hasIntrinsicSlot(MAP_SIZE, value) ||
-    hasIntrinsicSlot(SET_SIZE, value) ||
-    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
-    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
-    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
-    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
-    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value)
-  ) {
-    return false;
-  }
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
-    } catch {
-      // Not a TypedArray.
+  try {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
     }
+    if (hasOwn(value, Symbol.toStringTag) || hasErrorBrand(value)) {
+      return false;
+    }
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return false;
+    }
+    if (
+      value instanceof Date ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof RegExp ||
+      value instanceof ArrayBuffer ||
+      ArrayBuffer.isView(value)
+    ) {
+      return false;
+    }
+    if (
+      typeof SharedArrayBuffer === 'function' &&
+      value instanceof SharedArrayBuffer
+    ) {
+      return false;
+    }
+    if (
+      hasIntrinsicSlot(MAP_SIZE, value) ||
+      hasIntrinsicSlot(SET_SIZE, value) ||
+      hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+      hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+      hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+      hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+      hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value)
+    ) {
+      return false;
+    }
+    if (TYPED_ARRAY_TAG) {
+      try {
+        if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
+      } catch {
+        // Not a TypedArray.
+      }
+    }
+    const weak = globalThis as unknown as {
+      WeakRef?: { prototype: { deref: () => unknown } };
+      FinalizationRegistry?: {
+        prototype: { unregister: (token: object) => boolean };
+      };
+    };
+    if (
+      hasIntrinsicSlot(weak.WeakRef?.prototype.deref, value) ||
+      hasSlotWithArg(weak.FinalizationRegistry?.prototype.unregister, value)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 function compareBytes(left: string, right: string): number {
