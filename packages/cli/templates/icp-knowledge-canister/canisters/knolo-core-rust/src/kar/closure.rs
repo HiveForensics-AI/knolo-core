@@ -1,11 +1,39 @@
 //! Breadth-first closure over (node, frontier) states.
 //! The arriving relation replaces the frontier. The first reach is the canonical witness.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::kar::json::{digest_json, utf16_cmp, Json};
 use crate::kar::model::{
     build_indexes, empty_frontiers, frontier_list_mut, frontiers_json, group, Binding, Graph,
-    Indexes, Plan,
+    Indexes, Plan, FRONTIERS,
 };
+
+enum GroupLookup<'a, T> {
+    Slice(&'a [(String, Vec<T>)]),
+    Map(HashMap<&'a str, &'a [T]>),
+}
+
+impl<'a, T> GroupLookup<'a, T> {
+    fn new(groups: &'a [(String, Vec<T>)]) -> Self {
+        if groups.len() <= 16 {
+            Self::Slice(groups)
+        } else {
+            let mut map = HashMap::with_capacity(groups.len());
+            for (key, value) in groups {
+                map.entry(key.as_str()).or_insert(value.as_slice());
+            }
+            Self::Map(map)
+        }
+    }
+
+    fn get(&self, key: &str) -> &'a [T] {
+        match self {
+            Self::Slice(groups) => group(groups, key),
+            Self::Map(map) => map.get(key).copied().unwrap_or(&[]),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PathStep {
@@ -65,22 +93,33 @@ pub fn close_frontiers(
         owned = build_indexes(graph);
         &owned
     };
+    let relations_by_from = GroupLookup::new(&resolved.relations_by_from);
+    let bindings_by_node = GroupLookup::new(&resolved.bindings_by_node);
+    let bindings_by_evidence = GroupLookup::new(&resolved.bindings_by_evidence);
+    let mut frontier_by_relation: HashMap<&str, &str> =
+        HashMap::with_capacity(plan.frontier_map.len());
+    for (symbol, label) in &plan.frontier_map {
+        frontier_by_relation
+            .entry(symbol.as_str())
+            .or_insert(label.as_str());
+    }
     let mut frontiers = empty_frontiers();
-    let mut members: Vec<(String, Vec<String>)> = empty_frontiers();
+    let mut members: HashMap<String, HashSet<String>> = FRONTIERS
+        .iter()
+        .map(|frontier| ((*frontier).to_string(), HashSet::new()))
+        .collect();
     let mut witnesses = Vec::new();
-    let mut witness_keys = Vec::new();
+    let mut witness_keys: HashSet<(String, String)> = HashSet::new();
     let mut admissions = Vec::new();
     let mut states = Vec::new();
-    let mut seen_states = Vec::new();
-    let mut seen_nodes = Vec::new();
+    let mut seen_states: HashSet<(String, String)> = HashSet::new();
+    let mut seen_nodes: HashSet<String> = HashSet::new();
     let mut edges: i64 = 0;
     let mut current = Vec::new();
     for node_id in anchors {
         let index = states.len();
-        seen_states.push(format!("{node_id}\0"));
-        if !seen_nodes.iter().any(|id| id == node_id) {
-            seen_nodes.push(node_id.clone());
-        }
+        seen_states.insert((node_id.clone(), String::new()));
+        seen_nodes.insert(node_id.clone());
         states.push(State {
             node_id: node_id.clone(),
             frontier: String::new(),
@@ -104,34 +143,29 @@ pub fn close_frontiers(
             if state_depth >= plan.depth {
                 continue;
             }
-            for relation in group(&resolved.relations_by_from, &state_node) {
-                let Some(label) = plan
-                    .frontier_map
-                    .iter()
-                    .find(|(symbol, _)| symbol == &relation.relation)
-                    .map(|(_, label)| label.clone())
-                else {
+            for relation in relations_by_from.get(state_node.as_str()) {
+                let Some(&label) = frontier_by_relation.get(relation.relation.as_str()) else {
                     continue;
                 };
                 if edges + 1 > bounds.max_closure_edges {
                     return Err(());
                 }
                 edges += 1;
-                let key = format!("{}\0{label}", relation.to);
-                if seen_states.iter().any(|seen| seen == &key) {
+                let key = (relation.to.clone(), label.to_string());
+                if seen_states.contains(&key) {
                     continue;
                 }
-                if !seen_nodes.iter().any(|id| id == &relation.to) {
+                if !seen_nodes.contains(&relation.to) {
                     if seen_nodes.len() as i64 + 1 > bounds.max_closure_nodes {
                         return Err(());
                     }
-                    seen_nodes.push(relation.to.clone());
+                    seen_nodes.insert(relation.to.clone());
                 }
-                seen_states.push(key);
+                seen_states.insert(key);
                 let index = states.len();
                 states.push(State {
                     node_id: relation.to.clone(),
-                    frontier: label,
+                    frontier: label.to_string(),
                     depth: state_depth + 1,
                     anchor_id: state_anchor.clone(),
                     parent: Some(*state_index),
@@ -151,7 +185,7 @@ pub fn close_frontiers(
             if admit(
                 *state_index,
                 &states,
-                resolved,
+                &bindings_by_node,
                 plan,
                 &mut frontiers,
                 &mut members,
@@ -168,31 +202,25 @@ pub fn close_frontiers(
     }
 
     if let Some(lexical) = &plan.lexical {
+        let mut seen_ids: HashSet<&str> = HashSet::new();
         let mut ids = Vec::new();
         for evidence_id in &lexical.evidence_ids {
-            if !ids.iter().any(|id| id == evidence_id) {
+            if seen_ids.insert(evidence_id.as_str()) {
                 ids.push(evidence_id.clone());
             }
         }
         ids.sort_by(|left, right| utf16_cmp(left, right));
         for evidence_id in ids {
             let bucket = members
-                .iter()
-                .find(|(frontier, _)| frontier == &lexical.frontier)
-                .map(|(_, ids)| ids.clone())
-                .unwrap_or_default();
-            if bucket.iter().any(|id| id == &evidence_id) {
+                .entry(lexical.frontier.clone())
+                .or_insert_with(HashSet::new);
+            if bucket.contains(&evidence_id) {
                 continue;
             }
             if bucket.len() as i64 + 1 > bounds.max_frontier_evidence {
                 return Err(());
             }
-            if let Some(list) = members
-                .iter_mut()
-                .find(|(frontier, _)| frontier == &lexical.frontier)
-            {
-                list.1.push(evidence_id.clone());
-            }
+            bucket.insert(evidence_id.clone());
             if let Some(list) = frontier_list_mut(&mut frontiers, &lexical.frontier) {
                 list.push(evidence_id.clone());
             }
@@ -202,7 +230,7 @@ pub fn close_frontiers(
                 anchor_id: None,
                 path: Vec::new(),
             });
-            let related = group(&resolved.bindings_by_evidence, &evidence_id);
+            let related = bindings_by_evidence.get(evidence_id.as_str());
             if related.is_empty() {
                 admissions.push(Admission {
                     evidence_id,
@@ -242,12 +270,12 @@ pub fn close_frontiers(
 fn admit(
     state_index: usize,
     states: &[State],
-    indexes: &Indexes,
+    bindings_by_node: &GroupLookup<'_, Binding>,
     plan: &Plan,
     frontiers: &mut Vec<(String, Vec<String>)>,
-    members: &mut Vec<(String, Vec<String>)>,
+    members: &mut HashMap<String, HashSet<String>>,
     witnesses: &mut Vec<Witness>,
-    witness_keys: &mut Vec<String>,
+    witness_keys: &mut HashSet<(String, String)>,
     admissions: &mut Vec<Admission>,
 ) -> Result<(), ()> {
     let frontier = states[state_index].frontier.clone();
@@ -255,29 +283,21 @@ fn admit(
         return Ok(());
     }
     let node_id = states[state_index].node_id.clone();
-    for binding in group(&indexes.bindings_by_node, &node_id) {
-        let bucket_len = members
-            .iter()
-            .find(|(name, _)| name == &frontier)
-            .map(|(_, ids)| ids.len())
-            .unwrap_or(0);
-        let already = members.iter().any(|(name, ids)| {
-            name == &frontier && ids.iter().any(|id| id == &binding.evidence_id)
-        });
-        if !already {
-            if bucket_len as i64 + 1 > plan.bounds.max_frontier_evidence {
+    for binding in bindings_by_node.get(node_id.as_str()) {
+        let bucket = members
+            .entry(frontier.clone())
+            .or_insert_with(HashSet::new);
+        if !bucket.contains(&binding.evidence_id) {
+            if bucket.len() as i64 + 1 > plan.bounds.max_frontier_evidence {
                 return Err(());
             }
-            if let Some(list) = members.iter_mut().find(|(name, _)| name == &frontier) {
-                list.1.push(binding.evidence_id.clone());
-            }
+            bucket.insert(binding.evidence_id.clone());
             if let Some(list) = frontier_list_mut(frontiers, &frontier) {
                 list.push(binding.evidence_id.clone());
             }
         }
-        let key = format!("{frontier}\0{}", binding.evidence_id);
-        if !witness_keys.iter().any(|existing| existing == &key) {
-            witness_keys.push(key);
+        let key = (frontier.clone(), binding.evidence_id.clone());
+        if witness_keys.insert(key) {
             witnesses.push(Witness {
                 evidence_id: binding.evidence_id.clone(),
                 frontier: frontier.clone(),
@@ -392,4 +412,186 @@ fn path_json(step: &PathStep) -> Json {
         pairs.push(("relation".to_string(), Json::String(relation.clone())));
     }
     Json::Object(pairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kar::model::{AnchorSpec, Bounds, Lexical, Relation};
+    use std::time::Instant;
+
+    #[test]
+    fn close_frontiers_scales_linearly_for_large_star_and_lexical_sets() {
+        let count: usize = 3_500;
+        let mut nodes = vec!["anchor".to_string()];
+        nodes.extend((0..count).map(|i| format!("n{i}")));
+        let relations: Vec<Relation> = (0..count)
+            .map(|i| Relation {
+                id: format!("r{i}"),
+                from: "anchor".to_string(),
+                relation: "permits".to_string(),
+                to: format!("n{i}"),
+            })
+            .collect();
+        let bindings: Vec<Binding> = (0..count)
+            .map(|i| Binding {
+                id: format!("b{i}"),
+                node_id: format!("n{i}"),
+                evidence_id: format!("ev{i}"),
+                requirements: vec!["req".to_string()],
+                authority: None,
+                unauthorized: false,
+                valid_from: None,
+                valid_until: None,
+                provenance: None,
+            })
+            .collect();
+        let lexical_ids: Vec<String> = (0..count).map(|i| format!("lex{i}")).collect();
+
+        let graph = Graph {
+            knowledge_root: format!("sha256-{}", "0".repeat(64)),
+            producer: "test".to_string(),
+            note: None,
+            nodes,
+            relations,
+            bindings,
+        };
+        let indexes = build_indexes(&graph);
+        let plan = Plan {
+            anchor: AnchorSpec::Supplied { witness: Vec::new() },
+            frontier_map: vec![("permits".to_string(), "F_S".to_string())],
+            depth: 1,
+            cardinality_bound: 8,
+            coverage_mode: "requirements".to_string(),
+            requirements: crate::kar::model::FRONTIERS
+                .iter()
+                .map(|f| ((*f).to_string(), Vec::new()))
+                .collect(),
+            floors: crate::kar::model::FRONTIERS
+                .iter()
+                .map(|f| ((*f).to_string(), "0".to_string()))
+                .collect(),
+            profile: "minimum-cover".to_string(),
+            as_of: "2026-06-01".to_string(),
+            min_authority: None,
+            bounds: Bounds {
+                max_anchor_nodes: 8,
+                max_closure_nodes: count as i64 + 10,
+                max_closure_edges: count as i64 + 10,
+                max_frontier_evidence: (count * 2) as i64 + 10,
+                max_requirements_per_frontier: 8,
+                max_evidence_bindings: count as i64 + 10,
+                max_cover_visits: 1000,
+            },
+            lexical: Some(Lexical {
+                frontier: "F_O".to_string(),
+                evidence_ids: lexical_ids,
+            }),
+        };
+
+        let start = Instant::now();
+        let closed = close_frontiers(&graph, &plan, &["anchor".to_string()], Some(&indexes))
+            .expect("closure should succeed");
+        let elapsed = start.elapsed();
+
+        let f_s = closed.frontiers.iter().find(|(k, _)| k == "F_S").unwrap();
+        let f_o = closed.frontiers.iter().find(|(k, _)| k == "F_O").unwrap();
+        assert_eq!(f_s.1.len(), count);
+        assert_eq!(f_o.1.len(), count);
+        assert!(
+            elapsed.as_millis() < 4_000,
+            "close_frontiers took {}ms for {count} star/lexical items (expected linear < 4000ms)",
+            elapsed.as_millis()
+        );
+    }
+
+    #[test]
+    fn close_frontiers_avoids_nul_delimiter_collision_in_witness_keys() {
+        let graph = Graph {
+            knowledge_root: format!("sha256-{}", "0".repeat(64)),
+            producer: "test".to_string(),
+            note: None,
+            nodes: vec!["anchor".to_string(), "n1".to_string(), "n2".to_string()],
+            relations: vec![
+                Relation {
+                    id: "r1".to_string(),
+                    from: "anchor".to_string(),
+                    relation: "rel1".to_string(),
+                    to: "n1".to_string(),
+                },
+                Relation {
+                    id: "r2".to_string(),
+                    from: "anchor".to_string(),
+                    relation: "rel2".to_string(),
+                    to: "n2".to_string(),
+                },
+            ],
+            bindings: vec![
+                Binding {
+                    id: "b1".to_string(),
+                    node_id: "n1".to_string(),
+                    evidence_id: "x\0y".to_string(),
+                    requirements: vec!["req".to_string()],
+                    authority: None,
+                    unauthorized: false,
+                    valid_from: None,
+                    valid_until: None,
+                    provenance: None,
+                },
+                Binding {
+                    id: "b2".to_string(),
+                    node_id: "n2".to_string(),
+                    evidence_id: "y".to_string(),
+                    requirements: vec!["req".to_string()],
+                    authority: None,
+                    unauthorized: false,
+                    valid_from: None,
+                    valid_until: None,
+                    provenance: None,
+                },
+            ],
+        };
+        let plan = Plan {
+            anchor: AnchorSpec::Supplied { witness: Vec::new() },
+            frontier_map: vec![
+                ("rel1".to_string(), "F".to_string()),
+                ("rel2".to_string(), "F\0x".to_string()),
+            ],
+            depth: 1,
+            cardinality_bound: 8,
+            coverage_mode: "requirements".to_string(),
+            requirements: crate::kar::model::FRONTIERS
+                .iter()
+                .map(|f| ((*f).to_string(), Vec::new()))
+                .collect(),
+            floors: crate::kar::model::FRONTIERS
+                .iter()
+                .map(|f| ((*f).to_string(), "0".to_string()))
+                .collect(),
+            profile: "minimum-cover".to_string(),
+            as_of: "2026-06-01".to_string(),
+            min_authority: None,
+            bounds: Bounds {
+                max_anchor_nodes: 8,
+                max_closure_nodes: 32,
+                max_closure_edges: 32,
+                max_frontier_evidence: 16,
+                max_requirements_per_frontier: 8,
+                max_evidence_bindings: 16,
+                max_cover_visits: 1000,
+            },
+            lexical: None,
+        };
+        let closed = close_frontiers(&graph, &plan, &["anchor".to_string()], None)
+            .expect("closure should succeed");
+        assert_eq!(closed.witnesses.len(), 2);
+        assert!(closed
+            .witnesses
+            .iter()
+            .any(|w| w.frontier == "F" && w.evidence_id == "x\0y"));
+        assert!(closed
+            .witnesses
+            .iter()
+            .any(|w| w.frontier == "F\0x" && w.evidence_id == "y"));
+    }
 }
