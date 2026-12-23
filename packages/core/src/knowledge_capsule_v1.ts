@@ -14,7 +14,75 @@ import {
 } from './knowledge_image_v5.js';
 
 const MAX_SELECTED = 64;
-const KINDS = new Set(['source', 'chunk', 'claims', 'agents', 'metadata']);
+const KINDS: Readonly<Record<string, true>> = Object.freeze(
+  Object.assign(Object.create(null), {
+    source: true,
+    chunk: true,
+    claims: true,
+    agents: true,
+    metadata: true,
+  })
+);
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const CAPSULE_KEYS = [
   'version',
   'kind',
@@ -60,31 +128,72 @@ export function createKnowledgeCapsuleV1(input: {
   image: KnowledgeImageV5;
   objectIds: readonly Digest[];
 }): KnowledgeCapsuleV1 {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    !input.image ||
-    typeof input.image !== 'object' ||
-    !Array.isArray(input.objectIds)
-  ) {
+  if (!isPlainRecord(input)) {
     throw new Error('Malformed V5 exchange capsule input.');
   }
-  if (input.objectIds.length > MAX_SELECTED)
+  const inputRec = input as unknown as Record<string, unknown>;
+  const image = HAS_OWN.call(inputRec, 'image') ? inputRec.image : undefined;
+  const rawObjectIds = HAS_OWN.call(inputRec, 'objectIds')
+    ? inputRec.objectIds
+    : undefined;
+  if (!isPlainRecord(image) || !Array.isArray(rawObjectIds)) {
+    throw new Error('Malformed V5 exchange capsule input.');
+  }
+  const idCount = rawObjectIds.length;
+  if (idCount > MAX_SELECTED) {
     throw new Error('V5 exchange capsule selects at most 64 objects.');
-  const wanted = new Set(input.objectIds);
-  if (wanted.size !== input.objectIds.length)
-    throw new Error('V5 exchange capsule object id is repeated.');
-  const byId = new Map(
-    input.image.objects.map((object) => [object.id, object])
-  );
-  const objects = [...input.objectIds].sort(compareDigests).map((id) => {
+  }
+  const selectedIds: Digest[] = [];
+  const wanted = new Set<string>();
+  for (let i = 0; i < idCount; i += 1) {
+    if (rawObjectIds.length !== idCount || !HAS_OWN.call(rawObjectIds, i)) {
+      throw new Error('Malformed V5 exchange capsule input.');
+    }
+    const id = asDigest(rawObjectIds[i] as CborValue);
+    if (wanted.has(id)) {
+      throw new Error('V5 exchange capsule object id is repeated.');
+    }
+    wanted.add(id);
+    selectedIds.push(id);
+  }
+  if (rawObjectIds.length !== idCount) {
+    throw new Error('Malformed V5 exchange capsule input.');
+  }
+  const imgRec = image as Record<string, unknown>;
+  const imageObjects = HAS_OWN.call(imgRec, 'objects')
+    ? imgRec.objects
+    : undefined;
+  const stateRoot = HAS_OWN.call(imgRec, 'stateRoot')
+    ? (imgRec.stateRoot as Digest)
+    : ('' as Digest);
+  const commit = HAS_OWN.call(imgRec, 'commit')
+    ? (imgRec.commit as KnowledgeCommitV1)
+    : undefined;
+  if (!Array.isArray(imageObjects) || !isPlainRecord(commit)) {
+    throw new Error('Malformed V5 exchange capsule input.');
+  }
+  const byId = new Map<string, KnowledgeObjectV1>();
+  const allImageIds: Digest[] = [];
+  for (let i = 0; i < imageObjects.length; i += 1) {
+    if (!HAS_OWN.call(imageObjects, i)) {
+      throw new Error('Malformed V5 exchange capsule input.');
+    }
+    const object = imageObjects[i] as KnowledgeObjectV1;
+    byId.set(object.id, object);
+    allImageIds.push(object.id);
+  }
+  const objects = [...selectedIds].sort(compareDigests).map((id) => {
     const object = byId.get(id);
-    if (!object)
+    if (!object) {
       throw new Error('V5 exchange capsule object is not in the image.');
+    }
     return {
       id: object.id,
       kind: object.kind,
-      bytes: new Uint8Array(object.bytes),
+      bytes: copyIntrinsicUint8Array(
+        object.bytes,
+        'Malformed V5 exchange capsule object bytes.'
+      ),
       meta: object.meta,
     };
   });
@@ -92,12 +201,12 @@ export function createKnowledgeCapsuleV1(input: {
     {
       version: 1,
       kind: 'exchange-capsule',
-      stateRoot: input.image.stateRoot,
-      commit: input.image.commit,
-      objectIds: input.image.objects.map((object) => object.id),
+      stateRoot,
+      commit,
+      objectIds: allImageIds,
       objects,
     },
-    input.image.stateRoot
+    stateRoot
   );
 }
 
@@ -166,7 +275,10 @@ export function verifyKnowledgeCapsuleV1(
   const objects: KnowledgeCapsuleObjectV1[] = [];
   let previousObjectId: Digest | undefined;
   for (let i = 0; i < objectCount; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(record.objects, i)) {
+    if (record.objects.length !== objectCount) {
+      throw new Error('Malformed V5 exchange capsule object.');
+    }
+    if (!HAS_OWN.call(record.objects, i)) {
       throw new Error('Malformed V5 exchange capsule object.');
     }
     const rawObject = record.objects[i];
@@ -177,20 +289,12 @@ export function verifyKnowledgeCapsuleV1(
     );
     assertKeys(objectRecord, OBJECT_KEYS);
     const kind = objectRecord.kind;
-    if (typeof kind !== 'string' || !KINDS.has(kind))
+    if (typeof kind !== 'string' || !HAS_OWN.call(KINDS, kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
-    if (
-      !(objectRecord.bytes instanceof Uint8Array) ||
-      !ArrayBuffer.isView(objectRecord.bytes)
-    ) {
-      throw new Error('Malformed V5 exchange capsule object bytes.');
-    }
-    let bytes: Uint8Array;
-    try {
-      bytes = new Uint8Array(objectRecord.bytes);
-    } catch {
-      throw new Error('Malformed V5 exchange capsule object bytes.');
-    }
+    const bytes = copyIntrinsicUint8Array(
+      objectRecord.bytes,
+      'Malformed V5 exchange capsule object bytes.'
+    );
     const meta = asMeta(objectRecord.meta as CborValue);
     const objectId = asDigest(objectRecord.id);
     if (seenObjects.has(objectId))
@@ -215,6 +319,9 @@ export function verifyKnowledgeCapsuleV1(
     seenObjects.add(object.id);
     previousObjectId = object.id;
     objects.push(object);
+  }
+  if (record.objects.length !== objectCount) {
+    throw new Error('Malformed V5 exchange capsule object.');
   }
   if (knowledgeObjectRootV1(objectIds) !== commit.objectRoot)
     throw new Error('V5 exchange capsule object root mismatch.');
@@ -290,19 +397,25 @@ function asCommit(value: CborValue | undefined): KnowledgeCommitV1 {
 function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
   if (!Array.isArray(value))
     throw new Error('Malformed V5 exchange capsule objects.');
+  const len = value.length;
   const out: KnowledgeCapsuleObjectV1[] = [];
-  for (let i = 0; i < value.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
+    if (value.length !== len || !HAS_OWN.call(value, i)) {
+      throw new Error('Malformed V5 exchange capsule objects.');
+    }
     const record = asRecord(value[i]);
     assertKeys(record, OBJECT_KEYS);
     const kind = asText(record.kind);
-    if (!KINDS.has(kind))
+    if (!HAS_OWN.call(KINDS, kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
-    if (!(record.bytes instanceof Uint8Array))
-      throw new Error('Malformed V5 exchange capsule object bytes.');
+    const bytes = copyIntrinsicUint8Array(
+      record.bytes,
+      'Malformed V5 exchange capsule object bytes.'
+    );
     out.push({
       id: asDigest(record.id),
       kind: kind as KnowledgeObjectV1['kind'],
-      bytes: record.bytes,
+      bytes,
       meta: asMeta(record.meta),
     });
   }
@@ -311,10 +424,17 @@ function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
 
 function asMeta(value: CborValue | undefined): Record<string, unknown> {
   const record = asRecord(value);
-  return snapshotCborValue(record, 1) as Record<string, unknown>;
+  return snapshotCborValue(record, 1, new WeakSet<object>()) as Record<
+    string,
+    unknown
+  >;
 }
 
-function snapshotCborValue(value: unknown, depth: number): CborValue {
+function snapshotCborValue(
+  value: unknown,
+  depth: number,
+  seen: WeakSet<object>
+): CborValue {
   if (
     value === null ||
     typeof value === 'boolean' ||
@@ -322,15 +442,11 @@ function snapshotCborValue(value: unknown, depth: number): CborValue {
   ) {
     return value;
   }
-  if (value instanceof Uint8Array) {
-    if (!ArrayBuffer.isView(value)) {
-      throw new Error('Malformed V5 exchange capsule metadata.');
-    }
-    try {
-      return new Uint8Array(value);
-    } catch {
-      throw new Error('Malformed V5 exchange capsule metadata.');
-    }
+  if (isIntrinsicUint8Array(value)) {
+    return copyIntrinsicUint8Array(
+      value,
+      'Malformed V5 exchange capsule metadata.'
+    );
   }
   if (typeof value === 'number') {
     if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
@@ -345,36 +461,61 @@ function snapshotCborValue(value: unknown, depth: number): CborValue {
     }
     return value;
   }
-  if (Array.isArray(value)) {
-    if (depth > V5_MAX_CBOR_DEPTH) {
-      throw new Error('V5 CBOR nesting exceeds the limit.');
+  if (typeof value === 'object' && value !== null) {
+    if (seen.has(value)) {
+      throw new Error('Malformed V5 exchange capsule metadata.');
     }
-    const len = value.length;
-    const out: CborValue[] = [];
-    for (let i = 0; i < len; i += 1) {
-      if (!Object.prototype.hasOwnProperty.call(value, i)) {
-        throw new Error('Malformed V5 exchange capsule metadata.');
+    let isArr = false;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new Error('Malformed V5 exchange capsule metadata.');
+    }
+    if (isArr) {
+      if (depth > V5_MAX_CBOR_DEPTH) {
+        throw new Error('V5 CBOR nesting exceeds the limit.');
       }
-      out.push(snapshotCborValue(value[i], depth + 1));
+      seen.add(value);
+      try {
+        const arr = value as unknown[];
+        const len = arr.length;
+        const out: CborValue[] = [];
+        for (let i = 0; i < len; i += 1) {
+          if (arr.length !== len || !HAS_OWN.call(arr, i)) {
+            throw new Error('Malformed V5 exchange capsule metadata.');
+          }
+          out.push(snapshotCborValue(arr[i], depth + 1, seen));
+        }
+        if (arr.length !== len) {
+          throw new Error('Malformed V5 exchange capsule metadata.');
+        }
+        return out;
+      } finally {
+        seen.delete(value);
+      }
     }
-    return out;
-  }
-  if (isPlainRecord(value)) {
-    if (depth > V5_MAX_CBOR_DEPTH) {
-      throw new Error('V5 CBOR nesting exceeds the limit.');
+    if (isPlainRecord(value)) {
+      if (depth > V5_MAX_CBOR_DEPTH) {
+        throw new Error('V5 CBOR nesting exceeds the limit.');
+      }
+      seen.add(value);
+      try {
+        const out: Record<string, CborValue> = {};
+        const keys = Object.keys(value);
+        for (let i = 0; i < keys.length; i += 1) {
+          const key = keys[i];
+          Object.defineProperty(out, key, {
+            value: snapshotCborValue(value[key], depth + 1, seen),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        return out;
+      } finally {
+        seen.delete(value);
+      }
     }
-    const out: Record<string, CborValue> = {};
-    const keys = Object.keys(value);
-    for (let i = 0; i < keys.length; i += 1) {
-      const key = keys[i];
-      Object.defineProperty(out, key, {
-        value: snapshotCborValue(value[key], depth + 1),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return out;
   }
   throw new Error('Malformed V5 exchange capsule metadata.');
 }
@@ -399,10 +540,13 @@ function asDigestList(value: CborValue | undefined): Digest[] {
   const len = value.length;
   const out: Digest[] = [];
   for (let i = 0; i < len; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+    if (value.length !== len || !HAS_OWN.call(value, i)) {
       throw new Error('Malformed V5 exchange capsule text.');
     }
     out.push(asDigest(value[i]));
+  }
+  if (value.length !== len) {
+    throw new Error('Malformed V5 exchange capsule digest list.');
   }
   return out;
 }
@@ -436,17 +580,130 @@ function asNumber(value: CborValue | undefined): number {
   return number;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, CborValue> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    value instanceof Uint8Array
-  ) {
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
+
+function isIntrinsicUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object' || !TYPED_ARRAY_TAG) return false;
+  try {
+    return Reflect.apply(TYPED_ARRAY_TAG, value, []) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true) {
+        return true;
+      }
+    } catch {
+      // SharedArrayBuffer
+    }
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyIntrinsicUint8Array(value: unknown, errMsg: string): Uint8Array {
+  if (!isIntrinsicUint8Array(value)) throw new Error(errMsg);
+  const buffer = TYPED_ARRAY_BUFFER
+    ? (Reflect.apply(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
+    : value.buffer;
+  if (isDetachedArrayBuffer(buffer)) throw new Error(errMsg);
+  const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET, value, []))
+    : value.byteOffset;
+  const byteLength = TYPED_ARRAY_BYTE_LENGTH
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_LENGTH, value, []))
+    : value.byteLength;
+  let view: Uint8Array;
+  try {
+    view = new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new Error(errMsg);
+  }
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, CborValue> {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  let proto: object | null;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    let parent: object | null;
+    try {
+      parent = Object.getPrototypeOf(proto);
+    } catch {
+      return false;
+    }
+    if (parent !== null) return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 function copyOwnRecord(
