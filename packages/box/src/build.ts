@@ -217,7 +217,12 @@ export async function verifyBox(
   config: BoxConfig,
   options: { strict?: boolean } = {}
 ): Promise<BoxVerifyReport> {
-  const strict = options.strict === true;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('verifyBox options must be an object.');
+  }
+  const strict =
+    Object.prototype.hasOwnProperty.call(options, 'strict') &&
+    options.strict === true;
   const pins = await readPins(config.output);
   const scopes: BoxVerifyScope[] = [];
   for (const name of SCOPE_NAMES) {
@@ -498,12 +503,12 @@ async function discardTemps(temps: readonly string[]): Promise<void> {
 }
 
 function isEnoent(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === 'ENOENT'
-  );
+  if (typeof error !== 'object' || error === null) return false;
+  try {
+    return 'code' in error && (error as { code?: unknown }).code === 'ENOENT';
+  } catch {
+    return false;
+  }
 }
 
 async function readPins(output: string): Promise<BoxPins> {
@@ -514,7 +519,15 @@ async function readPins(output: string): Promise<BoxPins> {
         ''
       )
     ) as BoxPins;
-    if (!parsed || parsed.version !== 1 || !parsed.scopes) {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      parsed.version !== 1 ||
+      !parsed.scopes ||
+      typeof parsed.scopes !== 'object' ||
+      Array.isArray(parsed.scopes)
+    ) {
       return { version: 1, scopes: {}, skipped: [] };
     }
     const emptyDigests = checkedEmptyDigests(parsed.emptyDigests);
@@ -662,7 +675,14 @@ function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
 }
 
 function rebuildReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'rebuild failed';
+  let message = 'rebuild failed';
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      message = error.message;
+    }
+  } catch {
+    message = 'rebuild failed';
+  }
   const flat = message.replace(/\s+/g, ' ').trim() || 'rebuild failed';
   return flat.length > 180 ? `${flat.slice(0, 177)}...` : flat;
 }
