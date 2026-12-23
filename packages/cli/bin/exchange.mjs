@@ -276,11 +276,22 @@ function isPlainRecord(value) {
 }
 
 // fetch rejects with only "fetch failed"; the network error is its cause.
+// Each read has its own try: a Proxy or a getter on the error can throw too.
 function fetchFailureReason(error) {
-  const cause = error instanceof Error ? error.cause : undefined;
-  if (cause instanceof Error)
-    return typeof cause.code === 'string' ? cause.code : cause.message;
-  return error instanceof Error ? error.message : String(error);
+  for (const read of [
+    () => error.cause.code,
+    () => error.cause.message,
+    () => error.message,
+    () => String(error),
+  ]) {
+    try {
+      const reason = read();
+      if (typeof reason === 'string' && reason) return reason;
+    } catch {
+      // Try the next, less specific text.
+    }
+  }
+  return 'unknown error';
 }
 
 function isValidAdvertisementUrl(value) {
