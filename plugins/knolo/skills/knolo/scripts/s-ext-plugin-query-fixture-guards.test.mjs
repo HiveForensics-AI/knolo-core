@@ -18,21 +18,88 @@ test('npmSpawnSpec selects npm.cmd with shell on win32 and npm without shell els
 test('parsePreparedConfigPath and extractFixtureImagePath reject traversal, NUL, empty, and __proto__ inputs', () => {
   const dest = path.join(os.tmpdir(), 'knolo-fixture-test-root');
   const inside = path.join(dest, 'config.json');
-  assert.equal(parsePreparedConfigPath(`banner\r\n${inside}\r\n`, dest), path.resolve(inside));
+  assert.equal(
+    parsePreparedConfigPath(`banner\r\n${inside}\r\n`, dest),
+    path.resolve(inside)
+  );
 
   assert.throws(() => parsePreparedConfigPath('', dest), /empty stdout/);
-  assert.throws(() => parsePreparedConfigPath(path.join(dest, '..', 'escape.json'), dest), /escapes temporary directory/);
-  assert.throws(() => parsePreparedConfigPath(`${inside}\0bad`, dest), /valid config path/);
-
-  assert.equal(extractFixtureImagePath({ mounts: [{ path: '/tmp/a.v5' }] }), '/tmp/a.v5');
-  assert.throws(() => extractFixtureImagePath(null), /plain object/);
-  assert.throws(() => extractFixtureImagePath({ mounts: [] }), /at least one mount/);
   assert.throws(
-    () => extractFixtureImagePath(JSON.parse('{"__proto__":{"polluted":true},"mounts":[{"path":"a.v5"}]}')),
-    /__proto__/,
+    () => parsePreparedConfigPath(path.join(dest, '..', 'escape.json'), dest),
+    /escapes temporary directory/
   );
-  assert.throws(() => extractFixtureImagePath({ mounts: [{ path: '   ' }] }), /non-empty string/);
-  assert.throws(() => extractFixtureImagePath({ mounts: [{ path: 'a\0b.v5' }] }), /non-empty string/);
+  assert.throws(
+    () => parsePreparedConfigPath(`${inside}\0bad`, dest),
+    /valid config path/
+  );
+
+  assert.equal(
+    extractFixtureImagePath({ mounts: [{ path: '/tmp/a.v5' }] }),
+    '/tmp/a.v5'
+  );
+  assert.throws(() => extractFixtureImagePath(null), /plain object/);
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: [] }),
+    /at least one mount/
+  );
+  assert.throws(
+    () =>
+      extractFixtureImagePath(
+        JSON.parse('{"__proto__":{"polluted":true},"mounts":[{"path":"a.v5"}]}')
+      ),
+    /__proto__/
+  );
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: [{ path: '   ' }] }),
+    /non-empty string/
+  );
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: [{ path: 'a\0b.v5' }] }),
+    /non-empty string/
+  );
+
+  const validCfg = { mounts: [{ path: '/tmp/a.v5' }] };
+  const validMount = { path: '/tmp/a.v5' };
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  for (const exotic of [
+    Object.assign(Object.setPrototypeOf(new Error('x'), null), validCfg),
+    Object.assign(Object.setPrototypeOf(new Date(), null), validCfg),
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validCfg),
+    Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      validCfg
+    ),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validCfg),
+    Object.assign(Object.setPrototypeOf(rejected, null), validCfg),
+    revoked.proxy,
+  ]) {
+    assert.throws(
+      () => extractFixtureImagePath(exotic),
+      /fixture config must be a plain object/
+    );
+  }
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: revoked.proxy }),
+    /fixture config must contain at least one mount/
+  );
+  for (const exoticMount of [
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validMount),
+    Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      validMount
+    ),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validMount),
+    revoked.proxy,
+  ]) {
+    assert.throws(
+      () => extractFixtureImagePath({ mounts: [exoticMount] }),
+      /fixture config mount\[0\] must be a plain object/
+    );
+  }
 });
 
 test('runQueryFixture verifies the fixture image end-to-end and cleans up temp directory', async () => {
