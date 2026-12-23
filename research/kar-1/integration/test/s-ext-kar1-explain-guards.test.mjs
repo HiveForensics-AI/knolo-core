@@ -33,4 +33,46 @@ test('explainKarResult rejects null, exotic, and inherited envelopes/contexts an
   assert.equal(explained.evidence.length, 1);
   assert.deepEqual(explained.evidence[0].relations, ['r1']);
   assert.equal(explained.lines.some((line) => line.includes('leaked')), false);
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), { status: 'SATISFIED' }),
+    Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), { status: 'SATISFIED' }),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), { status: 'SATISFIED' }),
+    Object.assign(Object.setPrototypeOf(rejected, null), { status: 'SATISFIED' }),
+  ];
+  for (const exotic of strippedExotics) {
+    assert.throws(
+      () => explainKarResult(exotic, {}),
+      /explainKarResult requires a plain envelope or KarResult object/
+    );
+    assert.throws(
+      () => explainKarResult({ status: 'SATISFIED' }, exotic),
+      /explainKarResult requires a plain context object/
+    );
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => explainKarResult(revoked.proxy, {}),
+    /explainKarResult requires a plain envelope or KarResult object/
+  );
+  assert.throws(
+    () => explainKarResult({ status: 'SATISFIED' }, revoked.proxy),
+    /explainKarResult requires a plain context object/
+  );
+  const withRevokedArrays = explainKarResult(
+    {
+      status: 'SATISFIED',
+      evidenceIds: revoked.proxy,
+      choices: revoked.proxy,
+      witnesses: revoked.proxy,
+      frontiers: { F_S: revoked.proxy },
+    },
+    { plan: null, graph: { nodes: revoked.proxy }, query: 'q' }
+  );
+  assert.equal(withRevokedArrays.status, 'SATISFIED');
+  assert.deepEqual(withRevokedArrays.evidence, []);
 });

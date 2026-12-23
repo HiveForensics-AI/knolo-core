@@ -6,15 +6,60 @@ const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
+
+function safeIsArray(value) {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (ARRAY_IS_ARRAY(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
     let proto = OBJ_GET_PROTOTYPE_OF(value);
     while (proto !== null && proto !== Object.prototype) {
       if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
@@ -40,7 +85,7 @@ function admissionsFor(graph, plan, query) {
   const validated = validatePlan(plan);
   if (!validated || typeof query !== 'string' || !isPlainRecord(graph)) return [];
   const rawNodes = ownProp(graph, 'nodes');
-  if (!Array.isArray(rawNodes)) return [];
+  if (!safeIsArray(rawNodes)) return [];
   const nodeIds = new Set();
   for (const node of rawNodes) {
     if (isPlainRecord(node) && typeof ownProp(node, 'id') === 'string') {
@@ -93,13 +138,13 @@ export function explainKarResult(envelope, context) {
   const query = ownProp(context, 'query');
   const admissions = admissionsFor(graph, plan, query);
   const rawEvidenceIds = ownProp(kar, 'evidenceIds');
-  const evidenceIds = Array.isArray(rawEvidenceIds)
+  const evidenceIds = safeIsArray(rawEvidenceIds)
     ? rawEvidenceIds.filter((id) => typeof id === 'string')
     : [];
   const selected = new Set(evidenceIds);
   const rawChoices = ownProp(kar, 'choices');
   const choiceById = new Map();
-  if (Array.isArray(rawChoices)) {
+  if (safeIsArray(rawChoices)) {
     for (const choice of rawChoices) {
       if (isPlainRecord(choice) && typeof ownProp(choice, 'evidenceId') === 'string') {
         choiceById.set(choice.evidenceId, choice);
@@ -107,7 +152,7 @@ export function explainKarResult(envelope, context) {
     }
   }
   const rawWitnesses = ownProp(kar, 'witnesses');
-  const witnesses = (Array.isArray(rawWitnesses) ? rawWitnesses : [])
+  const witnesses = (safeIsArray(rawWitnesses) ? rawWitnesses : [])
     .filter((w) => isPlainRecord(w) && typeof ownProp(w, 'frontier') === 'string' && typeof ownProp(w, 'evidenceId') === 'string')
     .sort((left, right) => {
       return (
@@ -124,11 +169,11 @@ export function explainKarResult(envelope, context) {
     if (seen.has(key)) continue;
     seen.add(key);
     const choice = choiceById.get(witness.evidenceId);
-    const witnessPath = Array.isArray(ownProp(witness, 'path')) ? witness.path : [];
+    const witnessPath = safeIsArray(ownProp(witness, 'path')) ? witness.path : [];
     const relations = witnessPath
       .filter((step) => isPlainRecord(step) && typeof ownProp(step, 'relation') === 'string' && step.relation.length > 0)
       .map((step) => step.relation);
-    const choiceFrontiers = choice && Array.isArray(ownProp(choice, 'frontiers')) ? choice.frontiers : [];
+    const choiceFrontiers = choice && safeIsArray(ownProp(choice, 'frontiers')) ? choice.frontiers : [];
     evidence.push({
       evidenceId: witness.evidenceId,
       frontier: witness.frontier,
@@ -171,7 +216,7 @@ export function explainKarResult(envelope, context) {
   const planAnchor = isPlainRecord(plan) ? ownProp(plan, 'anchor') : null;
   if (isPlainRecord(planAnchor) && ownProp(planAnchor, 'mode') === 'supplied') {
     const rawAnchorWitness = ownProp(planAnchor, 'witness');
-    const witnessStr = (Array.isArray(rawAnchorWitness) ? rawAnchorWitness : [])
+    const witnessStr = (safeIsArray(rawAnchorWitness) ? rawAnchorWitness : [])
       .filter((row) => isPlainRecord(row) && typeof ownProp(row, 'nodeId') === 'string')
       .map((row) => `${row.nodeId}${typeof row.queryTerm === 'string' && row.queryTerm ? `:${row.queryTerm}` : ''}`)
       .sort()
@@ -186,7 +231,7 @@ export function explainKarResult(envelope, context) {
   }
   for (const frontier of FRONTIERS) {
     const rawMembers = karFrontiers ? ownProp(karFrontiers, frontier) : undefined;
-    const members = Array.isArray(rawMembers) ? rawMembers : [];
+    const members = safeIsArray(rawMembers) ? rawMembers : [];
     lines.push(`frontier ${frontier} ${members.join(',')}`);
   }
   for (const row of evidence) {
@@ -226,7 +271,7 @@ function abstentionReason(status, unmet, frontiers, evidenceIds) {
     const which = unmet.length > 0 ? unmet.join(',') : 'requirements';
     const populated = FRONTIERS.filter((frontier) => {
       const list = frontiers ? ownProp(frontiers, frontier) : undefined;
-      return Array.isArray(list) && list.length > 0;
+      return safeIsArray(list) && list.length > 0;
     });
     return `unsatisfied ${which}; returned evidence count ${evidenceIds.length}; populated frontiers ${populated.join(',') || 'none'}; no top-k fallback`;
   }
