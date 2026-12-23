@@ -71,3 +71,17 @@ test('normalizeVector and cosineSimilarity ignore shadowed TypedArray length/buf
   const crossB = vm.runInNewContext('new Float64Array([0.6, 0.8])');
   assert.ok(Math.abs(cosineSimilarity(crossA, crossB) - 1) < 1e-5);
 });
+
+test('normalizeVector and cosineSimilarity reject -0 and other invalid Proxy array lengths', () => {
+  for (const badLen of [-0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const badProxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(() => normalizeVector(badProxy), TypeError);
+    assert.throws(() => cosineSimilarity(badProxy, [1]), TypeError);
+    assert.throws(() => cosineSimilarity([1], badProxy), TypeError);
+  }
+});
