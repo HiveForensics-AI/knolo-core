@@ -8,6 +8,7 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildLexiconIndex, NEGATION_PREFIXES } from '../../kar-semantics/src/lexicon.mjs';
 import { sentenceGated } from './compile.mjs';
 
@@ -194,8 +195,26 @@ const QUERY_A = ['brine', 'cedar', 'quartz', 'linen', 'cobalt', 'amber', 'maple'
 const QUERY_B = ['density', 'count', 'level', 'ratio', 'index', 'score', 'width', 'depth', 'mass', 'tone'];
 const QUERY_C = ['log', 'sheet', 'card', 'roll', 'ledger', 'slip', 'chart', 'table', 'file', 'folio'];
 
+function assertTokenizer(tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('corpus generator requires a tokenize function.');
+  }
+}
+
 function terms(text, tokenize) {
-  return tokenize(text).map((token) => token.term).filter(Boolean);
+  assertTokenizer(tokenize);
+  const raw = tokenize(text);
+  if (!Array.isArray(raw)) {
+    throw new TypeError('tokenizer must return an array of token objects.');
+  }
+  const out = [];
+  for (const token of raw) {
+    if (!token || typeof token !== 'object' || typeof token.term !== 'string') {
+      throw new TypeError('tokenizer entries must be objects with string term.');
+    }
+    if (token.term.length > 0) out.push(token.term);
+  }
+  return out;
 }
 
 function shared(left, right) {
@@ -221,9 +240,9 @@ function morphologyHit(token) {
 function lexiconHits(text, tokenize) {
   const tokens = terms(text, tokenize);
   const hits = [];
-  const joined = tokens.join(' ');
+  const padded = ` ${tokens.join(' ')} `;
   for (const phrase of INDEX.phrases) {
-    if (joined.includes(phrase.phrase)) hits.push(phrase.phrase);
+    if (padded.includes(` ${phrase.phrase} `)) hits.push(phrase.phrase);
   }
   for (const token of tokens) {
     if (INDEX.tokenToConcept.has(token) || morphologyHit(token)) hits.push(token);
@@ -246,9 +265,11 @@ function passage(id, relation, facts, text) {
   return { id, sourceId: 'src', relation, facts, text, heading: '', authority: 1 };
 }
 
+const hereDir = path.dirname(fileURLToPath(import.meta.url));
+
 function compilerSource() {
   return ['compile.mjs', 'activate.mjs', 'canonicalize.mjs']
-    .map((file) => readFileSync(path.join(import.meta.dirname, file), 'utf8'))
+    .map((file) => readFileSync(path.join(hereDir, file), 'utf8'))
     .join('\n');
 }
 
@@ -317,6 +338,7 @@ function buildSplit(domains, sites, split, seed, tokenize, compiler) {
 }
 
 export function generateDevelopment(tokenize) {
+  assertTokenizer(tokenize);
   const instances = buildSplit(DEV_DOMAINS, DEV_SITES, 'development', DEV_SEED, tokenize, compilerSource());
   if (instances.length !== DEV_COUNT) throw new Error(`Development count is ${instances.length}`);
   if (new Set(instances.map((item) => item.domain)).size < 3) throw new Error('Development needs three domains');
@@ -324,6 +346,7 @@ export function generateDevelopment(tokenize) {
 }
 
 export function generateHoldout(tokenize) {
+  assertTokenizer(tokenize);
   const instances = buildSplit(HOLDOUT_DOMAINS, SITES, 'holdout', HOLDOUT_SEED, tokenize, compilerSource());
   if (instances.length !== HOLDOUT_COUNT) throw new Error(`Holdout count is ${instances.length}`);
   if (new Set(instances.map((item) => item.domain)).size < 3) throw new Error('Holdout needs three domains');
@@ -331,6 +354,7 @@ export function generateHoldout(tokenize) {
 }
 
 export function generateNegative(tokenize) {
+  assertTokenizer(tokenize);
   const compiler = compilerSource();
   const instances = [];
   const seen = new Set();
