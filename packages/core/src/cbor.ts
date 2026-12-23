@@ -1,6 +1,33 @@
 import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 const SHA256_PREFIX = 'sha256-';
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
@@ -88,7 +115,7 @@ function isPlainCborObject(value: unknown): value is Record<string, CborValue> {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
 }
 
 export function canonicalCbor(value: CborValue): Uint8Array {
