@@ -6,7 +6,141 @@ export const MAX_DOSSIER_SNAPSHOT_NODES = 200_000;
 
 const ALLOWED_CORTEX_CODES = new Set<string>(CORTEX_CODES);
 const hasOwnProperty = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
 const reflectApply = Reflect.apply;
+
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_GET = WeakMap.prototype.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_MAP_SET = WeakMap.prototype.set;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (reflectApply(hasOwnProperty, value, [Symbol.toStringTag])) return true;
+    if (reflectApply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try { reflectApply(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
+  try { reflectApply(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
+  try { reflectApply(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
+  try { reflectApply(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
+  try { reflectApply(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
+  try { reflectApply(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  if (REGEXP_SOURCE) {
+    try { reflectApply(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { reflectApply(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
+    } catch { /* not TypedArray */ }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try { reflectApply(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+  }
+  if (WEAK_REF_DEREF) {
+    try { reflectApply(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { reflectApply(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try { reflectApply(fn, value, []); return true; } catch { /* not boxed primitive */ }
+  }
+  return false;
+}
+
+function validateSnapshotCache(
+  cache: unknown,
+  path: string
+): WeakMap<object, CachedSnapshotEntry> {
+  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
+    throw invalid('Snapshot cache must be a valid CortexSnapshotCache.', path);
+  }
+  let memo: unknown;
+  try {
+    memo = hasOwnSnapshotField(cache, 'memo')
+      ? (cache as { memo?: unknown }).memo
+      : undefined;
+  } catch {
+    throw invalid('Snapshot cache could not be read.', path);
+  }
+  if (!memo || typeof memo !== 'object') {
+    throw invalid('Snapshot cache memo must be a WeakMap.', path);
+  }
+  try {
+    reflectApply(WEAK_MAP_HAS, memo, [WEAK_PROBE]);
+  } catch {
+    throw invalid('Snapshot cache memo must be a WeakMap.', path);
+  }
+  return memo as WeakMap<object, CachedSnapshotEntry>;
+}
 
 export function hasOwnSnapshotField(target: object, key: PropertyKey): boolean {
   return reflectApply(hasOwnProperty, target, [key]);
@@ -134,11 +268,21 @@ export function snapshotCortexJson(
   cache: CortexSnapshotCache = createCortexSnapshotCache(),
   maxNodes: number = MAX_TRACE_SNAPSHOT_NODES
 ): unknown {
-  return snapshotValue(value, path, new Set<object>(), 0, {
+  const safePath = typeof path === 'string' ? path : 'input';
+  if (
+    typeof maxNodes !== 'number' ||
+    !Number.isSafeInteger(maxNodes) ||
+    Object.is(maxNodes, -0) ||
+    maxNodes <= 0
+  ) {
+    throw invalid('Snapshot maxNodes must be a positive safe integer.', safePath);
+  }
+  const memo = validateSnapshotCache(cache, safePath);
+  return snapshotValue(value, safePath, new Set<object>(), 0, {
     visited: 0,
     reserved: 0,
     maxNodes,
-    cache,
+    cache: { memo },
   }).value;
 }
 
@@ -178,7 +322,9 @@ function snapshotValue(
   if (depth > MAX_SNAPSHOT_DEPTH) {
     throw invalid('Input nesting exceeds maximum depth.', path);
   }
-  const cached = state.cache.memo.get(object);
+  const cached = reflectApply(WEAK_MAP_GET, state.cache.memo, [object]) as
+    | CachedSnapshotEntry
+    | undefined;
   if (cached !== undefined) {
     if (depth + cached.height > MAX_SNAPSHOT_DEPTH) {
       throw invalid('Input nesting exceeds maximum depth.', path);
@@ -204,11 +350,14 @@ function snapshotValue(
       ? snapshotArray(object as unknown[], path, seen, depth, state)
       : snapshotRecord(object, path, seen, depth, state);
     const nodes = state.visited - startVisited + 1;
-    state.cache.memo.set(object, {
-      value: result.value,
-      nodes,
-      height: result.height,
-    });
+    reflectApply(WEAK_MAP_SET, state.cache.memo, [
+      object,
+      {
+        value: result.value,
+        nodes,
+        height: result.height,
+      },
+    ]);
     return result;
   } finally {
     seen.delete(object);
@@ -363,6 +512,9 @@ function snapshotRecord(
   ) {
     throw invalid('Only plain objects are accepted.', path);
   }
+  if (hasBuiltinBrand(record)) {
+    throw invalid('Only plain objects are accepted.', path);
+  }
   let keys: (string | symbol)[];
   try {
     keys = Reflect.ownKeys(record);
@@ -417,6 +569,7 @@ function snapshotRecord(
 function isCrossRealmObjectPrototype(proto: object): boolean {
   try {
     if (Object.getPrototypeOf(proto) !== null) return false;
+    if (reflectApply(hasOwnProperty, proto, [Symbol.toStringTag])) return false;
     const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
     if (
       !ctorDesc ||
@@ -463,20 +616,70 @@ function isCrossRealmObjectPrototype(proto: object): boolean {
  * while returning fresh plain objects/arrays detached from the input.
  */
 export function cloneSnapshotJson<T>(value: T): T {
+  return cloneSnapshotJsonInternal(value, new Set<object>(), 0) as T;
+}
+
+function cloneSnapshotJsonInternal(
+  value: unknown,
+  seen: Set<object>,
+  depth: number
+): unknown {
+  if (depth > MAX_SNAPSHOT_DEPTH) {
+    throw invalid('Input nesting exceeds maximum depth.', 'snapshot');
+  }
   if (value === null || typeof value !== 'object') {
     return value;
   }
+  if (seen.has(value)) {
+    throw invalid('Circular structures are not JSON values.', 'snapshot');
+  }
   if (Array.isArray(value)) {
-    const out: unknown[] = [];
-    for (let i = 0; i < value.length; i += 1) {
-      defineSnapshotProperty(out, i, cloneSnapshotJson(value[i]));
+    const len = value.length;
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      throw invalid('Array length is invalid.', 'snapshot');
     }
-    return out as unknown as T;
+    if (Object.keys(value).length < len) {
+      throw invalid('Sparse arrays are not accepted.', 'snapshot');
+    }
+    seen.add(value);
+    try {
+      const out: unknown[] = [];
+      for (let i = 0; i < len; i += 1) {
+        if (!hasOwnSnapshotField(value, i)) {
+          throw invalid('Sparse arrays are not accepted.', 'snapshot');
+        }
+        defineSnapshotProperty(
+          out,
+          i,
+          cloneSnapshotJsonInternal(value[i], seen, depth + 1)
+        );
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
   }
-  const out: Record<string, unknown> = {};
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    defineSnapshotProperty(out, key, cloneSnapshotJson(record[key]));
+  if (hasBuiltinBrand(value)) {
+    throw invalid('Only plain objects are accepted.', 'snapshot');
   }
-  return out as T;
+  seen.add(value);
+  try {
+    const out: Record<string, unknown> = {};
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      defineSnapshotProperty(
+        out,
+        key,
+        cloneSnapshotJsonInternal(record[key], seen, depth + 1)
+      );
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
