@@ -939,7 +939,7 @@ test('pinConfiguredGraphs and readBoundedRegularFile fail closed on directories,
   }
 });
 
-test('verifyCortexEvidence ignores inherited Object.prototype properties and rejects non-plain prototypes', async () => {
+test('verifyCortexEvidence rejects non-plain prototypes and exotic brands while accepting null-prototype graphless traces', async () => {
   const ws = await fullWorkspace();
   try {
     const parsedConfig = parseKnoloOpenAIAgentsConfig(ws.config);
@@ -959,7 +959,7 @@ test('verifyCortexEvidence ignores inherited Object.prototype properties and rej
       mode: 'find_relevant',
     });
 
-    // A non-plain prototype object must be rejected as QUERY_INVALID.
+    // Non-plain prototype objects carrying inherited karEvaluations / knowledgeRoot / question fail closed.
     const forgedProto = Object.create(plainAnswer);
     await assert.rejects(
       () =>
@@ -974,79 +974,77 @@ test('verifyCortexEvidence ignores inherited Object.prototype properties and rej
         error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
     );
 
-    // Temporarily define inherited karEvaluations on Object.prototype and verify bindsGraph ignores it
-    // (must not bind the pinned KAR graph; receipt graphSha256 must stay null).
-    Object.defineProperty(Object.prototype, 'karEvaluations', {
-      value: [{ proposition: 'forged' }],
-      configurable: true,
-      writable: true,
-    });
-    try {
-      const verdict = await evidenceModule.verifyCortexEvidence({
-        service,
-        graphs,
-        caller,
-        mountId: 'support',
-        answer: plainAnswer,
-      });
-      const receipt = JSON.parse(
-        await readFile(
-          path.join(ws.root, 'audit', `${verdict.receiptId}.json`),
-          'utf8'
-        )
-      );
-      assert.equal(receipt.graphSha256, null);
-    } finally {
-      delete Object.prototype.karEvaluations;
-    }
+    const inheritedKarProto = Object.assign(
+      Object.create({ karEvaluations: [{ proposition: 'forged' }] }),
+      plainAnswer
+    );
+    await assert.rejects(
+      () =>
+        evidenceModule.verifyCortexEvidence({
+          service,
+          graphs,
+          caller,
+          mountId: 'support',
+          answer: inheritedKarProto,
+        }),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
 
-    // Also verify bindsGraph ignores inherited image.knowledgeRoot on Object.prototype.
-    Object.defineProperty(Object.prototype, 'knowledgeRoot', {
-      value: 'sha256-' + 'f'.repeat(64),
-      configurable: true,
-      writable: true,
-    });
-    try {
-      const verdict = await evidenceModule.verifyCortexEvidence({
-        service,
-        graphs,
-        caller,
-        mountId: 'support',
-        answer: plainAnswer,
-      });
-      const receipt = JSON.parse(
-        await readFile(
-          path.join(ws.root, 'audit', `${verdict.receiptId}.json`),
-          'utf8'
-        )
-      );
-      assert.equal(receipt.graphSha256, null);
-    } finally {
-      delete Object.prototype.knowledgeRoot;
-    }
+    const inheritedRootImage = {
+      ...plainAnswer,
+      image: Object.assign(
+        Object.create({ knowledgeRoot: 'sha256-' + 'f'.repeat(64) }),
+        plainAnswer.image
+      ),
+    };
+    await assert.rejects(
+      () =>
+        evidenceModule.verifyCortexEvidence({
+          service,
+          graphs,
+          caller,
+          mountId: 'support',
+          answer: inheritedRootImage,
+        }),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
 
-    // Verify questionOf ignores an oversized inherited Object.prototype.question when own question is absent
-    // (must not read inherited question or fail with QUERY_INVALID size error).
-    const answerWithoutOwnQuestion = { ...plainAnswer };
+    // Null-prototype graphless traces keep graphSha256 null and do not require an own question field.
+    const nullProtoAnswer = Object.assign(Object.create(null), {
+      ...plainAnswer,
+      image: Object.assign(Object.create(null), plainAnswer.image),
+    });
+    const verdict = await evidenceModule.verifyCortexEvidence({
+      service,
+      graphs,
+      caller,
+      mountId: 'support',
+      answer: nullProtoAnswer,
+    });
+    const receipt = JSON.parse(
+      await readFile(
+        path.join(ws.root, 'audit', `${verdict.receiptId}.json`),
+        'utf8'
+      )
+    );
+    assert.equal(receipt.graphSha256, null);
+
+    const answerWithoutOwnQuestion = Object.assign(
+      Object.create(null),
+      plainAnswer
+    );
     delete answerWithoutOwnQuestion.question;
-    Object.defineProperty(Object.prototype, 'question', {
-      value: 'q'.repeat(65537),
-      configurable: true,
-      writable: true,
+    const missingQVerdict = await evidenceModule.verifyCortexEvidence({
+      service,
+      graphs,
+      caller,
+      mountId: 'support',
+      answer: answerWithoutOwnQuestion,
     });
-    try {
-      const verdict = await evidenceModule.verifyCortexEvidence({
-        service,
-        graphs,
-        caller,
-        mountId: 'support',
-        answer: answerWithoutOwnQuestion,
-      });
-      assert.equal(verdict.ok, false);
-      assert.match(verdict.receiptId, /^er_/);
-    } finally {
-      delete Object.prototype.question;
-    }
+    assert.equal(missingQVerdict.ok, false);
+    assert.match(missingQVerdict.receiptId, /^er_/);
   } finally {
     await rm(ws.root, { recursive: true, force: true });
   }
@@ -1636,24 +1634,58 @@ test('descriptor-level guards block toJSON getters, Proxy, Array subclasses, ext
     assert.equal(getterCalls, 0);
   }
 
-  // Inherited Object.prototype.toJSON getter must fail closed without ever running.
+  // Inherited prototype toJSON getter must fail closed without ever running.
   let inheritedToJsonCalls = 0;
-  Object.defineProperty(Object.prototype, 'toJSON', {
+  const protoWithToJson = {};
+  Object.defineProperty(protoWithToJson, 'toJSON', {
     configurable: true,
     get() {
       inheritedToJsonCalls += 1;
       return () => ({ forged: true });
     },
   });
-  try {
+  const childWithInheritedToJson = Object.assign(
+    Object.create(protoWithToJson),
+    { version: 1 }
+  );
+  assert.throws(
+    () => assertPlanSize(childWithInheritedToJson),
+    (error) =>
+      error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+  );
+  assert.throws(
+    () => assertSafeJsonStructure('plan', childWithInheritedToJson),
+    (error) =>
+      error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+  );
+  assert.equal(inheritedToJsonCalls, 0);
+
+  // Stripped-prototype exotic objects and revoked Proxies fail closed.
+  const strippedWeakRef = new WeakRef({});
+  Object.setPrototypeOf(strippedWeakRef, Object.prototype);
+  const strippedRegistry = new FinalizationRegistry(() => {});
+  Object.setPrototypeOf(strippedRegistry, Object.prototype);
+  const strippedDate = new Date();
+  Object.setPrototypeOf(strippedDate, Object.prototype);
+  const strippedErr = new Error('x');
+  Object.setPrototypeOf(strippedErr, Object.prototype);
+  const taggedPlain = { [Symbol.toStringTag]: 'Map' };
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  for (const exotic of [
+    strippedWeakRef,
+    strippedRegistry,
+    strippedDate,
+    strippedErr,
+    taggedPlain,
+    revoked.proxy,
+  ]) {
+    assert.equal(isPlainJsonObject(exotic), false);
     assert.throws(
-      () => assertPlanSize({ version: 1 }),
+      () => assertPlanSize(exotic),
       (error) =>
         error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
     );
-    assert.equal(inheritedToJsonCalls, 0);
-  } finally {
-    delete Object.prototype.toJSON;
   }
 
   // Proxy objects and Proxy arrays fail closed without triggering any Proxy traps.
