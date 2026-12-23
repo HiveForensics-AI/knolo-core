@@ -1,7 +1,12 @@
 import { canonicalize } from './canonicalize.js';
 import { evaluateKarProjection } from './evaluate.js';
 import { createKarSession, evaluateKar, type KarSession } from './session.js';
-import { KarError, type KarEvaluation, type KarResult, type Status } from './types.js';
+import {
+  KarError,
+  type KarEvaluation,
+  type KarResult,
+  type Status,
+} from './types.js';
 import { certificateOf } from './validate.js';
 import type { KarImageInput } from './v5.js';
 
@@ -45,6 +50,12 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -74,8 +85,7 @@ const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
 const WEAK_PROBE: object = {};
 
 type ReadFieldResult =
-  | { ok: true; present: boolean; value: unknown }
-  | { ok: false };
+  { ok: true; present: boolean; value: unknown } | { ok: false };
 
 function readOwnField(record: object, key: string): ReadFieldResult {
   try {
@@ -178,6 +188,22 @@ function hasBuiltinBrand(value: object): boolean {
       // not boxed primitive
     }
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not FinalizationRegistry
+    }
+  }
   if (value instanceof Error) return true;
   return false;
 }
@@ -201,7 +227,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   }
 }
 
-function safeCanonicalize(value: unknown): { ok: true; value: string } | { ok: false } {
+function safeCanonicalize(
+  value: unknown
+): { ok: true; value: string } | { ok: false } {
   try {
     return { ok: true, value: canonicalize(value) };
   } catch {
@@ -261,7 +289,11 @@ export function verifyKar(input: {
     proposition: propositionField.value as string,
     plan: planField.value,
   });
-  return compareClaim(actual, resultField.value, propositionField.value as string);
+  return compareClaim(
+    actual,
+    resultField.value,
+    propositionField.value as string
+  );
 }
 
 /** Recompute the frozen research certificate. This is the differential verifier. */
@@ -443,7 +475,11 @@ function compareClaim(
   > = [
     [planField, actual.plan, 'plan mismatch'],
     [imageField, actual.image, 'image identity mismatch'],
-    [selectedEvidenceField, actual.selectedEvidence, 'selected evidence mismatch'],
+    [
+      selectedEvidenceField,
+      actual.selectedEvidence,
+      'selected evidence mismatch',
+    ],
     [frontiersField, actual.frontiers, 'frontier mismatch'],
     [witnessesField, actual.witnesses, 'witness mismatch'],
   ];
@@ -499,7 +535,11 @@ function mismatchReason(actual: KarResult, claimed: KarResult): string {
   for (const field of RESULT_FIELDS) {
     const actualField = safeCanonicalize(actual[field]);
     const claimedField = safeCanonicalize(claimed[field]);
-    if (actualField.ok && claimedField.ok && actualField.value === claimedField.value) {
+    if (
+      actualField.ok &&
+      claimedField.ok &&
+      actualField.value === claimedField.value
+    ) {
       continue;
     }
     if (field === 'roots' && isPlainRecord(claimed.roots)) {
