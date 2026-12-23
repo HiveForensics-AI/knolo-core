@@ -98,7 +98,33 @@ const SKILL_SUBCOMMAND_FLAGS = new Map([
 export async function runSkillCli(argv) {
   const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
-  if (!sub || sub === 'help' || flags.help) {
+  if (!sub) {
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown skill option "${seenFlags[0]}" without a skill command.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (sub === 'help') {
+    if (positionals.length > 1) {
+      throw new Error(
+        `Unexpected skill argument "${positionals[1]}".\n${USAGE}`
+      );
+    }
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown skill option "${seenFlags[0]}" for help.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (flags.help) {
+    if (!SKILL_SUBCOMMAND_FLAGS.has(sub)) {
+      throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+    }
     console.log(USAGE);
     return;
   }
@@ -122,7 +148,8 @@ export async function runSkillCli(argv) {
   if (sub === 'pack') return packSkill(positionals[1], flags);
   if (sub === 'publish') return publishSkill(positionals[1], flags);
   if (sub === 'install') return installSkill(positionals[1], flags);
-  if (sub === 'search') return searchSkills(positionals.slice(1).join(' '), flags);
+  if (sub === 'search')
+    return searchSkills(positionals.slice(1).join(' '), flags);
   if (sub === 'info') return infoSkill(positionals[1], flags);
   return listSkills(flags);
 }
@@ -157,7 +184,9 @@ export function guidanceError(body) {
     for (const match of body.matchAll(pattern)) {
       const start = Math.max(0, match.index - 20);
       const prefix = body.slice(start, match.index).toLowerCase();
-      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(prefix);
+      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(
+        prefix
+      );
       const tellsYouToDropTheReceipt = /\b(?:cite|include|return)\b/iu.test(
         match[0]
       );
@@ -441,7 +470,9 @@ async function indexInstalledSkill(destRoot, flags) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
   }
-  const status = await spawnBox(box, ['build', '--config', configPath], { env });
+  const status = await spawnBox(box, ['build', '--config', configPath], {
+    env,
+  });
   if (status !== 0) {
     printError(
       `knolo-box build exited with status ${status}. The install was not indexed.`
@@ -459,11 +490,15 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   }
   const next = { ...config };
   const scopes =
-    next.scopes && typeof next.scopes === 'object' && !Array.isArray(next.scopes)
+    next.scopes &&
+    typeof next.scopes === 'object' &&
+    !Array.isArray(next.scopes)
       ? { ...next.scopes }
       : {};
   const skills =
-    scopes.skills && typeof scopes.skills === 'object' && !Array.isArray(scopes.skills)
+    scopes.skills &&
+    typeof scopes.skills === 'object' &&
+    !Array.isArray(scopes.skills)
       ? { ...scopes.skills }
       : {};
   const hadRoots = Array.isArray(skills.roots);
@@ -474,7 +509,9 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   scopes.skills = skills;
   next.scopes = scopes;
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, {
+    mode: 0o600,
+  });
   await chmod(configPath, 0o600);
   return true;
 }
@@ -939,9 +976,9 @@ function coreLoadDetail(error) {
 function coreModuleReady(loaded) {
   return Boolean(
     loaded?.createKnowledgeImageV5 &&
-      loaded.queryKnowledgeImageV5 &&
-      loaded.mountKnowledgeImageV5 &&
-      loaded.knowledgePolicyRootV5
+    loaded.queryKnowledgeImageV5 &&
+    loaded.mountKnowledgeImageV5 &&
+    loaded.knowledgePolicyRootV5
   );
 }
 
@@ -961,7 +998,12 @@ function loadCore() {
 }
 
 const SKILL_ARCHIVE_FORMAT = 'knolo-skill-archive-v1';
-const ARCHIVE_SECTIONS = ['manifest.json', 'SKILL.md', 'policy.json', 'knowledge.v5'];
+const ARCHIVE_SECTIONS = [
+  'manifest.json',
+  'SKILL.md',
+  'policy.json',
+  'knowledge.v5',
+];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 function resolveSkillRegistry(requested, stored) {
@@ -997,7 +1039,9 @@ export function decodeSkillArchive(bytes) {
   const header = readArchiveLine(buffer, offset);
   offset = header.next;
   if (header.line !== SKILL_ARCHIVE_FORMAT) {
-    throw new Error('SKILL_PIN: skill archive format is not a Knolo skill pack.');
+    throw new Error(
+      'SKILL_PIN: skill archive format is not a Knolo skill pack.'
+    );
   }
   const files = {};
   for (const name of ARCHIVE_SECTIONS) {
@@ -1059,7 +1103,12 @@ export async function publishSkillToRegistry(
   try {
     listed = await postJson(
       registryApiUrl(registry, ['skills']),
-      { archiveSha256, url: blobUrl, sizeBytes: archive.length, categories: shelf },
+      {
+        archiveSha256,
+        url: blobUrl,
+        sizeBytes: archive.length,
+        categories: shelf,
+      },
       { fetchImpl, headers: auth }
     );
   } catch (error) {
@@ -1179,20 +1228,28 @@ function assertSkillBlobUrl(value, digest) {
     url.pathname.includes('..') ||
     url.pathname.includes('\\')
   ) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.'
+    );
   }
   const host = url.hostname.toLowerCase();
   const blobHost =
-    host === 'blob.vercel-storage.com' || host.endsWith('.blob.vercel-storage.com');
+    host === 'blob.vercel-storage.com' ||
+    host.endsWith('.blob.vercel-storage.com');
   const privateHost =
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
     host.includes('.private.');
   if (!blobHost || privateHost) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public Vercel Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public Vercel Blob URL.'
+    );
   }
   const pathname = `sha256/${digest}.knolo-skill`;
-  if (url.pathname !== `/${pathname}` && !url.pathname.endsWith(`/${pathname}`)) {
+  if (
+    url.pathname !== `/${pathname}` &&
+    !url.pathname.endsWith(`/${pathname}`)
+  ) {
     throw new Error(`SKILL_HUB: skill pack URL is not locked to ${pathname}.`);
   }
   return url.toString();
@@ -1455,7 +1512,12 @@ export async function infoSkill(id, flags = {}) {
 }
 
 function skillMatches(skill, terms) {
-  const haystack = [skill?.name, skill?.slug, skill?.publisher, skill?.description]
+  const haystack = [
+    skill?.name,
+    skill?.slug,
+    skill?.publisher,
+    skill?.description,
+  ]
     .filter((value) => typeof value === 'string')
     .join('\n')
     .toLowerCase();
@@ -1486,7 +1548,7 @@ function parseArgs(argv) {
     } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--category') {
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --category');
       }
       const current = Array.isArray(flags.category) ? flags.category : [];
@@ -1498,13 +1560,18 @@ function parseArgs(argv) {
       if (!SKILL_VALUE_FLAGS.has(key)) {
         throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
       }
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate skill option "${arg}".\n${USAGE}`);
+      }
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error(`Missing value for --${key}`);
       }
       flags[key] = value;
       seenFlags.push(arg);
       index += 1;
+    } else if (arg.startsWith('-') && arg.length > 1) {
+      throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
     } else positionals.push(arg);
   }
   return { positionals, flags, seenFlags };
