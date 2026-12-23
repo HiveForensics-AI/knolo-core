@@ -19,6 +19,63 @@ const READ_CHUNK_BYTES = 65_536;
 const OPEN_NONBLOCK_RDONLY =
   fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isUint8ArrayValue(value: unknown): boolean {
+  if (!ArrayBuffer.isView(value)) return false;
+  if (!TYPED_ARRAY_TAG) return value instanceof Uint8Array;
+  try {
+    return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyUint8Array(value: unknown): Uint8Array | null {
+  if (!isUint8ArrayValue(value)) return null;
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buffer) === true) return null;
+      } catch {
+        // SharedArrayBuffer does not expose ArrayBuffer.prototype.detached.
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
+  } catch {
+    return null;
+  }
+}
+
 function assertStorePath(store: string): string {
   if (typeof store !== 'string' || !store.trim() || store.includes('\0')) {
     throw new Error('V5 exchange store must be a non-empty string.');
@@ -91,13 +148,14 @@ export async function writeBytesAtomic(
   ) {
     throw new Error('V5 exchange file path must be a non-empty string.');
   }
-  if (!(bytes instanceof Uint8Array)) {
+  const copiedBytes = copyUint8Array(bytes);
+  if (!copiedBytes) {
     throw new TypeError('V5 exchange bytes must be a Uint8Array.');
   }
   await mkdir(path.dirname(filePath), { recursive: true });
   const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, bytes);
+    await writeFile(temp, copiedBytes);
     await renameAtomic(temp, filePath);
   } catch (error) {
     await unlink(temp).catch(() => {});
