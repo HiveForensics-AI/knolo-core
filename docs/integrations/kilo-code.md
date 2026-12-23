@@ -4,7 +4,7 @@ Kilo Code can launch the published Knolo MCP server over stdio. The example is [
 
 Put that `mcp.servers.knolo` entry in the project `kilo.jsonc`. The CLI, VS Code, and JetBrains clients read the same file. Kilo also deep-merges a legacy `opencode.json` when that file is present.
 
-Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Kilo uses. `@knolo/mcp@0.2.5` is the npm release. The server does not listen on a port. There is no remote URL.
+Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Kilo uses. `@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port. There is no remote URL.
 
 `codemode` is `false` so the Knolo tools stay on the tool list. When Kilo prefixes the server name, the session shows `knolo_knolo_search`, `knolo_knolo_get`, `knolo_knolo_verify`, and `knolo_knolo_status`. Those names call `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
 
@@ -17,7 +17,7 @@ Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config 
         "command": [
           "npx",
           "-y",
-          "@knolo/mcp@0.2.5",
+          "@knolo/mcp@0.2.6",
           "--config",
           "/absolute/knolo-mcp.json"
         ],
@@ -38,6 +38,6 @@ A receipt is an integrity check. It does not mean a claim is proven. Verificatio
 
 The server does not download images, write knowledge, or call a model. An unwritable audit directory returns `AUDIT_UNAVAILABLE` and no hits.
 
-Continuous integration starts `npx -y @knolo/mcp@0.2.5 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. It does not install the Kilo Code app. A Kilo Marketplace submission is a separate human step.
+Continuous integration starts `npx -y @knolo/mcp@0.2.6 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. It does not install the Kilo Code app. A Kilo Marketplace submission is a separate human step.
 
 Server configuration is documented in the [`@knolo/mcp` README](../../packages/mcp/README.md).

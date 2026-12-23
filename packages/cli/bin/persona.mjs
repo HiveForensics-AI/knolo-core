@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,7 +82,33 @@ const SUBCOMMAND_FLAGS = new Map([
 export async function runPersonaCli(argv) {
   const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
-  if (!sub || sub === 'help' || flags.help) {
+  if (!sub) {
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown persona option "${seenFlags[0]}" without a persona command.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (sub === 'help') {
+    if (positionals.length > 1) {
+      throw new Error(
+        `Unexpected persona argument "${positionals[1]}".\n${USAGE}`
+      );
+    }
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown persona option "${seenFlags[0]}" for help.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (flags.help) {
+    if (!SUBCOMMAND_FLAGS.has(sub)) {
+      throw new Error(`Unknown persona command "${sub}".\n${USAGE}`);
+    }
     console.log(USAGE);
     return;
   }
@@ -849,6 +875,9 @@ function assertSignature(stored) {
     throw new Error('invalid creator signature');
   }
   const signature = Buffer.from(stored.signature, 'base64');
+  if (signature.toString('base64') !== stored.signature) {
+    throw new Error('PERSONA_SIGNATURE_INVALID: malformed base64 signature.');
+  }
   if (signature.length !== 64 || signature.toString('base64') !== stored.signature) {
     throw new Error('invalid creator signature');
   }
@@ -1186,18 +1215,26 @@ function parseArgs(argv) {
       flags.json = true;
       seenFlags.push('--json');
     } else if (arg === '--dir') {
+      if (flags.dir !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".\n${USAGE}`);
       flags.dir = takeValue(argv, ++index, '--dir');
       seenFlags.push('--dir');
     } else if (arg === '--out') {
+      if (flags.out !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".\n${USAGE}`);
       flags.out = takeValue(argv, ++index, '--out');
       seenFlags.push('--out');
     } else if (arg === '--fixtures') {
+      if (flags.fixtures !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".\n${USAGE}`);
       flags.fixtures = takeValue(argv, ++index, '--fixtures');
       seenFlags.push('--fixtures');
     } else if (arg === '--withdrawn') {
       flags.withdrawn.push(takeValue(argv, ++index, '--withdrawn'));
       seenFlags.push('--withdrawn');
-    } else if (arg.startsWith('--')) throw new Error(`Unknown persona option "${arg}".\n${USAGE}`);
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown persona option "${arg}".\n${USAGE}`);
+    }
     else positionals.push(arg);
   }
   return { positionals, flags, seenFlags };
@@ -1210,11 +1247,25 @@ function parseChatArgs(argv) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--evidence') flags.evidence = true;
-    else if (arg === '--situation') flags.situation = takeValue(argv, ++index, '--situation');
-    else if (arg === '--prompt') flags.prompt = takeValue(argv, ++index, '--prompt');
-    else if (arg === '--model') flags.model = takeValue(argv, ++index, '--model');
-    else if (arg === '--base-url') flags.baseUrl = takeValue(argv, ++index, '--base-url');
-    else if (arg.startsWith('--')) throw new Error(`Unknown persona option "${arg}".`);
+    else if (arg === '--situation') {
+      if (flags.situation !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".`);
+      flags.situation = takeValue(argv, ++index, '--situation');
+    } else if (arg === '--prompt') {
+      if (flags.prompt !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".`);
+      flags.prompt = takeValue(argv, ++index, '--prompt');
+    } else if (arg === '--model') {
+      if (flags.model !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".`);
+      flags.model = takeValue(argv, ++index, '--model');
+    } else if (arg === '--base-url') {
+      if (flags.baseUrl !== undefined)
+        throw new Error(`Duplicate persona option "${arg}".`);
+      flags.baseUrl = takeValue(argv, ++index, '--base-url');
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown persona option "${arg}".`);
+    }
     else positionals.push(arg);
   }
   if (!flags.help && positionals.length > 1) {
@@ -1227,7 +1278,9 @@ function parseChatArgs(argv) {
 
 function takeValue(argv, index, name) {
   const value = argv[index];
-  if (!value || value.startsWith('--')) throw new Error(`Missing ${name}.\n${USAGE}`);
+  if (!value || !value.trim() || value.startsWith('--')) {
+    throw new Error(`Missing ${name}.\n${USAGE}`);
+  }
   return value;
 }
 
@@ -1260,18 +1313,16 @@ function kiteReady(loaded) {
 }
 
 async function loadKite() {
-  const candidate = path.resolve(__dirname, '../../core/dist/kite/index.js');
   try {
-    const loaded = await import(pathToFileURL(candidate).href);
-    if (kiteReady(loaded)) return loaded;
-  } catch {
-    // An installed package does not have the checkout dist path.
+    return await loadCoreModule(
+      [path.resolve(__dirname, '../../core/dist/kite/index.js'), '@knolo/core/kite'],
+      kiteReady
+    );
+  } catch (error) {
+    const detail =
+      error instanceof Error ? error.message : 'module did not export the KITE API';
+    throw new Error(
+      `Could not load @knolo/core/kite. Build packages/core first. (${detail})`
+    );
   }
-  try {
-    const loaded = await import('@knolo/core/kite');
-    if (kiteReady(loaded)) return loaded;
-  } catch {
-    // The package fallback is absent until core is installed.
-  }
-  throw new Error('Could not load @knolo/core/kite. Build packages/core first.');
 }
