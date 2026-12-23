@@ -1,3 +1,18 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+function safeHasOwn(value: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
 import { verifyCortexAnswer } from '@knolo/core/cortex';
 import { evaluateKar, verifyKar, verifyKarDossier } from '@knolo/core/kar';
 import {
@@ -54,25 +69,25 @@ export function requireGraph(
 }
 
 function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return safeHasOwn(value, key);
 }
 
 // A trace from a session with a bound graph has knowledgeRoot in its image
 // identity, even when no KAR evaluation ran. It verifies only with the graph.
 function bindsGraph(answer: unknown): boolean {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+  if (!answer || typeof answer !== 'object' || safeIsArray(answer))
     return false;
   const record = answer as Record<string, unknown>;
   if (
     hasOwn(record, 'karEvaluations') &&
-    Array.isArray(record.karEvaluations) &&
+    safeIsArray(record.karEvaluations) &&
     record.karEvaluations.length > 0
   ) {
     return true;
   }
   if (!hasOwn(record, 'image')) return false;
   const image = record.image;
-  if (!image || typeof image !== 'object' || Array.isArray(image)) return false;
+  if (!image || typeof image !== 'object' || safeIsArray(image)) return false;
   return (
     hasOwn(image, 'knowledgeRoot') &&
     typeof (image as Record<string, unknown>).knowledgeRoot === 'string'
@@ -84,7 +99,7 @@ function questionOf(answer: unknown, supplied: string | undefined): string {
   if (
     answer &&
     typeof answer === 'object' &&
-    !Array.isArray(answer) &&
+    !safeIsArray(answer) &&
     hasOwn(answer, 'question') &&
     typeof (answer as Record<string, unknown>).question === 'string'
   ) {
