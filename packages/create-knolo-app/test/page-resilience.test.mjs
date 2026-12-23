@@ -9,7 +9,7 @@ const pagePath = fileURLToPath(
   new URL('../template/app/page.js', import.meta.url)
 );
 
-function mountHome(fetchImpl) {
+function mountHome(fetchImpl, extraGlobals = {}) {
   const source = readFileSync(pagePath, 'utf8');
   const transpiled = ts.transpileModule(source, {
     compilerOptions: {
@@ -49,8 +49,10 @@ function mountHome(fetchImpl) {
     },
     React,
     fetch: fetchImpl,
+    ...extraGlobals,
   };
-  vm.runInNewContext(transpiled, sandbox, { filename: pagePath });
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(transpiled, ctx, { filename: pagePath });
   const Home = mod.exports.default;
 
   function render() {
@@ -78,7 +80,7 @@ function mountHome(fetchImpl) {
     return (node.children ?? []).map(collectText).join('');
   }
 
-  return { render, findNode, collectText };
+  return { render, findNode, collectText, ctx };
 }
 
 test('starter chat page surfaces HTTP status for non-JSON or null error responses instead of network error', async () => {
@@ -201,4 +203,140 @@ test('starter chat page renders valid assistant responses and formatted hit scor
   assert.match(rendered, /Citations show provenance\./);
   assert.match(rendered, /Citations \(docs\/citations\.md\).*score 0\.912/);
   assert.match(rendered, /Every answer points to a source\./);
+});
+
+test('starter chat page isRecord rejects built-in objects, prototype-stripped Errors, custom prototypes, and revoked Proxies while accepting null-prototype records', async () => {
+  let nextPayload = null;
+  const app = mountHome(
+    async () =>
+      new Response('placeholder', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    {
+      JSON: {
+        parse: () => nextPayload,
+        stringify: JSON.stringify,
+      },
+    }
+  );
+
+  const invalidPayloads = vm.runInContext(
+    `(() => {
+      const strippedErrObj = Object.assign(
+        Object.setPrototypeOf(new Error('boom'), Object.prototype),
+        { answer: 'bad', hits: [] }
+      );
+      const strippedErrNull = Object.assign(
+        Object.setPrototypeOf(new Error('boom'), null),
+        { answer: 'bad', hits: [] }
+      );
+      const spoofedTagErr = Object.defineProperty(
+        Object.assign(
+          Object.setPrototypeOf(new Error('boom'), Object.prototype),
+          { answer: 'bad', hits: [] }
+        ),
+        Symbol.toStringTag,
+        { value: 'Object', configurable: true }
+      );
+      const customProto = Object.assign(
+        Object.create({ answer: 'bad', hits: [] }),
+        { answer: 'bad', hits: [] }
+      );
+      return [
+        Object.assign(new Date(), { answer: 'bad', hits: [] }),
+        Object.assign(new Map(), { answer: 'bad', hits: [] }),
+        Object.assign(new Set(), { answer: 'bad', hits: [] }),
+        Object.assign(new RegExp('a'), { answer: 'bad', hits: [] }),
+        Object.assign(new Error('boom'), { answer: 'bad', hits: [] }),
+        strippedErrObj,
+        strippedErrNull,
+        spoofedTagErr,
+        customProto,
+      ];
+    })()`,
+    app.ctx
+  );
+
+  for (const bad of invalidPayloads) {
+    nextPayload = bad;
+    let tree = app.render();
+    app
+      .findNode(tree, (n) => n.type === 'input')
+      .props.onChange({ target: { value: 'probe' } });
+    tree = app.render();
+    await app
+      .findNode(tree, (n) => n.type === 'form')
+      .props.onSubmit({ preventDefault() {} });
+    tree = app.render();
+    const errorNode = app.findNode(
+      tree,
+      (n) => n.type === 'p' && n.props.className === 'error'
+    );
+    assert.ok(errorNode, 'expected built-in/exotic payload to be rejected');
+    assert.match(app.collectText(errorNode), /Invalid response from server/);
+  }
+
+  // Built-in objects inside hits are filtered out while null-prototype records pass.
+  nextPayload = vm.runInContext(
+    `(() => {
+      const revokedHit = Proxy.revocable(
+        { title: 'Revoked', path: 'docs/r.md', score: 0.9, snippet: 'R' },
+        {}
+      );
+      revokedHit.revoke();
+      const nullProtoHit = Object.assign(Object.create(null), {
+        title: 'NullProto',
+        path: 'docs/n.md',
+        score: 0.75,
+        snippet: 'Null prototype hit',
+      });
+      return Object.assign(Object.create(null), {
+        answer: 'Filtered cleanly.',
+        hits: [
+          Object.assign(new Date(), { title: 'DateHit', score: 1, snippet: 'D' }),
+          Object.setPrototypeOf(new Error('e'), Object.prototype),
+          revokedHit.proxy,
+          nullProtoHit,
+        ],
+      });
+    })()`,
+    app.ctx
+  );
+
+  let tree = app.render();
+  app
+    .findNode(tree, (n) => n.type === 'input')
+    .props.onChange({ target: { value: 'valid null proto' } });
+  tree = app.render();
+  await app
+    .findNode(tree, (n) => n.type === 'form')
+    .props.onSubmit({ preventDefault() {} });
+  tree = app.render();
+  const rendered = app.collectText(tree);
+  assert.match(rendered, /Filtered cleanly\./);
+  assert.match(rendered, /NullProto \(docs\/n\.md\).*score 0\.750/);
+  assert.doesNotMatch(rendered, /DateHit/);
+  assert.doesNotMatch(rendered, /Revoked/);
+
+  // A revoked Proxy passed as hits fails closed to an empty hits list without surfacing a network error.
+  nextPayload = vm.runInContext(
+    `(() => {
+      const revokedHits = Proxy.revocable([], {});
+      revokedHits.revoke();
+      return { answer: 'Revoked hits handled.', hits: revokedHits.proxy };
+    })()`,
+    app.ctx
+  );
+  tree = app.render();
+  app
+    .findNode(tree, (n) => n.type === 'input')
+    .props.onChange({ target: { value: 'revoked hits' } });
+  tree = app.render();
+  await app
+    .findNode(tree, (n) => n.type === 'form')
+    .props.onSubmit({ preventDefault() {} });
+  tree = app.render();
+  assert.match(app.collectText(tree), /Revoked hits handled\./);
+  assert.doesNotMatch(app.collectText(tree), /Network error/);
 });
