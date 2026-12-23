@@ -70,4 +70,60 @@ test('asciiTokens handles non-strings cleanly and selectCover fails closed on in
     new Map()
   );
   assert.equal(badVisits.status, 'PLAN_INVALID');
+
+  const validFloors = { F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' };
+
+  const negZeroCardinality = selectCover(
+    { ...basePlan, floors: validFloors, cardinalityBound: -0 },
+    [],
+    new Map()
+  );
+  assert.equal(negZeroCardinality.status, 'PLAN_INVALID');
+
+  const negZeroVisits = selectCover(
+    {
+      ...basePlan,
+      floors: validFloors,
+      bounds: { ...basePlan.bounds, maxCoverVisits: -0 },
+    },
+    [],
+    new Map()
+  );
+  assert.equal(negZeroVisits.status, 'PLAN_INVALID');
+
+  const posZeroCardinality = selectCover(
+    { ...basePlan, floors: validFloors, cardinalityBound: 0 },
+    [],
+    new Map()
+  );
+  assert.notEqual(posZeroCardinality.status, 'PLAN_INVALID');
+
+  const posZeroVisits = selectCover(
+    {
+      ...basePlan,
+      floors: validFloors,
+      bounds: { ...basePlan.bounds, maxCoverVisits: 0 },
+    },
+    [],
+    new Map()
+  );
+  assert.equal(posZeroVisits.status, 'SEARCH_BOUND_EXCEEDED');
+
+  const revokedFloors = Proxy.revocable({}, {});
+  revokedFloors.revoke();
+  assert.equal(
+    selectCover({ ...basePlan, floors: revokedFloors.proxy }, [], new Map()).status,
+    'PLAN_INVALID'
+  );
+
+  const revokedBounds = Proxy.revocable({}, {});
+  revokedBounds.revoke();
+  assert.equal(
+    selectCover(
+      { ...basePlan, floors: validFloors, bounds: revokedBounds.proxy },
+      [],
+      new Map()
+    ).status,
+    'PLAN_INVALID'
+  );
 });

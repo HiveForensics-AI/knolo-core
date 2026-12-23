@@ -232,11 +232,27 @@ function betterExp1(
 export function selectCover(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>): CoverOutcome {
   const micros = {} as Record<Frontier, number>;
   let invalidFloor = false;
+  let floors: Plan['floors'] | undefined;
+  let cardinalityBound: unknown;
+  let maxCoverVisits: unknown;
+  try {
+    floors = plan.floors;
+    cardinalityBound = plan.cardinalityBound;
+    maxCoverVisits = plan.bounds?.maxCoverVisits;
+  } catch {
+    invalidFloor = true;
+  }
   for (const frontier of FRONTIERS) {
-    const rawFloor =
-      plan.floors && HAS_OWN.call(plan.floors, frontier)
-        ? plan.floors[frontier]
-        : undefined;
+    let rawFloor: unknown;
+    try {
+      rawFloor =
+        floors && typeof floors === 'object' && HAS_OWN.call(floors, frontier)
+          ? floors[frontier]
+          : undefined;
+    } catch {
+      invalidFloor = true;
+      rawFloor = undefined;
+    }
     const parsed = typeof rawFloor === 'string' ? floorMicros(rawFloor) : null;
     if (parsed === null) {
       invalidFloor = true;
@@ -247,12 +263,14 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
   }
   if (
     invalidFloor ||
-    typeof plan.cardinalityBound !== 'number' ||
-    !Number.isSafeInteger(plan.cardinalityBound) ||
-    plan.cardinalityBound < 0 ||
-    typeof plan.bounds?.maxCoverVisits !== 'number' ||
-    !Number.isSafeInteger(plan.bounds.maxCoverVisits) ||
-    plan.bounds.maxCoverVisits < 0
+    typeof cardinalityBound !== 'number' ||
+    !Number.isSafeInteger(cardinalityBound) ||
+    Object.is(cardinalityBound, -0) ||
+    cardinalityBound < 0 ||
+    typeof maxCoverVisits !== 'number' ||
+    !Number.isSafeInteger(maxCoverVisits) ||
+    Object.is(maxCoverVisits, -0) ||
+    maxCoverVisits < 0
   ) {
     return finish(plan, 'PLAN_INVALID', [], zeroPairs(plan), micros);
   }
@@ -267,12 +285,12 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
     pool = [...best.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  const limit = plan.bounds.maxCoverVisits;
+  const limit = maxCoverVisits;
   let visits = 0;
   const exceed = (): CoverOutcome => finish(plan, 'SEARCH_BOUND_EXCEEDED', [], zeroPairs(plan), micros);
 
   if (plan.profile === 'minimum-cover') {
-    const maxSize = Math.min(plan.cardinalityBound, pool.length);
+    const maxSize = Math.min(cardinalityBound, pool.length);
     for (let size = 0; size <= maxSize; size += 1) {
       for (const combo of combinations(pool, size)) {
         visits += 1;
@@ -285,7 +303,7 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
   }
 
   let best: { combo: Candidate[]; pairs: Record<Frontier, CoveragePair>; counts: Record<Frontier, number> } | null = null;
-  const maxSize = Math.min(plan.cardinalityBound, pool.length);
+  const maxSize = Math.min(cardinalityBound, pool.length);
   for (let size = 0; size <= maxSize; size += 1) {
     const feasibleAtSize: { combo: Candidate[]; pairs: Record<Frontier, CoveragePair>; counts: Record<Frontier, number> }[] = [];
     for (const combo of combinations(pool, size)) {
