@@ -30,6 +30,20 @@ fn push_section(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 #[test]
+fn empty_legacy_pack_mounts() {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":0,\"blocks\":0,\"terms\":0,\"avgBlockLen\":0}}";
+    let lexicon = b"[]";
+    let blocks = b"[]";
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    push_section(&mut bytes, blocks);
+    let pack = mount_pack_from_bytes(&bytes).expect("empty pack should mount");
+    assert!(pack.blocks.is_empty());
+}
+
+#[test]
 fn mounts_pack_and_exposes_meta() {
     let bytes = build_test_pack_bytes();
     let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
