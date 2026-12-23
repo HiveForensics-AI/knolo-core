@@ -134,7 +134,9 @@ export async function readArtifact(tempPath) {
     if (bytes.byteLength > MAX_ARTIFACT_BYTES) {
       throw new Error('Artifact exceeds Hub’s 250 MB limit.');
     }
-    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    return copy;
   } finally {
     await handle.close();
   }

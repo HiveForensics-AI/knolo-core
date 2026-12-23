@@ -26,6 +26,9 @@ test('readArtifact, stageCachedArtifact, and installCachedArtifact validate path
     writeFileSync(src, Buffer.from([1, 2, 3, 4]));
     const loaded = await readArtifact(src);
     assert.deepEqual(loaded, new Uint8Array([1, 2, 3, 4]));
+    assert.equal(loaded.byteOffset, 0);
+    assert.equal(loaded.buffer.byteLength, 4);
+    assert.equal(Buffer.isBuffer(loaded), false);
 
     const cacheTarget = path.join(dir, 'cache', 'pack.bin');
     const installed = await installCachedArtifact(src, cacheTarget);
