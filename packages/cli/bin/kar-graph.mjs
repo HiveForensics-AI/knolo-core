@@ -192,68 +192,67 @@ async function validateCommand(authoring, flags) {
   }
 }
 
+function ownSafe(record, key) {
+  if (!record || typeof record !== 'object') return undefined;
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownArraySafe(record, key) {
+  const value = ownSafe(record, key);
+  try {
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+export function extractInspectCollections(graph) {
+  const nested = ownSafe(graph, 'graph');
+  const committed = nested !== undefined ? nested : graph;
+  const bindings = ownArraySafe(committed, 'bindings');
+  const relations = ownArraySafe(committed, 'relations');
+  const authorities = [];
+  const froms = [];
+  const untils = [];
+  const reqSet = new Set();
+  for (const binding of bindings) {
+    if (!binding || typeof binding !== 'object') continue;
+    const auth = ownSafe(binding, 'authority');
+    if (typeof auth === 'number' && Number.isSafeInteger(auth) && !Object.is(auth, -0)) {
+      authorities.push(auth);
+    }
+    const validFrom = ownSafe(binding, 'validFrom');
+    if (typeof validFrom === 'string') froms.push(validFrom);
+    const validUntil = ownSafe(binding, 'validUntil');
+    if (typeof validUntil === 'string') untils.push(validUntil);
+    for (const req of ownArraySafe(binding, 'requirements')) {
+      reqSet.add(req);
+    }
+  }
+  froms.sort();
+  untils.sort();
+  const requirements = [...reqSet].sort();
+  const symbolSet = new Set();
+  for (const relation of relations) {
+    const symbol = ownSafe(relation, 'relation');
+    if (typeof symbol === 'string') symbolSet.add(symbol);
+  }
+  const symbols = [...symbolSet].sort();
+  return { committed, bindings, relations, authorities, froms, untils, requirements, symbols };
+}
+
 async function inspectCommand(authoring, positionals, flags) {
   const file = positionals[1] ?? flags.graph;
   if (!file) throw new Error('Missing graph path');
   const graph = readJson(file);
   const quality = authoring.inspectCegQuality(graph);
   if (!quality.ok) return fail(flags, quality.diagnostics);
-  const committed =
-    graph && typeof graph === 'object' && Object.hasOwn(graph, 'graph')
-      ? graph.graph
-      : graph;
-  const bindings =
-    committed &&
-    typeof committed === 'object' &&
-    Object.hasOwn(committed, 'bindings') &&
-    Array.isArray(committed.bindings)
-      ? committed.bindings
-      : [];
-  const relations =
-    committed &&
-    typeof committed === 'object' &&
-    Object.hasOwn(committed, 'relations') &&
-    Array.isArray(committed.relations)
-      ? committed.relations
-      : [];
-  const authorities = [];
-  for (const binding of bindings) {
-    if (!binding || typeof binding !== 'object') continue;
-    const auth = Object.hasOwn(binding, 'authority') ? binding.authority : undefined;
-    if (typeof auth === 'number' && Number.isSafeInteger(auth) && !Object.is(auth, -0)) {
-      authorities.push(auth);
-    }
-  }
-  const froms = bindings
-    .map((binding) => (binding && typeof binding === 'object' && Object.hasOwn(binding, 'validFrom') ? binding.validFrom : undefined))
-    .filter((value) => typeof value === 'string')
-    .sort();
-  const untils = bindings
-    .map((binding) => (binding && typeof binding === 'object' && Object.hasOwn(binding, 'validUntil') ? binding.validUntil : undefined))
-    .filter((value) => typeof value === 'string')
-    .sort();
-  const requirements = [
-    ...new Set(
-      bindings.flatMap((binding) => {
-        const reqs =
-          binding && typeof binding === 'object' && Object.hasOwn(binding, 'requirements')
-            ? binding.requirements
-            : undefined;
-        return Array.isArray(reqs) ? reqs : [];
-      })
-    ),
-  ].sort();
-  const symbols = [
-    ...new Set(
-      relations
-        .map((relation) =>
-          relation && typeof relation === 'object' && Object.hasOwn(relation, 'relation')
-            ? relation.relation
-            : undefined
-        )
-        .filter((value) => typeof value === 'string')
-    ),
-  ].sort();
+  const { committed, authorities, froms, untils, requirements, symbols } =
+    extractInspectCollections(graph);
   let freshness = null;
   if (flags.image) {
     freshness = authoring.checkCegFreshness({ image: readBytes(flags.image), graph });
@@ -510,16 +509,21 @@ function buildPathFor(out) {
 }
 
 function required(flags, name) {
-  if (
-    !flags ||
-    typeof flags !== 'object' ||
-    !Object.hasOwn(flags, name) ||
-    typeof flags[name] !== 'string' ||
-    flags[name].trim().length === 0
-  ) {
+  if (!flags || typeof flags !== 'object') {
     throw new Error(`Missing --${name}`);
   }
-  return flags[name];
+  let hasFlag;
+  let value;
+  try {
+    hasFlag = Object.hasOwn(flags, name);
+    value = hasFlag ? flags[name] : undefined;
+  } catch {
+    throw new Error(`Missing --${name}`);
+  }
+  if (!hasFlag || typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`Missing --${name}`);
+  }
+  return value;
 }
 
 function resolve(file) {

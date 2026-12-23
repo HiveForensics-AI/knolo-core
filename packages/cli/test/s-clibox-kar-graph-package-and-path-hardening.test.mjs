@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { runKarAuthoring } from '../bin/kar-graph.mjs';
+import { extractInspectCollections, runKarAuthoring } from '../bin/kar-graph.mjs';
 
 test('runKarAuthoring rejects inherited flags, blank required flags, and NUL-byte package paths', async () => {
   const inheritedFlags = Object.create({
@@ -30,4 +30,42 @@ test('kar-graph guards package entry names against traversal/symlinks and handle
   assert.equal(source.includes('resolveUserPath(file)'), true);
   assert.equal(source.includes('isSymbolicLink()'), true);
   assert.equal(source.includes('/\\.json$/i.test(out)'), true);
+});
+
+test('kar-graph inspect collection extraction catches revoked Proxy bindings, relations, requirements, and flags', async () => {
+  const { proxy: revokedBindings, revoke: revokeB } = Proxy.revocable([], {});
+  const { proxy: revokedRelations, revoke: revokeR } = Proxy.revocable([], {});
+  const { proxy: revokedReqs, revoke: revokeQ } = Proxy.revocable(['req-a'], {});
+  revokeB();
+  revokeR();
+  revokeQ();
+
+  const fromRevokedLists = extractInspectCollections({
+    graph: {
+      bindings: revokedBindings,
+      relations: revokedRelations,
+    },
+  });
+  assert.deepEqual(fromRevokedLists.bindings, []);
+  assert.deepEqual(fromRevokedLists.relations, []);
+  assert.deepEqual(fromRevokedLists.requirements, []);
+  assert.deepEqual(fromRevokedLists.symbols, []);
+
+  const fromRevokedReqs = extractInspectCollections({
+    bindings: [{ authority: 2, requirements: revokedReqs }],
+    relations: [{ relation: 'supports' }],
+  });
+  assert.deepEqual(fromRevokedReqs.authorities, [2]);
+  assert.deepEqual(fromRevokedReqs.requirements, []);
+  assert.deepEqual(fromRevokedReqs.symbols, ['supports']);
+
+  const { proxy: revokedFlags, revoke: revokeFlags } = Proxy.revocable(
+    { source: 'a.ceg.yaml' },
+    {}
+  );
+  revokeFlags();
+  await assert.rejects(
+    () => runKarAuthoring('graph', ['build'], revokedFlags),
+    /Missing --source/
+  );
 });
