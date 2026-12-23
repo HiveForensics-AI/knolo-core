@@ -108,4 +108,38 @@ test('calibrateReflexCapabilityV1 rejects prototype-stripped Error with spoofed 
     () => calibrateReflexCapabilityV1(badObs, cfg),
     /Invalid Reflex ablation observation schema/
   );
+
+  // Plain prototype-stripped Error (no spoofed tag) and custom null-proto tag spoof fail closed.
+  const plainStrippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('plain-err'), null),
+    cfg
+  );
+  assert.throws(
+    () => calibrateReflexCapabilityV1(obs, plainStrippedErr),
+    /Calibration config must be an object/
+  );
+  const protoSpoofedErr = Object.assign(
+    Object.setPrototypeOf(
+      new Error('proto-spoofed'),
+      Object.create(null, { [Symbol.toStringTag]: { value: 'Object' } })
+    ),
+    cfg
+  );
+  assert.throws(
+    () => calibrateReflexCapabilityV1(obs, protoSpoofedErr),
+    /Calibration config must be an object/
+  );
+
+  // Brand checks must never invoke enumerable getters (no structuredClone fallback).
+  let getterReads = 0;
+  const getterCfg = makeConfig();
+  Object.defineProperty(getterCfg, 'l2', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      return 1;
+    },
+  });
+  calibrateReflexCapabilityV1(obs, getterCfg);
+  assert.equal(getterReads, 1);
 });

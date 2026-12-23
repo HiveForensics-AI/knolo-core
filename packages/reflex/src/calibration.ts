@@ -200,12 +200,11 @@ function isNonEmptyUtf8Text(value: unknown): value is string {
 
 const BRAND_REFLECT_APPLY = Reflect.apply;
 const BRAND_GET_PROTO = Object.getPrototypeOf;
+const BRAND_HAS_OWN = Object.prototype.hasOwnProperty;
 const BRAND_OBJ_TO_STRING = Object.prototype.toString;
 const BRAND_ERROR_IS_ERROR = (
   Error as unknown as { isError?: (v: unknown) => boolean }
 ).isError;
-const BRAND_STRUCTURED_CLONE =
-  typeof structuredClone === 'function' ? structuredClone : undefined;
 const BRAND_WEAK_PROBE = {};
 const BRAND_NOOP = (): void => {};
 
@@ -252,6 +251,12 @@ const BRAND_URL_HREF =
   typeof URL === 'function'
     ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
     : undefined;
+const BRAND_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const BRAND_FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 
 const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   [Date.prototype.getTime, []],
@@ -260,6 +265,14 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
   [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
   [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  ...(BRAND_WEAK_REF_DEREF
+    ? ([[BRAND_WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(BRAND_FINALIZATION_UNREGISTER
+    ? ([[BRAND_FINALIZATION_UNREGISTER, [BRAND_WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
   [String.prototype.valueOf, []],
   [Number.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],
@@ -278,28 +291,17 @@ const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
 function hasErrorIntrinsicBrand(value: object): boolean {
   if (value instanceof Error) return true;
   if (BRAND_IS_NATIVE_ERROR) return BRAND_IS_NATIVE_ERROR(value);
+  let cur: object | null = value;
+  while (cur !== null && cur !== Object.prototype) {
+    if (BRAND_REFLECT_APPLY(BRAND_HAS_OWN, cur, [Symbol.toStringTag])) {
+      return true;
+    }
+    cur = BRAND_GET_PROTO(cur);
+  }
   if (
     BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) === '[object Error]'
   ) {
     return true;
-  }
-  if (BRAND_STRUCTURED_CLONE) {
-    const descs = Object.getOwnPropertyDescriptors(value);
-    let hasAccessor = false;
-    for (const k of Reflect.ownKeys(descs)) {
-      const d = (descs as Record<PropertyKey, PropertyDescriptor>)[k];
-      if (d && (typeof d.get === 'function' || typeof d.set === 'function')) {
-        hasAccessor = true;
-        break;
-      }
-    }
-    if (!hasAccessor) {
-      try {
-        if (BRAND_STRUCTURED_CLONE(value) instanceof Error) return true;
-      } catch {
-        // Uncloneable own property; fall through
-      }
-    }
   }
   return false;
 }
