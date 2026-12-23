@@ -190,6 +190,13 @@ function sessionTimestamp(value: string) {
   return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
+function sourceSlices(text: string, markdown: boolean, digest: Hash) {
+  // Previous pins can span the next section even when the source is unchanged.
+  return sliceText(text, markdown, () =>
+    digest.update('\0box:list-fence-v1\0')
+  );
+}
+
 async function collectFiles(
   config: BoxConfig,
   scope: 'files' | 'skills' | 'memory'
@@ -243,7 +250,7 @@ async function collectFiles(
     digest.update(text);
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    for (const slice of sourceSlices(text, markdown, digest)) {
       chunks.push({
         scope,
         source: file.source,
@@ -337,7 +344,7 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
-    for (const slice of sliceText(text, true)) {
+    for (const slice of sourceSlices(text, true, digest)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',
