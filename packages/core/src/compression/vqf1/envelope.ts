@@ -35,11 +35,170 @@ export type VqfEncodedEnvelope = {
   statistics: VqfEnvelopeStatistics;
 };
 
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof (Error as unknown as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError(v: unknown): boolean }).isError
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BOXED_VALUE_OF = [
+  Boolean.prototype.valueOf,
+  Number.prototype.valueOf,
+  String.prototype.valueOf,
+  Symbol.prototype.valueOf,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype.valueOf] : []),
+];
+const PROBE_OBJ = {};
+const NOOP = (): void => {};
+
+function hasExoticBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  if (OWN.call(value, Symbol.toStringTag)) return true;
+  if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REGEXP_SOURCE.call(value);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  try {
+    MAP_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    SET_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    WEAK_MAP_HAS.call(value, PROBE_OBJ);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, PROBE_OBJ);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try {
+      DATA_VIEW_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, PROBE_OBJ);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of BOXED_VALUE_OF) {
+    try {
+      fn.call(value);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
     return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  }
 }
 
 function isSupportedCodecKind(codecKind: unknown): codecKind is number {

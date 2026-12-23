@@ -68,24 +68,35 @@ test('encodeVqfEnvelope rejects non-plain options and non-boolean sourceSpans', 
   );
 });
 
-test('encodeVqfEnvelope ignores prototype-inherited sourceSpans', () => {
+test('encodeVqfEnvelope rejects prototype-stripped exotic built-ins, revoked Proxies, and custom prototypes without global prototype mutation', () => {
   const objectPayload = segmentPayload(1);
-  const baseline = encodeVqfEnvelope(VQF_OBJECT_CODEC_KIND, objectPayload, {});
-  const key = 'sourceSpans';
-  Object.defineProperty(Object.prototype, key, {
-    value: false,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    const withInherited = encodeVqfEnvelope(
-      VQF_OBJECT_CODEC_KIND,
-      objectPayload,
-      {}
+  const strippedErr = Object.setPrototypeOf(new Error('x'), null);
+  const spoofedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    { [Symbol.toStringTag]: 'Object', sourceSpans: false }
+  );
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const customNullParent = Object.create(
+    Object.assign(Object.create(null), { sourceSpans: false })
+  );
+  for (const bad of [
+    strippedErr,
+    spoofedErr,
+    strippedWeakRef,
+    strippedRegistry,
+    revoked,
+    customNullParent,
+  ]) {
+    assert.throws(
+      () => encodeVqfEnvelope(VQF_OBJECT_CODEC_KIND, objectPayload, bad),
+      /options/i
     );
-    assert.deepEqual(withInherited.bytes, baseline.bytes);
-  } finally {
-    delete Object.prototype[key];
   }
 });
 
