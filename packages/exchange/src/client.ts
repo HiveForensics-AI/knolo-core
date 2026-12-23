@@ -679,7 +679,7 @@ function requireHttpsBase(value: string, message: string): string {
 
 function httpFailure(status: number, body: Uint8Array): Error {
   try {
-    const parsed = JSON.parse(Buffer.from(body).toString('utf8')) as {
+    const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as {
       error?: string;
     };
     if (parsed.error) return new Error(parsed.error);
