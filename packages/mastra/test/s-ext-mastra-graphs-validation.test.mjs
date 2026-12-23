@@ -114,13 +114,29 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
     id: 'm1',
     agents: ['agent-1'],
   });
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [inheritedMount],
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+  const nullProtoMount = Object.assign(Object.create(null), {
+    id: 'm1',
+    agents: ['agent-1'],
+  });
   assert.equal(
     (
       await pinConfiguredGraphs(
         {
           agentId: 'agent-1',
           maxImageBytes: 1024 * 1024,
-          mounts: [inheritedMount],
+          mounts: [nullProtoMount],
         },
         service
       )
