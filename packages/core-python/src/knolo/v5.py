@@ -366,12 +366,15 @@ def _compare_query_objects(left: KnowledgeObjectV5, right: KnowledgeObjectV5, or
     return _compare_utf8(left.id, right.id)
 
 
+_ABSENT = object()
+
+
 def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
     if field == "id":
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return obj.meta.get(field[5:], _ABSENT)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
