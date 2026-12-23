@@ -62,4 +62,28 @@ test('validatePlan rejects impossible calendar asOf dates, -0 integers, inherite
   );
   assert.equal(validatePlan(strippedErr), null);
   assert.equal(validatePlan(Object.assign(new Date(), basePlan())), null);
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), basePlan()),
+    Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), basePlan()),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), basePlan()),
+    Object.assign(Object.setPrototypeOf(rejected, null), basePlan()),
+  ];
+  for (const exotic of strippedExotics) {
+    assert.equal(validatePlan(exotic), null);
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.equal(validatePlan(revoked.proxy), null);
+  assert.equal(
+    validatePlan(
+      basePlan({
+        requirements: { F_S: revoked.proxy, F_O: [], F_Q: [], F_T: [], F_A: [] },
+      })
+    ),
+    null
+  );
 });
