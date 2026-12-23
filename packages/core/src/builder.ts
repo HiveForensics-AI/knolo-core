@@ -21,6 +21,33 @@ import {
   type AnalyzerProfile,
 } from './analyzer.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type BuildInputDoc = {
   id?: string;
   heading?: string;
@@ -234,7 +261,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     Reflect.ownKeys(value);
     if (hasExoticOrBuiltinBrand(value)) return false;
     const proto = BRAND_GET_PROTO(value);
-    return proto === null || proto === Object.prototype || isPlainObject(proto);
+    return (proto === null || proto === Object.prototype || isPlainObject(proto)) && !isWeakRefOrFinalizationRegistry(value);
   } catch {
     return false;
   }
