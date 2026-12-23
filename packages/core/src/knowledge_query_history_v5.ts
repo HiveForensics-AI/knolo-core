@@ -351,6 +351,14 @@ function hasExoticBrand(value: object): boolean {
   if (BIGINT_VALUE_OF) {
     try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
   }
+  const globals = globalThis as unknown as {
+    WeakRef?: { prototype: { deref: () => unknown } };
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  };
+  try { globals.WeakRef!.prototype.deref.call(value); return true; } catch { /* not WeakRef */ }
+  try { globals.FinalizationRegistry!.prototype.unregister.call(value, {}); return true; } catch { /* not FinalizationRegistry */ }
   return false;
 }
 
@@ -406,7 +414,12 @@ function scalar(value: unknown): null | boolean | number | string { if (isScalar
 function isScalar(value: unknown): value is null | boolean | number | string { return value === null || typeof value === 'boolean' || isSafeIntegerNoNegZero(value) || typeof value === 'string'; }
 function hasOwn(record: object, key: PropertyKey): boolean { return HAS_OWN.call(record, key); }
 function own(record: object, key: string): unknown { return hasOwn(record, key) ? (record as Record<string, unknown>)[key] : undefined; }
-function isPlainObject(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) return false; const proto = Object.getPrototypeOf(value); if (proto !== Object.prototype && proto !== null) return false; return !hasExoticBrand(value); }
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  try { if (!value || typeof value !== 'object' || Array.isArray(value)) return false; const proto = Object.getPrototypeOf(value); if (proto !== Object.prototype && proto !== null) return false; return !hasExoticBrand(value); 
+  } catch {
+    return false;
+  }
+}
 function isDenseArray(value: unknown): value is unknown[] { if (!Array.isArray(value)) return false; for (let i = 0; i < value.length; i += 1) { if (!hasOwn(value, i)) return false; } return true; }
 function isSafeIntegerNoNegZero(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0); }
 function isNonNegativeSafeInteger(value: unknown): value is number { return isSafeIntegerNoNegZero(value) && value >= 0; }

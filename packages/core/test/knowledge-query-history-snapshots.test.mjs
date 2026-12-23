@@ -217,3 +217,27 @@ test('V5 query history rejects exotic built-in objects and mutating entry arrays
     /Malformed/i
   );
 });
+
+function strippedWeak(extra = {}) {
+  return [new WeakRef({}), new FinalizationRegistry(() => {})].map((value) =>
+    Object.assign(Object.setPrototypeOf(value, Object.prototype), extra)
+  );
+}
+
+function revokedProxy() {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
+test('rejects prototype-stripped weak built-ins and revoked proxies', () => {
+  for (const bad of [
+    ...strippedWeak(createKnowledgeQueryHistoryV5()),
+    revokedProxy(),
+  ]) {
+    assert.throws(
+      () => verifyKnowledgeQueryHistoryV5(bad),
+      /Malformed V5 query history/
+    );
+  }
+});
