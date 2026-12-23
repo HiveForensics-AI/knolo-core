@@ -36,6 +36,97 @@ export const TRANSCRIPT_CANDIDATES = [
 const AGENT_ID = /^(?!\.\.?$)[a-zA-Z0-9_.-]+$/u;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
+function assertPathString(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new BoxError('BOX_CONFIG', `${label} must be a non-empty NUL-free path.`);
+  }
+  return value;
+}
+
+function assertOptionalPathString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  return assertPathString(value, label);
+}
+
+function snapshotInitRequest(raw: InitRequest): InitRequest {
+  if (!isPlainRecord(raw)) {
+    throw new BoxError('BOX_CONFIG', 'initBox request must be a plain object.');
+  }
+  const configPath = assertPathString(ownField(raw, 'configPath'), 'configPath');
+  const home = assertPathString(ownField(raw, 'home'), 'home');
+  const rawRoots = ownField(raw, 'roots');
+  if (!Array.isArray(rawRoots)) {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
+  const len = rawRoots.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
+  const roots: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    if (!Reflect.apply(HAS_OWN, rawRoots, [i])) {
+      throw new BoxError('BOX_CONFIG', 'roots must not be sparse.');
+    }
+    roots.push(assertPathString(rawRoots[i], 'root'));
+  }
+  if (rawRoots.length !== len) {
+    throw new BoxError('BOX_CONFIG', 'roots must not mutate.');
+  }
+  const rawEnv = ownField(raw, 'env');
+  const rawAgentId = ownField(raw, 'agentId');
+  if (rawAgentId !== undefined && typeof rawAgentId !== 'string') {
+    throw new BoxError('BOX_CONFIG', 'agentId must be a string when provided.');
+  }
+  return {
+    configPath,
+    roots,
+    skills: assertOptionalPathString(ownField(raw, 'skills'), 'skills'),
+    managedSkills: assertOptionalPathString(ownField(raw, 'managedSkills'), 'managedSkills'),
+    memory: assertOptionalPathString(ownField(raw, 'memory'), 'memory'),
+    transcripts: assertOptionalPathString(ownField(raw, 'transcripts'), 'transcripts'),
+    files: assertOptionalPathString(ownField(raw, 'files'), 'files'),
+    home,
+    env:
+      rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)
+        ? (rawEnv as NodeJS.ProcessEnv)
+        : undefined,
+    tolerant: ownField(raw, 'tolerant') === true,
+    agentId: rawAgentId,
+    autoRebuild: ownField(raw, 'autoRebuild') === true,
+    hubSkills: assertOptionalPathString(ownField(raw, 'hubSkills'), 'hubSkills'),
+    force: ownField(raw, 'force') === true,
+    merge: ownField(raw, 'merge') === true,
+  };
+}
 
 export type InitRequest = {
   configPath: string;
@@ -57,7 +148,8 @@ export type InitRequest = {
 
 export type InitResult = BoxConfig & { reports: string[] };
 
-export async function initBox(request: InitRequest): Promise<InitResult> {
+export async function initBox(rawRequest: InitRequest): Promise<InitResult> {
+  const request = snapshotInitRequest(rawRequest);
   if (request.force === true && request.merge === true) {
     throw new BoxError('BOX_CONFIG', 'Pass either --merge or --force.');
   }
@@ -386,7 +478,7 @@ function hubSkillsAllowed(real: string): boolean {
   const base = parts.at(-1)?.toLowerCase();
   const parent = parts.at(-2)?.toLowerCase();
   if (parent === '.knolo' && base === 'skills') {
-    const rest = path.join(path.sep, ...parts.slice(0, -2));
+    const rest = path.dirname(path.dirname(real));
     return !isDeniedInitPath(rest);
   }
   return !isDeniedInitPath(real);
