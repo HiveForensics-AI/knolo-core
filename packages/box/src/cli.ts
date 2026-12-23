@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
@@ -9,11 +9,54 @@ import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
 
+const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+
+function normalizeArgv(argv: readonly string[]): string[] {
+  if (!Array.isArray(argv)) {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must be an array of strings.');
+  }
+  const len = argv.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must be an array of strings.');
+  }
+  const snapshot: string[] = [];
+  for (let index = 0; index < len; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(argv, index)) {
+      throw new BoxError('BOX_CONFIG', 'CLI arguments must not be sparse.');
+    }
+    const item = argv[index];
+    if (typeof item !== 'string' || item.includes('\0')) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'CLI arguments must be NUL-free strings.'
+      );
+    }
+    snapshot.push(item);
+  }
+  if (argv.length !== len) {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must not mutate.');
+  }
+  return snapshot;
+}
+
 export async function main(
-  argv: readonly string[],
+  rawArgv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): Promise<number> {
+  let argv: string[];
+  try {
+    argv = normalizeArgv(rawArgv);
+  } catch (error) {
+    const message =
+      error instanceof BoxError
+        ? `${error.code}: ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : 'unknown error';
+    console.error(`knolo-box: ${message}`);
+    return 1;
+  }
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
@@ -147,6 +190,10 @@ export async function main(
 async function assertMcpConfig(configPath: string): Promise<void> {
   let parsed: unknown;
   try {
+    const info = await stat(configPath);
+    if (!info.isFile() || info.size > MAX_MCP_CONFIG_BYTES) {
+      throw new Error('invalid mcp config file');
+    }
     parsed = JSON.parse(
       (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
     );
@@ -157,7 +204,10 @@ async function assertMcpConfig(configPath: string): Promise<void> {
     );
   }
   const mounts =
-    parsed && typeof parsed === 'object'
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    Object.prototype.hasOwnProperty.call(parsed, 'mounts')
       ? (parsed as { mounts?: unknown }).mounts
       : undefined;
   if (!Array.isArray(mounts) || mounts.length === 0) {
@@ -181,7 +231,7 @@ function flags(argv: readonly string[], name: string): string[] {
   for (let index = 0; index < argv.length; index += 1) {
     if (argv[index] !== name) continue;
     const value = argv[index + 1];
-    if (!value || value.startsWith('--')) {
+    if (!value || !value.trim() || value.startsWith('--')) {
       throw new BoxError('BOX_CONFIG', `${name} needs a path.`);
     }
     values.push(value);
@@ -203,7 +253,14 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
       `${name} needs a whole number of milliseconds.`
     );
   }
-  return Number(value);
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${name} needs a whole number of milliseconds.`
+    );
+  }
+  return parsed;
 }
 
 function formatExportFailure(report: BoxExportReport): string {
