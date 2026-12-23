@@ -3,7 +3,9 @@ import test from 'node:test';
 import { callerFrom } from '../dist/tool-response.js';
 
 test('callerFrom rejects boundary control chars before trimming and guards agentId', () => {
-  const emptyServer = { server: { getClientVersion: () => ({ name: 'client-1' }) } };
+  const emptyServer = {
+    server: { getClientVersion: () => ({ name: 'client-1' }) },
+  };
 
   // Trailing/leading CR, LF, NUL in explicit sessionId must be rejected, falling through to clientInfo
   assert.deepEqual(callerFrom(emptyServer, 'agent-a', '\nspoofed\r'), {
@@ -32,15 +34,22 @@ test('callerFrom safely handles revoked/throwing servers and rejects prototype-s
       throw new Error('boom');
     },
   };
-  assert.deepEqual(callerFrom(throwingServer, 'agent-a'), { agentId: 'agent-a' });
+  assert.deepEqual(callerFrom(throwingServer, 'agent-a'), {
+    agentId: 'agent-a',
+  });
 
   const { proxy: revokedServer, revoke } = Proxy.revocable({}, {});
   revoke();
-  assert.deepEqual(callerFrom(revokedServer, 'agent-a'), { agentId: 'agent-a' });
+  assert.deepEqual(callerFrom(revokedServer, 'agent-a'), {
+    agentId: 'agent-a',
+  });
 
   // Prototype-stripped Error with own name and spoofed Symbol.toStringTag must not spoof sessionId
   const strippedErr = Object.setPrototypeOf(new Error('boom'), null);
-  Object.defineProperty(strippedErr, 'name', { value: 'spoofed-session', enumerable: true });
+  Object.defineProperty(strippedErr, 'name', {
+    value: 'spoofed-session',
+    enumerable: true,
+  });
   Object.defineProperty(strippedErr, Symbol.toStringTag, { value: 'Object' });
   const errServer = { server: { getClientVersion: () => strippedErr } };
   assert.deepEqual(callerFrom(errServer, 'agent-a'), { agentId: 'agent-a' });
@@ -53,4 +62,44 @@ test('callerFrom safely handles revoked/throwing servers and rejects prototype-s
   };
   const getterServer = { server: { getClientVersion: () => getterClient } };
   assert.deepEqual(callerFrom(getterServer, 'agent-a'), { agentId: 'agent-a' });
+
+  // Revoked Proxy and prototype-stripped WeakRef, FinalizationRegistry, and Promise clientInfo must not spoof sessionId
+  const { proxy: revokedClient, revoke: revokeClient } = Proxy.revocable(
+    { name: 'spoofed-session' },
+    {}
+  );
+  revokeClient();
+
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    { name: 'spoofed-session' }
+  );
+  const strippedRegistry = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    { name: 'spoofed-session' }
+  );
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    { name: 'spoofed-session' }
+  );
+  const strippedRejected = Object.assign(
+    Object.setPrototypeOf(Promise.reject(new Error('silent')), null),
+    { name: 'spoofed-session' }
+  );
+  Promise.prototype.then.call(
+    strippedRejected,
+    () => {},
+    () => {}
+  );
+
+  for (const exoticClient of [
+    revokedClient,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+    strippedRejected,
+  ]) {
+    const server = { server: { getClientVersion: () => exoticClient } };
+    assert.deepEqual(callerFrom(server, 'agent-a'), { agentId: 'agent-a' });
+  }
 });
