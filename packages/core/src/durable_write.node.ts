@@ -32,6 +32,10 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
   'byteLength'
 )?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 
 /**
  * Replace a file through a flushed exclusive temporary file in the same
@@ -132,8 +136,12 @@ function snapshotUint8Array(bytes: Uint8Array): Uint8Array {
 
 function isDetachedBuffer(buffer: ArrayBufferLike): boolean {
   if (!types.isArrayBuffer(buffer)) return false;
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
-    return true;
+  if (arrayBufferDetachedGetter) {
+    try {
+      return Boolean(arrayBufferDetachedGetter.call(buffer));
+    } catch {
+      return true;
+    }
   }
   try {
     new Uint8Array(buffer, 0, 0);
