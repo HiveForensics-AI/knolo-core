@@ -353,3 +353,85 @@ test('KITE MCP tools preserve valid listTools JSON schemas and round-trip evalua
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('KITE jsonObject and top-level guard reject prototype-stripped Errors and revoked or throwing proxies without raw TypeError', () => {
+  const srv = fakeServer();
+  registerKiteTools(srv, {
+    service: fakeService(),
+    agentId: 'mcp',
+    prepare: async () => {},
+  });
+  const evalSchema = srv.tools.get('knolo_kite_evaluate').config.inputSchema;
+
+  const strippedNullError = Object.setPrototypeOf(new Error('boom'), null);
+  const strippedObjProtoError = Object.setPrototypeOf(
+    new Error('boom'),
+    Object.prototype
+  );
+  const spoofedTagError = Object.setPrototypeOf(new Error('boom'), null);
+  Object.defineProperty(spoofedTagError, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  const strippedMap = Object.setPrototypeOf(new Map([['a', 1]]), null);
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const throwingProtoProxy = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error('proto trap');
+      },
+    }
+  );
+
+  // Top-level tool arguments, top-level jsonObject fields, and nested values reject stripped built-ins and revoked proxies cleanly.
+  for (const bad of [
+    strippedNullError,
+    strippedObjProtoError,
+    spoofedTagError,
+    strippedMap,
+    strippedWeakRef,
+    strippedRegistry,
+    revoked,
+    throwingProtoProxy,
+  ]) {
+    assert.equal(evalSchema.safeParse(bad).success, false);
+    assert.equal(
+      evalSchema.safeParse({ mountId: 'm1', contract: bad, rules: {} }).success,
+      false
+    );
+    assert.equal(
+      evalSchema.safeParse({
+        mountId: 'm1',
+        contract: { nested: bad },
+        rules: {},
+      }).success,
+      false
+    );
+    assert.equal(
+      evalSchema.safeParse({
+        mountId: 'm1',
+        contract: { list: [bad] },
+        rules: {},
+      }).success,
+      false
+    );
+  }
+
+  // Genuine null-prototype plain records remain accepted and snapshotted cleanly.
+  const nullProtoContract = Object.create(null);
+  nullProtoContract.ok = true;
+  const okRes = evalSchema.safeParse({
+    mountId: 'm1',
+    contract: nullProtoContract,
+    rules: {},
+  });
+  assert.equal(okRes.success, true);
+  assert.deepEqual(okRes.data.contract, { ok: true });
+});
