@@ -81,34 +81,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -117,7 +180,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -127,11 +195,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -174,7 +238,12 @@ function readDenseArray(value: unknown): unknown[] | null {
   try {
     const arr = value as unknown[];
     const len = arr.length;
-    if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
       return null;
     }
     if (Object.keys(arr).length < len) return null;
@@ -251,8 +320,16 @@ export function prepareGraph(input: unknown): Graph | null {
   if (!raw) return null;
   const version = raw.version;
   const knowledgeRoot = raw.knowledgeRoot;
-  if (version !== 1 || typeof knowledgeRoot !== 'string' || !ROOT.test(knowledgeRoot)) return null;
-  const provenanceRaw = snapshotPlainWithAllowedKeys(raw.provenance, ['producer', 'note']);
+  if (
+    version !== 1 ||
+    typeof knowledgeRoot !== 'string' ||
+    !ROOT.test(knowledgeRoot)
+  )
+    return null;
+  const provenanceRaw = snapshotPlainWithAllowedKeys(raw.provenance, [
+    'producer',
+    'note',
+  ]);
   if (!provenanceRaw) return null;
   const producer = provenanceRaw.producer;
   const note = provenanceRaw.note;
@@ -269,7 +346,8 @@ export function prepareGraph(input: unknown): Graph | null {
     const row = snapshotPlainWithAllowedKeys(rawNodes[i], ['id']);
     if (!row) return null;
     const id = row.id;
-    if (typeof id !== 'string' || id.length === 0 || nodeIds.has(id)) return null;
+    if (typeof id !== 'string' || id.length === 0 || nodeIds.has(id))
+      return null;
     nodeIds.add(id);
     nodes.push({ id });
   }
@@ -277,13 +355,19 @@ export function prepareGraph(input: unknown): Graph | null {
   const relations: Graph['relations'] = [];
   const relationIds = new Set<string>();
   for (let i = 0; i < rawRelations.length; i += 1) {
-    const row = snapshotPlainWithAllowedKeys(rawRelations[i], ['id', 'from', 'relation', 'to']);
+    const row = snapshotPlainWithAllowedKeys(rawRelations[i], [
+      'id',
+      'from',
+      'relation',
+      'to',
+    ]);
     if (!row) return null;
     const id = row.id;
     const from = row.from;
     const to = row.to;
     const relation = row.relation;
-    if (typeof id !== 'string' || id.length === 0 || relationIds.has(id)) return null;
+    if (typeof id !== 'string' || id.length === 0 || relationIds.has(id))
+      return null;
     if (typeof from !== 'string' || !nodeIds.has(from)) return null;
     if (typeof to !== 'string' || !nodeIds.has(to)) return null;
     if (typeof relation !== 'string' || relation.length === 0) return null;
@@ -312,7 +396,11 @@ export function prepareGraph(input: unknown): Graph | null {
   };
 }
 
-function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<string>): EvidenceBinding | null {
+function normalizeBinding(
+  item: unknown,
+  nodeIds: Set<string>,
+  bindingIds: Set<string>
+): EvidenceBinding | null {
   const row = snapshotPlainWithAllowedKeys(item, [
     'id',
     'nodeId',
@@ -328,7 +416,8 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
   const id = row.id;
   const nodeId = row.nodeId;
   const evidenceId = row.evidenceId;
-  if (typeof id !== 'string' || id.length === 0 || bindingIds.has(id)) return null;
+  if (typeof id !== 'string' || id.length === 0 || bindingIds.has(id))
+    return null;
   if (typeof nodeId !== 'string' || !nodeIds.has(nodeId)) return null;
   if (typeof evidenceId !== 'string' || evidenceId.length === 0) return null;
   const rawReqs = readDenseArray(row.requirements);
@@ -337,7 +426,12 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
   const seenReq = new Set<string>();
   for (let i = 0; i < rawReqs.length; i += 1) {
     const requirement = rawReqs[i];
-    if (typeof requirement !== 'string' || requirement.length === 0 || seenReq.has(requirement)) return null;
+    if (
+      typeof requirement !== 'string' ||
+      requirement.length === 0 ||
+      seenReq.has(requirement)
+    )
+      return null;
     seenReq.add(requirement);
     requirements.push(requirement);
   }
@@ -366,12 +460,14 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
   }
   const validFrom = row.validFrom;
   if (validFrom !== undefined) {
-    if (typeof validFrom !== 'string' || !isValidCalendarDate(validFrom)) return null;
+    if (typeof validFrom !== 'string' || !isValidCalendarDate(validFrom))
+      return null;
     binding.validFrom = validFrom;
   }
   const validUntil = row.validUntil;
   if (validUntil !== undefined) {
-    if (typeof validUntil !== 'string' || !isValidCalendarDate(validUntil)) return null;
+    if (typeof validUntil !== 'string' || !isValidCalendarDate(validUntil))
+      return null;
     binding.validUntil = validUntil;
   }
   const provenance = row.provenance;
@@ -383,14 +479,20 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
 }
 
 export function isFrontier(value: unknown): value is Frontier {
-  return typeof value === 'string' && (FRONTIERS as readonly string[]).includes(value);
+  return (
+    typeof value === 'string' &&
+    (FRONTIERS as readonly string[]).includes(value)
+  );
 }
 
 export function semanticRootOf(graph: Graph): string {
   return digest({ knowledgeRoot: graph.knowledgeRoot, graph });
 }
 
-export function unresolvedEvidence(graph: Graph, texts: Map<string, string>): boolean {
+export function unresolvedEvidence(
+  graph: Graph,
+  texts: Map<string, string>
+): boolean {
   for (const binding of graph.bindings) {
     if (!texts.has(binding.evidenceId)) return true;
   }
@@ -404,9 +506,13 @@ function pushGroup<T>(map: Map<string, T[]>, key: string, value: T): void {
 }
 
 /** Build the immutable execution indexes for one prepared graph. */
-export function buildKarIndexes(graph: Graph, texts: ReadonlyMap<string, string>): KarIndexes {
+export function buildKarIndexes(
+  graph: Graph,
+  texts: ReadonlyMap<string, string>
+): KarIndexes {
   const relationsByFrom = new Map<string, Relation[]>();
-  for (const relation of graph.relations) pushGroup(relationsByFrom, relation.from, relation);
+  for (const relation of graph.relations)
+    pushGroup(relationsByFrom, relation.from, relation);
   for (const list of relationsByFrom.values()) {
     list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
