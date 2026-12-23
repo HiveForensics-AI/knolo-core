@@ -78,6 +78,15 @@ test('loadKnoloMcpConfigFile rejects oversized files and invalid UTF-8 while acc
   const loaded = await loadKnoloMcpConfigFile(bomPath);
   assert.equal(loaded.agentId, 'mcp');
   assert.equal(loaded.mounts[0].id, 'docs');
+
+  // Verify exact MAX_MCP_CONFIG_BYTES multi-chunk read (final want < 4096 bytes) preserves all bytes cleanly.
+  const exactJson = JSON.stringify(validConfig);
+  const padLen = 1024 * 1024 - Buffer.byteLength(exactJson, 'utf8');
+  const exactPath = path.join(dir, 'exact-max.json');
+  writeFileSync(exactPath, `${' '.repeat(padLen)}${exactJson}`, 'utf8');
+  const loadedExact = await loadKnoloMcpConfigFile(exactPath);
+  assert.equal(loadedExact.agentId, 'mcp');
+  assert.equal(loadedExact.mounts[0].id, 'docs');
 });
 
 test('parseKnoloMcpConfig rejects own __proto__ keys, NUL bytes, and clones arrays in knoloPluginConfig', () => {

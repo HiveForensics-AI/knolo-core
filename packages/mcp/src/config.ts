@@ -403,14 +403,11 @@ export async function loadKnoloMcpConfigFile(
       );
     }
     const chunks: Buffer[] = [];
+    const scratch = Buffer.alloc(MCP_CONFIG_CHUNK_BYTES);
     let total = 0;
     while (true) {
-      const want = Math.min(
-        MCP_CONFIG_CHUNK_BYTES,
-        MAX_MCP_CONFIG_BYTES - total + 1
-      );
-      const buffer = Buffer.allocUnsafe(want);
-      const { bytesRead } = await handle.read(buffer, 0, want, null);
+      const want = Math.min(scratch.length, MAX_MCP_CONFIG_BYTES - total + 1);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > MAX_MCP_CONFIG_BYTES) {
@@ -419,7 +416,7 @@ export async function loadKnoloMcpConfigFile(
           `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
         );
       }
-      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
     }
     bytes = Buffer.concat(chunks, total);
   } catch (error) {
