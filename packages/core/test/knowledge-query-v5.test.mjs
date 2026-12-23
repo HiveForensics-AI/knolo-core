@@ -358,12 +358,36 @@ test('V5 EQL joins match identical string values that contain capitals', () => {
   const encode = (text) => new TextEncoder().encode(text);
   const image = createKnowledgeImageV5({
     objects: [
-      { kind: 'source', bytes: encode('readme source'), meta: { path: 'README.md' } },
-      { kind: 'chunk', bytes: encode('readme chunk'), meta: { path: 'README.md' } },
-      { kind: 'source', bytes: encode('guide source'), meta: { path: 'docs/Guide.md' } },
-      { kind: 'chunk', bytes: encode('guide chunk'), meta: { path: 'docs/Guide.md' } },
-      { kind: 'source', bytes: encode('notes source'), meta: { path: 'notes.md' } },
-      { kind: 'chunk', bytes: encode('notes chunk'), meta: { path: 'notes.md' } },
+      {
+        kind: 'source',
+        bytes: encode('readme source'),
+        meta: { path: 'README.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('readme chunk'),
+        meta: { path: 'README.md' },
+      },
+      {
+        kind: 'source',
+        bytes: encode('guide source'),
+        meta: { path: 'docs/Guide.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('guide chunk'),
+        meta: { path: 'docs/Guide.md' },
+      },
+      {
+        kind: 'source',
+        bytes: encode('notes source'),
+        meta: { path: 'notes.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('notes chunk'),
+        meta: { path: 'notes.md' },
+      },
     ],
   });
   const result = queryKnowledgeImageV5(
@@ -576,4 +600,30 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   );
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
+});
+
+test('V5 EQL ORDER BY orders mixed scalars locale-independently and ignores inherited Object.prototype meta fields', () => {
+  const encode = (text) => new TextEncoder().encode(text);
+  const mixed = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: encode('str-val'), meta: { rank: 'alpha' } },
+      { kind: 'chunk', bytes: encode('bool-val'), meta: { rank: true } },
+      { kind: 'chunk', bytes: encode('null-val'), meta: { rank: null } },
+      { kind: 'chunk', bytes: encode('num-val'), meta: { rank: 2 } },
+    ],
+  });
+  const ordered = queryKnowledgeImageV5(
+    mixed,
+    'FROM chunk ORDER BY meta.rank ASC LIMIT 10'
+  );
+  assert.equal(ordered.hits.length, 4);
+  verifyKnowledgeQueryResultV5(mixed, ordered);
+
+  // Own-property meta lookup does not read Object.prototype properties
+  const protoQuery = queryKnowledgeImageV5(
+    mixed,
+    'FROM chunk WHERE meta.toString = "x" ORDER BY meta.constructor ASC LIMIT 10'
+  );
+  assert.deepEqual(protoQuery.hits, []);
+  verifyKnowledgeQueryResultV5(mixed, protoQuery);
 });
