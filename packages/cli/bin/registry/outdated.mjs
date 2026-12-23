@@ -10,6 +10,42 @@ import { parsePackName } from './specs.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
+function own(record, key) {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isValidVersionString(value) {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !CONTROL_CHAR_PATTERN.test(value)
+  );
+}
 
 export async function runHubOutdated(
   args,
@@ -84,49 +120,79 @@ function pinFromEntry(name, entry) {
   const parsed = parsePackName(name);
   if (parsed.name !== name)
     throw new Error(`Lockfile pack name is invalid: ${name}.`);
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+  if (!isPlainRecord(entry)) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
-  if (typeof entry.version !== 'string' || !SHA256_PATTERN.test(entry.sha256)) {
+  const version = own(entry, 'version');
+  const sha256 = own(entry, 'sha256');
+  if (
+    !isValidVersionString(version) ||
+    typeof sha256 !== 'string' ||
+    !SHA256_PATTERN.test(sha256)
+  ) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
   return {
     publisher: parsed.publisher,
     slug: parsed.slug,
-    version: entry.version,
-    sha256: entry.sha256,
+    version,
+    sha256,
   };
 }
 
 function latestFromBody(name, body) {
-  const latest = body?.latest;
-  if (!latest || typeof latest !== 'object' || Array.isArray(latest)) {
+  const latest = isPlainRecord(body) ? own(body, 'latest') : undefined;
+  if (!isPlainRecord(latest)) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
   }
+  const version = own(latest, 'version');
+  const sha256 = own(latest, 'sha256');
+  const yanked = own(latest, 'yanked');
   if (
-    typeof latest.version !== 'string' ||
-    !SHA256_PATTERN.test(latest.sha256)
+    !isValidVersionString(version) ||
+    typeof sha256 !== 'string' ||
+    !SHA256_PATTERN.test(sha256) ||
+    (yanked !== undefined && typeof yanked !== 'boolean')
   ) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
   }
   return {
-    version: latest.version,
-    sha256: latest.sha256,
-    yanked: latest.yanked === true,
+    version,
+    sha256,
+    yanked: yanked === true,
   };
 }
 
 export function classifyPin(pinned, latest) {
-  if (latest.yanked) return 'yanked';
-  if (pinned.version !== latest.version) {
-    const pinVersion = parseDottedVersion(pinned.version);
-    const latestVersion = parseDottedVersion(latest.version);
-    if (!pinVersion || !latestVersion) return 'uncomparable';
-    const order = compareDottedVersion(pinVersion, latestVersion);
+  if (!isPlainRecord(pinned) || !isPlainRecord(latest)) {
+    throw new Error('Pin classification inputs must be plain objects.');
+  }
+  const pinnedVersion = own(pinned, 'version');
+  const pinnedSha256 = own(pinned, 'sha256');
+  const latestVersion = own(latest, 'version');
+  const latestSha256 = own(latest, 'sha256');
+  const latestYanked = own(latest, 'yanked');
+  if (
+    !isValidVersionString(pinnedVersion) ||
+    typeof pinnedSha256 !== 'string' ||
+    !SHA256_PATTERN.test(pinnedSha256) ||
+    !isValidVersionString(latestVersion) ||
+    typeof latestSha256 !== 'string' ||
+    !SHA256_PATTERN.test(latestSha256) ||
+    (latestYanked !== undefined && typeof latestYanked !== 'boolean')
+  ) {
+    throw new Error('Pin classification entries need valid version and sha256.');
+  }
+  if (latestYanked === true) return 'yanked';
+  if (pinnedVersion !== latestVersion) {
+    const pinVersion = parseDottedVersion(pinnedVersion);
+    const parsedLatest = parseDottedVersion(latestVersion);
+    if (!pinVersion || !parsedLatest) return 'uncomparable';
+    const order = compareDottedVersion(pinVersion, parsedLatest);
     if (order < 0) return 'newer';
     if (order > 0) return 'ahead';
   }
-  return pinned.sha256 === latest.sha256 ? 'current' : 'pin-mismatch';
+  return pinnedSha256 === latestSha256 ? 'current' : 'pin-mismatch';
 }
 
 function parseDottedVersion(value) {
@@ -169,18 +235,38 @@ function renderTable(rows) {
 }
 
 function parseOutdatedArgs(args) {
-  const flags = {};
-  for (let index = 0; index < args.length; index += 1) {
+  if (!Array.isArray(args)) {
+    throw new Error('Outdated arguments must be an array of strings.');
+  }
+  const len = args.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('Outdated arguments must be an array of strings.');
+  }
+  const flags = Object.create(null);
+  for (let index = 0; index < len; index += 1) {
+    if (!Object.hasOwn(args, index) || typeof args[index] !== 'string') {
+      throw new Error('Outdated arguments must be strings.');
+    }
     const arg = args[index];
+    if (arg.includes('\0')) {
+      throw new Error('Outdated arguments must not contain NUL bytes.');
+    }
     if (arg === '--json') {
       flags.json = true;
       continue;
     }
     if (arg === '--registry') {
-      if (flags.registry !== undefined)
+      if (Object.hasOwn(flags, 'registry'))
         throw new Error(`Duplicate flag for outdated: ${arg}`);
+      if (index + 1 >= len || !Object.hasOwn(args, index + 1) || typeof args[index + 1] !== 'string')
+        throw new Error(`Missing value for ${arg}`);
       const value = args[index + 1];
-      if (value === undefined || !value.trim() || value.startsWith('--'))
+      if (
+        !value.trim() ||
+        value.includes('\0') ||
+        value.startsWith('--') ||
+        (value.startsWith('-') && value.length > 1)
+      )
         throw new Error(`Missing value for ${arg}`);
       flags.registry = value;
       index += 1;
@@ -189,6 +275,9 @@ function parseOutdatedArgs(args) {
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
     throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
+  }
+  if (args.length !== len) {
+    throw new Error('Outdated arguments must not mutate during parsing.');
   }
   return flags;
 }
