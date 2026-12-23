@@ -17,14 +17,43 @@ import {
 
 const EMPTY_ANCHOR: AnchorCommitment = { mode: null, procedure: null, witness: null, nodes: [] };
 
+function safeDigest(value: unknown, fallbackTag: string): string {
+  try {
+    return digest(value);
+  } catch {
+    return digest({ uncanonicalizable: fallbackTag });
+  }
+}
+
 export function evaluate(imageInput: unknown, graphInput: unknown, query: unknown, planInput: unknown): KarResult {
-  const queryRoot = digest(typeof query === 'string' ? query : null);
-  const planRoot = digest(planInput ?? null);
-  const preparedImage = prepareImage(imageInput);
-  const knowledgeRoot = preparedImage ? preparedImage.knowledgeRoot : digest({ invalidImage: true, image: imageInput ?? null });
-  const graph = prepareGraph(graphInput);
-  const semanticRoot = graph ? semanticRootOf(graph) : digest({ invalid: true, graph: graphInput ?? null });
-  const plan = validatePlan(planInput);
+  const queryRoot = safeDigest(typeof query === 'string' ? query : null, 'query');
+  let preparedImage: ReturnType<typeof prepareImage> = null;
+  try {
+    preparedImage = prepareImage(imageInput);
+  } catch {
+    preparedImage = null;
+  }
+  const knowledgeRoot = preparedImage
+    ? preparedImage.knowledgeRoot
+    : safeDigest({ invalidImage: true, image: imageInput ?? null }, 'image');
+
+  let graph: ReturnType<typeof prepareGraph> = null;
+  try {
+    graph = prepareGraph(graphInput);
+  } catch {
+    graph = null;
+  }
+  const semanticRoot = graph
+    ? semanticRootOf(graph)
+    : safeDigest({ invalid: true, graph: graphInput ?? null }, 'graph');
+
+  let plan: ReturnType<typeof validatePlan> = null;
+  try {
+    plan = validatePlan(planInput);
+  } catch {
+    plan = null;
+  }
+  const planRoot = safeDigest(plan ?? (planInput ?? null), 'plan');
 
   const emit = (
     status: Status,
@@ -35,13 +64,14 @@ export function evaluate(imageInput: unknown, graphInput: unknown, query: unknow
     decision?: Decision,
     commitment: AnchorCommitment = EMPTY_ANCHOR,
   ): KarResult => {
-    const decided: Decision = decision ?? {
+    const baseDecision: Decision = decision ?? {
       status,
       profile: plan?.profile ?? '',
       cardinality: 0,
       coverage: plan ? requiredCoverage(plan) : zeroCoverage(),
     };
-    if (decided.status !== status) decided.status = status;
+    const decided: Decision =
+      baseDecision.status === status ? baseDecision : { ...baseDecision, status };
     const anchor = anchorRoot(commitment);
     const frontier = frontierRoot(frontiers);
     const witness = frontierWitnessRoot(witnesses);
