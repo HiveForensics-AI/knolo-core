@@ -264,14 +264,37 @@ function hasExoticBrand(value: object): boolean {
       /* not BigInt */
     }
   }
+  const globals = globalThis as unknown as {
+    WeakRef?: { prototype: { deref: () => unknown } };
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  };
+  try {
+    globals.WeakRef!.prototype.deref.call(value);
+    return true;
+  } catch {
+    /* not WeakRef */
+  }
+  try {
+    globals.FinalizationRegistry!.prototype.unregister.call(value, {});
+    return true;
+  } catch {
+    /* not FinalizationRegistry */
+  }
   return false;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return !hasExoticBrand(value);
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isUint8ArrayBrand(value: unknown): value is Uint8Array {
