@@ -307,8 +307,11 @@ query is `QUERY_INVALID`.
 
 `knolo_get` returns at most `maxExcerptBytes` from `start`. If the requested
 `end` or the byte limit falls inside a UTF-8 character, the page stops before
-that character. The range must fit at least one complete character. Call
-`knolo_get` again with `start` set to the returned `end` to read the rest.
+that character. If the requested `end` splits the first character, the page
+has empty `content` and `end` equals `start`. Retry from the same offset with
+a larger `end` or omit it. If `maxExcerptBytes` itself cannot fit the first
+character, increase it before retrying. For a nonempty page, continue at the
+returned `end`.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool

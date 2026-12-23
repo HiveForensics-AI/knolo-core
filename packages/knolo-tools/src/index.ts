@@ -1449,7 +1449,7 @@ function readExcerpt(
       'Evidence byte range must not be empty.'
     );
   }
-  const end = utf8PageEnd(bytes, start, Math.min(requested, start + maximum));
+  const end = utf8PageEnd(bytes, start, requested, maximum);
   try {
     return { text: decoder.decode(bytes.subarray(start, end)), start, end };
   } catch {
@@ -1460,19 +1460,31 @@ function readExcerpt(
   }
 }
 
-function utf8PageEnd(bytes: Uint8Array, start: number, end: number): number {
+function utf8PageEnd(
+  bytes: Uint8Array,
+  start: number,
+  requested: number,
+  maximum: number
+): number {
+  const end = Math.min(requested, start + maximum);
   if (end === bytes.length || (bytes[end] & 0xc0) !== 0x80) return end;
   let lead = end;
   while (lead > start && (bytes[lead] & 0xc0) === 0x80) {
     if (end - lead === 3) return end;
     lead--;
   }
-  if (lead === start) return end;
   // Only trim a split character if it is complete and valid in the object.
   const width = bytes[lead] < 0xe0 ? 2 : bytes[lead] < 0xf0 ? 3 : 4;
-  return lead + width > end && isUtf8(bytes.subarray(lead, lead + width))
-    ? lead
-    : end;
+  if (lead + width <= end || !isUtf8(bytes.subarray(lead, lead + width)))
+    return end;
+  // A larger requested end can fix an empty page, but not a smaller configured cap.
+  if (lead === start && width > maximum) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `Increase maxExcerptBytes to at least ${width} bytes to fit the first UTF-8 character.`
+    );
+  }
+  return lead;
 }
 
 async function makeAuditSpace(

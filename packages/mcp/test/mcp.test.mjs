@@ -317,8 +317,43 @@ test('knolo_get trims explicit byte ends to complete UTF-8 characters', async ()
         [10, 12, 'é'],
       ]
     );
+    for (const { start, end } of [first, second, third]) {
+      for (let requested = start + 1; requested < end; requested++) {
+        const page = await get(start, requested);
+        assert.notEqual(page.isError, true, textOf(page));
+        assert.equal(page.structuredContent.start, start);
+        assert.equal(page.structuredContent.end, start);
+        assert.equal(page.structuredContent.content, '');
+      }
+    }
     assert.match(textOf(await get(1, 4)), /^IMAGE_INVALID:/);
-    assert.match(textOf(await get(0, 1)), /^IMAGE_INVALID:/);
+    assert.match(textOf(await get(5, 5)), /^QUERY_INVALID:/);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('a configured cap cannot produce an empty search excerpt or a stuck get page', async () => {
+  const bytes = encoder.encode('𠮷 ledger');
+  const { config, image, root } = await fixture({
+    maxExcerptBytes: 3,
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  try {
+    const page = await call(client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    });
+    const search = await call(client, 'knolo_search', { query: 'ledger' });
+    for (const result of [page, search]) {
+      assert.match(
+        textOf(result),
+        /^QUERY_INVALID: .*maxExcerptBytes.*4 bytes/
+      );
+    }
   } finally {
     await client.close();
     await rm(root, { force: true, recursive: true });
