@@ -32,6 +32,25 @@ export class VqfStringTable {
     input: Iterable<string>,
     options: VqfTableLimits = {}
   ): VqfStringTable {
+    if (
+      input === null ||
+      input === undefined ||
+      typeof input === 'string' ||
+      typeof (input as Iterable<unknown>)[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError(
+        'VQF string table input must be a non-string iterable of strings.'
+      );
+    }
+    if (Array.isArray(input)) {
+      for (let i = 0; i < input.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(input, i)) {
+          throw new TypeError(
+            'VQF string table input array must not contain sparse holes.'
+          );
+        }
+      }
+    }
     const limits = tableLimits(options);
     const candidates = new Map<
       string,
