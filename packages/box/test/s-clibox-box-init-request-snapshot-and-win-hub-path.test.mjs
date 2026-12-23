@@ -16,14 +16,24 @@ test('initBox snapshots request fields once and rejects prototype-stripped error
       /NUL-free path/
     );
     await assert.rejects(
-      () => initBox({ configPath: path.join(dir, 'box.json'), roots: [], home: 'bad\0home' }),
+      () =>
+        initBox({
+          configPath: path.join(dir, 'box.json'),
+          roots: [],
+          home: 'bad\0home',
+        }),
       /NUL-free path/
     );
 
     const sparse = [dir];
     delete sparse[0];
     await assert.rejects(
-      () => initBox({ configPath: path.join(dir, 'box.json'), roots: sparse, home: dir }),
+      () =>
+        initBox({
+          configPath: path.join(dir, 'box.json'),
+          roots: sparse,
+          home: dir,
+        }),
       /must not be sparse/
     );
 
@@ -53,6 +63,57 @@ test('initBox snapshots request fields once and rejects prototype-stripped error
     assert.equal(forceReads, 1);
     assert.equal(mergeReads, 1);
     assert.equal(res.scopes.skills.roots.length, 1);
+
+    // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry/Promise fail closed.
+    const validShape = { configPath: cfgPath, roots: [], home: dir };
+    const { proxy: revokedReq, revoke: revokeReq } = Proxy.revocable(
+      validShape,
+      {}
+    );
+    revokeReq();
+    const strippedWeakRef = Object.assign(
+      Object.setPrototypeOf(new WeakRef({}), null),
+      validShape
+    );
+    const strippedRegistry = Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      validShape
+    );
+    const strippedPromise = Object.assign(
+      Object.setPrototypeOf(Promise.resolve(1), null),
+      validShape
+    );
+    const strippedRejected = Object.assign(
+      Object.setPrototypeOf(Promise.reject(new Error('silent')), null),
+      validShape
+    );
+    Promise.prototype.then.call(
+      strippedRejected,
+      () => {},
+      () => {}
+    );
+    for (const badReq of [
+      revokedReq,
+      strippedWeakRef,
+      strippedRegistry,
+      strippedPromise,
+      strippedRejected,
+    ]) {
+      await assert.rejects(
+        () => initBox(badReq),
+        (err) => err?.code === 'BOX_CONFIG' && /plain object/.test(err.message)
+      );
+    }
+
+    const { proxy: revokedRoots, revoke: revokeRoots } = Proxy.revocable(
+      [],
+      {}
+    );
+    revokeRoots();
+    await assert.rejects(
+      () => initBox({ configPath: cfgPath, roots: revokedRoots, home: dir }),
+      (err) => err?.code === 'BOX_CONFIG' && /array of paths/.test(err.message)
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -42,10 +42,54 @@ const ERROR_IS_ERROR =
   typeof (Error as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -55,7 +99,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
       if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -67,12 +115,18 @@ function assertPathString(value: unknown, label: string): string {
     value.trim().length === 0 ||
     value.includes('\0')
   ) {
-    throw new BoxError('BOX_CONFIG', `${label} must be a non-empty NUL-free path.`);
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${label} must be a non-empty NUL-free path.`
+    );
   }
   return value;
 }
 
-function assertOptionalPathString(value: unknown, label: string): string | undefined {
+function assertOptionalPathString(
+  value: unknown,
+  label: string
+): string | undefined {
   if (value === undefined) return undefined;
   return assertPathString(value, label);
 }
@@ -81,27 +135,52 @@ function snapshotInitRequest(raw: InitRequest): InitRequest {
   if (!isPlainRecord(raw)) {
     throw new BoxError('BOX_CONFIG', 'initBox request must be a plain object.');
   }
-  const configPath = assertPathString(ownField(raw, 'configPath'), 'configPath');
+  const configPath = assertPathString(
+    ownField(raw, 'configPath'),
+    'configPath'
+  );
   const home = assertPathString(ownField(raw, 'home'), 'home');
   const rawRoots = ownField(raw, 'roots');
-  if (!Array.isArray(rawRoots)) {
+  if (!isArraySafe(rawRoots)) {
     throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
   }
-  const len = rawRoots.length;
+  let len: number;
+  try {
+    len = rawRoots.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
   }
   const roots: string[] = [];
   for (let i = 0; i < len; i += 1) {
-    if (!Reflect.apply(HAS_OWN, rawRoots, [i])) {
+    let present: boolean;
+    let entry: unknown;
+    try {
+      present = Reflect.apply(HAS_OWN, rawRoots, [i]) as boolean;
+      entry = present ? rawRoots[i] : undefined;
+    } catch {
+      throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+    }
+    if (!present) {
       throw new BoxError('BOX_CONFIG', 'roots must not be sparse.');
     }
-    roots.push(assertPathString(rawRoots[i], 'root'));
+    roots.push(assertPathString(entry, 'root'));
   }
-  if (rawRoots.length !== len) {
+  let endLen: number;
+  try {
+    endLen = rawRoots.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'roots must not mutate.');
+  }
+  if (endLen !== len) {
     throw new BoxError('BOX_CONFIG', 'roots must not mutate.');
   }
   const rawEnv = ownField(raw, 'env');
+  const safeEnv = isPlainRecord(rawEnv)
+    ? (rawEnv as NodeJS.ProcessEnv)
+    : undefined;
   const rawAgentId = ownField(raw, 'agentId');
   if (rawAgentId !== undefined && typeof rawAgentId !== 'string') {
     throw new BoxError('BOX_CONFIG', 'agentId must be a string when provided.');
@@ -110,19 +189,25 @@ function snapshotInitRequest(raw: InitRequest): InitRequest {
     configPath,
     roots,
     skills: assertOptionalPathString(ownField(raw, 'skills'), 'skills'),
-    managedSkills: assertOptionalPathString(ownField(raw, 'managedSkills'), 'managedSkills'),
+    managedSkills: assertOptionalPathString(
+      ownField(raw, 'managedSkills'),
+      'managedSkills'
+    ),
     memory: assertOptionalPathString(ownField(raw, 'memory'), 'memory'),
-    transcripts: assertOptionalPathString(ownField(raw, 'transcripts'), 'transcripts'),
+    transcripts: assertOptionalPathString(
+      ownField(raw, 'transcripts'),
+      'transcripts'
+    ),
     files: assertOptionalPathString(ownField(raw, 'files'), 'files'),
     home,
-    env:
-      rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)
-        ? (rawEnv as NodeJS.ProcessEnv)
-        : undefined,
+    env: safeEnv,
     tolerant: ownField(raw, 'tolerant') === true,
     agentId: rawAgentId,
     autoRebuild: ownField(raw, 'autoRebuild') === true,
-    hubSkills: assertOptionalPathString(ownField(raw, 'hubSkills'), 'hubSkills'),
+    hubSkills: assertOptionalPathString(
+      ownField(raw, 'hubSkills'),
+      'hubSkills'
+    ),
     force: ownField(raw, 'force') === true,
     merge: ownField(raw, 'merge') === true,
   };
