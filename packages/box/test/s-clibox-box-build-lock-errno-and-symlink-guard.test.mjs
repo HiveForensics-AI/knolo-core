@@ -8,7 +8,10 @@ import { withBuildLock } from '../dist/build-lock.js';
 test('withBuildLock refuses non-directory .build.lock replacement during cleanup and acquires/releases cleanly', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-box-lock-'));
   try {
-    const ok = await withBuildLock(dir, async () => 'done', { waitMs: 500, retryMs: 10 });
+    const ok = await withBuildLock(dir, async () => 'done', {
+      waitMs: 500,
+      retryMs: 10,
+    });
     assert.equal(ok, 'done');
 
     // If .build.lock is swapped to a regular file mid-action, removeBuildLock must refuse cleanly with BOX_CONFIG
