@@ -229,6 +229,13 @@ function hasExoticBrand(value: object): boolean {
   return false;
 }
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
   try {
@@ -547,7 +554,23 @@ export async function abandonOfferClaim(
     const claim = offerClaimPath(homeDir, offerId);
     await rm(claim, { force: true });
     await rmdir(path.dirname(claim)).catch(() => undefined);
-    return true;
+    if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return true;
   });
   if (removed)
     await rmdir(path.join(homeDir, 'exchange')).catch(() => undefined);
