@@ -1,8 +1,36 @@
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '../../../packages/core/dist/index.js';
 import { digest, evaluate } from '../dist/index.js';
 
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder('utf-8', { fatal: true });
 const textEncoder = new TextEncoder();
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    let proto = OBJ_GET_PROTOTYPE_OF(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+      proto = OBJ_GET_PROTOTYPE_OF(proto);
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownProp(record, key) {
+  return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
 
 /**
  * V5 `stateRoot` is the mounted image identity.
@@ -13,6 +41,9 @@ const textEncoder = new TextEncoder();
  */
 
 export function projectKnowledgeImage(image) {
+  if (!image || typeof image !== 'object' || !Array.isArray(image.objects)) {
+    throw new TypeError('KAR projection requires a mounted V5 image.');
+  }
   const evidence = image.objects.map((object) => ({
     id: object.id,
     text: textDecoder.decode(object.bytes),
@@ -57,14 +88,38 @@ export function openKarImage(imageBytes) {
 }
 
 export function createPilotImage(documents) {
+  if (!Array.isArray(documents)) {
+    throw new TypeError('createPilotImage requires an array of documents.');
+  }
+  const objects = [];
+  for (let i = 0; i < documents.length; i += 1) {
+    if (!REFLECT_APPLY(HAS_OWN, documents, [i])) {
+      throw new TypeError('createPilotImage documents must not be sparse.');
+    }
+    const document = documents[i];
+    if (!isPlainRecord(document)) {
+      throw new TypeError('createPilotImage document entry must be a plain object.');
+    }
+    const text = ownProp(document, 'text');
+    const source = ownProp(document, 'source');
+    const label = ownProp(document, 'label');
+    if (
+      typeof text !== 'string' ||
+      typeof source !== 'string' ||
+      typeof label !== 'string'
+    ) {
+      throw new TypeError('createPilotImage document requires string text, source, and label.');
+    }
+    objects.push({
+      kind: 'chunk',
+      bytes: textEncoder.encode(text),
+      meta: { source, label },
+    });
+  }
   return createKnowledgeImageV5({
     actor: 'kar-1-integration',
     sequence: 1,
-    objects: documents.map((document) => ({
-      kind: 'chunk',
-      bytes: textEncoder.encode(document.text),
-      meta: { source: document.source, label: document.label },
-    })),
+    objects,
   });
 }
 
@@ -88,11 +143,21 @@ function resolveEvidence(image, evidenceIds) {
 }
 
 export function runKar(imageBytes, sidecar, query, plan) {
+  const safeSidecar = isPlainRecord(sidecar) ? sidecar : null;
+  const sidecarStateRoot = safeSidecar ? ownProp(safeSidecar, 'stateRoot') : undefined;
+  const sidecarKnowledgeRoot = safeSidecar ? ownProp(safeSidecar, 'knowledgeRoot') : undefined;
+  const sidecarGraph = safeSidecar ? ownProp(safeSidecar, 'graph') : undefined;
+  const graphKnowledgeRoot = isPlainRecord(sidecarGraph)
+    ? ownProp(sidecarGraph, 'knowledgeRoot')
+    : undefined;
+
   let image;
+  let projection;
   try {
     image = mountKnowledgeImageV5(imageBytes);
+    projection = projectKnowledgeImage(image);
   } catch (error) {
-    const kar = evaluate({ version: 1, evidence: [] }, sidecar?.graph ?? null, query, plan);
+    const kar = evaluate({ version: 1, evidence: [] }, sidecarGraph ?? null, query, plan);
     return {
       status: 'IMAGE_REJECTED',
       reason: error instanceof Error ? error.message : String(error),
@@ -104,10 +169,20 @@ export function runKar(imageBytes, sidecar, query, plan) {
     };
   }
 
-  const projection = projectKnowledgeImage(image);
-  const stateBound = sidecar?.stateRoot === image.stateRoot;
-  const rootBound = sidecar?.knowledgeRoot === projection.knowledgeRoot && sidecar?.graph?.knowledgeRoot === projection.knowledgeRoot;
-  const graph = stateBound && rootBound ? sidecar.graph : forceUnbound(sidecar?.graph, image.stateRoot, sidecar?.stateRoot ?? null);
+  const stateBound = typeof sidecarStateRoot === 'string' && sidecarStateRoot === image.stateRoot;
+  const rootBound =
+    typeof sidecarKnowledgeRoot === 'string' &&
+    sidecarKnowledgeRoot === projection.knowledgeRoot &&
+    typeof graphKnowledgeRoot === 'string' &&
+    graphKnowledgeRoot === projection.knowledgeRoot;
+  const graph =
+    stateBound && rootBound
+      ? sidecarGraph
+      : forceUnbound(
+          sidecarGraph,
+          image.stateRoot,
+          typeof sidecarStateRoot === 'string' ? sidecarStateRoot : null
+        );
   const kar = evaluate(projection.image, graph, query, plan);
   const status = stateBound && rootBound ? kar.status : kar.status === 'GRAPH_INVALID' || kar.status === 'PLAN_INVALID' ? kar.status : 'GRAPH_NOT_BOUND';
   const evidenceIds = status === kar.status ? kar.evidenceIds : [];
@@ -122,7 +197,7 @@ export function runKar(imageBytes, sidecar, query, plan) {
 }
 
 function forceUnbound(graph, stateRoot, claimed) {
-  if (!graph || typeof graph !== 'object') return graph ?? null;
+  if (!isPlainRecord(graph)) return null;
   return {
     ...graph,
     knowledgeRoot: digest({ unboundStateRoot: claimed, imageStateRoot: stateRoot }),
@@ -130,11 +205,14 @@ function forceUnbound(graph, stateRoot, claimed) {
 }
 
 function anchorView(plan, kar) {
-  const anchor = plan && typeof plan === 'object' ? plan.anchor ?? null : null;
+  const safePlan = isPlainRecord(plan) ? plan : null;
+  const rawAnchor = safePlan ? ownProp(safePlan, 'anchor') : null;
+  const anchor = isPlainRecord(rawAnchor) ? rawAnchor : null;
+  const mode = anchor ? ownProp(anchor, 'mode') : null;
   return {
-    mode: anchor?.mode ?? null,
-    witness: anchor?.mode === 'supplied' ? anchor.witness ?? null : null,
-    procedure: anchor?.mode === 'recompute' ? anchor.procedure ?? null : null,
+    mode: mode ?? null,
+    witness: mode === 'supplied' ? ownProp(anchor, 'witness') ?? null : null,
+    procedure: mode === 'recompute' ? ownProp(anchor, 'procedure') ?? null : null,
     anchorRoot: kar?.roots?.anchorRoot ?? null,
   };
 }
