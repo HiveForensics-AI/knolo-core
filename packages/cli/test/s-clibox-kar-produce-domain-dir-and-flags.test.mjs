@@ -19,6 +19,55 @@ test('loadDomainDirectory rejects prototype-stripped errors, non-array rules, an
     assert.equal(errRes.ok, false);
     assert.equal(errRes.diagnostics[0].code, 'CEG_DOMAIN_INVALID');
 
+    // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry/Promise fail closed.
+    const { proxy: revokedDoc, revoke } = Proxy.revocable({ id: 'test' }, {});
+    revoke();
+    const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+    const strippedRegistry = Object.setPrototypeOf(
+      new FinalizationRegistry(() => {}),
+      null
+    );
+    const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+    const strippedRejected = Object.setPrototypeOf(
+      Promise.reject(new Error('silent')),
+      null
+    );
+    Promise.prototype.then.call(
+      strippedRejected,
+      () => {},
+      () => {}
+    );
+    for (const exotic of [
+      revokedDoc,
+      strippedWeakRef,
+      strippedRegistry,
+      strippedPromise,
+      strippedRejected,
+    ]) {
+      const res = loadDomainDirectory(
+        {
+          parseAuthoringDocument: () => ({ ok: true, value: exotic }),
+          interpretDomainPack: (v) => ({ ok: true, pack: v, diagnostics: [] }),
+        },
+        dir
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.diagnostics[0].code, 'CEG_DOMAIN_INVALID');
+    }
+
+    // Revoked Proxy in rules field fails closed as non-array.
+    const { proxy: revokedRules, revoke: revokeRules } = Proxy.revocable([], {});
+    revokeRules();
+    const revokedRulesRes = loadDomainDirectory(
+      {
+        parseAuthoringDocument: () => ({ ok: true, value: { id: 'test', rules: revokedRules } }),
+        interpretDomainPack: (v) => ({ ok: true, pack: v, diagnostics: [] }),
+      },
+      dir
+    );
+    assert.equal(revokedRulesRes.ok, false);
+    assert.match(revokedRulesRes.diagnostics[0].message, /must be an array/);
+
     // Non-array rules field must fail cleanly instead of ignoring rules/
     const badRulesRes = loadDomainDirectory(
       {

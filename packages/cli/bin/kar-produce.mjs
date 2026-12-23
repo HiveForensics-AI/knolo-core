@@ -221,10 +221,54 @@ const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -234,7 +278,11 @@ function isPlainRecord(value) {
       if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -261,13 +309,13 @@ export function loadDomainDirectory(authoring, directory) {
       }
       const item = authoring.parseAuthoringDocument(readBoundedText(entryPath));
       if (!item.ok) return item;
-      if (Array.isArray(item.value)) rules.push(...item.value);
+      if (isArraySafe(item.value)) rules.push(...item.value);
       else rules.push(item.value);
     }
   }
   const hasOwnRules = Object.hasOwn(value, 'rules');
   const existingRules = hasOwnRules ? value.rules : undefined;
-  if (existingRules !== undefined && !Array.isArray(existingRules)) {
+  if (existingRules !== undefined && !isArraySafe(existingRules)) {
     return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'rules', message: 'Domain rules field must be an array when present.' }] };
   }
   if (!hasOwnRules || existingRules === undefined) value.rules = rules;
@@ -364,16 +412,21 @@ function fail(flags, diagnostics) {
 }
 
 function required(flags, name) {
-  if (
-    !flags ||
-    typeof flags !== 'object' ||
-    !Object.hasOwn(flags, name) ||
-    typeof flags[name] !== 'string' ||
-    flags[name].trim().length === 0
-  ) {
+  if (!flags || typeof flags !== 'object') {
     throw new Error(`Missing --${name}`);
   }
-  return flags[name];
+  let hasFlag;
+  let value;
+  try {
+    hasFlag = Object.hasOwn(flags, name);
+    value = hasFlag ? flags[name] : undefined;
+  } catch {
+    throw new Error(`Missing --${name}`);
+  }
+  if (!hasFlag || typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`Missing --${name}`);
+  }
+  return value;
 }
 
 function resolve(file) {
