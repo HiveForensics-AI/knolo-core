@@ -429,7 +429,7 @@ function byRole(image, role) {
 
 function parseJson(bytes, code) {
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new Error(`${code}: stored JSON is not valid.`);
   }
