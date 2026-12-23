@@ -216,12 +216,36 @@ function writeRun(file, run) {
   writeNew(file, `${JSON.stringify(run, null, 2)}\n`);
 }
 
+const RESERVED_PLAN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
 export function loadDomainDirectory(authoring, directory) {
   const resolved = resolve(directory);
   const parsed = authoring.parseAuthoringDocument(readBoundedText(path.join(resolved, 'domain.yaml')));
   if (!parsed.ok) return parsed;
   const value = parsed.value;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'domain.yaml', message: 'Domain document must be an object.' }] };
   }
   const rules = [];
@@ -231,32 +255,58 @@ export function loadDomainDirectory(authoring, directory) {
       return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'rules', message: 'rules path must be a directory.' }] };
     }
     for (const name of readdirSync(rulesDir).filter((entry) => /\.(ya?ml|json)$/i.test(entry)).sort()) {
-      const item = authoring.parseAuthoringDocument(readBoundedText(path.join(rulesDir, name)));
+      const entryPath = path.join(rulesDir, name);
+      if (lstatSync(entryPath).isSymbolicLink()) {
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: `rules/${name}`, message: 'Domain rule files must not be symlinks.' }] };
+      }
+      const item = authoring.parseAuthoringDocument(readBoundedText(entryPath));
       if (!item.ok) return item;
       if (Array.isArray(item.value)) rules.push(...item.value);
       else rules.push(item.value);
     }
   }
   const hasOwnRules = Object.hasOwn(value, 'rules');
-  if (!hasOwnRules || value.rules === undefined) value.rules = rules;
-  else if (Array.isArray(value.rules)) value.rules = [...rules, ...value.rules];
+  const existingRules = hasOwnRules ? value.rules : undefined;
+  if (existingRules !== undefined && !Array.isArray(existingRules)) {
+    return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'rules', message: 'Domain rules field must be an array when present.' }] };
+  }
+  if (!hasOwnRules || existingRules === undefined) value.rules = rules;
+  else value.rules = [...rules, ...existingRules];
   const planTemplates = Object.create(null);
   const hasOwnInlinePlans = Object.hasOwn(value, 'planTemplates');
   const inlinePlans = hasOwnInlinePlans ? value.planTemplates : undefined;
-  const hasValidInlinePlans = Boolean(
-    inlinePlans && typeof inlinePlans === 'object' && !Array.isArray(inlinePlans)
-  );
-  if (hasValidInlinePlans) Object.assign(planTemplates, inlinePlans);
+  if (inlinePlans !== undefined && !isPlainRecord(inlinePlans)) {
+    return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'planTemplates', message: 'Inline planTemplates must be a plain object.' }] };
+  }
+  if (inlinePlans !== undefined) {
+    if (Object.hasOwn(inlinePlans, '__proto__')) {
+      return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'planTemplates', message: 'planTemplates must not contain __proto__.' }] };
+    }
+    for (const key of Object.keys(inlinePlans)) {
+      if (RESERVED_PLAN_NAMES.has(key)) {
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: `planTemplates.${key}`, message: `Invalid plan template name "${key}".` }] };
+      }
+      planTemplates[key] = inlinePlans[key];
+    }
+  }
   const plansDir = path.join(resolved, 'plans');
   if (existsSync(plansDir)) {
     if (!statSync(plansDir).isDirectory()) {
       return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'planTemplates', message: 'plans path must be a directory.' }] };
     }
     for (const name of readdirSync(plansDir).filter((entry) => /\.json$/i.test(entry)).sort()) {
-      planTemplates[name.replace(/\.json$/i, '')] = readBoundedJson(path.join(plansDir, name));
+      const key = name.replace(/\.json$/i, '');
+      if (RESERVED_PLAN_NAMES.has(key)) {
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: `plans/${name}`, message: `Invalid plan template name "${key}".` }] };
+      }
+      const entryPath = path.join(plansDir, name);
+      if (lstatSync(entryPath).isSymbolicLink()) {
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: `plans/${name}`, message: 'Domain plan files must not be symlinks.' }] };
+      }
+      planTemplates[key] = readBoundedJson(entryPath);
     }
   }
-  if (inlinePlans === undefined || hasValidInlinePlans) value.planTemplates = planTemplates;
+  value.planTemplates = planTemplates;
   const fixtures = [];
   const fixturesDir = path.join(resolved, 'fixtures');
   if (existsSync(fixturesDir)) {
@@ -264,7 +314,11 @@ export function loadDomainDirectory(authoring, directory) {
       return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'fixtures', message: 'fixtures path must be a directory.' }] };
     }
     for (const name of readdirSync(fixturesDir).filter((entry) => /\.json$/i.test(entry)).sort()) {
-      fixtures.push(readBoundedJson(path.join(fixturesDir, name)));
+      const entryPath = path.join(fixturesDir, name);
+      if (lstatSync(entryPath).isSymbolicLink()) {
+        return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: `fixtures/${name}`, message: 'Domain fixture files must not be symlinks.' }] };
+      }
+      fixtures.push(readBoundedJson(entryPath));
     }
   }
   const interpreted = authoring.interpretDomainPack(value);
@@ -310,7 +364,15 @@ function fail(flags, diagnostics) {
 }
 
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
+  if (
+    !flags ||
+    typeof flags !== 'object' ||
+    !Object.hasOwn(flags, name) ||
+    typeof flags[name] !== 'string' ||
+    flags[name].trim().length === 0
+  ) {
+    throw new Error(`Missing --${name}`);
+  }
   return flags[name];
 }
 
