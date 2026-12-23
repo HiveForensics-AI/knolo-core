@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
 import {
   diagnostic,
   hasErrors,
@@ -17,7 +16,10 @@ test('diagnostics rejects non-arrays, sparse holes, and mid-loop array length mu
   const holeProto = Object.create(Array.prototype);
   holeProto[1] = diagnostic('error', 'E1', 'p', 'leaked');
   // eslint-disable-next-line no-sparse-arrays
-  const sparse = Object.setPrototypeOf([diagnostic('info', 'I1', 'p', 'ok'), ,], holeProto);
+  const sparse = Object.setPrototypeOf(
+    [diagnostic('info', 'I1', 'p', 'ok'), ,],
+    holeProto
+  );
   assert.throws(() => hasErrors(sparse), TypeError);
   assert.throws(() => sortDiagnostics(sparse), TypeError);
 
@@ -49,7 +51,9 @@ test('diagnostics rejects prototype-stripped Errors, spoofed toStringTag, argume
   assert.throws(() => sortDiagnostics([strippedError]), TypeError);
 
   const tagSpoofedError = Object.setPrototypeOf(new Error('boom'), null);
-  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, { value: 'Object' });
+  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, {
+    value: 'Object',
+  });
   tagSpoofedError.severity = 'error';
   tagSpoofedError.code = 'E1';
   tagSpoofedError.path = 'p';
@@ -86,12 +90,23 @@ test('diagnostics rejects prototype-stripped Errors, spoofed toStringTag, argume
   assert.throws(() => hasErrors([inherited]), TypeError);
   assert.throws(() => sortDiagnostics([inherited]), TypeError);
 
-  // Cross-realm plain objects remain accepted.
-  const crossRealm = vm.runInNewContext(
-    '({ severity: "warning", code: "W1", path: "a", message: "ok" })'
-  );
-  assert.equal(hasErrors([crossRealm]), false);
-  assert.deepEqual(sortDiagnostics([crossRealm]), [
+  // Custom prototypes whose parent prototype is null are rejected, while null-prototype records remain accepted.
+  const customNullParent = Object.assign(Object.create(Object.create(null)), {
+    severity: 'warning',
+    code: 'W1',
+    path: 'a',
+    message: 'ok',
+  });
+  assert.throws(() => hasErrors([customNullParent]), TypeError);
+  assert.throws(() => sortDiagnostics([customNullParent]), TypeError);
+  const nullProtoDiag = Object.assign(Object.create(null), {
+    severity: 'warning',
+    code: 'W1',
+    path: 'a',
+    message: 'ok',
+  });
+  assert.equal(hasErrors([nullProtoDiag]), false);
+  assert.deepEqual(sortDiagnostics([nullProtoDiag]), [
     { severity: 'warning', code: 'W1', path: 'a', message: 'ok' },
   ]);
 });
@@ -133,6 +148,16 @@ test('sortDiagnostics snapshots each diagnostic field once and rejects invalid s
 
   // Invalid severity rejected in constructor and helpers.
   assert.throws(() => diagnostic('fatal', 'E1', 'p', 'm'), TypeError);
-  assert.throws(() => hasErrors([{ severity: 'fatal', code: 'E1', path: 'p', message: 'm' }]), TypeError);
-  assert.throws(() => sortDiagnostics([{ severity: 'fatal', code: 'E1', path: 'p', message: 'm' }]), TypeError);
+  assert.throws(
+    () =>
+      hasErrors([{ severity: 'fatal', code: 'E1', path: 'p', message: 'm' }]),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      sortDiagnostics([
+        { severity: 'fatal', code: 'E1', path: 'p', message: 'm' },
+      ]),
+    TypeError
+  );
 });

@@ -81,34 +81,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -117,7 +180,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -127,11 +195,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -176,7 +240,9 @@ function snapshotDenseArray(diagnostics: readonly CegDiagnostic[]): unknown[] {
     }
     items.push(diagnostics[index]);
     if (diagnostics.length !== len) {
-      throw new TypeError('CEG diagnostics array length mutated during traversal.');
+      throw new TypeError(
+        'CEG diagnostics array length mutated during traversal.'
+      );
     }
   }
   return items;
@@ -191,10 +257,18 @@ function snapshotDiagnostic(item: unknown): CegDiagnostic {
   const path = readOwnField(item, 'path');
   const message = readOwnField(item, 'message');
   if (!isSeverity(severity)) {
-    throw new TypeError('CEG diagnostic severity must be error, warning, or info.');
+    throw new TypeError(
+      'CEG diagnostic severity must be error, warning, or info.'
+    );
   }
-  if (typeof code !== 'string' || typeof path !== 'string' || typeof message !== 'string') {
-    throw new TypeError('CEG diagnostic code, path, and message must be strings.');
+  if (
+    typeof code !== 'string' ||
+    typeof path !== 'string' ||
+    typeof message !== 'string'
+  ) {
+    throw new TypeError(
+      'CEG diagnostic code, path, and message must be strings.'
+    );
   }
   return { severity, code, path, message };
 }
@@ -203,13 +277,21 @@ export function diagnostic(
   severity: CegSeverity,
   code: string,
   path: string,
-  message: string,
+  message: string
 ): CegDiagnostic {
   if (!isSeverity(severity)) {
-    throw new TypeError('CEG diagnostic severity must be error, warning, or info.');
+    throw new TypeError(
+      'CEG diagnostic severity must be error, warning, or info.'
+    );
   }
-  if (typeof code !== 'string' || typeof path !== 'string' || typeof message !== 'string') {
-    throw new TypeError('CEG diagnostic code, path, and message must be strings.');
+  if (
+    typeof code !== 'string' ||
+    typeof path !== 'string' ||
+    typeof message !== 'string'
+  ) {
+    throw new TypeError(
+      'CEG diagnostic code, path, and message must be strings.'
+    );
   }
   return { severity, code, path, message };
 }
@@ -223,7 +305,9 @@ export function hasErrors(diagnostics: readonly CegDiagnostic[]): boolean {
     }
     const severity = readOwnField(item, 'severity');
     if (!isSeverity(severity)) {
-      throw new TypeError('CEG diagnostic severity must be error, warning, or info.');
+      throw new TypeError(
+        'CEG diagnostic severity must be error, warning, or info.'
+      );
     }
     if (severity === 'error') return true;
   }
@@ -235,7 +319,9 @@ export function isReservedObjectKey(key: string): boolean {
   return key === '__proto__' || key === 'prototype' || key === 'constructor';
 }
 
-export function sortDiagnostics(diagnostics: readonly CegDiagnostic[]): CegDiagnostic[] {
+export function sortDiagnostics(
+  diagnostics: readonly CegDiagnostic[]
+): CegDiagnostic[] {
   const items = snapshotDenseArray(diagnostics).map(snapshotDiagnostic);
   return items.sort((left, right) => {
     const severity = severityRank(left.severity) - severityRank(right.severity);
