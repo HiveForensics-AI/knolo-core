@@ -352,6 +352,13 @@ function hasExoticBrand(value: object): boolean {
   return false;
 }
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
   try {
@@ -391,7 +398,13 @@ function snapshotIdentityConfig(
 }
 
 function snapshotDenseArray(value: unknown): unknown {
-  if (!Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    return undefined;
+  }
+  if (!isArr) {
     return value;
   }
   const length = value.length;
