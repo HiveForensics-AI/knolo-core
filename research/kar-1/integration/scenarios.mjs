@@ -1,4 +1,4 @@
-export const BOUNDS = {
+export const BOUNDS = Object.freeze({
   maxAnchorNodes: 8,
   maxClosureNodes: 32,
   maxClosureEdges: 64,
@@ -6,21 +6,34 @@ export const BOUNDS = {
   maxRequirementsPerFrontier: 8,
   maxEvidenceBindings: 32,
   maxCoverVisits: 10000,
-};
+});
 
-const EMPTY_REQUIREMENTS = { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] };
-const ZERO_FLOORS = { F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' };
+const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
+const ZERO_FLOORS = Object.freeze({ F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' });
 
-function requirements(patch) {
-  return { ...EMPTY_REQUIREMENTS, ...patch };
+function requirements(patch = {}) {
+  const out = {};
+  for (const frontier of FRONTIERS) {
+    out[frontier] = Array.isArray(patch[frontier]) ? [...patch[frontier]] : [];
+  }
+  return out;
 }
 
-function floors(patch) {
+function floors(patch = {}) {
   return { ...ZERO_FLOORS, ...patch };
 }
 
 function supplied(nodeId, queryTerm) {
   return { mode: 'supplied', witness: [{ nodeId, queryTerm }] };
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object') return value;
+  Object.freeze(value);
+  for (const key of Object.keys(value)) {
+    deepFreeze(value[key]);
+  }
+  return value;
 }
 
 export const SCENARIOS = [
@@ -287,20 +300,101 @@ export const SCENARIOS = [
   },
 ];
 
+deepFreeze(SCENARIOS);
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
+
+function safeIsArray(value) {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function buildPlan(spec, patch = {}) {
+  if (!isPlainRecord(spec)) {
+    throw new TypeError('buildPlan requires a plain scenario spec object.');
+  }
+  if (!isPlainRecord(patch)) {
+    throw new TypeError('buildPlan patch must be a plain object.');
+  }
+  const specReqs = isPlainRecord(spec.requirements) ? spec.requirements : null;
+  const clonedRequirements = {};
+  for (const frontier of FRONTIERS) {
+    const list = specReqs && REFLECT_APPLY(HAS_OWN, specReqs, [frontier]) ? specReqs[frontier] : undefined;
+    clonedRequirements[frontier] = safeIsArray(list) ? [...list] : [];
+  }
   return {
     version: 1,
     anchor: supplied('lodging', 'room'),
-    frontierMap: spec.frontierMap,
+    frontierMap: isPlainRecord(spec.frontierMap) ? { ...spec.frontierMap } : {},
     depth: 1,
     cardinalityBound: 5,
     coverageMode: 'requirements',
-    requirements: spec.requirements,
-    floors: spec.floors,
+    requirements: clonedRequirements,
+    floors: isPlainRecord(spec.floors) ? { ...spec.floors } : { ...ZERO_FLOORS },
     profile: 'minimum-cover',
     asOf: '2026-10-10',
     minAuthority: null,
-    bounds: BOUNDS,
+    bounds: { ...BOUNDS },
     lexical: null,
     ...patch,
   };
