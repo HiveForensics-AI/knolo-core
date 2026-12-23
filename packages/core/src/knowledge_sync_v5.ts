@@ -19,7 +19,8 @@ export type KnowledgeSyncSummaryV1 = {
   summaryRoot: Digest;
 };
 
-export type KnowledgeSyncRelationV1 = 'equal' | 'local-ahead' | 'remote-ahead' | 'diverged';
+export type KnowledgeSyncRelationV1 =
+  'equal' | 'local-ahead' | 'remote-ahead' | 'diverged';
 
 export type KnowledgeSyncPlanV1 = {
   version: 1;
@@ -139,34 +140,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -175,7 +239,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -185,11 +254,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -215,12 +280,24 @@ function copyBinaryBytesStrict(input: unknown): Uint8Array {
     }
     if (tag === 'Uint8Array') {
       try {
-        const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, input, []) as ArrayBufferLike;
+        const buffer = REFLECT_APPLY(
+          TYPED_ARRAY_BUFFER,
+          input,
+          []
+        ) as ArrayBufferLike;
         if (isDetachedArrayBuffer(buffer)) {
           throw new Error('Malformed V5 remote knowledge image bytes.');
         }
-        const offset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, input, []) as number;
-        const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, input, []) as number;
+        const offset = REFLECT_APPLY(
+          TYPED_ARRAY_BYTE_OFFSET,
+          input,
+          []
+        ) as number;
+        const byteLength = REFLECT_APPLY(
+          TYPED_ARRAY_BYTE_LENGTH,
+          input,
+          []
+        ) as number;
         return new Uint8Array(buffer, offset, byteLength).slice();
       } catch {
         throw new Error('Malformed V5 remote knowledge image bytes.');
@@ -286,7 +363,9 @@ function readDenseDigestList(value: unknown, errorMessage: string): Digest[] {
   return out;
 }
 
-export function syncSummaryRootV1(summary: Omit<KnowledgeSyncSummaryV1, 'summaryRoot'>): Digest {
+export function syncSummaryRootV1(
+  summary: Omit<KnowledgeSyncSummaryV1, 'summaryRoot'>
+): Digest {
   if (!isPlainRecord(summary)) {
     throw new Error('Malformed V5 sync summary.');
   }
@@ -294,7 +373,10 @@ export function syncSummaryRootV1(summary: Omit<KnowledgeSyncSummaryV1, 'summary
   const stateRoot = ownProp(summary, 'stateRoot');
   const commitDigest = ownProp(summary, 'commitDigest');
   const sequence = ownProp(summary, 'sequence');
-  const parents = readDenseDigestList(ownProp(summary, 'parents'), 'Malformed V5 sync summary.');
+  const parents = readDenseDigestList(
+    ownProp(summary, 'parents'),
+    'Malformed V5 sync summary.'
+  );
   const objectRoot = ownProp(summary, 'objectRoot');
   const eventRoot = ownProp(summary, 'eventRoot');
   const keyringRoot = ownProp(summary, 'keyringRoot');
@@ -312,21 +394,27 @@ export function syncSummaryRootV1(summary: Omit<KnowledgeSyncSummaryV1, 'summary
   ) {
     throw new Error('Malformed V5 sync summary.');
   }
-  return digestDomain('sync-summary', canonicalCbor({
-    commitDigest,
-    eventRoot,
-    keyringRoot: keyringRoot ?? null,
-    objectRoot,
-    parents,
-    sequence,
-    stateRoot,
-    version,
-  } as unknown as CborValue));
+  return digestDomain(
+    'sync-summary',
+    canonicalCbor({
+      commitDigest,
+      eventRoot,
+      keyringRoot: keyringRoot ?? null,
+      objectRoot,
+      parents,
+      sequence,
+      stateRoot,
+      version,
+    } as unknown as CborValue)
+  );
 }
 
 const SHA256_DIGEST = /^sha256-[0-9a-f]{64}$/;
 
-export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, keyringRoot?: Digest): KnowledgeSyncSummaryV1 {
+export function createKnowledgeSyncSummaryV1(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  keyringRoot?: Digest
+): KnowledgeSyncSummaryV1 {
   if (keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
     throw new Error('Malformed V5 sync keyring root.');
   }
@@ -344,19 +432,35 @@ export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBuff
   return { ...summary, summaryRoot: syncSummaryRootV1(summary) };
 }
 
-export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, summary: KnowledgeSyncSummaryV1): void {
+export function verifyKnowledgeSyncSummaryV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  summary: KnowledgeSyncSummaryV1
+): void {
   if (!isPlainRecord(summary)) {
     throw new Error('V5 sync summary root mismatch.');
   }
   const hasOwnKeyringRoot = REFLECT_APPLY(HAS_OWN, summary, ['keyringRoot']);
-  const keyringRoot = hasOwnKeyringRoot ? (summary as Record<string, unknown>).keyringRoot : undefined;
-  if (hasOwnKeyringRoot && keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
+  const keyringRoot = hasOwnKeyringRoot
+    ? (summary as Record<string, unknown>).keyringRoot
+    : undefined;
+  if (
+    hasOwnKeyringRoot &&
+    keyringRoot !== undefined &&
+    !isValidDigest(keyringRoot)
+  ) {
     throw new Error('Malformed V5 sync keyring root.');
   }
-  if (!hasOwnKeyringRoot && 'keyringRoot' in summary && summary.keyringRoot !== undefined) {
+  if (
+    !hasOwnKeyringRoot &&
+    'keyringRoot' in summary &&
+    summary.keyringRoot !== undefined
+  ) {
     throw new Error('V5 sync summary root mismatch.');
   }
-  const parents = readDenseDigestList(ownProp(summary, 'parents'), 'V5 sync summary root mismatch.');
+  const parents = readDenseDigestList(
+    ownProp(summary, 'parents'),
+    'V5 sync summary root mismatch.'
+  );
   const version = ownProp(summary, 'version');
   const summaryRoot = ownProp(summary, 'summaryRoot');
   const stateRoot = ownProp(summary, 'stateRoot');
@@ -367,16 +471,19 @@ export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBuff
   if (typeof sequence === 'number' && Object.is(sequence, -0)) {
     throw new Error('V5 sync summary root mismatch.');
   }
-  const expected = createKnowledgeSyncSummaryV1(input, keyringRoot as Digest | undefined);
+  const expected = createKnowledgeSyncSummaryV1(
+    input,
+    keyringRoot as Digest | undefined
+  );
   if (
-    version !== 1
-    || summaryRoot !== expected.summaryRoot
-    || stateRoot !== expected.stateRoot
-    || commitDigest !== expected.commitDigest
-    || sequence !== expected.sequence
-    || !sameStrings(parents, expected.parents)
-    || objectRoot !== expected.objectRoot
-    || eventRoot !== expected.eventRoot
+    version !== 1 ||
+    summaryRoot !== expected.summaryRoot ||
+    stateRoot !== expected.stateRoot ||
+    commitDigest !== expected.commitDigest ||
+    sequence !== expected.sequence ||
+    !sameStrings(parents, expected.parents) ||
+    objectRoot !== expected.objectRoot ||
+    eventRoot !== expected.eventRoot
   ) {
     throw new Error('V5 sync summary root mismatch.');
   }
@@ -386,39 +493,98 @@ export function compareKnowledgeSyncImagesV5(
   localInput: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   remoteInput: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   localKeyringRoot?: Digest,
-  remoteKeyringRoot?: Digest,
+  remoteKeyringRoot?: Digest
 ): KnowledgeSyncPlanV1 {
-  const localImage = isKnowledgeImage(localInput) ? localInput : mountKnowledgeImageV5(localInput);
-  const remoteImage = isKnowledgeImage(remoteInput) ? remoteInput : mountKnowledgeImageV5(remoteInput);
+  const localImage = isKnowledgeImage(localInput)
+    ? localInput
+    : mountKnowledgeImageV5(localInput);
+  const remoteImage = isKnowledgeImage(remoteInput)
+    ? remoteInput
+    : mountKnowledgeImageV5(remoteInput);
   const local = createKnowledgeSyncSummaryV1(localImage, localKeyringRoot);
   const remote = createKnowledgeSyncSummaryV1(remoteImage, remoteKeyringRoot);
   let relation: KnowledgeSyncRelationV1 = 'diverged';
   let commonAncestor: Digest | undefined;
-  if (local.commitDigest === remote.commitDigest && local.stateRoot === remote.stateRoot) relation = 'equal';
-  else if (remote.parents.includes(local.commitDigest) && remote.sequence > local.sequence) { relation = 'remote-ahead'; commonAncestor = local.commitDigest; }
-  else if (local.parents.includes(remote.commitDigest) && local.sequence > remote.sequence) { relation = 'local-ahead'; commonAncestor = remote.commitDigest; }
+  if (
+    local.commitDigest === remote.commitDigest &&
+    local.stateRoot === remote.stateRoot
+  )
+    relation = 'equal';
+  else if (
+    remote.parents.includes(local.commitDigest) &&
+    remote.sequence > local.sequence
+  ) {
+    relation = 'remote-ahead';
+    commonAncestor = local.commitDigest;
+  } else if (
+    local.parents.includes(remote.commitDigest) &&
+    local.sequence > remote.sequence
+  ) {
+    relation = 'local-ahead';
+    commonAncestor = remote.commitDigest;
+  }
   const localObjectIds = new Set(localImage.objects.map((object) => object.id));
   const localEventIds = new Set(localImage.events.map((event) => event.id));
-  const pullObjectIds = relation === 'remote-ahead' ? remoteImage.objects.map((object) => object.id).filter((id) => !localObjectIds.has(id)).sort(compareUtf8) : [];
-  const pullEventIds = relation === 'remote-ahead' ? remoteImage.events.map((event) => event.id).filter((id) => !localEventIds.has(id)).sort(compareUtf8) : [];
-  const planBody = { version: 1 as const, relation, local, remote, ...(commonAncestor === undefined ? {} : { commonAncestor }), pullObjectIds, pullEventIds };
-  return { ...planBody, planRoot: digestDomain('sync-plan', canonicalCbor(planBody as unknown as CborValue)) };
+  const pullObjectIds =
+    relation === 'remote-ahead'
+      ? remoteImage.objects
+          .map((object) => object.id)
+          .filter((id) => !localObjectIds.has(id))
+          .sort(compareUtf8)
+      : [];
+  const pullEventIds =
+    relation === 'remote-ahead'
+      ? remoteImage.events
+          .map((event) => event.id)
+          .filter((id) => !localEventIds.has(id))
+          .sort(compareUtf8)
+      : [];
+  const planBody = {
+    version: 1 as const,
+    relation,
+    local,
+    remote,
+    ...(commonAncestor === undefined ? {} : { commonAncestor }),
+    pullObjectIds,
+    pullEventIds,
+  };
+  return {
+    ...planBody,
+    planRoot: digestDomain(
+      'sync-plan',
+      canonicalCbor(planBody as unknown as CborValue)
+    ),
+  };
 }
 
 export function fastForwardKnowledgeImageV5(
   localInput: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   remoteInput: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   localKeyringRoot?: Digest,
-  remoteKeyringRoot?: Digest,
+  remoteKeyringRoot?: Digest
 ): KnowledgeFastForwardResultV1 {
-  if ((localKeyringRoot !== undefined || remoteKeyringRoot !== undefined) && localKeyringRoot !== remoteKeyringRoot) throw new Error('V5 fast-forward keyring roots do not match.');
+  if (
+    (localKeyringRoot !== undefined || remoteKeyringRoot !== undefined) &&
+    localKeyringRoot !== remoteKeyringRoot
+  )
+    throw new Error('V5 fast-forward keyring roots do not match.');
   const remoteImage = mountVerifiedRemoteImage(remoteInput);
-  const plan = compareKnowledgeSyncImagesV5(localInput, remoteImage, localKeyringRoot, remoteKeyringRoot);
-  if (plan.relation !== 'remote-ahead') throw new Error(`V5 fast-forward requires a direct remote-ahead state, received ${plan.relation}.`);
+  const plan = compareKnowledgeSyncImagesV5(
+    localInput,
+    remoteImage,
+    localKeyringRoot,
+    remoteKeyringRoot
+  );
+  if (plan.relation !== 'remote-ahead')
+    throw new Error(
+      `V5 fast-forward requires a direct remote-ahead state, received ${plan.relation}.`
+    );
   return { image: remoteImage, plan };
 }
 
-function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
+function mountVerifiedRemoteImage(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
+): KnowledgeImageV5 {
   if (isKnowledgeImage(input)) {
     if (!isPlainRecord(input)) {
       throw new Error('Malformed V5 remote knowledge image bytes.');
@@ -427,7 +593,10 @@ function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Ui
     const stateRoot = ownProp(input, 'stateRoot');
     const commitDigest = ownProp(input, 'commitDigest');
     const mounted = mountKnowledgeImageV5(bytes);
-    if (mounted.stateRoot !== stateRoot || mounted.commitDigest !== commitDigest) {
+    if (
+      mounted.stateRoot !== stateRoot ||
+      mounted.commitDigest !== commitDigest
+    ) {
       throw new Error('V5 fast-forward remote image does not match its bytes.');
     }
     return mounted;
@@ -435,8 +604,34 @@ function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Ui
   return mountKnowledgeImageV5(copyBinaryBytesStrict(input));
 }
 
-function sameStrings(left: string[], right: string[]): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
-function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
-function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'stateRoot' in input && 'objects' in input; }
-function isValidDigest(value: unknown): value is Digest { return typeof value === 'string' && SHA256_DIGEST.test(value); }
-function ownProp<T extends object>(record: T, key: string): unknown { return Object.prototype.hasOwnProperty.call(record, key) ? (record as Record<string, unknown>)[key] : undefined; }
+function sameStrings(left: string[], right: string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
+function compareUtf8(left: string, right: string): number {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  for (let i = 0; i < Math.min(a.length, b.length); i++)
+    if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+function isKnowledgeImage(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
+): input is KnowledgeImageV5 {
+  return (
+    typeof input === 'object' &&
+    input !== null &&
+    'stateRoot' in input &&
+    'objects' in input
+  );
+}
+function isValidDigest(value: unknown): value is Digest {
+  return typeof value === 'string' && SHA256_DIGEST.test(value);
+}
+function ownProp<T extends object>(record: T, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? (record as Record<string, unknown>)[key]
+    : undefined;
+}
