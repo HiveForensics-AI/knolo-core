@@ -9,6 +9,8 @@ import {
   collectCorpora,
   digestScopeSources,
   scopeRootsAllMissing,
+  type ScopeCorpus,
+  type SkippedPath,
   utf8,
 } from './sources.js';
 
@@ -80,6 +82,53 @@ export function boxPolicy(): KnowledgePolicyV1 {
   };
 }
 
+export type BoxScopePlan = {
+  id: BoxScopeName;
+  action: 'build' | 'reuse' | 'rebuild' | 'repair' | 'unpin' | 'empty';
+  chunks: number;
+  skipped: Record<SkippedPath['reason'], number>;
+};
+
+async function imageAction(
+  output: string,
+  corpus: ScopeCorpus,
+  prior: BoxPin | undefined
+): Promise<BoxScopePlan['action']> {
+  if (corpus.chunks.length === 0) return prior ? 'unpin' : 'empty';
+  if (!prior) return 'build';
+  if (prior.sourceDigest !== corpus.sourceDigest) return 'rebuild';
+  return (await pinMatches(output, corpus.scope, prior)) ? 'reuse' : 'repair';
+}
+
+/**
+ * Preview a manual build without taking the writer lock or triggering a
+ * rebuild. A later build always rereads the sources and pins under the lock.
+ */
+export async function planBox(config: BoxConfig): Promise<BoxScopePlan[]> {
+  const corpora = await collectCorpora(config);
+  const previous = await readPins(config.output);
+  const plan: BoxScopePlan[] = [];
+  for (const corpus of corpora) {
+    const skipped: BoxScopePlan['skipped'] = {
+      'missing-root': 0,
+      'too-large': 0,
+      'unreadable-image': 0,
+    };
+    for (const item of corpus.skipped) skipped[item.reason]++;
+    plan.push({
+      id: corpus.scope,
+      action: await imageAction(
+        config.output,
+        corpus,
+        previous.scopes[corpus.scope]
+      ),
+      chunks: corpus.chunks.length,
+      skipped,
+    });
+  }
+  return plan;
+}
+
 export async function buildBox(
   config: BoxConfig,
   now?: Date
@@ -109,19 +158,16 @@ async function buildBoxUnlocked(
     stagedFile(policyPath, `${JSON.stringify(policy, null, 2)}\n`),
   ];
   for (const corpus of corpora) {
-    if (corpus.chunks.length === 0) {
+    const prior = previous.scopes[corpus.scope];
+    const action = await imageAction(config.output, corpus, prior);
+    if (action === 'unpin' || action === 'empty') {
       if (!scopeRootsAllMissing(config.scopes[corpus.scope].roots, corpus)) {
         emptyDigests[corpus.scope] = corpus.sourceDigest;
       }
       continue;
     }
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
-    const prior = previous.scopes[corpus.scope];
-    if (
-      prior &&
-      prior.sourceDigest === corpus.sourceDigest &&
-      (await pinMatches(config.output, corpus.scope, prior))
-    ) {
+    if (action === 'reuse') {
       scopes[corpus.scope] = prior;
       continue;
     }
