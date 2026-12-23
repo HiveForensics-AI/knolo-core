@@ -14,7 +14,7 @@ Windows: `%USERPROFILE%\.codeium\windsurf\mcp_config.json`), or open
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -23,7 +23,7 @@ Windows: `%USERPROFILE%\.codeium\windsurf\mcp_config.json`), or open
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Windsurf uses.
-`@knolo/mcp@0.2.5` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
 There is no remote URL.
 
 A mount without a `kar` block exposes `knolo_search`, `knolo_get`,

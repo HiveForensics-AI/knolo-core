@@ -28,22 +28,47 @@ function ownField(record: Record<string, unknown>, key: string, path: string): u
   return record[key];
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function assertString(value: unknown, path: string): string {
   if (typeof value !== 'string') {
     throw new KiteError('KITE_GRAPH_INVALID', `${path} must be a string.`, path);
+  }
+  if (hasLoneSurrogate(value)) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      `${path} must not contain lone surrogates.`,
+      path
+    );
   }
   return value;
 }
 
 function assertNullableString(value: unknown, path: string): string | null {
-  if (value !== null && typeof value !== 'string') {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'string') {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
       `${path} must be a string or null.`,
       path
     );
   }
-  return value;
+  return assertString(value, path);
 }
 
 function assertBoolean(value: unknown, path: string): boolean {
@@ -73,11 +98,26 @@ function assertBoundInt(value: unknown, path: string): number {
   return value;
 }
 
-function assertDenseArray(value: unknown, path: string): readonly unknown[] {
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareStringArrays(a: readonly string[], b: readonly string[]): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const cmp = compareStrings(a[i], b[i]);
+    if (cmp !== 0) return cmp;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+}
+
+function assertDenseArray(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) {
     throw new KiteError('KITE_GRAPH_INVALID', `${path} must be an array.`, path);
   }
-  for (let i = 0; i < value.length; i += 1) {
+  const length = value.length;
+  const snapshot = new Array<unknown>(length);
+  for (let i = 0; i < length; i += 1) {
     if (!hasOwn(value, i)) {
       throw new KiteError(
         'KITE_GRAPH_INVALID',
@@ -85,8 +125,9 @@ function assertDenseArray(value: unknown, path: string): readonly unknown[] {
         `${path}.${i}`
       );
     }
+    snapshot[i] = value[i];
   }
-  return value;
+  return snapshot;
 }
 
 function assertStringList(value: unknown, path: string): string[] {
@@ -126,10 +167,17 @@ export function invarianceValue(world: KiteWorld): CborValue {
       sources: assertStringList(
         ownField(item, 'sources', `${p}.sources`),
         `${p}.sources`
-      ).sort(),
+      ).sort(compareStrings),
     };
   });
-  rawObligations.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  rawObligations.sort(
+    (a, b) =>
+      compareStrings(a.id, b.id) ||
+      compareStrings(a.kind, b.kind) ||
+      (a.met === b.met ? 0 : a.met ? 1 : -1) ||
+      compareStringArrays(a.sources, b.sources) ||
+      compareStringArrays(a.hitIds, b.hitIds)
+  );
 
   const changes = assertDenseArray(ownField(w, 'changes', 'world.changes'), 'world.changes').map(
     (raw, i) => {
@@ -161,6 +209,12 @@ export function invarianceValue(world: KiteWorld): CborValue {
       signed: assertBoolean(ownField(item, 'signed', `${p}.signed`), `${p}.signed`),
     };
   });
+  completeness.sort(
+    (a, b) =>
+      compareStrings(a.id, b.id) ||
+      compareStrings(a.collection, b.collection) ||
+      (a.signed === b.signed ? 0 : a.signed ? 1 : -1)
+  );
 
   const rulesCompleteness = assertDenseArray(
     ownField(rulesRecord, 'completeness', 'world.rules.completeness'),
@@ -180,6 +234,12 @@ export function invarianceValue(world: KiteWorld): CborValue {
       ),
     };
   });
+  rulesCompleteness.sort(
+    (a, b) =>
+      compareStrings(a.id, b.id) ||
+      compareStrings(a.collection, b.collection) ||
+      compareStrings(a.obligationId, b.obligationId)
+  );
 
   const rulesConflicts = assertDenseArray(
     ownField(rulesRecord, 'conflicts', 'world.rules.conflicts'),
@@ -192,6 +252,9 @@ export function invarianceValue(world: KiteWorld): CborValue {
       right: assertString(ownField(pair, 'right', `${p}.right`), `${p}.right`),
     };
   });
+  rulesConflicts.sort(
+    (a, b) => compareStrings(a.left, b.left) || compareStrings(a.right, b.right)
+  );
 
   return {
     asOf: assertNullableString(ownField(w, 'asOf', 'world.asOf'), 'world.asOf'),
@@ -222,13 +285,19 @@ export function invarianceValue(world: KiteWorld): CborValue {
       completeness: rulesCompleteness,
       conflicts: rulesConflicts,
       format: assertString(ownField(rulesRecord, 'format', 'world.rules.format'), 'world.rules.format'),
-      oppose: assertStringList(ownField(rulesRecord, 'oppose', 'world.rules.oppose'), 'world.rules.oppose'),
+      oppose: assertStringList(ownField(rulesRecord, 'oppose', 'world.rules.oppose'), 'world.rules.oppose').sort(
+        compareStrings
+      ),
       proposition: assertString(
         ownField(rulesRecord, 'proposition', 'world.rules.proposition'),
         'world.rules.proposition'
       ),
-      require: assertStringList(ownField(rulesRecord, 'require', 'world.rules.require'), 'world.rules.require'),
-      support: assertStringList(ownField(rulesRecord, 'support', 'world.rules.support'), 'world.rules.support'),
+      require: assertStringList(ownField(rulesRecord, 'require', 'world.rules.require'), 'world.rules.require').sort(
+        compareStrings
+      ),
+      support: assertStringList(ownField(rulesRecord, 'support', 'world.rules.support'), 'world.rules.support').sort(
+        compareStrings
+      ),
     },
     semanticRoot: assertNullableString(
       ownField(w, 'semanticRoot', 'world.semanticRoot'),

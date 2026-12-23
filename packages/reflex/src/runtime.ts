@@ -1,4 +1,4 @@
-import {
+﻿import {
   buildPack,
   canonicalCbor,
   decodeCanonicalCbor,
@@ -160,16 +160,17 @@ export async function openReflexSessionV1(
         'Reflex runtime tokenizerId is required with a custom countTokens function.'
       );
   }
+  const rawTopK = own(config, 'topK') ? config.topK : undefined;
+  const rawMaxContextAtoms = own(config, 'maxContextAtoms')
+    ? config.maxContextAtoms
+    : undefined;
+  const rawMaxInputTokens = own(config, 'maxInputTokens')
+    ? config.maxInputTokens
+    : undefined;
   for (const [name, value] of [
-    ['topK', own(config, 'topK') ? config.topK : undefined],
-    [
-      'maxContextAtoms',
-      own(config, 'maxContextAtoms') ? config.maxContextAtoms : undefined,
-    ],
-    [
-      'maxInputTokens',
-      own(config, 'maxInputTokens') ? config.maxInputTokens : undefined,
-    ],
+    ['topK', rawTopK],
+    ['maxContextAtoms', rawMaxContextAtoms],
+    ['maxInputTokens', rawMaxInputTokens],
   ] as const) {
     if (
       value !== undefined &&
@@ -180,33 +181,55 @@ export async function openReflexSessionV1(
     )
       throw new Error(`Reflex runtime ${name} must be a non-negative integer.`);
   }
-  const availableInputs = own(config, 'availableInputs')
+  const namespace = config.namespace;
+  const productVersion = own(config, 'productVersion')
+    ? config.productVersion
+    : undefined;
+  if (productVersion !== undefined && typeof productVersion !== 'string')
+    throw new Error('Reflex runtime productVersion must be a string.');
+  const locale = own(config, 'locale') ? config.locale : undefined;
+  if (locale !== undefined && typeof locale !== 'string')
+    throw new Error('Reflex runtime locale must be a string.');
+  const rawAvailableInputs = own(config, 'availableInputs')
     ? config.availableInputs
     : undefined;
-  if (availableInputs !== undefined) {
-    if (!Array.isArray(availableInputs))
+  let availableInputs: string[] | undefined;
+  if (rawAvailableInputs !== undefined) {
+    if (!Array.isArray(rawAvailableInputs))
       throw new Error('Reflex runtime availableInputs must be a string array.');
-    for (let i = 0; i < availableInputs.length; i += 1) {
-      if (!own(availableInputs, i) || typeof availableInputs[i] !== 'string')
+    availableInputs = [];
+    for (let i = 0; i < rawAvailableInputs.length; i += 1) {
+      const entry = own(rawAvailableInputs, i)
+        ? rawAvailableInputs[i]
+        : undefined;
+      if (typeof entry !== 'string')
         throw new Error(
           'Reflex runtime availableInputs must be a string array.'
         );
+      availableInputs.push(entry);
     }
   }
-  const mrsFrontier = own(config, 'mrsFrontier')
+  const rawMrsFrontier = own(config, 'mrsFrontier')
     ? config.mrsFrontier
     : undefined;
-  const mrs = own(config, 'mrs') ? config.mrs : undefined;
-  if (mrsFrontier !== undefined) {
+  const rawMrs = own(config, 'mrs') ? config.mrs : undefined;
+  const mrs = rawMrs !== undefined ? snapshotMrsConfig(rawMrs) : undefined;
+  let mrsFrontier: ReflexMRSFrontierV1 | undefined;
+  if (rawMrsFrontier !== undefined) {
     if (!mrs)
       throw new Error('Reflex runtime mrs is required with mrsFrontier.');
-    validateReflexMRSFrontierV1(mrsFrontier);
+    validateReflexMRSFrontierV1(rawMrsFrontier);
+    mrsFrontier = snapshotFrontier(rawMrsFrontier);
   }
+
+  if (!(imageBytes instanceof Uint8Array))
+    throw new Error('Reflex image bytes must be a Uint8Array.');
+  const imageSnapshot = imageBytes.slice();
 
   // Verify the behavior root before any untrusted object is used to construct
   // the lexical runtime.
-  verifyReflexImageV1(imageBytes);
-  const reader = openKnowledgeImageV5(imageBytes);
+  verifyReflexImageV1(imageSnapshot);
+  const reader = openKnowledgeImageV5(imageSnapshot);
   const image = reader.materialize();
   const manifestObject = image.objects.find(
     (object) => object.meta.reflex_role === 'manifest'
@@ -221,7 +244,7 @@ export async function openReflexSessionV1(
     if (!object) throw new Error('Reflex manifest references a missing atom.');
     const atomValue = decodeCanonicalCbor(object.bytes);
     validateReflexAtomV1(atomValue);
-    if (atomValue.scope.namespace !== config.namespace)
+    if (atomValue.scope.namespace !== namespace)
       throw new Error(
         `Reflex atom outside runtime namespace: ${atomValue.key}`
       );
@@ -236,7 +259,7 @@ export async function openReflexSessionV1(
     const decoded = decodeCanonicalCbor(object.bytes);
     validateReflexBundleV1(decoded);
     const bundleValue = normalizeLoadedBundle(decoded);
-    if (bundleValue.namespace !== config.namespace)
+    if (bundleValue.namespace !== namespace)
       throw new Error(
         `Reflex bundle outside runtime namespace: ${bundleValue.key}`
       );
@@ -261,7 +284,7 @@ export async function openReflexSessionV1(
     projections.set(projectionId, { atomId, text });
     projectionDocs.push({
       id: projectionId,
-      namespace: config.namespace,
+      namespace,
       text,
     });
   }
@@ -278,17 +301,17 @@ export async function openReflexSessionV1(
     projections,
     lexicalPack,
     config: {
-      namespace: config.namespace,
-      productVersion: config.productVersion,
-      locale: config.locale,
-      availableInputs: config.availableInputs,
-      topK: config.topK ?? 8,
-      maxContextAtoms: config.maxContextAtoms ?? 8,
-      maxInputTokens: config.maxInputTokens ?? 512,
-      tokenizerId: config.tokenizerId ?? 'reflex-whitespace-tokenizer-v1',
-      countTokens: config.countTokens,
-      mrs: config.mrs,
-      mrsFrontier: config.mrsFrontier,
+      namespace,
+      productVersion,
+      locale,
+      availableInputs,
+      topK: rawTopK ?? 8,
+      maxContextAtoms: rawMaxContextAtoms ?? 8,
+      maxInputTokens: rawMaxInputTokens ?? 512,
+      tokenizerId: tokenizerId ?? 'reflex-whitespace-tokenizer-v1',
+      countTokens,
+      mrs,
+      mrsFrontier,
     },
   };
 }
@@ -436,6 +459,16 @@ export function selectReflexContextV1(
   const attemptedContext = renderAtoms(session, attemptedAtomIds, renderer);
   const countTokens = session.config.countTokens ?? defaultCountTokens;
   const inputTokens = countTokens(`${query}\n\n${attemptedContext}`);
+  if (
+    typeof inputTokens !== 'number' ||
+    !Number.isSafeInteger(inputTokens) ||
+    inputTokens < 0 ||
+    Object.is(inputTokens, -0)
+  ) {
+    throw new Error(
+      'Reflex runtime countTokens must return a non-negative safe integer.'
+    );
+  }
   const disposition: ReflexSelectionDisposition = selectedBundleId
     ? attemptedAtomIds.length > session.config.maxContextAtoms ||
       inputTokens > session.config.maxInputTokens
@@ -512,17 +545,31 @@ export function verifyReflexSelectionReceiptV1(
       throw new Error('Reflex selection receipt replay mismatch.');
     return;
   }
+  if (!isRecord(first)) throw new Error('Unsupported Reflex receipt schema.');
+  if (typeof second !== 'string' || typeof third !== 'string')
+    throw new Error(
+      'Reflex receipt verification requires string query and context.'
+    );
   const receipt = first;
-  const query = second as string;
-  if (receipt.schema !== 'knolo.reflex.selection-receipt/v1')
+  const query = second;
+  if (
+    !own(receipt, 'schema') ||
+    receipt.schema !== 'knolo.reflex.selection-receipt/v1'
+  )
     throw new Error('Unsupported Reflex receipt schema.');
   const queryCommitment = digestDomain(
     'reflex-query',
     canonicalCbor({ query } as never)
   );
-  if (receipt.queryCommitment !== queryCommitment)
+  if (
+    !own(receipt, 'queryCommitment') ||
+    receipt.queryCommitment !== queryCommitment
+  )
     throw new Error('Reflex receipt query commitment mismatch.');
-  if (receipt.renderedContextDigest !== contextDigest(third))
+  if (
+    !own(receipt, 'renderedContextDigest') ||
+    receipt.renderedContextDigest !== contextDigest(third)
+  )
     throw new Error('Reflex receipt context digest mismatch.');
 }
 
@@ -634,7 +681,9 @@ function buildRuntimeMRSProblem(
       return {
         id: atomId,
         tokenCost: count(renderAtom(atom)),
-        contribution: mrs.contributionByAtomKey[atom.key] ?? 0,
+        contribution: own(mrs.contributionByAtomKey, atom.key)
+          ? mrs.contributionByAtomKey[atom.key]
+          : 0,
         requires: resolveRelations(session, atom.requires, atom),
         conflicts: resolveRelations(session, atom.conflicts, atom),
       };
@@ -725,26 +774,36 @@ function validateAgainstSchema(
   path: string,
   errors: string[]
 ): void {
+  const enumValues = own(schema, 'enum') ? schema.enum : undefined;
   if (
-    Array.isArray(schema.enum) &&
-    !schema.enum.some((item) => Object.is(item, value))
+    Array.isArray(enumValues) &&
+    !enumValues.some((item) => Object.is(item, value))
   )
     errors.push(`${path} must match one of the declared values.`);
-  if ('const' in schema && !Object.is(schema.const, value))
+  if (own(schema, 'const') && !Object.is(schema.const, value))
     errors.push(`${path} must match the declared constant.`);
-  if (typeof schema.type === 'string' && !matchesType(value, schema.type)) {
-    errors.push(`${path} must be a ${schema.type}.`);
+  const schemaType = own(schema, 'type') ? schema.type : undefined;
+  if (typeof schemaType === 'string' && !matchesType(value, schemaType)) {
+    errors.push(`${path} must be a ${schemaType}.`);
     return;
   }
-  if (schema.type === 'object' && isRecord(value)) {
-    const required = Array.isArray(schema.required) ? schema.required : [];
-    for (const field of required) {
-      if (typeof field === 'string' && !(field in value))
+  if (schemaType === 'object' && isRecord(value)) {
+    const required =
+      own(schema, 'required') && Array.isArray(schema.required)
+        ? schema.required
+        : [];
+    for (let index = 0; index < required.length; index += 1) {
+      if (!own(required, index)) continue;
+      const field = required[index];
+      if (typeof field === 'string' && !own(value, field))
         errors.push(`${path}.${field} is required.`);
     }
-    const properties = isRecord(schema.properties) ? schema.properties : {};
+    const properties =
+      own(schema, 'properties') && isRecord(schema.properties)
+        ? schema.properties
+        : {};
     for (const [key, childSchema] of Object.entries(properties)) {
-      if (key in value && isRecord(childSchema))
+      if (own(value, key) && isRecord(childSchema))
         validateAgainstSchema(
           value[key],
           childSchema,
@@ -752,25 +811,30 @@ function validateAgainstSchema(
           errors
         );
     }
-    if (schema.additionalProperties === false) {
+    if (
+      own(schema, 'additionalProperties') &&
+      schema.additionalProperties === false
+    ) {
       for (const key of Object.keys(value)) {
-        if (!(key in properties)) errors.push(`${path}.${key} is not allowed.`);
+        if (!own(properties, key))
+          errors.push(`${path}.${key} is not allowed.`);
       }
     }
   }
-  if (
-    schema.type === 'array' &&
-    Array.isArray(value) &&
-    isRecord(schema.items)
-  ) {
-    value.forEach((item, index) =>
+  const itemsSchema = own(schema, 'items') ? schema.items : undefined;
+  if (schemaType === 'array' && Array.isArray(value) && isRecord(itemsSchema)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (!own(value, index)) {
+        errors.push(`${path}[${index}] is missing.`);
+        continue;
+      }
       validateAgainstSchema(
-        item,
-        schema.items as Record<string, unknown>,
+        value[index],
+        itemsSchema,
         `${path}[${index}]`,
         errors
-      )
-    );
+      );
+    }
   }
 }
 
@@ -873,6 +937,64 @@ function stableStringify(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function snapshotMrsConfig(value: unknown): ReflexRuntimeMRSConfigV1 {
+  if (!isRecord(value))
+    throw new Error('Reflex runtime mrs must be an object.');
+  const rawContributions = own(value, 'contributionByAtomKey')
+    ? value.contributionByAtomKey
+    : undefined;
+  if (!isRecord(rawContributions))
+    throw new Error(
+      'Reflex runtime mrs.contributionByAtomKey must be an object.'
+    );
+  const contributionByAtomKey = Object.create(null) as Record<string, number>;
+  for (const [key, entry] of Object.entries(rawContributions)) {
+    if (typeof entry !== 'number' || !Number.isFinite(entry))
+      throw new Error(
+        'Reflex runtime mrs.contributionByAtomKey values must be finite numbers.'
+      );
+    contributionByAtomKey[key] = entry;
+  }
+  const successThreshold = own(value, 'successThreshold')
+    ? value.successThreshold
+    : undefined;
+  if (
+    typeof successThreshold !== 'number' ||
+    !Number.isFinite(successThreshold)
+  )
+    throw new Error(
+      'Reflex runtime mrs.successThreshold must be a finite number.'
+    );
+  const intercept = own(value, 'intercept') ? value.intercept : undefined;
+  const maxSearchAtoms = own(value, 'maxSearchAtoms')
+    ? value.maxSearchAtoms
+    : undefined;
+  return {
+    contributionByAtomKey,
+    successThreshold,
+    ...(intercept !== undefined ? { intercept: intercept as number } : {}),
+    ...(maxSearchAtoms !== undefined
+      ? { maxSearchAtoms: maxSearchAtoms as number }
+      : {}),
+  };
+}
+
+function snapshotFrontier(frontier: ReflexMRSFrontierV1): ReflexMRSFrontierV1 {
+  return {
+    schema: frontier.schema,
+    candidateAtomIds: frontier.candidateAtomIds.slice(),
+    requiredAtomIds: frontier.requiredAtomIds.slice(),
+    threshold: frontier.threshold,
+    problemDigest: frontier.problemDigest,
+    frontierDigest: frontier.frontierDigest,
+    entries: frontier.entries.map((entry) => ({
+      selectedAtomIds: entry.selectedAtomIds.slice(),
+      tokenCost: entry.tokenCost,
+      predictedSuccess: entry.predictedSuccess,
+    })),
+  };
 }
 
 class ReflexConflictError extends Error {}

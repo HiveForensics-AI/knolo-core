@@ -23,7 +23,10 @@ export function assertProviderCompatible(options?: SemanticQueryOptions, provide
   if (!isPlainRecord(options)) {
     throw new TypeError('Semantic query options must be a plain object.');
   }
-  const enabled = hasOwn(options, 'enabled') ? options.enabled : false;
+  const enabled = hasOwn(options, 'enabled') ? options.enabled : undefined;
+  if (enabled !== undefined && typeof enabled !== 'boolean') {
+    throw new TypeError('semantic.enabled must be a boolean when provided.');
+  }
   if (!enabled) return;
 
   const hasEmbedding = hasOwn(options, 'queryEmbedding') && options.queryEmbedding !== undefined;

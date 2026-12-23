@@ -749,6 +749,72 @@ test('a config saved with a UTF-8 byte order mark is listed and updated', async 
   }
 });
 
+test('mount add uses unique exclusive temp files and cleans up on write failure', async () => {
+  const { default: fsPromises, readdir } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { cwd, home } = await layout();
+  const { writeFile: origWrite, rename: origRename } = fsPromises;
+  try {
+    const files = await writeImage(cwd, imageWith(boxPolicy));
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const sentinel = `.knolo-mcp.json.${process.pid}.next`;
+    const sentinelPath = path.join(cwd, sentinel);
+    await writeFile(sentinelPath, 'keep\n');
+    const args = ['add', `sha256:${files.digest}`, '--path', files.imagePath];
+    args.push('--policy', files.policyPath, '--config', configPath);
+    args.push('--audit-dir', path.join(home, 'audit'));
+    const opts = { core, cwd, homeDir: home, print() {} };
+    const run = () => runMountCli(args, opts);
+    const nextFiles = async () =>
+      (await readdir(cwd)).filter((name) => name.endsWith('.next'));
+    let release, done;
+    const both = new Promise((r) => (release = r));
+    const first = new Promise((r) => (done = r));
+    let renames = 0;
+    fsPromises.rename = async (src, dst) => {
+      if (dst !== configPath) return origRename(src, dst);
+      if (++renames === 1) {
+        await both;
+        return origRename(src, dst).finally(done);
+      }
+      release();
+      await first;
+      return origRename(src, dst);
+    };
+    syncBuiltinESMExports();
+    await Promise.all([run().finally(release), run().finally(release)]);
+    fsPromises.rename = origRename;
+    assert.equal(renames, 2);
+    assert.equal(await readFile(sentinelPath, 'utf8'), 'keep\n');
+    const saved = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(saved.mounts[0].id, 'pack');
+    assert.deepEqual(await nextFiles(), [sentinel]);
+    let collided;
+    fsPromises.writeFile = async (target, data, opt) => {
+      if (!String(target).endsWith('.next'))
+        return origWrite(target, data, opt);
+      if (!collided) {
+        collided = 'enospc';
+        await origWrite(target, '{', opt);
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      }
+      collided = String(target);
+      await origWrite(target, 'existing\n');
+      return origWrite(target, data, opt);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(run, /disk full/);
+    assert.deepEqual(await nextFiles(), [sentinel]);
+    await assert.rejects(run, (error) => error?.code === 'EEXIST');
+    assert.equal(await readFile(collided, 'utf8'), 'existing\n');
+  } finally {
+    Object.assign(fsPromises, { writeFile: origWrite, rename: origRename });
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('mount add reports actionable guidance on policy root mismatch and leaves existing config untouched', async () => {
   const { cwd, home } = await layout();
   try {
