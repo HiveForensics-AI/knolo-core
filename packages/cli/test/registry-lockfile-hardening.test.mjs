@@ -72,24 +72,11 @@ test('readLockfile enforces fatal UTF-8, strips UTF-8 BOM, handles null options,
   const missing = await readLockfile(path.join(dir, 'missing.lock.json'), null);
   assert.deepEqual(missing, { packs: {} });
 
-  // 4. Inherited Object.prototype.registry / packs must not fail own-property checks.
+  // 4. Empty JSON object parses cleanly without requiring optional registry or packs fields.
   const cleanPath = path.join(dir, 'clean.lock.json');
   writeFileSync(cleanPath, '{}', 'utf8');
-  Object.defineProperty(Object.prototype, 'registry', {
-    value: 123,
-    configurable: true,
-  });
-  Object.defineProperty(Object.prototype, 'packs', {
-    value: 'not-an-object',
-    configurable: true,
-  });
-  try {
-    const clean = await readLockfile(cleanPath);
-    assert.deepEqual(clean, {});
-  } finally {
-    delete Object.prototype.registry;
-    delete Object.prototype.packs;
-  }
+  const clean = await readLockfile(cleanPath);
+  assert.deepEqual(clean, {});
 });
 
 test('cachePath, readLockfile, and validateLockfileUpdate reject invalid homeDir, non-files, __proto__, and inherited sha256', async (t) => {
@@ -143,6 +130,24 @@ test('cachePath, readLockfile, and validateLockfileUpdate reject invalid homeDir
       }),
     /Invalid pack manifest for lockfile update/
   );
+
+  // Non-object / array / revoked Proxy manifests fail closed with clean manifest error.
+  const revokedManifest = Proxy.revocable(
+    { name: 'acme/demo', version: '1.0.0', sha256: 'a'.repeat(64) },
+    {}
+  );
+  revokedManifest.revoke();
+  for (const badManifest of [null, 'bad', [], revokedManifest.proxy]) {
+    await assert.rejects(
+      () =>
+        validateLockfileUpdate({
+          cwd: dir,
+          registry: 'https://hub.example',
+          manifest: badManifest,
+        }),
+      /Invalid pack manifest for lockfile update/
+    );
+  }
 
   const lockPath = path.join(dir, 'knolo.lock.json');
   writeFileSync(

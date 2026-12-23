@@ -21,6 +21,25 @@ const LOCKFILE_CHUNK_BYTES = 65536;
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isNonArrayObjectSafe(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function cachePath(homeDir, sha256) {
   if (
     typeof homeDir !== 'string' ||
@@ -41,19 +60,40 @@ export async function validateLockfileUpdate({
   manifest,
   force = false,
 } = {}) {
-  if (
-    !manifest ||
-    typeof manifest !== 'object' ||
-    Array.isArray(manifest) ||
-    !Object.hasOwn(manifest, 'name') ||
-    typeof manifest.name !== 'string' ||
-    !manifest.name.trim() ||
-    RESERVED_KEYS.has(manifest.name) ||
-    !Object.hasOwn(manifest, 'version') ||
-    typeof manifest.version !== 'string' ||
-    !Object.hasOwn(manifest, 'sha256') ||
-    typeof manifest.sha256 !== 'string'
-  ) {
+  let manifestName;
+  let manifestVersion;
+  let manifestSha256;
+  let manifestStateRoot;
+  let manifestLicense;
+  let hasStateRoot = false;
+  let hasLicense = false;
+  let validManifest = false;
+  try {
+    if (isNonArrayObjectSafe(manifest)) {
+      const hasName = Object.hasOwn(manifest, 'name');
+      const hasVersion = Object.hasOwn(manifest, 'version');
+      const hasSha = Object.hasOwn(manifest, 'sha256');
+      manifestName = hasName ? manifest.name : undefined;
+      manifestVersion = hasVersion ? manifest.version : undefined;
+      manifestSha256 = hasSha ? manifest.sha256 : undefined;
+      hasStateRoot = Object.hasOwn(manifest, 'stateRoot');
+      manifestStateRoot = hasStateRoot ? manifest.stateRoot : undefined;
+      hasLicense = Object.hasOwn(manifest, 'license');
+      manifestLicense = hasLicense ? manifest.license : undefined;
+      validManifest =
+        hasName &&
+        typeof manifestName === 'string' &&
+        Boolean(manifestName.trim()) &&
+        !RESERVED_KEYS.has(manifestName) &&
+        hasVersion &&
+        typeof manifestVersion === 'string' &&
+        hasSha &&
+        typeof manifestSha256 === 'string';
+    }
+  } catch {
+    validManifest = false;
+  }
+  if (!validManifest) {
     throw new Error('Invalid pack manifest for lockfile update.');
   }
   const targetPath = lockfilePath(cwd);
@@ -64,36 +104,28 @@ export async function validateLockfileUpdate({
     );
   }
 
-  const packs =
-    current.packs &&
-    typeof current.packs === 'object' &&
-    !Array.isArray(current.packs)
-      ? current.packs
-      : {};
-  const existing = Object.hasOwn(packs, manifest.name)
-    ? packs[manifest.name]
+  const packs = isNonArrayObjectSafe(current.packs) ? current.packs : {};
+  const existing = Object.hasOwn(packs, manifestName)
+    ? packs[manifestName]
     : undefined;
   const existingSha256 =
-    existing &&
-    typeof existing === 'object' &&
-    !Array.isArray(existing) &&
-    Object.hasOwn(existing, 'sha256')
+    isNonArrayObjectSafe(existing) && Object.hasOwn(existing, 'sha256')
       ? existing.sha256
       : undefined;
-  if (existingSha256 && existingSha256 !== manifest.sha256 && !force) {
+  if (existingSha256 && existingSha256 !== manifestSha256 && !force) {
     throw new Error(
-      `Lockfile already pins ${manifest.name} to a different digest; use --force to replace it.`
+      `Lockfile already pins ${manifestName} to a different digest; use --force to replace it.`
     );
   }
 
   const entry = {
-    version: manifest.version,
-    sha256: manifest.sha256,
-    ...(Object.hasOwn(manifest, 'stateRoot') && manifest.stateRoot !== undefined
-      ? { stateRoot: manifest.stateRoot }
+    version: manifestVersion,
+    sha256: manifestSha256,
+    ...(hasStateRoot && manifestStateRoot !== undefined
+      ? { stateRoot: manifestStateRoot }
       : {}),
-    ...(Object.hasOwn(manifest, 'license') && manifest.license !== undefined
-      ? { license: manifest.license }
+    ...(hasLicense && manifestLicense !== undefined
+      ? { license: manifestLicense }
       : {}),
   };
   return { targetPath, current, entry, packs };
@@ -203,7 +235,7 @@ export async function readLockfile(filePath, options = {}) {
   } catch {
     throw new Error(`Invalid JSON in ${LOCKFILE_NAME}.`);
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isArraySafe(value)) {
     throw new Error(`${LOCKFILE_NAME} must be a JSON object.`);
   }
   if (Object.hasOwn(value, '__proto__')) {
@@ -221,7 +253,7 @@ export async function readLockfile(filePath, options = {}) {
     value.packs !== undefined &&
     (value.packs === null ||
       typeof value.packs !== 'object' ||
-      Array.isArray(value.packs))
+      isArraySafe(value.packs))
   ) {
     throw new Error(`${LOCKFILE_NAME}.packs must be an object.`);
   }
