@@ -22,15 +22,13 @@ test('VqfByteReader rejects non-Uint8Array, spoofed TypedArrays, and non-Uint8Ar
 });
 
 test('VqfByteReader rejects detached ArrayBuffers, isolates Uint8Array subclass overrides, and validates readUVarintNumber maximum', () => {
-  if (typeof ArrayBuffer.prototype.transfer === 'function') {
     const ab = new ArrayBuffer(4);
-    const view = new Uint8Array(ab);
-    ab.transfer();
-    assert.throws(
-      () => new VqfByteReader(view),
-      /Detached or invalid Uint8Array/
-    );
-  }
+  const view = new Uint8Array(ab);
+  structuredClone(ab, { transfer: [ab] });
+  assert.throws(
+    () => new VqfByteReader(view),
+    /Detached or invalid Uint8Array/
+  );
 
   class SpoofedReaderBytes extends Uint8Array {
     get length() {
