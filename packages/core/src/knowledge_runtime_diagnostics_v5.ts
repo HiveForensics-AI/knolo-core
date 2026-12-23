@@ -129,6 +129,17 @@ const SAB_BYTE_LENGTH =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_TOKEN = {};
+const NOOP = () => {};
+const MAX_SNAPSHOT_DEPTH = 64;
 
 export function inspectKnowledgeRuntimeV5(
   input: KnowledgeRuntimeDiagnosticsInputV1
@@ -343,10 +354,22 @@ function assertExactEnumerableRecord(
 ): asserts value is Record<string, unknown> {
   if (!isPlainRecord(value))
     throw new Error('Malformed V5 runtime diagnostics.');
-  for (const key of Reflect.ownKeys(value)) {
+  let keys: (string | symbol)[];
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch {
+    throw new Error('Malformed V5 runtime diagnostics.');
+  }
+  for (const key of keys) {
+    let enumerable = false;
+    try {
+      enumerable = Object.prototype.propertyIsEnumerable.call(value, key);
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics.');
+    }
     if (
       typeof key !== 'string' ||
-      !Object.prototype.propertyIsEnumerable.call(value, key) ||
+      !enumerable ||
       (!requiredKeys.has(key) && !optionalKeys.has(key))
     ) {
       throw new Error('Malformed V5 runtime diagnostics.');
@@ -379,8 +402,12 @@ function assertDiagnosticsCount(value: unknown): number {
 
 function snapshotArtifactValue(
   value: unknown,
-  seen = new Set<object>()
+  seen = new Set<object>(),
+  depth = 0
 ): unknown {
+  if (depth > MAX_SNAPSHOT_DEPTH) {
+    throw new Error('Malformed V5 runtime diagnostics input.');
+  }
   if (
     value === null ||
     value === undefined ||
@@ -403,22 +430,34 @@ function snapshotArtifactValue(
   }
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      const out = new Array<unknown>(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i))
+    let isArr = false;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics input.');
+    }
+    if (isArr) {
+      const arr = value as unknown[];
+      const out = new Array<unknown>(arr.length);
+      for (let i = 0; i < arr.length; i += 1) {
+        if (!hasOwn(arr, i))
           throw new Error('Malformed V5 runtime diagnostics input.');
-        out[i] = snapshotArtifactValue(value[i], seen);
+        out[i] = snapshotArtifactValue(arr[i], seen, depth + 1);
       }
       return out;
     }
     if (!isPlainRecord(value))
       throw new Error('Malformed V5 runtime diagnostics input.');
-    const out: Record<string, unknown> =
-      Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+    let isNullProto = false;
+    try {
+      isNullProto = Object.getPrototypeOf(value) === null;
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics input.');
+    }
+    const out: Record<string, unknown> = isNullProto ? Object.create(null) : {};
     for (const key of Object.keys(value)) {
       Object.defineProperty(out, key, {
-        value: snapshotArtifactValue(value[key], seen),
+        value: snapshotArtifactValue(value[key], seen, depth + 1),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -512,7 +551,12 @@ function resolveVerifiedImage(
   return verified;
 }
 
-function sameImageValue(actual: unknown, expected: unknown): boolean {
+function sameImageValue(
+  actual: unknown,
+  expected: unknown,
+  depth = 0
+): boolean {
+  if (depth > MAX_SNAPSHOT_DEPTH) return false;
   if (expected instanceof Uint8Array) {
     return isUint8ArrayLike(actual) && bytesEqual(actual, expected);
   }
@@ -521,7 +565,10 @@ function sameImageValue(actual: unknown, expected: unknown): boolean {
       return false;
     }
     for (let i = 0; i < expected.length; i += 1) {
-      if (!hasOwn(actual, i) || !sameImageValue(actual[i], expected[i])) {
+      if (
+        !hasOwn(actual, i) ||
+        !sameImageValue(actual[i], expected[i], depth + 1)
+      ) {
         return false;
       }
     }
@@ -532,7 +579,10 @@ function sameImageValue(actual: unknown, expected: unknown): boolean {
     const expectedKeys = Object.keys(expected);
     if (Object.keys(actual).length !== expectedKeys.length) return false;
     for (const key of expectedKeys) {
-      if (!hasOwn(actual, key) || !sameImageValue(actual[key], expected[key])) {
+      if (
+        !hasOwn(actual, key) ||
+        !sameImageValue(actual[key], expected[key], depth + 1)
+      ) {
         return false;
       }
     }
@@ -591,9 +641,9 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
-  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG) return false;
   try {
+    if (value instanceof Uint8Array) return true;
+    if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG) return false;
     return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
   } catch {
     return false;
@@ -606,9 +656,9 @@ function isBufferOfGetter(
   getter: ((this: unknown) => unknown) | undefined
 ): boolean {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ctor) return true;
-  if (!getter) return false;
   try {
+    if (value instanceof ctor) return true;
+    if (!getter) return false;
     getter.call(value);
     return true;
   } catch {
@@ -644,17 +694,58 @@ function snapshotUint8Array(
   }
 }
 
+function hasInternalBrand(check: () => unknown): boolean {
+  try {
+    check();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  let proto: unknown;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return false;
+    }
+  } catch {
+    return false;
+  }
   if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    value instanceof Uint8Array
+    hasInternalBrand(() => Date.prototype.getTime.call(value)) ||
+    (REGEXP_SOURCE !== undefined &&
+      hasInternalBrand(() => REGEXP_SOURCE.call(value))) ||
+    hasInternalBrand(() => Map.prototype.has.call(value, undefined)) ||
+    hasInternalBrand(() => Set.prototype.has.call(value, undefined)) ||
+    hasInternalBrand(() => WeakMap.prototype.has.call(value, BRAND_TOKEN)) ||
+    hasInternalBrand(() => WeakSet.prototype.has.call(value, BRAND_TOKEN)) ||
+    (AB_BYTE_LENGTH !== undefined &&
+      hasInternalBrand(() => AB_BYTE_LENGTH.call(value))) ||
+    (SAB_BYTE_LENGTH !== undefined &&
+      hasInternalBrand(() => SAB_BYTE_LENGTH.call(value))) ||
+    (DATA_VIEW_BYTE_LENGTH !== undefined &&
+      hasInternalBrand(() => DATA_VIEW_BYTE_LENGTH.call(value))) ||
+    hasInternalBrand(() => Number.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => String.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => Boolean.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => Symbol.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => BigInt.prototype.valueOf.call(value)) ||
+    (typeof WeakRef === 'function' &&
+      hasInternalBrand(() => WeakRef.prototype.deref.call(value))) ||
+    (typeof FinalizationRegistry === 'function' &&
+      hasInternalBrand(() =>
+        FinalizationRegistry.prototype.unregister.call(value, BRAND_TOKEN)
+      )) ||
+    hasInternalBrand(() => Promise.prototype.then.call(value, NOOP, NOOP))
   ) {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return true;
 }
 
 function hasOwn(record: object, key: PropertyKey): boolean {
