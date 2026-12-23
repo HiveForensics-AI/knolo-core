@@ -45,14 +45,26 @@ def main(argv: list[str] | None = None) -> int:
     """Print one JSON report; a missing distribution is a result, not a crash."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distribution", help="Installed distribution name, not a Python import expression")
+    parser.add_argument(
+        "--summary", action="store_true",
+        help="Only print Python version, virtual environment status and package presence",
+    )
     args = parser.parse_args(argv)
     if not args.distribution.strip():
         parser.error("distribution must not be blank")
     try:
         report = diagnose(args.distribution)
     except (OSError, ValueError) as exc:
-        print(f"Cannot read distribution metadata: {exc}", file=sys.stderr)
+        detail = "" if args.summary else f": {exc}"
+        print(f"Cannot read distribution metadata{detail}", file=sys.stderr)
         return 1
+    if args.summary:
+        # Allowlist fields so new metadata cannot silently enter shared output.
+        report = {
+            "python": ".".join(map(str, sys.version_info[:3])),
+            "virtual_environment": report["virtual_environment"],
+            "installed": report["installed"],
+        }
     print(json.dumps(report, indent=2))
     return 0
 

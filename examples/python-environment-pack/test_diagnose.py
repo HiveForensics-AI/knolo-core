@@ -14,9 +14,9 @@ SCRIPT = Path(__file__).with_name("diagnose.py")
 
 
 class DiagnoseTest(unittest.TestCase):
-    def run_report(self, name, extra_path):
+    def run_report(self, name, extra_path, *options):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), name],
+            [sys.executable, str(SCRIPT), name, *options],
             env={**os.environ, "PYTHONPATH": str(extra_path)},
             capture_output=True, text=True, check=False,
         )
@@ -67,6 +67,34 @@ class DiagnoseTest(unittest.TestCase):
             self.assertIn("missing Version", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertEqual(result.stdout, "")
+
+    def test_summary_omits_paths_and_private_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            info = Path(directory) / "private_knolo_project-1.dist-info"
+            info.mkdir()
+            (info / "METADATA").write_text(
+                "Name: private-knolo-project\nVersion: 1+private\n", encoding="utf-8"
+            )
+            for name, present in (("private-knolo-project", True), ("knolo-absent-789", False)):
+                with self.subTest(name=name):
+                    result = self.run_report(name, directory, "--summary")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(json.loads(result.stdout), {
+                        "python": ".".join(map(str, sys.version_info[:3])),
+                        "virtual_environment": sys.prefix != sys.base_prefix,
+                        "installed": present,
+                    })
+
+    def test_summary_suppresses_metadata_error_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            info = Path(directory) / "private_knolo_project-1.dist-info"
+            info.mkdir()
+            (info / "METADATA").write_text("Name: private-knolo-project\n", encoding="utf-8")
+            result = self.run_report("private-knolo-project", directory, "--summary")
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "Cannot read distribution metadata\n")
 
     def test_missing_distribution_is_a_clean_diagnostic(self):
         with tempfile.TemporaryDirectory() as directory:
