@@ -242,12 +242,17 @@ export function evidenceSpanTextV1(
   start: number,
   end: number
 ): string {
-  if (!object || typeof object !== 'object' || Array.isArray(object))
+  if (!object || typeof object !== 'object')
     throw new Error('Evidence Gate object must have Uint8Array bytes.');
   const record = object as unknown as Record<string, unknown>;
-  if (!hasOwn(record, 'bytes'))
+  let bytes: unknown;
+  try {
+    if (ARRAY_IS_ARRAY(object) || !hasOwn(record, 'bytes'))
+      throw new Error('Evidence Gate object must have Uint8Array bytes.');
+    bytes = record.bytes;
+  } catch {
     throw new Error('Evidence Gate object must have Uint8Array bytes.');
-  const bytes = record.bytes;
+  }
   validateSpan(bytes, start, end);
   const slice = copyUint8ArraySlice(bytes as Uint8Array, start, end);
   try {
@@ -260,8 +265,14 @@ export function evidenceSpanTextV1(
 function evaluateWithContext(
   request: EvidenceGateRequestV1
 ): EvaluationContext {
-  if (!request || typeof request !== 'object' || Array.isArray(request))
+  if (!request || typeof request !== 'object')
     throw new Error('Evidence Gate request must be an object.');
+  try {
+    if (ARRAY_IS_ARRAY(request))
+      throw new Error('Evidence Gate request must be an object.');
+  } catch {
+    throw new Error('Evidence Gate request must be an object.');
+  }
   const requestRecord = request as unknown as Record<string, unknown>;
   const image = resolveImage(request.image);
   const rawLimits = hasOwn(requestRecord, 'limits')
@@ -329,10 +340,12 @@ function evaluateWithContext(
 }
 
 function assertSupportedResultVersion(result: EvidenceGateResultV1): void {
-  if (!result || typeof result !== 'object' || Array.isArray(result))
+  if (!result || typeof result !== 'object')
     throw new Error('Unsupported Evidence Gate result version.');
   let versionDesc: PropertyDescriptor | undefined;
   try {
+    if (ARRAY_IS_ARRAY(result))
+      throw new Error('Unsupported Evidence Gate result version.');
     versionDesc = Object.getOwnPropertyDescriptor(result, 'version');
   } catch {
     throw new Error('Unsupported Evidence Gate result version.');
@@ -488,7 +501,10 @@ function isImage(
 }
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
 const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_EXEC = RegExp.prototype.exec;
 const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
@@ -517,6 +533,12 @@ const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   'byteLength'
 )?.get;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
@@ -527,25 +549,36 @@ const ERROR_IS_ERROR =
     ? (Error as unknown as { isError(v: unknown): boolean }).isError
     : undefined;
 const BRAND_PROBE_KEY = {};
+const NOOP = (): void => {};
 
 function hasBuiltinBrand(value: object): boolean {
-  if (ERROR_IS_ERROR?.(value)) return true;
-  if (value instanceof Error) return true;
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
   try {
-    DATE_VALUE_OF.call(value);
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_VALUE_OF, value, []);
     return true;
   } catch {
     // not a Date
   }
   try {
-    REGEXP_EXEC.call(value, '');
+    REFLECT_APPLY(REGEXP_EXEC, value, ['']);
     return true;
   } catch {
     // not a RegExp
   }
   if (MAP_SIZE_GETTER) {
     try {
-      MAP_SIZE_GETTER.call(value);
+      REFLECT_APPLY(MAP_SIZE_GETTER, value, []);
       return true;
     } catch {
       // not a Map
@@ -553,27 +586,27 @@ function hasBuiltinBrand(value: object): boolean {
   }
   if (SET_SIZE_GETTER) {
     try {
-      SET_SIZE_GETTER.call(value);
+      REFLECT_APPLY(SET_SIZE_GETTER, value, []);
       return true;
     } catch {
       // not a Set
     }
   }
   try {
-    WEAK_MAP_HAS.call(value, BRAND_PROBE_KEY);
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [BRAND_PROBE_KEY]);
     return true;
   } catch {
     // not a WeakMap
   }
   try {
-    WEAK_SET_HAS.call(value, BRAND_PROBE_KEY);
+    REFLECT_APPLY(WEAK_SET_HAS, value, [BRAND_PROBE_KEY]);
     return true;
   } catch {
     // not a WeakSet
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
       return true;
     } catch {
       // not an ArrayBuffer
@@ -581,7 +614,7 @@ function hasBuiltinBrand(value: object): boolean {
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
       return true;
     } catch {
       // not a SharedArrayBuffer
@@ -589,47 +622,60 @@ function hasBuiltinBrand(value: object): boolean {
   }
   if (DATA_VIEW_BYTE_LENGTH) {
     try {
-      DATA_VIEW_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(DATA_VIEW_BYTE_LENGTH, value, []);
       return true;
     } catch {
       // not a DataView
     }
   }
   try {
-    const p = PROMISE_THEN.call(value);
-    if (p && typeof (p as Promise<unknown>).catch === 'function') {
-      (p as Promise<unknown>).catch(() => {});
-    }
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
     return true;
   } catch {
     // not a Promise
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [BRAND_PROBE_KEY]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
   try {
-    BOOLEAN_VALUE_OF.call(value);
+    REFLECT_APPLY(BOOLEAN_VALUE_OF, value, []);
     return true;
   } catch {
     // not a boxed Boolean
   }
   try {
-    NUMBER_VALUE_OF.call(value);
+    REFLECT_APPLY(NUMBER_VALUE_OF, value, []);
     return true;
   } catch {
     // not a boxed Number
   }
   try {
-    STRING_VALUE_OF.call(value);
+    REFLECT_APPLY(STRING_VALUE_OF, value, []);
     return true;
   } catch {
     // not a boxed String
   }
   try {
-    BIGINT_VALUE_OF.call(value);
+    REFLECT_APPLY(BIGINT_VALUE_OF, value, []);
     return true;
   } catch {
     // not a boxed BigInt
   }
   try {
-    SYMBOL_VALUE_OF.call(value);
+    REFLECT_APPLY(SYMBOL_VALUE_OF, value, []);
     return true;
   } catch {
     // not a boxed Symbol
@@ -638,19 +684,20 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value) ||
-    ArrayBuffer.isView(value)
-  )
+  if (typeof value !== 'object' || value === null) return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (proto !== null && REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag]))
+      return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]')
+      return false;
+    return !hasBuiltinBrand(value);
+  } catch {
     return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
-  if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
-  if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
-  return !hasBuiltinBrand(value);
+  }
 }
 
 function hasOwn(record: Record<string, unknown>, key: string): boolean {
@@ -668,23 +715,40 @@ function formatDiagnosticValue(value: unknown): string {
     typeof value === 'bigint'
   )
     return String(value);
-  return OBJ_TO_STRING.call(value);
+  try {
+    return REFLECT_APPLY(OBJ_TO_STRING, value, []);
+  } catch {
+    return '[object RevokedProxy]';
+  }
 }
 
 function normalizeLimits(
   input: Partial<EvidenceGateLimitsV1> | undefined
 ): EvidenceGateLimitsV1 {
   if (input === undefined) return { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1 };
-  if (!input || typeof input !== 'object' || Array.isArray(input))
+  if (!input || typeof input !== 'object')
     throw new Error('Evidence Gate limits must be an object.');
-  const proto = Object.getPrototypeOf(input);
-  if (
-    ArrayBuffer.isView(input) ||
-    HAS_OWN.call(input, Symbol.toStringTag) ||
-    (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) ||
-    OBJ_TO_STRING.call(input) !== '[object Object]' ||
-    hasBuiltinBrand(input)
-  )
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(input);
+  } catch {
+    throw new Error('Evidence Gate limits must be a plain object.');
+  }
+  if (isArr) throw new Error('Evidence Gate limits must be an object.');
+  let isPlain = false;
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF(input);
+    isPlain =
+      !ArrayBuffer.isView(input) &&
+      !REFLECT_APPLY(HAS_OWN, input, [Symbol.toStringTag]) &&
+      (proto === null ||
+        !REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) &&
+      REFLECT_APPLY(OBJ_TO_STRING, input, []) === '[object Object]' &&
+      !hasBuiltinBrand(input);
+  } catch {
+    isPlain = false;
+  }
+  if (!isPlain)
     throw new Error('Evidence Gate limits must be a plain object.');
   const limits: EvidenceGateLimitsV1 = { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1 };
   for (const key of Reflect.ownKeys(input)) {
@@ -825,12 +889,13 @@ function normalizeAndValidateRequest(
     if (
       typeof rawMinAuthority !== 'number' ||
       !Number.isSafeInteger(rawMinAuthority) ||
-      rawMinAuthority < 0
+      rawMinAuthority < 0 ||
+      Object.is(rawMinAuthority, -0)
     )
       throw new Error(
         'Evidence Gate minAuthority must be a non-negative safe integer.'
       );
-    minAuthority = rawMinAuthority === 0 ? 0 : rawMinAuthority;
+    minAuthority = rawMinAuthority;
   }
 
   const ids = new Set<string>();

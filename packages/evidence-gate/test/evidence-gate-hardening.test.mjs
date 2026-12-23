@@ -220,6 +220,7 @@ test('policy minAuthority rejects non-integers and unsafe integers fail-closed',
     1.5,
     Number.MAX_SAFE_INTEGER + 1,
     -1,
+    -0,
     Number.NaN,
     Number.POSITIVE_INFINITY,
     '5',
@@ -231,9 +232,13 @@ test('policy minAuthority rejects non-integers and unsafe integers fail-closed',
           makeRequest(image, claims, { minAuthority: badMin })
         ),
       /minAuthority must be a non-negative safe integer/i,
-      `expected rejection for minAuthority=${String(badMin)}`
+      `expected rejection for minAuthority=${Object.is(badMin, -0) ? '-0' : String(badMin)}`
     );
   }
+  const zeroReq = makeRequest(image, claims, { minAuthority: 0 });
+  const zeroRes = evaluateEvidenceGateV1(zeroReq);
+  assert.equal(zeroRes.overall, 'supported');
+  verifyEvidenceGateV1(zeroRes, zeroReq);
 });
 
 test('temporal metadata bounds fail closed on rolled-over dates, non-ISO formats, and timezone-less timestamps', () => {
@@ -831,20 +836,42 @@ test('verifyEvidenceGateV1 closes all 6 structural and type forgery bypasses whi
     /Evidence Gate certificate or replay hash mismatch/i
   );
 
-  for (const exotic of [
+  const rejectedPromise = Promise.reject(new Error('silent'));
+  rejectedPromise.catch(() => {});
+  const exoticInstances = [
     new Date(),
     /a/,
     new Uint8Array(0),
     new Error('stripped'),
     new Map(),
-  ]) {
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+    Promise.resolve(1),
+    rejectedPromise,
+  ];
+  for (const exotic of exoticInstances) {
     const disguised = Object.assign(exotic, structuredClone(result));
     Object.setPrototypeOf(disguised, Object.prototype);
     assert.throws(
       () => verifyEvidenceGateV1(disguised, req),
       /Evidence Gate certificate or replay hash mismatch/i
     );
+    Object.setPrototypeOf(disguised, null);
+    assert.throws(
+      () => verifyEvidenceGateV1(disguised, req),
+      /Evidence Gate certificate or replay hash mismatch/i
+    );
   }
+  const { proxy: revokedResultProxy, revoke: revokeResult } = Proxy.revocable(
+    structuredClone(result),
+    {}
+  );
+  revokeResult();
+  assert.throws(
+    () => verifyEvidenceGateV1(revokedResultProxy, req),
+    /Evidence Gate/i
+  );
+
   const tagSpoofedErrLimits = Object.assign(new Error('spoofed'), {
     maxClaims: 5,
   });
@@ -853,6 +880,13 @@ test('verifyEvidenceGateV1 closes all 6 structural and type forgery bypasses whi
     configurable: true,
   });
   Object.setPrototypeOf(tagSpoofedErrLimits, null);
+  const { proxy: revokedLimitsProxy, revoke: revokeLimits } = Proxy.revocable(
+    { maxClaims: 5 },
+    {}
+  );
+  revokeLimits();
+  const rejectedLimitsPromise = Promise.reject(new Error('silent-limits'));
+  rejectedLimitsPromise.catch(() => {});
   for (const badExoticLimits of [
     Object.setPrototypeOf(
       Object.assign(new Date(), { maxClaims: 5 }),
@@ -863,6 +897,23 @@ test('verifyEvidenceGateV1 closes all 6 structural and type forgery bypasses whi
       null
     ),
     tagSpoofedErrLimits,
+    Object.setPrototypeOf(
+      Object.assign(new WeakRef({}), { maxClaims: 5 }),
+      null
+    ),
+    Object.setPrototypeOf(
+      Object.assign(new FinalizationRegistry(() => {}), { maxClaims: 5 }),
+      null
+    ),
+    Object.setPrototypeOf(
+      Object.assign(Promise.resolve(1), { maxClaims: 5 }),
+      null
+    ),
+    Object.setPrototypeOf(
+      Object.assign(rejectedLimitsPromise, { maxClaims: 5 }),
+      null
+    ),
+    revokedLimitsProxy,
   ]) {
     assert.throws(
       () => evaluateEvidenceGateV1({ ...req, limits: badExoticLimits }),
