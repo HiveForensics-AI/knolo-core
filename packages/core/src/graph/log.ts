@@ -7,7 +7,9 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export type ClaimOp =
   | {
@@ -38,36 +40,70 @@ export type ClaimGraphLog = { version: 1; ops: ClaimOp[] };
 
 const OBJ_TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const ERROR_IS_ERROR = (Error as ErrorConstructor & { isError?: (v: unknown) => boolean }).isError;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
-const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
-const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
-const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
 const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
 const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
-const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_UNREGISTER =
-  typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 
-function hasIntrinsicSlot(fn: Function | undefined, value: unknown, ...args: unknown[]): boolean {
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
   if (!fn) return false;
   try {
     Reflect.apply(fn, value, args);
@@ -85,7 +121,11 @@ function readOwnField(obj: Record<string, unknown>, key: string): unknown {
   return hasOwn(obj, key) ? obj[key] : undefined;
 }
 
-function defineOwnDataProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+function defineOwnDataProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
   Object.defineProperty(target, key, {
     value,
     enumerable: true,
@@ -119,23 +159,17 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return false;
   let proto: object | null;
   try {
     proto = Object.getPrototypeOf(value);
   } catch {
     return false;
   }
-  if (proto !== Object.prototype && proto !== null) {
-    let parent: object | null;
-    try {
-      parent = Object.getPrototypeOf(proto);
-    } catch {
-      return false;
-    }
-    if (parent !== null) return false;
-  }
-  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) return false;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value))
+    return false;
   if (value instanceof Error) return false;
   try {
     if (hasOwn(value, Symbol.toStringTag)) return false;
@@ -150,7 +184,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
   if (ARRAY_BUFFER_DETACHED) {
     try {
-      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true) return true;
+      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true)
+        return true;
     } catch {
       // SharedArrayBuffer
     }
@@ -203,13 +238,20 @@ function hasOwnProtoKeyRecursive(value: unknown, depth = 0): boolean {
   if (depth > 64 || value === null || typeof value !== 'object') return false;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      if (hasOwn(value, i) && hasOwnProtoKeyRecursive(value[i], depth + 1)) return true;
+      if (hasOwn(value, i) && hasOwnProtoKeyRecursive(value[i], depth + 1))
+        return true;
     }
     return false;
   }
   if (hasOwn(value, '__proto__')) return true;
   for (const key of Object.keys(value)) {
-    if (hasOwnProtoKeyRecursive((value as Record<string, unknown>)[key], depth + 1)) return true;
+    if (
+      hasOwnProtoKeyRecursive(
+        (value as Record<string, unknown>)[key],
+        depth + 1
+      )
+    )
+      return true;
   }
   return false;
 }
@@ -260,7 +302,11 @@ function normalizeClaimOp(input: unknown): ClaimOp {
   const kind = readOwnField(input, 'op');
   const rawTs = readOwnField(input, 'ts');
   const actor = readOwnField(input, 'actor');
-  if (typeof rawTs !== 'number' || !Number.isFinite(rawTs) || typeof actor !== 'string') {
+  if (
+    typeof rawTs !== 'number' ||
+    !Number.isFinite(rawTs) ||
+    typeof actor !== 'string'
+  ) {
     throw new Error('Invalid ClaimOp');
   }
   const ts = Object.is(rawTs, -0) ? 0 : rawTs;
@@ -269,7 +315,10 @@ function normalizeClaimOp(input: unknown): ClaimOp {
     const rawId = readOwnField(input, 'id');
     const label = readOwnField(input, 'label');
     const props = snapshotStringProps(readOwnField(input, 'props'));
-    if ((rawId !== undefined && typeof rawId !== 'string') || typeof label !== 'string') {
+    if (
+      (rawId !== undefined && typeof rawId !== 'string') ||
+      typeof label !== 'string'
+    ) {
       throw new Error('Invalid ClaimOp');
     }
     return {
@@ -286,7 +335,11 @@ function normalizeClaimOp(input: unknown): ClaimOp {
     const p = readOwnField(input, 'p');
     const to = readOwnField(input, 'to');
     const evidence = snapshotEvidence(readOwnField(input, 'evidence'));
-    if (typeof from !== 'string' || typeof p !== 'string' || typeof to !== 'string') {
+    if (
+      typeof from !== 'string' ||
+      typeof p !== 'string' ||
+      typeof to !== 'string'
+    ) {
       throw new Error('Invalid ClaimOp');
     }
     return {
@@ -342,7 +395,10 @@ export function appendOp(log: ClaimGraphLog, op: ClaimOp): ClaimGraphLog {
   return { version: 1, ops: [...normalized.ops, nextOp] };
 }
 
-export function mergeClaimGraphLogs(a: ClaimGraphLog, b: ClaimGraphLog): ClaimGraphLog {
+export function mergeClaimGraphLogs(
+  a: ClaimGraphLog,
+  b: ClaimGraphLog
+): ClaimGraphLog {
   const left = normalizeClaimGraphLog(a);
   const right = normalizeClaimGraphLog(b);
   return { version: 1, ops: [...left.ops, ...right.ops].sort(compareOps) };
@@ -350,7 +406,9 @@ export function mergeClaimGraphLogs(a: ClaimGraphLog, b: ClaimGraphLog): ClaimGr
 
 export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
   const normalized = normalizeClaimGraphLog(log);
-  return new TextEncoder().encode(JSON.stringify({ version: 1, ops: [...normalized.ops].sort(compareOps) }));
+  return new TextEncoder().encode(
+    JSON.stringify({ version: 1, ops: [...normalized.ops].sort(compareOps) })
+  );
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
@@ -378,11 +436,15 @@ export function applyClaimGraphLog(
   }
   const normalizedLog = normalizeClaimGraphLog(log);
   const baseGraph = isPack(graphOrPack)
-    ? (hasOwn(graphOrPack, 'claimGraph') && graphOrPack.claimGraph !== undefined
-        ? graphOrPack.claimGraph
-        : { version: 1 as const, nodes: [], edges: [] })
+    ? hasOwn(graphOrPack, 'claimGraph') && graphOrPack.claimGraph !== undefined
+      ? graphOrPack.claimGraph
+      : { version: 1 as const, nodes: [], edges: [] }
     : graphOrPack;
-  if (!isPlainRecord(baseGraph) || !Array.isArray(baseGraph.nodes) || !Array.isArray(baseGraph.edges)) {
+  if (
+    !isPlainRecord(baseGraph) ||
+    !Array.isArray(baseGraph.nodes) ||
+    !Array.isArray(baseGraph.edges)
+  ) {
     throw new Error('Invalid base ClaimGraph');
   }
 
@@ -415,10 +477,17 @@ export function applyClaimGraphLog(
     const from = readOwnField(e, 'from');
     const p = readOwnField(e, 'p');
     const to = readOwnField(e, 'to');
-    const evidence = canonicalEvidence(snapshotEvidence(readOwnField(e, 'evidence')));
+    const evidence = canonicalEvidence(
+      snapshotEvidence(readOwnField(e, 'evidence'))
+    );
     const actor = readOwnField(e, 'actor');
     const ts = readOwnField(e, 'ts');
-    if (typeof id !== 'string' || typeof from !== 'string' || typeof p !== 'string' || typeof to !== 'string') {
+    if (
+      typeof id !== 'string' ||
+      typeof from !== 'string' ||
+      typeof p !== 'string' ||
+      typeof to !== 'string'
+    ) {
       throw new Error('Invalid base ClaimGraph edge');
     }
     edgeById.set(id, {
@@ -428,7 +497,9 @@ export function applyClaimGraphLog(
       to,
       evidence,
       ...(typeof actor === 'string' ? { actor } : {}),
-      ...(typeof ts === 'number' && Number.isFinite(ts) ? { ts: Object.is(ts, -0) ? 0 : ts } : {}),
+      ...(typeof ts === 'number' && Number.isFinite(ts)
+        ? { ts: Object.is(ts, -0) ? 0 : ts }
+        : {}),
     });
   }
 
@@ -443,7 +514,11 @@ export function applyClaimGraphLog(
       const prev = nodeStamp.get(id);
       if (!prev || compareStamp([op.ts, op.actor], prev) >= 0) {
         nodeStamp.set(id, [op.ts, op.actor]);
-        nodeById.set(id, { id, label, props: op.props ? { ...op.props } : undefined });
+        nodeById.set(id, {
+          id,
+          label,
+          props: op.props ? { ...op.props } : undefined,
+        });
       }
       continue;
     }
@@ -456,7 +531,10 @@ export function applyClaimGraphLog(
         addStamp.set(edgeId, [op.ts, op.actor]);
       }
       const existing = edgeById.get(edgeId);
-      const mergedEvidence = canonicalEvidence([...(existing?.evidence ?? []), ...evidence]);
+      const mergedEvidence = canonicalEvidence([
+        ...(existing?.evidence ?? []),
+        ...evidence,
+      ]);
       edgeById.set(edgeId, {
         id: edgeId,
         from: op.from,
@@ -490,7 +568,11 @@ export function applyClaimGraphLog(
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function compareOps(a: ClaimOp, b: ClaimOp): number {
@@ -527,5 +609,8 @@ function compareStamp(a: [number, string], b: [number, string]): number {
 function isPack(input: ClaimGraph | Pack): input is Pack {
   if (!isPlainRecord(input)) return false;
   const rec = input as unknown as Record<string, unknown>;
-  return isPlainRecord(readOwnField(rec, 'meta')) && Boolean(readOwnField(rec, 'blocks'));
+  return (
+    isPlainRecord(readOwnField(rec, 'meta')) &&
+    Boolean(readOwnField(rec, 'blocks'))
+  );
 }
