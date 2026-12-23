@@ -112,9 +112,28 @@ test('Reflex schema validators require own properties and guard non-object outpu
     /Invalid Reflex output schema/
   );
 
-  // Valid schemas still pass
+  // Valid schemas still pass (including null-prototype records)
   validateReflexManifestV1(validManifest());
+  validateReflexManifestV1(Object.assign(Object.create(null), validManifest()));
   validateReflexAtomV1(validAtom());
   validateReflexBundleV1(validBundle());
   validateReflexOutputSchemaV1({ type: 'object', required: ['decision'] });
+
+  // Stripped-prototype exotic objects and revoked Proxies fail closed
+  const strippedWeakRef = new WeakRef({});
+  Object.setPrototypeOf(strippedWeakRef, Object.prototype);
+  const strippedRegistry = new FinalizationRegistry(() => {});
+  Object.setPrototypeOf(strippedRegistry, Object.prototype);
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  for (const bad of [strippedWeakRef, strippedRegistry, revoked.proxy]) {
+    assert.throws(
+      () => validateReflexManifestV1(bad),
+      /Invalid Reflex manifest schema/
+    );
+    assert.throws(
+      () => validateReflexOutputSchemaV1(bad),
+      /Invalid Reflex output schema/
+    );
+  }
 });
