@@ -172,12 +172,20 @@ async function readFlightLogBinding(imagePath) {
 
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+function safeErrorMessage(error) {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return 'unknown error';
+  }
+}
+
 export function readEvents(file) {
   let rawBytes;
   try {
     rawBytes = readBounded(file, MAX_FLIGHT_EVENT_BYTES);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = safeErrorMessage(error);
     if (message.startsWith('KAR_INPUT_TOO_LARGE:')) {
       throw new Error(
         message.replace(/^KAR_INPUT_TOO_LARGE:/, 'FLIGHT_EVENTS_TOO_LARGE:'),
@@ -197,7 +205,7 @@ export function readEvents(file) {
     const text = FATAL_UTF8_DECODER.decode(rawBytes);
     parsed = JSON.parse(text);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = safeErrorMessage(error);
     throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`);
   }
   const document = parseFlightEvents(parsed);
