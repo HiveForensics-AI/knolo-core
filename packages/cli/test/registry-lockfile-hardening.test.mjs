@@ -147,24 +147,51 @@ test('cachePath, readLockfile, and validateLockfileUpdate reject invalid homeDir
   const lockPath = path.join(dir, 'knolo.lock.json');
   writeFileSync(
     lockPath,
-    JSON.stringify({
-      registry: 'https://hub.example',
-      packs: { 'acme/demo': {} },
-    }),
+    '{' +
+      ' '.repeat(140 * 1024) +
+      '"registry":"https://hub.example","packs":{"acme/demo":{}}}',
     'utf8'
   );
-  Object.defineProperty(Object.prototype, 'sha256', {
-    value: 'c'.repeat(64),
-    configurable: true,
+  const multiChunk = await readLockfile(lockPath);
+  assert.equal(multiChunk.registry, 'https://hub.example');
+  assert.deepEqual(multiChunk.packs, { 'acme/demo': {} });
+
+  // Inherited options.required must be ignored (no Object.prototype mutation).
+  const inheritedOpts = Object.create({ required: true });
+  const missingOptional = await readLockfile(
+    path.join(dir, 'absent.lock.json'),
+    inheritedOpts
+  );
+  assert.deepEqual(missingOptional, { packs: {} });
+
+  // Inherited sha256 on manifest must be rejected via own-property check.
+  const inheritedManifest = Object.create({ sha256: 'c'.repeat(64) });
+  inheritedManifest.name = 'acme/demo';
+  inheritedManifest.version = '1.0.0';
+  await assert.rejects(
+    () =>
+      validateLockfileUpdate({
+        cwd: dir,
+        registry: 'https://hub.example',
+        manifest: inheritedManifest,
+      }),
+    /Invalid pack manifest for lockfile update/
+  );
+
+  // Inherited optional metadata on manifest must not leak into lockfile entry.
+  const manifestWithInheritedExtras = Object.create({
+    stateRoot: 'inherited-root',
+    license: 'MIT',
   });
-  try {
-    const result = await validateLockfileUpdate({
-      cwd: dir,
-      registry: 'https://hub.example',
-      manifest: { name: 'acme/demo', version: '1.0.0', sha256: 'd'.repeat(64) },
-    });
-    assert.equal(result.entry.sha256, 'd'.repeat(64));
-  } finally {
-    delete Object.prototype.sha256;
-  }
+  manifestWithInheritedExtras.name = 'acme/demo';
+  manifestWithInheritedExtras.version = '1.0.0';
+  manifestWithInheritedExtras.sha256 = 'd'.repeat(64);
+  const result = await validateLockfileUpdate({
+    cwd: dir,
+    registry: 'https://hub.example',
+    manifest: manifestWithInheritedExtras,
+  });
+  assert.equal(result.entry.sha256, 'd'.repeat(64));
+  assert.equal(Object.hasOwn(result.entry, 'stateRoot'), false);
+  assert.equal(Object.hasOwn(result.entry, 'license'), false);
 });

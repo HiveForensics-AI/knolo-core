@@ -89,10 +89,12 @@ export async function validateLockfileUpdate({
   const entry = {
     version: manifest.version,
     sha256: manifest.sha256,
-    ...(manifest.stateRoot !== undefined
+    ...(Object.hasOwn(manifest, 'stateRoot') && manifest.stateRoot !== undefined
       ? { stateRoot: manifest.stateRoot }
       : {}),
-    ...(manifest.license !== undefined ? { license: manifest.license } : {}),
+    ...(Object.hasOwn(manifest, 'license') && manifest.license !== undefined
+      ? { license: manifest.license }
+      : {}),
   };
   return { targetPath, current, entry, packs };
 }
@@ -169,13 +171,13 @@ export async function readLockfile(filePath, options = {}) {
     }
     const chunks = [];
     let total = 0;
+    const scratch = Buffer.alloc(LOCKFILE_CHUNK_BYTES);
     while (true) {
       const want = Math.min(
         LOCKFILE_CHUNK_BYTES,
         MAX_LOCKFILE_BYTES - total + 1
       );
-      const buffer = Buffer.allocUnsafe(want);
-      const bytesRead = readSync(fd, buffer, 0, want, null);
+      const bytesRead = readSync(fd, scratch, 0, want, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > MAX_LOCKFILE_BYTES) {
@@ -183,7 +185,7 @@ export async function readLockfile(filePath, options = {}) {
           `${LOCKFILE_NAME} exceeds the maximum size limit (${MAX_LOCKFILE_BYTES} bytes).`
         );
       }
-      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
     }
     bytes = Buffer.concat(chunks, total);
   } finally {
