@@ -11,6 +11,33 @@ import {
 import { KnowledgeSyncReplayCacheV1 } from './knowledge_sync_exchange_v5.js';
 import { sha256Hex } from './utils/sha256.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export const KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 = 1024 * 1024;
 
 export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = [
@@ -800,7 +827,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (ArrayBuffer.isView(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
