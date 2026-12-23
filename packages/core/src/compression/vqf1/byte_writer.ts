@@ -41,6 +41,14 @@ export class VqfByteWriter {
   }
 
   writeBytes(bytes: Uint8Array): void {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('VQF bytes must be a Uint8Array.');
+    }
+    if (
+      (bytes.buffer as ArrayBuffer & { detached?: boolean }).detached === true
+    ) {
+      throw new TypeError('VQF bytes buffer must not be detached.');
+    }
     this.reserve(bytes.length);
     this.bytes.set(bytes, this.cursor);
     this.cursor += bytes.length;
