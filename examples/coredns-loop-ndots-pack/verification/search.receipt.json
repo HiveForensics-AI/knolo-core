@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "53b3d8dd673d995d8b32d58934bdf9ee59509ee2be30d126b207336bbb51e255",
+    "stateRoot": "sha256-30d5bd131a70572614a380c9e94c9dc00f0ffbee7309bccfd192d602b0517ae7"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_48fab06dbe164b0f96bd1126",
+    "createdAt": "2026-12-23T08:15:27.332Z",
+    "imageId": "skills",
+    "byteSha256": "53b3d8dd673d995d8b32d58934bdf9ee59509ee2be30d126b207336bbb51e255",
+    "stateRoot": "sha256-30d5bd131a70572614a380c9e94c9dc00f0ffbee7309bccfd192d602b0517ae7",
+    "query": "CoreDNS ndots:5 conntrack UDP 5 second DNS timeout NodeLocal DNSCache loop",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 129,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-30d5bd131a70572614a380c9e94c9dc00f0ffbee7309bccfd192d602b0517ae7",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "coredns",
+              "phrase": false
+            },
+            {
+              "text": "ndots:5",
+              "phrase": false
+            },
+            {
+              "text": "conntrack",
+              "phrase": false
+            },
+            {
+              "text": "udp",
+              "phrase": false
+            },
+            {
+              "text": "second",
+              "phrase": false
+            },
+            {
+              "text": "dns",
+              "phrase": false
+            },
+            {
+              "text": "timeout",
+              "phrase": false
+            },
+            {
+              "text": "nodelocal",
+              "phrase": false
+            },
+            {
+              "text": "dnscache",
+              "phrase": false
+            },
+            {
+              "text": "loop",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-af590b74e97210778c4fa8b43bf8d9b20bf810cf561f97ac57ccafcdcc15752d",
+      "hits": [
+        {
+          "objectId": "sha256-947ea5225f9fdd742453ec4ccdb0b069c6840c9ef6dfec015286644ad72aa4ac",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f07f8261846c2571218b9029f424359d8428934be0ecf3c3785d805557ff73be",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4a3ab38d967f665121d826ed26a481d1fcfef09e3176aadc63abd5444b7882eb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5af48b40f1eb11411547ef2a09388dbc159f87764afbc42b1604f69e87c0cbbb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5861d563e1d3ab80d458ac94d7a7d277d3af6978a78806eb8e241e714359a930",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-c45dfb7e8220c41ab48159bcb39d31cbfffab5bdffeaaff003c4acdf5eafee9b"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-30d5bd131a70572614a380c9e94c9dc00f0ffbee7309bccfd192d602b0517ae7",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-af590b74e97210778c4fa8b43bf8d9b20bf810cf561f97ac57ccafcdcc15752d",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-947ea5225f9fdd742453ec4ccdb0b069c6840c9ef6dfec015286644ad72aa4ac",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f07f8261846c2571218b9029f424359d8428934be0ecf3c3785d805557ff73be",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4a3ab38d967f665121d826ed26a481d1fcfef09e3176aadc63abd5444b7882eb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5af48b40f1eb11411547ef2a09388dbc159f87764afbc42b1604f69e87c0cbbb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5861d563e1d3ab80d458ac94d7a7d277d3af6978a78806eb8e241e714359a930",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-fbc54fb4d382ad885abdf1e115befa7bf8bb9317d0d26336630f6d092baedc54"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-947ea5225f9fdd742453ec4ccdb0b069c6840c9ef6dfec015286644ad72aa4ac",
+        "start": 0,
+        "end": 759
+      },
+      {
+        "objectId": "sha256-f07f8261846c2571218b9029f424359d8428934be0ecf3c3785d805557ff73be",
+        "start": 0,
+        "end": 478
+      },
+      {
+        "objectId": "sha256-4a3ab38d967f665121d826ed26a481d1fcfef09e3176aadc63abd5444b7882eb",
+        "start": 0,
+        "end": 875
+      },
+      {
+        "objectId": "sha256-5af48b40f1eb11411547ef2a09388dbc159f87764afbc42b1604f69e87c0cbbb",
+        "start": 0,
+        "end": 866
+      },
+      {
+        "objectId": "sha256-5861d563e1d3ab80d458ac94d7a7d277d3af6978a78806eb8e241e714359a930",
+        "start": 0,
+        "end": 357
+      }
+    ]
+  }
+}
