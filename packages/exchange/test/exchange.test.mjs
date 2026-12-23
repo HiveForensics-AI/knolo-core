@@ -920,6 +920,58 @@ test('a host storage failure is a server error that names no local path', async 
   }
 });
 
+test('a thrown value that cannot be read still gets an answer', async (t) => {
+  const started = await boot('unreadable-error');
+  const { proxy, revoke } = Proxy.revocable(new Error('revoked'), {});
+  revoke();
+  const throwing = (key) =>
+    Object.defineProperty(new Error('raw detail'), key, {
+      get() {
+        throw new TypeError(`raw ${key}`);
+      },
+    });
+  const storage = Object.assign(new Error('EIO: /home/agent-a/secret'), {
+    code: 'EIO',
+    syscall: 'read',
+  });
+  const cases = [
+    ['a revoked Proxy', proxy, 400, 'V5 exchange request failed.'],
+    [
+      'a message getter',
+      throwing('message'),
+      400,
+      'V5 exchange request failed.',
+    ],
+    ['a code getter', throwing('code'), 400, 'raw detail'],
+    ['a syscall getter', throwing('syscall'), 400, 'raw detail'],
+    ['a storage error', storage, 500, 'V5 exchange host storage failed (EIO).'],
+  ];
+  try {
+    for (const [name, thrown, status, error] of cases) {
+      await t.test(name, async () => {
+        const server = await startExchangeServer(started.senderConfig, {
+          homeDir: started.senderHome,
+          now: () => {
+            throw thrown;
+          },
+        });
+        try {
+          const answer = await httpsGet(
+            `${server.url}/v1/offers/sha256-${'0'.repeat(64)}`,
+            { ca: readFileSync(fixture.cert), signal: AbortSignal.timeout(5000) }
+          );
+          assert.equal(answer.status, status);
+          assert.equal(JSON.parse(answer.body.toString('utf8')).error, error);
+        } finally {
+          await server.close();
+        }
+      });
+    }
+  } finally {
+    await started.close();
+  }
+});
+
 test('a sender receipt failure stays on the response and can be retried', async () => {
   const started = await boot('receipt-fail');
   try {
@@ -1676,7 +1728,7 @@ function filesUnder(dir) {
   return out;
 }
 
-function httpsGet(url, { ca, headers }) {
+function httpsGet(url, { ca, headers, signal }) {
   const target = new URL(url);
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
@@ -1688,6 +1740,7 @@ function httpsGet(url, { ca, headers }) {
         method: 'GET',
         headers,
         ca,
+        signal,
         ...(isIP(target.hostname) ? {} : { servername: target.hostname }),
         agent: false,
       },
