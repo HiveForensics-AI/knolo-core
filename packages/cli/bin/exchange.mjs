@@ -330,11 +330,7 @@ export function isPlainRecord(value) {
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = Object.getPrototypeOf(proto);
-      if (grandProto !== null) return false;
-      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
     if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return false;
