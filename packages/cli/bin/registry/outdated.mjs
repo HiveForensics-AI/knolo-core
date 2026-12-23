@@ -16,10 +16,54 @@ const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -29,7 +73,11 @@ function isPlainRecord(value) {
       if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -235,19 +283,31 @@ function renderTable(rows) {
 }
 
 function parseOutdatedArgs(args) {
-  if (!Array.isArray(args)) {
+  if (!isArraySafe(args)) {
     throw new Error('Outdated arguments must be an array of strings.');
   }
-  const len = args.length;
+  let len;
+  try {
+    len = args.length;
+  } catch {
+    throw new Error('Outdated arguments must be an array of strings.');
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Outdated arguments must be an array of strings.');
   }
   const flags = Object.create(null);
   for (let index = 0; index < len; index += 1) {
-    if (!Object.hasOwn(args, index) || typeof args[index] !== 'string') {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.hasOwn(args, index);
+      arg = hasArg ? args[index] : undefined;
+    } catch {
       throw new Error('Outdated arguments must be strings.');
     }
-    const arg = args[index];
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Outdated arguments must be strings.');
+    }
     if (arg.includes('\0')) {
       throw new Error('Outdated arguments must not contain NUL bytes.');
     }
@@ -258,9 +318,16 @@ function parseOutdatedArgs(args) {
     if (arg === '--registry') {
       if (Object.hasOwn(flags, 'registry'))
         throw new Error(`Duplicate flag for outdated: ${arg}`);
-      if (index + 1 >= len || !Object.hasOwn(args, index + 1) || typeof args[index + 1] !== 'string')
+      let hasVal = false;
+      let value;
+      try {
+        hasVal = index + 1 < len && Object.hasOwn(args, index + 1);
+        value = hasVal ? args[index + 1] : undefined;
+      } catch {
         throw new Error(`Missing value for ${arg}`);
-      const value = args[index + 1];
+      }
+      if (!hasVal || typeof value !== 'string')
+        throw new Error(`Missing value for ${arg}`);
       if (
         !value.trim() ||
         value.includes('\0') ||
@@ -276,7 +343,13 @@ function parseOutdatedArgs(args) {
       throw new Error(`Unknown flag for outdated: ${arg}`);
     throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
   }
-  if (args.length !== len) {
+  let endLen;
+  try {
+    endLen = args.length;
+  } catch {
+    throw new Error('Outdated arguments must not mutate during parsing.');
+  }
+  if (endLen !== len) {
     throw new Error('Outdated arguments must not mutate during parsing.');
   }
   return flags;

@@ -58,10 +58,75 @@ test('classifyPin rejects prototype-stripped errors, spoofed toStringTag, inheri
       ),
     /valid version/
   );
+
+  // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry/Promise fail closed.
+  const { proxy: revokedRec, revoke: revokeRec } = Proxy.revocable(
+    { version: '1.0.0', sha256: SHA_A },
+    {}
+  );
+  revokeRec();
+  assert.throws(
+    () => classifyPin(revokedRec, { version: '1.0.0', sha256: SHA_A }),
+    /plain objects/
+  );
+
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    { version: '1.0.0', sha256: SHA_A }
+  );
+  assert.throws(
+    () => classifyPin(strippedWeakRef, { version: '1.0.0', sha256: SHA_A }),
+    /plain objects/
+  );
+
+  const strippedRegistry = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    { version: '1.0.0', sha256: SHA_A }
+  );
+  assert.throws(
+    () => classifyPin(strippedRegistry, { version: '1.0.0', sha256: SHA_A }),
+    /plain objects/
+  );
+
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    { version: '1.0.0', sha256: SHA_A }
+  );
+  assert.throws(
+    () => classifyPin({ version: '1.0.0', sha256: SHA_A }, strippedPromise),
+    /plain objects/
+  );
+
+  const strippedRejected = Object.assign(
+    Object.setPrototypeOf(Promise.reject(new Error('silent')), null),
+    { version: '1.0.0', sha256: SHA_A }
+  );
+  Promise.prototype.then.call(
+    strippedRejected,
+    () => {},
+    () => {}
+  );
+  assert.throws(
+    () => classifyPin({ version: '1.0.0', sha256: SHA_A }, strippedRejected),
+    /plain objects/
+  );
 });
 
-test('runHubOutdated rejects non-array, sparse, non-string, and NUL-byte argv', async () => {
+test('runHubOutdated rejects non-array, sparse, non-string, revoked Proxy, and NUL-byte argv', async () => {
   await assert.rejects(() => runHubOutdated(null), /array of strings/);
+
+  const { proxy: revokedArgs, revoke: revokeArgs } = Proxy.revocable(
+    ['--json'],
+    {}
+  );
+  revokeArgs();
+  await assert.rejects(
+    () => runHubOutdated(revokedArgs),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      /array of strings/.test(error.message)
+  );
 
   const sparse = ['--json'];
   delete sparse[0];
