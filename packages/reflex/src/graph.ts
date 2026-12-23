@@ -8,6 +8,35 @@ import {
   validateReflexBundleV1,
 } from './index.js';
 
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!
+  .get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
+  .get!;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)!.get!;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)!.get!;
+const ERROR_STACK_GET = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+const IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
+  'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : null;
+
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
@@ -29,6 +58,82 @@ const arrayBufferDetached = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
 )?.get;
+
+function hasBuiltinBrand(value: object): boolean {
+  if (Array.isArray(value)) return true;
+  if (IS_ERROR) {
+    try {
+      if (IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    if (typedArrayToStringTag.call(value) !== undefined) return true;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value, undefined, () => {});
+    return true;
+  } catch {}
+  if (ERROR_STACK_GET) {
+    try {
+      if (typeof ERROR_STACK_GET.call(value) === 'string') return true;
+    } catch {}
+  }
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
+    let proto: unknown = Object.getPrototypeOf(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (HAS_OWN(proto, Symbol.toStringTag)) return false;
+      proto = Object.getPrototypeOf(proto);
+    }
+  } catch {
+    return false;
+  }
+  return !hasBuiltinBrand(value);
+}
 
 type SnappedMeta = {
   reflex_role?: unknown;
@@ -54,7 +159,7 @@ export function validateReflexLogicalGraphV1(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+  if (!isPlainRecord(manifest)) {
     throw new Error('Reflex manifest must be an object with ID arrays.');
   }
   const atomIds = snapshotIdArray(ownField(manifest, 'atomIds'), 'atom');
@@ -68,17 +173,14 @@ export function validateReflexLogicalGraphV1(
   if (!Array.isArray(objects)) {
     throw new Error('Reflex objects must be a dense array of objects.');
   }
+  const objectsLength = objects.length;
   const byId = new Map<string, SnappedGraphObject>();
-  for (let index = 0; index < objects.length; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(objects, index)) {
+  for (let index = 0; index < objectsLength; index += 1) {
+    if (!HAS_OWN(objects, index)) {
       throw new Error('Reflex objects must be a dense array of objects.');
     }
     const rawObject = objects[index];
-    if (
-      !rawObject ||
-      typeof rawObject !== 'object' ||
-      Array.isArray(rawObject)
-    ) {
+    if (!isPlainRecord(rawObject)) {
       throw new Error('Reflex objects must be a dense array of objects.');
     }
     const id = ownField(rawObject, 'id');
@@ -97,17 +199,19 @@ export function validateReflexLogicalGraphV1(
       bytesValid = bytes !== null;
     }
     const rawMeta = ownField(rawObject, 'meta');
-    const meta: SnappedMeta | null =
-      rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
-        ? {
-            reflex_role: ownField(rawMeta, 'reflex_role'),
-            reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
-            reflex_type: ownField(rawMeta, 'reflex_type'),
-            reflex_schema: ownField(rawMeta, 'reflex_schema'),
-            reflex_atom: ownField(rawMeta, 'reflex_atom'),
-          }
-        : null;
+    const meta: SnappedMeta | null = isPlainRecord(rawMeta)
+      ? {
+          reflex_role: ownField(rawMeta, 'reflex_role'),
+          reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
+          reflex_type: ownField(rawMeta, 'reflex_type'),
+          reflex_schema: ownField(rawMeta, 'reflex_schema'),
+          reflex_atom: ownField(rawMeta, 'reflex_atom'),
+        }
+      : null;
     byId.set(id, { id, kind, bytes, bytesValid, meta });
+  }
+  if (objects.length !== objectsLength) {
+    throw new Error('Reflex objects must be a dense array of objects.');
   }
   const manifestSourceIds = new Set(sourceIds);
   const atoms = new Map<string, ReflexAtomV1>();
@@ -145,6 +249,7 @@ export function validateReflexLogicalGraphV1(
   }
 
   const requires = new Map<string, string[]>();
+  const conflicts = new Map<string, Set<string>>();
   const resolveAtomRelation = (
     owner: ReflexAtomV1,
     relation: string
@@ -184,6 +289,7 @@ export function validateReflexLogicalGraphV1(
       conflictSet.add(targetId);
     }
     requires.set(atomId, dependencies);
+    conflicts.set(atomId, conflictSet);
   }
   const visiting = new Set<string>();
   const visited = new Set<string>();
@@ -210,6 +316,39 @@ export function validateReflexLogicalGraphV1(
         visiting.delete(frame.id);
         visited.add(frame.id);
         stack.pop();
+      }
+    }
+  }
+  let hasAnyConflict = false;
+  for (const conflictSet of conflicts.values()) {
+    if (conflictSet.size > 0) {
+      hasAnyConflict = true;
+      break;
+    }
+  }
+  if (hasAnyConflict) {
+    for (const [startId, startAtom] of atoms) {
+      const closure = new Set<string>([startId]);
+      const queue = [startId];
+      while (queue.length > 0) {
+        const current = queue.pop()!;
+        for (const dep of requires.get(current) ?? []) {
+          if (!closure.has(dep)) {
+            closure.add(dep);
+            queue.push(dep);
+          }
+        }
+      }
+      for (const member of closure) {
+        const memberConflicts = conflicts.get(member);
+        if (!memberConflicts) continue;
+        for (const target of memberConflicts) {
+          if (closure.has(target)) {
+            throw new Error(
+              `Reflex atom transitively requires conflicting atoms: ${startAtom.key}`
+            );
+          }
+        }
       }
     }
   }
@@ -280,10 +419,11 @@ function snapshotIdArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) {
     throw new Error('Reflex manifest must be an object with ID arrays.');
   }
+  const length = value.length;
   const seen = new Set<string>();
   const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+  for (let i = 0; i < length; i += 1) {
+    if (!HAS_OWN(value, i)) {
       throw new Error('Reflex manifest must be an object with ID arrays.');
     }
     const id = value[i];
@@ -295,6 +435,9 @@ function snapshotIdArray(value: unknown, label: string): string[] {
     }
     seen.add(id);
     out.push(id);
+  }
+  if (value.length !== length) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
   }
   return out;
 }
