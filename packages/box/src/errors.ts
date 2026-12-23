@@ -1,9 +1,5 @@
 export type BoxErrorCode =
-  | 'BOX_BUSY'
-  | 'BOX_CONFIG'
-  | 'BOX_EXPORT'
-  | 'BOX_MCP_MISSING'
-  | 'BOX_SECRET';
+  'BOX_BUSY' | 'BOX_CONFIG' | 'BOX_EXPORT' | 'BOX_MCP_MISSING' | 'BOX_SECRET';
 
 const BOX_ERROR_CODES = new Set<string>([
   'BOX_BUSY',
