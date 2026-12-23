@@ -4,6 +4,31 @@ import {
   registryErrorMessage,
 } from './errors.mjs';
 
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
 function safeUrlString(url) {
   if (typeof url === 'string') return url;
   if (url instanceof URL) return url.href;
@@ -75,30 +100,37 @@ function mergeHeaders(defaults, incoming) {
   for (const [rawKey, value] of headerEntries(incoming)) {
     if (value === undefined) continue;
     const key = validateHeaderPart(rawKey, 'name');
-    if (!key) throw new TypeError('HTTP header name must not be empty.');
+    if (
+      !key ||
+      !HEADER_NAME_PATTERN.test(key) ||
+      key.toLowerCase() === '__proto__'
+    ) {
+      throw new TypeError('Invalid HTTP header name.');
+    }
     const normalizedValue = validateHeaderPart(value, 'value');
     byLower.set(key.toLowerCase(), [key, normalizedValue]);
   }
-  return Object.fromEntries(byLower.values());
+  const merged = Object.create(null);
+  for (const [key, value] of byLower.values()) {
+    merged[key] = value;
+  }
+  return Object.assign({}, merged);
 }
 
 function ownString(obj, key) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined;
   if (!Object.hasOwn(obj, key)) return undefined;
-  return typeof obj[key] === 'string' && obj[key] ? obj[key] : undefined;
+  const value = obj[key];
+  return typeof value === 'string' && value ? value : undefined;
 }
 
 function normalizeOptions(options) {
-  const opts = options && typeof options === 'object' ? options : {};
+  const opts = isPlainRecord(options) ? options : Object.create(null);
+  const rawFetch = Object.hasOwn(opts, 'fetchImpl') ? opts.fetchImpl : undefined;
+  const rawHeaders = Object.hasOwn(opts, 'headers') ? opts.headers : undefined;
   return {
-    fetchImpl:
-      Object.hasOwn(opts, 'fetchImpl') && opts.fetchImpl !== undefined
-        ? opts.fetchImpl
-        : globalThis.fetch,
-    headers:
-      Object.hasOwn(opts, 'headers') && opts.headers !== undefined
-        ? opts.headers
-        : {},
+    fetchImpl: rawFetch !== undefined ? rawFetch : globalThis.fetch,
+    headers: rawHeaders !== undefined ? rawHeaders : {},
   };
 }
 
@@ -171,8 +203,9 @@ export async function putBytes(url, bytes, options = {}) {
     );
   }
 
+  const rawResponseUrl = response.url;
   const responseUrl =
-    typeof response.url === 'string' && response.url ? response.url : '';
+    typeof rawResponseUrl === 'string' && rawResponseUrl ? rawResponseUrl : '';
   const publicUrl = ownString(parsed, 'url') || responseUrl || urlText;
   return {
     status: response.status,
@@ -281,13 +314,68 @@ async function readResponseText(response, url) {
       { url: urlText }
     );
   }
+  const declared = response.headers?.get?.('content-length');
+  if (typeof declared === 'string' && /^\d+$/.test(declared.trim())) {
+    if (Number(declared.trim()) > MAX_RESPONSE_BYTES) {
+      try {
+        await response.body?.cancel?.();
+      } catch {}
+      throw new RegistryNetworkError(
+        `Registry response from ${formatUrlLabel(url)} exceeds maximum size.`,
+        { url: urlText }
+      );
+    }
+  }
+  if (
+    response.body &&
+    typeof response.body.getReader === 'function' &&
+    !Object.hasOwn(response, 'text')
+  ) {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.from(value);
+        total += chunk.byteLength;
+        if (total > MAX_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new RegistryNetworkError(
+            `Registry response from ${formatUrlLabel(url)} exceeds maximum size.`,
+            { url: urlText }
+          );
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, total).toString('utf8');
+    } catch (error) {
+      if (error instanceof RegistryNetworkError) throw error;
+      throw new RegistryNetworkError(
+        `Could not read registry response from ${formatUrlLabel(url)}.`,
+        { url: urlText, cause: error }
+      );
+    } finally {
+      try {
+        reader.releaseLock?.();
+      } catch {}
+    }
+  }
   try {
     const text = await response.text();
     if (typeof text !== 'string') {
       throw new TypeError('Response text is not a string.');
     }
+    if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) {
+      throw new RegistryNetworkError(
+        `Registry response from ${formatUrlLabel(url)} exceeds maximum size.`,
+        { url: urlText }
+      );
+    }
     return text;
   } catch (error) {
+    if (error instanceof RegistryNetworkError) throw error;
     throw new RegistryNetworkError(
       `Could not read registry response from ${formatUrlLabel(url)}.`,
       { url: urlText, cause: error }
