@@ -1,0 +1,23 @@
+{
+  "name": "knolo",
+  "mode": "stdio",
+  "enable": true,
+  "extra_args": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "@knolo/mcp@0.2.6",
+      "--config",
+      "/srv/knolo-pack/knolo-mcp.json"
+    ],
+    "env": {},
+    "box": {
+      "image": "node:22-slim",
+      "network": "on",
+      "host_path": "/srv/knolo-pack",
+      "host_path_mode": "rw",
+      "startup_timeout_sec": 300,
+      "memory_mb": 1536
+    }
+  }
+}
