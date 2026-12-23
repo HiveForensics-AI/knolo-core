@@ -8,7 +8,55 @@ import { SCENARIOS, buildPlan } from './scenarios.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const fixtureRoot = path.join(here, 'fixtures');
 
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+function assertSafeSegment(value, label) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value === '.' ||
+    value === '..' ||
+    !SAFE_SEGMENT.test(value)
+  ) {
+    throw new Error(`Invalid fixture ${label}: ${String(value)}`);
+  }
+  return value;
+}
+
+function requireLabeledId(byLabel, label, context) {
+  if (!(byLabel instanceof Map) || typeof label !== 'string') {
+    throw new Error(`Invalid label reference in ${context}.`);
+  }
+  const entry = byLabel.get(label);
+  if (!entry || typeof entry.id !== 'string') {
+    throw new Error(`Unknown evidence label "${label}" in ${context}.`);
+  }
+  return entry.id;
+}
+
 export function materializeScenario(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new TypeError('materializeScenario requires a scenario object.');
+  }
+  assertSafeSegment(spec.id, 'scenario id');
+  if (
+    !Array.isArray(spec.documents) ||
+    !Array.isArray(spec.nodes) ||
+    !Array.isArray(spec.relations) ||
+    !Array.isArray(spec.bindings)
+  ) {
+    throw new TypeError('materializeScenario requires documents, nodes, relations, and bindings arrays.');
+  }
+  const seenLabels = new Set();
+  for (const document of spec.documents) {
+    if (!document || typeof document.label !== 'string' || document.label.length === 0) {
+      throw new Error('materializeScenario document requires a non-empty label.');
+    }
+    if (seenLabels.has(document.label)) {
+      throw new Error(`Duplicate document label in scenario ${spec.id}: ${document.label}`);
+    }
+    seenLabels.add(document.label);
+  }
   const image = createPilotImage(spec.documents);
   const projection = projectKnowledgeImage(image);
   const byLabel = new Map(image.objects.map((object) => [object.meta.label, object]));
@@ -25,7 +73,7 @@ export function materializeScenario(spec) {
       const row = {
         id: binding.id,
         nodeId: binding.nodeId,
-        evidenceId: byLabel.get(binding.evidence).id,
+        evidenceId: requireLabeledId(byLabel, binding.evidence, `binding ${binding.id}`),
         requirements: [...binding.requirements],
       };
       if (binding.authority !== undefined) row.authority = binding.authority;
@@ -50,18 +98,35 @@ export function materializeScenario(spec) {
 }
 
 export function selectedIds(built, selection) {
-  const ids = selection.labels.map((label) => built.byLabel.get(label).id);
-  if (selection.kind === 'lex-min') return ids.sort()[0] ? [ids.sort()[0]] : [];
-  return [...ids].sort();
+  if (!selection || !Array.isArray(selection.labels)) {
+    throw new TypeError('selectedIds requires selection.labels array.');
+  }
+  const sorted = selection.labels
+    .map((label) => requireLabeledId(built?.byLabel, label, 'selectedIds'))
+    .sort();
+  if (selection.kind === 'lex-min') return sorted.length > 0 ? [sorted[0]] : [];
+  return sorted;
 }
 
 export function frontierIds(built, frontiers) {
+  if (!frontiers || typeof frontiers !== 'object') {
+    throw new TypeError('frontierIds requires a frontiers object.');
+  }
+  const mapList = (frontier) => {
+    const list = frontiers[frontier];
+    if (!Array.isArray(list)) {
+      throw new TypeError(`frontierIds requires an array for ${frontier}.`);
+    }
+    return list
+      .map((label) => requireLabeledId(built?.byLabel, label, `frontierIds.${frontier}`))
+      .sort();
+  };
   return {
-    F_S: frontiers.F_S.map((label) => built.byLabel.get(label).id).sort(),
-    F_O: frontiers.F_O.map((label) => built.byLabel.get(label).id).sort(),
-    F_Q: frontiers.F_Q.map((label) => built.byLabel.get(label).id).sort(),
-    F_T: frontiers.F_T.map((label) => built.byLabel.get(label).id).sort(),
-    F_A: frontiers.F_A.map((label) => built.byLabel.get(label).id).sort(),
+    F_S: mapList('F_S'),
+    F_O: mapList('F_O'),
+    F_Q: mapList('F_Q'),
+    F_T: mapList('F_T'),
+    F_A: mapList('F_A'),
   };
 }
 
@@ -91,22 +156,27 @@ export function normalizedCase(built, caseSpec, plan, envelope) {
 }
 
 export function writeFixtures(scenarios = SCENARIOS) {
+  if (!Array.isArray(scenarios)) {
+    throw new TypeError('writeFixtures requires an array of scenarios.');
+  }
   fs.mkdirSync(fixtureRoot, { recursive: true });
   const normalizedDir = path.join(fixtureRoot, 'normalized');
   fs.mkdirSync(normalizedDir, { recursive: true });
   const written = [];
   for (const spec of scenarios) {
     const built = materializeScenario(spec);
-    const dir = path.join(fixtureRoot, spec.id);
+    const safeId = assertSafeSegment(spec.id, 'scenario id');
+    const dir = path.join(fixtureRoot, safeId);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'knowledge.knolo'), built.image.bytes);
     fs.writeFileSync(path.join(dir, 'knowledge.kar.json'), `${JSON.stringify(built.sidecar, null, 2)}\n`);
     fs.writeFileSync(path.join(dir, 'query.txt'), `${spec.query}\n`);
     for (const caseSpec of spec.cases) {
+      const safeCase = assertSafeSegment(caseSpec.name, 'case name');
       const { plan, envelope } = runScenarioCase(built, caseSpec);
       const record = normalizedCase(built, caseSpec, plan, envelope);
-      fs.writeFileSync(path.join(normalizedDir, `${caseSpec.name}.json`), `${JSON.stringify(record, null, 2)}\n`);
-      fs.writeFileSync(path.join(dir, `${caseSpec.name}.plan.json`), `${JSON.stringify(plan, null, 2)}\n`);
+      fs.writeFileSync(path.join(normalizedDir, `${safeCase}.json`), `${JSON.stringify(record, null, 2)}\n`);
+      fs.writeFileSync(path.join(dir, `${safeCase}.plan.json`), `${JSON.stringify(plan, null, 2)}\n`);
       written.push({ built, caseSpec, plan, envelope, record, canonical: canonicalize(envelope.kar) });
     }
   }
