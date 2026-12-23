@@ -1,0 +1,176 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "ec44767d8e43151c715a91d419b9175847fb86a6972152a6ba695905244ee72a",
+    "stateRoot": "sha256-1a97b5dcf0b0292427855829736d002ca46cfb5fdce1d32eedc4bab1b217e2bf"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_a61a97be78c946978efe4f21",
+    "createdAt": "2026-12-23T08:16:11.399Z",
+    "imageId": "skills",
+    "byteSha256": "ec44767d8e43151c715a91d419b9175847fb86a6972152a6ba695905244ee72a",
+    "stateRoot": "sha256-1a97b5dcf0b0292427855829736d002ca46cfb5fdce1d32eedc4bab1b217e2bf",
+    "query": "ASan UBSan TSan MSan heap-use-after-free halt_on_error sanitizer CI suppressions",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 38,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-1a97b5dcf0b0292427855829736d002ca46cfb5fdce1d32eedc4bab1b217e2bf",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "asan",
+              "phrase": false
+            },
+            {
+              "text": "ubsan",
+              "phrase": false
+            },
+            {
+              "text": "tsan",
+              "phrase": false
+            },
+            {
+              "text": "msan",
+              "phrase": false
+            },
+            {
+              "text": "heap-use-after-free",
+              "phrase": false
+            },
+            {
+              "text": "halt_on_error",
+              "phrase": false
+            },
+            {
+              "text": "sanitizer",
+              "phrase": false
+            },
+            {
+              "text": "suppressions",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-8e4a74be523acf2f94d2e3113bbdaf79bea74632179692944527415c1a5249bd",
+      "hits": [
+        {
+          "objectId": "sha256-35b30bb321fb5044e3e3b6550845b0b54c12e2550a67b27afb38c8809418c50e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-78926679befb6a7a31decf6f888d16f5994af3f9fd835091a29169d2b353b8ab",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-20e1ad1dee1fed33da58e5baf4217a9faf19b7ad1a1228a755d6421e771d5edd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9fcf3e7ae70b77a1a3b8bcbea23a4c3ed0ea2960e5392e243a334ce9be97cf32",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-34375cd5dd9ce583abead726fa72cf7f4f94af5fc71708ac12614fe106e7c433",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-cba63a6ac07b272a669a232a2aa70ceecd1e54ba7227c665bef54f0367ee3ace"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-1a97b5dcf0b0292427855829736d002ca46cfb5fdce1d32eedc4bab1b217e2bf",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-8e4a74be523acf2f94d2e3113bbdaf79bea74632179692944527415c1a5249bd",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-35b30bb321fb5044e3e3b6550845b0b54c12e2550a67b27afb38c8809418c50e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-78926679befb6a7a31decf6f888d16f5994af3f9fd835091a29169d2b353b8ab",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-20e1ad1dee1fed33da58e5baf4217a9faf19b7ad1a1228a755d6421e771d5edd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9fcf3e7ae70b77a1a3b8bcbea23a4c3ed0ea2960e5392e243a334ce9be97cf32",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-34375cd5dd9ce583abead726fa72cf7f4f94af5fc71708ac12614fe106e7c433",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-f2a503b4ae6e5c2a1e293a4eff6b90afa2b5501cb4a9a40de748cd1304fc55ea"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-35b30bb321fb5044e3e3b6550845b0b54c12e2550a67b27afb38c8809418c50e",
+        "start": 0,
+        "end": 1055
+      },
+      {
+        "objectId": "sha256-78926679befb6a7a31decf6f888d16f5994af3f9fd835091a29169d2b353b8ab",
+        "start": 0,
+        "end": 1019
+      },
+      {
+        "objectId": "sha256-20e1ad1dee1fed33da58e5baf4217a9faf19b7ad1a1228a755d6421e771d5edd",
+        "start": 0,
+        "end": 1252
+      },
+      {
+        "objectId": "sha256-9fcf3e7ae70b77a1a3b8bcbea23a4c3ed0ea2960e5392e243a334ce9be97cf32",
+        "start": 0,
+        "end": 812
+      },
+      {
+        "objectId": "sha256-34375cd5dd9ce583abead726fa72cf7f4f94af5fc71708ac12614fe106e7c433",
+        "start": 0,
+        "end": 405
+      }
+    ]
+  }
+}
