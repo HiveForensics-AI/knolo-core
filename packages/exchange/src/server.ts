@@ -46,58 +46,314 @@ class HttpFailure extends Error {
   }
 }
 
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+function hasExoticBrand(value: object): boolean {
+  if (
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+    Symbol.toStringTag in value
+  ) {
+    return true;
+  }
+  if (typeof ERROR_IS_ERROR === 'function') {
+    if (ERROR_IS_ERROR(value)) return true;
+  } else {
+    try {
+      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  if (REGEXP_SOURCE_GET) {
+    try {
+      REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (MAP_SIZE_GET) {
+    try {
+      MAP_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Map */
+    }
+  }
+  if (SET_SIZE_GET) {
+    try {
+      SET_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Set */
+    }
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  return false;
+}
+
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export async function startExchangeServer(
   config: ExchangeConfig,
   options: ExchangeServerOptions = {}
 ): Promise<ExchangeServer> {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isPlainRecord(options)) {
     throw new Error('V5 exchange server options must be an object.');
   }
-  if (options.now !== undefined && typeof options.now !== 'function') {
+  const rawNow = ownProp(options, 'now');
+  if (rawNow !== undefined && typeof rawNow !== 'function') {
     throw new Error('V5 exchange server now option must be a function.');
   }
+  const rawHomeDir = ownProp(options, 'homeDir');
   if (
-    options.homeDir !== undefined &&
-    (typeof options.homeDir !== 'string' ||
-      !options.homeDir.trim() ||
-      options.homeDir.includes('\0'))
+    rawHomeDir !== undefined &&
+    (typeof rawHomeDir !== 'string' ||
+      !rawHomeDir.trim() ||
+      rawHomeDir.includes('\0'))
   ) {
     throw new Error(
       'V5 exchange server homeDir option must be a non-empty string.'
     );
   }
+  const rawTruncateAfter = ownProp(options, 'truncateAfter');
   if (
-    options.truncateAfter !== undefined &&
-    (typeof options.truncateAfter !== 'number' ||
-      !Number.isSafeInteger(options.truncateAfter) ||
-      options.truncateAfter < 1)
+    rawTruncateAfter !== undefined &&
+    (typeof rawTruncateAfter !== 'number' ||
+      !Number.isSafeInteger(rawTruncateAfter) ||
+      rawTruncateAfter < 1)
   ) {
     throw new Error(
       'V5 exchange server truncateAfter option must be a positive safe integer.'
     );
   }
+  if (!isPlainRecord(config)) {
+    throw new Error('V5 exchange server config must be an object.');
+  }
+  const rawListen = ownProp(config, 'listen');
+  if (!isPlainRecord(rawListen)) {
+    throw new Error('V5 exchange server listen config must be an object.');
+  }
+  const listenHost = ownProp(rawListen, 'host');
   if (
-    config.listen.host !== '127.0.0.1' &&
-    config.listen.host !== '::1' &&
-    (typeof config.adminToken !== 'string' || !config.adminToken.trim())
+    typeof listenHost !== 'string' ||
+    !listenHost.trim() ||
+    listenHost.includes('\0')
+  ) {
+    throw new Error(
+      'V5 exchange server listen host must be a non-empty string.'
+    );
+  }
+  const listenPort = ownProp(rawListen, 'port');
+  if (
+    typeof listenPort !== 'number' ||
+    !Number.isSafeInteger(listenPort) ||
+    Object.is(listenPort, -0) ||
+    listenPort < 0 ||
+    listenPort > 65535
+  ) {
+    throw new Error(
+      'V5 exchange server listen port must be an integer between 0 and 65535.'
+    );
+  }
+  const rawAdminToken = ownProp(config, 'adminToken');
+  if (
+    listenHost !== '127.0.0.1' &&
+    listenHost !== '::1' &&
+    (typeof rawAdminToken !== 'string' || !rawAdminToken.trim())
   ) {
     throw new Error(
       'V5 exchange listen address requires adminToken when it is not loopback.'
     );
   }
-  const identity = await loadExchangeIdentity(config);
-  const now = options.now ?? (() => Date.now());
-  const homeDir = options.homeDir ?? knoloHome();
-  const cert = readFileSync(config.tls.certPath);
-  const key = readFileSync(config.tls.keyPath);
+  const rawIdentity = ownProp(config, 'identity');
+  const rawTls = ownProp(config, 'tls');
+  const rawStorePath = ownProp(config, 'storePath');
+  const snapshotIdentity = isPlainRecord(rawIdentity)
+    ? ({
+        principal: ownProp(rawIdentity, 'principal'),
+        keyId: ownProp(rawIdentity, 'keyId'),
+        privateKeyPath: ownProp(rawIdentity, 'privateKeyPath'),
+        keyringPath: ownProp(rawIdentity, 'keyringPath'),
+      } as ExchangeConfig['identity'])
+    : (rawIdentity as ExchangeConfig['identity']);
+  const snapshotConfig = {
+    identity: snapshotIdentity,
+    listen: { host: listenHost, port: listenPort },
+    tls: rawTls,
+    ...(rawAdminToken === undefined ? {} : { adminToken: rawAdminToken }),
+    storePath: rawStorePath,
+  } as ExchangeConfig;
+  const identity = await loadExchangeIdentity(snapshotConfig);
+  const now = (rawNow as (() => number) | undefined) ?? (() => Date.now());
+  const homeDir = (rawHomeDir as string | undefined) ?? knoloHome();
+  const truncateAfter = rawTruncateAfter as number | undefined;
+  if (!isPlainRecord(rawTls)) {
+    throw new Error('V5 exchange server tls config must be an object.');
+  }
+  const certPath = ownProp(rawTls, 'certPath');
+  const keyPath = ownProp(rawTls, 'keyPath');
+  if (
+    typeof certPath !== 'string' ||
+    !certPath.trim() ||
+    certPath.includes('\0') ||
+    typeof keyPath !== 'string' ||
+    !keyPath.trim() ||
+    keyPath.includes('\0')
+  ) {
+    throw new Error(
+      'V5 exchange server tls config paths must be non-empty strings.'
+    );
+  }
+  if (
+    typeof rawStorePath !== 'string' ||
+    !rawStorePath.trim() ||
+    rawStorePath.includes('\0')
+  ) {
+    throw new Error('V5 exchange server storePath must be a non-empty string.');
+  }
+  const cert = readFileSync(certPath);
+  const key = readFileSync(keyPath);
   const activeFullServes = new Set<string>();
   const server = createServer({ cert, key }, (request, response) => {
     void handle(
-      config,
+      snapshotConfig,
       identity,
       homeDir,
       now,
-      options.truncateAfter,
+      truncateAfter,
       activeFullServes,
       request,
       response
@@ -111,7 +367,7 @@ export async function startExchangeServer(
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(config.listen.port, config.listen.host, () => resolve());
+    server.listen(listenPort, listenHost, () => resolve());
   });
   const closeServer = () =>
     new Promise<void>((resolve, reject) => {
@@ -123,10 +379,10 @@ export async function startExchangeServer(
     await closeServer().catch(() => {});
     throw new Error('V5 exchange server did not bind a port.');
   }
-  const host = endpointHost(config.listen.host);
+  const host = endpointHost(listenHost);
   const url = `https://${host}:${address.port}`;
   try {
-    await writeEndpoint(config.storePath, url);
+    await writeEndpoint(rawStorePath, url);
   } catch (error) {
     await closeServer().catch(() => {});
     throw error;
@@ -559,7 +815,8 @@ function readBody(
     };
     request.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      const buf =
+        typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       size += buf.length;
       if (size > limit) {
         request.pause();
