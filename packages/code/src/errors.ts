@@ -11,13 +11,20 @@ export class CodeImageError extends Error {
     if (typeof message !== 'string') {
       throw new TypeError('CodeImageError message must be a string.');
     }
-    const safeOptions =
+    let safeOptions: ErrorOptions | undefined;
+    if (
       options !== undefined &&
       options !== null &&
-      typeof options === 'object' &&
-      HAS_OWN.call(options, 'cause')
-        ? { cause: (options as ErrorOptions).cause }
-        : undefined;
+      typeof options === 'object'
+    ) {
+      try {
+        if (Reflect.apply(HAS_OWN, options, ['cause'])) {
+          safeOptions = { cause: (options as ErrorOptions).cause };
+        }
+      } catch {
+        safeOptions = undefined;
+      }
+    }
     super(message, safeOptions);
     Object.defineProperty(this, 'name', {
       value: 'CodeImageError',

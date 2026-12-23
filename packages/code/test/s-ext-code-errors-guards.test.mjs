@@ -4,10 +4,7 @@ import { asCodeImageError, CodeImageError } from '../dist/errors.js';
 
 test('CodeImageError enforces non-empty code, string message, immutable code/name, and own cause', () => {
   for (const badCode of ['', '   ', null, undefined, 42]) {
-    assert.throws(
-      () => new CodeImageError(badCode, 'msg'),
-      TypeError
-    );
+    assert.throws(() => new CodeImageError(badCode, 'msg'), TypeError);
   }
   for (const badMessage of [null, undefined, 123, Symbol('x')]) {
     assert.throws(
@@ -17,8 +14,36 @@ test('CodeImageError enforces non-empty code, string message, immutable code/nam
   }
 
   const inheritedOptions = Object.create({ cause: 'inherited-cause' });
-  const noInherited = new CodeImageError('CODE_QUERY', 'boom', inheritedOptions);
+  const noInherited = new CodeImageError(
+    'CODE_QUERY',
+    'boom',
+    inheritedOptions
+  );
   assert.equal('cause' in noInherited, false);
+
+  const { proxy: revokedOptions, revoke: revokeOptions } = Proxy.revocable(
+    { cause: 'revoked' },
+    {}
+  );
+  revokeOptions();
+  const fromRevoked = new CodeImageError('CODE_QUERY', 'boom', revokedOptions);
+  assert.equal(fromRevoked.code, 'CODE_QUERY');
+  assert.equal('cause' in fromRevoked, false);
+
+  const throwingCauseOptions = {};
+  Object.defineProperty(throwingCauseOptions, 'cause', {
+    enumerable: true,
+    get() {
+      throw new Error('cause getter trap');
+    },
+  });
+  const fromThrowingCause = new CodeImageError(
+    'CODE_QUERY',
+    'boom',
+    throwingCauseOptions
+  );
+  assert.equal(fromThrowingCause.code, 'CODE_QUERY');
+  assert.equal('cause' in fromThrowingCause, false);
 
   const err = new CodeImageError('CODE_QUERY', 'boom', { cause: 'real' });
   assert.equal(err.code, 'CODE_QUERY');
