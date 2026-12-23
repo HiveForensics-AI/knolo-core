@@ -488,9 +488,8 @@ test('command help and the docs describe registry list pagination', () => {
 });
 
 test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy causes, missing options, and inherited body.error', async () => {
-  const { RegistryNetworkError, registryErrorMessage } = await import(
-    '../bin/registry/errors.mjs'
-  );
+  const { RegistryNetworkError, registryErrorMessage } =
+    await import('../bin/registry/errors.mjs');
   const errZero = new RegistryError('boom', { status: 500, cause: 0 });
   assert.equal(errZero.cause, 0);
   const errEmpty = new RegistryNetworkError('net', {
@@ -515,4 +514,134 @@ test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy
     registryErrorMessage({ status: 404, body: arrayBody }),
     'Registry resource not found.'
   );
+});
+
+test('RegistryError, RegistryNetworkError, and registryErrorMessage read own fields only, preserve structured body.error.message, and format safely', async () => {
+  const { RegistryNetworkError, registryErrorMessage } =
+    await import('../bin/registry/errors.mjs');
+
+  // Structured { error: { code, message } } body preserves error.message.
+  assert.equal(
+    registryErrorMessage({
+      status: 400,
+      body: { error: { code: 'invalid_query', message: '  Bad query  ' } },
+      url: 'https://hub.example',
+    }),
+    'Bad query'
+  );
+
+  // Inherited fields on details/options or structured body.error must not leak.
+  assert.equal(
+    registryErrorMessage(
+      Object.create({ status: 401, code: 'unauthenticated' })
+    ),
+    'Registry request failed.'
+  );
+  assert.equal(
+    registryErrorMessage({
+      status: 400,
+      body: { error: Object.create({ message: 'inherited message' }) },
+      url: 'https://hub.example',
+    }),
+    'Registry request failed with HTTP 400: https://hub.example'
+  );
+  const inheritedOpts = Object.create({
+    status: 500,
+    code: 'boom',
+    url: 'https://spoof.example',
+    body: { error: 'spoof' },
+    cause: 'spoof',
+  });
+  const regErr = new RegistryError('msg', inheritedOpts);
+  assert.equal(regErr.status, undefined);
+  assert.equal(regErr.code, undefined);
+  assert.equal(regErr.url, undefined);
+  assert.equal(regErr.body, undefined);
+  assert.equal(regErr.cause, undefined);
+
+  const netErr = new RegistryNetworkError(
+    'net',
+    Object.create({ url: 'https://spoof.example', cause: 'x' })
+  );
+  assert.equal(netErr.url, undefined);
+  assert.equal(netErr.cause, undefined);
+
+  // Unprintable status/url values must not crash string interpolation.
+  assert.equal(
+    registryErrorMessage({ status: Symbol('s'), url: Object.create(null) }),
+    'Registry request failed.'
+  );
+
+  // Built-in objects (including prototype-stripped Error, WeakRef, FinalizationRegistry),
+  // own Symbol.toStringTag, and revoked Proxies must be ignored fail-closed.
+  const makeBuiltins = () => [
+    new Error('err'),
+    new Map(),
+    new Set(),
+    new WeakMap(),
+    new WeakSet(),
+    Promise.resolve('ok'),
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+    new Date(0),
+    /abc/,
+    new ArrayBuffer(8),
+    Object(true),
+    Object(1),
+    Object('s'),
+    Object(1n),
+    Object(Symbol('s')),
+  ];
+  for (const stripProto of [false, true]) {
+    for (const target of makeBuiltins()) {
+      const candidate = stripProto
+        ? Object.setPrototypeOf(target, null)
+        : target;
+      candidate.status = 401;
+      candidate.error = 'spoofed';
+      candidate.message = 'spoofed';
+      assert.equal(registryErrorMessage(candidate), 'Registry request failed.');
+      assert.equal(
+        registryErrorMessage({ status: 404, body: candidate }),
+        'Registry resource not found.'
+      );
+      assert.equal(
+        registryErrorMessage({ status: 404, body: { error: candidate } }),
+        'Registry resource not found.'
+      );
+      assert.equal(new RegistryError('msg', candidate).status, undefined);
+      assert.equal(new RegistryNetworkError('net', candidate).url, undefined);
+    }
+  }
+
+  let tagReads = 0;
+  const tagged = Object.assign(Object.create(null), { status: 401 });
+  Object.defineProperty(tagged, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagReads += 1;
+      return 'Object';
+    },
+  });
+  assert.equal(registryErrorMessage(tagged), 'Registry request failed.');
+  assert.equal(tagReads, 0);
+
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.equal(registryErrorMessage(revoked), 'Registry request failed.');
+  assert.equal(
+    registryErrorMessage({ status: 404, body: revoked }),
+    'Registry resource not found.'
+  );
+  assert.equal(new RegistryError('msg', revoked).status, undefined);
+  assert.equal(new RegistryNetworkError('net', revoked).url, undefined);
+
+  // Legitimate null-prototype plain records remain accepted.
+  const nullDetails = Object.assign(Object.create(null), {
+    status: 400,
+    body: Object.assign(Object.create(null), {
+      error: Object.assign(Object.create(null), { message: 'Null proto msg' }),
+    }),
+  });
+  assert.equal(registryErrorMessage(nullDetails), 'Null proto msg');
 });
