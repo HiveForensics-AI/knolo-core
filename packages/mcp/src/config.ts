@@ -24,9 +24,21 @@ const identifierSchema = z
     message: 'Identifier must not be "." or "..".',
   });
 
+const nonBlankText = (label: string, maxLen?: number) => {
+  const base = maxLen !== undefined ? z.string().min(1).max(maxLen) : z.string().min(1);
+  return base.refine((value) => value.trim().length > 0 && !value.includes('\0'), {
+    message: `${label} must be a non-empty string without NUL bytes.`,
+  });
+};
+
+const pathStringSchema = (label: string) =>
+  z.string().min(1).refine((value) => value.trim().length > 0 && !value.includes('\0'), {
+    message: `${label} must be a non-empty path without NUL bytes.`,
+  });
+
 const karMountSchema = z
   .object({
-    graphPath: z.string().min(1),
+    graphPath: pathStringSchema('graphPath'),
     graphSha256: z.string().regex(SHA256_PATTERN),
   })
   .strict();
@@ -34,28 +46,34 @@ const karMountSchema = z
 const mountSchema = z
   .object({
     id: identifierSchema,
-    path: z.string().min(1),
+    path: pathStringSchema('mount path'),
     sha256: z.string().regex(SHA256_PATTERN),
     stateRoot: z.string().regex(ROOT_PATTERN),
-    policyPath: z.string().min(1),
+    policyPath: pathStringSchema('policyPath'),
     agents: z.array(identifierSchema).min(1),
-    principal: z.string().min(1),
+    principal: nonBlankText('principal'),
     kar: karMountSchema.optional(),
     kite: z.object({}).strict().optional(),
-    builtAt: z.string().min(1).optional(),
+    builtAt: nonBlankText('builtAt').optional(),
     sourceDigest: z.string().regex(SHA256_PATTERN).optional(),
-    sourceRoots: z.array(z.string().min(1)).min(1).optional(),
+    sourceRoots: z.array(pathStringSchema('source root')).min(1).optional(),
   })
   .strict();
 
 export const knoloMcpConfigSchema = z
   .object({
     agentId: identifierSchema.default('mcp'),
-    sessionId: z.string().min(1).max(256).optional(),
+    sessionId: nonBlankText('sessionId', 256).optional(),
     autoRebuild: z
       .object({
-        command: z.string().min(1),
-        args: z.array(z.string()).min(1),
+        command: nonBlankText('autoRebuild.command'),
+        args: z
+          .array(
+            z.string().refine((value) => !value.includes('\0'), {
+              message: 'autoRebuild.args entries must not contain NUL bytes.',
+            })
+          )
+          .min(1),
         timeoutMs: z
           .number()
           .int()
@@ -65,8 +83,8 @@ export const knoloMcpConfigSchema = z
       })
       .strict()
       .optional(),
-    grokHome: z.string().min(1).optional(),
-    auditDir: z.string().min(1),
+    grokHome: pathStringSchema('grokHome').optional(),
+    auditDir: pathStringSchema('auditDir'),
     mounts: z.array(mountSchema).min(1),
     maxImageBytes: z
       .number()
@@ -212,9 +230,39 @@ export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
 ): string {
+  if (!Array.isArray(argv)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Arguments must be an array of strings.'
+    );
+  }
+  const argLen = argv.length;
+  if (
+    typeof argLen !== 'number' ||
+    !Number.isSafeInteger(argLen) ||
+    argLen < 0 ||
+    Object.is(argLen, -0)
+  ) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Arguments must be an array of strings.'
+    );
+  }
   let fromFlag: string | undefined;
-  for (let index = 0; index < argv.length; index += 1) {
+  for (let index = 0; index < argLen; index += 1) {
+    if (argv.length !== argLen || !Object.prototype.hasOwnProperty.call(argv, index)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Arguments must be a dense array of strings.'
+      );
+    }
     const arg = argv[index];
+    if (typeof arg !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Arguments must be strings.'
+      );
+    }
     if (arg === '--config') {
       if (fromFlag !== undefined) {
         throw new KnoloPluginError(
@@ -222,8 +270,17 @@ export function configPathFromArgs(
           '--config may only be specified once.'
         );
       }
+      if (
+        index + 1 >= argLen ||
+        !Object.prototype.hasOwnProperty.call(argv, index + 1)
+      ) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config requires an absolute path.'
+        );
+      }
       const value = argv[index + 1];
-      if (!value || value.startsWith('--')) {
+      if (typeof value !== 'string' || !value.trim() || value.startsWith('--') || value.includes('\0')) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
@@ -242,7 +299,7 @@ export function configPathFromArgs(
       ? env.KNOLO_MCP_CONFIG
       : undefined;
   const selected = fromFlag ?? envConfig;
-  if (typeof selected !== 'string' || !selected.trim()) {
+  if (typeof selected !== 'string' || !selected.trim() || selected.includes('\0')) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
@@ -260,7 +317,12 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (
+    typeof filePath !== 'string' ||
+    !filePath.trim() ||
+    filePath.includes('\0') ||
+    !path.isAbsolute(filePath)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
@@ -282,6 +344,12 @@ export async function loadKnoloMcpConfigFile(
       );
     }
     bytes = new Uint8Array(await readFile(filePath));
+    if (bytes.byteLength > MAX_MCP_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
+      );
+    }
   } catch (error) {
     if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
