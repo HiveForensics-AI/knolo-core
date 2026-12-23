@@ -1,11 +1,41 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from collections.abc import Sequence
 from typing import Any
 
 
 FilterInput = str | Sequence[str] | None
+
+
+def _require_int(value: Any, name: str, *, minimum: int = 0) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}")
+
+
+def _require_finite_number(
+    value: Any, name: str, *, minimum: float | None = None
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be a finite number")
+    if minimum is not None and numeric < minimum:
+        raise ValueError(f"{name} must be >= {minimum}")
+
+
+def _validate_filter_input(value: Any, name: str) -> None:
+    if value is None or isinstance(value, str):
+        return
+    if isinstance(value, (bytes, bytearray, memoryview)) or not isinstance(
+        value, Sequence
+    ):
+        raise ValueError(f"{name} must be None, a str, or a sequence of str")
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"{name} entries must be str")
 
 
 @dataclass(slots=True)
@@ -15,11 +45,23 @@ class PackStats:
     terms: int
     avg_block_len: float | None = None
 
+    def __post_init__(self) -> None:
+        _require_int(self.docs, "docs", minimum=0)
+        _require_int(self.blocks, "blocks", minimum=0)
+        _require_int(self.terms, "terms", minimum=0)
+        if self.avg_block_len is not None:
+            _require_finite_number(self.avg_block_len, "avg_block_len", minimum=0.0)
+
 
 @dataclass(slots=True)
 class PackMeta:
     version: int
     stats: PackStats
+
+    def __post_init__(self) -> None:
+        _require_int(self.version, "version", minimum=1)
+        if not isinstance(self.stats, PackStats):
+            raise ValueError("stats must be a PackStats instance")
 
 
 @dataclass(slots=True)
@@ -41,6 +83,12 @@ class QueryOptions:
     namespace: FilterInput = None
     source: FilterInput = None
 
+    def __post_init__(self) -> None:
+        _require_int(self.top_k, "top_k", minimum=1)
+        _require_finite_number(self.min_score, "min_score")
+        _validate_filter_input(self.namespace, "namespace")
+        _validate_filter_input(self.source, "source")
+
 
 @dataclass(slots=True)
 class Hit:
@@ -49,6 +97,10 @@ class Hit:
     text: str
     source: str | None = None
     namespace: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_int(self.block_id, "block_id", minimum=0)
+        _require_finite_number(self.score, "score")
 
 
 @dataclass(slots=True)
@@ -86,6 +138,9 @@ class KnowledgeHitV5:
     score: float
     text: str
     meta: dict[str, Any]
+
+    def __post_init__(self) -> None:
+        _require_finite_number(self.score, "score")
 
 
 @dataclass(slots=True)
