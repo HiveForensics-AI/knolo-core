@@ -36,23 +36,51 @@ export function validateMemoryLabels(
 ): string[] {
   if (labels === undefined || labels === null) return [];
 
-  if (typeof labels !== 'string' && !Array.isArray(labels)) {
-    throw new Error('Memory labels must be a string or an array of strings.');
+  let values: string[];
+  if (typeof labels === 'string') {
+    values = [labels];
+  } else {
+    let isArr = false;
+    try {
+      isArr = Array.isArray(labels);
+    } catch {
+      isArr = false;
+    }
+    if (!isArr) {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    values = [];
+    let len: number;
+    try {
+      len = labels.length;
+    } catch {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    for (let i = 0; i < len; i += 1) {
+      let hasItem = false;
+      let item: unknown;
+      let currentLen: number;
+      try {
+        currentLen = labels.length;
+        hasItem = Object.prototype.hasOwnProperty.call(labels, i);
+        item = hasItem ? labels[i] : undefined;
+      } catch {
+        throw new Error('Memory labels must be strings.');
+      }
+      if (currentLen !== len || !hasItem || typeof item !== 'string') {
+        throw new Error('Memory labels must be strings.');
+      }
+      values.push(item);
+    }
   }
-  const values: readonly unknown[] =
-    typeof labels === 'string' ? [labels] : labels;
   const seen = new Set<string>();
   const out: string[] = [];
 
   for (let i = 0; i < values.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(values, i)) {
-      throw new Error('Memory labels must be strings.');
-    }
-    const label = values[i];
-    if (typeof label !== 'string') {
-      throw new Error('Memory labels must be strings.');
-    }
-    const normalized = normalizeMemoryLabel(label);
+    const normalized = normalizeMemoryLabel(values[i]);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);

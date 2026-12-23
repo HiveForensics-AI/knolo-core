@@ -33,4 +33,14 @@ test('validateMemoryLabels and matchesMemoryLabels reject non-array inputs and s
     () => matchesMemoryLabels(['injected'], sparseWithProtoHole),
     /Memory labels must be strings/
   );
+
+  const { proxy: revokedLabels, revoke: revokeLabels } = Proxy.revocable(
+    [],
+    {}
+  );
+  revokeLabels();
+  assert.throws(
+    () => validateMemoryLabels(revokedLabels),
+    /Memory labels must be a string or an array of strings/
+  );
 });
