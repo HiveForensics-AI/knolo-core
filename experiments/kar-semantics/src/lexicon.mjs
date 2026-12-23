@@ -117,18 +117,34 @@ export const RELATIONS = [
   'valid_before', 'valid_after', 'requires', 'permits', 'prohibits', 'equivalent',
 ];
 
-const CONCEPT_PRIORITY = ['terminate', 'supersede', 'require', 'permit', 'prohibit'];
+const CONCEPT_PRIORITY = Object.freeze(['terminate', 'supersede', 'require', 'permit', 'prohibit']);
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object') return value;
+  Object.freeze(value);
+  for (const key of Object.keys(value)) {
+    deepFreeze(value[key]);
+  }
+  return value;
+}
+
+deepFreeze(CONCEPTS);
+deepFreeze(CUE_PHRASES);
+deepFreeze(NEGATION_PREFIXES);
+deepFreeze(RELATIONS);
 
 export function buildLexiconIndex() {
   const tokenToConcept = new Map();
   const phrases = [];
   for (const concept of CONCEPT_PRIORITY) {
     const entry = CONCEPTS[concept];
-    for (const phrase of entry.phrases) phrases.push({ phrase, concept, tokens: phrase.split(' ') });
+    for (const phrase of entry.phrases) {
+      phrases.push(Object.freeze({ phrase, concept, tokens: Object.freeze(phrase.split(' ')) }));
+    }
     for (const alias of entry.aliases) {
       if (!tokenToConcept.has(alias)) tokenToConcept.set(alias, concept);
     }
   }
-  phrases.sort((a, b) => b.tokens.length - a.tokens.length || a.phrase.localeCompare(b.phrase));
-  return { tokenToConcept, phrases };
+  phrases.sort((a, b) => b.tokens.length - a.tokens.length || (a.phrase < b.phrase ? -1 : a.phrase > b.phrase ? 1 : 0));
+  return Object.freeze({ tokenToConcept, phrases: Object.freeze(phrases) });
 }
