@@ -168,4 +168,52 @@ test('compareReflexVariantsV1 rejects prototype-stripped Error with spoofed Symb
       compareReflexVariantsV1([spoofedErr], [{ id: 'v1', model: validModel }]),
     /Evaluation tasks require IDs/
   );
+
+  // Plain prototype-stripped Error and custom null-proto tag spoof fail closed without structuredClone.
+  const plainStrippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('plain-err'), null),
+    { alpha: 0.05 }
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(
+        tasks,
+        [{ id: 'v1', model: validModel }],
+        plainStrippedErr
+      ),
+    /Comparison options must be an object/
+  );
+  const protoSpoofedErr = Object.assign(
+    Object.setPrototypeOf(
+      new Error('proto-spoofed'),
+      Object.create(null, { [Symbol.toStringTag]: { value: 'Object' } })
+    ),
+    { alpha: 0.05 }
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(
+        tasks,
+        [{ id: 'v1', model: validModel }],
+        protoSpoofedErr
+      ),
+    /Comparison options must be an object/
+  );
+
+  // Brand checks must never read enumerable getters on plain options (no structuredClone).
+  let alphaReads = 0;
+  const getterOpts = {};
+  Object.defineProperty(getterOpts, 'alpha', {
+    enumerable: true,
+    get() {
+      alphaReads += 1;
+      return 0.05;
+    },
+  });
+  await compareReflexVariantsV1(
+    tasks,
+    [{ id: 'v1', model: validModel }],
+    getterOpts
+  );
+  assert.equal(alphaReads, 1);
 });
