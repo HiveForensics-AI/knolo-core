@@ -15,8 +15,20 @@ function makeWorld(overrides = {}) {
     semanticRoot: null,
     asOf: null,
     obligations: [
-      { id: 'approval', kind: 'authority', met: true, sources: ['s1'], hitIds: ['h1'] },
-      { id: 'policy', kind: 'evidence', met: true, sources: ['s2'], hitIds: ['h2'] },
+      {
+        id: 'approval',
+        kind: 'authority',
+        met: true,
+        sources: ['s1'],
+        hitIds: ['h1'],
+      },
+      {
+        id: 'policy',
+        kind: 'evidence',
+        met: true,
+        sources: ['s2'],
+        hitIds: ['h2'],
+      },
     ],
     rules: {
       format: 'knolo-kite-rules-1',
@@ -26,7 +38,11 @@ function makeWorld(overrides = {}) {
       require: ['approval'],
       conflicts: [],
       completeness: [
-        { id: 'decl-approvals', collection: 'approvals', obligationId: 'approval' },
+        {
+          id: 'decl-approvals',
+          collection: 'approvals',
+          obligationId: 'approval',
+        },
       ],
     },
     completeness: {
@@ -63,8 +79,20 @@ test('deriveKiteWorld snapshots world once so getter TOCTOU cannot split verdict
       obligationReads += 1;
       if (obligationReads === 1) return staticWorld.obligations;
       return [
-        { id: 'approval', kind: 'authority', met: false, sources: ['evil'], hitIds: [] },
-        { id: 'policy', kind: 'evidence', met: false, sources: ['evil'], hitIds: [] },
+        {
+          id: 'approval',
+          kind: 'authority',
+          met: false,
+          sources: ['evil'],
+          hitIds: [],
+        },
+        {
+          id: 'policy',
+          kind: 'evidence',
+          met: false,
+          sources: ['evil'],
+          hitIds: [],
+        },
       ];
     },
   });
@@ -129,7 +157,8 @@ test('deriveKiteWorld validates all four own bounds including -0 and before BOUN
     }),
   ]) {
     assert.throws(
-      () => deriveKiteWorld(makeWorld({ bounds: badBounds, changes: manyChanges })),
+      () =>
+        deriveKiteWorld(makeWorld({ bounds: badBounds, changes: manyChanges })),
       (err) => err instanceof KiteError && err.code === 'BOUND_EXCEEDED'
     );
   }
@@ -141,7 +170,13 @@ test('deriveKiteWorld rejects non-boolean obligation.met, duplicate obligation i
       deriveKiteWorld(
         makeWorld({
           obligations: [
-            { id: 'policy', kind: 'evidence', met: 'false', sources: ['s1'], hitIds: [] },
+            {
+              id: 'policy',
+              kind: 'evidence',
+              met: 'false',
+              sources: ['s1'],
+              hitIds: [],
+            },
           ],
         })
       ),
@@ -153,8 +188,20 @@ test('deriveKiteWorld rejects non-boolean obligation.met, duplicate obligation i
       deriveKiteWorld(
         makeWorld({
           obligations: [
-            { id: 'policy', kind: 'evidence', met: true, sources: ['s1'], hitIds: ['h1'] },
-            { id: 'policy', kind: 'evidence', met: false, sources: ['s2'], hitIds: [] },
+            {
+              id: 'policy',
+              kind: 'evidence',
+              met: true,
+              sources: ['s1'],
+              hitIds: ['h1'],
+            },
+            {
+              id: 'policy',
+              kind: 'evidence',
+              met: false,
+              sources: ['s2'],
+              hitIds: [],
+            },
           ],
         })
       ),
@@ -170,9 +217,16 @@ test('deriveKiteWorld rejects non-boolean obligation.met, duplicate obligation i
   );
 
   const sparseDecls = new Array(2);
-  sparseDecls[0] = { id: 'decl-approvals', collection: 'approvals', signed: true };
+  sparseDecls[0] = {
+    id: 'decl-approvals',
+    collection: 'approvals',
+    signed: true,
+  };
   assert.throws(
-    () => deriveKiteWorld(makeWorld({ completeness: { declarations: sparseDecls } })),
+    () =>
+      deriveKiteWorld(
+        makeWorld({ completeness: { declarations: sparseDecls } })
+      ),
     (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
   );
 
@@ -189,10 +243,13 @@ test('deriveKiteWorld rejects non-boolean obligation.met, duplicate obligation i
 });
 
 test('signedCompletenessOf rejects malformed/inherited declarations and preserves all collections for shared rule ids', () => {
-  const inheritedIdDecl = Object.assign(Object.create({ id: 'decl-approvals' }), {
-    collection: 'approvals',
-    signed: true,
-  });
+  const inheritedIdDecl = Object.assign(
+    Object.create({ id: 'decl-approvals' }),
+    {
+      collection: 'approvals',
+      signed: true,
+    }
+  );
   assert.throws(
     () =>
       labelKiteWorld(
@@ -215,14 +272,34 @@ test('signedCompletenessOf rejects malformed/inherited declarations and preserve
   // (a second rule with the same id must not overwrite the first rule's collection).
   const multiCollectionWorld = makeWorld({
     obligations: [
-      { id: 'approval', kind: 'authority', met: false, sources: ['s1'], hitIds: [] },
-      { id: 'policy', kind: 'evidence', met: true, sources: ['s2'], hitIds: ['h2'] },
+      {
+        id: 'approval',
+        kind: 'authority',
+        met: false,
+        sources: ['s1'],
+        hitIds: [],
+      },
+      {
+        id: 'policy',
+        kind: 'evidence',
+        met: true,
+        sources: ['s2'],
+        hitIds: ['h2'],
+      },
     ],
     rules: {
       ...makeWorld().rules,
       completeness: [
-        { id: 'shared-decl', collection: 'approvals-a', obligationId: 'approval' },
-        { id: 'shared-decl', collection: 'approvals-b', obligationId: 'policy' },
+        {
+          id: 'shared-decl',
+          collection: 'approvals-a',
+          obligationId: 'approval',
+        },
+        {
+          id: 'shared-decl',
+          collection: 'approvals-b',
+          obligationId: 'policy',
+        },
       ],
     },
     completeness: {
@@ -231,19 +308,42 @@ test('signedCompletenessOf rejects malformed/inherited declarations and preserve
       ],
     },
   });
-  assert.equal(labelKiteWorld(new Set(['policy']), multiCollectionWorld), 'REFUTED');
+  assert.equal(
+    labelKiteWorld(new Set(['policy']), multiCollectionWorld),
+    'REFUTED'
+  );
 
   // When two completeness rules target the same unmet obligation, signing only one stays UNDERDETERMINED.
   const partialSharedObligationWorld = makeWorld({
     obligations: [
-      { id: 'approval', kind: 'authority', met: false, sources: ['s1'], hitIds: [] },
-      { id: 'policy', kind: 'evidence', met: true, sources: ['s2'], hitIds: ['h2'] },
+      {
+        id: 'approval',
+        kind: 'authority',
+        met: false,
+        sources: ['s1'],
+        hitIds: [],
+      },
+      {
+        id: 'policy',
+        kind: 'evidence',
+        met: true,
+        sources: ['s2'],
+        hitIds: ['h2'],
+      },
     ],
     rules: {
       ...makeWorld().rules,
       completeness: [
-        { id: 'shared-decl', collection: 'approvals-a', obligationId: 'approval' },
-        { id: 'shared-decl', collection: 'approvals-b', obligationId: 'approval' },
+        {
+          id: 'shared-decl',
+          collection: 'approvals-a',
+          obligationId: 'approval',
+        },
+        {
+          id: 'shared-decl',
+          collection: 'approvals-b',
+          obligationId: 'approval',
+        },
       ],
     },
     completeness: {
@@ -285,7 +385,9 @@ test('deriveKiteWorld clones witness array so mutating witness does not mutate w
   const derived = deriveKiteWorld(world);
   assert.deepEqual(derived.witness, ['c-retract']);
   derived.witness.push('tampered');
-  const matchingStep = derived.worlds.find((w) => w.label !== derived.baseWorld);
+  const matchingStep = derived.worlds.find(
+    (w) => w.label !== derived.baseWorld
+  );
   assert.deepEqual(matchingStep.changeIds, ['c-retract']);
 });
 
@@ -295,7 +397,15 @@ function stripProto(value, proto = null) {
 }
 
 function attachWorldGetterTrap(target, onRead) {
-  for (const field of ['format', 'question', 'obligations', 'rules', 'completeness', 'changes', 'bounds']) {
+  for (const field of [
+    'format',
+    'question',
+    'obligations',
+    'rules',
+    'completeness',
+    'changes',
+    'bounds',
+  ]) {
     Object.defineProperty(target, field, {
       configurable: true,
       enumerable: true,
@@ -355,6 +465,12 @@ test('assertRecord rejects prototype-stripped built-in brands, Error.prototype o
       stripProto(new WeakSet(), null),
       stripProto(resolvedPromise, null),
       stripProto(rejectedPromise, null),
+      stripProto(new WeakRef({}), null),
+      stripProto(new WeakRef({}), Object.prototype),
+      stripProto(new FinalizationRegistry(() => {}), null),
+      stripProto(new FinalizationRegistry(() => {}), Object.prototype),
+      WeakRef.prototype,
+      FinalizationRegistry.prototype,
       stripProto(/abc/, null),
       stripProto(new ArrayBuffer(8), null),
       stripProto(Object(1), null),
@@ -364,7 +480,9 @@ test('assertRecord rejects prototype-stripped built-in brands, Error.prototype o
       stripProto(Object(Symbol('s')), null),
       new Uint8Array(4),
       throwingTagRecord,
-      Object.defineProperty(Object.create(null), Symbol.toStringTag, { value: 'Object' }),
+      Object.defineProperty(Object.create(null), Symbol.toStringTag, {
+        value: 'Object',
+      }),
     ];
     if (typeof SharedArrayBuffer === 'function') {
       badValues.push(stripProto(new SharedArrayBuffer(8), null));
@@ -387,7 +505,8 @@ test('assertRecord rejects prototype-stripped built-in brands, Error.prototype o
 
     // Nested record checks preserve their specific KiteError codes.
     assert.throws(
-      () => deriveKiteWorld(makeWorld({ bounds: stripProto(new Date(0), null) })),
+      () =>
+        deriveKiteWorld(makeWorld({ bounds: stripProto(new Date(0), null) })),
       (err) => err instanceof KiteError && err.code === 'BOUND_EXCEEDED'
     );
     assert.throws(
@@ -395,11 +514,17 @@ test('assertRecord rejects prototype-stripped built-in brands, Error.prototype o
       (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
     );
     assert.throws(
-      () => deriveKiteWorld(makeWorld({ completeness: stripProto(new Set(), null) })),
+      () =>
+        deriveKiteWorld(
+          makeWorld({ completeness: stripProto(new Set(), null) })
+        ),
       (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
     );
     assert.throws(
-      () => deriveKiteWorld(makeWorld({ obligations: [stripProto(new Error('bad'), null)] })),
+      () =>
+        deriveKiteWorld(
+          makeWorld({ obligations: [stripProto(new Error('bad'), null)] })
+        ),
       (err) => err instanceof KiteError && err.code === 'KITE_GRAPH_INVALID'
     );
 
@@ -440,9 +565,12 @@ test('assertRecord rejects prototype-stripped Error when Error.isError is absent
   }
 
   let getterReads = 0;
-  const strippedError = attachWorldGetterTrap(stripProto(new Error('no-is-error'), null), () => {
-    getterReads += 1;
-  });
+  const strippedError = attachWorldGetterTrap(
+    stripProto(new Error('no-is-error'), null),
+    () => {
+      getterReads += 1;
+    }
+  );
   const taggedError = stripProto(new Error('tagged'), null);
   Object.defineProperty(taggedError, Symbol.toStringTag, { value: 'Object' });
   attachWorldGetterTrap(taggedError, () => {
@@ -455,7 +583,11 @@ test('assertRecord rejects prototype-stripped Error when Error.isError is absent
     throw new Error('structuredClone must not be called');
   };
   try {
-    for (const candidate of [strippedError, taggedError, stripProto(new Date(0), null)]) {
+    for (const candidate of [
+      strippedError,
+      taggedError,
+      stripProto(new Date(0), null),
+    ]) {
       assert.throws(
         () => deriveWithoutIsError(candidate),
         (err) => err instanceof KiteError && err.code === 'KITE_GRAPH_INVALID'
@@ -483,7 +615,10 @@ test('assertRecord rejects prototype-stripped Error when Error.isError is absent
       }),
       bounds: toNullProto(makeWorld().bounds),
     });
-    assert.equal(deriveWithoutIsError(nullProtoWorld).verdict, 'WARRANTED_IN_SCOPE');
+    assert.equal(
+      deriveWithoutIsError(nullProtoWorld).verdict,
+      'WARRANTED_IN_SCOPE'
+    );
     assert.equal(
       labelWithoutIsError(new Set(['approval', 'policy']), nullProtoWorld),
       'SUPPORTED_CLOSED'

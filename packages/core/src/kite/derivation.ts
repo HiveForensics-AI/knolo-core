@@ -92,6 +92,12 @@ const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf 
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 const ERROR_IS_ERROR_RAW = (Error as { isError?: (value: unknown) => boolean }).isError;
@@ -114,6 +120,10 @@ const BUILTIN_PROTOTYPES = new Set<object>(
     String.prototype,
     typeof BigInt === 'function' ? BigInt.prototype : undefined,
     Symbol.prototype,
+    typeof WeakRef === 'function' ? WeakRef.prototype : undefined,
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype
+      : undefined,
   ].filter((proto): proto is object => typeof proto === 'object' && proto !== null)
 );
 
@@ -144,6 +154,7 @@ function hasBuiltinBrand(value: object): boolean {
     STRING_VALUE_OF,
     BIGINT_VALUE_OF,
     SYMBOL_VALUE_OF,
+    WEAK_REF_DEREF,
   ]) {
     if (hasInternalSlot(fn, value)) return true;
   }
@@ -165,6 +176,14 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     // not a Promise
   }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
   return false;
 }
 
@@ -172,9 +191,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    if (BUILTIN_PROTOTYPES.has(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== OBJECT_PROTOTYPE && proto !== null) return false;
-    if (BUILTIN_PROTOTYPES.has(proto)) return false;
+    if (proto !== null && BUILTIN_PROTOTYPES.has(proto)) return false;
     if (hasOwn(value, SYMBOL_TO_STRING_TAG)) return false;
     if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
