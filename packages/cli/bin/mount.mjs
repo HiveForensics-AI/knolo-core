@@ -516,10 +516,19 @@ async function writeConfig(configPath, value) {
 }
 
 function parseFlags(args) {
+  if (!Array.isArray(args)) {
+    throw new Error('Mount arguments must be an array of strings.');
+  }
   const positional = [];
-  const flags = { agent: [] };
+  const flags = Object.assign(Object.create(null), { agent: [] });
   for (let index = 0; index < args.length; index += 1) {
+    if (!Object.hasOwn(args, index) || typeof args[index] !== 'string') {
+      throw new Error('Mount arguments must be strings.');
+    }
     const arg = args[index];
+    if (arg.includes('\0')) {
+      throw new Error('Mount arguments must not contain NUL bytes.');
+    }
     if (
       arg === '--config' ||
       arg === '--policy' ||
@@ -528,16 +537,30 @@ function parseFlags(args) {
       arg === '--audit-dir' ||
       arg === '--agent'
     ) {
-      const value = args[index + 1];
-      if (!value || value.startsWith('--'))
+      const key = arg === '--audit-dir' ? 'auditDir' : arg.slice(2);
+      if (arg !== '--agent' && Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate option ${arg}.`);
+      }
+      const hasValue = Object.hasOwn(args, index + 1);
+      const value = hasValue ? args[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.includes('\0') ||
+        value.startsWith('--') ||
+        (value.startsWith('-') && value.length > 1)
+      ) {
         throw new Error(`${arg} requires a value.`);
+      }
       index += 1;
       if (arg === '--agent') flags.agent.push(value);
-      else if (arg === '--audit-dir') flags.auditDir = value;
-      else flags[arg.slice(2)] = value;
+      else flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     positional.push(arg);
   }
   return { positional, flags };
@@ -558,5 +581,10 @@ function digest(bytes) {
 }
 
 function messageOf(error) {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return '[unprintable]';
+  }
 }
