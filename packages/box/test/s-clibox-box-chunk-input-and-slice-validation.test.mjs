@@ -11,11 +11,14 @@ test('sliceText requires string text and boolean markdown flag', () => {
 });
 
 test('citationHeader requires plain own input fields and snapshots getters once', () => {
-  const strippedErr = Object.assign(Object.setPrototypeOf(new Error('x'), null), {
-    source: 's',
-    locator: 'l',
-    body: 'b',
-  });
+  const strippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    {
+      source: 's',
+      locator: 'l',
+      body: 'b',
+    }
+  );
   assert.throws(() => citationHeader(strippedErr), TypeError);
 
   // Custom prototype with non-null grandProto is rejected as non-plain
@@ -26,7 +29,7 @@ test('citationHeader requires plain own input fields and snapshots getters once'
   });
   assert.throws(() => citationHeader(customProto), TypeError);
 
-  // Null-terminated custom prototype (cross-realm shape) must not leak inherited fields
+  // Custom prototype whose parent prototype is null is also rejected, while true null-prototype records remain accepted
   const nullGrandProto = Object.assign(Object.create(null), {
     agent: 'injected',
     when: '2026',
@@ -36,7 +39,46 @@ test('citationHeader requires plain own input fields and snapshots getters once'
     locator: 'L1-L2',
     body: 'text',
   });
-  assert.equal(citationHeader(inherited), 'source: doc.md\nlocator: L1-L2\n\ntext');
+  assert.throws(() => citationHeader(inherited), TypeError);
+
+  const nullProtoInput = Object.assign(Object.create(null), {
+    source: 'doc.md',
+    locator: 'L1-L2',
+    body: 'text',
+  });
+  assert.equal(
+    citationHeader(nullProtoInput),
+    'source: doc.md\nlocator: L1-L2\n\ntext'
+  );
+
+  // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry fail closed
+  const { proxy: revokedInput, revoke } = Proxy.revocable(
+    { source: 'doc.md', locator: 'L1', body: 'text' },
+    {}
+  );
+  revoke();
+  assert.throws(() => citationHeader(revokedInput), TypeError);
+  assert.throws(
+    () =>
+      citationHeader(
+        Object.assign(Object.setPrototypeOf(new WeakRef({}), null), {
+          source: 'doc.md',
+          locator: 'L1',
+          body: 'text',
+        })
+      ),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      citationHeader(
+        Object.assign(
+          Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+          { source: 'doc.md', locator: 'L1', body: 'text' }
+        )
+      ),
+    TypeError
+  );
 
   let whenReads = 0;
   const singleRead = {
