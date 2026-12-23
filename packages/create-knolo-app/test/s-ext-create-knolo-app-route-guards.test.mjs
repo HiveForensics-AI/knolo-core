@@ -38,7 +38,32 @@ test('POST rejects malformed requests, oversized messages, NUL/lone surrogates, 
     ),
     { message: 'ok' }
   );
-  for (const exotic of [strippedError, tagSpoofedError, Object.assign(new Date(), { message: 'ok' })]) {
+  const { proxy: revokedBody, revoke: revokeBody } = Proxy.revocable(
+    { message: 'ok' },
+    {}
+  );
+  revokeBody();
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    { message: 'ok' }
+  );
+  const strippedRegistry = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    { message: 'ok' }
+  );
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    { message: 'ok' }
+  );
+  for (const exotic of [
+    strippedError,
+    tagSpoofedError,
+    Object.assign(new Date(), { message: 'ok' }),
+    revokedBody,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+  ]) {
     const res = await POST({ async json() { return exotic; } });
     assert.equal(res.status, 400);
   }
