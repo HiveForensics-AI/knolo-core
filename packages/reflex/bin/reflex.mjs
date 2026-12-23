@@ -28,8 +28,7 @@ try {
   else if (command === '--help' || command === '-h' || command === 'help') {
     if (args.length > 0) usage(1);
     console.log(USAGE);
-  }
-  else usage(1);
+  } else usage(1);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
@@ -227,10 +226,13 @@ function normalizeInput(input) {
       if (!source || typeof source !== 'object' || Array.isArray(source)) {
         throw new Error('Reflex build source entry must be an object.');
       }
-      const hasBytes = HAS_OWN.call(source, 'bytes') && source.bytes !== undefined;
+      const hasBytes =
+        HAS_OWN.call(source, 'bytes') && source.bytes !== undefined;
       const hasText = HAS_OWN.call(source, 'text') && source.text !== undefined;
       if (hasBytes && hasText) {
-        throw new Error('Reflex build source cannot specify both bytes and text.');
+        throw new Error(
+          'Reflex build source cannot specify both bytes and text.'
+        );
       }
       if (hasBytes) {
         return { ...source, bytes: decodeStrictBase64(source.bytes) };

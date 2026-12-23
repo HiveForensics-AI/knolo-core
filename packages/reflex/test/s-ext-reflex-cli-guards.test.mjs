@@ -21,7 +21,10 @@ test('reflex CLI rejects invalid UTF-8 JSON, __proto__ JSON keys, malformed base
   const outPath = path.join(dir, 'out.knolo');
 
   const badUtf8 = path.join(dir, 'bad-utf8.json');
-  writeFileSync(badUtf8, Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]));
+  writeFileSync(
+    badUtf8,
+    Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d])
+  );
   const resUtf8 = runCli(['build', badUtf8, outPath]);
   assert.notEqual(resUtf8.status, 0);
 
