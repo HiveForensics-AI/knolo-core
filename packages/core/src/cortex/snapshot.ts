@@ -58,7 +58,7 @@ const ERROR_IS_ERROR =
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
-function hasBuiltinBrand(value: object): boolean {
+function hasBuiltinBrand(value: object, checkOwnTag: boolean): boolean {
   if (ERROR_IS_ERROR) {
     try {
       if (ERROR_IS_ERROR(value)) return true;
@@ -67,12 +67,12 @@ function hasBuiltinBrand(value: object): boolean {
     }
   }
   try {
-    if (value instanceof Error) return true;
-  } catch {
-    return true;
-  }
-  try {
-    if (reflectApply(hasOwnProperty, value, [Symbol.toStringTag])) return true;
+    if (
+      checkOwnTag &&
+      reflectApply(hasOwnProperty, value, [Symbol.toStringTag])
+    ) {
+      return true;
+    }
     if (reflectApply(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return true;
     }
@@ -595,7 +595,7 @@ function snapshotRecord(
   ) {
     throw invalid('Only plain objects are accepted.', path);
   }
-  if (hasBuiltinBrand(record)) {
+  if (hasBuiltinBrand(record, false)) {
     throw invalid('Only plain objects are accepted.', path);
   }
   let keys: (string | symbol)[];
@@ -754,7 +754,7 @@ function cloneSnapshotJsonInternal(
       seen.delete(arr);
     }
   }
-  if (hasBuiltinBrand(value)) {
+  if (hasBuiltinBrand(value, true)) {
     throw invalid('Only plain objects are accepted.', 'snapshot');
   }
   seen.add(value);
