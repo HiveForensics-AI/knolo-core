@@ -599,12 +599,16 @@ function resolveJoins(
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
+  try {
   if (field === 'id') return object.id;
   if (field === 'kind') return object.kind;
   const metaKey = field.slice(5);
   return Object.prototype.hasOwnProperty.call(object.meta, metaKey)
     ? object.meta[metaKey]
     : undefined;
+  } catch {
+    return undefined;
+  }
 }
 function compareNumberAndBigInt(num: number, big: bigint): number {
   if (!Number.isFinite(num)) {
