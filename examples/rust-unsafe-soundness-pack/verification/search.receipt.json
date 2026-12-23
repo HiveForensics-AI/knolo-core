@@ -1,0 +1,172 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "05bf1ccd00d2a86233432018a711d242c99507c5d21845d68ab23e68220910f4",
+    "stateRoot": "sha256-e59a5eb7f3e2e2f03645ddbe635d3ecb1c8b7d56588e89b428cbef523cdffe9b"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_06f434c3c5204521b1c7775c",
+    "createdAt": "2026-12-23T02:40:07.083Z",
+    "imageId": "skills",
+    "byteSha256": "05bf1ccd00d2a86233432018a711d242c99507c5d21845d68ab23e68220910f4",
+    "stateRoot": "sha256-e59a5eb7f3e2e2f03645ddbe635d3ecb1c8b7d56588e89b428cbef523cdffe9b",
+    "query": "MaybeUninit pointer provenance aliasing Miri panic safety",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 32,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-e59a5eb7f3e2e2f03645ddbe635d3ecb1c8b7d56588e89b428cbef523cdffe9b",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "maybeuninit",
+              "phrase": false
+            },
+            {
+              "text": "pointer",
+              "phrase": false
+            },
+            {
+              "text": "provenance",
+              "phrase": false
+            },
+            {
+              "text": "aliasing",
+              "phrase": false
+            },
+            {
+              "text": "miri",
+              "phrase": false
+            },
+            {
+              "text": "panic",
+              "phrase": false
+            },
+            {
+              "text": "safety",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-cf409afc5c9862c50b1340267af469667b9fc34c94e9b3bc83366fc0bbde75a2",
+      "hits": [
+        {
+          "objectId": "sha256-1239f222d8af4fe31262bacfb978f3e9c62a802d8da679ddc3e99a1b5ba90925",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f0d2c270ba94b207ab839dde542574877dfd6c5d3a22085f9471401b27644038",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-aa3b0778d0f8de610b44167f394bda2135956e381a8f6e174e86d71b41986e1d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3a9b40fa64430b7f7ea04aa27193ab26da2ddd27ad082b2522c5187178741d40",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ee6452dc180603dbdf292c4205fa2c90dbef5432a9c3aefd7510d00764340fcd",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-52dac0da0ae9293fa05770cf8387f62b1a6bb2ee35f21819f64e4ef9b3da4ed0"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-e59a5eb7f3e2e2f03645ddbe635d3ecb1c8b7d56588e89b428cbef523cdffe9b",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-cf409afc5c9862c50b1340267af469667b9fc34c94e9b3bc83366fc0bbde75a2",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-1239f222d8af4fe31262bacfb978f3e9c62a802d8da679ddc3e99a1b5ba90925",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f0d2c270ba94b207ab839dde542574877dfd6c5d3a22085f9471401b27644038",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-aa3b0778d0f8de610b44167f394bda2135956e381a8f6e174e86d71b41986e1d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3a9b40fa64430b7f7ea04aa27193ab26da2ddd27ad082b2522c5187178741d40",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ee6452dc180603dbdf292c4205fa2c90dbef5432a9c3aefd7510d00764340fcd",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-8d5a6ad009bd0ea3ad46e2a32b6b8e7bd40543345cbe4e32a27cf12fb7cad747"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-1239f222d8af4fe31262bacfb978f3e9c62a802d8da679ddc3e99a1b5ba90925",
+        "start": 0,
+        "end": 561
+      },
+      {
+        "objectId": "sha256-f0d2c270ba94b207ab839dde542574877dfd6c5d3a22085f9471401b27644038",
+        "start": 0,
+        "end": 774
+      },
+      {
+        "objectId": "sha256-aa3b0778d0f8de610b44167f394bda2135956e381a8f6e174e86d71b41986e1d",
+        "start": 0,
+        "end": 249
+      },
+      {
+        "objectId": "sha256-3a9b40fa64430b7f7ea04aa27193ab26da2ddd27ad082b2522c5187178741d40",
+        "start": 0,
+        "end": 571
+      },
+      {
+        "objectId": "sha256-ee6452dc180603dbdf292c4205fa2c90dbef5432a9c3aefd7510d00764340fcd",
+        "start": 0,
+        "end": 729
+      }
+    ]
+  }
+}
