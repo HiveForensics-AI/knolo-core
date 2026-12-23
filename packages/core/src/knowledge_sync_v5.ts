@@ -191,10 +191,17 @@ function ownDataValue(
     return { ok: false };
   }
   if (descriptor === undefined) return { ok: true, value: undefined };
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { ok: false };
+  if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { ok: true, value: descriptor.value };
   }
-  return { ok: true, value: descriptor.value };
+  if (typeof descriptor.get === 'function') {
+    try {
+      return { ok: true, value: descriptor.get.call(record) };
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: false };
 }
 
 function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
