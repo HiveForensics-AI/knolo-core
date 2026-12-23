@@ -9,7 +9,7 @@ import {
 } from './adapter.js';
 import { CortexError } from './errors.js';
 import { evaluateCortexKar } from './kar.js';
-import { normalizeCortexQuestion } from './policy.js';
+import { CORTEX_LIMITS, normalizeCortexQuestion } from './policy.js';
 import { normalizeCortexQuery, retrieveHits, type RetrievedHit } from './retrieve.js';
 import { cortexQuestionDigest, sealCortexTrace } from './roots.js';
 import type { CortexSession } from './session.js';
@@ -140,22 +140,60 @@ export async function askCortex(
   });
 }
 
+function hasLoneSurrogateLoop(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function runCortexRetrievalRound(
   session: CortexSession,
   input: { query: string; round?: number; queryEmbedding?: Float32Array },
 ): Promise<CortexRoundV1> {
+  if (!session || typeof session !== 'object' || Array.isArray(session) || !session.policy || !session.mounted) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Cortex session must be valid.', 'session');
+  }
   const record = assertInputObject(input, 'Retrieval round input must be an object.');
-  const rawQuery = ownField(record, 'query');
-  if (typeof rawQuery !== 'string') {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a string.', 'query');
+  let rawQuery: unknown;
+  let roundInput: unknown;
+  let rawEmbedding: unknown;
+  try {
+    rawQuery = ownField(record, 'query');
+    roundInput = ownField(record, 'round');
+    rawEmbedding = ownField(record, 'queryEmbedding');
+  } catch (error) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval round input fields could not be read.', 'input', error);
   }
-  const roundInput = ownField(record, 'round');
-  const round = roundInput === undefined ? 1 : roundInput;
-  if (typeof round !== 'number' || !Number.isSafeInteger(round) || round < 1) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval round must be a positive integer.', 'round');
+  if (
+    typeof rawQuery !== 'string' ||
+    rawQuery.includes('\u0000') ||
+    hasLoneSurrogateLoop(rawQuery)
+  ) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a valid UTF-16 string without NUL bytes.', 'query');
   }
-  const queryEmbedding = validateQueryEmbedding(ownField(record, 'queryEmbedding'), session.policy.allowSemanticRerank);
   const query = rawQuery.trim();
+  if (query.length === 0 || query.length > CORTEX_LIMITS.maxQuestionChars) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty or exceeds the maximum length.', 'query');
+  }
+  const round = roundInput === undefined ? 1 : roundInput;
+  if (
+    typeof round !== 'number' ||
+    !Number.isSafeInteger(round) ||
+    Object.is(round, -0) ||
+    round < 1 ||
+    round > CORTEX_LIMITS.maxRounds
+  ) {
+    throw new CortexError('CORTEX_POLICY_INVALID', `Retrieval round must be an integer from 1 to ${CORTEX_LIMITS.maxRounds}.`, 'round');
+  }
+  const queryEmbedding = validateQueryEmbedding(rawEmbedding, session.policy.allowSemanticRerank);
   const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
   const selection = automaticSelection(retrieved.hits, session.policy);
   return {
