@@ -212,3 +212,21 @@ test('testDomainFixtures and renderDomainTest reject malformed, sparse, inherite
     /plain object/i
   );
 });
+
+function strippedWeak(extra = {}) {
+  return [new WeakRef({}), new FinalizationRegistry(() => {})].map((value) =>
+    Object.assign(Object.setPrototypeOf(value, Object.prototype), extra)
+  );
+}
+
+function revokedProxy() {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
+test('rejects prototype-stripped weak built-ins and revoked proxies', () => {
+  for (const bad of [...strippedWeak(makeTestPack()), revokedProxy()]) {
+    assert.throws(() => testDomainFixtures(bad, []), /plain object/i);
+  }
+});

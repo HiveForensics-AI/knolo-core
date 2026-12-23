@@ -86,35 +86,58 @@ function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boole
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (ArrayBuffer.isView(value)) return false;
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
-    } catch {
-      /* not a TypedArray */
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (ArrayBuffer.isView(value)) return false;
+    if (TYPED_ARRAY_TAG) {
+      try {
+        if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
+      } catch {
+        /* not a TypedArray */
+      }
     }
+    if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return false;
+    if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
+    if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
+    if (hasInternalSlot(MAP_SIZE, value)) return false;
+    if (hasInternalSlot(SET_SIZE, value)) return false;
+    if (hasInternalSlot(DATE_VALUE_OF, value)) return false;
+    if (hasInternalSlot(REGEXP_SOURCE, value)) return false;
+    if (hasInternalSlot(NUMBER_VALUE_OF, value)) return false;
+    if (hasInternalSlot(STRING_VALUE_OF, value)) return false;
+    if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return false;
+    if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return false;
+    if (hasInternalSlot(BIGINT_VALUE_OF, value)) return false;
+    try { WEAK_MAP_HAS.call(value, value); return false; } catch { /* not a WeakMap */ }
+    try { WEAK_SET_HAS.call(value, value); return false; } catch { /* not a WeakSet */ }
+    try { PROMISE_THEN.call(value, NOOP, NOOP); return false; } catch { /* not a Promise */ }
+    const weak = globalThis as unknown as {
+      WeakRef?: { prototype: { deref: () => unknown } };
+      FinalizationRegistry?: {
+        prototype: { unregister: (token: object) => boolean };
+      };
+    };
+    try {
+      weak.WeakRef!.prototype.deref.call(value);
+      return false;
+    } catch {
+      // not a WeakRef
+    }
+    try {
+      weak.FinalizationRegistry!.prototype.unregister.call(value, {});
+      return false;
+    } catch {
+      // not a FinalizationRegistry
+    }
+    if (hasErrorBrand(value)) return false;
+    const tag = OBJECT_TO_STRING.call(value);
+    if (tag === '[object Arguments]') return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    // revoked proxies fail closed
+    return false;
   }
-  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(MAP_SIZE, value)) return false;
-  if (hasInternalSlot(SET_SIZE, value)) return false;
-  if (hasInternalSlot(DATE_VALUE_OF, value)) return false;
-  if (hasInternalSlot(REGEXP_SOURCE, value)) return false;
-  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return false;
-  if (hasInternalSlot(STRING_VALUE_OF, value)) return false;
-  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return false;
-  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return false;
-  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return false;
-  try { WEAK_MAP_HAS.call(value, value); return false; } catch { /* not a WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return false; } catch { /* not a WeakSet */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return false; } catch { /* not a Promise */ }
-  if (hasErrorBrand(value)) return false;
-  const tag = OBJECT_TO_STRING.call(value);
-  if (tag === '[object Arguments]') return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 function snapshotDenseArray(value: unknown, label: string): unknown[] {
