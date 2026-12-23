@@ -172,6 +172,16 @@ test('an executable plan object is validated before it runs', () => {
     () => queryKnowledgeImageV5(image, { ...base, filters: [{ field: 'meta.rank', op: '=', value: {} }] }),
     /filter/i
   );
+  const filter = { field: 'meta.rank', op: '=', value: 1 };
+  const { proxy, revoke } = Proxy.revocable(filter, {});
+  revoke();
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, filters: [proxy] }), {
+    name: 'Error',
+    message: 'Malformed V5 query filter.',
+  });
+  const result = queryKnowledgeImageV5(image, { ...base, filters: [filter] });
+  assert.equal(result.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, result);
   assert.throws(
     () => queryKnowledgeImageV5(image, { ...base, orderBy: { field: 'rank', direction: 'DESC' } }),
     /ordering/i
