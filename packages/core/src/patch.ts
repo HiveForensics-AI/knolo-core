@@ -60,7 +60,8 @@ export function makeContextPatch(
       throw new TypeError('Context patch hits must not contain sparse holes.');
     }
     const h = hits[i];
-    if (!isPlainObject(h) || !hasOwn(h, 'text') || typeof h.text !== 'string') {
+    const text = isPlainObject(h) && hasOwn(h, 'text') ? h.text : undefined;
+    if (typeof text !== 'string') {
       throw new TypeError('Each context patch hit must be a plain object with own string text.');
     }
     const source = hasOwn(h, 'source') ? h.source : undefined;
@@ -68,7 +69,7 @@ export function makeContextPatch(
       throw new TypeError('Context patch hit source must be a string when provided.');
     }
     snippets.push({
-      text: truncate(h.text, limit.chars),
+      text: truncate(text, limit.chars),
       source,
     });
   }

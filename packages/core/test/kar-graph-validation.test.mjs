@@ -33,3 +33,10 @@ test('prepareGraph rejects unsafe integer authority and impossible calendar date
   assert.equal(prepareGraph(makeGraph({ validUntil: '2026-04-31' })), null);
   assert.ok(prepareGraph(makeGraph({ authority: 10, validFrom: '2024-02-29', validUntil: '2026-03-31' })));
 });
+
+test('prepareGraph accepts real dates in years below 100', () => {
+  // Date.UTC maps 0-99 to 1900-1999, which made these look impossible.
+  assert.ok(prepareGraph(makeGraph({ validFrom: '0050-01-31' })));
+  assert.ok(prepareGraph(makeGraph({ validUntil: '0099-12-31' })));
+  assert.equal(prepareGraph(makeGraph({ validFrom: '0050-02-30' })), null);
+});

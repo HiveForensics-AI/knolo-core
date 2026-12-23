@@ -394,6 +394,81 @@ test('export assignments keep their kind without duplicating declarations', asyn
   );
 });
 
+test('a small exported function stays expandable beside a large sibling', async () => {
+  const dir = await mkdirTemp();
+  const tiny = 'lookup = (n: number) => "pearlmarker" + n';
+  await writeFile(
+    path.join(dir, 'pair.ts'),
+    [
+      'export const',
+      '  ' + tiny + ',',
+      '  render = () => "' + 'x'.repeat(code.MAX_RESPONSE_BYTES) + '";',
+    ].join('\n')
+  );
+
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'pearlmarker',
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.name),
+    ['lookup']
+  );
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/pair.ts#L2-L2/function/lookup');
+  assert.equal(hit.text, tiny);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, tiny);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  assert.equal(
+    expanded.receipt.sourceDigest,
+    'sha256-' +
+      createHash('sha256')
+        .update('pair.ts\n' + tiny)
+        .digest('hex')
+  );
+});
+
+test('mixed JavaScript exports retain individual ranges and signatures', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    'export let mode = 2,',
+    '  Parser = class {',
+    '    parse() { return "hiddenbody"; }',
+    '  },',
+    '  nameOf = function (x) { return x.name; };',
+    'export const solo = 3;',
+  ].join('\n');
+  await writeFile(path.join(dir, 'mixed.mjs'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map((chunk) => chunk.id),
+    [
+      'chunk/mixed.mjs#L2-L4/class/Parser',
+      'chunk/mixed.mjs#L3-L3/method/parse',
+      'chunk/mixed.mjs#L5-L5/function/nameOf',
+      'chunk/mixed.mjs#L1-L1/export/mode',
+      'chunk/mixed.mjs#L6-L6/export/solo',
+    ]
+  );
+  const skeleton = chunks.find((chunk) => chunk.kind === 'structure').text;
+  assert.equal(skeleton.match(/mode = 2/g)?.length, 1);
+  assert.match(skeleton, /export let nameOf = function/);
+  assert.doesNotMatch(skeleton, /hiddenbody|return x.name/);
+  assert.equal(
+    chunks.find((c) => c.name === 'solo').text,
+    'export const solo = 3;'
+  );
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

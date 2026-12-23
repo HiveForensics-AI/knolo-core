@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -875,6 +875,9 @@ function assertSignature(stored) {
     throw new Error('invalid creator signature');
   }
   const signature = Buffer.from(stored.signature, 'base64');
+  if (signature.toString('base64') !== stored.signature) {
+    throw new Error('PERSONA_SIGNATURE_INVALID: malformed base64 signature.');
+  }
   if (signature.length !== 64 || signature.toString('base64') !== stored.signature) {
     throw new Error('invalid creator signature');
   }
@@ -1310,18 +1313,16 @@ function kiteReady(loaded) {
 }
 
 async function loadKite() {
-  const candidate = path.resolve(__dirname, '../../core/dist/kite/index.js');
   try {
-    const loaded = await import(pathToFileURL(candidate).href);
-    if (kiteReady(loaded)) return loaded;
-  } catch {
-    // An installed package does not have the checkout dist path.
+    return await loadCoreModule(
+      [path.resolve(__dirname, '../../core/dist/kite/index.js'), '@knolo/core/kite'],
+      kiteReady
+    );
+  } catch (error) {
+    const detail =
+      error instanceof Error ? error.message : 'module did not export the KITE API';
+    throw new Error(
+      `Could not load @knolo/core/kite. Build packages/core first. (${detail})`
+    );
   }
-  try {
-    const loaded = await import('@knolo/core/kite');
-    if (kiteReady(loaded)) return loaded;
-  } catch {
-    // The package fallback is absent until core is installed.
-  }
-  throw new Error('Could not load @knolo/core/kite. Build packages/core first.');
 }
