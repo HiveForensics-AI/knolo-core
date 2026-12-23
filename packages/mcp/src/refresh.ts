@@ -22,6 +22,142 @@ type LoadedFiles = {
   graphs: readonly FileStamp[];
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Reflect.apply(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
+
+function assertNonEmptyPath(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must be a non-empty NUL-free path.`
+    );
+  }
+  return value;
+}
+
+function snapshotStringArray(value: unknown, label: string): string[] {
+  if (!isArraySafe(value)) {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  let len: number;
+  try {
+    len = value.length;
+  } catch {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  const out: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    let present: boolean;
+    let entry: unknown;
+    try {
+      present = Reflect.apply(HAS_OWN, value, [i]) as boolean;
+      entry = present ? value[i] : undefined;
+    } catch {
+      throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+    }
+    if (!present) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `${label} must not be sparse.`
+      );
+    }
+    out.push(assertNonEmptyPath(entry, label));
+  }
+  let endLen: number;
+  try {
+    endLen = value.length;
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must not mutate during validation.`
+    );
+  }
+  if (endLen !== len) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must not mutate during validation.`
+    );
+  }
+  return out;
+}
+
 export async function createImageRefresh(options: {
   configPath: string;
   agentId: string;
@@ -31,15 +167,66 @@ export async function createImageRefresh(options: {
   pluginConfig: KnoloPluginConfig;
   graphPaths: readonly string[];
 }): Promise<ImageRefresh> {
+  if (!isPlainRecord(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Image refresh options must be a plain object.'
+    );
+  }
+  const configPath = assertNonEmptyPath(
+    ownField(options, 'configPath'),
+    'configPath'
+  );
+  const agentId = assertNonEmptyPath(ownField(options, 'agentId'), 'agentId');
+  const loadConfig = ownField(options, 'loadConfig');
+  if (typeof loadConfig !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'loadConfig must be a function.'
+    );
+  }
+  const service = ownField(options, 'service') as
+    KnoloOpenClawService | undefined;
+  if (
+    !service ||
+    typeof service !== 'object' ||
+    typeof service.mountedFiles !== 'function' ||
+    typeof service.reload !== 'function'
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'service must provide mountedFiles and reload.'
+    );
+  }
+  const graphs = ownField(options, 'graphs');
+  if (!(graphs instanceof Map)) {
+    throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
+  }
+  const pluginConfig = ownField(options, 'pluginConfig') as
+    KnoloPluginConfig | undefined;
+  if (
+    !isPlainRecord(pluginConfig) ||
+    !isArraySafe(ownField(pluginConfig, 'mounts'))
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'pluginConfig must be a plain object with mounts.'
+    );
+  }
+  const initialGraphPaths = snapshotStringArray(
+    ownField(options, 'graphPaths'),
+    'graphPaths'
+  );
+
   // Stamps move only after the new files match the pins in the config.
   // A rejected reload leaves the previous image loaded and unserved.
   let loaded: LoadedFiles = {
-    config: await stampFile(options.configPath),
-    images: options.service.mountedFiles(),
+    config: await stampFile(configPath),
+    images: service.mountedFiles(),
     policies: await stampFiles(
-      uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
+      uniquePaths(pluginConfig.mounts.map((mount) => mount.policyPath))
     ),
-    graphs: await stampFiles(uniquePaths(options.graphPaths)),
+    graphs: await stampFiles(uniquePaths(initialGraphPaths)),
   };
   let tail: Promise<void> = Promise.resolve();
 
@@ -52,11 +239,11 @@ export async function createImageRefresh(options: {
     ) {
       return;
     }
-    const configBefore = await tryStampFile(options.configPath);
-    const config = await options.loadConfig();
+    const configBefore = await tryStampFile(configPath);
+    const config = await (loadConfig as () => Promise<KnoloMcpConfig>)();
     const next = knoloPluginConfig(config);
     const reloaded = {
-      ...options.pluginConfig,
+      ...pluginConfig,
       mounts: next.mounts,
     };
     if (next.grokHome === undefined) {
@@ -65,24 +252,26 @@ export async function createImageRefresh(options: {
       reloaded.grokHome = next.grokHome;
     }
     const policyFiles = policyPaths(config);
-    const graphFiles = karPaths(config, options.agentId);
+    const graphFiles = karPaths(config, agentId);
     const policiesBefore = await tryStampFiles(policyFiles);
     const graphsBefore = await tryStampFiles(graphFiles);
     let pinned: Map<string, PinnedKarGraph>;
     if (graphFiles.length > 0) {
       const candidate = await KnoloOpenClawService.create(reloaded);
-      pinned = await pinConfiguredGraphs(config, candidate, options.agentId);
+      pinned = await pinConfiguredGraphs(config, candidate, agentId);
     } else {
       pinned = new Map();
     }
-    await options.service.reload(reloaded);
-    const images = options.service.mountedFiles();
+    await service.reload(reloaded);
+    // Keep pinned graphs synchronized with the reloaded service even if a
+    // post-reload fallback stat throws.
+    graphs.clear();
+    for (const [id, graph] of pinned) graphs.set(id, graph);
+    const images = service.mountedFiles();
     const policies = policiesBefore ?? (await stampFiles(policyFiles));
-    const graphs = graphsBefore ?? (await stampFiles(graphFiles));
-    const configStamp = configBefore ?? (await stampFile(options.configPath));
-    options.graphs.clear();
-    for (const [id, graph] of pinned) options.graphs.set(id, graph);
-    loaded = { config: configStamp, images, policies, graphs };
+    const graphStamps = graphsBefore ?? (await stampFiles(graphFiles));
+    const configStamp = configBefore ?? (await stampFile(configPath));
+    loaded = { config: configStamp, images, policies, graphs: graphStamps };
   };
 
   return () => {
