@@ -11,7 +11,10 @@ test('writeIncreasingUIntList validates atomically before writing and rejects sp
   // Invalid trailing entry must leave writer completely untouched.
   const writer = new VqfByteWriter(64);
   writer.writeByte(0xaa);
-  assert.throws(() => writeIncreasingUIntList([1, 2, 2], writer), /strictly increasing/i);
+  assert.throws(
+    () => writeIncreasingUIntList([1, 2, 2], writer),
+    /strictly increasing/i
+  );
   assert.deepEqual(writer.finish(), Uint8Array.of(0xaa));
 
   // -0 element must throw RangeError and leave writer untouched.
@@ -43,7 +46,10 @@ test('writeIncreasingUIntList validates atomically before writing and rejects sp
   // Revoked Proxy array must fail closed.
   const revoked = Proxy.revocable([1, 2], {});
   revoked.revoke();
-  assert.throws(() => writeIncreasingUIntList(revoked.proxy, new VqfByteWriter(64)), /integer list/i);
+  assert.throws(
+    () => writeIncreasingUIntList(revoked.proxy, new VqfByteWriter(64)),
+    /integer list/i
+  );
 });
 
 test('readIncreasingUIntList requires plain own options, rejects exotic built-ins, and rejects -0 limits', () => {
@@ -51,10 +57,13 @@ test('readIncreasingUIntList requires plain own options, rejects exotic built-in
   writeIncreasingUIntList([0, 3, 9], writer);
   const encoded = writer.finish();
 
-  const strippedError = Object.assign(Object.setPrototypeOf(new Error('x'), null), {
-    maxCount: 10,
-    maxValue: 100,
-  });
+  const strippedError = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    {
+      maxCount: 10,
+      maxValue: 100,
+    }
+  );
   const tagSpoofedError = Object.defineProperty(
     Object.assign(Object.setPrototypeOf(new Error('x'), null), {
       maxCount: 10,
@@ -86,29 +95,52 @@ test('readIncreasingUIntList requires plain own options, rejects exotic built-in
     );
   }
 
-  // Inherited maxCount/maxValue on a null-rooted prototype must not satisfy own-property requirements.
+  // Custom prototype whose parent is null must be rejected as non-plain; null-prototype without own bounds throws RangeError.
   const nullProto = Object.assign(Object.create(null), {
     maxCount: 10,
     maxValue: 100,
   });
   assert.throws(
-    () => readIncreasingUIntList(new VqfByteReader(encoded, 64), Object.create(nullProto)),
+    () =>
+      readIncreasingUIntList(
+        new VqfByteReader(encoded, 64),
+        Object.create(nullProto)
+      ),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      readIncreasingUIntList(
+        new VqfByteReader(encoded, 64),
+        Object.create(null)
+      ),
     RangeError
   );
 
   // -0 limits must be rejected explicitly.
   assert.throws(
-    () => readIncreasingUIntList(new VqfByteReader(encoded, 64), { maxCount: -0, maxValue: 100 }),
+    () =>
+      readIncreasingUIntList(new VqfByteReader(encoded, 64), {
+        maxCount: -0,
+        maxValue: 100,
+      }),
     RangeError
   );
   assert.throws(
-    () => readIncreasingUIntList(new VqfByteReader(encoded, 64), { maxCount: 10, maxValue: -0 }),
+    () =>
+      readIncreasingUIntList(new VqfByteReader(encoded, 64), {
+        maxCount: 10,
+        maxValue: -0,
+      }),
     RangeError
   );
 
   // Valid round-trip still works.
   assert.deepEqual(
-    readIncreasingUIntList(new VqfByteReader(encoded, 64), { maxCount: 10, maxValue: 100 }),
+    readIncreasingUIntList(new VqfByteReader(encoded, 64), {
+      maxCount: 10,
+      maxValue: 100,
+    }),
     [0, 3, 9]
   );
 });
