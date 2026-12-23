@@ -8,24 +8,102 @@ import {
   runCortexRetrievalRound,
 } from '../dist/cortex/index.js';
 
-test('runCortexRetrievalRound validates session, throwing getters, NUL/lone-surrogate/overlong queries, and round hard cap', async () => {
+test('runCortexRetrievalRound validates session, throwing session/input getters, revoked Proxies, exotic built-ins, queries, and round cap', async () => {
   const pack = await buildPack([
     { id: 'doc-1', text: 'Service outages require notice within 24 hours.' },
   ]);
   const session = await createCortexSession({ image: pack });
 
-  const okRound = await runCortexRetrievalRound(session, { query: 'notice', round: 1 });
+  const okRound = await runCortexRetrievalRound(session, {
+    query: 'notice',
+    round: 1,
+  });
   assert.equal(okRound.round, 1);
 
-  // Invalid session fails closed as CortexError
-  for (const badSession of [null, undefined, [], {}]) {
+  // Throwing session.policy, session.mounted, and session.policy.allowSemanticRerank getters fail closed as CortexError
+  const throwingPolicySession = {
+    get policy() {
+      throw new Error('policy boom');
+    },
+    mounted: session.mounted,
+  };
+  const throwingMountedSession = {
+    policy: session.policy,
+    get mounted() {
+      throw new Error('mounted boom');
+    },
+  };
+  const throwingPolicyFlagSession = {
+    policy: {
+      get allowSemanticRerank() {
+        throw new Error('flag boom');
+      },
+    },
+    mounted: session.mounted,
+  };
+
+  const { proxy: revokedSession, revoke: revokeSession } = Proxy.revocable(
+    {},
+    {}
+  );
+  revokeSession();
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  const rejected = Promise.reject(new Error('silent'));
+  Promise.prototype.then.call(
+    rejected,
+    () => {},
+    () => {}
+  );
+  const strippedRejectedPromise = Object.setPrototypeOf(rejected, null);
+  const strippedError = Object.setPrototypeOf(new Error('err'), null);
+
+  for (const badSession of [
+    null,
+    undefined,
+    [],
+    {},
+    throwingPolicySession,
+    throwingMountedSession,
+    throwingPolicyFlagSession,
+    revokedSession,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+    strippedRejectedPromise,
+    strippedError,
+  ]) {
     await assert.rejects(
       () => runCortexRetrievalRound(badSession, { query: 'notice' }),
       (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
     );
   }
 
-  // Throwing getter fails closed as CortexError
+  // Revoked Proxy and exotic built-ins as input fail closed as CortexError
+  const { proxy: revokedInput, revoke: revokeInput } = Proxy.revocable(
+    { query: 'notice' },
+    {}
+  );
+  revokeInput();
+  for (const badInput of [
+    revokedInput,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+    strippedRejectedPromise,
+    strippedError,
+  ]) {
+    await assert.rejects(
+      () => runCortexRetrievalRound(session, badInput),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
+    );
+  }
+
+  // Throwing input getter fails closed as CortexError
   const throwingInput = {};
   Object.defineProperty(throwingInput, 'query', {
     enumerable: true,
@@ -55,7 +133,8 @@ test('runCortexRetrievalRound validates session, throwing getters, NUL/lone-surr
   // Round exceeding hard cap or -0 rejected
   for (const badRound of [-0, 0, CORTEX_LIMITS.maxRounds + 1, 999999]) {
     await assert.rejects(
-      () => runCortexRetrievalRound(session, { query: 'notice', round: badRound }),
+      () =>
+        runCortexRetrievalRound(session, { query: 'notice', round: badRound }),
       (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
     );
   }

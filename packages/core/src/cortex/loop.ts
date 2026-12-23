@@ -140,6 +140,112 @@ export async function askCortex(
   });
 }
 
+const LOOP_HAS_OWN = Object.prototype.hasOwnProperty;
+const LOOP_OBJ_TO_STRING = Object.prototype.toString;
+const LOOP_REFLECT_APPLY = Reflect.apply;
+const LOOP_NOOP = (): void => {};
+const LOOP_PROBE: object = {};
+const LOOP_DATE_GET_TIME = Date.prototype.getTime;
+const LOOP_MAP_HAS = Map.prototype.has;
+const LOOP_SET_HAS = Set.prototype.has;
+const LOOP_WEAK_MAP_HAS = WeakMap.prototype.has;
+const LOOP_WEAK_SET_HAS = WeakSet.prototype.has;
+const LOOP_PROMISE_THEN = Promise.prototype.then;
+const LOOP_STRING_VALUE_OF = String.prototype.valueOf;
+const LOOP_NUMBER_VALUE_OF = Number.prototype.valueOf;
+const LOOP_BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const LOOP_SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const LOOP_BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const LOOP_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source',
+)?.get;
+const LOOP_ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength',
+)?.get;
+const LOOP_SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const LOOP_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+)?.get;
+const LOOP_DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer',
+)?.get;
+const LOOP_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const LOOP_FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const LOOP_ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+function hasLoopExoticBrand(value: object): boolean {
+  if (LOOP_ERROR_IS_ERROR) {
+    try {
+      if (LOOP_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (value instanceof Error) return true;
+    if (LOOP_REFLECT_APPLY(LOOP_HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (LOOP_REFLECT_APPLY(LOOP_OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try { LOOP_REFLECT_APPLY(LOOP_DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
+  try { LOOP_REFLECT_APPLY(LOOP_MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
+  try { LOOP_REFLECT_APPLY(LOOP_SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
+  try { LOOP_REFLECT_APPLY(LOOP_WEAK_MAP_HAS, value, [LOOP_PROBE]); return true; } catch { /* not WeakMap */ }
+  try { LOOP_REFLECT_APPLY(LOOP_WEAK_SET_HAS, value, [LOOP_PROBE]); return true; } catch { /* not WeakSet */ }
+  try { LOOP_REFLECT_APPLY(LOOP_PROMISE_THEN, value, [LOOP_NOOP, LOOP_NOOP]); return true; } catch { /* not Promise */ }
+  if (LOOP_REGEXP_SOURCE) {
+    try { LOOP_REFLECT_APPLY(LOOP_REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+  }
+  if (LOOP_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { LOOP_REFLECT_APPLY(LOOP_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (LOOP_SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { LOOP_REFLECT_APPLY(LOOP_SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (LOOP_TYPED_ARRAY_TAG) {
+    try {
+      if (LOOP_REFLECT_APPLY(LOOP_TYPED_ARRAY_TAG, value, []) !== undefined) return true;
+    } catch { /* not TypedArray */ }
+  }
+  if (LOOP_DATA_VIEW_BUFFER) {
+    try { LOOP_REFLECT_APPLY(LOOP_DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+  }
+  if (LOOP_WEAK_REF_DEREF) {
+    try { LOOP_REFLECT_APPLY(LOOP_WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+  }
+  if (LOOP_FINALIZATION_UNREGISTER) {
+    try { LOOP_REFLECT_APPLY(LOOP_FINALIZATION_UNREGISTER, value, [LOOP_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  for (const fn of [
+    LOOP_STRING_VALUE_OF,
+    LOOP_NUMBER_VALUE_OF,
+    LOOP_BOOLEAN_VALUE_OF,
+    LOOP_SYMBOL_VALUE_OF,
+    ...(LOOP_BIGINT_VALUE_OF ? [LOOP_BIGINT_VALUE_OF] : []),
+  ]) {
+    try { LOOP_REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+  }
+  return false;
+}
+
 function hasLoneSurrogateLoop(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -158,8 +264,48 @@ export async function runCortexRetrievalRound(
   session: CortexSession,
   input: { query: string; round?: number; queryEmbedding?: Float32Array },
 ): Promise<CortexRoundV1> {
-  if (!session || typeof session !== 'object' || Array.isArray(session) || !session.policy || !session.mounted) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Cortex session must be valid.', 'session');
+  let sessionPolicy: CortexSession['policy'];
+  let sessionMounted: CortexSession['mounted'];
+  let sessionRetriever: CortexSession['retriever'];
+  let allowSemanticRerank: boolean;
+  try {
+    if (
+      !session ||
+      typeof session !== 'object' ||
+      Array.isArray(session) ||
+      hasLoopExoticBrand(session)
+    ) {
+      throw new Error('Invalid Cortex session.');
+    }
+    sessionPolicy = session.policy;
+    sessionMounted = session.mounted;
+    sessionRetriever = session.retriever;
+    if (
+      !sessionPolicy ||
+      typeof sessionPolicy !== 'object' ||
+      Array.isArray(sessionPolicy) ||
+      hasLoopExoticBrand(sessionPolicy) ||
+      !sessionMounted ||
+      typeof sessionMounted !== 'object' ||
+      Array.isArray(sessionMounted)
+    ) {
+      throw new Error('Invalid Cortex session state.');
+    }
+    allowSemanticRerank = Boolean(sessionPolicy.allowSemanticRerank);
+  } catch (error) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Cortex session must be valid.', 'session', error);
+  }
+  try {
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      hasLoopExoticBrand(input)
+    ) {
+      throw new Error('Invalid retrieval round input.');
+    }
+  } catch (error) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval round input must be an object.', 'input', error);
   }
   const record = assertInputObject(input, 'Retrieval round input must be an object.');
   let rawQuery: unknown;
@@ -193,9 +339,9 @@ export async function runCortexRetrievalRound(
   ) {
     throw new CortexError('CORTEX_POLICY_INVALID', `Retrieval round must be an integer from 1 to ${CORTEX_LIMITS.maxRounds}.`, 'round');
   }
-  const queryEmbedding = validateQueryEmbedding(rawEmbedding, session.policy.allowSemanticRerank);
-  const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
-  const selection = automaticSelection(retrieved.hits, session.policy);
+  const queryEmbedding = validateQueryEmbedding(rawEmbedding, allowSemanticRerank);
+  const retrieved = await retrieveHits(sessionMounted, sessionPolicy, query, sessionRetriever, queryEmbedding);
+  const selection = automaticSelection(retrieved.hits, sessionPolicy);
   return {
     round,
     query,
