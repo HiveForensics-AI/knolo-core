@@ -179,8 +179,19 @@ function normalizeInput(input) {
           bytes: new TextEncoder().encode(source.text ?? ''),
         };
       }
+      if (
+        typeof source.bytes !== 'string' ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(source.bytes) ||
+        (source.bytes.endsWith('=') && source.bytes.length % 4 !== 0)
+      ) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
+      const stripped = source.bytes.replace(/=+$/, '');
+      if (stripped.length % 4 === 1) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
       const decoded = Buffer.from(source.bytes, 'base64');
-      if (decoded.toString('base64') !== source.bytes) {
+      if (decoded.toString('base64').replace(/=+$/, '') !== stripped) {
         throw new Error('Invalid base64 in source.bytes.');
       }
       return {
