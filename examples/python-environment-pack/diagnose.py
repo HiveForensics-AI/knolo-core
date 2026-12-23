@@ -28,10 +28,15 @@ def diagnose(distribution: str) -> dict[str, Any]:
         installed = importlib.metadata.distribution(distribution)
     except importlib.metadata.PackageNotFoundError:
         return report
+    version = installed.metadata.get("Version")
+    if not version or not version.strip():
+        raise ValueError("missing Version in distribution metadata")
+    # ZIP-backed distributions return a zipfile.Path, not an os.PathLike.
+    location = str(installed.locate_file(""))
     report.update(
         installed=True,
-        version=installed.version,
-        location=str(Path(installed.locate_file("")).resolve()),
+        version=version,
+        location=str(Path(location).resolve()),
     )
     return report
 

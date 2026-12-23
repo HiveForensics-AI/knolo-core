@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 SCRIPT = Path(__file__).with_name("diagnose.py")
 
@@ -40,6 +41,32 @@ class DiagnoseTest(unittest.TestCase):
             self.assertEqual(Path(report["location"]), root.resolve())
             self.assertEqual(report["executable"], sys.executable)
             self.assertEqual((package / "__init__.py").read_text(), "raise RuntimeError('must not import me')\n")
+
+    def test_zip_distribution_reports_archive_without_importing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "with spaces.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("knolo_zip_demo/__init__.py", "raise RuntimeError('unexpected import')")
+                bundle.writestr(
+                    "knolo_zip_demo-2.0.dist-info/METADATA",
+                    "Metadata-Version: 2.1\nName: knolo-zip-demo\nVersion: 2.0\n",
+                )
+            result = self.run_report("knolo-zip-demo", archive)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["version"], "2.0")
+            self.assertEqual(Path(report["location"]), archive.resolve())
+
+    def test_incomplete_metadata_is_not_a_successful_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            info = Path(directory) / "knolo_partial_demo-1.dist-info"
+            info.mkdir()
+            (info / "METADATA").write_text("Name: knolo-partial-demo\n", encoding="utf-8")
+            result = self.run_report("knolo-partial-demo", directory)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("missing Version", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(result.stdout, "")
 
     def test_missing_distribution_is_a_clean_diagnostic(self):
         with tempfile.TemporaryDirectory() as directory:
