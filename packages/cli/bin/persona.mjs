@@ -198,7 +198,13 @@ export async function answerPersona(
   const headers = { 'content-type': 'application/json' };
   const apiKey =
     typeof env.KNOLO_MODEL_API_KEY === 'string' ? env.KNOLO_MODEL_API_KEY.trim() : '';
-  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+  if (apiKey) {
+    if (/[\r\n\0]/u.test(apiKey)) {
+      printError('KNOLO_MODEL_API_KEY must not contain CR, LF, or NUL.');
+      return { exitCode: 1, modelCalled: false };
+    }
+    headers.authorization = `Bearer ${apiKey}`;
+  }
   let modelResponse;
   try {
     modelResponse = await fetchImpl(`${base}/chat/completions`, {
@@ -1107,17 +1113,52 @@ function userPrompt(prompt, inspected, exemplars) {
   ].join('\n');
 }
 
+const MAX_MODEL_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_CANONICAL_DEPTH = 64;
+
 async function readModelAnswer(modelResponse) {
+  if (!modelResponse?.ok) return '';
+  const declared = modelResponse.headers?.get?.('content-length');
+  if (typeof declared === 'string' && /^\d+$/u.test(declared.trim())) {
+    if (Number(declared.trim()) > MAX_MODEL_RESPONSE_BYTES) return '';
+  }
   let modelBody;
   try {
     const text =
       typeof modelResponse?.text === 'function' ? await modelResponse.text() : '';
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_MODEL_RESPONSE_BYTES) {
+      return '';
+    }
     modelBody = text ? JSON.parse(text) : undefined;
   } catch {
     modelBody = undefined;
   }
-  const content = modelBody?.choices?.[0]?.message?.content;
-  if (!modelResponse?.ok || typeof content !== 'string') return '';
+  const choices =
+    modelBody &&
+    typeof modelBody === 'object' &&
+    !Array.isArray(modelBody) &&
+    Object.hasOwn(modelBody, 'choices')
+      ? modelBody.choices
+      : undefined;
+  const first =
+    Array.isArray(choices) && choices.length > 0 && Object.hasOwn(choices, 0)
+      ? choices[0]
+      : undefined;
+  const message =
+    first &&
+    typeof first === 'object' &&
+    !Array.isArray(first) &&
+    Object.hasOwn(first, 'message')
+      ? first.message
+      : undefined;
+  const content =
+    message &&
+    typeof message === 'object' &&
+    !Array.isArray(message) &&
+    Object.hasOwn(message, 'content')
+      ? message.content
+      : undefined;
+  if (typeof content !== 'string') return '';
   return content.trim();
 }
 
@@ -1158,20 +1199,46 @@ async function listPackFiles(dir) {
   return files;
 }
 
-function canonical(value) {
+function canonical(value, seen = new Set(), depth = 0) {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new Error('PERSONA_PACK: value exceeds canonical nesting depth.');
+  }
   if (value === null) return 'null';
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return JSON.stringify(value);
   if (kind === 'number') {
-    if (!Number.isFinite(value)) throw new Error('PERSONA_PACK: value is not canonical.');
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new Error('PERSONA_PACK: value is not canonical.');
+    }
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(',')}]`;
   if (kind === 'object') {
-    const keys = Object.keys(value)
-      .filter((key) => value[key] !== undefined)
-      .sort(compareText);
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+    if (seen.has(value)) {
+      throw new Error('PERSONA_PACK: value contains a circular reference.');
+    }
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        const items = [];
+        for (let i = 0; i < value.length; i += 1) {
+          if (!Object.hasOwn(value, i)) {
+            throw new Error('PERSONA_PACK: value is not canonical.');
+          }
+          items.push(canonical(value[i], seen, depth + 1));
+        }
+        return `[${items.join(',')}]`;
+      }
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        throw new Error('PERSONA_PACK: value is not canonical.');
+      }
+      const keys = Object.keys(value)
+        .filter((key) => value[key] !== undefined)
+        .sort(compareText);
+      return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key], seen, depth + 1)}`).join(',')}}`;
+    } finally {
+      seen.delete(value);
+    }
   }
   throw new Error('PERSONA_PACK: value is not canonical.');
 }
@@ -1204,9 +1271,38 @@ async function readUserFile(file, maxBytes) {
   return readFile(resolved);
 }
 
-function parseArgs(argv) {
+function snapshotArgv(argv) {
+  if (!Array.isArray(argv)) {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
+  const len = argv.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
+  const out = [];
+  for (let i = 0; i < len; i += 1) {
+    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+      throw new Error('Persona arguments must be strings.');
+    }
+    if (argv[i].includes('\0')) {
+      throw new Error('Persona arguments must not contain NUL bytes.');
+    }
+    out.push(argv[i]);
+  }
+  if (argv.length !== len) {
+    throw new Error('Persona arguments must not mutate during parsing.');
+  }
+  return out;
+}
+
+function parseArgs(rawArgv) {
+  const argv = snapshotArgv(rawArgv);
   const positionals = [];
-  const flags = { withdrawn: [], json: false, help: false };
+  const flags = Object.assign(Object.create(null), {
+    withdrawn: [],
+    json: false,
+    help: false,
+  });
   const seenFlags = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -1240,8 +1336,12 @@ function parseArgs(argv) {
   return { positionals, flags, seenFlags };
 }
 
-function parseChatArgs(argv) {
-  const flags = { help: false, evidence: false };
+function parseChatArgs(rawArgv) {
+  const argv = snapshotArgv(rawArgv);
+  const flags = Object.assign(Object.create(null), {
+    help: false,
+    evidence: false,
+  });
   const positionals = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
