@@ -85,6 +85,16 @@ test('createTrace rejects prototype-stripped Error and built-ins including spoof
   );
   assert.throws(() => trace.push(strippedErr), /plain object/);
 
+  const strippedPlainErr = Object.assign(
+    Object.setPrototypeOf(new Error('plain'), null),
+    {
+      type: 'agent.selected',
+      ts,
+      agentId: 'a',
+    }
+  );
+  assert.throws(() => trace.push(strippedPlainErr), /plain object/);
+
   const nestedErr = Object.assign(
     Object.setPrototypeOf(new Error('nested'), null),
     {
@@ -102,4 +112,21 @@ test('createTrace rejects prototype-stripped Error and built-ins including spoof
       }),
     /plain objects/
   );
+
+  // Enumerable getters on plain trace payloads must be read only once (no structuredClone probe).
+  let getterReads = 0;
+  const singleReadPayload = {
+    get label() {
+      getterReads += 1;
+      return 'ok';
+    },
+  };
+  trace.push({
+    type: 'tool.requested',
+    ts,
+    agentId: 'a',
+    call: { name: 'search', args: singleReadPayload },
+  });
+  assert.equal(getterReads, 1);
+  assert.equal(trace.events[0].call.args.label, 'ok');
 });

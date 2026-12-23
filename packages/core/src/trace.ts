@@ -56,42 +56,16 @@ const MAX_TRACE_PAYLOAD_DEPTH = 32;
 const ISO_TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
+const BRAND_HAS_OWN = Object.prototype.hasOwnProperty;
 const BRAND_REFLECT_APPLY = Reflect.apply;
 const BRAND_GET_PROTO = Object.getPrototypeOf;
 const BRAND_OBJ_TO_STRING = Object.prototype.toString;
-const BRAND_ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (v: unknown) => boolean }
-).isError;
-const BRAND_STRUCTURED_CLONE =
-  typeof structuredClone === 'function' ? structuredClone : undefined;
-const BRAND_WEAK_PROBE = {};
+const BRAND_ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : undefined;
+const BRAND_WEAK_PROBE: object = {};
 const BRAND_NOOP = (): void => {};
-
-type NodeUtilTypesSubset = {
-  isNativeError?: (v: unknown) => boolean;
-  isArgumentsObject?: (v: unknown) => boolean;
-  isModuleNamespaceObject?: (v: unknown) => boolean;
-};
-
-const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
-  try {
-    const proc = (
-      globalThis as {
-        process?: {
-          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
-          binding?: (id: string) => NodeUtilTypesSubset | undefined;
-        };
-      }
-    ).process;
-    const builtin = proc?.getBuiltinModule?.('node:util/types');
-    if (builtin) return builtin;
-    const binding = proc?.binding?.('util');
-    if (binding) return binding;
-  } catch {
-    // Browser / React Native / non-Node host
-  }
-  return undefined;
-})();
 
 const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
@@ -106,6 +80,20 @@ const BRAND_SAB_LEN =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const BRAND_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  BRAND_GET_PROTO(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BRAND_DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const BRAND_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const BRAND_FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const BRAND_URL_HREF =
   typeof URL === 'function'
     ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
@@ -118,6 +106,14 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
   [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
   [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  ...(BRAND_WEAK_REF_DEREF
+    ? ([[BRAND_WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(BRAND_FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[BRAND_FINALIZATION_REGISTRY_UNREGISTER, [BRAND_WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
   [String.prototype.valueOf, []],
   [Number.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],
@@ -126,41 +122,6 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
     ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
     : []),
 ];
-
-const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
-  BRAND_ERROR_IS_ERROR ??
-  (NODE_UTIL_TYPES?.isNativeError
-    ? (v: unknown) => Boolean(NODE_UTIL_TYPES.isNativeError?.(v))
-    : undefined);
-
-function hasErrorIntrinsicBrand(value: object): boolean {
-  if (value instanceof Error) return true;
-  if (BRAND_IS_NATIVE_ERROR) return BRAND_IS_NATIVE_ERROR(value);
-  if (
-    BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) === '[object Error]'
-  ) {
-    return true;
-  }
-  if (BRAND_STRUCTURED_CLONE) {
-    const descs = Object.getOwnPropertyDescriptors(value);
-    let hasAccessor = false;
-    for (const k of Reflect.ownKeys(descs)) {
-      const d = (descs as Record<PropertyKey, PropertyDescriptor>)[k];
-      if (d && (typeof d.get === 'function' || typeof d.set === 'function')) {
-        hasAccessor = true;
-        break;
-      }
-    }
-    if (!hasAccessor) {
-      try {
-        if (BRAND_STRUCTURED_CLONE(value) instanceof Error) return true;
-      } catch {
-        // Uncloneable own property; fall through
-      }
-    }
-  }
-  return false;
-}
 
 function hasExoticOrBuiltinBrand(value: object): boolean {
   if (
@@ -176,9 +137,26 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
   ) {
     return true;
   }
-  if (hasErrorIntrinsicBrand(value)) return true;
-  if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
-  if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+  if (BRAND_ERROR_IS_ERROR) {
+    try {
+      if (BRAND_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (BRAND_REFLECT_APPLY(BRAND_HAS_OWN, value, [Symbol.toStringTag])) {
+      return true;
+    }
+    if (
+      BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
   for (const [fn, args] of BRAND_SLOT_METHODS) {
     try {
       BRAND_REFLECT_APPLY(fn, value, args);
@@ -191,6 +169,7 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
     BRAND_REGEXP_SOURCE,
     BRAND_AB_LEN,
     BRAND_SAB_LEN,
+    BRAND_DATA_VIEW_BUFFER,
     BRAND_URL_HREF,
   ]) {
     if (!getter) continue;
@@ -201,8 +180,15 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
       // Not this built-in slot
     }
   }
-  const rawTag = BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []);
-  if (rawTag !== '[object Object]') return true;
+  if (BRAND_TYPED_ARRAY_TAG) {
+    try {
+      if (BRAND_REFLECT_APPLY(BRAND_TYPED_ARRAY_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      // Not TypedArray
+    }
+  }
   return false;
 }
 
