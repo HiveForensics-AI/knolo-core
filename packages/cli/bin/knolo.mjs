@@ -1865,6 +1865,15 @@ function parseSimpleYaml(content) {
   const root = {};
   const stack = [{ indent: -1, value: root }];
 
+  const isYamlArray = (value) => {
+    try {
+      return Array.isArray(value);
+    } catch {
+      // A revoked proxy cannot be classified as a sequence or a mapping.
+      throw createError('Invalid YAML container.');
+    }
+  };
+
   const nextMeaningfulLine = (from) => {
     for (let i = from + 1; i < lines.length; i++) {
       if (lines[i].trim()) return lines[i].trim();
@@ -1922,7 +1931,7 @@ function parseSimpleYaml(content) {
       const top = stack[stack.length - 1];
       if (
         indent === top.indent &&
-        Array.isArray(top.value) &&
+        isYamlArray(top.value) &&
         line.startsWith('- ')
       ) {
         break;
@@ -1933,7 +1942,7 @@ function parseSimpleYaml(content) {
     const parent = stack[stack.length - 1].value;
 
     if (line.startsWith('- ')) {
-      if (!Array.isArray(parent)) {
+      if (!isYamlArray(parent)) {
         throw createError('YAML array item found under non-array parent.');
       }
 
@@ -1967,7 +1976,7 @@ function parseSimpleYaml(content) {
 
     const key = pair[1].trim();
     const rhs = pair[2].trim();
-    if (Array.isArray(parent)) {
+    if (isYamlArray(parent)) {
       const obj = {};
       parent.push(obj);
       if (rhs) {
