@@ -136,7 +136,7 @@ async function verify(flags) {
   console.log(`ok ${verified.traceRoot}`);
 }
 
-function hasOwnProtoKey(root) {
+export function hasOwnProtoKey(root) {
   const stack = [root];
   const seen = new Set();
   while (stack.length > 0) {
@@ -144,22 +144,33 @@ function hasOwnProtoKey(root) {
     if (!current || typeof current !== 'object') continue;
     if (seen.has(current)) continue;
     seen.add(current);
-    if (Array.isArray(current)) {
-      for (let i = 0; i < current.length; i += 1) {
-        if (Object.hasOwn(current, i)) stack.push(current[i]);
+    try {
+      if (Array.isArray(current)) {
+        const len = current.length;
+        for (let i = 0; i < len; i += 1) {
+          if (Object.hasOwn(current, i)) stack.push(current[i]);
+        }
+        continue;
       }
-      continue;
-    }
-    if (Object.hasOwn(current, '__proto__')) return true;
-    for (const key of Object.keys(current)) {
-      stack.push(current[key]);
+      if (Object.hasOwn(current, '__proto__')) return true;
+      for (const key of Object.keys(current)) {
+        stack.push(current[key]);
+      }
+    } catch {
+      return true;
     }
   }
   return false;
 }
 
 function assertJsonObject(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error(`${label} must contain a JSON object.`);
+  }
+  if (!value || typeof value !== 'object' || isArr) {
     throw new Error(`${label} must contain a JSON object.`);
   }
   if (hasOwnProtoKey(value)) {

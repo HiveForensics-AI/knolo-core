@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { runCortexCli } from '../bin/cortex.mjs';
+import { hasOwnProtoKey, runCortexCli } from '../bin/cortex.mjs';
 
 test('runCortexCli rejects own __proto__ keys in policy and answer JSON and non-string trace.question', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-hardening-'));
@@ -53,4 +53,18 @@ test('runCortexCli rejects own __proto__ keys in policy and answer JSON and non-
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('hasOwnProtoKey catches revoked-Proxy Array.isArray traps and fails closed', () => {
+  const { proxy: revokedObj, revoke: revokeObj } = Proxy.revocable({ a: 1 }, {});
+  revokeObj();
+  assert.equal(hasOwnProtoKey(revokedObj), true);
+  assert.equal(hasOwnProtoKey({ nested: revokedObj }), true);
+
+  const { proxy: revokedArr, revoke: revokeArr } = Proxy.revocable([1, 2], {});
+  revokeArr();
+  assert.equal(hasOwnProtoKey(revokedArr), true);
+  assert.equal(hasOwnProtoKey([revokedArr]), true);
+
+  assert.equal(hasOwnProtoKey({ ok: [1, { fine: true }] }), false);
 });
