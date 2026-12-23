@@ -190,6 +190,24 @@ function hasExoticBrand(value: object): boolean {
   } catch {
     // not a boxed String
   }
+  const weak = globalThis as unknown as {
+    WeakRef?: { prototype: { deref: () => unknown } };
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  };
+  try {
+    weak.WeakRef!.prototype.deref.call(value);
+    return true;
+  } catch {
+    // not a WeakRef
+  }
+  try {
+    weak.FinalizationRegistry!.prototype.unregister.call(value, {});
+    return true;
+  } catch {
+    // not a FinalizationRegistry
+  }
   try {
     if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
     return TO_STRING.call(value) !== '[object Object]';

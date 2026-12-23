@@ -84,3 +84,25 @@ test('executeKnowledgeAuthorizedOperationV5 still accepts null-prototype request
   );
   assert.equal(result, 'done');
 });
+
+function strippedWeak(extra = {}) {
+  return [new WeakRef({}), new FinalizationRegistry(() => {})].map((value) =>
+    Object.assign(Object.setPrototypeOf(value, Object.prototype), extra)
+  );
+}
+
+function revokedProxy() {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
+test('rejects prototype-stripped weak built-ins and revoked proxies', () => {
+  for (const bad of [...strippedWeak(VALID_REQUEST), revokedProxy()]) {
+    assert.throws(
+      () =>
+        executeKnowledgeAuthorizedOperationV5(VALID_BOUNDARY, bad, () => 'ok'),
+      (err) => !/revoked|is not a function/i.test(err.message)
+    );
+  }
+});
