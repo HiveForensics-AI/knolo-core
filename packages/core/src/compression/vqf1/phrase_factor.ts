@@ -549,9 +549,9 @@ export function factorLexicalPhrases(
         right.candidate.termOrdinals
       );
       if (ordinals !== 0) return ordinals;
-      return phraseKey(left.candidate.termIds).localeCompare(
-        phraseKey(right.candidate.termIds)
-      );
+      const lk = phraseKey(left.candidate.termIds);
+      const rk = phraseKey(right.candidate.termIds);
+      return lk < rk ? -1 : lk > rk ? 1 : 0;
     });
     const next = ranked.shift();
     if (!next) break;
