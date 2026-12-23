@@ -119,16 +119,20 @@ test('watchRoots and watchBox validate config, options, -0 durations, and snapsh
   const validOut = path.join(root, 'out');
   const validConfig = makeConfig(validOut, [validMemory]);
 
-  // watchRoots rejects malformed configs, inherited scopes, sparse/blank/NUL roots.
+  // watchRoots rejects malformed configs, revoked Proxy, inherited scopes, sparse/blank/NUL roots.
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
   const sparse = new Array(1);
   for (const badConfig of [
     null,
+    revoked,
     {},
     Object.create({ scopes: validConfig.scopes }),
     makeConfig(validOut, ['']),
     makeConfig(validOut, ['   ']),
     makeConfig(validOut, [path.join(root, 'a\0b')]),
     makeConfig(validOut, sparse),
+    makeConfig(validOut, revoked),
   ]) {
     assert.throws(
       () => watchRoots(badConfig),
@@ -136,8 +140,20 @@ test('watchRoots and watchBox validate config, options, -0 durations, and snapsh
     );
   }
 
-  // watchBox rejects blank output, null/array options, -0 ms, and invalid callbacks even with aborted signal.
+  // watchBox rejects blank output, null/array/revoked-Proxy options, -0 ms, and invalid callbacks even with aborted signal.
   const aborted = AbortSignal.abort();
+  await assert.rejects(
+    () => watchBox(revoked, { signal: aborted }),
+    (err) => err instanceof BoxError && err.code === 'BOX_CONFIG'
+  );
+  await assert.rejects(
+    () => watchBox(validConfig, revoked),
+    (err) => err instanceof BoxError && err.code === 'BOX_CONFIG'
+  );
+  await assert.rejects(
+    () => watchBox(validConfig, { signal: revoked }),
+    (err) => err instanceof BoxError && err.code === 'BOX_CONFIG'
+  );
   await assert.rejects(
     () => watchBox(makeConfig('   ', [validMemory]), { signal: aborted }),
     (err) => err instanceof BoxError && err.code === 'BOX_CONFIG'

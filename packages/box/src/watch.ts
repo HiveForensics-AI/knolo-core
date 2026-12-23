@@ -43,10 +43,10 @@ export async function watchBox(
   config: BoxConfig,
   options: BoxWatchOptions = {}
 ): Promise<void> {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isRecordObject(options)) {
     throw new BoxError('BOX_CONFIG', 'watchBox options must be an object.');
   }
-  const optRecord = options as Record<string, unknown>;
+  const optRecord = options;
   const rawDebounce = ownField(optRecord, 'debounceMs');
   const rawInterval = ownField(optRecord, 'intervalMs');
   const rawSignal = ownField(optRecord, 'signal');
@@ -331,6 +331,23 @@ export function watchRoots(config: BoxConfig): string[] {
   return snapshotWatchScopes(config).roots;
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function ownField(record: Record<string, unknown>, key: string): unknown {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
@@ -345,39 +362,43 @@ function isValidPathString(value: unknown): value is string {
 
 function isAbortSignalLike(value: unknown): value is AbortSignal {
   if (!value || typeof value !== 'object') return false;
-  const sig = value as Partial<AbortSignal>;
-  return (
-    typeof sig.aborted === 'boolean' &&
-    typeof sig.addEventListener === 'function' &&
-    typeof sig.removeEventListener === 'function'
-  );
+  try {
+    const sig = value as Partial<AbortSignal>;
+    return (
+      typeof sig.aborted === 'boolean' &&
+      typeof sig.addEventListener === 'function' &&
+      typeof sig.removeEventListener === 'function'
+    );
+  } catch {
+    return false;
+  }
 }
 
 function snapshotWatchScopes(config: unknown): {
   scopes: BoxConfig['scopes'];
   roots: string[];
 } {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+  if (!isRecordObject(config)) {
     throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
   }
-  const cfg = config as Record<string, unknown>;
+  const cfg = config;
   const rawScopes = ownField(cfg, 'scopes');
-  if (!rawScopes || typeof rawScopes !== 'object' || Array.isArray(rawScopes)) {
+  if (!isRecordObject(rawScopes)) {
     throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
   }
-  const scopesRec = rawScopes as Record<string, unknown>;
+  const scopesRec = rawScopes;
   const copiedScopes = {} as BoxConfig['scopes'];
   const uniqueRoots = new Set<string>();
   for (const name of SCOPE_NAMES) {
     const entry = ownField(scopesRec, name);
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    if (!isRecordObject(entry)) {
       throw new BoxError(
         'BOX_CONFIG',
         `Box config scope ${name} must be an object.`
       );
     }
-    const rawRoots = ownField(entry as Record<string, unknown>, 'roots');
-    if (!Array.isArray(rawRoots)) {
+    const rawRoots = ownField(entry, 'roots');
+    if (!isArraySafe(rawRoots)) {
       throw new BoxError(
         'BOX_CONFIG',
         `Box config scope ${name}.roots must be an array.`
@@ -385,14 +406,21 @@ function snapshotWatchScopes(config: unknown): {
     }
     const copiedRoots: string[] = [];
     for (let i = 0; i < rawRoots.length; i += 1) {
-      if (!Object.hasOwn(rawRoots, i) || !isValidPathString(rawRoots[i])) {
+      if (!Object.hasOwn(rawRoots, i)) {
         throw new BoxError(
           'BOX_CONFIG',
           `Box config scope ${name}.roots must contain non-empty paths.`
         );
       }
-      copiedRoots.push(rawRoots[i]);
-      uniqueRoots.add(path.resolve(rawRoots[i]));
+      const rootEntry = rawRoots[i];
+      if (!isValidPathString(rootEntry)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box config scope ${name}.roots must contain non-empty paths.`
+        );
+      }
+      copiedRoots.push(rootEntry);
+      uniqueRoots.add(path.resolve(rootEntry));
     }
     copiedScopes[name] = { roots: copiedRoots };
   }
