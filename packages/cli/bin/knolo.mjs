@@ -371,7 +371,7 @@ and it is not Knolo Hub. offer --via uploads to that relay instead of serve.`,
 
   knolo skill init <name> [--dir <parent>]
   knolo skill check [<dir>] [--query <text>] [--json]
-  knolo skill pack [<dir>] [--out <dir>] [--json]
+  knolo skill pack [<dir>] [--out <dir>] [--query <text>] [--json]
   knolo skill publish <pack> [--category <id>] [--registry <url>] [--json]
   knolo skill publish <pack> --hub <dir> [--json]
   knolo skill install <publisher>/<name> [--dir <path>] [--registry <url>] [--json]

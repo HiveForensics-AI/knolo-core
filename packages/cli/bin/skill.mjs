@@ -44,12 +44,15 @@ export const MAX_KNOWLEDGE_FILES = 100;
 export const MAX_KNOWLEDGE_BYTES = 1024 * 1024;
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXTENSIONS = new Set(['.md', '.txt', '.json']);
+// A mark can continue a word (for example a Hindi vowel sign or a
+// decomposed accent) but cannot start one. Keep the source spelling for EQL.
+const QUERY_WORDS = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
 
 const USAGE = `Usage: knolo skill <init|check|pack|publish|install|search|info|list> [options]
 
   knolo skill init <name> [--dir <parent>]
   knolo skill check [<dir>] [--query <text>] [--json]
-  knolo skill pack [<dir>] [--out <dir>] [--json]
+  knolo skill pack [<dir>] [--out <dir>] [--query <text>] [--json]
   knolo skill publish <pack> [--category <id>] [--registry <url>] [--json]
   knolo skill publish <pack> --hub <dir> [--json]
   knolo skill install <publisher>/<name> [--dir <path>] [--registry <url>] [--json]
@@ -728,9 +731,7 @@ async function listKnowledge(dir) {
 
 async function defaultQuery(files) {
   const text = (await readFile(files[0].full)).toString('utf8');
-  const words = text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+  const words = (text.toLowerCase().match(QUERY_WORDS) ?? [])
     .filter((word) => word.length >= 3)
     .slice(0, 3);
   if (words.length === 0) {
@@ -744,8 +745,8 @@ async function defaultQuery(files) {
 function assertQuery(query) {
   if (
     typeof query !== 'string' ||
-    !/^[\p{L}\p{N} ]+$/u.test(query) ||
-    !query.trim()
+    !query.trim() ||
+    /[^ ]/u.test(query.replace(QUERY_WORDS, ''))
   ) {
     throw new Error('SKILL_CHECK: --query must be words separated by spaces.');
   }
