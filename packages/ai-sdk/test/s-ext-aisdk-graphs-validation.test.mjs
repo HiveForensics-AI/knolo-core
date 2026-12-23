@@ -153,7 +153,7 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
     (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
   );
 
-  // Null-proto parent carrying inherited kar is ignored by own-property check
+  // Custom prototype whose parent prototype is null also fails closed, while true null-prototype records are accepted
   const nullParent = Object.assign(Object.create(null), {
     kar: { graphPath, graphSha256 },
   });
@@ -161,15 +161,31 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
     id: 'm1',
     agents: ['agent-1'],
   });
-  const inheritedResult = await pinConfiguredGraphs(
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [inheritedMount],
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+  const nullProtoMount = Object.assign(Object.create(null), {
+    id: 'm1',
+    agents: ['agent-1'],
+  });
+  const nullProtoResult = await pinConfiguredGraphs(
     {
       agentId: 'agent-1',
       maxImageBytes: 1024 * 1024,
-      mounts: [inheritedMount],
+      mounts: [nullProtoMount],
     },
     service
   );
-  assert.equal(inheritedResult.size, 0);
+  assert.equal(nullProtoResult.size, 0);
 
   // Sparse agents array using local Array prototype
   const sparseProto = Object.create(Array.prototype);
