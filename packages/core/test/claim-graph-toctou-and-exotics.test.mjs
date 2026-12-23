@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canonicalEvidence,
+  getClaimGraph,
   validateClaimGraph,
 } from '../dist/graph/claim_graph.js';
 
@@ -290,4 +291,155 @@ test('validateClaimGraph fails closed on mid-iteration array mutation and canoni
     ]),
     [0, 3, Number.MAX_SAFE_INTEGER]
   );
+});
+
+test('validateClaimGraph, canonicalEvidence, and getClaimGraph fail closed on revoked and mid-traversal self-revoking Proxies', () => {
+  function revokedObjectProxy() {
+    const { proxy, revoke } = Proxy.revocable(
+      { version: 1, nodes: [], edges: [] },
+      {}
+    );
+    revoke();
+    return proxy;
+  }
+
+  function revokedArrayProxy() {
+    const { proxy, revoke } = Proxy.revocable([1, 2], {});
+    revoke();
+    return proxy;
+  }
+
+  for (const makeRevoked of [revokedObjectProxy, revokedArrayProxy]) {
+    assert.equal(validateClaimGraph(makeRevoked()), null);
+    assert.equal(
+      validateClaimGraph({ version: 1, nodes: makeRevoked(), edges: [] }),
+      null
+    );
+    assert.equal(
+      validateClaimGraph({ version: 1, nodes: [], edges: makeRevoked() }),
+      null
+    );
+    assert.equal(
+      validateClaimGraph({ version: 1, nodes: [makeRevoked()], edges: [] }),
+      null
+    );
+    assert.equal(
+      validateClaimGraph({
+        version: 1,
+        nodes: [{ id: 'n1', label: 'Node 1', props: makeRevoked() }],
+        edges: [],
+      }),
+      null
+    );
+    assert.equal(
+      validateClaimGraph({ version: 1, nodes: [], edges: [makeRevoked()] }),
+      null
+    );
+    assert.equal(
+      validateClaimGraph({
+        version: 1,
+        nodes: [],
+        edges: [
+          {
+            id: 'e1',
+            from: 'n1',
+            p: 'rel',
+            to: 'n1',
+            evidence: makeRevoked(),
+          },
+        ],
+      }),
+      null
+    );
+    assert.deepEqual(canonicalEvidence(makeRevoked()), []);
+    assert.equal(getClaimGraph(makeRevoked()), null);
+  }
+
+  // Sibling getter revoking nodes proxy after Array.isArray(rawNodes) passes
+  const nodesRevocable = Proxy.revocable([{ id: 'n1', label: 'Node 1' }], {});
+  const crossRevokingGraph = {
+    version: 1,
+    nodes: nodesRevocable.proxy,
+    get edges() {
+      nodesRevocable.revoke();
+      return [];
+    },
+  };
+  assert.equal(validateClaimGraph(crossRevokingGraph), null);
+
+  // Node proxy that revokes itself after isPlainObject passes
+  const selfRevokingNode = (() => {
+    let ref;
+    const target = { id: 'n1', label: 'Node 1' };
+    ref = Proxy.revocable(target, {
+      get(obj, prop, receiver) {
+        if (prop === 'label') {
+          ref.revoke();
+          return Reflect.get(obj, prop, receiver);
+        }
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+    return ref.proxy;
+  })();
+  assert.equal(
+    validateClaimGraph({ version: 1, nodes: [selfRevokingNode], edges: [] }),
+    null
+  );
+
+  // Props proxy that revokes itself during Object.keys / value read
+  const selfRevokingProps = (() => {
+    let ref;
+    ref = Proxy.revocable(
+      { a: 'ok', b: 'ok' },
+      {
+        get(obj, prop, receiver) {
+          if (prop === 'a') {
+            ref.revoke();
+          }
+          return Reflect.get(obj, prop, receiver);
+        },
+      }
+    );
+    return ref.proxy;
+  })();
+  assert.equal(
+    validateClaimGraph({
+      version: 1,
+      nodes: [{ id: 'n1', label: 'Node 1', props: selfRevokingProps }],
+      edges: [],
+    }),
+    null
+  );
+
+  // Evidence array proxy that revokes itself mid-element read
+  const selfRevokingEvidence = (() => {
+    let ref;
+    ref = Proxy.revocable([1, 2], {
+      get(obj, prop, receiver) {
+        if (prop === '0') {
+          ref.revoke();
+        }
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+    return ref.proxy;
+  })();
+  assert.equal(
+    validateClaimGraph({
+      version: 1,
+      nodes: [],
+      edges: [
+        {
+          id: 'e1',
+          from: 'n1',
+          p: 'rel',
+          to: 'n1',
+          evidence: selfRevokingEvidence,
+        },
+      ],
+    }),
+    null
+  );
+  assert.deepEqual(canonicalEvidence(selfRevokingEvidence), []);
 });
