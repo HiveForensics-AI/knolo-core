@@ -16,6 +16,21 @@ test('tableLimits requires plain options and own numeric properties', () => {
     maxBytes: 64 * 1024 * 1024,
   });
   assert.throws(() => tableLimits({ maxEntries: '10' }), RangeError);
+
+  const strippedErr = Object.assign(new Error('x'), { maxEntries: 10 });
+  Object.setPrototypeOf(strippedErr, null);
+  const tagSpoofedErr = Object.assign(new Error('x'), { maxEntries: 10 });
+  Object.defineProperty(tagSpoofedErr, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  Object.setPrototypeOf(tagSpoofedErr, null);
+  const argsObj = (function () {
+    return arguments;
+  })();
+  for (const exotic of [strippedErr, tagSpoofedErr, argsObj]) {
+    assert.throws(() => tableLimits(exotic), TypeError);
+  }
 });
 
 test('encodeString rejects invalid maxBytes even for empty strings', () => {
@@ -33,9 +48,7 @@ test('decodeString rejects non-Uint8Array and detached buffers', () => {
   }
   const buf = new ArrayBuffer(1);
   const view = new Uint8Array(buf);
-  if (typeof buf.transfer === 'function') {
-    buf.transfer();
-    assert.throws(() => decodeString(view), TypeError);
-  }
+  structuredClone(buf, { transfer: [buf] });
+  assert.throws(() => decodeString(view), TypeError);
   assert.equal(decodeString(Buffer.from('ok')), 'ok');
 });

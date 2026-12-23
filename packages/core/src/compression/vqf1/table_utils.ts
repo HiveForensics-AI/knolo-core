@@ -21,14 +21,175 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   'byteLength'
 )?.get;
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const PROMISE_THEN = Promise.prototype.then;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const ERROR_IS_ERROR =
+  typeof (Error as unknown as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError(v: unknown): boolean }).isError
+    : undefined;
+const BRAND_PROBE_KEY = {};
+
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return HAS_OWN.call(value, key);
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value)) return true;
+  if (value instanceof Error) return true;
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a Date
+  }
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {
+    // not a RegExp
+  }
+  if (MAP_SIZE_GETTER) {
+    try {
+      MAP_SIZE_GETTER.call(value);
+      return true;
+    } catch {
+      // not a Map
+    }
+  }
+  if (SET_SIZE_GETTER) {
+    try {
+      SET_SIZE_GETTER.call(value);
+      return true;
+    } catch {
+      // not a Set
+    }
+  }
+  try {
+    WEAK_MAP_HAS.call(value, BRAND_PROBE_KEY);
+    return true;
+  } catch {
+    // not a WeakMap
+  }
+  try {
+    WEAK_SET_HAS.call(value, BRAND_PROBE_KEY);
+    return true;
+  } catch {
+    // not a WeakSet
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not an ArrayBuffer
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not a SharedArrayBuffer
+    }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try {
+      DATA_VIEW_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not a DataView
+    }
+  }
+  try {
+    const p = PROMISE_THEN.call(value);
+    if (p && typeof (p as Promise<unknown>).catch === 'function') {
+      (p as Promise<unknown>).catch(() => {});
+    }
+    return true;
+  } catch {
+    // not a Promise
+  }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed Boolean
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed Number
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed String
+  }
+  try {
+    BIGINT_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed BigInt
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed Symbol
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    ArrayBuffer.isView(value)
+  ) {
+    return false;
+  }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+  if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
+  if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  return !hasBuiltinBrand(value);
 }
 
 function readUint8ArrayView(bytes: unknown): Uint8Array {
