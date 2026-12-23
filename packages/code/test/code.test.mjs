@@ -218,6 +218,86 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('multiline Python decorators survive structure and expansion', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'register(',
+    '    "unrelated",',
+    ')',
+    '@cache',
+    '@router.get(',
+    '    "/items/(draft",  # )',
+    '    tags=["items", "v2"],',
+    ')',
+    'async def items():',
+    '    return inventory',
+    '',
+    'def other():',
+    '    pass',
+  ];
+  await writeFile(path.join(dir, 'routes.py'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const items = chunks.find((chunk) => chunk.name === 'items');
+  assert.equal(items.start, 4);
+  assert.equal(items.end, 10);
+  assert.equal(chunks.find((chunk) => chunk.name === 'other').start, 12);
+
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('routes.py', dir);
+  assert.equal(structure.ok, true);
+  const summary = structure.chunks[0].text;
+  assert.ok(summary.includes('@cache\n@router.get('));
+  assert.ok(summary.includes('/items/(draft'));
+  assert.ok(!summary.includes('unrelated'));
+  assert.ok(!summary.includes('return inventory'));
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: items.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, lines.slice(3, 10).join('\n'));
+});
+
+test('multiline Python decorators stay with their class and method', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'store.py'),
+    [
+      '@dataclass(',
+      '    frozen=True,',
+      ')',
+      'class Store:',
+      '    @register(',
+      '        option(")", {"key": [1, 2]}),',
+      '    )',
+      '    @staticmethod',
+      '    def load():',
+      '        return 1',
+      '    def save(self):',
+      '        pass',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map(({ name, start, end }) => [name, start, end])
+      .sort(),
+    [
+      ['Store', 1, 12],
+      ['load', 5, 10],
+      ['save', 11, 12],
+    ]
+  );
+});
+
+test('an unfinished Python decorator does not hide later functions', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'editing.py'),
+    '@route(\ndef draft():\n    pass'
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.equal(chunks.find((chunk) => chunk.name === 'draft').start, 2);
+});
+
 test('python files indented with tabs keep their bodies', async () => {
   const dir = await mkdirTemp();
   await writeFile(
