@@ -594,7 +594,8 @@ export function validateReflexOutputV1(
     : {
         type: 'object',
         required:
-          own(options, 'requiredFields') && Array.isArray(options.requiredFields)
+          own(options, 'requiredFields') &&
+          Array.isArray(options.requiredFields)
             ? options.requiredFields
             : [],
       };
@@ -888,7 +889,10 @@ function validateAgainstSchema(
       }
     }
     const itemsSchema = own(schema, 'items') ? schema.items : undefined;
-    if ((schemaType === 'array' || itemsSchema !== undefined) && Array.isArray(value)) {
+    if (
+      (schemaType === 'array' || itemsSchema !== undefined) &&
+      Array.isArray(value)
+    ) {
       for (let index = 0; index < value.length; index += 1) {
         if (!own(value, index)) {
           errors.push(`${path}[${index}] is missing.`);
@@ -1145,37 +1149,104 @@ function hasReflexBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLEX_APPLY(REFLEX_DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLEX_APPLY(REFLEX_MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLEX_APPLY(REFLEX_SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLEX_APPLY(REFLEX_WEAK_MAP_HAS, value, [REFLEX_WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLEX_APPLY(REFLEX_WEAK_SET_HAS, value, [REFLEX_WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLEX_APPLY(REFLEX_PROMISE_THEN, value, [REFLEX_NOOP, REFLEX_NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLEX_APPLY(REFLEX_DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_WEAK_MAP_HAS, value, [REFLEX_WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_WEAK_SET_HAS, value, [REFLEX_WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_PROMISE_THEN, value, [REFLEX_NOOP, REFLEX_NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REFLEX_REGEXP_SOURCE) {
-    try { REFLEX_APPLY(REFLEX_REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLEX_APPLY(REFLEX_REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (REFLEX_AB_LEN) {
-    try { REFLEX_APPLY(REFLEX_AB_LEN, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLEX_APPLY(REFLEX_AB_LEN, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (REFLEX_SAB_LEN) {
-    try { REFLEX_APPLY(REFLEX_SAB_LEN, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLEX_APPLY(REFLEX_SAB_LEN, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (REFLEX_TA_TAG) {
     try {
       if (REFLEX_APPLY(REFLEX_TA_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (REFLEX_DV_BUF) {
-    try { REFLEX_APPLY(REFLEX_DV_BUF, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLEX_APPLY(REFLEX_DV_BUF, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (REFLEX_WEAK_REF_DEREF) {
-    try { REFLEX_APPLY(REFLEX_WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLEX_APPLY(REFLEX_WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (REFLEX_FR_UNREGISTER) {
-    try { REFLEX_APPLY(REFLEX_FR_UNREGISTER, value, [REFLEX_WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLEX_APPLY(REFLEX_FR_UNREGISTER, value, [REFLEX_WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of REFLEX_BOXED_VALUE_OF) {
-    try { REFLEX_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLEX_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
