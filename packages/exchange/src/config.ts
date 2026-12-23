@@ -123,23 +123,25 @@ export function peerByName(
   config: ExchangeConfig,
   name: string
 ): { principal: string; keyId: string; url: string } {
-  if (
-    !config ||
-    typeof config !== 'object' ||
-    Array.isArray(config) ||
-    !config.peers ||
-    typeof config.peers !== 'object' ||
-    Array.isArray(config.peers)
-  ) {
+  let peers: Record<string, { principal: string; keyId: string; url: string }>;
+  try {
+    if (!isRecordObject(config) || !isRecordObject(config.peers)) {
+      throw new Error('V5 exchange config peers must be an object.');
+    }
+    peers = config.peers as Record<
+      string,
+      { principal: string; keyId: string; url: string }
+    >;
+  } catch {
     throw new Error('V5 exchange config peers must be an object.');
   }
   if (typeof name !== 'string' || !name) {
     throw new Error('V5 exchange peer name must be a non-empty string.');
   }
-  if (!Object.prototype.hasOwnProperty.call(config.peers, name)) {
+  if (!Object.prototype.hasOwnProperty.call(peers, name)) {
     throw new Error(`V5 exchange peer was not configured: ${name}.`);
   }
-  const peer = config.peers[name]!;
+  const peer = peers[name]!;
   return peer;
 }
 
@@ -181,10 +183,19 @@ function resolveExisting(base: string, filePath: string): string {
   return path.resolve(base, filePath);
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
+  if (!isRecordObject(value))
     throw new Error(`V5 exchange ${label} must be an object.`);
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function asString(value: unknown, label: string): string {

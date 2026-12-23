@@ -85,10 +85,41 @@ test('loadExchangeConfig rejects invalid configPath, leading-zero ports, padded/
   }
 });
 
-test('peerByName handles Symbol, null-prototype, and malformed config safely', () => {
-  const cfg = { peers: Object.assign(Object.create(null), { 'agent-b': { principal: 'agent-b', keyId: 'k2', url: 'https://peer.example.test' } }) };
-  assert.throws(() => peerByName(cfg, Symbol('x')), /peer name must be a non-empty string/);
-  assert.throws(() => peerByName(cfg, Object.create(null)), /peer name must be a non-empty string/);
-  assert.throws(() => peerByName(null, 'agent-b'), /config peers must be an object/);
+test('peerByName handles Symbol, null-prototype, revoked Proxy, and malformed config safely', () => {
+  const cfg = {
+    peers: Object.assign(Object.create(null), {
+      'agent-b': {
+        principal: 'agent-b',
+        keyId: 'k2',
+        url: 'https://peer.example.test',
+      },
+    }),
+  };
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(
+    () => peerByName(cfg, Symbol('x')),
+    /peer name must be a non-empty string/
+  );
+  assert.throws(
+    () => peerByName(cfg, Object.create(null)),
+    /peer name must be a non-empty string/
+  );
+  assert.throws(
+    () => peerByName(null, 'agent-b'),
+    /config peers must be an object/
+  );
+  assert.throws(
+    () => peerByName(revoked, 'agent-b'),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /config peers must be an object/.test(err.message)
+  );
+  assert.throws(
+    () => peerByName({ peers: revoked }, 'agent-b'),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /config peers must be an object/.test(err.message)
+  );
   assert.equal(peerByName(cfg, 'agent-b').principal, 'agent-b');
 });
