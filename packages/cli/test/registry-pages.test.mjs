@@ -633,3 +633,46 @@ test('collectRegistryList rejects non-plain searchParams and non-primitive filte
   }
   assert.equal(fetchCalls, 0);
 });
+
+test('collectRegistryList rejects prototype-stripped WeakRef, FinalizationRegistry, built-ins, and revoked Proxy while accepting null-prototype records', async () => {
+  const { collectRegistryList } = await import('../bin/registry/pages.mjs');
+  let fetchCalls = 0;
+  const base = {
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return jsonResponse({ packs: [pack('acme/one')] });
+    },
+  };
+
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedFinalizationRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedMap = Object.setPrototypeOf(new Map([['q', 'docs']]), null);
+  const strippedDate = Object.setPrototypeOf(new Date(), null);
+  const revocable = Proxy.revocable({ q: 'docs' }, {});
+  revocable.revoke();
+
+  for (const badParams of [
+    strippedWeakRef,
+    strippedFinalizationRegistry,
+    strippedMap,
+    strippedDate,
+    revocable.proxy,
+  ]) {
+    await assert.rejects(
+      () => collectRegistryList({ ...base, searchParams: badParams }),
+      /searchParams must be an object/
+    );
+  }
+  assert.equal(fetchCalls, 0);
+
+  const nullProto = Object.assign(Object.create(null), { q: 'docs' });
+  const result = await collectRegistryList({ ...base, searchParams: nullProto });
+  assert.equal(result.items.length, 1);
+  assert.equal(fetchCalls, 1);
+});
