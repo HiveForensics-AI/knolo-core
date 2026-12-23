@@ -5,22 +5,180 @@ const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  try {
-    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
-    if (value instanceof Error) return false;
-    let proto = OBJ_GET_PROTOTYPE_OF(value);
-    while (proto !== null && proto !== Object.prototype) {
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-      proto = OBJ_GET_PROTOTYPE_OF(proto);
+const __KNOLO_ARRAY_IS_ARRAY = Array.isArray;
+const __KNOLO_OBJ_GET_PROTO = Object.getPrototypeOf;
+const __KNOLO_OBJ_TO_STRING = Object.prototype.toString;
+const __KNOLO_HAS_OWN = Object.prototype.hasOwnProperty;
+const __KNOLO_DATE_VALUE_OF = Date.prototype.valueOf;
+const __KNOLO_MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const __KNOLO_SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const __KNOLO_REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const __KNOLO_AB_LEN_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_DV_LEN_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_TA_TAG_GET = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const __KNOLO_SAB_LEN_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const __KNOLO_PROMISE_THEN = Promise.prototype.then;
+const __KNOLO_WEAK_MAP_HAS = WeakMap.prototype.has;
+const __KNOLO_WEAK_SET_HAS = WeakSet.prototype.has;
+const __KNOLO_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const __KNOLO_FINAL_REG_UNREG =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const __KNOLO_BOOL_VAL = Boolean.prototype.valueOf;
+const __KNOLO_NUM_VAL = Number.prototype.valueOf;
+const __KNOLO_STR_VAL = String.prototype.valueOf;
+const __KNOLO_BIGINT_VAL = BigInt.prototype.valueOf;
+const __KNOLO_SYM_VAL = Symbol.prototype.valueOf;
+const __KNOLO_ERR_IS_ERR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const __KNOLO_NOOP = () => {};
+
+function __knoloHasExoticBrand(value) {
+  if (__KNOLO_ERR_IS_ERR !== undefined) {
+    try {
+      if (__KNOLO_ERR_IS_ERR(value)) return true;
+    } catch {
+      return true;
     }
-    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
     return true;
+  }
+  try {
+    __KNOLO_DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  if (__KNOLO_REGEXP_SOURCE_GET !== undefined) {
+    try {
+      __KNOLO_REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_MAP_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_MAP_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SET_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_SET_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_AB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_AB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SAB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_SAB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_DV_LEN_GET !== undefined) {
+    try {
+      __KNOLO_DV_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_TA_TAG_GET !== undefined) {
+    try {
+      if (__KNOLO_TA_TAG_GET.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_PROMISE_THEN.call(value, __KNOLO_NOOP, __KNOLO_NOOP);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (__KNOLO_WEAK_REF_DEREF !== undefined) {
+    try {
+      __KNOLO_WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_FINAL_REG_UNREG !== undefined) {
+    try {
+      __KNOLO_FINAL_REG_UNREG.call(value, value);
+      return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_BOOL_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_NUM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_STR_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_BIGINT_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_SYM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    if (__KNOLO_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (__KNOLO_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== 'object') return false;
+  let proto;
+  try {
+    if (__KNOLO_ARRAY_IS_ARRAY(value)) return false;
+    proto = __KNOLO_OBJ_GET_PROTO(value);
   } catch {
     return false;
   }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !__knoloHasExoticBrand(value);
 }
 
 function ownProp(record, key) {
@@ -70,10 +228,22 @@ export function renderReport(summary) {
   if (!isPlainRecord(summary)) {
     throw new TypeError('renderReport requires a plain summary object.');
   }
-  const methods = isPlainRecord(ownProp(summary, 'methods')) ? summary.methods : {};
+  const methods = isPlainRecord(ownProp(summary, 'methods'))
+    ? summary.methods
+    : {};
   const names = Object.keys(methods);
-  const header = ['Strategy', 'Opposition@50', 'Qualifier@50', 'Support@50', 'Opposition@10', 'Opposition@20'];
-  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+  const header = [
+    'Strategy',
+    'Opposition@50',
+    'Qualifier@50',
+    'Support@50',
+    'Opposition@10',
+    'Opposition@20',
+  ];
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+  ];
   for (const name of names) {
     const row = ownProp(methods, name);
     lines.push(
@@ -81,36 +251,65 @@ export function renderReport(summary) {
     );
   }
   const scenarioHeader = ['Scenario', ...names.map(escapeCell)];
-  const scenarioLines = [`| ${scenarioHeader.join(' | ')} |`, `| ${scenarioHeader.map(() => '---').join(' | ')} |`];
-  const byScenario = isPlainRecord(ownProp(summary, 'byScenario')) ? summary.byScenario : {};
+  const scenarioLines = [
+    `| ${scenarioHeader.join(' | ')} |`,
+    `| ${scenarioHeader.map(() => '---').join(' | ')} |`,
+  ];
+  const byScenario = isPlainRecord(ownProp(summary, 'byScenario'))
+    ? summary.byScenario
+    : {};
   for (const [scenario, row] of Object.entries(byScenario)) {
-    scenarioLines.push(`| ${escapeCell(scenario)} | ${names.map((name) => statPct(ownProp(row, name))).join(' | ')} |`);
+    scenarioLines.push(
+      `| ${escapeCell(scenario)} | ${names.map((name) => statPct(ownProp(row, name))).join(' | ')} |`
+    );
   }
-  const activity = isPlainRecord(ownProp(summary, 'activity')) ? summary.activity : {};
+  const activity = isPlainRecord(ownProp(summary, 'activity'))
+    ? summary.activity
+    : {};
   const activityLines = Object.entries(activity).map(([name, row]) => {
     return `| ${escapeCell(name)} | ${num(ownProp(row, 'meanTerms'))} | ${num(ownProp(row, 'meanAnchored'))} | ${num(ownProp(row, 'meanEdges'))} | ${ownProp(row, 'queriesChanged') ?? 0} |`;
   });
   const graph = isPlainRecord(ownProp(summary, 'graph')) ? summary.graph : {};
-  const predicateTotals = isPlainRecord(ownProp(graph, 'predicateTotals')) ? graph.predicateTotals : {};
+  const predicateTotals = isPlainRecord(ownProp(graph, 'predicateTotals'))
+    ? graph.predicateTotals
+    : {};
   const predicates = Object.entries(predicateTotals)
-    .sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0) || compareCodeUnit(a[0], b[0]))
+    .sort(
+      (a, b) =>
+        (Number(b[1]) || 0) - (Number(a[1]) || 0) || compareCodeUnit(a[0], b[0])
+    )
     .map(([name, count]) => `- \`${escapeCell(name)}\`: ${count}`)
     .join('\n');
-  const negative = isPlainRecord(ownProp(summary, 'negative')) ? summary.negative : {};
+  const negative = isPlainRecord(ownProp(summary, 'negative'))
+    ? summary.negative
+    : {};
   const negativeLines = [10, 20, 50].map((depth) => {
     const row = ownProp(negative, String(depth));
     return `| ${depth} | ${statPct(ownProp(row, 'baselineUnrequested'))} | ${statPct(ownProp(row, 'unionUnrequested'))} | ${statPct(ownProp(row, 'ceilingUnrequested'))} | ${statPct(ownProp(row, 'baselineIrrelevant'))} | ${statPct(ownProp(row, 'unionSupport'))} |`;
   });
-  const decision = isPlainRecord(ownProp(summary, 'decision')) ? summary.decision : {};
+  const decision = isPlainRecord(ownProp(summary, 'decision'))
+    ? summary.decision
+    : {};
   const ranks = isPlainRecord(ownProp(summary, 'ranks')) ? summary.ranks : {};
-  const ceilOpp = isPlainRecord(ownProp(ranks, 'ceilingOpposition')) ? ranks.ceilingOpposition : {};
-  const baseOpp = isPlainRecord(ownProp(ranks, 'baselineOpposition')) ? ranks.baselineOpposition : {};
-  const ceilQual = isPlainRecord(ownProp(ranks, 'ceilingQualifier')) ? ranks.ceilingQualifier : {};
-  const unrequestedRank = isPlainRecord(ownProp(summary, 'unrequestedRank')) ? summary.unrequestedRank : {};
+  const ceilOpp = isPlainRecord(ownProp(ranks, 'ceilingOpposition'))
+    ? ranks.ceilingOpposition
+    : {};
+  const baseOpp = isPlainRecord(ownProp(ranks, 'baselineOpposition'))
+    ? ranks.baselineOpposition
+    : {};
+  const ceilQual = isPlainRecord(ownProp(ranks, 'ceilingQualifier'))
+    ? ranks.ceilingQualifier
+    : {};
+  const unrequestedRank = isPlainRecord(ownProp(summary, 'unrequestedRank'))
+    ? summary.unrequestedRank
+    : {};
   const baselineDelta = ownProp(summary, 'baselineDeltaToExperiment1');
   const unionMatchesBaseline = [10, 20, 50].every((depth) => {
     const row = ownProp(negative, String(depth));
-    return ownProp(ownProp(row, 'baselineUnrequested'), 'mean') === ownProp(ownProp(row, 'unionUnrequested'), 'mean');
+    return (
+      ownProp(ownProp(row, 'baselineUnrequested'), 'mean') ===
+      ownProp(ownProp(row, 'unionUnrequested'), 'mean')
+    );
   });
   return `# KAR Experiment 3 — blind relationship activation
 
