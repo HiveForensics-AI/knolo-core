@@ -133,6 +133,14 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   ...(typeof BigInt === 'function'
     ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
     : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [BRAND_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
 ];
 
 const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
@@ -178,6 +186,9 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
     value === Set.prototype ||
     value === WeakMap.prototype ||
     value === WeakSet.prototype ||
+    (typeof WeakRef === 'function' && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === 'function' &&
+      value === FinalizationRegistry.prototype) ||
     value === Promise.prototype ||
     value === Error.prototype ||
     value === ArrayBuffer.prototype
