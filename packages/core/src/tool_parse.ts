@@ -13,28 +13,80 @@ function parseToolCallCandidate(candidate: string): ToolCallV1 | null {
   return isToolCallV1(value) ? value : null;
 }
 
-function parseFromFencedBlock(text: string): ToolCallV1 | null {
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i]);
-    if (!openMatch) continue;
-    const fence = openMatch[1];
-    for (let j = i + 1; j < lines.length; j += 1) {
-      if (lines[j].trim() === fence) {
-        const candidate = lines
-          .slice(i + 1, j)
-          .join('\n')
-          .trim();
-        const parsed = parseToolCallCandidate(candidate);
-        if (parsed) return parsed;
-        i = j;
-        break;
+function splitLinesWithOffsets(
+  text: string
+): Array<{ text: string; start: number; end: number }> {
+  const lines: Array<{ text: string; start: number; end: number }> = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\n' || ch === '\r') {
+      lines.push({ text: text.slice(start, i), start, end: i });
+      if (ch === '\r' && i + 1 < text.length && text[i + 1] === '\n') {
+        i += 1;
       }
+      start = i + 1;
     }
   }
+  lines.push({ text: text.slice(start), start, end: text.length });
+  return lines;
+}
+
+function findNextIndex(indices: number[], after: number): number {
+  let lo = 0;
+  let hi = indices.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (indices[mid] <= after) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < indices.length ? indices[lo] : -1;
+}
+
+function parseFromFencedBlock(text: string): ToolCallV1 | null {
+  const lines = splitLinesWithOffsets(text);
+  const closingLinesByFence = new Map<string, number[]>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].text.trim();
+    if (/^`{3,}$/.test(trimmed)) {
+      const list = closingLinesByFence.get(trimmed);
+      if (list) list.push(i);
+      else closingLinesByFence.set(trimmed, [i]);
+    }
+  }
+
+  const consumedRanges: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i].text);
+    if (!openMatch) continue;
+    const fence = openMatch[1];
+    const closings = closingLinesByFence.get(fence);
+    if (!closings) continue;
+    const j = findNextIndex(closings, i);
+    if (j === -1) continue;
+    consumedRanges.push({ start: lines[i].start, end: lines[j].end });
+    const candidate = lines
+      .slice(i + 1, j)
+      .map((line) => line.text)
+      .join('\n')
+      .trim();
+    const parsed = parseToolCallCandidate(candidate);
+    if (parsed) return parsed;
+    i = j;
+  }
+
   const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fencedRegex.exec(text)) !== null) {
+    const matchStart = match.index;
+    const matchEnd = matchStart + match[0].length;
+    if (
+      consumedRanges.some(
+        (range) => matchStart < range.end && matchEnd > range.start
+      )
+    ) {
+      continue;
+    }
     const parsed = parseToolCallCandidate(match[1].trim());
     if (parsed) return parsed;
   }
@@ -123,11 +175,18 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
     invalidOuterInnerCandidates.sort(
       (a, b) => a.start - b.start || b.end - a.end
     );
+    let excludedEnd = -1;
     for (const candidate of invalidOuterInnerCandidates) {
-      const parsed = parseToolCallCandidate(
-        text.slice(candidate.start, candidate.end)
-      );
-      if (parsed) return parsed;
+      if (candidate.start < excludedEnd && candidate.end <= excludedEnd) {
+        continue;
+      }
+      const value = tryParseJson(text.slice(candidate.start, candidate.end));
+      if (value !== null) {
+        if (isToolCallV1(value)) return value;
+        if (candidate.end > excludedEnd) {
+          excludedEnd = candidate.end;
+        }
+      }
     }
   }
 
