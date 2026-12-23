@@ -262,7 +262,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
           checkpoint
         );
       }
-      if (attempt < maxAttempts) {
+      if (attempt < maxAttempts && !isReplayStoreError(error)) {
         await options.monitor?.({
           kind: 'transfer.retry',
           requestId: options.request.requestId,
@@ -363,7 +363,15 @@ function isExpiredError(error: unknown): boolean {
 }
 
 function isReplayError(error: unknown): boolean {
-  return errorMessage(error).toLowerCase().includes('replay');
+  return errorMessage(error).toLowerCase().includes('replay detected');
+}
+
+/**
+ * The replay cache is full or its durable store is closed. The request is not
+ * a replay, and sending the image again cannot get it admitted.
+ */
+function isReplayStoreError(error: unknown): boolean {
+  return /sync replay (cache|store)/i.test(errorMessage(error));
 }
 
 function errorMessage(error: unknown): string {

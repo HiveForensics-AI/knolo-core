@@ -382,6 +382,51 @@ test('V5 host deployment does not retry expired or replayed requests', async () 
   assert.ok(replayEvents.some((event) => event.kind === 'deployment.replayed'));
 });
 
+test('V5 host deployment reports a full replay cache as a failure, not as a replay', async () => {
+  const value = fixture();
+  const replayCache = new KnowledgeSyncReplayCacheV1({ maxEntries: 1 });
+  replayCache.acceptVerifiedRequest(
+    { requestId: `sha256-${'b'.repeat(64)}`, expiresAt: 300 },
+    150
+  );
+  let calls = 0;
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    {
+      peerId: 'remote',
+      handler: () => {
+        calls += 1;
+        return responseFor(value);
+      },
+    },
+  ]);
+  const events = [];
+  await assert.rejects(
+    () =>
+      executeKnowledgeSyncHostDeploymentV5({
+        request: value.request,
+        discovery: adapter,
+        transport: adapter,
+        verification: verification(replayCache),
+        now: 150,
+        peerId: 'remote',
+        maxAttempts: 3,
+        monitor: (event) => events.push(event),
+      }),
+    /replay cache capacity exhausted/
+  );
+  // The image arrived and verified, so another transfer would not help.
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    events.map((event) => event.kind),
+    [
+      'deployment.started',
+      'peer.discovery',
+      'transfer.attempt',
+      'deployment.failed',
+    ]
+  );
+});
+
 test('V5 host deployment reports failed transfers and preserves replay state', async () => {
   const value = fixture();
   const replayCache = new KnowledgeSyncReplayCacheV1();
