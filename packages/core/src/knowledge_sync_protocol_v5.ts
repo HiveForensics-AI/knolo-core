@@ -91,11 +91,22 @@ export function verifyKnowledgeSyncRequestV5(request: KnowledgeSyncRequestV1, op
   const opts = snapshotVerificationOptions(options);
   const requestSnap = snapshotRequest(request, true, true, true);
   validateMessageTime(requestSnap.issuedAt, requestSnap.expiresAt, opts.now as number);
+  if (opts.expectedKeyringRoot !== undefined) validateDigest(opts.expectedKeyringRoot as Digest);
   if (requestSnap.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
-  const key = copyNonDetachedBytes(opts.resolveKey(requestSnap.sender, requestSnap.algorithm, requestSnap.keyId));
+  const key = copyNonDetachedBytes(
+    Reflect.apply(opts.resolveKey as (...args: unknown[]) => unknown, undefined, [
+      requestSnap.sender,
+      requestSnap.algorithm,
+      requestSnap.keyId,
+    ])
+  );
   if (!key || key.length === 0) throw new Error('V5 sync request signature verification failed.');
-  const verified = opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice());
+  const verified = Reflect.apply(
+    opts.verifySignature as (...args: unknown[]) => unknown,
+    undefined,
+    [requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice()]
+  );
   if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
@@ -103,11 +114,22 @@ export async function verifyKnowledgeSyncRequestV5Async(request: KnowledgeSyncRe
   const opts = snapshotVerificationOptions(options);
   const requestSnap = snapshotRequest(request, true, true, true);
   validateMessageTime(requestSnap.issuedAt, requestSnap.expiresAt, opts.now as number);
+  if (opts.expectedKeyringRoot !== undefined) validateDigest(opts.expectedKeyringRoot as Digest);
   if (requestSnap.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
-  const key = copyNonDetachedBytes(opts.resolveKey(requestSnap.sender, requestSnap.algorithm, requestSnap.keyId));
+  const key = copyNonDetachedBytes(
+    Reflect.apply(opts.resolveKey as (...args: unknown[]) => unknown, undefined, [
+      requestSnap.sender,
+      requestSnap.algorithm,
+      requestSnap.keyId,
+    ])
+  );
   if (!key || key.length === 0) throw new Error('V5 sync request signature verification failed.');
-  const verified = await opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice());
+  const verified = await Reflect.apply(
+    opts.verifySignature as (...args: unknown[]) => unknown,
+    undefined,
+    [requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice()]
+  );
   if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
@@ -116,13 +138,24 @@ export function verifyKnowledgeSyncResponseV5(request: KnowledgeSyncRequestV1, r
   const responseSnap = snapshotResponse(response, true, true);
   validateMessageTime(responseSnap.issuedAt, responseSnap.expiresAt, opts.now as number);
   const requestSnap = snapshotRequest(request, true, true, true);
+  if (opts.expectedKeyringRoot !== undefined) validateDigest(opts.expectedKeyringRoot as Digest);
   if (responseSnap.requestRoot !== syncRequestRootFromSnapshot(requestSnap)) throw new Error('V5 sync response request binding mismatch.');
   if (responseSnap.keyringRoot !== requestSnap.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (responseSnap.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
-  const key = copyNonDetachedBytes(opts.resolveKey(responseSnap.responder, responseSnap.algorithm, responseSnap.keyId));
+  const key = copyNonDetachedBytes(
+    Reflect.apply(opts.resolveKey as (...args: unknown[]) => unknown, undefined, [
+      responseSnap.responder,
+      responseSnap.algorithm,
+      responseSnap.keyId,
+    ])
+  );
   if (!key || key.length === 0) throw new Error('V5 sync response signature verification failed.');
-  const verified = opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice());
+  const verified = Reflect.apply(
+    opts.verifySignature as (...args: unknown[]) => unknown,
+    undefined,
+    [responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice()]
+  );
   if (verified !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
@@ -131,13 +164,24 @@ export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncR
   const responseSnap = snapshotResponse(response, true, true);
   validateMessageTime(responseSnap.issuedAt, responseSnap.expiresAt, opts.now as number);
   const requestSnap = snapshotRequest(request, true, true, true);
+  if (opts.expectedKeyringRoot !== undefined) validateDigest(opts.expectedKeyringRoot as Digest);
   if (responseSnap.requestRoot !== syncRequestRootFromSnapshot(requestSnap)) throw new Error('V5 sync response request binding mismatch.');
   if (responseSnap.keyringRoot !== requestSnap.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (responseSnap.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
-  const key = copyNonDetachedBytes(opts.resolveKey(responseSnap.responder, responseSnap.algorithm, responseSnap.keyId));
+  const key = copyNonDetachedBytes(
+    Reflect.apply(opts.resolveKey as (...args: unknown[]) => unknown, undefined, [
+      responseSnap.responder,
+      responseSnap.algorithm,
+      responseSnap.keyId,
+    ])
+  );
   if (!key || key.length === 0) throw new Error('V5 sync response signature verification failed.');
-  const verified = await opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice());
+  const verified = await Reflect.apply(
+    opts.verifySignature as (...args: unknown[]) => unknown,
+    undefined,
+    [responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice()]
+  );
   if (verified !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
@@ -278,9 +322,65 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
     const byteLength = typedArrayByteLengthGetter
       ? (typedArrayByteLengthGetter.call(value) as number)
       : value.byteLength;
-    return new Uint8Array(buffer, byteOffset, byteLength).slice();
+    if (
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      byteOffset < 0 ||
+      byteLength < 0 ||
+      Object.is(byteOffset, -0) ||
+      Object.is(byteLength, -0)
+    ) {
+      return null;
+    }
+    if (arrayBufferByteLengthGetter) {
+      try {
+        const backingLen = arrayBufferByteLengthGetter.call(buffer) as number;
+        if ((buffer as { detached?: unknown }).detached === true) return null;
+        if (backingLen === 0) {
+          try {
+            new Uint8Array(buffer as ArrayBuffer);
+          } catch {
+            return null;
+          }
+        }
+        if (byteOffset + byteLength > backingLen) return null;
+      } catch {
+        if (sharedArrayBufferByteLengthGetter) {
+          const sharedLen = sharedArrayBufferByteLengthGetter.call(buffer) as number;
+          if (byteOffset + byteLength > sharedLen) return null;
+        } else {
+          return null;
+        }
+      }
+    }
+    return new Uint8Array(new Uint8Array(buffer, byteOffset, byteLength));
   } catch {
     return null;
+  }
+}
+
+function isValidProtocolToken(value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.includes('\u0000')) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return false;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function assertDenseArrayFast(value: unknown, message: string): void {
+  if (!Array.isArray(value)) throw new Error(message);
+  const len = value.length;
+  if (!isNonNegativeSafeInt(len) || Object.keys(value).length < len) {
+    throw new Error(message);
   }
 }
 
@@ -380,17 +480,17 @@ function snapshotRequest(request: unknown, requireSignature: boolean, requireReq
     version !== 1 ||
     kind !== 'sync-request' ||
     (requireRequestId && (typeof requestId !== 'string' || !requestId)) ||
-    typeof sender !== 'string' ||
-    !sender ||
-    typeof algorithm !== 'string' ||
-    !algorithm ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) ||
+    !isValidProtocolToken(sender) ||
+    !isValidProtocolToken(algorithm) ||
+    (keyId !== undefined && !isValidProtocolToken(keyId)) ||
     !nonce ||
     nonce.length === 0 ||
     nonce.length > 64
   ) {
     throw new Error('Malformed V5 sync request.');
   }
+  assertDenseArrayFast(rawWantObjectIds, 'Invalid V5 sync digest list.');
+  assertDenseArrayFast(rawWantEventIds, 'Invalid V5 sync digest list.');
   const summary = snapshotSummary(rawSummary);
   const wantObjectIds = snapshotIds(rawWantObjectIds as Digest[]);
   const wantEventIds = snapshotIds(rawWantEventIds as Digest[]);
@@ -452,16 +552,16 @@ function snapshotResponse(response: unknown, requireSignature: boolean, requireS
     kind !== 'sync-response' ||
     typeof requestRoot !== 'string' ||
     !requestRoot ||
-    typeof responder !== 'string' ||
-    !responder ||
-    typeof algorithm !== 'string' ||
-    !algorithm ||
+    !isValidProtocolToken(responder) ||
+    !isValidProtocolToken(algorithm) ||
     typeof relation !== 'string' ||
     !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation) ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId))
+    (keyId !== undefined && !isValidProtocolToken(keyId))
   ) {
     throw new Error('Malformed V5 sync response.');
   }
+  assertDenseArrayFast(rawObjectIds, 'Invalid V5 sync digest list.');
+  assertDenseArrayFast(rawEventIds, 'Invalid V5 sync digest list.');
   const summary = snapshotSummary(rawSummary);
   validateDigest(requestRoot as Digest);
   const objectIds = snapshotIds(rawObjectIds as Digest[]);
@@ -498,6 +598,7 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
   const summaryRoot = ownField(summary, 'summaryRoot');
   const keyringRoot = ownField(summary, 'keyringRoot');
   if (version !== 1 || !isNonNegativeSafeInt(sequence) || sequence < 1 || !Array.isArray(rawParents)) throw new Error('Malformed V5 sync summary.');
+  assertDenseArrayFast(rawParents, 'Malformed V5 sync summary.');
   const parents: Digest[] = [];
   try {
     validateDigest(stateRoot as Digest);
