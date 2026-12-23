@@ -1,0 +1,188 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "ecf61a60137abf6322775351d404e796a80074f900567edc5465a51715e3ef44",
+    "stateRoot": "sha256-b6779589f03d469ebcff8c844df35252153cd52eacc08ef078e611828f9b2bc6"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_c030ab6dd54a4fa0b473efb5",
+    "createdAt": "2026-12-23T08:12:00.307Z",
+    "imageId": "skills",
+    "byteSha256": "ecf61a60137abf6322775351d404e796a80074f900567edc5465a51715e3ef44",
+    "stateRoot": "sha256-b6779589f03d469ebcff8c844df35252153cd52eacc08ef078e611828f9b2bc6",
+    "query": "WebAssembly Component Model WIT world Canonical ABI WASI 0.2 fuel epoch",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 52,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-b6779589f03d469ebcff8c844df35252153cd52eacc08ef078e611828f9b2bc6",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "webassembly",
+              "phrase": false
+            },
+            {
+              "text": "component",
+              "phrase": false
+            },
+            {
+              "text": "model",
+              "phrase": false
+            },
+            {
+              "text": "wit",
+              "phrase": false
+            },
+            {
+              "text": "world",
+              "phrase": false
+            },
+            {
+              "text": "canonical",
+              "phrase": false
+            },
+            {
+              "text": "abi",
+              "phrase": false
+            },
+            {
+              "text": "wasi",
+              "phrase": false
+            },
+            {
+              "text": "0.2",
+              "phrase": false
+            },
+            {
+              "text": "fuel",
+              "phrase": false
+            },
+            {
+              "text": "epoch",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-847f4984cf0c572af54386bd6d5ca250ea68b0fbcc5e4103b0a62ff02896bdb9",
+      "hits": [
+        {
+          "objectId": "sha256-6a7ef61d936dc2b8e4ddef28f2eb744d1252954917cec67f8ac0acfb389d4c5d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4047f1ab54391aaf67b63abde28cafab76aed7cc6c76dde0b72335fd3742b6b4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-941193080bc841c41a2477b4a29a05bfa80d3d955b30081e71bda9576d2066d9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a575dc8cc93819b5debe5387a312fd3d3f5e6e19ec65bf7af86d7182cbfe9bc8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c9f04b558539ee55a7055dbe2fc382bd8e95a7ce35da4006e271f5b996fa6691",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-10bf8ea11a5464d5d2a49a8ba09694a9d1041f456264352d5bef57f4b094b504"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-b6779589f03d469ebcff8c844df35252153cd52eacc08ef078e611828f9b2bc6",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-847f4984cf0c572af54386bd6d5ca250ea68b0fbcc5e4103b0a62ff02896bdb9",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-6a7ef61d936dc2b8e4ddef28f2eb744d1252954917cec67f8ac0acfb389d4c5d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4047f1ab54391aaf67b63abde28cafab76aed7cc6c76dde0b72335fd3742b6b4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-941193080bc841c41a2477b4a29a05bfa80d3d955b30081e71bda9576d2066d9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a575dc8cc93819b5debe5387a312fd3d3f5e6e19ec65bf7af86d7182cbfe9bc8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c9f04b558539ee55a7055dbe2fc382bd8e95a7ce35da4006e271f5b996fa6691",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-6d10ca163e7b82e45303c13ab150d65adfa01c3dfc3c0057639dbd631db61243"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-6a7ef61d936dc2b8e4ddef28f2eb744d1252954917cec67f8ac0acfb389d4c5d",
+        "start": 0,
+        "end": 915
+      },
+      {
+        "objectId": "sha256-4047f1ab54391aaf67b63abde28cafab76aed7cc6c76dde0b72335fd3742b6b4",
+        "start": 0,
+        "end": 941
+      },
+      {
+        "objectId": "sha256-941193080bc841c41a2477b4a29a05bfa80d3d955b30081e71bda9576d2066d9",
+        "start": 0,
+        "end": 307
+      },
+      {
+        "objectId": "sha256-a575dc8cc93819b5debe5387a312fd3d3f5e6e19ec65bf7af86d7182cbfe9bc8",
+        "start": 0,
+        "end": 977
+      },
+      {
+        "objectId": "sha256-c9f04b558539ee55a7055dbe2fc382bd8e95a7ce35da4006e271f5b996fa6691",
+        "start": 0,
+        "end": 358
+      }
+    ]
+  }
+}
