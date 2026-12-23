@@ -39,7 +39,7 @@ async function build(args) {
   );
   const [inputPath, outputPath] = paths;
   const input = normalizeInput(
-    JSON.parse(await fs.readFile(inputPath, 'utf8'))
+    JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(inputPath)))
   );
   const result = api.buildReflexImageV1(input);
   await fs.writeFile(outputPath, result.image.bytes);
@@ -116,7 +116,7 @@ async function compare(args) {
     new Uint8Array(await fs.readFile(imagePath)),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(tasksPath)));
   const failure = hasFail;
   const model = {
     modelId: 'mock',
@@ -146,7 +146,7 @@ async function evaluate(args) {
     new Uint8Array(await fs.readFile(imagePath)),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(tasksPath)));
   const report = await api.evaluateReflexPolicyV1(session, tasks, {
     modelId: 'mock',
     revision: 'mock-pass-v1',
@@ -161,8 +161,8 @@ async function calibrate(args) {
     'calibrate <observations.json> <config.json> [output.json]',
     { min: 2, max: 3 }
   );
-  const observations = JSON.parse(await fs.readFile(paths[0], 'utf8'));
-  const config = JSON.parse(await fs.readFile(paths[1], 'utf8'));
+  const observations = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(paths[0])));
+  const config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(paths[1])));
   const result = api.calibrateReflexCapabilityV1(observations, config);
   if (paths[2])
     await fs.writeFile(paths[2], JSON.stringify(result, null, 2) + '\n');
