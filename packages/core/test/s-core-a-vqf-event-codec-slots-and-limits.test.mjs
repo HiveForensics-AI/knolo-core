@@ -59,14 +59,28 @@ test('event codec rejects exotic options/limits, inherited limits, and -0 limits
   ]) {
     assert.throws(() => encodeVqfEventPayload(logical, bad), /plain object/i);
     assert.throws(() => decodeVqfEventPayload(encoded, bad), /plain object/i);
-    assert.throws(() => encodeVqfEventPayload(logical, { limits: bad }), /plain object/i);
-    assert.throws(() => decodeVqfEventPayload(encoded, { limits: bad }), /plain object/i);
+    assert.throws(
+      () => encodeVqfEventPayload(logical, { limits: bad }),
+      /plain object/i
+    );
+    assert.throws(
+      () => decodeVqfEventPayload(encoded, { limits: bad }),
+      /plain object/i
+    );
   }
 
-  // Inherited limit keys on a null-rooted prototype must be ignored.
+  // Custom prototype whose parent is null must be rejected; true null-prototype limits remain accepted.
   const nullProto = Object.assign(Object.create(null), { maxEvents: 0 });
   const inheritedLimits = Object.create(nullProto);
-  assert.equal(encodeVqfEventPayload(logical, { limits: inheritedLimits }).statistics.eventCount, 1);
+  assert.throws(
+    () => encodeVqfEventPayload(logical, { limits: inheritedLimits }),
+    /plain object/i
+  );
+  assert.equal(
+    encodeVqfEventPayload(logical, { limits: Object.create(null) }).statistics
+      .eventCount,
+    1
+  );
 
   // Every -0 limit must throw RangeError.
   for (const key of [
@@ -107,7 +121,10 @@ test('event codec uses intrinsic Uint8Array slots, accepts cross-realm bytes, an
   // Shadowed .length on Uint8Array must not bypass canonical comparison or decoding.
   const shadowedPhysical = encoded.bytes.slice();
   Object.defineProperty(shadowedPhysical, 'length', { value: 0 });
-  assert.deepEqual(decodeVqfEventPayload(shadowedPhysical).logicalPayload, logical);
+  assert.deepEqual(
+    decodeVqfEventPayload(shadowedPhysical).logicalPayload,
+    logical
+  );
 
   // Detached backing buffers must fail cleanly on Node 20 and Node 22.
   const ab1 = logical.buffer.slice(0);
@@ -122,5 +139,8 @@ test('event codec uses intrinsic Uint8Array slots, accepts cross-realm bytes, an
 
   // Non-Uint8Array views must be rejected.
   assert.throws(() => encodeVqfEventPayload(new Uint16Array(4)), /bytes/i);
-  assert.throws(() => decodeVqfEventPayload(Object.create(Uint8Array.prototype)), /bytes/i);
+  assert.throws(
+    () => decodeVqfEventPayload(Object.create(Uint8Array.prototype)),
+    /bytes/i
+  );
 });
