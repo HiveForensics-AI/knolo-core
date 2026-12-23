@@ -24,10 +24,8 @@ test('VqfByteReader rejects non-Uint8Array, spoofed, and detached buffers', () =
   }
   const buf = new ArrayBuffer(4);
   const view = new Uint8Array(buf);
-  if (typeof buf.transfer === 'function') {
-    buf.transfer();
-    assert.throws(() => new VqfByteReader(view), TypeError);
-  }
+    structuredClone(buf, { transfer: [buf] });
+  assert.throws(() => new VqfByteReader(view), TypeError);
   // Overridden length getter cannot bypass maxBytes check.
   const bounded = Uint8Array.of(1, 2, 3);
   Object.defineProperty(bounded, 'length', { get: () => 0 });
@@ -45,9 +43,7 @@ test('VqfByteWriter.writeBytes rejects non-Uint8Array and detached buffers witho
   }
   const buf = new ArrayBuffer(4);
   const view = new Uint8Array(buf);
-  if (typeof buf.transfer === 'function') {
-    buf.transfer();
-    assert.throws(() => writer.writeBytes(view), TypeError);
-    assert.equal(writer.length, 1);
-  }
+    structuredClone(buf, { transfer: [buf] });
+  assert.throws(() => writer.writeBytes(view), TypeError);
+  assert.equal(writer.length, 1);
 });
