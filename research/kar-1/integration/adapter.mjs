@@ -6,15 +6,52 @@ const textEncoder = new TextEncoder();
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (ARRAY_IS_ARRAY(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
     let proto = OBJ_GET_PROTOTYPE_OF(value);
     while (proto !== null && proto !== Object.prototype) {
       if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;

@@ -90,4 +90,30 @@ test('runKar rejects inherited sidecar fields, exotic sidecars, and reads sideca
   const resOnce = runKar(image.bytes, toctouSidecar, 'q', plan);
   assert.equal(graphReads, 1);
   assert.equal(resOnce.status, 'SATISFIED');
+
+  const validSidecarFields = {
+    stateRoot: image.stateRoot,
+    knowledgeRoot: projection.knowledgeRoot,
+    graph: validGraph,
+  };
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validSidecarFields),
+    Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), validSidecarFields),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validSidecarFields),
+    Object.assign(Object.setPrototypeOf(rejected, null), validSidecarFields),
+  ];
+  for (const exotic of strippedExotics) {
+    assert.equal(runKar(image.bytes, exotic, 'q', plan).status, 'GRAPH_INVALID');
+  }
+
+  const validDocFields = { text: 'a', source: 's', label: 'l' };
+  const strippedDoc = Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validDocFields);
+  assert.throws(() => createPilotImage([strippedDoc]), TypeError);
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.equal(runKar(image.bytes, revoked.proxy, 'q', plan).status, 'GRAPH_INVALID');
+  assert.throws(() => createPilotImage([revoked.proxy]), TypeError);
 });
