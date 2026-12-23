@@ -36,8 +36,40 @@ test('evaluateReceivePolicy rejects exotic, reparented, tag-spoofed built-ins, a
   const { proxy: revoked, revoke } = Proxy.revocable(validPolicy, {});
   revoke();
 
-  for (const bad of [strippedErr, tagSpoofedErr, reparentedDate, fakeArgs, revoked]) {
+  const rejectedPolicy = Promise.reject(new Error('probe'));
+  rejectedPolicy.catch(() => {});
+  const strippedWeakRefPolicy = Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validPolicy);
+  const strippedRegPolicy = Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), validPolicy);
+  const strippedPromisePolicy = Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validPolicy);
+  const strippedRejectedPolicy = Object.assign(Object.setPrototypeOf(rejectedPolicy, null), validPolicy);
+
+  for (const bad of [
+    strippedErr,
+    tagSpoofedErr,
+    reparentedDate,
+    fakeArgs,
+    revoked,
+    strippedWeakRefPolicy,
+    strippedRegPolicy,
+    strippedPromisePolicy,
+    strippedRejectedPolicy,
+  ]) {
     assert.deepEqual(evaluateReceivePolicy(bad, validOffer), { ok: false, code: 'policy-denied' });
+  }
+
+  const rejectedOffer = Promise.reject(new Error('probe'));
+  rejectedOffer.catch(() => {});
+  for (const bad of [
+    strippedErr,
+    tagSpoofedErr,
+    reparentedDate,
+    fakeArgs,
+    revoked,
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validOffer),
+    Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), validOffer),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validOffer),
+    Object.assign(Object.setPrototypeOf(rejectedOffer, null), validOffer),
+  ]) {
     assert.deepEqual(evaluateReceivePolicy(validPolicy, bad), { ok: false, code: 'policy-denied' });
   }
 });
