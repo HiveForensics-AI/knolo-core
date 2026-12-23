@@ -48,13 +48,19 @@ export function openEvidenceCatalog(
       },
     };
   } catch (error) {
-    const message =
-      error instanceof KarError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : 'Image rejected.';
-    const code = error instanceof KarError ? error.code : 'KAR_IMAGE_REJECTED';
+    let message = 'Image rejected.';
+    let code = 'KAR_IMAGE_REJECTED';
+    try {
+      if (error instanceof KarError) {
+        message = typeof error.message === 'string' ? error.message : message;
+        code = typeof error.code === 'string' ? error.code : code;
+      } else if (error instanceof Error) {
+        message = typeof error.message === 'string' ? error.message : message;
+      }
+    } catch {
+      message = 'Image rejected.';
+      code = 'KAR_IMAGE_REJECTED';
+    }
     return {
       ok: false,
       diagnostics: [
@@ -140,12 +146,19 @@ export function resolveEvidenceSelector(
   | { ok: true; id: string; text: string }
   | { ok: false; diagnostic: CegDiagnostic } {
   const normalized = normalizeSelector(selector);
-  if (
-    !normalized ||
-    !isPlainRecord(catalog) ||
-    !hasOwn(catalog, 'objects') ||
-    !Array.isArray(catalog.objects)
-  ) {
+  let rawObjects: unknown;
+  let objectsIsArray = false;
+  if (normalized && isPlainRecord(catalog)) {
+    try {
+      if (hasOwn(catalog, 'objects')) {
+        rawObjects = catalog.objects;
+        objectsIsArray = Array.isArray(rawObjects);
+      }
+    } catch {
+      objectsIsArray = false;
+    }
+  }
+  if (!normalized || !objectsIsArray) {
     return {
       ok: false,
       diagnostic: diagnostic(
@@ -156,11 +169,11 @@ export function resolveEvidenceSelector(
       ),
     };
   }
-  const rawObjects = catalog.objects;
+  const objectList = rawObjects as unknown[];
   const matches: Array<{ id: string; text: string }> = [];
-  for (let i = 0; i < rawObjects.length; i += 1) {
-    if (!hasOwn(rawObjects, i)) continue;
-    const matched = matchEvidenceObject(normalized, rawObjects[i]);
+  for (let i = 0; i < objectList.length; i += 1) {
+    if (!hasOwn(objectList, i)) continue;
+    const matched = matchEvidenceObject(normalized, objectList[i]);
     if (matched) matches.push(matched);
   }
   if (matches.length === 0) {
@@ -260,39 +273,106 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
       if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) {
         return true;
       }
-    } catch { /* not TypedArray */ }
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of BOXED_VALUE_OF_FNS) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
