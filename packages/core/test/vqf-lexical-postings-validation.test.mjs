@@ -72,25 +72,16 @@ test('V4 lexical postings helpers validate options and ignore prototype-inherite
   assert.throws(() => reader.read(7, { positions: 'false' }), TypeError);
   assert.equal(reader.stats().postingListsRead, 0);
 
-  Object.defineProperty(Object.prototype, 'offsetBlockIds', {
-    value: false,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'positions', {
-    value: false,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    const withInheritedEnc = encodeLegacyLexicalPostings([
-      { termId: 7, documents: [{ blockId: 0, positions: [2] }] },
-    ]);
-    const r = createLegacyLexicalPostingsReader(withInheritedEnc);
-    const rows = [...r.read(7)];
-    assert.deepEqual(rows, [{ blockId: 0, positions: [2], termFrequency: 1 }]);
-  } finally {
-    delete Object.prototype.offsetBlockIds;
-    delete Object.prototype.positions;
-  }
+  const inheritedEncodeOpts = Object.create({ offsetBlockIds: false });
+  const inheritedReadOpts = Object.create({ positions: false });
+  const withInheritedEnc = encodeLegacyLexicalPostings(
+    [{ termId: 7, documents: [{ blockId: 0, positions: [2] }] }],
+    inheritedEncodeOpts
+  );
+  const r = createLegacyLexicalPostingsReader(
+    withInheritedEnc,
+    inheritedEncodeOpts
+  );
+  const rows = [...r.read(7, inheritedReadOpts)];
+  assert.deepEqual(rows, [{ blockId: 0, positions: [2], termFrequency: 1 }]);
 });
