@@ -7,6 +7,33 @@ import {
 } from './knowledge_image_v5.js';
 import { verifyKnowledgeRunV1, type KnowledgeRunV1 } from './knowledge_run_v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KnowledgeRunAuthorityEnvelopeV1 = {
   version: 1;
   issuer: string;
@@ -93,7 +120,7 @@ function ownField<T extends object, K extends keyof T>(value: T, key: K): T[K] |
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
 }
 
 function isNonBlankString(value: unknown): value is string {
