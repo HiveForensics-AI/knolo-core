@@ -331,3 +331,25 @@ test('rejects non-plain records, prototype-stripped built-ins, inherited fields,
   assert.equal(result.acceptedRecordIds.length, 1);
   validateReflexExtractionRecordV1(result.extractionRecords[0]);
 });
+
+test('rejects revoked proxies and stripped weak built-ins without a raw TypeError', async () => {
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+  const valid = makeTeacherRecord();
+  const stripped = [new WeakRef({}), new FinalizationRegistry(() => {})].map(
+    (value) =>
+      Object.assign(Object.setPrototypeOf(value, Object.prototype), valid)
+  );
+  const cleanError = (err) => !/revoked/i.test(err.message);
+  for (const bad of [revoked({}), revoked([]), ...stripped]) {
+    assert.throws(() => validateReflexTeacherRecordV1(bad), cleanError);
+  }
+  await assert.rejects(distillReflexBehaviorV1(revoked([]), {}), cleanError);
+  await assert.rejects(
+    distillReflexBehaviorV1([valid], revoked({})),
+    cleanError
+  );
+});

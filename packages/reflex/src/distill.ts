@@ -175,29 +175,66 @@ function hasErrorBrand(value: object): boolean {
   }
 }
 
+// Array.isArray throws on a revoked Proxy; report it as not an array.
+function isArray(value: unknown): value is any[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasWeakBrand(value: object): boolean {
+  const weak = globalThis as unknown as {
+    WeakRef?: { prototype: { deref: () => unknown } };
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  };
+  try {
+    weak.WeakRef!.prototype.deref.call(value);
+    return true;
+  } catch {
+    // not a WeakRef
+  }
+  try {
+    weak.FinalizationRegistry!.prototype.unregister.call(value, {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (own(value, Symbol.toStringTag) || hasErrorBrand(value)) return false;
-  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  if (
-    value instanceof Date ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof RegExp ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      return false;
+    if (own(value, Symbol.toStringTag) || hasErrorBrand(value)) return false;
+    if (Object.prototype.toString.call(value) !== '[object Object]')
+      return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (
+      value instanceof Date ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof RegExp ||
+      value instanceof ArrayBuffer ||
+      ArrayBuffer.isView(value)
+    ) {
+      return false;
+    }
+    if (
+      typeof SharedArrayBuffer === 'function' &&
+      value instanceof SharedArrayBuffer
+    ) {
+      return false;
+    }
+    return !hasWeakBrand(value);
+  } catch {
+    // revoked proxies fail closed
     return false;
   }
-  if (
-    typeof SharedArrayBuffer === 'function' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return false;
-  }
-  return true;
 }
 
 function assertAllowedKeys(
@@ -217,7 +254,7 @@ function snapshotDenseArray(
   nonArrayError: string,
   sparseError = nonArrayError
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
+  if (!isArray(value)) throw new Error(nonArrayError);
   const length = value.length;
   const out = new Array<unknown>(length);
   for (let index = 0; index < length; index += 1) {
@@ -267,7 +304,7 @@ function clonePlainValue(value: unknown, depth = 0): unknown {
   if (value instanceof Uint8Array) {
     return new Uint8Array(value);
   }
-  if (Array.isArray(value)) {
+  if (isArray(value)) {
     const items = snapshotDenseArray(
       value,
       'Invalid Reflex distillation array.',
