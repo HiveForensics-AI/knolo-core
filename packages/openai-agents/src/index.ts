@@ -1,5 +1,7 @@
+import { types } from 'node:util';
 import { KarError } from '@knolo/core/kar';
 import {
+  KNOLO_KITE_ARGUMENT_BYTES,
   KNOLO_KITE_EVALUATE_DESCRIPTION,
   KNOLO_KITE_VERIFY_DESCRIPTION,
   KNOLO_SEARCH_DESCRIPTION,
@@ -15,9 +17,16 @@ import {
   type KnoloOpenAIAgentsConfig,
 } from './config.js';
 import {
+  assertTextSize,
   CORTEX_VERIFY_STATEMENT,
   evaluateEvidence,
+  isPlainJsonObject,
   KAR_SATISFIED_STATEMENT,
+  MAX_IDENTIFIER_BYTES,
+  MAX_KAR_TEXT_BYTES,
+  MAX_OBJECT_ID_BYTES,
+  readClosedJsonRecord,
+  sanitizeJsonObject,
   verifyCortexEvidence,
   verifyEvidence,
 } from './evidence.js';
@@ -26,6 +35,10 @@ import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 export type { KnoloOpenAIAgentsConfig };
 
 type KnoloTool = FunctionTool<unknown, any, unknown>;
+
+const ERROR_CODE_PATTERN =
+  /^(?:ACCESS_DENIED|AUDIT_UNAVAILABLE|IMAGE_INVALID|IMAGE_UNAVAILABLE|NOT_FOUND|QUERY_INVALID|STATE_ROOT_MISMATCH): /;
+const MIN_MAX_IMAGE_IDS = 64;
 
 function toolFailure(error: unknown): Error {
   if (error instanceof KarError) {
@@ -38,12 +51,23 @@ function toolFailure(error: unknown): Error {
 }
 
 function reportToolError(_context: unknown, error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) return error.message;
+  if (error instanceof KarError) {
+    return `QUERY_INVALID: ${error.message}`;
+  }
+  if (error instanceof KnoloPluginError) {
+    return `${error.code}: ${error.message}`;
+  }
+  if (error instanceof Error) {
+    if (ERROR_CODE_PATTERN.test(error.message)) return error.message;
+    if (error.name === 'InvalidToolInputError') {
+      return `QUERY_INVALID: ${error.message || 'Invalid tool input.'}`;
+    }
+  }
   return 'IMAGE_UNAVAILABLE: Knolo request failed.';
 }
 
 function callerFrom(config: KnoloOpenAIAgentsConfig) {
-  return { agentId: config.agentId };
+  return Object.freeze({ agentId: config.agentId });
 }
 
 function omitted(value: unknown): value is null | undefined {
@@ -58,45 +82,86 @@ async function run<T>(work: () => Promise<T> | T): Promise<T> {
   }
 }
 
+function ownValue(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 function readRecord(input: unknown, label: string): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainJsonObject(input)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `${label} must be a JSON object.`
     );
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
-function requireText(value: unknown, label: string): string {
+function readSafeRecord(
+  input: unknown,
+  label: string,
+  maxBytes: number
+): Record<string, unknown> {
+  return sanitizeJsonObject(label, input, maxBytes);
+}
+
+function readClosedRecord(
+  input: unknown,
+  label: string,
+  allowedKeys: ReadonlySet<string>
+): Record<string, unknown> {
+  if (types.isProxy(input)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON object.`
+    );
+  }
+  return readClosedJsonRecord(input, label, allowedKeys, 'argument');
+}
+
+function requireText(
+  value: unknown,
+  label: string,
+  maxBytes = MAX_KAR_TEXT_BYTES
+): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `${label} must be a non-empty string.`
     );
   }
+  assertTextSize(label, value, maxBytes);
   return value;
 }
 
-const searchParameters = z.object({
-  query: z.string().min(1),
-  imageIds: z.array(z.string().min(1)).nullable().optional(),
-  limit: z.number().int().min(1).nullable().optional(),
-});
+function requireIdentifier(value: unknown, label: string): string {
+  return requireText(value, label, MAX_IDENTIFIER_BYTES);
+}
 
-const getParameters = z.object({
-  imageId: z.string().min(1),
-  objectId: z.string().min(1),
-  stateRoot: z.string().min(1),
-  start: z.number().int().min(0).nullable().optional(),
-  end: z.number().int().min(0).nullable().optional(),
-});
+const searchParameters = z
+  .object({
+    query: z.string().min(1),
+    imageIds: z.array(z.string().min(1)).nullable().optional(),
+    limit: z.number().int().min(1).nullable().optional(),
+  })
+  .strict();
 
-const verifyParameters = z.object({
-  imageId: z.string().min(1).nullable().optional(),
-});
+const getParameters = z
+  .object({
+    imageId: z.string().min(1),
+    objectId: z.string().min(1),
+    stateRoot: z.string().min(1),
+    start: z.number().int().min(0).nullable().optional(),
+    end: z.number().int().min(0).nullable().optional(),
+  })
+  .strict();
 
-const statusParameters = z.object({});
+const verifyParameters = z
+  .object({
+    imageId: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+const statusParameters = z.object({}).strict();
 
 // A KAR plan is an open object. The Agents SDK strict schema rejects that
 // shape, so these tools keep the object and turn strict mode off. The
@@ -169,32 +234,6 @@ const kiteVerifyParameters = {
   required: ['mountId', 'contract', 'rules', 'certificate'],
 } as const;
 
-function kiteFrom(value: Record<string, unknown>) {
-  const question = omitted(value.question) ? undefined : value.question;
-  const asOf = omitted(value.asOf) ? undefined : value.asOf;
-  return {
-    mountId: requireText(value.mountId, 'mountId'),
-    contract: readRecord(value.contract, 'contract'),
-    rules: readRecord(value.rules, 'rules'),
-    ...(omitted(value.completeness)
-      ? {}
-      : { completeness: readRecord(value.completeness, 'completeness') }),
-    ...(omitted(value.changes)
-      ? {}
-      : { changes: readRecord(value.changes, 'changes') }),
-    ...(omitted(value.bounds)
-      ? {}
-      : { bounds: readRecord(value.bounds, 'bounds') }),
-    ...(omitted(value.graph)
-      ? {}
-      : { graph: readRecord(value.graph, 'graph') }),
-    ...(question === undefined
-      ? {}
-      : { question: requireText(question, 'question') }),
-    ...(asOf === undefined ? {} : { asOf: requireText(asOf, 'asOf') }),
-  };
-}
-
 const cortexVerifyParameters = {
   type: 'object',
   additionalProperties: false,
@@ -206,12 +245,79 @@ const cortexVerifyParameters = {
   required: ['mountId', 'answer'],
 } as const;
 
+const KAR_EVALUATE_KEYS = new Set(
+  Object.keys(karEvaluateParameters.properties)
+);
+const KAR_VERIFY_KEYS = new Set(Object.keys(karVerifyParameters.properties));
+const KITE_EVALUATE_KEYS = new Set(
+  Object.keys(kiteEvaluateParameters.properties)
+);
+const KITE_VERIFY_KEYS = new Set(Object.keys(kiteVerifyParameters.properties));
+const CORTEX_VERIFY_KEYS = new Set(
+  Object.keys(cortexVerifyParameters.properties)
+);
+
+function kiteFrom(value: Record<string, unknown>) {
+  const completeness = ownValue(value, 'completeness');
+  const changes = ownValue(value, 'changes');
+  const bounds = ownValue(value, 'bounds');
+  const graph = ownValue(value, 'graph');
+  const rawQuestion = ownValue(value, 'question');
+  const rawAsOf = ownValue(value, 'asOf');
+  const question = omitted(rawQuestion) ? undefined : rawQuestion;
+  const asOf = omitted(rawAsOf) ? undefined : rawAsOf;
+  return {
+    mountId: requireIdentifier(ownValue(value, 'mountId'), 'mountId'),
+    contract: readSafeRecord(
+      ownValue(value, 'contract'),
+      'contract',
+      KNOLO_KITE_ARGUMENT_BYTES
+    ),
+    rules: readSafeRecord(
+      ownValue(value, 'rules'),
+      'rules',
+      KNOLO_KITE_ARGUMENT_BYTES
+    ),
+    ...(omitted(completeness)
+      ? {}
+      : {
+          completeness: readSafeRecord(
+            completeness,
+            'completeness',
+            KNOLO_KITE_ARGUMENT_BYTES
+          ),
+        }),
+    ...(omitted(changes)
+      ? {}
+      : {
+          changes: readSafeRecord(
+            changes,
+            'changes',
+            KNOLO_KITE_ARGUMENT_BYTES
+          ),
+        }),
+    ...(omitted(bounds)
+      ? {}
+      : {
+          bounds: readSafeRecord(bounds, 'bounds', KNOLO_KITE_ARGUMENT_BYTES),
+        }),
+    ...(omitted(graph)
+      ? {}
+      : { graph: readSafeRecord(graph, 'graph', KNOLO_KITE_ARGUMENT_BYTES) }),
+    ...(question === undefined
+      ? {}
+      : { question: requireText(question, 'question') }),
+    ...(asOf === undefined ? {} : { asOf: requireText(asOf, 'asOf') }),
+  };
+}
+
 function knoloToolSet(
   config: KnoloOpenAIAgentsConfig,
   service: KnoloOpenClawService,
   graphs: ReadonlyMap<string, PinnedKarGraph>
 ): Record<string, KnoloTool> {
   const caller = callerFrom(config);
+  const maxImageIds = Math.max(config.mounts.length, MIN_MAX_IMAGE_IDS);
   const tools: Record<string, KnoloTool> = {
     knolo_search: tool({
       name: 'knolo_search',
@@ -219,8 +325,20 @@ function knoloToolSet(
       parameters: searchParameters,
       errorFunction: reportToolError,
       execute: async ({ query, imageIds, limit }) =>
-        run(() =>
-          service.search(
+        run(() => {
+          assertTextSize('query', query, config.maxQueryBytes);
+          if (!omitted(imageIds)) {
+            if (imageIds.length > maxImageIds) {
+              throw new KnoloPluginError(
+                'QUERY_INVALID',
+                `imageIds exceeds maximum count (${maxImageIds}).`
+              );
+            }
+            for (const imageId of imageIds) {
+              assertTextSize('imageId', imageId, MAX_IDENTIFIER_BYTES);
+            }
+          }
+          return service.search(
             {
               query,
               ...(omitted(imageIds) ? {} : { imageIds }),
@@ -229,8 +347,8 @@ function knoloToolSet(
                 : { limit: Math.min(limit, config.maxHits) }),
             },
             caller
-          )
-        ),
+          );
+        }),
     }),
     knolo_get: tool({
       name: 'knolo_get',
@@ -239,18 +357,29 @@ function knoloToolSet(
       parameters: getParameters,
       errorFunction: reportToolError,
       execute: async ({ imageId, objectId, stateRoot, start, end }) =>
-        run(() =>
-          service.get(
+        run(() => {
+          assertTextSize('imageId', imageId, MAX_IDENTIFIER_BYTES);
+          assertTextSize('objectId', objectId, MAX_OBJECT_ID_BYTES);
+          assertTextSize('stateRoot', stateRoot, MAX_IDENTIFIER_BYTES);
+          const normalizedStart = omitted(start)
+            ? undefined
+            : start === 0
+              ? 0
+              : start;
+          const normalizedEnd = omitted(end) ? undefined : end === 0 ? 0 : end;
+          return service.get(
             {
               imageId,
               objectId,
               stateRoot,
-              ...(omitted(start) ? {} : { start }),
-              ...(omitted(end) ? {} : { end }),
+              ...(normalizedStart === undefined
+                ? {}
+                : { start: normalizedStart }),
+              ...(normalizedEnd === undefined ? {} : { end: normalizedEnd }),
             },
             caller
-          )
-        ),
+          );
+        }),
     }),
     knolo_verify: tool({
       name: 'knolo_verify',
@@ -259,12 +388,17 @@ function knoloToolSet(
       parameters: verifyParameters,
       errorFunction: reportToolError,
       execute: async ({ imageId }) =>
-        run(async () => ({
-          results: await service.verify(
-            omitted(imageId) ? undefined : imageId,
-            caller
-          ),
-        })),
+        run(async () => {
+          if (!omitted(imageId)) {
+            assertTextSize('imageId', imageId, MAX_IDENTIFIER_BYTES);
+          }
+          return {
+            results: await service.verify(
+              omitted(imageId) ? undefined : imageId,
+              caller
+            ),
+          };
+        }),
     }),
     knolo_status: tool({
       name: 'knolo_status',
@@ -294,7 +428,9 @@ function knoloToolSet(
       execute: async (input) =>
         run(() =>
           service.evaluateKite(
-            kiteFrom(readRecord(input, 'knolo_kite_evaluate')),
+            kiteFrom(
+              readClosedRecord(input, 'knolo_kite_evaluate', KITE_EVALUATE_KEYS)
+            ),
             caller
           )
         ),
@@ -307,11 +443,19 @@ function knoloToolSet(
       errorFunction: reportToolError,
       execute: async (input) =>
         run(() => {
-          const value = readRecord(input, 'knolo_kite_verify');
+          const value = readClosedRecord(
+            input,
+            'knolo_kite_verify',
+            KITE_VERIFY_KEYS
+          );
           return service.verifyKite(
             {
               ...kiteFrom(value),
-              certificate: readRecord(value.certificate, 'certificate'),
+              certificate: readSafeRecord(
+                ownValue(value, 'certificate'),
+                'certificate',
+                KNOLO_KITE_ARGUMENT_BYTES
+              ),
             },
             caller
           );
@@ -329,14 +473,21 @@ function knoloToolSet(
     errorFunction: reportToolError,
     execute: async (input) =>
       run(() => {
-        const value = readRecord(input, 'knolo_kar_evaluate');
+        const value = readClosedRecord(
+          input,
+          'knolo_kar_evaluate',
+          KAR_EVALUATE_KEYS
+        );
         return evaluateEvidence({
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
-          proposition: requireText(value.proposition, 'proposition'),
-          plan: value.plan,
+          mountId: requireIdentifier(ownValue(value, 'mountId'), 'mountId'),
+          proposition: requireText(
+            ownValue(value, 'proposition'),
+            'proposition'
+          ),
+          plan: readRecord(ownValue(value, 'plan'), 'KAR plan'),
         });
       }),
   });
@@ -350,16 +501,25 @@ function knoloToolSet(
     errorFunction: reportToolError,
     execute: async (input) =>
       run(() => {
-        const value = readRecord(input, 'knolo_kar_verify');
-        const result = omitted(value.result) ? undefined : value.result;
-        const dossier = omitted(value.dossier) ? undefined : value.dossier;
+        const value = readClosedRecord(
+          input,
+          'knolo_kar_verify',
+          KAR_VERIFY_KEYS
+        );
+        const rawResult = ownValue(value, 'result');
+        const rawDossier = ownValue(value, 'dossier');
+        const result = omitted(rawResult) ? undefined : rawResult;
+        const dossier = omitted(rawDossier) ? undefined : rawDossier;
         return verifyEvidence({
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
-          proposition: requireText(value.proposition, 'proposition'),
-          plan: value.plan,
+          mountId: requireIdentifier(ownValue(value, 'mountId'), 'mountId'),
+          proposition: requireText(
+            ownValue(value, 'proposition'),
+            'proposition'
+          ),
+          plan: readRecord(ownValue(value, 'plan'), 'KAR plan'),
           ...(result === undefined
             ? {}
             : { result: readRecord(result, 'result') }),
@@ -385,17 +545,22 @@ function knoloToolSet(
     errorFunction: reportToolError,
     execute: async (input) =>
       run(() => {
-        const value = readRecord(input, 'knolo_cortex_verify');
-        const question = omitted(value.question) ? undefined : value.question;
+        const value = readClosedRecord(
+          input,
+          'knolo_cortex_verify',
+          CORTEX_VERIFY_KEYS
+        );
+        const rawQuestion = ownValue(value, 'question');
+        const question = omitted(rawQuestion) ? undefined : rawQuestion;
         return verifyCortexEvidence({
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
+          mountId: requireIdentifier(ownValue(value, 'mountId'), 'mountId'),
           ...(question === undefined
             ? {}
             : { question: requireText(question, 'question') }),
-          answer: readRecord(value.answer, 'answer'),
+          answer: readRecord(ownValue(value, 'answer'), 'Cortex answer'),
         });
       }),
   });
@@ -407,6 +572,12 @@ export async function loadKnoloOpenAIAgentsConfigFile(
   filePath: string
 ): Promise<KnoloOpenAIAgentsConfig> {
   try {
+    if (typeof filePath !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo config path must be absolute.'
+      );
+    }
     return await readKnoloOpenAIAgentsConfigFile(filePath);
   } catch (error) {
     throw toolFailure(error);
