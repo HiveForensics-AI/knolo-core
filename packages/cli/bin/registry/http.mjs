@@ -10,10 +10,46 @@ const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -23,7 +59,11 @@ function isPlainRecord(value) {
       if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -118,10 +158,15 @@ function mergeHeaders(defaults, incoming) {
 }
 
 function ownString(obj, key) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined;
-  if (!Object.hasOwn(obj, key)) return undefined;
-  const value = obj[key];
-  return typeof value === 'string' && value ? value : undefined;
+  if (!obj || typeof obj !== 'object') return undefined;
+  try {
+    if (Array.isArray(obj)) return undefined;
+    if (!Object.hasOwn(obj, key)) return undefined;
+    const value = obj[key];
+    return typeof value === 'string' && value ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function normalizeOptions(options) {

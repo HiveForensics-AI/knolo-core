@@ -83,3 +83,67 @@ test('putBytes reads response.url once and handles plain options safely', async 
   assert.equal(urlReads, 1);
   assert.equal(res.url, 'https://blob.example/final');
 });
+
+test('getJson ignores revoked Proxy and prototype-stripped WeakRef, FinalizationRegistry, Promise, and Error options', async () => {
+  const originalFetch = globalThis.fetch;
+  let globalCalls = 0;
+  let exoticCalls = 0;
+  const exoticFetch = async () => {
+    exoticCalls += 1;
+    return { ok: true, status: 200, text: async () => '{"source":"exotic"}' };
+  };
+  globalThis.fetch = async () => {
+    globalCalls += 1;
+    return { ok: true, status: 200, text: async () => '{"source":"global"}' };
+  };
+
+  try {
+    const { proxy: revokedOpts, revoke } = Proxy.revocable(
+      { fetchImpl: exoticFetch },
+      {}
+    );
+    revoke();
+
+    const strippedWeakRef = Object.assign(
+      Object.setPrototypeOf(new WeakRef({}), null),
+      { fetchImpl: exoticFetch }
+    );
+    const strippedRegistry = Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      { fetchImpl: exoticFetch }
+    );
+    const strippedPromise = Object.assign(
+      Object.setPrototypeOf(Promise.resolve(1), null),
+      { fetchImpl: exoticFetch }
+    );
+    const strippedRejected = Object.assign(
+      Object.setPrototypeOf(Promise.reject(new Error('silent')), null),
+      { fetchImpl: exoticFetch }
+    );
+    Promise.prototype.then.call(
+      strippedRejected,
+      () => {},
+      () => {}
+    );
+    const strippedError = Object.assign(
+      Object.setPrototypeOf(new Error('boom'), null),
+      { fetchImpl: exoticFetch }
+    );
+
+    for (const badOpts of [
+      revokedOpts,
+      strippedWeakRef,
+      strippedRegistry,
+      strippedPromise,
+      strippedRejected,
+      strippedError,
+    ]) {
+      const body = await getJson('https://hub.example/api/v1/packs', badOpts);
+      assert.deepEqual(body, { source: 'global' });
+    }
+    assert.equal(exoticCalls, 0);
+    assert.equal(globalCalls, 6);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
