@@ -8,13 +8,189 @@ import { SEED_STOP } from './lexicon.mjs';
 const SUPPORT = new Set(['supports', 'permits', 'requires', 'equivalent']);
 const OPPOSITION = new Set(['prohibits', 'contradicts']);
 const QUALIFIER = new Set(['qualifies', 'excepts']);
-const TEMPORAL = new Set(['valid_before', 'valid_after', 'applies_to', 'supersedes', 'overrides']);
+const TEMPORAL = new Set([
+  'valid_before',
+  'valid_after',
+  'applies_to',
+  'supersedes',
+  'overrides',
+]);
 const HAS_OWN = Object.prototype.hasOwnProperty;
 
+const __KNOLO_ARRAY_IS_ARRAY = Array.isArray;
+const __KNOLO_OBJ_GET_PROTO = Object.getPrototypeOf;
+const __KNOLO_OBJ_TO_STRING = Object.prototype.toString;
+const __KNOLO_HAS_OWN = Object.prototype.hasOwnProperty;
+const __KNOLO_DATE_VALUE_OF = Date.prototype.valueOf;
+const __KNOLO_MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const __KNOLO_SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const __KNOLO_REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const __KNOLO_AB_LEN_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_DV_LEN_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_TA_TAG_GET = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const __KNOLO_SAB_LEN_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const __KNOLO_PROMISE_THEN = Promise.prototype.then;
+const __KNOLO_WEAK_MAP_HAS = WeakMap.prototype.has;
+const __KNOLO_WEAK_SET_HAS = WeakSet.prototype.has;
+const __KNOLO_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const __KNOLO_FINAL_REG_UNREG =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const __KNOLO_BOOL_VAL = Boolean.prototype.valueOf;
+const __KNOLO_NUM_VAL = Number.prototype.valueOf;
+const __KNOLO_STR_VAL = String.prototype.valueOf;
+const __KNOLO_BIGINT_VAL = BigInt.prototype.valueOf;
+const __KNOLO_SYM_VAL = Symbol.prototype.valueOf;
+const __KNOLO_ERR_IS_ERR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const __KNOLO_NOOP = () => {};
+
+function __knoloHasExoticBrand(value) {
+  if (__KNOLO_ERR_IS_ERR !== undefined) {
+    try {
+      if (__KNOLO_ERR_IS_ERR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
+  try {
+    __KNOLO_DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  if (__KNOLO_REGEXP_SOURCE_GET !== undefined) {
+    try {
+      __KNOLO_REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_MAP_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_MAP_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SET_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_SET_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_AB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_AB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SAB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_SAB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_DV_LEN_GET !== undefined) {
+    try {
+      __KNOLO_DV_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_TA_TAG_GET !== undefined) {
+    try {
+      if (__KNOLO_TA_TAG_GET.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_PROMISE_THEN.call(value, __KNOLO_NOOP, __KNOLO_NOOP);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (__KNOLO_WEAK_REF_DEREF !== undefined) {
+    try {
+      __KNOLO_WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_FINAL_REG_UNREG !== undefined) {
+    try {
+      __KNOLO_FINAL_REG_UNREG.call(value, value);
+      return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_BOOL_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_NUM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_STR_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_BIGINT_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_SYM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    if (__KNOLO_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (__KNOLO_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') return false;
+  let proto;
+  try {
+    if (__KNOLO_ARRAY_IS_ARRAY(value)) return false;
+    proto = __KNOLO_OBJ_GET_PROTO(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !__knoloHasExoticBrand(value);
 }
 
 function ownProp(record, key) {
@@ -32,7 +208,12 @@ function tokensOf(text, tokenize) {
   }
   const out = [];
   for (const token of raw) {
-    if (token && typeof token === 'object' && typeof token.term === 'string' && token.term.length > 0) {
+    if (
+      token &&
+      typeof token === 'object' &&
+      typeof token.term === 'string' &&
+      token.term.length > 0
+    ) {
       out.push(token.term);
     }
   }
@@ -42,7 +223,11 @@ function tokensOf(text, tokenize) {
 function hasPhrase(tokens, phrase) {
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
-  outer: for (let index = 0; index <= tokens.length - parts.length; index += 1) {
+  outer: for (
+    let index = 0;
+    index <= tokens.length - parts.length;
+    index += 1
+  ) {
     for (let offset = 0; offset < parts.length; offset += 1) {
       if (tokens[index + offset] !== parts[offset]) continue outer;
     }
@@ -52,15 +237,20 @@ function hasPhrase(tokens, phrase) {
 }
 
 function contentTokens(text, tokenize) {
-  return tokensOf(text, tokenize).filter((token) => token.length >= 4 && !SEED_STOP.has(token));
+  return tokensOf(text, tokenize).filter(
+    (token) => token.length >= 4 && !SEED_STOP.has(token)
+  );
 }
 
 function frontiersOf(relations) {
   const out = [];
   if (relations.some((relation) => SUPPORT.has(relation))) out.push('support');
-  if (relations.some((relation) => OPPOSITION.has(relation))) out.push('opposition');
-  if (relations.some((relation) => QUALIFIER.has(relation))) out.push('qualifier');
-  if (relations.some((relation) => TEMPORAL.has(relation))) out.push('temporal');
+  if (relations.some((relation) => OPPOSITION.has(relation)))
+    out.push('opposition');
+  if (relations.some((relation) => QUALIFIER.has(relation)))
+    out.push('qualifier');
+  if (relations.some((relation) => TEMPORAL.has(relation)))
+    out.push('temporal');
   return out;
 }
 
@@ -94,7 +284,9 @@ export function activate(query, artifact, tokenize, flags = {}) {
 
   const queryTokens = tokensOf(query, tokenize);
   const querySet = new Set(queryTokens);
-  const rawClaims = isPlainRecord(artifact) ? ownProp(artifact, 'claims') : undefined;
+  const rawClaims = isPlainRecord(artifact)
+    ? ownProp(artifact, 'claims')
+    : undefined;
   const claims = (Array.isArray(rawClaims) ? rawClaims : []).filter(
     (claim) => isPlainRecord(claim) && typeof ownProp(claim, 'id') === 'string'
   );
@@ -102,7 +294,9 @@ export function activate(query, artifact, tokenize, flags = {}) {
   const outgoing = new Map();
   const incoming = new Map();
   const claimRelations = new Map();
-  const rawEdges = isPlainRecord(artifact) ? ownProp(artifact, 'edges') : undefined;
+  const rawEdges = isPlainRecord(artifact)
+    ? ownProp(artifact, 'edges')
+    : undefined;
   for (const edge of Array.isArray(rawEdges) ? rawEdges : []) {
     if (
       !isPlainRecord(edge) ||
@@ -116,7 +310,8 @@ export function activate(query, artifact, tokenize, flags = {}) {
       (!useExceptions && QUALIFIER.has(edge.relation)) ||
       (!useTemporal && TEMPORAL.has(edge.relation));
     if (!droppedFamily) {
-      if (!claimRelations.has(edge.from)) claimRelations.set(edge.from, new Set());
+      if (!claimRelations.has(edge.from))
+        claimRelations.set(edge.from, new Set());
       claimRelations.get(edge.from).add(edge.relation);
     }
     if (!useTyped || droppedFamily) continue;
@@ -139,10 +334,16 @@ export function activate(query, artifact, tokenize, flags = {}) {
         } else if (querySet.has(alias)) score += 2;
       }
     }
-    const subject = typeof ownProp(claim, 'subject') === 'string' ? claim.subject : '';
-    const object = typeof ownProp(claim, 'object') === 'string' ? claim.object : '';
-    const predicate = typeof ownProp(claim, 'predicate') === 'string' ? claim.predicate : '';
-    for (const token of contentTokens(`${subject} ${object} ${predicate}`, tokenize)) {
+    const subject =
+      typeof ownProp(claim, 'subject') === 'string' ? claim.subject : '';
+    const object =
+      typeof ownProp(claim, 'object') === 'string' ? claim.object : '';
+    const predicate =
+      typeof ownProp(claim, 'predicate') === 'string' ? claim.predicate : '';
+    for (const token of contentTokens(
+      `${subject} ${object} ${predicate}`,
+      tokenize
+    )) {
       if (querySet.has(token)) score += 1;
     }
     if (score > 0) {
@@ -153,7 +354,11 @@ export function activate(query, artifact, tokenize, flags = {}) {
   seeds.sort(compareCodeUnit);
 
   const visited = new Set(seeds);
-  const queue = seeds.map((id) => ({ id, depth: 0, score: seedScore.get(id) ?? 0 }));
+  const queue = seeds.map((id) => ({
+    id,
+    depth: 0,
+    score: seedScore.get(id) ?? 0,
+  }));
   let cursor = 0;
   while (cursor < queue.length) {
     const current = queue[cursor];
@@ -163,7 +368,11 @@ export function activate(query, artifact, tokenize, flags = {}) {
     for (const edge of nodeEdges) {
       if (!visited.has(edge.to)) {
         visited.add(edge.to);
-        queue.push({ id: edge.to, depth: current.depth + 1, score: current.score });
+        queue.push({
+          id: edge.to,
+          depth: current.depth + 1,
+          score: current.score,
+        });
       }
     }
     if (!useReverse) continue;
@@ -171,12 +380,21 @@ export function activate(query, artifact, tokenize, flags = {}) {
     for (const edge of reverseEdges) {
       if (!visited.has(edge.from)) {
         visited.add(edge.from);
-        queue.push({ id: edge.from, depth: current.depth + 1, score: current.score });
+        queue.push({
+          id: edge.from,
+          depth: current.depth + 1,
+          score: current.score,
+        });
       }
     }
   }
 
-  const buckets = { support: new Map(), opposition: new Map(), qualifier: new Map(), temporal: new Map() };
+  const buckets = {
+    support: new Map(),
+    opposition: new Map(),
+    qualifier: new Map(),
+    temporal: new Map(),
+  };
   for (const item of queue) {
     const claim = byId.get(item.id);
     if (!claim) continue;
@@ -187,12 +405,16 @@ export function activate(query, artifact, tokenize, flags = {}) {
       for (const evidenceId of Array.isArray(evidenceIds) ? evidenceIds : []) {
         if (typeof evidenceId !== 'string' || evidenceId.length === 0) continue;
         const previous = buckets[frontier].get(evidenceId);
-        if (previous === undefined || item.score > previous) buckets[frontier].set(evidenceId, item.score);
+        if (previous === undefined || item.score > previous)
+          buckets[frontier].set(evidenceId, item.score);
       }
     }
   }
 
-  const sortIds = (map) => [...map.entries()].sort((a, b) => b[1] - a[1] || compareCodeUnit(a[0], b[0])).map(([id]) => id);
+  const sortIds = (map) =>
+    [...map.entries()]
+      .sort((a, b) => b[1] - a[1] || compareCodeUnit(a[0], b[0]))
+      .map(([id]) => id);
   const frontiers = {
     support: sortIds(buckets.support),
     opposition: sortIds(buckets.opposition),
