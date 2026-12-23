@@ -150,16 +150,12 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
 }
 
 function safeErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    try {
+  try {
+    if (error instanceof Error) {
       return typeof error.message === 'string'
         ? error.message
         : String(error.message);
-    } catch {
-      return 'unknown error';
     }
-  }
-  try {
     return String(error);
   } catch {
     return 'unknown error';

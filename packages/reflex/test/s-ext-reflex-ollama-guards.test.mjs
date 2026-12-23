@@ -114,6 +114,26 @@ test('createOllamaReflexAdapterV1 preserves error cause, guards throwing error g
       err.message.includes('unknown error')
   );
 
+  const { proxy: revokedErr, revoke: revokeErr } = Proxy.revocable(
+    new Error('revoked'),
+    {}
+  );
+  revokeErr();
+  const revokedAdapter = createOllamaReflexAdapterV1({
+    modelId: 'llama',
+    fetchImpl: async () => {
+      throw revokedErr;
+    },
+    judge: okJudge,
+  });
+  await assert.rejects(
+    () => revokedAdapter.run({ query: 'q', context: 'c', selectedAtomIds: [] }),
+    (err) =>
+      err instanceof Error &&
+      err.cause === revokedErr &&
+      err.message.includes('unknown error')
+  );
+
   const badJudgeAdapter = createOllamaReflexAdapterV1({
     modelId: 'llama',
     fetchImpl: async () =>
