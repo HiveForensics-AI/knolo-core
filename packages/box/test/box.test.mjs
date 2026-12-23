@@ -72,6 +72,27 @@ async function tempHome() {
   return mkdtemp(path.join(os.tmpdir(), 'knolo-box-'));
 }
 
+function isWinSymlinkDenied(error) {
+  return (
+    process.platform === 'win32' &&
+    ['EPERM', 'EACCES', 'ENOSYS'].includes(error?.code)
+  );
+}
+
+async function linkDirectory(target, link) {
+  try {
+    await symlink(target, link, 'dir');
+  } catch (error) {
+    if (
+      process.platform !== 'win32' ||
+      !['EPERM', 'EACCES', 'ENOSYS', 'EINVAL'].includes(error?.code)
+    ) {
+      throw error;
+    }
+    await symlink(path.resolve(path.dirname(link), target), link, 'junction');
+  }
+}
+
 async function indexedText(output) {
   const names = (await readdir(output)).filter((name) => name.endsWith('.v5'));
   const parts = [];
@@ -820,7 +841,7 @@ test('a grokHome reached through a symlink labels sources like the real path', a
     await mkdir(skillDir, { recursive: true });
     await writeFile(path.join(skillDir, 'SKILL.md'), 'linked home note\n');
     const link = path.join(home, 'link');
-    await symlink(grok, link, 'dir');
+    await linkDirectory(grok, link);
     const digest = (grokHome) =>
       box.digestScopeSources({
         scope: 'skills',
@@ -941,8 +962,12 @@ test('a symlink into a denied directory is not indexed', async () => {
     const logs = path.join(notes, 'logs');
     await mkdir(logs, { recursive: true });
     await writeFile(path.join(logs, 'secret.md'), 'SYMLINK_LOG_SECRET\n');
-    await symlink('logs', path.join(notes, 'archive'));
-    await symlink(path.join(logs, 'secret.md'), path.join(notes, 'alias.md'));
+    await linkDirectory('logs', path.join(notes, 'archive'));
+    try {
+      await symlink(path.join(logs, 'secret.md'), path.join(notes, 'alias.md'));
+    } catch (error) {
+      if (!isWinSymlinkDenied(error)) throw error;
+    }
     await writeFile(path.join(notes, 'ok.md'), 'SYMLINK_OK_PHRASE\n');
     const config = {
       output: path.join(home, 'out'),
@@ -1402,8 +1427,11 @@ async function writeSkillTree(root) {
 async function linkSkillTree(home, name, target) {
   const parent = path.join(home, name);
   await mkdir(parent, { recursive: true });
-  await symlink(path.join(target, 'workflows'), path.join(parent, 'workflows'));
-  await symlink(
+  await linkDirectory(
+    path.join(target, 'workflows'),
+    path.join(parent, 'workflows')
+  );
+  await linkDirectory(
     path.join(target, 'managed-skills'),
     path.join(parent, 'managed-skills')
   );
@@ -1815,7 +1843,7 @@ test('init does not mount a memory directory that resolves to a denied path', as
     await writeSkillTree(path.join(home, 'agent-data'));
     const hidden = path.join(home, 'secrets', 'memory-v2');
     await mkdir(hidden, { recursive: true });
-    await symlink(hidden, path.join(home, 'agent-data', 'memory-v2'));
+    await linkDirectory(hidden, path.join(home, 'agent-data', 'memory-v2'));
     const result = await initBox({
       configPath: path.join(home, 'box.json'),
       roots: [home],
@@ -2376,7 +2404,7 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
     const linkedHome = await tempHome();
     const store = path.join(linkedHome, 'sand-data');
     await writeSkillTree(store);
-    await symlink(store, path.join(linkedHome, 'agent-data'));
+    await linkDirectory(store, path.join(linkedHome, 'agent-data'));
     const viaLink = await initBox({
       configPath: path.join(linkedHome, 'link.json'),
       roots: [path.join(linkedHome, 'agent-data')],
@@ -2797,7 +2825,7 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
-test('an intra-root file symlink and overlapping roots index a file once', async () => {
+test('an intra-root file symlink and overlapping roots index a file once', async (t) => {
   const home = await tempHome();
   try {
     const notes = path.join(home, 'notes');
@@ -2821,7 +2849,15 @@ test('an intra-root file symlink and overlapping roots index a file once', async
       new Date('2026-11-12T00:00:00.000Z')
     );
 
-    await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    try {
+      await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    } catch (error) {
+      if (isWinSymlinkDenied(error)) {
+        t.skip('symlink privilege unavailable on Windows');
+        return;
+      }
+      throw error;
+    }
     const dupOutput = path.join(home, 'out-dup');
     const dupPins = await buildBox(
       {
@@ -2927,7 +2963,7 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
-test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+test('overlapping transcript roots and a symlinked summary index a session once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -2945,7 +2981,15 @@ test('overlapping transcript roots and a symlinked summary index a session once'
       path.join(sessionDir, 'chat_history.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'DEDUPE_SESSION_TURN' })}\n`
     );
-    await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+    try {
+      await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+    } catch (error) {
+      if (isWinSymlinkDenied(error)) {
+        t.skip('symlink privilege unavailable on Windows');
+        return;
+      }
+      throw error;
+    }
 
     const output = path.join(home, 'out');
     await buildBox(
@@ -3043,7 +3087,7 @@ function makeTestSkillImage(phrase, scope) {
   });
 }
 
-test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async (t) => {
   const home = await tempHome();
   try {
     const skillsRoot = path.join(home, 'skills');
@@ -3089,10 +3133,18 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
       path.join(outsideEscapeSkill, 'SKILL.md'),
       '# Outside escape\n\nOUTSIDE_ESCAPE_SKILL_MD\n'
     );
-    await symlink(
-      path.join(outsideDir, 'outside.v5'),
-      path.join(outsideEscapeSkill, 'knowledge.v5')
-    );
+    try {
+      await symlink(
+        path.join(outsideDir, 'outside.v5'),
+        path.join(outsideEscapeSkill, 'knowledge.v5')
+      );
+    } catch (error) {
+      if (isWinSymlinkDenied(error)) {
+        t.skip('symlink privilege unavailable on Windows');
+        return;
+      }
+      throw error;
+    }
     await writeFile(
       path.join(outsideEscapeSkill, 'policy.json'),
       '{"version":1}\n'
@@ -3241,7 +3293,7 @@ test('a bundled skill image carrying private memory or transcripts chunks is ref
   }
 });
 
-test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -3296,10 +3348,18 @@ test('transcript chat_history.jsonl symlinks outside the scope root or into deni
       );
     }
 
-    await symlink(
-      path.join(outsideDir, 'outside.jsonl'),
-      path.join(sOutside, 'chat_history.jsonl')
-    );
+    try {
+      await symlink(
+        path.join(outsideDir, 'outside.jsonl'),
+        path.join(sOutside, 'chat_history.jsonl')
+      );
+    } catch (error) {
+      if (isWinSymlinkDenied(error)) {
+        t.skip('symlink privilege unavailable on Windows');
+        return;
+      }
+      throw error;
+    }
     await writeFile(
       path.join(sDeniedFile, 'updates.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'UPDATES_JSONL_SYMLINK_SECRET' })}\n`

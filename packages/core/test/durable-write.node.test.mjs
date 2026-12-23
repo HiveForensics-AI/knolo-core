@@ -77,7 +77,7 @@ test('a failed durable write keeps the target and removes the temp file', () => 
   });
 });
 
-test('durable writes use unique exclusive temp handles without following predictable symlinks', () => {
+test('durable writes use unique exclusive temp handles without following predictable symlinks', (t) => {
   withDir((dir) => {
     const file = path.join(dir, 'state.bin');
     const sentinel = path.join(dir, 'sentinel.txt');
@@ -85,7 +85,18 @@ test('durable writes use unique exclusive temp handles without following predict
 
     const fixedNow = 1700000000000;
     const predictableTmp = `${file}.${process.pid}.${fixedNow}.tmp`;
-    fs.symlinkSync(sentinel, predictableTmp);
+    try {
+      fs.symlinkSync(sentinel, predictableTmp);
+    } catch (error) {
+      if (
+        process.platform === 'win32' &&
+        (error?.code === 'EPERM' || error?.code === 'EACCES' || error?.code === 'ENOSYS')
+      ) {
+        t.skip('symlink privilege unavailable on Windows');
+        return;
+      }
+      throw error;
+    }
 
     const origNow = Date.now;
     const origOpenSync = fs.openSync;

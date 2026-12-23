@@ -42,9 +42,32 @@ const cliPath = path.resolve(
 // absolute bash path instead of relying on PATH.
 function bashPath() {
   if (process.platform !== 'win32') return 'bash';
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    const candidate = path.join(dir, 'bash.exe');
-    if (existsSync(candidate)) return candidate;
+  const pathDirs = String(process.env.PATH || '')
+    .split(path.delimiter)
+    .filter(Boolean);
+  for (const dir of pathDirs) {
+    if (/\\system32$/i.test(dir)) continue;
+    const direct = path.join(dir, 'bash.exe');
+    if (existsSync(direct)) return direct;
+    if (existsSync(path.join(dir, 'git.exe'))) {
+      for (const rel of ['../bin/bash.exe', '../usr/bin/bash.exe']) {
+        const fromGit = path.resolve(dir, rel);
+        if (existsSync(fromGit)) return fromGit;
+      }
+    }
+  }
+  const roots = [
+    process.env.ProgramFiles,
+    process.env.ProgramW6432,
+    process.env['ProgramFiles(x86)'],
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
+    'C:\\Program Files',
+  ].filter(Boolean);
+  for (const root of roots) {
+    for (const sub of ['Git\\bin\\bash.exe', 'Git\\usr\\bin\\bash.exe']) {
+      const candidate = path.join(root, sub);
+      if (existsSync(candidate)) return candidate;
+    }
   }
   return 'bash';
 }
@@ -445,13 +468,26 @@ test('ignored knowledge names and host wording stay out of the image', (t) => {
   const ignored = run(['skill', 'check', skillDir, '--json'], root);
   assert.equal(ignored.status, 0, ignored.stderr);
   assert.equal(JSON.parse(ignored.stdout).hits, 0);
-  symlinkSync(
-    path.join(skillDir, 'knowledge', 'notes.bin'),
-    path.join(skillDir, 'knowledge', 'link.md')
-  );
-  const linked = run(['skill', 'check', skillDir], root);
-  assert.notEqual(linked.status, 0);
-  assert.match(linked.stderr, /symlink/);
+  let createdFileSymlink = false;
+  try {
+    symlinkSync(
+      path.join(skillDir, 'knowledge', 'notes.bin'),
+      path.join(skillDir, 'knowledge', 'link.md')
+    );
+    createdFileSymlink = true;
+  } catch (error) {
+    if (
+      process.platform !== 'win32' ||
+      !['EPERM', 'EACCES', 'ENOSYS'].includes(error?.code)
+    ) {
+      throw error;
+    }
+  }
+  if (createdFileSymlink) {
+    const linked = run(['skill', 'check', skillDir], root);
+    assert.notEqual(linked.status, 0);
+    assert.match(linked.stderr, /symlink/);
+  }
 
   writeFileSync(
     path.join(skillDir, 'SKILL.md'),
@@ -463,7 +499,7 @@ description: Refund approval workflows.
 ${receiptBody}
 `
   );
-  rmSync(path.join(skillDir, 'knowledge', 'link.md'));
+  rmSync(path.join(skillDir, 'knowledge', 'link.md'), { force: true });
   writeFileSync(
     path.join(skillDir, 'knowledge', 'policy.md'),
     'Annual enterprise refunds are issued after review.\n'
@@ -1050,7 +1086,7 @@ test('skill install defaults to ~/.knolo/skills and rebuilds once', async (t) =>
   const box = writeBox(
     bin,
     `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+printf '%s\\n' "$*" >> ${JSON.stringify(log.replaceAll('\\', '/'))}
 exit 0
 `
   );
@@ -1110,7 +1146,7 @@ exit 0
   writeFileSync(
     box,
     `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+printf '%s\\n' "$*" >> ${JSON.stringify(log.replaceAll('\\', '/'))}
 exit 3
 `
   );
@@ -1166,7 +1202,7 @@ test('skill install adds the hub skills root before rebuild', async () => {
   const box = writeBox(
     bin,
     `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+printf '%s\\n' "$*" >> ${JSON.stringify(log.replaceAll('\\', '/'))}
 exit 0
 `
   );
@@ -1194,7 +1230,18 @@ test('skill install writes the hub skills root as HOME spells it', async () => {
   const home = path.join(root, 'home');
   const bin = path.join(root, 'bin');
   mkdirSync(realHome);
-  symlinkSync(realHome, home, 'dir');
+  try {
+    symlinkSync(realHome, home, 'dir');
+  } catch (error) {
+    if (
+      process.platform === 'win32' &&
+      ['EPERM', 'EACCES', 'ENOSYS', 'EINVAL'].includes(error?.code)
+    ) {
+      symlinkSync(realHome, home, 'junction');
+    } else {
+      throw error;
+    }
+  }
   assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
   const packed = run(
     ['skill', 'pack', path.join(root, 'refund-policy'), '--out', 'pack', '--json'],
