@@ -1,6 +1,92 @@
 /** Internal VQF-1 unsigned integer primitives; no container integration yet. */
 export const MAX_U64 = (1n << 64n) - 1n;
 
+const REFLECT_APPLY = Reflect.apply;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_PUSH = Array.prototype.push;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_IS_EXTENSIBLE = Object.isExtensible;
+
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return Boolean(REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buffer, []));
+    } catch {
+      // SharedArrayBuffer or non-ArrayBuffer
+    }
+  }
+  try {
+    new Uint8Array(buffer as ArrayBuffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function asIntrinsicUint8View(value: unknown): Uint8Array {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !TYPED_ARRAY_TO_STRING_TAG ||
+    !TYPED_ARRAY_BUFFER ||
+    !TYPED_ARRAY_BYTE_OFFSET ||
+    !TYPED_ARRAY_BYTE_LENGTH
+  ) {
+    throw new TypeError('VQF varint buffer must be a Uint8Array.');
+  }
+  let tag: unknown;
+  try {
+    tag = REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []);
+  } catch {
+    throw new TypeError('VQF varint buffer must be a Uint8Array.');
+  }
+  if (tag !== 'Uint8Array') {
+    throw new TypeError('VQF varint buffer must be a Uint8Array.');
+  }
+  const buffer = REFLECT_APPLY(
+    TYPED_ARRAY_BUFFER,
+    value,
+    []
+  ) as ArrayBufferLike;
+  if (isDetachedArrayBuffer(buffer)) {
+    throw new TypeError('VQF varint Uint8Array buffer is detached.');
+  }
+  const byteOffset = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_OFFSET,
+    value,
+    []
+  ) as number;
+  const byteLength = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_LENGTH,
+    value,
+    []
+  ) as number;
+  return new Uint8Array(buffer, byteOffset, byteLength);
+}
+
 function isUnsignedSafeInteger(value: unknown): value is number {
   return (
     typeof value === 'number' &&
@@ -25,15 +111,42 @@ export function asU64(value: number | bigint): bigint {
 
 /** Appends a shortest-form unsigned LEB128; invalid values leave output intact. */
 export function writeUVarint(value: number | bigint, output: number[]): void {
-  if (!Array.isArray(output)) {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(output);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
     throw new TypeError('VQF varint output must be an array.');
   }
+  const lengthDesc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(output, 'length');
+  if (!OBJ_IS_EXTENSIBLE(output) || !lengthDesc || !lengthDesc.writable) {
+    throw new TypeError(
+      'VQF varint output array must be writable and extensible.'
+    );
+  }
+  const origLen = lengthDesc.value;
+  if (!isUnsignedSafeInteger(origLen)) {
+    throw new TypeError('VQF varint output array has an invalid length.');
+  }
   let remaining = asU64(value);
+  const encoded: number[] = [];
   do {
     const byte = Number(remaining & 0x7fn);
     remaining >>= 7n;
-    output.push(remaining === 0n ? byte : byte | 0x80);
+    encoded.push(remaining === 0n ? byte : byte | 0x80);
   } while (remaining !== 0n);
+  try {
+    REFLECT_APPLY(ARRAY_PUSH, output, encoded);
+  } catch (error) {
+    try {
+      output.length = origLen;
+    } catch {
+      // Best-effort rollback if the target array proxy refuses truncation.
+    }
+    throw error;
+  }
 }
 
 /** Reads at most ten bytes and rejects overflow and alternate representations. */
@@ -41,16 +154,14 @@ export function readUVarint(
   bytes: Uint8Array,
   offset: number
 ): { value: bigint; nextOffset: number } {
-  if (!(bytes instanceof Uint8Array)) {
-    throw new TypeError('VQF varint buffer must be a Uint8Array.');
-  }
-  if (!isUnsignedSafeInteger(offset) || offset > bytes.length) {
+  const view = asIntrinsicUint8View(bytes);
+  if (!isUnsignedSafeInteger(offset) || offset > view.length) {
     throw new RangeError('Invalid VQF varint offset.');
   }
   let value = 0n;
   for (let i = 0; i < 10; i++) {
-    if (offset + i >= bytes.length) throw new Error('Truncated VQF varint.');
-    const byte = bytes[offset + i];
+    if (offset + i >= view.length) throw new Error('Truncated VQF varint.');
+    const byte = view[offset + i];
     if (i === 9 && byte > 1) {
       throw new RangeError('VQF varint exceeds the unsigned 64-bit range.');
     }
