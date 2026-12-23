@@ -35,7 +35,11 @@ jobs:
 
 `cli-version` is required and must be an exact version. The action installs it with `npm install --global --ignore-scripts`. Node defaults to 20. `receipt-bundles` requires `@knolo/cli` 6.2.11 or later; other inputs can use earlier CLI versions that support their commands.
 
-Paths are newline-separated. `*` and `**` globs are expanded in the workspace. Pair fields use `=` and do not expand globs. `diff-base` diffs each selected pack against that git ref. The ref must already resolve to a commit in the checkout, so a shallow checkout needs `fetch-depth: 0` or an earlier fetch before `origin/main` can be used. A ref that is not a commit fails the job. A pack that is absent from a resolved ref is `changed`, or `fail` when `fail-on-diff` is true. `fail-on-diff` defaults to `false`, so a diff that reports changes is a `changed` row and does not fail the job until you set it to `true`.
+Paths are newline-separated. `*` and `**` globs are expanded in the workspace. Pair fields use `=` and do not expand globs.
+
+Within each path input, the action checks each resolved path once, in first-seen order. For example, selecting `dist/release.knolo` followed by `dist/*.knolo` verifies the release pack first and then the remaining matches. With `diff-base`, the release pack also gets just one diff. A glob with no matches still produces a failed check. Separate inputs and literal pairs are independent.
+
+`diff-base` diffs each selected pack against that git ref. The ref must already resolve to a commit in the checkout, so a shallow checkout needs `fetch-depth: 0` or an earlier fetch before `origin/main` can be used. A ref that is not a commit fails the job. A pack that is absent from a resolved ref is `changed`, or `fail` when `fail-on-diff` is true. `fail-on-diff` defaults to `false`, so a diff that reports changes is a `changed` row and does not fail the job until you set it to `true`.
 
 The job summary is a table of artifact, check, result, and root. `passed` is `true` or `false`. `results` is the path of a new JSON file for that step. Two steps in one job do not share it.
 
