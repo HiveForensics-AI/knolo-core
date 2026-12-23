@@ -59,6 +59,18 @@ export function defaultBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): BoxConfig {
+  if (typeof home !== 'string' || !home.trim() || home.includes('\0')) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Home directory must be a non-empty string without NUL bytes.'
+    );
+  }
+  if (
+    env !== undefined &&
+    (!env || typeof env !== 'object' || Array.isArray(env))
+  ) {
+    throw new BoxError('BOX_CONFIG', 'Environment must be an object.');
+  }
   const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
   if (envGrokHome && envGrokHome.includes('\0')) {
     throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
