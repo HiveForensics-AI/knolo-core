@@ -1,6 +1,8 @@
 //! Plan, graph, and anchor validation for the frozen `kar-1-research-1` evaluator.
 //! Indexes are execution-only. They are not hashed.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::kar::json::{digest_json, utf16_cmp, Json};
 
 pub const KAR_VERSION: &str = "kar-1-research-1";
@@ -238,24 +240,25 @@ pub fn prepare_graph(input: &Json) -> Option<Graph> {
         Json::Array(items) => items,
         _ => return None,
     };
-    let mut nodes = Vec::new();
+    let mut nodes = Vec::with_capacity(nodes_json.len());
+    let mut node_set: HashSet<&str> = HashSet::with_capacity(nodes_json.len());
     for item in nodes_json {
         let row = item.as_object()?;
         if !only_keys(row, &["id"]) {
             return None;
         }
         let id = item.get("id")?.as_str()?;
-        if id.is_empty() || nodes.iter().any(|existing| existing == id) {
+        if id.is_empty() || !node_set.insert(id) {
             return None;
         }
         nodes.push(id.to_string());
     }
-    let node_set = nodes.clone();
     let relations_json = match input.get("relations")? {
         Json::Array(items) => items,
         _ => return None,
     };
-    let mut relations = Vec::new();
+    let mut relations = Vec::with_capacity(relations_json.len());
+    let mut relation_ids: HashSet<&str> = HashSet::with_capacity(relations_json.len());
     for item in relations_json {
         let row = item.as_object()?;
         if !only_keys(row, &["id", "from", "relation", "to"]) {
@@ -265,15 +268,10 @@ pub fn prepare_graph(input: &Json) -> Option<Graph> {
         let from = item.get("from")?.as_str()?;
         let relation = item.get("relation")?.as_str()?;
         let to = item.get("to")?.as_str()?;
-        if id.is_empty()
-            || relation.is_empty()
-            || relations
-                .iter()
-                .any(|existing: &Relation| existing.id == id)
-        {
+        if id.is_empty() || relation.is_empty() || !relation_ids.insert(id) {
             return None;
         }
-        if !node_set.iter().any(|node| node == from) || !node_set.iter().any(|node| node == to) {
+        if !node_set.contains(from) || !node_set.contains(to) {
             return None;
         }
         relations.push(Relation {
@@ -287,9 +285,10 @@ pub fn prepare_graph(input: &Json) -> Option<Graph> {
         Json::Array(items) => items,
         _ => return None,
     };
-    let mut bindings = Vec::new();
+    let mut bindings = Vec::with_capacity(bindings_json.len());
+    let mut binding_ids: HashSet<&str> = HashSet::with_capacity(bindings_json.len());
     for item in bindings_json {
-        bindings.push(normalize_binding(item, &node_set, &bindings)?);
+        bindings.push(normalize_binding(item, &node_set, &mut binding_ids)?);
     }
     nodes.sort_by(|left, right| utf16_cmp(left, right));
     relations.sort_by(|left, right| utf16_cmp(&left.id, &right.id));
@@ -304,7 +303,11 @@ pub fn prepare_graph(input: &Json) -> Option<Graph> {
     })
 }
 
-fn normalize_binding(item: &Json, nodes: &[String], bindings: &[Binding]) -> Option<Binding> {
+fn normalize_binding<'a>(
+    item: &'a Json,
+    nodes: &HashSet<&str>,
+    binding_ids: &mut HashSet<&'a str>,
+) -> Option<Binding> {
     let row = item.as_object()?;
     if !only_keys(
         row,
@@ -327,8 +330,8 @@ fn normalize_binding(item: &Json, nodes: &[String], bindings: &[Binding]) -> Opt
     let evidence_id = item.get("evidenceId")?.as_str()?;
     if id.is_empty()
         || evidence_id.is_empty()
-        || bindings.iter().any(|existing| existing.id == id)
-        || !nodes.iter().any(|node| node == node_id)
+        || !nodes.contains(node_id)
+        || !binding_ids.insert(id)
     {
         return None;
     }
@@ -336,10 +339,11 @@ fn normalize_binding(item: &Json, nodes: &[String], bindings: &[Binding]) -> Opt
         Json::Array(items) => items,
         _ => return None,
     };
-    let mut requirements = Vec::new();
+    let mut requirements = Vec::with_capacity(requirements_json.len());
+    let mut seen_reqs: HashSet<&str> = HashSet::with_capacity(requirements_json.len());
     for requirement in requirements_json {
         let text = requirement.as_str()?;
-        if text.is_empty() || requirements.iter().any(|existing| existing == text) {
+        if text.is_empty() || !seen_reqs.insert(text) {
             return None;
         }
         requirements.push(text.to_string());
@@ -347,7 +351,9 @@ fn normalize_binding(item: &Json, nodes: &[String], bindings: &[Binding]) -> Opt
     requirements.sort_by(|left, right| utf16_cmp(left, right));
     let authority = match item.get("authority") {
         None => None,
-        Some(Json::Int(value)) => Some(*value),
+        Some(Json::Int(value)) if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(value) => {
+            Some(*value)
+        }
         Some(_) => return None,
     };
     let unauthorized = match item.get("unauthorized") {
@@ -481,26 +487,41 @@ pub fn semantic_root_of(graph: &Graph) -> String {
 }
 
 pub fn unresolved_evidence(graph: &Graph, texts: &[(String, String)]) -> bool {
+    let known: HashSet<&str> = texts.iter().map(|(id, _)| id.as_str()).collect();
     graph
         .bindings
         .iter()
-        .any(|binding| texts.iter().all(|(id, _)| id != &binding.evidence_id))
+        .any(|binding| !known.contains(binding.evidence_id.as_str()))
 }
 
 pub fn build_indexes(graph: &Graph) -> Indexes {
     let mut relations_by_from: Vec<(String, Vec<Relation>)> = Vec::new();
+    let mut relations_idx: HashMap<&str, usize> = HashMap::new();
     for relation in &graph.relations {
-        push_group(&mut relations_by_from, &relation.from, relation.clone());
+        push_group_indexed(
+            &mut relations_by_from,
+            &mut relations_idx,
+            &relation.from,
+            relation.clone(),
+        );
     }
     for (_, list) in &mut relations_by_from {
         list.sort_by(|left, right| utf16_cmp(&left.id, &right.id));
     }
     let mut bindings_by_node: Vec<(String, Vec<Binding>)> = Vec::new();
+    let mut bindings_node_idx: HashMap<&str, usize> = HashMap::new();
     let mut bindings_by_evidence: Vec<(String, Vec<Binding>)> = Vec::new();
+    let mut bindings_ev_idx: HashMap<&str, usize> = HashMap::new();
     for binding in &graph.bindings {
-        push_group(&mut bindings_by_node, &binding.node_id, binding.clone());
-        push_group(
+        push_group_indexed(
+            &mut bindings_by_node,
+            &mut bindings_node_idx,
+            &binding.node_id,
+            binding.clone(),
+        );
+        push_group_indexed(
             &mut bindings_by_evidence,
+            &mut bindings_ev_idx,
             &binding.evidence_id,
             binding.clone(),
         );
@@ -513,10 +534,17 @@ pub fn build_indexes(graph: &Graph) -> Indexes {
     }
 }
 
-fn push_group<T>(groups: &mut Vec<(String, Vec<T>)>, key: &str, value: T) {
-    if let Some((_, list)) = groups.iter_mut().find(|(name, _)| name == key) {
-        list.push(value);
+fn push_group_indexed<'a, T>(
+    groups: &mut Vec<(String, Vec<T>)>,
+    index: &mut HashMap<&'a str, usize>,
+    key: &'a str,
+    value: T,
+) {
+    if let Some(&pos) = index.get(key) {
+        groups[pos].1.push(value);
     } else {
+        let pos = groups.len();
+        index.insert(key, pos);
         groups.push((key.to_string(), vec![value]));
     }
 }
@@ -876,10 +904,11 @@ fn string_list(input: &Json) -> Option<Vec<String>> {
         Json::Array(items) => items,
         _ => return None,
     };
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());
     for item in items {
         let text = item.as_str()?;
-        if text.is_empty() || out.iter().any(|existing| existing == text) {
+        if text.is_empty() || !seen.insert(text) {
             return None;
         }
         out.push(text.to_string());
@@ -934,16 +963,18 @@ pub fn resolve_anchor(
                     right.query_term.as_deref().unwrap_or(""),
                 )
             });
+            let known_nodes: HashSet<&str> = node_ids.iter().map(String::as_str).collect();
+            let mut seen_nodes: HashSet<&str> = HashSet::with_capacity(rows.len());
             let mut nodes = Vec::new();
             for row in &rows {
-                if !nodes.iter().any(|id| id == &row.node_id) {
+                if seen_nodes.insert(row.node_id.as_str()) {
                     nodes.push(row.node_id.clone());
                 }
             }
             nodes.sort_by(|left, right| utf16_cmp(left, right));
             let rejected = nodes
                 .iter()
-                .any(|id| !node_ids.iter().any(|node| node == id));
+                .any(|id| !known_nodes.contains(id.as_str()));
             (
                 AnchorCommitment {
                     mode: Some("supplied".into()),
@@ -958,14 +989,13 @@ pub fn resolve_anchor(
 }
 
 fn member_id_anchors(query: &str, node_ids: &[String]) -> Vec<String> {
+    let known: HashSet<&str> = node_ids.iter().map(String::as_str).collect();
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut found = Vec::new();
     for token in
         query.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == ':' || ch == '-'))
     {
-        if !token.is_empty()
-            && node_ids.iter().any(|id| id == token)
-            && !found.iter().any(|id| id == token)
-        {
+        if !token.is_empty() && known.contains(token) && seen.insert(token) {
             found.push(token.to_string());
         }
     }
@@ -1064,5 +1094,163 @@ mod tests {
         assert!(validate_plan(&plan_with(MAX_SAFE_INTEGER + 1, "null")).is_none());
         assert!(validate_plan(&plan_with(8, "-1")).is_some());
         assert!(validate_plan(&plan_with(8, "-9007199254740992")).is_none());
+    }
+
+    fn graph_with_authority(authority: &str) -> Json {
+        let root = format!("sha256-{}", "a".repeat(64));
+        parse_json(&format!(
+            r#"{{
+              "version": 1,
+              "knowledgeRoot": "{root}",
+              "provenance": {{"producer": "test"}},
+              "nodes": [{{"id": "n1"}}],
+              "relations": [],
+              "bindings": [{{
+                "id": "b1",
+                "nodeId": "n1",
+                "evidenceId": "ev1",
+                "requirements": [],
+                "authority": {authority}
+              }}]
+            }}"#
+        ))
+        .expect("graph json")
+    }
+
+    #[test]
+    fn binding_authority_rejects_unsafe_integers() {
+        assert!(prepare_graph(&graph_with_authority("9007199254740991")).is_some());
+        assert!(prepare_graph(&graph_with_authority("-9007199254740991")).is_some());
+        assert!(prepare_graph(&graph_with_authority("9007199254740992")).is_none());
+        assert!(prepare_graph(&graph_with_authority("-9007199254740992")).is_none());
+    }
+
+    #[test]
+    fn graph_preparation_indexing_and_anchor_resolution_scale_linearly() {
+        use std::time::Instant;
+        let count: usize = 4_000;
+        let root = format!("sha256-{}", "b".repeat(64));
+        let nodes = Json::Array(
+            (0..count)
+                .map(|i| Json::object(vec![("id", Json::String(format!("n{i}")))]))
+                .collect(),
+        );
+        let relations = Json::Array(
+            (0..count - 1)
+                .map(|i| {
+                    Json::object(vec![
+                        ("from", Json::String(format!("n{i}"))),
+                        ("id", Json::String(format!("r{i}"))),
+                        ("relation", Json::String("permits".to_string())),
+                        ("to", Json::String(format!("n{}", i + 1))),
+                    ])
+                })
+                .collect(),
+        );
+        let bindings = Json::Array(
+            (0..count)
+                .map(|i| {
+                    Json::object(vec![
+                        ("evidenceId", Json::String(format!("ev{i}"))),
+                        ("id", Json::String(format!("b{i}"))),
+                        ("nodeId", Json::String(format!("n{i}"))),
+                        ("requirements", Json::Array(vec![Json::String("req".to_string())])),
+                    ])
+                })
+                .collect(),
+        );
+        let graph_json = Json::object(vec![
+            ("bindings", bindings),
+            ("knowledgeRoot", Json::String(root)),
+            ("nodes", nodes),
+            ("provenance", Json::object(vec![("producer", Json::String("test".to_string()))])),
+            ("relations", relations),
+            ("version", Json::Int(1)),
+        ]);
+        let texts: Vec<(String, String)> = (0..count)
+            .map(|i| (format!("ev{i}"), "text".to_string()))
+            .collect();
+        let witness: Vec<WitnessRecord> = (0..count)
+            .map(|i| WitnessRecord {
+                node_id: format!("n{i}"),
+                query_term: None,
+            })
+            .collect();
+
+        let start = Instant::now();
+        let graph = prepare_graph(&graph_json).expect("valid graph");
+        assert!(!unresolved_evidence(&graph, &texts));
+        let indexes = build_indexes(&graph);
+        let (commitment, rejected) = resolve_anchor(
+            "query",
+            &indexes.node_ids,
+            &AnchorSpec::Supplied { witness },
+        );
+        let elapsed = start.elapsed();
+
+        assert!(!rejected);
+        assert_eq!(commitment.nodes.len(), count);
+        assert!(
+            elapsed.as_millis() < 4_000,
+            "graph prepare/index/anchor took {}ms for {count} items (expected linear < 4000ms)",
+            elapsed.as_millis()
+        );
+    }
+
+    #[test]
+    fn build_indexes_preserves_deterministic_group_order() {
+        let count: usize = 32;
+        let nodes: Vec<String> = (0..count).map(|i| format!("n{i:02}")).collect();
+        let relations: Vec<Relation> = (0..count - 1)
+            .map(|i| Relation {
+                id: format!("r{i:02}"),
+                from: format!("n{i:02}"),
+                relation: "permits".to_string(),
+                to: format!("n{:02}", i + 1),
+            })
+            .collect();
+        let bindings: Vec<Binding> = (0..count)
+            .map(|i| Binding {
+                id: format!("b{i:02}"),
+                node_id: format!("n{i:02}"),
+                evidence_id: format!("ev{i:02}"),
+                requirements: Vec::new(),
+                authority: None,
+                unauthorized: false,
+                valid_from: None,
+                valid_until: None,
+                provenance: None,
+            })
+            .collect();
+        let graph = Graph {
+            knowledge_root: format!("sha256-{}", "c".repeat(64)),
+            producer: "test".to_string(),
+            note: None,
+            nodes,
+            relations,
+            bindings,
+        };
+        let indexes = build_indexes(&graph);
+        let rel_keys: Vec<&str> = indexes
+            .relations_by_from
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let expected_rel: Vec<String> = (0..count - 1).map(|i| format!("n{i:02}")).collect();
+        assert_eq!(rel_keys, expected_rel.iter().map(String::as_str).collect::<Vec<_>>());
+        let node_keys: Vec<&str> = indexes
+            .bindings_by_node
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let expected_nodes: Vec<String> = (0..count).map(|i| format!("n{i:02}")).collect();
+        assert_eq!(node_keys, expected_nodes.iter().map(String::as_str).collect::<Vec<_>>());
+        let ev_keys: Vec<&str> = indexes
+            .bindings_by_evidence
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let expected_ev: Vec<String> = (0..count).map(|i| format!("ev{i:02}")).collect();
+        assert_eq!(ev_keys, expected_ev.iter().map(String::as_str).collect::<Vec<_>>());
     }
 }
