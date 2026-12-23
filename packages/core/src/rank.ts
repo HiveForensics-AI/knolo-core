@@ -46,10 +46,8 @@ const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
@@ -89,34 +87,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -125,7 +186,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -135,11 +201,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -151,7 +213,11 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
   return REFLECT_APPLY(HAS_OWN, value, [key]) ? value[key] : undefined;
 }
 
-function requireNonNegativeFinite(name: string, value: unknown, fallback: number): number {
+function requireNonNegativeFinite(
+  name: string,
+  value: unknown,
+  fallback: number
+): number {
   if (value === undefined) return fallback;
   if (
     typeof value !== 'number' ||
@@ -159,13 +225,24 @@ function requireNonNegativeFinite(name: string, value: unknown, fallback: number
     value < 0 ||
     Object.is(value, -0)
   ) {
-    throw new RangeError(`BM25L option ${name} must be a non-negative finite number.`);
+    throw new RangeError(
+      `BM25L option ${name} must be a non-negative finite number.`
+    );
   }
   return value;
 }
 
 export function rankBM25L(
-  candidates: Map<number, { tf: Map<number, number>; pos?: Map<number, number[]>; hasPhrase?: boolean; headingScore?: number; fieldScore?: number }>,
+  candidates: Map<
+    number,
+    {
+      tf: Map<number, number>;
+      pos?: Map<number, number[]>;
+      hasPhrase?: boolean;
+      headingScore?: number;
+      fieldScore?: number;
+    }
+  >,
   avgLen: number,
   docCount: number,
   dfs: Map<number, number>,
@@ -192,14 +269,21 @@ export function rankBM25L(
     0.6
   );
   const rawProximityBonus = ownField(opts, 'proximityBonus');
-  if (rawProximityBonus !== undefined && typeof rawProximityBonus !== 'function') {
+  if (
+    rawProximityBonus !== undefined &&
+    typeof rawProximityBonus !== 'function'
+  ) {
     throw new TypeError('BM25L option proximityBonus must be a function.');
   }
   const proximityBonus = rawProximityBonus as RankOptions['proximityBonus'];
   const safeAvgLen =
-    typeof avgLen === 'number' && Number.isFinite(avgLen) && avgLen > 0 ? avgLen : 1;
+    typeof avgLen === 'number' && Number.isFinite(avgLen) && avgLen > 0
+      ? avgLen
+      : 1;
   const safeDocCount =
-    typeof docCount === 'number' && Number.isFinite(docCount) && docCount > 0 ? docCount : 0;
+    typeof docCount === 'number' && Number.isFinite(docCount) && docCount > 0
+      ? docCount
+      : 0;
 
   let hasBlockTokenLens = false;
   if (blockTokenLens !== undefined) {
@@ -244,7 +328,10 @@ export function rankBM25L(
       if (typeof tf !== 'number' || !Number.isFinite(tf) || tf <= 0) continue;
       const rawDf = dfs.get(tid) ?? 0;
       const df = Math.min(
-        Math.max(0, typeof rawDf === 'number' && Number.isFinite(rawDf) ? rawDf : 0),
+        Math.max(
+          0,
+          typeof rawDf === 'number' && Number.isFinite(rawDf) ? rawDf : 0
+        ),
         safeDocCount
       );
       const idf = Math.log(1 + (safeDocCount - df + 0.5) / (df + 0.5));
@@ -267,10 +354,18 @@ export function rankBM25L(
       }
     }
     if (data.hasPhrase) score *= 1 + phraseBoost;
-    if (typeof data.headingScore === 'number' && Number.isFinite(data.headingScore) && data.headingScore > 0) {
+    if (
+      typeof data.headingScore === 'number' &&
+      Number.isFinite(data.headingScore) &&
+      data.headingScore > 0
+    ) {
       score *= 1 + headingBoost * data.headingScore;
     }
-    if (typeof data.fieldScore === 'number' && Number.isFinite(data.fieldScore) && data.fieldScore > 0) {
+    if (
+      typeof data.fieldScore === 'number' &&
+      Number.isFinite(data.fieldScore) &&
+      data.fieldScore > 0
+    ) {
       const clampedField = Math.min(1, data.fieldScore);
       score *= 1 + 0.2 * clampedField;
       // A v4 field can contain terms that are intentionally absent from the
