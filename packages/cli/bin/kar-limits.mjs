@@ -41,15 +41,23 @@ export function readBounded(file, maxBytes) {
     );
   }
   const resolved = resolveUserPath(file);
-  const preStat = statSync(resolved);
-  if (!preStat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
-  if (preStat.size > maxBytes) {
-    throw new Error(
-      `KAR_INPUT_TOO_LARGE: ${file} is ${preStat.size} bytes; limit is ${maxBytes}.`
-    );
-  }
   const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
-  const fd = openSync(resolved, openFlags);
+  let fd;
+  try {
+    fd = openSync(resolved, openFlags);
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined;
+    if (code === 'EISDIR' || code === 'EPERM') {
+      let info;
+      try {
+        info = statSync(resolved);
+      } catch {
+        throw error;
+      }
+      if (!info.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
+    }
+    throw error;
+  }
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
@@ -58,20 +66,20 @@ export function readBounded(file, maxBytes) {
         `KAR_INPUT_TOO_LARGE: ${file} is ${stat.size} bytes; limit is ${maxBytes}.`
       );
     }
+    const scratch = Buffer.alloc(Math.min(CHUNK_BYTES, maxBytes + 1));
     const chunks = [];
     let total = 0;
     while (true) {
-      const want = Math.min(CHUNK_BYTES, maxBytes - total + 1);
-      const buffer = Buffer.allocUnsafe(want);
-      const bytesRead = readSync(fd, buffer, 0, want, null);
-      if (bytesRead === 0) break;
+      const want = Math.min(scratch.length, maxBytes - total + 1);
+      const bytesRead = readSync(fd, scratch, 0, want, null);
+      if (bytesRead <= 0) break;
       total += bytesRead;
       if (total > maxBytes) {
         throw new Error(
           `KAR_INPUT_TOO_LARGE: ${file} exceeds limit of ${maxBytes} bytes.`
         );
       }
-      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
     }
     return Buffer.concat(chunks, total);
   } finally {
