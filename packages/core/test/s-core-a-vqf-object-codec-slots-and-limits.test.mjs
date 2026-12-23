@@ -15,7 +15,10 @@ function detachArrayBuffer(ab) {
 function makeLogicalObjectPayload() {
   const bytes = new TextEncoder().encode('hello object payload');
   const meta = { title: 'demo' };
-  const id = digestDomain('object', canonicalCbor({ kind: 'source', bytes, meta }));
+  const id = digestDomain(
+    'object',
+    canonicalCbor({ kind: 'source', bytes, meta })
+  );
   return canonicalCbor([{ id, kind: 'source', bytes, meta }]);
 }
 
@@ -47,8 +50,14 @@ test('object codec rejects exotic options/limits, inherited limits, non-boolean 
   ]) {
     assert.throws(() => encodeVqfObjectPayload(logical, bad), /plain object/i);
     assert.throws(() => decodeVqfObjectPayload(encoded, bad), /plain object/i);
-    assert.throws(() => encodeVqfObjectPayload(logical, { limits: bad }), /plain object/i);
-    assert.throws(() => decodeVqfObjectPayload(encoded, { limits: bad }), /plain object/i);
+    assert.throws(
+      () => encodeVqfObjectPayload(logical, { limits: bad }),
+      /plain object/i
+    );
+    assert.throws(
+      () => decodeVqfObjectPayload(encoded, { limits: bad }),
+      /plain object/i
+    );
   }
 
   for (const badSpan of ['true', 1, null, {}]) {
@@ -59,8 +68,13 @@ test('object codec rejects exotic options/limits, inherited limits, non-boolean 
   }
 
   const nullProto = Object.assign(Object.create(null), { maxObjects: 0 });
+  assert.throws(
+    () => encodeVqfObjectPayload(logical, { limits: Object.create(nullProto) }),
+    /plain object/i
+  );
   assert.equal(
-    encodeVqfObjectPayload(logical, { limits: Object.create(nullProto) }).statistics.objectCount,
+    encodeVqfObjectPayload(logical, { limits: Object.create(null) }).statistics
+      .objectCount,
     1
   );
 
@@ -112,5 +126,8 @@ test('object codec reads intrinsic Uint8Array slots, accepts cross-realm bytes, 
   assert.throws(() => decodeVqfObjectPayload(detachedPhysical), /detached/i);
 
   assert.throws(() => encodeVqfObjectPayload(new Uint16Array(4)), /bytes/i);
-  assert.throws(() => decodeVqfObjectPayload(Object.create(Uint8Array.prototype)), /bytes/i);
+  assert.throws(
+    () => decodeVqfObjectPayload(Object.create(Uint8Array.prototype)),
+    /bytes/i
+  );
 });
