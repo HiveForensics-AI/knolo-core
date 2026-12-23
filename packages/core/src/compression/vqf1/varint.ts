@@ -122,7 +122,9 @@ export function writeUVarint(value: number | bigint, output: number[]): void {
   }
   const lengthDesc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(output, 'length');
   if (!OBJ_IS_EXTENSIBLE(output) || !lengthDesc || !lengthDesc.writable) {
-    throw new TypeError('VQF varint output array must be writable and extensible.');
+    throw new TypeError(
+      'VQF varint output array must be writable and extensible.'
+    );
   }
   const origLen = lengthDesc.value;
   if (!isUnsignedSafeInteger(origLen)) {
