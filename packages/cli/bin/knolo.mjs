@@ -666,27 +666,45 @@ function copyDirectoryContents(sourceDir, targetDir) {
   }
 }
 
-function parseFlagArgs(args, { booleanFlags = [] } = {}) {
+function parseFlagArgs(
+  args,
+  { booleanFlags = [], allowedFlags = null, command = '' } = {}
+) {
   const positional = [];
   const flags = {};
   const booleanSet = new Set(booleanFlags);
+  const allowedSet = allowedFlags ? new Set(allowedFlags) : null;
+  const label = command ? ` for ${command}` : '';
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!arg.startsWith('--')) {
+      if (allowedSet && arg.startsWith('-') && arg.length > 1) {
+        throw createError(`Unknown flag${label}: ${arg}`);
+      }
       positional.push(arg);
       continue;
     }
 
     const name = arg.slice(2);
     if (!name) throw createError(`Unexpected flag: ${arg}`);
+    if (allowedSet && !allowedSet.has(name) && !booleanSet.has(name)) {
+      throw createError(`Unknown flag${label}: ${arg}`);
+    }
     if (booleanSet.has(name)) {
       flags[name] = true;
       continue;
     }
 
+    if (allowedSet && Object.hasOwn(flags, name)) {
+      throw createError(`Duplicate flag${label}: ${arg}`);
+    }
     const value = args[i + 1];
-    if (value === undefined || value.startsWith('--')) {
+    if (
+      value === undefined ||
+      (allowedSet && !value.trim()) ||
+      value.startsWith('--')
+    ) {
       throw createError(`Missing value for ${arg}`);
     }
     flags[name] = value;
@@ -880,7 +898,14 @@ function buildDocsFromFiles(files, rootDir) {
 }
 
 async function cmdIcpInit(args) {
-  const [targetDir] = args;
+  const { positional } = parseFlagArgs(args, {
+    allowedFlags: [],
+    command: 'icp init',
+  });
+  if (positional.length > 1) {
+    throw createError(`Unexpected argument for icp init: ${positional[1]}`);
+  }
+  const [targetDir] = positional;
   if (!targetDir) throw createError('Usage: knolo icp init <dir>');
 
   const templateDir = resolveIcpTemplateDir();
@@ -905,7 +930,15 @@ async function cmdIcpInit(args) {
 }
 
 async function cmdIcpBuildPack(core, args) {
-  const { positional, flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['out'],
+    command: 'icp build-pack',
+  });
+  if (positional.length > 1) {
+    throw createError(
+      `Unexpected argument for icp build-pack: ${positional[1]}`
+    );
+  }
   const docsDir = positional[0];
   if (!docsDir || !flags.out) {
     throw createError('Usage: knolo icp build-pack <docsDir> --out <file>');
@@ -937,7 +970,13 @@ function defaultPackLabel(packPath) {
 }
 
 async function cmdIcpUpload(args) {
-  const { positional, flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['canister', 'label'],
+    command: 'icp upload',
+  });
+  if (positional.length > 1) {
+    throw createError(`Unexpected argument for icp upload: ${positional[1]}`);
+  }
   const packFile = positional[0];
   if (!packFile || !flags.canister) {
     throw createError(
@@ -949,6 +988,10 @@ async function cmdIcpUpload(args) {
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
+    );
+  if (!statSync(packPath).isFile())
+    throw createError(
+      `Pack path is not a file: ${path.relative(process.cwd(), packPath)}.`
     );
 
   const label = flags.label || defaultPackLabel(packPath);
@@ -973,7 +1016,10 @@ async function cmdIcpUpload(args) {
 }
 
 async function cmdIcpQuery(args) {
-  const { positional, flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['canister', 'k'],
+    command: 'icp query',
+  });
   const question = positional.join(' ').trim();
   if (!question || !flags.canister) {
     throw createError(
@@ -1003,7 +1049,13 @@ async function cmdIcpQuery(args) {
 }
 
 async function cmdIcpHealth(args) {
-  const { flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['canister'],
+    command: 'icp health',
+  });
+  if (positional.length > 0) {
+    throw createError(`Unexpected argument for icp health: ${positional[0]}`);
+  }
   if (!flags.canister)
     throw createError('Usage: knolo icp health --canister <name-or-id>');
   runDfx(
@@ -1023,7 +1075,13 @@ async function cmdIcpHealth(args) {
 }
 
 async function cmdIcpInfo(args) {
-  const { flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['canister'],
+    command: 'icp info',
+  });
+  if (positional.length > 0) {
+    throw createError(`Unexpected argument for icp info: ${positional[0]}`);
+  }
   if (!flags.canister)
     throw createError('Usage: knolo icp info --canister <name-or-id>');
   runDfx(
@@ -1043,7 +1101,13 @@ async function cmdIcpInfo(args) {
 }
 
 async function cmdIcpClear(args) {
-  const { flags } = parseFlagArgs(args);
+  const { positional, flags } = parseFlagArgs(args, {
+    allowedFlags: ['canister'],
+    command: 'icp clear',
+  });
+  if (positional.length > 0) {
+    throw createError(`Unexpected argument for icp clear: ${positional[0]}`);
+  }
   if (!flags.canister)
     throw createError('Usage: knolo icp clear --canister <name-or-id>');
   runDfx(
