@@ -17,10 +17,22 @@ export function compare({ entry, base, isolated, combined }) {
     Array.isArray(isolated) && isolated.length >= 2,
     'need two or more isolated builds'
   );
-  const names = Object.keys(base).sort();
+  const keys = Object.keys(base).sort();
+  const names = keys.filter((key) => key !== '_metadata');
+  if (keys.includes('_metadata')) {
+    assert.ok(
+      Array.isArray(base._metadata?.trackedBundles),
+      'invalid snapshot metadata'
+    );
+  }
   assert.ok(names.includes(entry), 'missing root import');
   for (const build of [base, ...isolated, combined]) {
-    assert.deepEqual(Object.keys(build).sort(), names, 'different import sets');
+    assert.deepEqual(Object.keys(build).sort(), keys, 'different import sets');
+    assert.deepEqual(
+      build._metadata,
+      base._metadata,
+      'different snapshot metadata'
+    );
     for (const name of names) {
       for (const field of ['parsed', 'gzip']) {
         const n = build[name]?.[field];

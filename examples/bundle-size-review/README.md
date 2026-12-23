@@ -58,7 +58,7 @@ node examples/bundle-size-review/run.mjs --packages "$tools/node_modules/@knolo"
 ## Try another measurement
 
 [measurements.json](measurements.json) contains only local byte counts for
-the five imports that changed among 130. Two baseline runs agreed. The source
+the five imports that changed among 129. Two baseline runs agreed. The source
 was [Base UI at b90aefe](https://github.com/mui/base-ui/commit/b90aefe99ab5338c49aee5717b6d5451453583d3)
 with [edit 1](https://github.com/mui/base-ui/commit/26ec0323416937c56b03bc4cc2671f2d436e8f05),
 [edit 2](https://github.com/mui/base-ui/commit/672b5fd2bc453c23203c8d59b0b8c1f1cd63b7e2)
@@ -69,6 +69,8 @@ applied separately and together in that order. With Node 24.24.0 and pnpm
 
 To adapt this example, copy the same set of import keys with integer `parsed`
 and `gzip` byte counts from each `test/size-snapshot.json` into the fixture.
+The optional `_metadata` record must agree across builds. The comparison
+excludes it from the import count and all byte totals.
 Choose the root `entry`, include at least two isolated builds and run
 `node examples/bundle-size-review/run.mjs --record ./my-review` to write a
 new directory. Review its contents before sharing.

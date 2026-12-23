@@ -75,3 +75,18 @@ test('out-of-range intermediate totals fail even if later growth would offset th
     /byte total out of range/
   );
 });
+
+test('Base UI tracks the import list separately from measured sizes', () => {
+  const input = structuredClone(sample);
+  for (const build of [input.base, ...input.isolated, input.combined]) {
+    build._metadata = { trackedBundles: [input.entry] };
+  }
+  assert.deepEqual(compare(input), compare(sample));
+  assert.deepEqual(reviewNotes(input), reviewNotes(sample));
+  input.combined._metadata.trackedBundles.push('extra');
+  assert.throws(() => compare(input), /different snapshot metadata/);
+  delete input.combined._metadata;
+  assert.throws(() => compare(input), /different import sets/);
+  input.base._metadata = null;
+  assert.throws(() => compare(input), /invalid snapshot metadata/);
+});
