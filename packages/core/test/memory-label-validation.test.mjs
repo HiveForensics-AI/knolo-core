@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchesMemoryLabels, validateMemoryLabels } from '../dist/index.js';
 
-test('validateMemoryLabels and matchesMemoryLabels reject non-array inputs and sparse arrays even under Array.prototype pollution', () => {
+test('validateMemoryLabels and matchesMemoryLabels reject non-array inputs and sparse arrays with inherited hole values', () => {
   for (const bad of [42, true, {}, new Set(['alpha'])]) {
     assert.throws(
       () => validateMemoryLabels(bad),
@@ -21,21 +21,16 @@ test('validateMemoryLabels and matchesMemoryLabels reject non-array inputs and s
     /Memory labels must be strings/
   );
 
-  Object.defineProperty(Array.prototype, '1', {
-    value: 'injected',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.throws(
-      () => validateMemoryLabels(sparse),
-      /Memory labels must be strings/
-    );
-    assert.throws(
-      () => matchesMemoryLabels(['injected'], sparse),
-      /Memory labels must be strings/
-    );
-  } finally {
-    delete Array.prototype[1];
-  }
+  const localArrProto = Object.create(Array.prototype);
+  localArrProto[1] = 'injected';
+  const sparseWithProtoHole = Object.setPrototypeOf(['alpha'], localArrProto);
+  sparseWithProtoHole.length = 2;
+  assert.throws(
+    () => validateMemoryLabels(sparseWithProtoHole),
+    /Memory labels must be strings/
+  );
+  assert.throws(
+    () => matchesMemoryLabels(['injected'], sparseWithProtoHole),
+    /Memory labels must be strings/
+  );
 });
