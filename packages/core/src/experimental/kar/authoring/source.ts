@@ -210,12 +210,36 @@ type OwnReadResult =
   | { ok: true; present: true; value: unknown }
   | { ok: false };
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (WEAK_REF_DEREF) {
+      try {
+        WEAK_REF_DEREF.call(value);
+        return false;
+      } catch {
+        // not WeakRef
+      }
+    }
+    if (FINALIZATION_REGISTRY_UNREGISTER) {
+      try {
+        FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+        return false;
+      } catch {
+        // not FinalizationRegistry
+      }
+    }
+    return true;
   } catch {
     return false;
   }
