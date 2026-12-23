@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "65cbab9fadc4cbc8fdb4fe07be0e31a95d305bb90b34b56272b344b8ba192299",
+    "stateRoot": "sha256-2166c3ba4590dc2d54bbf8a478752c5328394a03fd5998dca479b4b68c8e0152"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_df12182184af4ec1b2caa613",
+    "createdAt": "2026-12-23T08:11:35.685Z",
+    "imageId": "skills",
+    "byteSha256": "65cbab9fadc4cbc8fdb4fe07be0e31a95d305bb90b34b56272b344b8ba192299",
+    "stateRoot": "sha256-2166c3ba4590dc2d54bbf8a478752c5328394a03fd5998dca479b4b68c8e0152",
+    "query": "DNSSEC DS DNSKEY RRSIG SERVFAIL KSK ZSK rollover NSEC3 EDNS0",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 33,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-2166c3ba4590dc2d54bbf8a478752c5328394a03fd5998dca479b4b68c8e0152",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "dnssec",
+              "phrase": false
+            },
+            {
+              "text": "dnskey",
+              "phrase": false
+            },
+            {
+              "text": "rrsig",
+              "phrase": false
+            },
+            {
+              "text": "servfail",
+              "phrase": false
+            },
+            {
+              "text": "ksk",
+              "phrase": false
+            },
+            {
+              "text": "zsk",
+              "phrase": false
+            },
+            {
+              "text": "rollover",
+              "phrase": false
+            },
+            {
+              "text": "nsec3",
+              "phrase": false
+            },
+            {
+              "text": "edns0",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-938298b94cdde54ee815e30211f16916a695558ac82aa9c917b6e2db00f21158",
+      "hits": [
+        {
+          "objectId": "sha256-43cfa4f453c73dd653b31806dc7cc630d1cd317083122d1fbbb32a623b7f99f0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a13ead7919d2af3d7085fb95b7e78c9f0f4fbffe3291173582eb05e545db4dca",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-400e6abdb841dc85fc4c27be8b2503acabd751d3158786a4247265966fa032f7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6b91db8c501cb019f7421bddc43ac5c8ea8498dbf170a3aba0d5e596be4da286",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-b776c79280601e9a9744a4507590be6504bff39195e2cc73e9c61bdfa47c263b",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-3a56ae04e85a4da33df50a665ee1678a540bcae9bd12a947cc07432923e5bb01"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-2166c3ba4590dc2d54bbf8a478752c5328394a03fd5998dca479b4b68c8e0152",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-938298b94cdde54ee815e30211f16916a695558ac82aa9c917b6e2db00f21158",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-43cfa4f453c73dd653b31806dc7cc630d1cd317083122d1fbbb32a623b7f99f0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a13ead7919d2af3d7085fb95b7e78c9f0f4fbffe3291173582eb05e545db4dca",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-400e6abdb841dc85fc4c27be8b2503acabd751d3158786a4247265966fa032f7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6b91db8c501cb019f7421bddc43ac5c8ea8498dbf170a3aba0d5e596be4da286",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-b776c79280601e9a9744a4507590be6504bff39195e2cc73e9c61bdfa47c263b",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-f9720e9275b8994c1efbeacdd72f467ce816942e0d8e16b4927d9218e9965bf9"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-43cfa4f453c73dd653b31806dc7cc630d1cd317083122d1fbbb32a623b7f99f0",
+        "start": 0,
+        "end": 1251
+      },
+      {
+        "objectId": "sha256-a13ead7919d2af3d7085fb95b7e78c9f0f4fbffe3291173582eb05e545db4dca",
+        "start": 0,
+        "end": 299
+      },
+      {
+        "objectId": "sha256-400e6abdb841dc85fc4c27be8b2503acabd751d3158786a4247265966fa032f7",
+        "start": 0,
+        "end": 888
+      },
+      {
+        "objectId": "sha256-6b91db8c501cb019f7421bddc43ac5c8ea8498dbf170a3aba0d5e596be4da286",
+        "start": 0,
+        "end": 329
+      },
+      {
+        "objectId": "sha256-b776c79280601e9a9744a4507590be6504bff39195e2cc73e9c61bdfa47c263b",
+        "start": 0,
+        "end": 766
+      }
+    ]
+  }
+}
