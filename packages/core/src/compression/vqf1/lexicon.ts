@@ -57,10 +57,8 @@ const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   DataView.prototype,
@@ -76,6 +74,13 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError(v: unknown): boolean }).isError
     : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const NOOP = (): void => {};
 const BRAND_PROBE_KEY = {};
 
 function hasOwn(value: object, key: PropertyKey): boolean {
@@ -150,13 +155,26 @@ function hasBuiltinBrand(value: object): boolean {
     }
   }
   try {
-    const p = PROMISE_THEN.call(value);
-    if (p && typeof (p as Promise<unknown>).catch === 'function') {
-      (p as Promise<unknown>).catch(() => {});
-    }
+    PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {
     // not a Promise
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, BRAND_PROBE_KEY);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   try {
     BOOLEAN_VALUE_OF.call(value);
@@ -192,20 +210,22 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ArrayBuffer.isView(value)
-  ) {
+  if (!value || typeof value !== 'object') {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
-  if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
-  if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
-  return !hasBuiltinBrand(value);
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function readUint8ArrayView(bytes: unknown): Uint8Array | null {
@@ -219,8 +239,8 @@ function readUint8ArrayView(bytes: unknown): Uint8Array | null {
   ) {
     return null;
   }
-  if (TYPED_ARRAY_TO_STRING_TAG.call(bytes) !== 'Uint8Array') return null;
   try {
+    if (TYPED_ARRAY_TO_STRING_TAG.call(bytes) !== 'Uint8Array') return null;
     return new Uint8Array(
       TYPED_ARRAY_BUFFER.call(bytes),
       TYPED_ARRAY_BYTE_OFFSET.call(bytes),
@@ -232,13 +252,20 @@ function readUint8ArrayView(bytes: unknown): Uint8Array | null {
 }
 
 function readDenseEncodedTerms(terms: unknown, maxBytes: number): Uint8Array[] {
-  if (!Array.isArray(terms)) throw new Error('Expected VQF lexicon terms.');
+  let isArr = false;
+  try {
+    isArr = Array.isArray(terms);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) throw new Error('Expected VQF lexicon terms.');
+  const arr = terms as unknown[];
   const encoded: Uint8Array[] = [];
-  for (let i = 0; i < terms.length; i++) {
-    if (!hasOwn(terms, i)) {
+  for (let i = 0; i < arr.length; i++) {
+    if (!hasOwn(arr, i)) {
       throw new Error('VQF lexicon terms must not be sparse.');
     }
-    encoded.push(encodeString(terms[i], maxBytes));
+    encoded.push(encodeString(arr[i] as string, maxBytes));
   }
   return encoded;
 }
