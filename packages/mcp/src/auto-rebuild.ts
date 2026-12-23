@@ -15,13 +15,22 @@ export type RebuildSpec = {
 
 const WINDOWS = process.platform === 'win32';
 
-function ownProp<T extends object, K extends keyof T>(
-  record: T,
-  key: K
-): T[K] | undefined {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownPropSafe(record: object, key: PropertyKey): unknown {
+  try {
+    return Object.prototype.hasOwnProperty.call(record, key)
+      ? (record as Record<PropertyKey, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveRebuildTimeoutMs(raw: unknown): number {
@@ -36,10 +45,26 @@ function resolveRebuildTimeoutMs(raw: unknown): number {
 
 /** Run the rebuild command quietly and resolve when it finishes or times out. */
 export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+  if (!spec || typeof spec !== 'object') {
     return Promise.reject(new Error('Rebuild spec must be an object.'));
   }
-  const command = ownProp(spec, 'command');
+  let specIsArray = false;
+  try {
+    specIsArray = Array.isArray(spec);
+  } catch {
+    return Promise.reject(new Error('Rebuild spec must be an object.'));
+  }
+  if (specIsArray) {
+    return Promise.reject(new Error('Rebuild spec must be an object.'));
+  }
+  let command: unknown;
+  try {
+    command = Object.prototype.hasOwnProperty.call(spec, 'command')
+      ? spec.command
+      : undefined;
+  } catch {
+    return Promise.reject(new Error('Rebuild spec must be an object.'));
+  }
   if (
     typeof command !== 'string' ||
     !command.trim() ||
@@ -49,29 +74,60 @@ export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
       new Error('Rebuild command must be a non-empty string without NUL bytes.')
     );
   }
-  const rawArgs = ownProp(spec, 'args');
+  let rawArgs: unknown;
+  try {
+    rawArgs = Object.prototype.hasOwnProperty.call(spec, 'args')
+      ? spec.args
+      : undefined;
+  } catch {
+    return Promise.reject(new Error('Rebuild spec must be an object.'));
+  }
   let args: string[] = [];
   if (rawArgs !== undefined) {
-    if (!Array.isArray(rawArgs)) {
+    if (!isArraySafe(rawArgs)) {
+      return Promise.reject(
+        new Error('Rebuild args must be an array of strings.')
+      );
+    }
+    let argLen: number;
+    try {
+      argLen = rawArgs.length;
+    } catch {
+      return Promise.reject(
+        new Error('Rebuild args must be an array of strings.')
+      );
+    }
+    if (
+      typeof argLen !== 'number' ||
+      !Number.isSafeInteger(argLen) ||
+      argLen < 0 ||
+      Object.is(argLen, -0)
+    ) {
       return Promise.reject(
         new Error('Rebuild args must be an array of strings.')
       );
     }
     args = [];
-    for (let i = 0; i < rawArgs.length; i += 1) {
-      if (
-        !Object.prototype.hasOwnProperty.call(rawArgs, i) ||
-        typeof rawArgs[i] !== 'string' ||
-        rawArgs[i].includes('\0')
-      ) {
+    for (let i = 0; i < argLen; i += 1) {
+      let hasArg = false;
+      let item: unknown;
+      try {
+        hasArg = Object.prototype.hasOwnProperty.call(rawArgs, i);
+        item = hasArg ? rawArgs[i] : undefined;
+      } catch {
         return Promise.reject(
           new Error('Rebuild args must contain only strings without NUL bytes.')
         );
       }
-      args.push(rawArgs[i]);
+      if (!hasArg || typeof item !== 'string' || item.includes('\0')) {
+        return Promise.reject(
+          new Error('Rebuild args must contain only strings without NUL bytes.')
+        );
+      }
+      args.push(item);
     }
   }
-  const cwd = ownProp(spec, 'cwd');
+  const cwd = ownPropSafe(spec, 'cwd');
   if (
     cwd !== undefined &&
     (typeof cwd !== 'string' || !cwd.trim() || cwd.includes('\0'))
@@ -82,7 +138,7 @@ export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
   }
   let timeoutMs: number;
   try {
-    timeoutMs = resolveRebuildTimeoutMs(ownProp(spec, 'timeoutMs'));
+    timeoutMs = resolveRebuildTimeoutMs(ownPropSafe(spec, 'timeoutMs'));
   } catch (error) {
     return Promise.reject(error);
   }

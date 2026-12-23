@@ -15,6 +15,23 @@ test('runConfiguredRebuild rejects invalid spec, command, args, cwd, and timeout
       /must be an object/i
     );
   }
+  const revokedSpec = Proxy.revocable({ command: process.execPath }, {});
+  revokedSpec.revoke();
+  await assert.rejects(
+    () => runConfiguredRebuild(revokedSpec.proxy),
+    /must be an object/i
+  );
+
+  const revokedArgs = Proxy.revocable(['-v'], {});
+  revokedArgs.revoke();
+  await assert.rejects(
+    () =>
+      runConfiguredRebuild({
+        command: process.execPath,
+        args: revokedArgs.proxy,
+      }),
+    /Rebuild args must be an array of strings/i
+  );
   const inherited = Object.create({
     command: process.execPath,
     args: ['-e', 'process.exit(0)'],
