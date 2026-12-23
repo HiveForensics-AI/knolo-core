@@ -162,6 +162,10 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
@@ -285,6 +289,13 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
     const buffer = typedArrayBufferGetter
       ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
       : value.buffer;
+    if (arrayBufferDetachedGetter) {
+      try {
+        if (arrayBufferDetachedGetter.call(buffer) === true) return null;
+      } catch {
+        /* SharedArrayBuffer has no detached getter */
+      }
+    }
     const byteOffset = typedArrayByteOffsetGetter
       ? (typedArrayByteOffsetGetter.call(value) as number)
       : value.byteOffset;
@@ -394,10 +405,10 @@ function snapshotRequest(request: unknown, requireSignature: boolean, requireReq
     kind !== 'sync-request' ||
     (requireRequestId && (typeof requestId !== 'string' || !requestId)) ||
     typeof sender !== 'string' ||
-    !sender ||
+    !sender.trim() ||
     typeof algorithm !== 'string' ||
-    !algorithm ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) ||
+    !algorithm.trim() ||
+    (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim())) ||
     !nonce ||
     nonce.length === 0 ||
     nonce.length > 64
@@ -466,12 +477,12 @@ function snapshotResponse(response: unknown, requireSignature: boolean, requireS
     typeof requestRoot !== 'string' ||
     !requestRoot ||
     typeof responder !== 'string' ||
-    !responder ||
+    !responder.trim() ||
     typeof algorithm !== 'string' ||
-    !algorithm ||
+    !algorithm.trim() ||
     typeof relation !== 'string' ||
     !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation) ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId))
+    (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim()))
   ) {
     throw new Error('Malformed V5 sync response.');
   }
