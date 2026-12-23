@@ -115,42 +115,32 @@ test('Cortex root helpers ignore prototype-inherited optional fields and canonic
   );
   assert.equal(validated.receipt.traceRoot, liveTrace.receipt.traceRoot);
 
-  const inheritedFieldsProto = {
-    source: 'injected-source',
-    karPlan: { injected: true },
-    karEvaluations: [{ injected: true }],
-    createdAt: '2099-01-01T00:00:00Z',
-    commitDigest: 'sha256-' + 'f'.repeat(64),
-    knowledgeRoot: 'sha256-' + '9'.repeat(64),
-  };
-  const withInherited = (own) =>
-    Object.assign(Object.create(inheritedFieldsProto), own);
-
-  const inheritedEvidence = [withInherited(validEvidence[0])];
-  const inheritedMinimalImage = withInherited(minimalImage);
-  const inheritedTraceInput = withInherited({
+  const nullProto = (own) => Object.assign(Object.create(null), own);
+  const nullProtoEvidence = [nullProto(validEvidence[0])];
+  const nullProtoImage = nullProto(minimalImage);
+  const nullProtoTraceInput = nullProto({
     questionDigest: cortexQuestionDigest('what happened?'),
-    image: inheritedMinimalImage,
+    image: nullProtoImage,
     policy: CORTEX_DEFAULT_POLICY,
     rounds: [],
     selectedIds: ['obj-1'],
     answerRoot: baselineAnswerRoot,
     evidenceRoot: baselineEvidenceRoot,
   });
-  const inheritedSealInput = withInherited({
+  const nullProtoSealInput = nullProto({
     format: 'knolo-cortex-trace-1',
     question: 'what happened?',
     questionDigest: cortexQuestionDigest('what happened?'),
-    image: inheritedMinimalImage,
+    image: nullProtoImage,
     policy: CORTEX_DEFAULT_POLICY,
     rounds: [],
-    selectedEvidence: inheritedEvidence,
+    selectedEvidence: nullProtoEvidence,
     answer: validAnswer,
   });
 
-  assert.equal(cortexEvidenceRoot(inheritedEvidence), baselineEvidenceRoot);
-  assert.equal(cortexTraceRoot(inheritedTraceInput), baselineTraceRoot);
-  const sealed = sealCortexTrace(inheritedSealInput);
+  assert.equal(cortexEvidenceRoot(nullProtoEvidence), baselineEvidenceRoot);
+  assert.equal(cortexTraceRoot(nullProtoTraceInput), baselineTraceRoot);
+  const sealed = sealCortexTrace(nullProtoSealInput);
   assert.equal(sealed.receipt.traceRoot, baselineTraceRoot);
   assert.equal(
     Object.prototype.hasOwnProperty.call(sealed.receipt, 'createdAt'),
@@ -168,6 +158,130 @@ test('Cortex root helpers ignore prototype-inherited optional fields and canonic
   assert.equal(
     Object.prototype.hasOwnProperty.call(sealed.image, 'knowledgeRoot'),
     false
+  );
+
+  // Custom-prototype objects carrying inherited optional fields are rejected fail-closed.
+  const inheritedFieldsProto = {
+    source: 'injected-source',
+    karPlan: { injected: true },
+    karEvaluations: [{ injected: true }],
+    createdAt: '2099-01-01T00:00:00Z',
+    commitDigest: 'sha256-' + 'f'.repeat(64),
+    knowledgeRoot: 'sha256-' + '9'.repeat(64),
+  };
+  const withInherited = (own) =>
+    Object.assign(Object.create(inheritedFieldsProto), own);
+  assert.throws(
+    () => cortexEvidenceRoot([withInherited(validEvidence[0])]),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+  assert.throws(
+    () =>
+      cortexTraceRoot(
+        withInherited({
+          questionDigest: cortexQuestionDigest('what happened?'),
+          image: minimalImage,
+          policy: CORTEX_DEFAULT_POLICY,
+          rounds: [],
+          selectedIds: ['obj-1'],
+          answerRoot: baselineAnswerRoot,
+          evidenceRoot: baselineEvidenceRoot,
+        })
+      ),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+  assert.throws(
+    () =>
+      sealCortexTrace(
+        withInherited({
+          format: 'knolo-cortex-trace-1',
+          question: 'what happened?',
+          questionDigest: cortexQuestionDigest('what happened?'),
+          image: minimalImage,
+          policy: CORTEX_DEFAULT_POLICY,
+          rounds: [],
+          selectedEvidence: validEvidence,
+          answer: validAnswer,
+        })
+      ),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+});
+
+test('Cortex root helpers reject built-in objects, prototype-stripped Errors, and revoked Proxies with CortexError', () => {
+  const strippedErrorObjProto = Object.assign(
+    Object.setPrototypeOf(new Error('boom'), Object.prototype),
+    validAnswer
+  );
+  const strippedErrorNullProto = Object.assign(
+    Object.setPrototypeOf(new Error('boom'), null),
+    validAnswer
+  );
+  const spoofedTagError = Object.defineProperty(
+    Object.assign(
+      Object.setPrototypeOf(new Error('boom'), Object.prototype),
+      validAnswer
+    ),
+    Symbol.toStringTag,
+    { value: 'Object', configurable: true }
+  );
+  const strippedDate = Object.assign(
+    Object.setPrototypeOf(new Date(), Object.prototype),
+    validAnswer
+  );
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), Object.prototype),
+    validAnswer
+  );
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), Object.prototype),
+    validAnswer
+  );
+  const revokedObj = Proxy.revocable({ ...validAnswer }, {});
+  revokedObj.revoke();
+  const revokedArr = Proxy.revocable([...validEvidence], {});
+  revokedArr.revoke();
+
+  for (const invalid of [
+    new Date(),
+    new RegExp('a'),
+    new Map(),
+    new Set(),
+    new Error('boom'),
+    strippedErrorObjProto,
+    strippedErrorNullProto,
+    spoofedTagError,
+    strippedDate,
+    strippedWeakRef,
+    strippedPromise,
+    new String('x'),
+    revokedObj.proxy,
+  ]) {
+    assert.throws(
+      () => cortexAnswerRoot(invalid),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+    );
+    assert.throws(
+      () => cortexTraceRoot(invalid),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+    );
+    assert.throws(
+      () => cortexEvidenceRoot([invalid]),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+    );
+  }
+
+  assert.throws(
+    () => cortexEvidenceRoot(revokedArr.proxy),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+  assert.throws(
+    () =>
+      cortexAnswerRoot({
+        ...validAnswer,
+        citations: revokedArr.proxy,
+      }),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
 });
 
