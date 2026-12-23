@@ -108,6 +108,9 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.6` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [MLX LM](../examples/mlx-lm/README.md) — pick a whole passage on Apple
+  silicon using a pinned V5 image, the Python reader and a local chat model.
+  The offline smoke also runs without MLX.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.6` over stdio.
   A search returns a query receipt and an object id. Verification checks
