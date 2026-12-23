@@ -134,6 +134,15 @@ export type InMemoryKnowledgeSyncPeerHandlerV5 = (
  * development. It models discovery and byte transfer without sockets,
  * credentials, or deployment state.
  */
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export class InMemoryKnowledgeSyncHostAdapterV5
   implements KnowledgeSyncPeerDiscoveryV1, KnowledgeSyncHostImageTransportV1
 {
@@ -158,7 +167,7 @@ export class InMemoryKnowledgeSyncHostAdapterV5
       this.handlers.has(peerId)
     ) {
       throw new Error(
-        `V5 in-memory sync peer ID is invalid or already registered: ${String(peerId)}.`
+        `V5 in-memory sync peer ID is invalid or already registered: ${describeValue(peerId)}.`
       );
     }
     if (typeof handler !== 'function') {
