@@ -60,11 +60,43 @@ const readerCache = new WeakMap<
   { offsetBlockIds: boolean; reader: LexicalPostingsReader }
 >();
 
+const TYPED_ARRAY_PROTO_POSTINGS = Object.getPrototypeOf(Uint32Array.prototype);
+const TYPED_ARRAY_TAG_POSTINGS = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO_POSTINGS,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_POSTINGS = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO_POSTINGS,
+  'buffer'
+)?.get;
+const ARRAY_BUFFER_DETACHED_POSTINGS = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isAttachedUint32Array(value: unknown): value is Uint32Array {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (TYPED_ARRAY_TAG_POSTINGS?.call(value) !== 'Uint32Array') return false;
+    const buf = TYPED_ARRAY_BUFFER_POSTINGS?.call(value) as ArrayBufferLike;
+    if (ARRAY_BUFFER_DETACHED_POSTINGS) {
+      try {
+        if (ARRAY_BUFFER_DETACHED_POSTINGS.call(buf) === true) return false;
+      } catch {
+        /* SharedArrayBuffer */
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createLegacyLexicalPostingsReader(
   postings: Uint32Array,
   options: { offsetBlockIds?: boolean } = {}
 ): LexicalPostingsReader {
-  if (!(postings instanceof Uint32Array)) {
+  if (!isAttachedUint32Array(postings)) {
     throw new Error('Expected V4 postings.');
   }
   const offsetBlockIds = options.offsetBlockIds !== false;
@@ -108,6 +140,7 @@ export function encodeLegacyLexicalPostings(
       for (const position of document.positions) {
         if (
           !Number.isSafeInteger(position) ||
+          Object.is(position, -0) ||
           position < 0 ||
           position >= 0xffffffff
         ) {
