@@ -85,34 +85,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -121,7 +184,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -131,11 +199,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -151,7 +215,11 @@ function readOwnField(
   try {
     return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
   } catch {
-    throw new KiteError('KITE_CONTRACT_INVALID', `Unable to read ${path}.`, path);
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `Unable to read ${path}.`,
+      path
+    );
   }
 }
 
@@ -163,7 +231,11 @@ function readDenseArray(value: unknown, path: string): unknown[] {
     isArr = false;
   }
   if (!isArr) {
-    throw new KiteError('KITE_CONTRACT_INVALID', `${path} must be a dense array.`, path);
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `${path} must be a dense array.`,
+      path
+    );
   }
   const arr = value as unknown[];
   try {
@@ -174,15 +246,27 @@ function readDenseArray(value: unknown, path: string): unknown[] {
       len < 0 ||
       Object.is(len, -0)
     ) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${path} length is invalid.`, path);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} length is invalid.`,
+        path
+      );
     }
     if (Object.keys(arr).length < len) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${path} must not be sparse.`, path);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} must not be sparse.`,
+        path
+      );
     }
     const out: unknown[] = [];
     for (let i = 0; i < len; i += 1) {
       if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
-        throw new KiteError('KITE_CONTRACT_INVALID', `${path} must not be sparse.`, path);
+        throw new KiteError(
+          'KITE_CONTRACT_INVALID',
+          `${path} must not be sparse.`,
+          path
+        );
       }
       out.push(arr[i]);
       if (arr.length !== len) {
@@ -196,7 +280,11 @@ function readDenseArray(value: unknown, path: string): unknown[] {
     return out;
   } catch (error) {
     if (error instanceof KiteError) throw error;
-    throw new KiteError('KITE_CONTRACT_INVALID', `Unable to read ${path}.`, path);
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `Unable to read ${path}.`,
+      path
+    );
   }
 }
 
@@ -229,7 +317,11 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
   const question = readOwnField(world, 'question', 'world.question');
   const asOf = readOwnField(world, 'asOf', 'world.asOf');
   const stateRoot = readOwnField(world, 'stateRoot', 'world.stateRoot');
-  const semanticRoot = readOwnField(world, 'semanticRoot', 'world.semanticRoot');
+  const semanticRoot = readOwnField(
+    world,
+    'semanticRoot',
+    'world.semanticRoot'
+  );
   const rawObligations = readDenseArray(
     readOwnField(world, 'obligations', 'world.obligations'),
     'world.obligations'
@@ -237,40 +329,89 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
   const obligations = rawObligations.map((entry, idx) => {
     const entryPath = `world.obligations[${idx}]`;
     if (!isPlainRecord(entry)) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${entryPath} must be a plain object.`, entryPath);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${entryPath} must be a plain object.`,
+        entryPath
+      );
     }
     const id = readOwnField(entry, 'id', `${entryPath}.id`);
     const kind = readOwnField(entry, 'kind', `${entryPath}.kind`);
     const met = readOwnField(entry, 'met', `${entryPath}.met`);
-    const hitIds = readStringArray(readOwnField(entry, 'hitIds', `${entryPath}.hitIds`), `${entryPath}.hitIds`);
-    const sources = readStringArray(readOwnField(entry, 'sources', `${entryPath}.sources`), `${entryPath}.sources`);
-    if (typeof id !== 'string' || typeof kind !== 'string' || typeof met !== 'boolean') {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${entryPath} fields are invalid.`, entryPath);
+    const hitIds = readStringArray(
+      readOwnField(entry, 'hitIds', `${entryPath}.hitIds`),
+      `${entryPath}.hitIds`
+    );
+    const sources = readStringArray(
+      readOwnField(entry, 'sources', `${entryPath}.sources`),
+      `${entryPath}.sources`
+    );
+    if (
+      typeof id !== 'string' ||
+      typeof kind !== 'string' ||
+      typeof met !== 'boolean'
+    ) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${entryPath} fields are invalid.`,
+        entryPath
+      );
     }
-    return { id, kind: kind as KiteWorld['obligations'][number]['kind'], met, hitIds, sources };
+    return {
+      id,
+      kind: kind as KiteWorld['obligations'][number]['kind'],
+      met,
+      hitIds,
+      sources,
+    };
   });
 
   const rawRules = readOwnField(world, 'rules', 'world.rules');
   if (!isPlainRecord(rawRules)) {
-    throw new KiteError('KITE_CONTRACT_INVALID', 'world.rules must be a plain object.', 'world.rules');
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'world.rules must be a plain object.',
+      'world.rules'
+    );
   }
   const rulesFormat = readOwnField(rawRules, 'format', 'world.rules.format');
-  const proposition = readOwnField(rawRules, 'proposition', 'world.rules.proposition');
-  const support = readStringArray(readOwnField(rawRules, 'support', 'world.rules.support'), 'world.rules.support');
-  const oppose = readStringArray(readOwnField(rawRules, 'oppose', 'world.rules.oppose'), 'world.rules.oppose');
-  const require = readStringArray(readOwnField(rawRules, 'require', 'world.rules.require'), 'world.rules.require');
+  const proposition = readOwnField(
+    rawRules,
+    'proposition',
+    'world.rules.proposition'
+  );
+  const support = readStringArray(
+    readOwnField(rawRules, 'support', 'world.rules.support'),
+    'world.rules.support'
+  );
+  const oppose = readStringArray(
+    readOwnField(rawRules, 'oppose', 'world.rules.oppose'),
+    'world.rules.oppose'
+  );
+  const require = readStringArray(
+    readOwnField(rawRules, 'require', 'world.rules.require'),
+    'world.rules.require'
+  );
   const conflicts = readDenseArray(
     readOwnField(rawRules, 'conflicts', 'world.rules.conflicts'),
     'world.rules.conflicts'
   ).map((pair, idx) => {
     const p = `world.rules.conflicts[${idx}]`;
     if (!isPlainRecord(pair)) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} must be a plain object.`, p);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} must be a plain object.`,
+        p
+      );
     }
     const left = readOwnField(pair, 'left', `${p}.left`);
     const right = readOwnField(pair, 'right', `${p}.right`);
     if (typeof left !== 'string' || typeof right !== 'string') {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} must have string left and right.`, p);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} must have string left and right.`,
+        p
+      );
     }
     return { left, right };
   });
@@ -280,29 +421,65 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
   ).map((rule, idx) => {
     const p = `world.rules.completeness[${idx}]`;
     if (!isPlainRecord(rule)) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} must be a plain object.`, p);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} must be a plain object.`,
+        p
+      );
     }
     const id = readOwnField(rule, 'id', `${p}.id`);
     const collection = readOwnField(rule, 'collection', `${p}.collection`);
-    const obligationId = readOwnField(rule, 'obligationId', `${p}.obligationId`);
-    if (typeof id !== 'string' || typeof collection !== 'string' || typeof obligationId !== 'string') {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} fields must be strings.`, p);
+    const obligationId = readOwnField(
+      rule,
+      'obligationId',
+      `${p}.obligationId`
+    );
+    if (
+      typeof id !== 'string' ||
+      typeof collection !== 'string' ||
+      typeof obligationId !== 'string'
+    ) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} fields must be strings.`,
+        p
+      );
     }
     return { id, collection, obligationId };
   });
 
-  const rawCompleteness = readOwnField(world, 'completeness', 'world.completeness');
+  const rawCompleteness = readOwnField(
+    world,
+    'completeness',
+    'world.completeness'
+  );
   if (!isPlainRecord(rawCompleteness)) {
-    throw new KiteError('KITE_CONTRACT_INVALID', 'world.completeness must be a plain object.', 'world.completeness');
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'world.completeness must be a plain object.',
+      'world.completeness'
+    );
   }
-  const completenessFormat = readOwnField(rawCompleteness, 'format', 'world.completeness.format');
+  const completenessFormat = readOwnField(
+    rawCompleteness,
+    'format',
+    'world.completeness.format'
+  );
   const declarations = readDenseArray(
-    readOwnField(rawCompleteness, 'declarations', 'world.completeness.declarations'),
+    readOwnField(
+      rawCompleteness,
+      'declarations',
+      'world.completeness.declarations'
+    ),
     'world.completeness.declarations'
   ).map((decl, idx) => {
     const p = `world.completeness.declarations[${idx}]`;
     if (!isPlainRecord(decl)) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} must be a plain object.`, p);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} must be a plain object.`,
+        p
+      );
     }
     const id = readOwnField(decl, 'id', `${p}.id`);
     const collection = readOwnField(decl, 'collection', `${p}.collection`);
@@ -320,13 +497,29 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
   ).map((change, idx) => {
     const p = `world.changes[${idx}]`;
     if (!isPlainRecord(change)) {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} must be a plain object.`, p);
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} must be a plain object.`,
+        p
+      );
     }
     const id = readOwnField(change, 'id', `${p}.id`);
     const kind = readOwnField(change, 'kind', `${p}.kind`);
-    const obligationId = readOwnField(change, 'obligationId', `${p}.obligationId`);
-    if (typeof id !== 'string' || typeof kind !== 'string' || typeof obligationId !== 'string') {
-      throw new KiteError('KITE_CONTRACT_INVALID', `${p} fields must be strings.`, p);
+    const obligationId = readOwnField(
+      change,
+      'obligationId',
+      `${p}.obligationId`
+    );
+    if (
+      typeof id !== 'string' ||
+      typeof kind !== 'string' ||
+      typeof obligationId !== 'string'
+    ) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${p} fields must be strings.`,
+        p
+      );
     }
     return {
       id,
@@ -337,16 +530,32 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
 
   const rawBounds = readOwnField(world, 'bounds', 'world.bounds');
   if (!isPlainRecord(rawBounds)) {
-    throw new KiteError('BOUND_EXCEEDED', 'world.bounds must be a plain object.', 'bounds');
+    throw new KiteError(
+      'BOUND_EXCEEDED',
+      'world.bounds must be a plain object.',
+      'bounds'
+    );
   }
-  const maxGraphNodes = readOwnField(rawBounds, 'maxGraphNodes', 'bounds.maxGraphNodes') as number;
-  const maxVariants = readOwnField(rawBounds, 'maxVariants', 'bounds.maxVariants') as number;
+  const maxGraphNodes = readOwnField(
+    rawBounds,
+    'maxGraphNodes',
+    'bounds.maxGraphNodes'
+  ) as number;
+  const maxVariants = readOwnField(
+    rawBounds,
+    'maxVariants',
+    'bounds.maxVariants'
+  ) as number;
   const maxCounterfactualChanges = readOwnField(
     rawBounds,
     'maxCounterfactualChanges',
     'bounds.maxCounterfactualChanges'
   ) as number;
-  const maxRetrievals = readOwnField(rawBounds, 'maxRetrievals', 'bounds.maxRetrievals') as number;
+  const maxRetrievals = readOwnField(
+    rawBounds,
+    'maxRetrievals',
+    'bounds.maxRetrievals'
+  ) as number;
 
   return {
     format: format as KiteWorld['format'],
@@ -378,16 +587,18 @@ function snapshotWorld(world: KiteWorld): KiteWorld {
   };
 }
 
-const SCOPE: Record<KiteWorldLabel, Exclude<KiteVerdict, 'BOUND_EXCEEDED'>> =
-  Object.freeze(
-    Object.assign(Object.create(null), {
-      SUPPORTED_CLOSED: 'WARRANTED_IN_SCOPE',
-      REFUTED: 'REFUTED_IN_SCOPE',
-      SUPPORTED_OPEN_WORLD: 'SUPPORTED_OPEN_WORLD',
-      CONFLICTED: 'CONFLICTED',
-      UNDERDETERMINED: 'UNDERDETERMINED',
-    })
-  );
+const SCOPE: Record<
+  KiteWorldLabel,
+  Exclude<KiteVerdict, 'BOUND_EXCEEDED'>
+> = Object.freeze(
+  Object.assign(Object.create(null), {
+    SUPPORTED_CLOSED: 'WARRANTED_IN_SCOPE',
+    REFUTED: 'REFUTED_IN_SCOPE',
+    SUPPORTED_OPEN_WORLD: 'SUPPORTED_OPEN_WORLD',
+    CONFLICTED: 'CONFLICTED',
+    UNDERDETERMINED: 'UNDERDETERMINED',
+  })
+);
 
 function signedCompletenessOf(world: KiteWorld): KiteWorld['completeness'] {
   const ruleCollections = new Map(
@@ -411,11 +622,7 @@ function setHas(set: ReadonlySet<string>, value: string): boolean {
   try {
     return REFLECT_APPLY(SET_HAS, set, [value]);
   } catch {
-    throw new KiteError(
-      'KITE_CONTRACT_INVALID',
-      'met must be a Set.',
-      'met'
-    );
+    throw new KiteError('KITE_CONTRACT_INVALID', 'met must be a Set.', 'met');
   }
 }
 
@@ -499,7 +706,8 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
   let exceedsBound = false;
   try {
     exceedsBound =
-      subsetCount(snapped.changes.length, maxCounterfactualChanges) > maxVariants;
+      subsetCount(snapped.changes.length, maxCounterfactualChanges) >
+      maxVariants;
   } catch (error) {
     if (error instanceof KiteError && error.code === 'BOUND_EXCEEDED') {
       exceedsBound = true;
