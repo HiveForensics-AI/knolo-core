@@ -28,6 +28,116 @@ import { cegNodeId, compileCegSource, parseCegSource } from '@knolo/core/kar/aut
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const encoder = new TextEncoder();
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const REQUIRED_KAR_VECTOR_IDS = Object.freeze([
+  'support',
+  'opposition',
+  'qualification',
+  'temporal',
+  'authority',
+  'supplied-anchor',
+  'abstention',
+  'search-bound',
+  'closure-bound',
+  'anchor-rejected',
+  'tamper-rejection',
+  'dossier-language-tamper',
+]);
+
+function isPlainRecord(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== null && proto !== Object.prototype) return false;
+  if (HAS_OWN(value, Symbol.toStringTag)) return false;
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function rejectOwnProtoKeys(value, seen = new Set()) {
+  if (typeof value !== 'object' || value === null) return;
+  if (seen.has(value)) throw new Error('circular reference in expected JSON');
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      if (!HAS_OWN(value, i)) throw new Error(`sparse array at index ${i}`);
+      rejectOwnProtoKeys(value[i], seen);
+    }
+  } else {
+    if (HAS_OWN(value, '__proto__')) throw new Error('expected JSON must not contain own __proto__ key');
+    for (const key of Object.keys(value)) {
+      rejectOwnProtoKeys(value[key], seen);
+    }
+  }
+  seen.delete(value);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function validateKarExpected(expected) {
+  if (!isPlainRecord(expected)) {
+    throw new TypeError('kar expected.json must be a plain object');
+  }
+  rejectOwnProtoKeys(expected);
+  if (expected.format !== 'kar-conformance-v1') {
+    throw new Error(`unexpected kar conformance format: ${String(expected.format)}`);
+  }
+  if (!Array.isArray(expected.vectors) || expected.vectors.length === 0) {
+    throw new Error('kar expected.json must contain a non-empty vectors array');
+  }
+  const seenIds = new Set();
+  for (let i = 0; i < expected.vectors.length; i += 1) {
+    if (!HAS_OWN(expected.vectors, i)) throw new Error(`expected.vectors is sparse at index ${i}`);
+    const entry = expected.vectors[i];
+    if (!isPlainRecord(entry) || typeof entry.id !== 'string' || entry.id.length === 0) {
+      throw new Error(`expected.vectors[${i}] must be a plain object with a non-empty string id`);
+    }
+    if (seenIds.has(entry.id)) throw new Error(`duplicate kar vector id: ${entry.id}`);
+    seenIds.add(entry.id);
+  }
+  for (const requiredId of REQUIRED_KAR_VECTOR_IDS) {
+    if (!seenIds.has(requiredId)) throw new Error(`missing required kar vector id: ${requiredId}`);
+  }
+  return expected;
+}
+
+export function assertKarVectors(vectors) {
+  if (!Array.isArray(vectors) || vectors.length !== REQUIRED_KAR_VECTOR_IDS.length) {
+    throw new Error(`expected ${REQUIRED_KAR_VECTOR_IDS.length} kar vectors`);
+  }
+  const byId = new Map();
+  for (const v of vectors) {
+    if (!isPlainRecord(v) || typeof v.id !== 'string') throw new Error('invalid kar vector entry');
+    if (byId.has(v.id)) throw new Error(`duplicate kar vector id: ${v.id}`);
+    byId.set(v.id, v);
+  }
+  for (const id of REQUIRED_KAR_VECTOR_IDS) {
+    if (!byId.has(id)) throw new Error(`missing required kar vector: ${id}`);
+  }
+  for (const tamperId of ['tamper-rejection', 'dossier-language-tamper']) {
+    const entry = byId.get(tamperId);
+    if (entry.verifyOk !== false || typeof entry.verifyCode !== 'string' || entry.verifyCode.length === 0) {
+      throw new Error(`${tamperId} did not fail closed with an error code`);
+    }
+  }
+}
 const bounds = {
   maxAnchorNodes: 8,
   maxClosureNodes: 32,
@@ -276,6 +386,7 @@ const frontierFor = {
   'supplied-anchor': 'F_S',
 };
 
+export function runKarConformance({ accept = process.env.KAR_V1_ACCEPT === '1' } = {}) {
 const actual = [];
 for (const item of cases) {
   const ran = item.run();
@@ -361,30 +472,47 @@ actual.push({
   verifyCode: markdownVerdict.ok ? null : markdownVerdict.code,
 });
 
+assertKarVectors(actual);
+
 const expectedPath = path.join(here, 'expected.json');
 const payload = { format: 'kar-conformance-v1', vectors: actual };
-if (process.env.KAR_V1_ACCEPT === '1') {
+if (accept) {
   writeFileSync(expectedPath, `${JSON.stringify(payload, null, 2)}\n`);
-  console.log(`accepted ${actual.length} vectors`);
-  process.exit(0);
+  return { accepted: true, payload };
 }
 
-const expected = JSON.parse(readFileSync(expectedPath, 'utf8'));
+const expected = validateKarExpected(JSON.parse(UTF8_FATAL.decode(readFileSync(expectedPath))));
 const failures = [];
-if (expected.format !== payload.format || expected.vectors.length !== payload.vectors.length) {
-  failures.push('expected envelope does not match the runner');
-}
-for (let index = 0; index < payload.vectors.length; index += 1) {
-  const left = JSON.stringify(expected.vectors[index]);
-  const right = JSON.stringify(payload.vectors[index]);
-  if (left !== right) failures.push(`${payload.vectors[index].id}\n expected ${left}\n actual   ${right}`);
+if (expected.vectors.length !== payload.vectors.length) {
+  failures.push(`expected ${expected.vectors.length} vectors, got ${payload.vectors.length}`);
+} else {
+  for (let index = 0; index < payload.vectors.length; index += 1) {
+    const left = canonicalJson(expected.vectors[index]);
+    const right = canonicalJson(payload.vectors[index]);
+    if (left !== right) failures.push(`${payload.vectors[index].id}\n expected ${left}\n actual   ${right}`);
+  }
 }
 if (failures.length > 0) {
-  console.error(failures.join('\n'));
-  process.exit(1);
+  throw new Error(failures.join('\n'));
 }
-console.log(`KAR conformance v1: ${payload.vectors.length} vectors matched`);
-for (const vector of payload.vectors) {
-  if (vector.verifyCode) console.log(`${vector.id} ${vector.verifyCode}`);
-  else console.log(`${vector.id} ${vector.status}`);
+return { accepted: false, payload };
+}
+
+const isDirect = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirect) {
+  try {
+    const { accepted, payload } = runKarConformance();
+    if (accepted) {
+      console.log(`accepted ${payload.vectors.length} vectors`);
+    } else {
+      console.log(`KAR conformance v1: ${payload.vectors.length} vectors matched`);
+      for (const vector of payload.vectors) {
+        if (vector.verifyCode) console.log(`${vector.id} ${vector.verifyCode}`);
+        else console.log(`${vector.id} ${vector.status}`);
+      }
+    }
+  } catch (error) {
+    console.error(error?.message ?? error);
+    process.exit(1);
+  }
 }
