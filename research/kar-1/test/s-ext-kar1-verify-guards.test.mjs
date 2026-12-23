@@ -26,6 +26,24 @@ test('verify fails closed on null, non-plain, exotic, circular, and throwing-get
     baseline
   );
 
+  const { proxy: revokedClaimed, revoke: revokeClaimed } = Proxy.revocable(
+    baseline,
+    {}
+  );
+  revokeClaimed();
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    baseline
+  );
+  const strippedRegistry = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    baseline
+  );
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    baseline
+  );
+
   for (const badClaimed of [
     null,
     undefined,
@@ -35,6 +53,10 @@ test('verify fails closed on null, non-plain, exotic, circular, and throwing-get
     strippedErr,
     tagSpoofedErr,
     argsObj,
+    revokedClaimed,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
   ]) {
     const res = verify(null, null, 'q', null, badClaimed);
     assert.equal(res.ok, false);
