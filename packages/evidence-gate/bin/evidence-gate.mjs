@@ -22,9 +22,58 @@ The request JSON contains principal, policy, and structured claims. The image
 is supplied separately and is always verified from its bytes.`);
 }
 
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) stack.push(current[i]);
+      continue;
+    }
+    if (HAS_OWN.call(current, '__proto__')) return true;
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+  return false;
+}
+
+function validateArgsArray(args) {
+  if (!Array.isArray(args)) {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  const len = args.length;
+  const out = new Array(len);
+  for (let i = 0; i < len; i += 1) {
+    if (!HAS_OWN.call(args, i)) {
+      throw new Error('Evidence Gate CLI arguments must not be sparse.');
+    }
+    const item = args[i];
+    if (
+      typeof item !== 'string' ||
+      item.includes('\0') ||
+      LONE_SURROGATE.test(item)
+    ) {
+      throw new Error(
+        'Evidence Gate CLI arguments must be valid strings without NUL bytes or lone surrogates.'
+      );
+    }
+    out[i] = item;
+  }
+  if (args.length !== len) {
+    throw new Error('Evidence Gate CLI arguments mutated during read.');
+  }
+  return out;
+}
+
 function parseArgs(args) {
   const positional = [];
-  const flags = {};
+  const flags = Object.create(null);
   let help = false;
   let repeated;
 
@@ -39,7 +88,7 @@ function parseArgs(args) {
       const value = args[++i];
       // A following option is not a value: `--out --result` must not write
       // the result to a file named "--result".
-      if (!value || value.startsWith('--'))
+      if (!value || value.trim().length === 0 || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       // The last of two values would silently win. Report it only after the
       // checks that already existed, so their errors keep their order.
@@ -63,7 +112,13 @@ function required(flags, name) {
 }
 
 function readJson(file) {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
+  const parsed = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file))
+  );
+  if (hasOwnProtoKey(parsed)) {
+    throw new Error('Evidence Gate JSON input must not contain __proto__ keys.');
+  }
+  return parsed;
 }
 
 function readRequest(file, image) {
@@ -74,6 +129,14 @@ function readRequest(file, image) {
   return { ...request, image };
 }
 
+function readResult(file) {
+  const result = readJson(file);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('Evidence Gate result JSON must be an object.');
+  }
+  return result;
+}
+
 function writeOrPrint(value, out) {
   const json = JSON.stringify(value, null, 2);
   if (out) writeFileSync(path.resolve(process.cwd(), out), `${json}\n`);
@@ -81,7 +144,8 @@ function writeOrPrint(value, out) {
 }
 
 export function runEvidenceGate(args) {
-  const { positional, flags, help, repeated } = parseArgs(args);
+  const safeArgs = validateArgsArray(args);
+  const { positional, flags, help, repeated } = parseArgs(safeArgs);
   const command = positional[0];
   if (!command) {
     if (help || Object.keys(flags).length === 0) return { help: true };
@@ -107,7 +171,7 @@ export function runEvidenceGate(args) {
   if (command === 'check') {
     output = { value: evaluateEvidenceGateV1(request), out: flags.out };
   } else {
-    const result = readJson(required(flags, 'result'));
+    const result = readResult(required(flags, 'result'));
     verifyEvidenceGateV1(result, request);
     output = { value: explainEvidenceGateV1(result, request), out: flags.out };
   }
