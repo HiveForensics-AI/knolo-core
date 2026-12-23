@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "b8c2867293c73a113b53e80d6970c20735bc08458a9ff8e67e2653c07582d27e",
+    "stateRoot": "sha256-17b1d25a8d33d34424ce3cce0fa2ad051256133c1617a8fe7d3d2ce7fa4f2cd2"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_911247e9b012495db428f613",
+    "createdAt": "2026-12-23T08:15:47.347Z",
+    "imageId": "skills",
+    "byteSha256": "b8c2867293c73a113b53e80d6970c20735bc08458a9ff8e67e2653c07582d27e",
+    "stateRoot": "sha256-17b1d25a8d33d34424ce3cce0fa2ad051256133c1617a8fe7d3d2ce7fa4f2cd2",
+    "query": "nftables nf_conntrack table full dropping packet ct state invalid NOTRACK atomic",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 51,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-17b1d25a8d33d34424ce3cce0fa2ad051256133c1617a8fe7d3d2ce7fa4f2cd2",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "nftables",
+              "phrase": false
+            },
+            {
+              "text": "nf_conntrack",
+              "phrase": false
+            },
+            {
+              "text": "table",
+              "phrase": false
+            },
+            {
+              "text": "full",
+              "phrase": false
+            },
+            {
+              "text": "dropping",
+              "phrase": false
+            },
+            {
+              "text": "packet",
+              "phrase": false
+            },
+            {
+              "text": "state",
+              "phrase": false
+            },
+            {
+              "text": "invalid",
+              "phrase": false
+            },
+            {
+              "text": "notrack",
+              "phrase": false
+            },
+            {
+              "text": "atomic",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-50bb11fc6b32fead2fdf56e3816670da315ca1a4c1e08d49823d83ff29d3596b",
+      "hits": [
+        {
+          "objectId": "sha256-44506e88b5cbd1fc810d3c9d12db3a394d800d7c90d0b76f772769c86c3a0ea8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-215fcd473117008a8572bc9c51e58fde1a1c05e76b13d3f4404ee2f495a7319c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-feec2e9558b6831ae36c74c6d90d86c9c7fe208522cec2f5858c64abc94f8cc2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-38b9689da1511273d2b7d9d2115533355be7d8b38f011e25e367670fe55d919d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1db601dfa33bdae1ff44a929c53a2cf9f200bb4cd1439e8e218db5a9aee7eaed",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a5336bfa5b777b772335fd0304ec2768bf2caae72f7943742f14c741832ceaba"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-17b1d25a8d33d34424ce3cce0fa2ad051256133c1617a8fe7d3d2ce7fa4f2cd2",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-50bb11fc6b32fead2fdf56e3816670da315ca1a4c1e08d49823d83ff29d3596b",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-44506e88b5cbd1fc810d3c9d12db3a394d800d7c90d0b76f772769c86c3a0ea8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-215fcd473117008a8572bc9c51e58fde1a1c05e76b13d3f4404ee2f495a7319c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-feec2e9558b6831ae36c74c6d90d86c9c7fe208522cec2f5858c64abc94f8cc2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-38b9689da1511273d2b7d9d2115533355be7d8b38f011e25e367670fe55d919d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1db601dfa33bdae1ff44a929c53a2cf9f200bb4cd1439e8e218db5a9aee7eaed",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-db8b78dd3e77d56f6c0d8d1065bf4e052a454aa47980a57c711b20f98c6fecc6"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-44506e88b5cbd1fc810d3c9d12db3a394d800d7c90d0b76f772769c86c3a0ea8",
+        "start": 0,
+        "end": 1179
+      },
+      {
+        "objectId": "sha256-215fcd473117008a8572bc9c51e58fde1a1c05e76b13d3f4404ee2f495a7319c",
+        "start": 0,
+        "end": 419
+      },
+      {
+        "objectId": "sha256-feec2e9558b6831ae36c74c6d90d86c9c7fe208522cec2f5858c64abc94f8cc2",
+        "start": 0,
+        "end": 889
+      },
+      {
+        "objectId": "sha256-38b9689da1511273d2b7d9d2115533355be7d8b38f011e25e367670fe55d919d",
+        "start": 0,
+        "end": 1068
+      },
+      {
+        "objectId": "sha256-1db601dfa33bdae1ff44a929c53a2cf9f200bb4cd1439e8e218db5a9aee7eaed",
+        "start": 0,
+        "end": 302
+      }
+    ]
+  }
+}
