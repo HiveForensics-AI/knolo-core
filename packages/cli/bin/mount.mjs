@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
   mkdir,
@@ -271,7 +271,8 @@ async function defaultAddPack(ref, options) {
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
     env: options.env ?? process.env,
-    print: options.print ?? console.log,
+    // Keep stdout a single mount report, just as on a cache hit.
+    print: () => {},
   });
 }
 
@@ -367,15 +368,31 @@ function mountsOf(config) {
   return config.mounts;
 }
 
-async function readPolicy(policyPath) {
-  let text;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+function decodeUtf8OrThrow(bytes, label) {
   try {
-    text = await readFile(policyPath, 'utf8');
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8. Nothing was written.`);
+  }
+}
+
+async function readPolicy(policyPath) {
+  let bytes;
+  try {
+    const metadata = await stat(policyPath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error('policy must be a regular file no larger than 32 MB.');
+    }
+    bytes = await readFile(policyPath);
   } catch (error) {
     throw new Error(
       `Could not read policy: ${messageOf(error)} Nothing was written.`
     );
   }
+  const text = decodeUtf8OrThrow(bytes, 'Policy');
   try {
     const policy = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
@@ -416,13 +433,20 @@ async function assertPresent(filePath, missingMessage) {
 }
 
 async function readConfig(configPath) {
-  let text;
+  let bytes;
   try {
-    text = await readFile(configPath, 'utf8');
+    const metadata = await stat(configPath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error(
+        'knolo-mcp.json must be a regular file no larger than 32 MB. Nothing was written.'
+      );
+    }
+    bytes = await readFile(configPath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { existed: false, value: null };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo-mcp.json');
   try {
     // Windows editors and PowerShell save UTF-8 with a byte order mark, which
     // readFile keeps and JSON.parse rejects. @knolo/mcp serves such a config,
@@ -439,21 +463,32 @@ async function readConfig(configPath) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error(
+        'knolo.lock.json must be a regular file no larger than 32 MB. Nothing was written.'
+      );
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo.lock.json');
   let value;
   try {
     value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+  }
   const packs =
-    value?.packs &&
+    Object.hasOwn(value, 'packs') &&
+    value.packs &&
     typeof value.packs === 'object' &&
     !Array.isArray(value.packs)
       ? value.packs
@@ -466,15 +501,16 @@ async function writeConfig(configPath, value) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     directory,
-    `.${path.basename(configPath)}.${process.pid}.next`
+    `.${path.basename(configPath)}.${process.pid}.${randomUUID()}.next`
   );
-  await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
-    mode: 0o600,
-  });
   try {
+    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+      mode: 0o600,
+      flag: 'wx',
+    });
     await rename(tempPath, configPath);
   } catch (error) {
-    await unlink(tempPath).catch(() => {});
+    if (error?.code !== 'EEXIST') await unlink(tempPath).catch(() => {});
     throw error;
   }
 }

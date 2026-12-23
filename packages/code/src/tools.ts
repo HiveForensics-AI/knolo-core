@@ -118,15 +118,33 @@ export async function codeImageQuery(
   input: QueryInput
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CodeImageError('CODE_QUERY', 'input must be an object.');
+    }
+    if (typeof input.query !== 'string') {
+      throw new CodeImageError('CODE_QUERY', 'query must be a string.');
+    }
+    if (input.path !== undefined && typeof input.path !== 'string') {
+      throw new CodeImageError('CODE_QUERY', 'path must be a string.');
+    }
     const loaded = await loadCodeImage(resolveRoot(input.root));
     const topK = input.topK ?? 5;
-    if (!Number.isInteger(topK) || topK < 1 || topK > 20) {
+    if (
+      typeof topK !== 'number' ||
+      !Number.isSafeInteger(topK) ||
+      Object.is(topK, -0) ||
+      topK < 1 ||
+      topK > 20
+    ) {
       throw new CodeImageError(
         'CODE_QUERY',
         'topK must be an integer from 1 to 20.'
       );
     }
-    if (input.type !== undefined && !KINDS.has(input.type)) {
+    if (
+      input.type !== undefined &&
+      (typeof input.type !== 'string' || !KINDS.has(input.type))
+    ) {
       throw new CodeImageError('CODE_QUERY', 'type is not a code chunk kind.');
     }
     const key = cacheKey(loaded.pin.packDigest, 'code_image_query', {
@@ -169,6 +187,12 @@ export async function codeImageStructure(
   root?: string
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
+    if (typeof pathOrSymbol !== 'string' || !pathOrSymbol) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'pathOrSymbol must be a non-empty string.'
+      );
+    }
     const loaded = await loadCodeImage(resolveRoot(root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_structure', {
       pathOrSymbol,
@@ -203,6 +227,15 @@ export async function codeImageExpand(
   input: ExpandInput
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CodeImageError('CODE_QUERY', 'input must be an object.');
+    }
+    if (typeof input.chunkId !== 'string' || !input.chunkId) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'chunkId must be a non-empty string.'
+      );
+    }
     const loaded = await loadCodeImage(resolveRoot(input.root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
       chunkId: input.chunkId,
@@ -394,7 +427,14 @@ function sourceDigest(docId: string, text: string): string {
 }
 
 function sliceUtf8(text: string, start: number, end: number): string {
-  if (!Number.isInteger(start) || !Number.isInteger(end)) {
+  if (
+    typeof start !== 'number' ||
+    typeof end !== 'number' ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    Object.is(start, -0) ||
+    Object.is(end, -0)
+  ) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range must be integer byte offsets.'
@@ -441,6 +481,9 @@ function canonicalJson(value: unknown): string {
 }
 
 function resolveRoot(root: string | undefined): string {
+  if (root !== undefined && typeof root !== 'string') {
+    throw new CodeImageError('CODE_QUERY', 'root must be a string.');
+  }
   return path.resolve(root ?? process.cwd());
 }
 

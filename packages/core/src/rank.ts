@@ -29,26 +29,43 @@ export function rankBM25L(
   const b = opts.b ?? 0.75;
   const headingBoost = opts.headingBoost ?? 0.3;
   const phraseBoost = opts.phraseBoost ?? 0.6;
+  const safeAvgLen = Number.isFinite(avgLen) && avgLen > 0 ? avgLen : 1;
+  const safeDocCount = Number.isFinite(docCount) && docCount > 0 ? docCount : 0;
 
   const results: Array<{ blockId: number; score: number }> = [];
   for (const [bid, data] of candidates) {
-    const len = blockTokenLens?.[bid] ?? (Array.from(data.tf.values()).reduce((sum, tf) => sum + tf, 0) || 1);
+    let len = blockTokenLens?.[bid];
+    if (len === undefined) {
+      let sum = 0;
+      for (const tf of data.tf.values()) sum += tf;
+      len = sum || 1;
+    }
     let score = 0;
     for (const [tid, tf] of data.tf) {
-      const df = dfs.get(tid) ?? 0;
-      const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
+      if (!Number.isFinite(tf) || tf <= 0) continue;
+      const rawDf = dfs.get(tid) ?? 0;
+      const df = Math.min(Math.max(0, Number.isFinite(rawDf) ? rawDf : 0), safeDocCount);
+      const idf = Math.log(1 + (safeDocCount - df + 0.5) / (df + 0.5));
       const numer = tf * (k1 + 1);
-      const denom = tf + k1 * (1 - b + b * (len / avgLen));
+      const denom = tf + k1 * (1 - b + b * (len / safeAvgLen));
+      if (!Number.isFinite(denom) || denom <= 0) continue;
       score += idf * (numer / denom);
     }
-    if (opts.proximityBonus) score *= opts.proximityBonus(data) ?? 1;
+    if (opts.proximityBonus) {
+      const bonus = opts.proximityBonus(data);
+      if (bonus !== undefined && Number.isFinite(bonus)) score *= bonus;
+    }
     if (data.hasPhrase) score *= 1 + phraseBoost;
-    if (data.headingScore) score *= 1 + headingBoost * data.headingScore;
-    if (data.fieldScore) score *= 1 + 0.2 * Math.min(1, data.fieldScore);
-    // A v4 field can contain terms that are intentionally absent from the
-    // body lexicon. Keep those grounded matches above zero so they remain
-    // meaningful candidates instead of becoming score-zero hits.
-    if (data.fieldScore) score += 0.2 * Math.min(1, data.fieldScore);
+    if (data.headingScore && Number.isFinite(data.headingScore)) {
+      score *= 1 + headingBoost * data.headingScore;
+    }
+    if (data.fieldScore && Number.isFinite(data.fieldScore)) {
+      score *= 1 + 0.2 * Math.min(1, data.fieldScore);
+      // A v4 field can contain terms that are intentionally absent from the
+      // body lexicon. Keep those grounded matches above zero so they remain
+      // meaningful candidates instead of becoming score-zero hits.
+      score += 0.2 * Math.min(1, data.fieldScore);
+    }
 
     results.push({ blockId: bid, score });
   }

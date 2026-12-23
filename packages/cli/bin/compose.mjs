@@ -6,7 +6,17 @@
  * Hub `attested: true` is a listing flag and is not an attestation root.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,27 +45,111 @@ statement used means a query or KAR evaluation ran. It does not mean the claim i
 Hub attested: true is a listing flag, not this attestation root.
 Signing requires caller-supplied issued-at and expires-at. The CLI does not read the clock.`;
 
+const SUBCOMMAND_SPECS = new Map([
+  [
+    'compose create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--members',
+        '--out',
+        '--host',
+        '--host-knowledge-root',
+        '--host-state-root',
+        '--host-object-root',
+        '--host-commit-digest',
+        '--availability',
+        '--policy',
+        '--json',
+      ]),
+    },
+  ],
+  [
+    'compose verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--member', '--host', '--require-material']),
+    },
+  ],
+  [
+    'compose excerpt',
+    {
+      maxPositionals: 0,
+      flags: new Set(['--image', '--object', '--out']),
+    },
+  ],
+  [
+    'compose query',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--eql',
+        '--question',
+        '--policy',
+        '--principal',
+        '--json',
+        '--require-queryable',
+        '--require-policy',
+      ]),
+    },
+  ],
+  [
+    'attest create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--subject',
+        '--statement',
+        '--out',
+        '--alias',
+        '--kar-root',
+        '--knowledge-root',
+        '--state-root',
+        '--sign-key',
+        '--principal',
+        '--key-id',
+        '--issued-at',
+        '--expires-at',
+        '--keyring',
+      ]),
+    },
+  ],
+  [
+    'attest verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--composition', '--public-key', '--keyring', '--now', '--content-only']),
+    },
+  ],
+]);
+
 export async function runComposeCli(command, args) {
-  if (command === 'verify-attestation') return attestVerify(parseFlags(args));
+  if (command === 'verify-attestation') {
+    return attestVerify(parseFlags(args, 'attest verify', ATTEST_USAGE));
+  }
   if (command === 'attest') {
     const sub = args[0];
-    if (sub === 'create') return attestCreate(parseFlags(args.slice(1)));
-    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1)));
+    if (sub === 'create') return attestCreate(parseFlags(args.slice(1), 'attest create', ATTEST_USAGE));
+    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1), 'attest verify', ATTEST_USAGE));
     throw new Error(`Unknown attest command.\n${ATTEST_USAGE}`);
   }
   if (command !== 'compose') throw new Error(`Unknown command ${command}`);
   const sub = args[0];
-  if (sub === 'create') return composeCreate(parseFlags(args.slice(1)));
-  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1)));
-  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1)));
-  if (sub === 'query') return composeQuery(parseFlags(args.slice(1)));
+  if (sub === 'create') return composeCreate(parseFlags(args.slice(1), 'compose create', COMPOSE_USAGE));
+  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1), 'compose verify', COMPOSE_USAGE));
+  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1), 'compose excerpt', COMPOSE_USAGE));
+  if (sub === 'query') return composeQuery(parseFlags(args.slice(1), 'compose query', COMPOSE_USAGE));
   throw new Error(`Unknown compose command.\n${COMPOSE_USAGE}`);
 }
 
 async function composeCreate(flags) {
   const api = await loadComposition();
   const out = resolve(required(flags, 'out'));
-  if (existsSync(path.join(out, 'composition.json'))) throw new Error(`Refusing to overwrite ${path.join(out, 'composition.json')}`);
+  if (isSymlink(out)) throw new Error(`Unsafe path ${out}`);
+  if (pathOccupied(path.join(out, 'composition.json'))) throw new Error(`Refusing to overwrite ${path.join(out, 'composition.json')}`);
+  if (pathOccupied(path.join(out, 'bundle.json'))) throw new Error(`Refusing to overwrite ${path.join(out, 'bundle.json')}`);
   const availability = flags.availability ?? 'material';
   if (availability !== 'material' && availability !== 'digest') throw new Error('--availability must be material or digest.');
   const membersFile = readBoundedJson(required(flags, 'members'));
@@ -113,12 +207,14 @@ async function composeCreate(flags) {
   mkdirSync(out, { recursive: true });
   for (const file of files) {
     if (file.path === 'composition.json') continue;
-    const target = safeJoin(out, file.path);
+    const target = safeJoin(out, file.path, { checkSymlinks: true });
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, file.bytes);
+    writeExclusiveFile(target, file.bytes, target);
   }
-  writeFileSync(path.join(out, 'bundle.json'), `${JSON.stringify(bundle, null, 2)}\n`);
-  writeFileSync(path.join(out, 'composition.json'), recordText);
+  const bundlePath = safeJoin(out, 'bundle.json', { checkSymlinks: true });
+  writeExclusiveFile(bundlePath, `${JSON.stringify(bundle, null, 2)}\n`, bundlePath);
+  const compositionJsonPath = safeJoin(out, 'composition.json', { checkSymlinks: true });
+  writeExclusiveFile(compositionJsonPath, recordText, compositionJsonPath);
   if (flags.json) console.log(JSON.stringify({ compositionRoot: created.compositionRoot, availability }, null, 2));
   else console.log(`${created.compositionRoot}\n${out}`);
 }
@@ -171,7 +267,7 @@ async function verifyDirectory(flags, directory) {
 async function composeExcerpt(flags) {
   const api = await loadComposition();
   const out = resolve(required(flags, 'out'));
-  if (existsSync(out)) throw new Error(`Refusing to overwrite ${out}`);
+  if (pathOccupied(out)) throw new Error(`Refusing to overwrite ${out}`);
   const image = readBounded(required(flags, 'image'), KAR_CLI_MAX_IMAGE_BYTES);
   const objectIds = flags.object ?? [];
   if (objectIds.length === 0) throw new Error('excerpt requires at least one --object.');
@@ -182,7 +278,7 @@ async function composeExcerpt(flags) {
     return failClosed(error);
   }
   mkdirSync(path.dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify(created.excerpt, null, 2)}\n`);
+  writeExclusiveFile(out, `${JSON.stringify(created.excerpt, null, 2)}\n`, out);
   console.log(created.excerptRoot);
 }
 
@@ -236,7 +332,7 @@ async function composeQuery(flags) {
 async function attestCreate(flags) {
   const api = await loadComposition();
   const out = resolve(required(flags, 'out'));
-  if (existsSync(out)) throw new Error(`Refusing to overwrite ${out}`);
+  if (pathOccupied(out)) throw new Error(`Refusing to overwrite ${out}`);
   const parsed = api.assertCompositionRoot(readBoundedJson(compositionPath(required(flags, 'composition'))));
   const statement = required(flags, 'statement');
   const subject = subjectFrom(parsed, flags);
@@ -248,7 +344,7 @@ async function attestCreate(flags) {
     return failClosed(error);
   }
   mkdirSync(path.dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify(attestation, null, 2)}\n`);
+  writeExclusiveFile(out, `${JSON.stringify(attestation, null, 2)}\n`, out);
   console.log(attestation.attestationRoot);
 }
 
@@ -444,7 +540,9 @@ function collectMemberFiles(item, files, bundleMembers, record) {
 function loadMemberBytes(dir, bundle, member, overrides) {
   const override = overrides.get(member.alias);
   if (override) return loadOverrideMember(member, override);
-  const listed = bundle?.members?.find((item) => item.alias === member.alias);
+  const listed = Array.isArray(bundle?.members)
+    ? bundle.members.find((item) => item && typeof item === 'object' && Object.hasOwn(item, 'alias') && item.alias === member.alias)
+    : undefined;
   if (!listed) {
     if (member.kind === 'v5-image' || member.kind === 'v4-pack' || member.kind === 'kar-sidecar') {
       const cached = cacheFile(member.sha256);
@@ -454,8 +552,9 @@ function loadMemberBytes(dir, bundle, member, overrides) {
   }
   if (member.kind === 'domain-pack') {
     const prefix = `${listed.path.replace(/\/$/, '')}/`;
-    const files = (bundle.files ?? [])
-      .filter((file) => file.path.startsWith(prefix))
+    const bundleFiles = requireBundleFiles(bundle);
+    const files = bundleFiles
+      .filter((file) => file && typeof file.path === 'string' && file.path.startsWith(prefix))
       .map((file) => ({ path: file.path.slice(prefix.length), bytes: readBundleFile(dir, bundle, file.path) }));
     return { files };
   }
@@ -463,13 +562,13 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     const record = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const directory = listed.path.split('/').slice(0, -1).join('/');
     const hostPath = directory ? `${directory}/host.knolo` : 'host.knolo';
-    const hostFile = (bundle.files ?? []).find((file) => file.path === hostPath);
+    const hostFile = requireBundleFiles(bundle).find((file) => file && file.path === hostPath);
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
     const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
-    const parentFile = (bundle.files ?? []).find((file) => file.path === parentPath);
+    const parentFile = requireBundleFiles(bundle).find((file) => file && file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
   }
   return { bytes: readBundleFile(dir, bundle, listed.path) };
@@ -490,10 +589,36 @@ function loadOverrideMember(member, file) {
   return { bytes: readBounded(file, KAR_CLI_MAX_IMAGE_BYTES) };
 }
 
-function readBundleFile(dir, bundle, relative, maxBytes = KAR_CLI_MAX_IMAGE_BYTES) {
-  const file = (bundle.files ?? []).find((item) => item.path === relative);
-  const bytes = readBounded(safeJoin(dir, relative), maxBytes);
-  if (file && digest(bytes) !== file.sha256) {
+const BUNDLE_SHA256_PATTERN = /^sha256-[0-9a-f]{64}$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const WINDOWS_DRIVE_PREFIX_PATTERN = /^[A-Za-z]:/;
+
+function requireBundleFiles(bundle) {
+  if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.files)) {
+    const error = new Error('bundle.json must include a files array.');
+    error.code = 'COMPOSITION_DIGEST_MISMATCH';
+    throw error;
+  }
+  return bundle.files;
+}
+
+export function readBundleFile(dir, bundle, relative, maxBytes = KAR_CLI_MAX_IMAGE_BYTES) {
+  const bundleFiles = requireBundleFiles(bundle);
+  const file = bundleFiles.find(
+    (item) => item && typeof item === 'object' && Object.hasOwn(item, 'path') && item.path === relative
+  );
+  if (
+    !file ||
+    !Object.hasOwn(file, 'sha256') ||
+    typeof file.sha256 !== 'string' ||
+    !BUNDLE_SHA256_PATTERN.test(file.sha256)
+  ) {
+    const error = new Error(`${relative} is missing a valid sha256 entry in bundle.json.`);
+    error.code = 'COMPOSITION_DIGEST_MISMATCH';
+    throw error;
+  }
+  const bytes = readBounded(safeJoin(dir, relative, { checkSymlinks: true }), maxBytes);
+  if (digest(bytes) !== file.sha256) {
     const error = new Error(`${relative} does not match bundle.json.`);
     error.code = 'COMPOSITION_DIGEST_MISMATCH';
     throw error;
@@ -533,9 +658,9 @@ async function domainResolver() {
     const dir = mkdtempSync(path.join(tmpdir(), 'knolo-domain-'));
     try {
       for (const file of files) {
-        const target = safeJoin(dir, file.path);
+        const target = safeJoin(dir, file.path, { checkSymlinks: true });
         mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(target, file.bytes);
+        writeExclusiveFile(target, file.bytes, target);
       }
       const loaded = loadDomainDirectory(authoring, dir);
       if (!loaded.ok) return null;
@@ -654,15 +779,107 @@ function decodeBase64(value) {
   return new Uint8Array(Buffer.from(value, 'base64'));
 }
 
-function safeJoin(root, relative) {
-  if (typeof relative !== 'string' || relative.length === 0 || relative.startsWith('/') || relative.includes('\\')) {
+export function safeJoin(root, relative, options = {}) {
+  const checkSymlinks = Boolean(
+    options && typeof options === 'object' && Object.hasOwn(options, 'checkSymlinks')
+      ? options.checkSymlinks
+      : false
+  );
+  if (
+    typeof relative !== 'string' ||
+    relative.length === 0 ||
+    relative.startsWith('/') ||
+    relative.includes('\\') ||
+    CONTROL_CHAR_PATTERN.test(relative)
+  ) {
     throw new Error(`Unsafe path ${relative}`);
   }
-  if (relative.split('/').some((part) => part.length === 0 || part === '.' || part === '..')) throw new Error(`Unsafe path ${relative}`);
-  const resolved = path.resolve(root, relative);
+  const parts = relative.split('/');
+  if (
+    parts.some(
+      (part) =>
+        part.length === 0 ||
+        part === '.' ||
+        part === '..' ||
+        WINDOWS_DRIVE_PREFIX_PATTERN.test(part)
+    )
+  ) {
+    throw new Error(`Unsafe path ${relative}`);
+  }
   const base = path.resolve(root);
-  if (resolved !== base && !resolved.startsWith(`${base}${path.sep}`)) throw new Error(`Unsafe path ${relative}`);
+  const resolved = path.resolve(base, relative);
+  const basePrefix = base.endsWith(path.sep) ? base : `${base}${path.sep}`;
+  if (resolved !== base && !resolved.startsWith(basePrefix)) {
+    throw new Error(`Unsafe path ${relative}`);
+  }
+  if (checkSymlinks) {
+    assertContainedWithoutSymlinks(base, parts, relative);
+  }
   return resolved;
+}
+
+function assertContainedWithoutSymlinks(base, parts, relative) {
+  let canonicalBase = null;
+  try {
+    canonicalBase = realpathSync(base);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return;
+    throw error;
+  }
+  const canonicalPrefix = canonicalBase.endsWith(path.sep)
+    ? canonicalBase
+    : `${canonicalBase}${path.sep}`;
+  let current = canonicalBase;
+  for (const part of parts) {
+    current = path.join(current, part);
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch (error) {
+      if (error && error.code === 'ENOENT') break;
+      throw error;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Unsafe path ${relative}`);
+    }
+    const canonicalCurrent = realpathSync(current);
+    if (
+      canonicalCurrent !== canonicalBase &&
+      !canonicalCurrent.startsWith(canonicalPrefix)
+    ) {
+      throw new Error(`Unsafe path ${relative}`);
+    }
+  }
+}
+
+function isSymlink(file) {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function pathOccupied(file) {
+  try {
+    lstatSync(file);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function writeExclusiveFile(target, data, label = target) {
+  try {
+    writeFileSync(target, data, { flag: 'wx' });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${label}`);
+    }
+    throw error;
+  }
 }
 
 function failClosed(error) {
@@ -681,27 +898,45 @@ function failClosed(error) {
   throw error;
 }
 
-function parseFlags(args) {
-  const flags = { _: [] };
+const BOOLEAN_FLAGS = new Set([
+  '--json',
+  '--require-material',
+  '--content-only',
+  '--require-queryable',
+  '--require-policy',
+]);
+
+function parseFlags(args, label, usage) {
+  const spec = SUBCOMMAND_SPECS.get(label);
+  const flags = Object.assign(Object.create(null), { _: [] });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--json' || arg === '--require-material' || arg === '--content-only' || arg === '--require-queryable' || arg === '--require-policy') {
+    if (BOOLEAN_FLAGS.has(arg)) {
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       flags[arg.slice(2)] = true;
       continue;
     }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       if (!key || key === '_') throw new Error(`Invalid flag ${arg}`);
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       const value = args[index + 1];
       if (!value || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       index += 1;
       if (key === 'member' || key === 'object') {
         flags[key] = flags[key] ?? [];
         flags[key].push(value);
-      } else flags[key] = value;
+      } else {
+        if (Object.hasOwn(flags, key)) throw new Error(`Duplicate flag --${key}.\n${usage}`);
+        flags[key] = value;
+      }
       continue;
     }
+    if (arg.startsWith('-')) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
     flags._.push(arg);
+  }
+  if (flags._.length > spec.maxPositionals) {
+    throw new Error(`Unexpected argument "${flags._[spec.maxPositionals]}".\n${usage}`);
   }
   return flags;
 }

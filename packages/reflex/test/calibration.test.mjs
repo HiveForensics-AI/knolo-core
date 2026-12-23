@@ -107,3 +107,39 @@ test('rejects calibration that mixes models, splits, or one-sided outcomes', () 
     )
   );
 });
+
+test('reports exact iteration count when non-convergent and rejects blank candidateAtomIds', () => {
+  const observations = [
+    observation('observation-00', [], false),
+    observation('observation-01', ['atom-a'], true),
+    observation('observation-02', ['atom-a'], true),
+    observation('observation-03', [], false),
+  ];
+  const nonConverged = calibrateReflexCapabilityV1(observations, {
+    modelId: 'gemma4:e2b',
+    modelRevision: 'gemma4:e2b',
+    family: 'recovery',
+    candidateAtomIds: ['atom-a'],
+    datasetSplitDigest: splitDigest,
+    minObservations: 2,
+    maxIterations: 1,
+    convergenceTolerance: 1e-12,
+  });
+  assert.equal(nonConverged.converged, false);
+  assert.equal(nonConverged.iterations, 1);
+
+  for (const badCandidateIds of [[''], ['   '], [123]]) {
+    assert.throws(
+      () =>
+        calibrateReflexCapabilityV1(observations, {
+          modelId: 'gemma4:e2b',
+          modelRevision: 'gemma4:e2b',
+          family: 'recovery',
+          candidateAtomIds: badCandidateIds,
+          datasetSplitDigest: splitDigest,
+          minObservations: 2,
+        }),
+      /Calibration candidateAtomIds are required\./
+    );
+  }
+});

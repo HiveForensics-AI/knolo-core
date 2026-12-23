@@ -215,8 +215,8 @@ function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerL
   if (rule.kind === 'metadata') hits = matchMetadata(rule, evidence);
   else if (rule.kind === 'authority') hits = matchAuthority(rule, evidence);
   else if (!rule.pattern) hits = [];
-  else if (rule.kind === 'clause') hits = matchClause(rule, evidence, cap);
-  else if (rule.kind === 'heading' || rule.kind === 'section') hits = matchHeading(rule, evidence, cap);
+  else if (rule.kind === 'clause') hits = matchClause(rule, evidence, cap, diagnostics);
+  else if (rule.kind === 'heading' || rule.kind === 'section') hits = matchHeading(rule, evidence, cap, diagnostics);
   else if (rule.patternMode === 'regex') hits = matchRegex(rule, evidence, cap, limits, diagnostics);
   else hits = matchExact(rule, evidence, cap, limits, diagnostics);
   if (!rule.headingContext) return hits;
@@ -229,7 +229,7 @@ function matchMetadata(rule: DomainRule, evidence: EvidenceObject): Hit[] {
       if (evidence.meta[key] !== expected) return [];
     }
   }
-  if (rule.metadataExists && !evidence.meta[rule.metadataExists]) return [];
+  if (rule.metadataExists && !Object.prototype.hasOwnProperty.call(evidence.meta, rule.metadataExists)) return [];
   if (!rule.metadata && !rule.metadataExists) return [];
   return [hitOf(rule, evidence, 0, 0, '')];
 }
@@ -253,7 +253,7 @@ function matchAuthority(rule: DomainRule, evidence: EvidenceObject): Hit[] {
   return hits;
 }
 
-function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number): Hit[] {
+function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number, diagnostics: CegDiagnostic[]): Hit[] {
   const pattern = rule.pattern ?? '';
   const hits: Hit[] = [];
   let offset = 0;
@@ -262,10 +262,14 @@ function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number): 
   for (const line of lines) {
     const heading = headingText(line);
     if (heading) headings.add(heading);
-    if (heading === pattern && hits.length < cap) {
+    if (heading === pattern) {
       hits.push(hitOf(rule, evidence, offset, offset + line.length, line.trim()));
     }
     offset += line.length + 1;
+  }
+  if (hits.length > cap) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
+    hits.length = cap;
   }
   if (rule.kind === 'section' && rule.targetPattern && !headings.has(rule.targetPattern)) return [];
   return hits;
@@ -273,7 +277,8 @@ function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number): 
 
 function matchExact(rule: DomainRule, evidence: EvidenceObject, cap: number, limits: ProducerLimits, diagnostics: CegDiagnostic[]): Hit[] {
   const pattern = rule.pattern ?? '';
-  const spans = findExact(evidence.text, pattern, cap);
+  // One past the cap, so an overflow is detected instead of silently truncated.
+  const spans = findExact(evidence.text, pattern, cap + 1);
   const hits: Hit[] = [];
   let missingDate = false;
   for (const span of spans) {
@@ -295,6 +300,10 @@ function matchExact(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
   }
   if (missingDate) {
     diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `rules.${rule.id}`, `Rule "${rule.id}" found a date cue without an explicit date.`));
+  }
+  if (hits.length > cap) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
+    hits.length = cap;
   }
   return hits;
 }
@@ -336,17 +345,20 @@ function matchRegex(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
 const CLAUSE_MODAL_WORDS = new Set(['shall', 'must', 'will', 'may']);
 const CLAUSE_CUES = ['unless', 'notwithstanding', 'subject to', 'provided that', 'except as', 'except when'];
 
-function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number): Hit[] {
+function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number, diagnostics: CegDiagnostic[]): Hit[] {
   const template = rule.pattern ?? '';
   const hits: Hit[] = [];
   for (const sentence of boundedSentences(evidence.text)) {
-    if (hits.length >= cap) break;
     const parsed = parseClause(template, sentence.text);
     if (!parsed) continue;
     if (rule.modal && parsed.modal !== rule.modal) continue;
     if (rule.verb && parsed.verb !== rule.verb) continue;
     if (rule.excludePattern && sentence.text.includes(rule.excludePattern)) continue;
     hits.push(hitOf(rule, evidence, sentence.start, sentence.end, sentence.text));
+  }
+  if (hits.length > cap) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
+    hits.length = cap;
   }
   return hits;
 }
