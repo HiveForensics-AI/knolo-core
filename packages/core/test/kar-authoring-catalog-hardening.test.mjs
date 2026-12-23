@@ -28,25 +28,57 @@ test('resolveEvidenceSelector snapshots selectors once and requires own fields o
   assert.equal(resolved.id, 'obj-1');
   assert.equal(reads, 1);
 
-  Object.defineProperty(Object.prototype, 'source', {
-    value: 'polluted.md',
-    configurable: true,
-    writable: true,
+  const inheritedProto = Object.assign(Object.create(null), {
+    source: 'polluted.md',
   });
-  try {
-    const miss = resolveEvidenceSelector(
-      { source: 'polluted.md' },
-      catalog,
-      'binding'
-    );
-    assert.equal(miss.ok, false);
-    assert.equal(miss.diagnostic.code, 'CEG_EVIDENCE_NOT_FOUND');
-  } finally {
-    delete Object.prototype.source;
-  }
+  const inheritedCatalog = {
+    ...catalog,
+    objects: [
+      Object.assign(Object.create(inheritedProto), {
+        id: 'obj-1',
+        kind: 'chunk',
+        meta: {},
+        text: 'first',
+      }),
+      Object.assign(Object.create({ source: 'polluted.md' }), {
+        id: 'obj-2',
+        kind: 'chunk',
+        meta: {},
+        text: 'second',
+      }),
+    ],
+  };
+  const miss = resolveEvidenceSelector(
+    { source: 'polluted.md' },
+    inheritedCatalog,
+    'binding'
+  );
+  assert.equal(miss.ok, false);
+  assert.equal(miss.diagnostic.code, 'CEG_EVIDENCE_NOT_FOUND');
+
+  const inheritedSelector = Object.create({ objectId: 'obj-1' });
+  const inheritedSelRes = resolveEvidenceSelector(
+    inheritedSelector,
+    catalog,
+    'binding'
+  );
+  assert.equal(inheritedSelRes.ok, false);
+  assert.equal(inheritedSelRes.diagnostic.code, 'CEG_EVIDENCE_NOT_FOUND');
 
   const exoticSelector = Object.assign(new Date(), { objectId: 'obj-1' });
   const exoticRes = resolveEvidenceSelector(exoticSelector, catalog, 'binding');
   assert.equal(exoticRes.ok, false);
   assert.equal(exoticRes.diagnostic.code, 'CEG_EVIDENCE_NOT_FOUND');
+
+  const strippedErrSelector = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    { [Symbol.toStringTag]: 'Object', objectId: 'obj-1' }
+  );
+  const errRes = resolveEvidenceSelector(
+    strippedErrSelector,
+    catalog,
+    'binding'
+  );
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.diagnostic.code, 'CEG_EVIDENCE_NOT_FOUND');
 });
