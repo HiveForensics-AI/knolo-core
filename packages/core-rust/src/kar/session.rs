@@ -573,7 +573,19 @@ fn compare_claim(actual: &KarEvaluation, claimed_json: &str, proposition: &str) 
             }
         }
     };
-    let Some(claimed) = certificate_of(&claimed_value) else {
+    let is_envelope = claimed_value
+        .as_object()
+        .is_some_and(|_| claimed_value.get("certificate").is_some());
+    let claimed = if is_envelope {
+        claimed_value
+            .get("certificate")
+            .and_then(Json::as_object)
+            .and_then(|_| claimed_value.get("certificate"))
+            .and_then(certificate_of)
+    } else {
+        certificate_of(&claimed_value)
+    };
+    let Some(claimed) = claimed else {
         return KarVerification {
             ok: false,
             code: "KAR_RESULT_INVALID".into(),
@@ -593,15 +605,7 @@ fn compare_claim(actual: &KarEvaluation, claimed_json: &str, proposition: &str) 
             status: Some(actual.status.clone()),
         };
     }
-    let Some(envelope) = claimed_json_object(&claimed_value) else {
-        return KarVerification {
-            ok: true,
-            code: "VERIFIED".into(),
-            reason: String::new(),
-            status: Some(actual.status.clone()),
-        };
-    };
-    if envelope.get("certificate").is_none() {
+    if !is_envelope {
         return KarVerification {
             ok: true,
             code: "VERIFIED".into(),
@@ -609,14 +613,25 @@ fn compare_claim(actual: &KarEvaluation, claimed_json: &str, proposition: &str) 
             status: Some(actual.status.clone()),
         };
     }
+    let envelope = &claimed_value;
     let actual_value = parse_json(&actual.json).expect("evaluation JSON");
+    if let Some(api) = envelope.get("api") {
+        if api != &Json::String(KAR_API.into()) {
+            return mismatch(actual, "api mismatch");
+        }
+    }
+    if let Some(version) = envelope.get("version") {
+        if version != &Json::String(KAR_VERSION.into()) {
+            return mismatch(actual, "version mismatch");
+        }
+    }
     if let Some(flag) = envelope.get("experimental") {
         if flag != &Json::Bool(true) {
             return mismatch(actual, "experimental flag mismatch");
         }
     }
-    if let Some(Json::String(value)) = envelope.get("proposition") {
-        if value != proposition {
+    if let Some(value) = envelope.get("proposition") {
+        if value != &Json::String(proposition.to_string()) {
             return mismatch(actual, "proposition mismatch");
         }
     }
@@ -660,13 +675,9 @@ fn mismatch(actual: &KarEvaluation, reason: &str) -> KarVerification {
     }
 }
 
-fn claimed_json_object(value: &Json) -> Option<&Json> {
-    value.as_object().map(|_| value)
-}
-
 fn certificate_of(input: &Json) -> Option<&Json> {
-    if input.get("certificate").and_then(Json::as_object).is_some() {
-        return certificate_of(input.get("certificate")?);
+    if input.get("certificate").is_some() {
+        return None;
     }
     if input.get("version").and_then(Json::as_str) != Some(KAR_VERSION) {
         return None;
@@ -1002,13 +1013,11 @@ fn why_selected(session: &Session, proposition: &str, evaluation: &Json) -> Vec<
         closed.witnesses.iter().map(witness_json).collect(),
     )) == canonicalize(certificate.get("witnesses").unwrap_or(&Json::Null));
     let mut lines = Vec::new();
-    let mut seen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for witness in &closed.witnesses {
-        let key = format!("{}\0{}", witness.frontier, witness.evidence_id);
-        if seen.iter().any(|existing| existing == &key) {
+        if !seen.insert((witness.frontier.as_str(), witness.evidence_id.as_str())) {
             continue;
         }
-        seen.push(key);
         if !evidence_ids.iter().any(|id| id == &witness.evidence_id) {
             continue;
         }
@@ -1133,6 +1142,93 @@ mod tests {
             decode_object_text(&[0xed, 0xa0, 0x80]),
             "\u{FFFD}\u{FFFD}\u{FFFD}"
         );
+    }
+
+
+    #[test]
+    fn compare_claim_rejects_double_wrapped_and_tampered_envelopes() {
+        let cert = Json::object(vec![
+            ("version", Json::String(KAR_VERSION.into())),
+            ("status", Json::String("SATISFIED".into())),
+            ("evidenceIds", Json::Array(Vec::new())),
+            ("choices", Json::Array(Vec::new())),
+            ("witnesses", Json::Array(Vec::new())),
+            (
+                "frontiers",
+                Json::object(
+                    FRONTIERS
+                        .iter()
+                        .map(|name| (*name, Json::Array(Vec::new())))
+                        .collect(),
+                ),
+            ),
+            (
+                "decision",
+                Json::object(vec![("status", Json::String("SATISFIED".into()))]),
+            ),
+            (
+                "roots",
+                Json::object(
+                    ROOT_FIELDS
+                        .iter()
+                        .map(|name| {
+                            (
+                                *name,
+                                Json::String(format!("sha256-{}", "a".repeat(64))),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        let eval_value = Json::object(vec![
+            ("api", Json::String(KAR_API.into())),
+            ("version", Json::String(KAR_VERSION.into())),
+            ("experimental", Json::Bool(true)),
+            ("proposition", Json::String("test claim".into())),
+            ("certificate", cert.clone()),
+        ]);
+        let actual = KarEvaluation {
+            status: "SATISFIED".into(),
+            code: None,
+            proposition: "test claim".into(),
+            anchor_mode: None,
+            frontiers: Vec::new(),
+            selected_len: 0,
+            knowledge_root: format!("sha256-{}", "a".repeat(64)),
+            semantic_root: format!("sha256-{}", "a".repeat(64)),
+            kar_root: format!("sha256-{}", "a".repeat(64)),
+            json: stringify(&eval_value),
+        };
+
+        assert!(compare_claim(&actual, &stringify(&cert), "test claim").ok);
+        assert!(compare_claim(&actual, &actual.json, "test claim").ok);
+
+        let double_wrapped = stringify(&Json::object(vec![(
+            "certificate",
+            Json::object(vec![("certificate", cert.clone())]),
+        )]));
+        let dw_verdict = compare_claim(&actual, &double_wrapped, "test claim");
+        assert!(!dw_verdict.ok);
+        assert_eq!(dw_verdict.code, "KAR_RESULT_INVALID");
+
+        let bad_api = stringify(&Json::object(vec![
+            ("api", Json::String("tampered".into())),
+            ("certificate", cert.clone()),
+        ]));
+        assert!(!compare_claim(&actual, &bad_api, "test claim").ok);
+
+        let bad_version = stringify(&Json::object(vec![
+            ("version", Json::String("kar-99".into())),
+            ("certificate", cert.clone()),
+        ]));
+        assert!(!compare_claim(&actual, &bad_version, "test claim").ok);
+
+        let non_string_prop = stringify(&Json::object(vec![
+            ("proposition", Json::Int(42)),
+            ("certificate", cert),
+        ]));
+        assert!(!compare_claim(&actual, &non_string_prop, "test claim").ok);
     }
 
     #[test]
