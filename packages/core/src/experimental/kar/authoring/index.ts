@@ -13,18 +13,48 @@ import { compileCegSource, type CegCompilation } from './compile.js';
 import { CEG_LIMITS, CEG_SOURCE_VERSION } from './constants.js';
 import { diffCegGraphs } from './diff.js';
 import { diagnostic } from './diagnostics.js';
-import { canonicalCegSource, interpretCegSource, type CegSourceFragment, type CegSourceV1 } from './model.js';
+import {
+  canonicalCegSource,
+  interpretCegSource,
+  type CegSourceFragment,
+  type CegSourceV1,
+} from './model.js';
 import type { DomainPackV1 } from './domain.js';
 
-export { CEG_BUILD_FORMAT, CEG_COMPILER_ID, CEG_COMPILER_PRODUCER, CEG_IMPORT_MAP_FORMAT, CEG_LIMITS, CEG_SOURCE_VERSION, KAR_DISTRIBUTION_FORMAT } from './constants.js';
+export {
+  CEG_BUILD_FORMAT,
+  CEG_COMPILER_ID,
+  CEG_COMPILER_PRODUCER,
+  CEG_IMPORT_MAP_FORMAT,
+  CEG_LIMITS,
+  CEG_SOURCE_VERSION,
+  KAR_DISTRIBUTION_FORMAT,
+} from './constants.js';
 export type { CegLimits } from './constants.js';
 export type { CegDiagnostic, CegSeverity } from './diagnostics.js';
-export type { CegBindingSource, CegConcept, CegEvidenceSelector, CegRelationSource, CegSourceFragment, CegSourceV1 } from './model.js';
+export type {
+  CegBindingSource,
+  CegConcept,
+  CegEvidenceSelector,
+  CegRelationSource,
+  CegSourceFragment,
+  CegSourceV1,
+} from './model.js';
 export { canonicalCegSource, interpretCegSource } from './model.js';
 export { parseCegSource } from './parse.js';
 export { openEvidenceCatalog } from './catalog.js';
 export type { EvidenceCatalog, EvidenceObject } from './catalog.js';
-export { CegSourceBuilder, addCegBinding, addCegConcept, addCegEvidence, addCegRelation, createCegSource, emitCegSourceJson, emitCegSourceYaml, mergeCegSources } from './source.js';
+export {
+  CegSourceBuilder,
+  addCegBinding,
+  addCegConcept,
+  addCegEvidence,
+  addCegRelation,
+  createCegSource,
+  emitCegSourceJson,
+  emitCegSourceYaml,
+  mergeCegSources,
+} from './source.js';
 export { lintCegSource } from './lint.js';
 export { compileCegSource, serializeCegBuild } from './compile.js';
 export type { CegBuildRecord, CegCompilation } from './compile.js';
@@ -32,7 +62,13 @@ export { diffCegGraphs } from './diff.js';
 export type { CegDiff } from './diff.js';
 export { inspectCegQuality, inspectKarReadiness } from './quality.js';
 export type { CegQuality, KarReadiness } from './quality.js';
-export { buildDistributionFiles, checkCegFreshness, hashBytes, loadKarBundle, validateCegBuild } from './distribution.js';
+export {
+  buildDistributionFiles,
+  checkCegFreshness,
+  hashBytes,
+  loadKarBundle,
+  validateCegBuild,
+} from './distribution.js';
 export type { KarDistributionManifest } from './distribution.js';
 export { importClaimGraph, readImageClaimGraph } from './import-claim.js';
 export { importJsonGraph } from './import-json.js';
@@ -59,7 +95,12 @@ export {
   interpretDomainPack,
   regexIsSafe,
 } from './domain.js';
-export type { DomainPackV1, DomainRule, PolicyClass, ProducerLimits } from './domain.js';
+export type {
+  DomainPackV1,
+  DomainRule,
+  PolicyClass,
+  ProducerLimits,
+} from './domain.js';
 export { createRuleCegProducer, runRuleProducer } from './rules.js';
 export type { ProducerCache } from './rules.js';
 export { createOntologyCegProducer, runOntologyProducer } from './ontology.js';
@@ -70,11 +111,20 @@ export {
   mergeProducerFragments,
   renderProducerReview,
 } from './proposals.js';
-export type { CegObservation, CegProducerProvenance, CegProducerRun, CegProposal, ProposalState } from './proposals.js';
+export type {
+  CegObservation,
+  CegProducerProvenance,
+  CegProducerRun,
+  CegProposal,
+  ProposalState,
+} from './proposals.js';
 export { renderDomainTest, testDomainFixtures } from './domain-test.js';
 export type { DomainFixture, DomainTestReport } from './domain-test.js';
 export { coverageCasesFromDomainPack } from './coverage-cases.js';
-export type { KarCoveragePackCase, KarCoveragePackExpansion } from './coverage-cases.js';
+export type {
+  KarCoveragePackCase,
+  KarCoveragePackExpansion,
+} from './coverage-cases.js';
 
 export type CegProducerInput = {
   image?: KarImageInput;
@@ -162,34 +212,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -198,7 +311,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -208,11 +326,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (hasOwn(proto, Symbol.toStringTag)) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -220,7 +334,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
 }
 
-function defineOwnDataProperty(target: object, key: string, value: unknown): void {
+function defineOwnDataProperty(
+  target: object,
+  key: string,
+  value: unknown
+): void {
   const desc = Object.create(null) as PropertyDescriptor;
   desc.value = value;
   desc.enumerable = true;
@@ -256,16 +374,24 @@ function emptyCegSource(): CegSourceV1 {
 
 export async function produceCegSource(
   producer: CegProducer,
-  input: CegProducerInput = {},
-): Promise<{ source: CegSourceV1; diagnostics: CegCompilation['diagnostics'] }> {
+  input: CegProducerInput = {}
+): Promise<{
+  source: CegSourceV1;
+  diagnostics: CegCompilation['diagnostics'];
+}> {
   let isProducerObj = false;
   try {
-    isProducerObj = Boolean(producer) && typeof producer === 'object' && !ARRAY_IS_ARRAY(producer);
+    isProducerObj =
+      Boolean(producer) &&
+      typeof producer === 'object' &&
+      !ARRAY_IS_ARRAY(producer);
   } catch {
     isProducerObj = false;
   }
   if (!isProducerObj) {
-    throw new TypeError('CEG producer must be an object with a produce function.');
+    throw new TypeError(
+      'CEG producer must be an object with a produce function.'
+    );
   }
   if (!isPlainObject(input)) {
     throw new TypeError('CEG producer input must be a plain object.');
@@ -274,23 +400,41 @@ export async function produceCegSource(
   try {
     produceFn = producer.produce;
   } catch {
-    throw new TypeError('CEG producer must be an object with a produce function.');
+    throw new TypeError(
+      'CEG producer must be an object with a produce function.'
+    );
   }
   if (typeof produceFn !== 'function') {
-    throw new TypeError('CEG producer must be an object with a produce function.');
+    throw new TypeError(
+      'CEG producer must be an object with a produce function.'
+    );
   }
   const produced = await REFLECT_APPLY(produceFn, producer, [input]);
   if (!isPlainObject(produced)) {
     return {
       source: emptyCegSource(),
-      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer must return a plain CEG source or fragment object.')],
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'source',
+          'Producer must return a plain CEG source or fragment object.'
+        ),
+      ],
     };
   }
   const snapshot = snapshotOwnEnumerableRecord(produced);
   if (!snapshot) {
     return {
       source: emptyCegSource(),
-      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer output properties could not be read.')],
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'source',
+          'Producer output properties could not be read.'
+        ),
+      ],
     };
   }
   if (!hasOwn(snapshot, 'format')) {
@@ -308,12 +452,22 @@ export function rebuildCegSource(input: {
   image: KarImageInput;
   previous?: unknown;
   plan?: unknown;
-}): { compilation: CegCompilation; diff: ReturnType<typeof diffCegGraphs> | null } {
+}): {
+  compilation: CegCompilation;
+  diff: ReturnType<typeof diffCegGraphs> | null;
+} {
   if (!isPlainObject(input)) {
     return {
       compilation: {
         ok: false,
-        diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Rebuild input must be a plain object.')],
+        diagnostics: [
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            'input',
+            'Rebuild input must be a plain object.'
+          ),
+        ],
       },
       diff: null,
     };
@@ -324,21 +478,32 @@ export function rebuildCegSource(input: {
   let plan: unknown;
   let previous: unknown;
   try {
-    source = hasOwn(record, 'source') ? (record.source as CegSourceV1) : (undefined as unknown as CegSourceV1);
-    image = hasOwn(record, 'image') ? (record.image as KarImageInput) : (undefined as unknown as KarImageInput);
+    source = hasOwn(record, 'source')
+      ? (record.source as CegSourceV1)
+      : (undefined as unknown as CegSourceV1);
+    image = hasOwn(record, 'image')
+      ? (record.image as KarImageInput)
+      : (undefined as unknown as KarImageInput);
     plan = hasOwn(record, 'plan') ? record.plan : undefined;
     previous = hasOwn(record, 'previous') ? record.previous : undefined;
   } catch {
     return {
       compilation: {
         ok: false,
-        diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Rebuild input could not be read.')],
+        diagnostics: [
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            'input',
+            'Rebuild input could not be read.'
+          ),
+        ],
       },
       diff: null,
     };
   }
   const compilation = compileCegSource({ source, image, plan });
-  if (!compilation.ok || previous === undefined) return { compilation, diff: null };
+  if (!compilation.ok || previous === undefined)
+    return { compilation, diff: null };
   return { compilation, diff: diffCegGraphs(previous, compilation.sidecar) };
 }
-

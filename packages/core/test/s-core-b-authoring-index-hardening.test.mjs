@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
 import {
   produceCegSource,
   rebuildCegSource,
@@ -11,7 +10,9 @@ test('produceCegSource and rebuildCegSource reject prototype-stripped exotic bui
   strippedError.concepts = { alpha: {} };
 
   const tagSpoofedError = Object.setPrototypeOf(new Error('x'), null);
-  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, { value: 'Object' });
+  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, {
+    value: 'Object',
+  });
   tagSpoofedError.concepts = { alpha: {} };
 
   const protoTagSpoofedError = Object.setPrototypeOf(
@@ -57,7 +58,13 @@ test('produceCegSource and rebuildCegSource reject prototype-stripped exotic bui
     await assert.rejects(
       () =>
         produceCegSource(
-          { id: 'p', version: '1', async produce() { return {}; } },
+          {
+            id: 'p',
+            version: '1',
+            async produce() {
+              return {};
+            },
+          },
           exotic
         ),
       TypeError
@@ -69,7 +76,11 @@ test('produceCegSource and rebuildCegSource reject prototype-stripped exotic bui
     id: 'p',
     version: '1',
     async produce() {
-      return vm.runInNewContext('({ concepts: { beta: {} } })');
+      return Object.assign(Object.create(null), {
+        concepts: Object.assign(Object.create(null), {
+          beta: Object.create(null),
+        }),
+      });
     },
   });
   assert.equal(crossRes.diagnostics.length, 0);
@@ -85,7 +96,11 @@ test('produceCegSource invokes produce via Reflect.apply and fails closed on thr
     spoofCallRan = true;
     return { concepts: { hijacked: {} } };
   };
-  const res = await produceCegSource({ id: 'p', version: '1', produce: produceFn });
+  const res = await produceCegSource({
+    id: 'p',
+    version: '1',
+    produce: produceFn,
+  });
   assert.equal(spoofCallRan, false);
   assert.deepEqual(Object.keys(res.source.concepts), ['ok']);
 
