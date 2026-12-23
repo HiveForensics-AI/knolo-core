@@ -279,10 +279,54 @@ const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+function isArraySafe(value) {
   try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
+
+export function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -295,6 +339,7 @@ function isPlainRecord(value) {
     if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return false;
     }
+    if (hasExoticBrand(value)) return false;
     return true;
   } catch {
     return false;
@@ -403,7 +448,7 @@ async function readDiscoverJson(response) {
 }
 
 function parse(argv) {
-  if (!Array.isArray(argv)) {
+  if (!isArraySafe(argv)) {
     throw new Error('Exchange arguments must be an array of strings.');
   }
   const len = argv.length;
