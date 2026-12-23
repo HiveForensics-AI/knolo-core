@@ -28,6 +28,17 @@ test('runMountCli rejects non-array, sparse, NUL-byte, duplicate, blank, and sho
     () => runMountCli(['list', '-x', '--config', 'a.json']),
     /Unknown option -x/
   );
+
+  // Revoked Proxy args fails closed as a non-array instead of leaking TypeError.
+  const { proxy: revokedArgs, revoke } = Proxy.revocable(['list'], {});
+  revoke();
+  await assert.rejects(
+    () => runMountCli(revokedArgs),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      /array of strings/.test(error.message)
+  );
 });
 
 test('runMountCli rejects config JSON containing own __proto__ keys', async () => {

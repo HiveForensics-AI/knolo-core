@@ -20,25 +20,52 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const DIGEST_PATTERN = /^sha256:([a-f0-9]{64})$/;
 const PACK_PATTERN = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 export async function runMountCli(args, options = {}) {
-  if (!Array.isArray(args)) {
+  if (!isArraySafe(args)) {
     throw new Error('Mount arguments must be an array of strings.');
   }
-  const len = args.length;
+  let len;
+  try {
+    len = args.length;
+  } catch {
+    throw new Error('Mount arguments must be an array of strings.');
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Mount arguments must be an array of strings.');
   }
   const snapshot = [];
   for (let i = 0; i < len; i += 1) {
-    if (!Object.hasOwn(args, i) || typeof args[i] !== 'string') {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.hasOwn(args, i);
+      arg = hasArg ? args[i] : undefined;
+    } catch {
       throw new Error('Mount arguments must be strings.');
     }
-    if (args[i].includes('\0')) {
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Mount arguments must be strings.');
+    }
+    if (arg.includes('\0')) {
       throw new Error('Mount arguments must not contain NUL bytes.');
     }
-    snapshot.push(args[i]);
+    snapshot.push(arg);
   }
-  if (args.length !== len) {
+  let endLen;
+  try {
+    endLen = args.length;
+  } catch {
+    throw new Error('Mount arguments must not mutate during parsing.');
+  }
+  if (endLen !== len) {
     throw new Error('Mount arguments must not mutate during parsing.');
   }
   const action = snapshot[0];
