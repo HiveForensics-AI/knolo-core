@@ -50,7 +50,7 @@ export function parsePhrases(q: string): string[][] {
   const regex = /["“”]([^"“”]+)["“”]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(q)) !== null) {
-    const phrase = match[1].trim().split(/\s+/);
+    const phrase = match[1].trim().split(/\s+/).filter(Boolean);
     if (phrase.length > 0) parts.push(phrase);
   }
   return parts;
