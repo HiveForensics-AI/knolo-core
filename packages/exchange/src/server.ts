@@ -478,12 +478,24 @@ export function constantTimeBearerMatch(
 }
 
 function assertAdmin(config: ExchangeConfig, request: IncomingMessage): void {
+  const hasToken =
+    typeof config.adminToken === 'string' && config.adminToken.trim().length > 0;
+  if (hasToken) {
+    if (
+      constantTimeBearerMatch(request.headers.authorization, config.adminToken)
+    ) {
+      return;
+    }
+    throw new HttpFailure(
+      401,
+      'V5 exchange offer publication requires a valid admin bearer token.',
+      'unauthenticated'
+    );
+  }
   const remote = request.socket.remoteAddress;
   const loopback =
     remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
   if (loopback) return;
-  const header = request.headers.authorization;
-  if (constantTimeBearerMatch(header, config.adminToken)) return;
   throw new HttpFailure(
     401,
     'V5 exchange offer publication is local.',
