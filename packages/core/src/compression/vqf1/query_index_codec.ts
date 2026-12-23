@@ -99,20 +99,28 @@ function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
   });
 }
 
-function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') {
-    return ERROR_IS_ERROR(value);
-  }
-  if (hasOwn(value, Symbol.toStringTag)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (
-    proto !== null &&
-    proto !== Object.prototype &&
-    Symbol.toStringTag in value
-  ) {
+function isArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
     return false;
   }
+}
+
+function hasErrorBrand(value: object): boolean {
   try {
+    if (typeof ERROR_IS_ERROR === 'function') {
+      return ERROR_IS_ERROR(value);
+    }
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (
+      proto !== null &&
+      proto !== Object.prototype &&
+      Symbol.toStringTag in value
+    ) {
+      return false;
+    }
     return OBJECT_TO_STRING.call(value) === '[object Error]';
   } catch {
     return true;
@@ -120,7 +128,11 @@ function hasErrorBrand(value: object): boolean {
 }
 
 function hasExoticBrand(value: object): boolean {
-  if (hasOwn(value, Symbol.toStringTag)) return true;
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+  } catch {
+    return true;
+  }
   if (hasErrorBrand(value)) return true;
   try {
     if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
@@ -252,10 +264,15 @@ function hasExoticBrand(value: object): boolean {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return !hasExoticBrand(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function readOwnOption(record: Record<string, unknown>, key: string): unknown {

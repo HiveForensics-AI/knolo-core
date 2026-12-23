@@ -285,4 +285,33 @@ test('VQF-1 query-index codec rejects exotic options, inherited or -0 limits, an
     encoded
   );
   assert.equal(reads, 1);
+
+  for (const target of [{}, []]) {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    assert.throws(
+      () => encodeVqfQueryIndexPayload(logical, proxy),
+      /VQF query-index codec options must be a plain object\./
+    );
+    assert.throws(
+      () => decodeVqfQueryIndexPayload(encoded.bytes, proxy),
+      /VQF query-index codec options must be a plain object\./
+    );
+    assert.throws(
+      () => encodeVqfQueryIndexPayload(logical, { limits: proxy }),
+      /VQF query-index codec limits must be a plain object\./
+    );
+    assert.throws(
+      () => decodeVqfQueryIndexPayload(encoded.bytes, { limits: proxy }),
+      /VQF query-index codec limits must be a plain object\./
+    );
+    assert.throws(
+      () => encodeVqfQueryIndexPayload(proxy),
+      /Expected VQF logical query-index bytes\./
+    );
+    assert.throws(
+      () => decodeVqfQueryIndexPayload(proxy),
+      /Expected VQF query-index body bytes\./
+    );
+  }
 });
