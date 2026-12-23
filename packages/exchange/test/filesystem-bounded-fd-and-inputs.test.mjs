@@ -153,7 +153,84 @@ test('exportExchangeDirectory and importExchangeDirectory validate input objects
     });
     await assert.rejects(
       () => exportExchangeDirectory(senderConfig, inheritedExport),
-      /non-negative safe integer/i
+      /input must be an object/i
+    );
+
+    // Built-ins (including prototype-stripped Error, WeakRef, FinalizationRegistry) and revoked Proxies fail closed.
+    const makeBuiltins = () => [
+      new Error('err'),
+      new Map(),
+      new Set(),
+      new WeakMap(),
+      new WeakSet(),
+      Promise.resolve('ok'),
+      new WeakRef({}),
+      new FinalizationRegistry(() => {}),
+      new Date(0),
+      /abc/,
+      new ArrayBuffer(8),
+      Object(true),
+      Object(1),
+      Object('s'),
+      Object(1n),
+      Object(Symbol('s')),
+    ];
+    for (const stripProto of [false, true]) {
+      for (const target of makeBuiltins()) {
+        const candidate = stripProto
+          ? Object.setPrototypeOf(target, null)
+          : target;
+        await assert.rejects(
+          () =>
+            exportExchangeDirectory(candidate, {
+              imagePath,
+              to: 'agent-b',
+              outDir,
+              now: NOW,
+            }),
+          /config must be an object/i
+        );
+        await assert.rejects(
+          () => exportExchangeDirectory(senderConfig, candidate),
+          /input must be an object/i
+        );
+        await assert.rejects(
+          () =>
+            importExchangeDirectory(candidate, { directory: outDir, now: NOW }),
+          /config must be an object/i
+        );
+        await assert.rejects(
+          () => importExchangeDirectory(recipientConfig, candidate),
+          /input must be an object/i
+        );
+      }
+    }
+
+    const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+    revoke();
+    await assert.rejects(
+      () =>
+        exportExchangeDirectory(revoked, {
+          imagePath,
+          to: 'agent-b',
+          outDir,
+          now: NOW,
+        }),
+      (err) =>
+        !(err instanceof TypeError) &&
+        /config must be an object/i.test(err.message)
+    );
+    await assert.rejects(
+      () => exportExchangeDirectory(senderConfig, revoked),
+      (err) =>
+        !(err instanceof TypeError) &&
+        /input must be an object/i.test(err.message)
+    );
+    await assert.rejects(
+      () => importExchangeDirectory(recipientConfig, revoked),
+      (err) =>
+        !(err instanceof TypeError) &&
+        /input must be an object/i.test(err.message)
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
