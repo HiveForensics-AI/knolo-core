@@ -49,7 +49,8 @@ const nonBlankSafeString = z
       !value.includes('\0') &&
       !hasLoneSurrogate(value),
     {
-      message: 'Value must be a non-blank string without NUL bytes or lone surrogates.',
+      message:
+        'Value must be a non-blank string without NUL bytes or lone surrogates.',
     }
   );
 

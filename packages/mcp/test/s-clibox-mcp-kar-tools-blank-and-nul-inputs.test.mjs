@@ -25,11 +25,13 @@ test('KAR and Cortex MCP schemas reject blank, NUL-byte, and lone-surrogate stri
 
   for (const bad of ['   ', 'm\0id', 'bad\ud800id']) {
     assert.equal(
-      evalSchema.safeParse({ mountId: bad, proposition: 'p', plan: {} }).success,
+      evalSchema.safeParse({ mountId: bad, proposition: 'p', plan: {} })
+        .success,
       false
     );
     assert.equal(
-      evalSchema.safeParse({ mountId: 'm1', proposition: bad, plan: {} }).success,
+      evalSchema.safeParse({ mountId: 'm1', proposition: bad, plan: {} })
+        .success,
       false
     );
     assert.equal(
@@ -42,13 +44,15 @@ test('KAR and Cortex MCP schemas reject blank, NUL-byte, and lone-surrogate stri
       false
     );
     assert.equal(
-      cortexSchema.safeParse({ mountId: 'm1', question: bad, answer: {} }).success,
+      cortexSchema.safeParse({ mountId: 'm1', question: bad, answer: {} })
+        .success,
       false
     );
   }
 
   assert.equal(
-    evalSchema.safeParse({ mountId: 'm1', proposition: 'valid prop', plan: {} }).success,
+    evalSchema.safeParse({ mountId: 'm1', proposition: 'valid prop', plan: {} })
+      .success,
     true
   );
 });
