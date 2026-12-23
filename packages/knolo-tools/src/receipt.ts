@@ -235,7 +235,9 @@ function snapshotJsonLike(
     }
     const source = value as Record<string, unknown>;
     if (hasOwn(source, '__proto__')) {
-      throw new Error('Knolo receipt bundle must not contain an own __proto__ key.');
+      throw new Error(
+        'Knolo receipt bundle must not contain an own __proto__ key.'
+      );
     }
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {

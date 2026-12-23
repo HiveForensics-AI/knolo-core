@@ -27,7 +27,9 @@ test('buildVerifiedAnswer rejects traversal, control chars, reserved keys, and t
     );
   }
 
-  const validBundle = { pack: { ...BASE_PACK, reference: 'acme/guide@1.2.3-rc.1' } };
+  const validBundle = {
+    pack: { ...BASE_PACK, reference: 'acme/guide@1.2.3-rc.1' },
+  };
   const validRaw = new TextEncoder().encode(JSON.stringify(validBundle));
   const answer = buildVerifiedAnswer(validBundle, validRaw);
   assert.equal(answer.pack.reference, 'acme/guide@1.2.3-rc.1');
@@ -37,8 +39,5 @@ test('buildVerifiedAnswer rejects own __proto__ keys in bundle objects', () => {
   const rawStr = `{"pack":{"byteSha256":"${BASE_PACK.byteSha256}","stateRoot":"${BASE_PACK.stateRoot}"},"__proto__":{"polluted":true}}`;
   const bundle = JSON.parse(rawStr);
   const raw = new TextEncoder().encode(rawStr);
-  assert.throws(
-    () => buildVerifiedAnswer(bundle, raw),
-    /own __proto__ key/
-  );
+  assert.throws(() => buildVerifiedAnswer(bundle, raw), /own __proto__ key/);
 });
