@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { types } from 'node:util';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
@@ -133,21 +133,29 @@ export class DurableKnowledgeRunStoreV5 {
   }
 }
 
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 function validateStoreFilePath(filePath: string, label: string): void {
   if (
     typeof filePath !== 'string' ||
     filePath.trim().length === 0 ||
-    filePath.includes('\0')
+    filePath.includes('\0') ||
+    LONE_SURROGATE_RE.test(filePath)
   ) {
     throw new Error(
       `${label} filePath must be a non-empty string without NUL bytes.`
     );
   }
+  const base = basename(filePath);
   if (
     filePath.endsWith('/') ||
     filePath.endsWith('\\') ||
     filePath === '.' ||
-    filePath === '..'
+    filePath === '..' ||
+    base === '' ||
+    base === '.' ||
+    base === '..'
   ) {
     throw new Error(
       `${label} filePath must name a file rather than a directory path.`
@@ -204,15 +212,179 @@ function readRegularFileSync(filePath: string, label: string): Uint8Array {
   }
 }
 
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (ArrayBuffer.isView(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  let proto: object | null;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    let parent: object | null;
+    try {
+      parent = Object.getPrototypeOf(proto);
+    } catch {
+      return false;
+    }
+    if (parent !== null) return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(obj, key);
+  return HAS_OWN.call(obj, key);
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (!types.isArrayBuffer(buffer)) return false;
+  if (
+    ARRAY_BUFFER_DETACHED &&
+    Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true
+  ) {
+    return true;
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyIntrinsicUint8Array(value: Uint8Array): Uint8Array {
+  const buffer = TYPED_ARRAY_BUFFER
+    ? (Reflect.apply(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
+    : value.buffer;
+  if (isDetachedArrayBuffer(buffer)) {
+    throw new Error('Malformed V5 durable run.');
+  }
+  const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET, value, []))
+    : value.byteOffset;
+  const byteLength = TYPED_ARRAY_BYTE_LENGTH
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_LENGTH, value, []))
+    : value.byteLength;
+  let view: Uint8Array;
+  try {
+    view = new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new Error('Malformed V5 durable run.');
+  }
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
 }
 
 function snapshotValue(
@@ -231,11 +403,7 @@ function snapshotValue(
     return value;
   }
   if (types.isUint8Array(value)) {
-    try {
-      return Uint8Array.from(value);
-    } catch {
-      throw new Error('Malformed V5 durable run.');
-    }
+    return copyIntrinsicUint8Array(value);
   }
   if (depth > V5_MAX_CBOR_DEPTH + 8) {
     throw new Error('Malformed V5 durable run.');
@@ -249,12 +417,16 @@ function snapshotValue(
   active.add(value);
   try {
     if (Array.isArray(value)) {
-      const copy: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i)) {
+      const len = value.length;
+      const copy: unknown[] = new Array(len);
+      for (let i = 0; i < len; i += 1) {
+        if (value.length !== len || !hasOwn(value, i)) {
           throw new Error('Malformed V5 durable run.');
         }
         copy[i] = snapshotValue(value[i], depth + 1, active);
+      }
+      if (value.length !== len) {
+        throw new Error('Malformed V5 durable run.');
       }
       return copy;
     }
