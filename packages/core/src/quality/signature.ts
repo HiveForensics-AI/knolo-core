@@ -1,8 +1,50 @@
 // src/quality/signature.ts
 // "KNS" — simple, deterministic lexical numeric signature for tie-breaking.
-const PRIMES = [257, 263, 269] as const;
+const PRIMES = Object.freeze([257, 263, 269] as const);
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
 
 export type KNSSignature = [number, number, number];
+
+function snapshotSignature(value: unknown): [number, number, number] {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
+    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
+  }
+  if (!isArr) {
+    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
+  }
+  const arr = value as unknown[];
+  const initialLen = arr.length;
+  if (initialLen !== PRIMES.length || Object.is(initialLen, -0)) {
+    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
+  }
+  const snap: number[] = [0, 0, 0];
+  for (let i = 0; i < PRIMES.length; i++) {
+    if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
+      throw new RangeError('KNS signature elements must be finite numbers.');
+    }
+    const item = arr[i];
+    if (arr.length !== PRIMES.length) {
+      throw new TypeError('KNS signatures must be 3-element numeric tuples.');
+    }
+    if (
+      typeof item !== 'number' ||
+      !Number.isFinite(item) ||
+      Object.is(item, -0)
+    ) {
+      throw new RangeError('KNS signature elements must be finite numbers.');
+    }
+    snap[i] = item;
+  }
+  if (arr.length !== PRIMES.length) {
+    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
+  }
+  return [snap[0], snap[1], snap[2]];
+}
 
 export function knsSignature(s: string): KNSSignature {
   if (typeof s !== 'string') {
@@ -19,43 +61,17 @@ export function knsSignature(s: string): KNSSignature {
 }
 
 export function knsDistance(a: KNSSignature, b: KNSSignature): number {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== PRIMES.length || b.length !== PRIMES.length) {
-    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
-  }
+  const sa = snapshotSignature(a);
+  const sb = snapshotSignature(b);
   // circular distance on a mod prime, averaged & normalized to 0..1
   let acc = 0;
   for (let i = 0; i < PRIMES.length; i++) {
-    if (a.length !== PRIMES.length || b.length !== PRIMES.length) {
-      throw new TypeError('KNS signatures must be 3-element numeric tuples.');
-    }
-    if (
-      !Object.prototype.hasOwnProperty.call(a, i) ||
-      !Object.prototype.hasOwnProperty.call(b, i)
-    ) {
-      throw new RangeError('KNS signature elements must be finite numbers.');
-    }
-    const av = a[i];
-    const bv = b[i];
-    if (a.length !== PRIMES.length || b.length !== PRIMES.length) {
-      throw new TypeError('KNS signatures must be 3-element numeric tuples.');
-    }
-    if (
-      typeof av !== 'number' ||
-      typeof bv !== 'number' ||
-      !Number.isFinite(av) ||
-      !Number.isFinite(bv)
-    ) {
-      throw new RangeError('KNS signature elements must be finite numbers.');
-    }
     const p = PRIMES[i];
-    const da = ((av % p) + p) % p;
-    const db = ((bv % p) + p) % p;
+    const da = ((sa[i] % p) + p) % p;
+    const db = ((sb[i] % p) + p) % p;
     const diff = (((da - db) % p) + p) % p;
     const circ = Math.min(diff, p - diff) / p;
     acc += circ;
-  }
-  if (a.length !== PRIMES.length || b.length !== PRIMES.length) {
-    throw new TypeError('KNS signatures must be 3-element numeric tuples.');
   }
   return acc / PRIMES.length;
 }
