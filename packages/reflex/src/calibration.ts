@@ -205,6 +205,10 @@ const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 const WEAK_REF_DEREF =
   typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
