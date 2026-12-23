@@ -2,17 +2,33 @@ import { createKnowledgeImageV5 } from '../../../knowledge_image_v5.js';
 import { createKarSession, evaluateKar } from '../session.js';
 import { compileCegSource } from './compile.js';
 import { diagnostic, type CegDiagnostic } from './diagnostics.js';
-import { compareText, domainPackRoot, instantiatePlanTemplate, type DomainPackV1 } from './domain.js';
+import {
+  compareText,
+  domainPackRoot,
+  instantiatePlanTemplate,
+  type DomainPackV1,
+} from './domain.js';
 import { openEvidenceCatalog } from './catalog.js';
 import { runRuleProducer } from './rules.js';
 
 export type DomainFixture = {
   id: string;
-  documents: Array<{ source: string; text: string; meta?: Record<string, string> }>;
+  documents: Array<{
+    source: string;
+    text: string;
+    meta?: Record<string, string>;
+  }>;
   expect?: {
     concepts?: string[];
     relations?: Array<{ from: string; type: string; to: string }>;
-    bindings?: Array<{ concept: string; source: string; requirements: string[]; authority?: number; validFrom?: string; validUntil?: string }>;
+    bindings?: Array<{
+      concept: string;
+      source: string;
+      requirements: string[];
+      authority?: number;
+      validFrom?: string;
+      validUntil?: string;
+    }>;
     diagnosticCodes?: string[];
     kar?: { template: string; proposition: string; status: string };
   };
@@ -100,34 +116,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -136,7 +215,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -146,11 +230,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -211,7 +291,10 @@ function readStringArray(value: unknown, label: string): string[] {
   return out;
 }
 
-function stringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
+function stringArraysEqual(
+  left: readonly string[],
+  right: readonly string[]
+): boolean {
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i += 1) {
     if (left[i] !== right[i]) return false;
@@ -249,7 +332,10 @@ function snapshotFixture(raw: unknown, index: number): DomainFixture {
   if (typeof id !== 'string' || id.length === 0) {
     throw new TypeError(`${path}.id must be a non-empty string.`);
   }
-  const rawDocs = readDenseArray(readOwnField(raw, 'documents'), `${path}.documents`);
+  const rawDocs = readDenseArray(
+    readOwnField(raw, 'documents'),
+    `${path}.documents`
+  );
   const documents = rawDocs.map((doc, docIndex) => {
     const docPath = `${path}.documents[${docIndex}]`;
     if (!isPlainRecord(doc)) {
@@ -277,13 +363,21 @@ function snapshotFixture(raw: unknown, index: number): DomainFixture {
     }
     const relations = readOwnField(rawExpect, 'relations');
     if (relations !== undefined) {
-      expect.relations = readDenseArray(relations, `${path}.expect.relations`).map((rel, relIndex) => {
+      expect.relations = readDenseArray(
+        relations,
+        `${path}.expect.relations`
+      ).map((rel, relIndex) => {
         const relPath = `${path}.expect.relations[${relIndex}]`;
-        if (!isPlainRecord(rel)) throw new TypeError(`${relPath} must be a plain object.`);
+        if (!isPlainRecord(rel))
+          throw new TypeError(`${relPath} must be a plain object.`);
         const from = readOwnField(rel, 'from');
         const type = readOwnField(rel, 'type');
         const to = readOwnField(rel, 'to');
-        if (typeof from !== 'string' || typeof type !== 'string' || typeof to !== 'string') {
+        if (
+          typeof from !== 'string' ||
+          typeof type !== 'string' ||
+          typeof to !== 'string'
+        ) {
           throw new TypeError(`${relPath} fields must be strings.`);
         }
         return { from, type, to };
@@ -291,48 +385,67 @@ function snapshotFixture(raw: unknown, index: number): DomainFixture {
     }
     const bindings = readOwnField(rawExpect, 'bindings');
     if (bindings !== undefined) {
-      expect.bindings = readDenseArray(bindings, `${path}.expect.bindings`).map((b, bIndex) => {
-        const bPath = `${path}.expect.bindings[${bIndex}]`;
-        if (!isPlainRecord(b)) throw new TypeError(`${bPath} must be a plain object.`);
-        const concept = readOwnField(b, 'concept');
-        const source = readOwnField(b, 'source');
-        const requirements = readStringArray(readOwnField(b, 'requirements'), `${bPath}.requirements`);
-        if (typeof concept !== 'string' || typeof source !== 'string') {
-          throw new TypeError(`${bPath} concept and source must be strings.`);
+      expect.bindings = readDenseArray(bindings, `${path}.expect.bindings`).map(
+        (b, bIndex) => {
+          const bPath = `${path}.expect.bindings[${bIndex}]`;
+          if (!isPlainRecord(b))
+            throw new TypeError(`${bPath} must be a plain object.`);
+          const concept = readOwnField(b, 'concept');
+          const source = readOwnField(b, 'source');
+          const requirements = readStringArray(
+            readOwnField(b, 'requirements'),
+            `${bPath}.requirements`
+          );
+          if (typeof concept !== 'string' || typeof source !== 'string') {
+            throw new TypeError(`${bPath} concept and source must be strings.`);
+          }
+          const authority = readOwnField(b, 'authority');
+          if (
+            authority !== undefined &&
+            (typeof authority !== 'number' ||
+              !Number.isSafeInteger(authority) ||
+              Object.is(authority, -0))
+          ) {
+            throw new TypeError(`${bPath}.authority must be a safe integer.`);
+          }
+          const validFrom = readOwnField(b, 'validFrom');
+          if (validFrom !== undefined && typeof validFrom !== 'string') {
+            throw new TypeError(`${bPath}.validFrom must be a string.`);
+          }
+          const validUntil = readOwnField(b, 'validUntil');
+          if (validUntil !== undefined && typeof validUntil !== 'string') {
+            throw new TypeError(`${bPath}.validUntil must be a string.`);
+          }
+          return {
+            concept,
+            source,
+            requirements,
+            ...(authority !== undefined ? { authority } : {}),
+            ...(validFrom !== undefined ? { validFrom } : {}),
+            ...(validUntil !== undefined ? { validUntil } : {}),
+          };
         }
-        const authority = readOwnField(b, 'authority');
-        if (authority !== undefined && (typeof authority !== 'number' || !Number.isSafeInteger(authority) || Object.is(authority, -0))) {
-          throw new TypeError(`${bPath}.authority must be a safe integer.`);
-        }
-        const validFrom = readOwnField(b, 'validFrom');
-        if (validFrom !== undefined && typeof validFrom !== 'string') {
-          throw new TypeError(`${bPath}.validFrom must be a string.`);
-        }
-        const validUntil = readOwnField(b, 'validUntil');
-        if (validUntil !== undefined && typeof validUntil !== 'string') {
-          throw new TypeError(`${bPath}.validUntil must be a string.`);
-        }
-        return {
-          concept,
-          source,
-          requirements,
-          ...(authority !== undefined ? { authority } : {}),
-          ...(validFrom !== undefined ? { validFrom } : {}),
-          ...(validUntil !== undefined ? { validUntil } : {}),
-        };
-      });
+      );
     }
     const diagnosticCodes = readOwnField(rawExpect, 'diagnosticCodes');
     if (diagnosticCodes !== undefined) {
-      expect.diagnosticCodes = readStringArray(diagnosticCodes, `${path}.expect.diagnosticCodes`);
+      expect.diagnosticCodes = readStringArray(
+        diagnosticCodes,
+        `${path}.expect.diagnosticCodes`
+      );
     }
     const kar = readOwnField(rawExpect, 'kar');
     if (kar !== undefined) {
-      if (!isPlainRecord(kar)) throw new TypeError(`${path}.expect.kar must be a plain object.`);
+      if (!isPlainRecord(kar))
+        throw new TypeError(`${path}.expect.kar must be a plain object.`);
       const template = readOwnField(kar, 'template');
       const proposition = readOwnField(kar, 'proposition');
       const status = readOwnField(kar, 'status');
-      if (typeof template !== 'string' || typeof proposition !== 'string' || typeof status !== 'string') {
+      if (
+        typeof template !== 'string' ||
+        typeof proposition !== 'string' ||
+        typeof status !== 'string'
+      ) {
         throw new TypeError(`${path}.expect.kar fields must be strings.`);
       }
       expect.kar = { template, proposition, status };
@@ -341,23 +454,31 @@ function snapshotFixture(raw: unknown, index: number): DomainFixture {
   return { id, documents, ...(expect !== undefined ? { expect } : {}) };
 }
 
-export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly DomainFixture[]): DomainTestReport {
+export function testDomainFixtures(
+  pack: DomainPackV1,
+  fixtures: readonly DomainFixture[]
+): DomainTestReport {
   if (!isPlainRecord(pack)) {
     throw new TypeError('Domain pack must be a plain object.');
   }
   const packId = readOwnField(pack as unknown as Record<string, unknown>, 'id');
-  const rawRules = readDenseArray(readOwnField(pack as unknown as Record<string, unknown>, 'rules'), 'pack.rules');
+  const rawRules = readDenseArray(
+    readOwnField(pack as unknown as Record<string, unknown>, 'rules'),
+    'pack.rules'
+  );
   if (typeof packId !== 'string' || packId.length === 0) {
     throw new TypeError('Domain pack id must be a non-empty string.');
   }
   const ruleIds = rawRules.map((rule, i) => {
-    if (!isPlainRecord(rule)) throw new TypeError(`pack.rules[${i}] must be a plain object.`);
+    if (!isPlainRecord(rule))
+      throw new TypeError(`pack.rules[${i}] must be a plain object.`);
     const rid = readOwnField(rule, 'id');
-    if (typeof rid !== 'string') throw new TypeError(`pack.rules[${i}].id must be a string.`);
+    if (typeof rid !== 'string')
+      throw new TypeError(`pack.rules[${i}].id must be a string.`);
     return rid;
   });
-  const snappedFixtures = readDenseArray(fixtures, 'fixtures').map((fixture, index) =>
-    snapshotFixture(fixture, index)
+  const snappedFixtures = readDenseArray(fixtures, 'fixtures').map(
+    (fixture, index) => snapshotFixture(fixture, index)
   );
   const matched = new Set<string>();
   let proposalCount = 0;
@@ -367,15 +488,21 @@ export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly Domain
     const image = createKnowledgeImageV5({
       actor: `ceg-domain-${packId}`,
       sequence: 1,
-      objects: [...fixture.documents].sort((left, right) => compareText(left.source, right.source)).map((document) => ({
-        kind: 'chunk' as const,
-        bytes: encoder.encode(document.text),
-        meta: { ...(document.meta ?? {}), source: document.source },
-      })),
+      objects: [...fixture.documents]
+        .sort((left, right) => compareText(left.source, right.source))
+        .map((document) => ({
+          kind: 'chunk' as const,
+          bytes: encoder.encode(document.text),
+          meta: { ...(document.meta ?? {}), source: document.source },
+        })),
     });
     const ran = runRuleProducer({ pack, image: image.bytes });
     if (!ran.ok) {
-      results.push({ id: fixture.id, ok: false, message: ran.diagnostics.map((item) => item.code).join(',') });
+      results.push({
+        id: fixture.id,
+        ok: false,
+        message: ran.diagnostics.map((item) => item.code).join(','),
+      });
       continue;
     }
     proposalCount += ran.run.proposals.length;
@@ -384,9 +511,15 @@ export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly Domain
       if (observation.ruleId) matched.add(observation.ruleId);
     }
     const problems = checkFixture(pack, fixture, ran.run, image.bytes);
-    results.push({ id: fixture.id, ok: problems.length === 0, message: problems.join('; ') || 'pass' });
+    results.push({
+      id: fixture.id,
+      ok: problems.length === 0,
+      message: problems.join('; ') || 'pass',
+    });
   }
-  const unmatchedRules = ruleIds.filter((id) => !matched.has(id)).sort(compareText);
+  const unmatchedRules = ruleIds
+    .filter((id) => !matched.has(id))
+    .sort(compareText);
   return {
     ok: results.every((result) => result.ok),
     domainPackRoot: domainPackRoot(pack),
@@ -407,11 +540,20 @@ export function renderDomainTest(report: DomainTestReport): string {
   const ok = readOwnField(rec, 'ok');
   const root = readOwnField(rec, 'domainPackRoot');
   const rules = readOwnField(rec, 'rules');
-  const matchedRules = readStringArray(readOwnField(rec, 'matchedRules'), 'report.matchedRules');
-  const unmatchedRules = readStringArray(readOwnField(rec, 'unmatchedRules'), 'report.unmatchedRules');
+  const matchedRules = readStringArray(
+    readOwnField(rec, 'matchedRules'),
+    'report.matchedRules'
+  );
+  const unmatchedRules = readStringArray(
+    readOwnField(rec, 'unmatchedRules'),
+    'report.unmatchedRules'
+  );
   const proposalCount = readOwnField(rec, 'proposalCount');
   const diagnosticCount = readOwnField(rec, 'diagnosticCount');
-  const fixtures = readDenseArray(readOwnField(rec, 'fixtures'), 'report.fixtures');
+  const fixtures = readDenseArray(
+    readOwnField(rec, 'fixtures'),
+    'report.fixtures'
+  );
   if (
     typeof ok !== 'boolean' ||
     typeof root !== 'string' ||
@@ -438,7 +580,11 @@ export function renderDomainTest(report: DomainTestReport): string {
     const fOk = readOwnField(fixture, 'ok');
     const fId = readOwnField(fixture, 'id');
     const fMsg = readOwnField(fixture, 'message');
-    if (typeof fOk !== 'boolean' || typeof fId !== 'string' || typeof fMsg !== 'string') {
+    if (
+      typeof fOk !== 'boolean' ||
+      typeof fId !== 'string' ||
+      typeof fMsg !== 'string'
+    ) {
       throw new TypeError(`report.fixtures[${i}] fields are invalid.`);
     }
     lines.push(`${fOk ? 'pass' : 'fail'}  ${fId}  ${fMsg}`);
@@ -446,7 +592,26 @@ export function renderDomainTest(report: DomainTestReport): string {
   return lines.join('\n');
 }
 
-function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragment: { concepts: Record<string, unknown>; relations: Array<{ from: string; type: string; to: string }>; bindings: Array<{ concept: string; evidence: string; requirements: string[]; authority?: number; validFrom?: string; validUntil?: string }> }; diagnostics: CegDiagnostic[] }, image: Uint8Array): string[] {
+function checkFixture(
+  pack: DomainPackV1,
+  fixture: DomainFixture,
+  run: {
+    fragment: {
+      concepts: Record<string, unknown>;
+      relations: Array<{ from: string; type: string; to: string }>;
+      bindings: Array<{
+        concept: string;
+        evidence: string;
+        requirements: string[];
+        authority?: number;
+        validFrom?: string;
+        validUntil?: string;
+      }>;
+    };
+    diagnostics: CegDiagnostic[];
+  },
+  image: Uint8Array
+): string[] {
   const expect = fixture.expect ?? {};
   const problems: string[] = [];
   if (expect.concepts) {
@@ -457,7 +622,9 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
     }
   }
   if (expect.relations) {
-    const actualList = run.fragment.relations.map(relationKey).sort(compareText);
+    const actualList = run.fragment.relations
+      .map(relationKey)
+      .sort(compareText);
     const wantedList = expect.relations.map(relationKey).sort(compareText);
     if (!stringArraysEqual(actualList, wantedList)) {
       problems.push(`relations ${actualList.join('|')}`);
@@ -484,21 +651,32 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
       }
     }
     if (!bindingSourceProblem) {
-      const actualList = run.fragment.bindings.map((binding) => bindingKey(binding, binding.evidence)).sort(compareText);
-      const wantedList = expect.bindings.map((binding) => bindingKey({
-        concept: binding.concept,
-        requirements: binding.requirements,
-        authority: binding.authority,
-        validFrom: binding.validFrom,
-        validUntil: binding.validUntil,
-      }, bySource.get(binding.source) ?? '')).sort(compareText);
+      const actualList = run.fragment.bindings
+        .map((binding) => bindingKey(binding, binding.evidence))
+        .sort(compareText);
+      const wantedList = expect.bindings
+        .map((binding) =>
+          bindingKey(
+            {
+              concept: binding.concept,
+              requirements: binding.requirements,
+              authority: binding.authority,
+              validFrom: binding.validFrom,
+              validUntil: binding.validUntil,
+            },
+            bySource.get(binding.source) ?? ''
+          )
+        )
+        .sort(compareText);
       if (!stringArraysEqual(actualList, wantedList)) {
         problems.push(`bindings ${actualList.join('|')}`);
       }
     }
   }
   if (expect.diagnosticCodes) {
-    const actualList = run.diagnostics.map((item) => item.code).sort(compareText);
+    const actualList = run.diagnostics
+      .map((item) => item.code)
+      .sort(compareText);
     const wantedList = [...expect.diagnosticCodes].sort(compareText);
     if (!stringArraysEqual(actualList, wantedList)) {
       problems.push(`diagnostics ${actualList.join(',')}`);
@@ -508,19 +686,40 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
     const template = instantiatePlanTemplate(pack, expect.kar.template);
     if (!template.ok) return [...problems, 'plan'];
     const compiled = compileCegSource({ source: run.fragment as never, image });
-    if (!compiled.ok) return [...problems, compiled.diagnostics.map((item) => item.code).join(',') || 'compile'];
+    if (!compiled.ok)
+      return [
+        ...problems,
+        compiled.diagnostics.map((item) => item.code).join(',') || 'compile',
+      ];
     const session = createKarSession({ image, graph: compiled.sidecar });
-    const result = evaluateKar(session, { proposition: expect.kar.proposition, plan: template.plan });
-    if (result.status !== expect.kar.status) problems.push(`kar ${result.status}`);
+    const result = evaluateKar(session, {
+      proposition: expect.kar.proposition,
+      plan: template.plan,
+    });
+    if (result.status !== expect.kar.status)
+      problems.push(`kar ${result.status}`);
   }
   return problems;
 }
 
-function relationKey(relation: { from: string; type: string; to: string }): string {
+function relationKey(relation: {
+  from: string;
+  type: string;
+  to: string;
+}): string {
   return JSON.stringify([relation.from, relation.type, relation.to]);
 }
 
-function bindingKey(binding: { concept: string; requirements: string[]; authority?: number; validFrom?: string; validUntil?: string }, evidence: string): string {
+function bindingKey(
+  binding: {
+    concept: string;
+    requirements: string[];
+    authority?: number;
+    validFrom?: string;
+    validUntil?: string;
+  },
+  evidence: string
+): string {
   return JSON.stringify([
     binding.concept,
     evidence,
