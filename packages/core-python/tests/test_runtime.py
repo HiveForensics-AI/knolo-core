@@ -221,3 +221,13 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_rejects_non_standard_json_constants_in_legacy_pack(token: str):
+    meta_bytes = f'{{"version": 3, "stats": {{"docs": 0, "blocks": 0, "terms": 0, "avgBlockLen": {token}}}}}'.encode(
+        "utf-8"
+    )
+    payload = struct.pack("<I", len(meta_bytes)) + meta_bytes
+    with pytest.raises(InvalidPackError, match="not valid JSON"):
+        mount_pack_from_bytes(payload)
