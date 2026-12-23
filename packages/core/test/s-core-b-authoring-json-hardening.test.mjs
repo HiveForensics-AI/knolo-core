@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
 import { parseJsonText } from '../dist/experimental/kar/authoring/json.js';
 
 function attachLimits(target) {
@@ -10,10 +9,16 @@ function attachLimits(target) {
 }
 
 test('parseJsonText rejects prototype-stripped exotic built-ins, spoofed toStringTag, and arguments as limits', () => {
-  const strippedError = attachLimits(Object.setPrototypeOf(new Error('x'), null));
+  const strippedError = attachLimits(
+    Object.setPrototypeOf(new Error('x'), null)
+  );
 
-  const tagSpoofedError = attachLimits(Object.setPrototypeOf(new Error('x'), null));
-  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, { value: 'Object' });
+  const tagSpoofedError = attachLimits(
+    Object.setPrototypeOf(new Error('x'), null)
+  );
+  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, {
+    value: 'Object',
+  });
 
   const protoTagSpoofedError = attachLimits(
     Object.setPrototypeOf(
@@ -49,9 +54,17 @@ test('parseJsonText rejects prototype-stripped exotic built-ins, spoofed toStrin
   }
 });
 
-test('parseJsonText accepts cross-realm plain limits and invokes getters via Reflect.apply', () => {
-  const crossRealm = vm.runInNewContext('({ maxSourceBytes: 1024, maxDepth: 8 })');
-  const res = parseJsonText('{"ok":true}', crossRealm);
+test('parseJsonText rejects custom null-parent limits, accepts null-prototype limits, and invokes getters via Reflect.apply', () => {
+  const customNullParent = Object.assign(Object.create(Object.create(null)), {
+    maxSourceBytes: 1024,
+    maxDepth: 8,
+  });
+  assert.equal(parseJsonText('{"ok":true}', customNullParent).ok, false);
+  const nullProtoLimits = Object.assign(Object.create(null), {
+    maxSourceBytes: 1024,
+    maxDepth: 8,
+  });
+  const res = parseJsonText('{"ok":true}', nullProtoLimits);
   assert.equal(res.ok, true);
   assert.deepEqual(res.value, { ok: true });
 
@@ -77,7 +90,10 @@ test('parseJsonText accepts cross-realm plain limits and invokes getters via Ref
   assert.equal(spoofCallInvoked, 0);
 
   // Reject -0 and inherited limit fields without mutating Object.prototype.
-  assert.equal(parseJsonText('{"ok":1}', { maxSourceBytes: -0, maxDepth: 8 }).ok, false);
+  assert.equal(
+    parseJsonText('{"ok":1}', { maxSourceBytes: -0, maxDepth: 8 }).ok,
+    false
+  );
   const inherited = Object.create({ maxSourceBytes: 1024, maxDepth: 8 });
   assert.equal(parseJsonText('{"ok":1}', inherited).ok, false);
 });
