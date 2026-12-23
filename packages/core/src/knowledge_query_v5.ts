@@ -238,30 +238,54 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
-    .map((object) => ({
+  const compare = (a: RankedMatch, b: RankedMatch) => compareRanked(a, b, plan);
+  const matches: (RankedMatch & { joinedObjectIds: Digest[] })[] = [];
+  let cutoff: RankedMatch | undefined;
+  // Writers emit ascending IDs. Visit likely winners first for DESC, but
+  // never rely on that storage order for correctness or early termination.
+  const reverse =
+    plan.orderBy?.field === 'id' && plan.orderBy.direction === 'desc';
+  const size = image.objects.length;
+  for (let i = 0; i < size; i++) {
+    const object = image.objects[reverse ? size - 1 - i : i];
+    if (candidates && !candidates.has(object.id)) continue;
+    if (!matchesPlan(object, plan)) continue;
+    const row = {
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
       score:
         rankByRelevance && plan.textQuery
           ? relevanceScore(object, plan.textQuery.terms)
           : undefined,
-    }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
-    .sort((left, right) => compareRanked(left, right, plan))
+    };
+    // Joins affect eligibility, never rank. Once LIMIT rows have passed all
+    // joins, a worse row cannot displace them, even if it would also join.
+    if (cutoff && compare(row, cutoff) >= 0) continue;
+    const joinedObjectIds = resolveJoins(
+      image.objects,
+      object,
+      plan.joins ?? []
+    );
+    if (!joinedObjectIds) continue;
+    matches.push({ ...row, joinedObjectIds });
+    // Batch the sort. Between reductions the cutoff may be loose, but it
+    // always comes from a full set of eligible rows.
+    if (
+      (plan.orderBy || rankByRelevance) &&
+      matches.length === 2 * plan.limit
+    ) {
+      matches.sort(compare);
+      matches.length = plan.limit;
+      cutoff = matches[plan.limit - 1];
+    }
+  }
+  const hits = matches
+    .sort(compare)
     .slice(0, plan.limit)
     .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
+      joinedObjectIds.length
+        ? { objectId: object.id, kind: object.kind, joinedObjectIds }
         : { objectId: object.id, kind: object.kind }
     );
-  const hits = matched;
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
