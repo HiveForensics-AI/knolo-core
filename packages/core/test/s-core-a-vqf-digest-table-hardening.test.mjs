@@ -37,12 +37,16 @@ test('VqfDigestTable.build rejects exotic options, inherited options, -0 bounds,
     assert.throws(() => VqfDigestTable.build([D1], badOpts), /plain object/i);
   }
 
-  // Inherited keys on a null-rooted prototype must be ignored via own-property checks.
+  // Custom prototype whose parent is null must be rejected; true null-prototype options remain accepted.
   const nullRootProto = Object.assign(Object.create(null), { maxEntries: 0 });
   const inherited = Object.create(nullRootProto);
-  assert.equal(VqfDigestTable.build([D1], inherited).count, 1);
+  assert.throws(() => VqfDigestTable.build([D1], inherited), /plain object/i);
+  assert.equal(VqfDigestTable.build([D1], Object.create(null)).count, 1);
 
-  assert.throws(() => VqfDigestTable.build([D1], { maxEntries: -0 }), RangeError);
+  assert.throws(
+    () => VqfDigestTable.build([D1], { maxEntries: -0 }),
+    RangeError
+  );
   assert.throws(() => VqfDigestTable.build([D1], { maxBytes: -0 }), RangeError);
 
   assert.throws(() => VqfDigestTable.build(D1), TypeError);
@@ -83,8 +87,15 @@ test('VqfDigestTable.decode reads intrinsic Uint8Array slots, supports cross-rea
   // Non-Uint8Array and exotic options must fail closed.
   assert.throws(() => VqfDigestTable.decode(new Uint16Array(4)), /Uint8Array/);
   assert.throws(
-    () => VqfDigestTable.decode(encoded, Object.setPrototypeOf(new Error('x'), null)),
+    () =>
+      VqfDigestTable.decode(
+        encoded,
+        Object.setPrototypeOf(new Error('x'), null)
+      ),
     /plain object/i
   );
-  assert.throws(() => VqfDigestTable.decode(encoded, { maxEntries: -0 }), RangeError);
+  assert.throws(
+    () => VqfDigestTable.decode(encoded, { maxEntries: -0 }),
+    RangeError
+  );
 });
