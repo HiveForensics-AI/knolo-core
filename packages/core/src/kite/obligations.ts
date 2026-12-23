@@ -117,16 +117,30 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function snapshotOwnEnumerableRecord(
-  record: Record<string, unknown>
+  record: Record<string, unknown>,
+  code: 'KITE_CONTRACT_INVALID' | 'BOUND_EXCEEDED',
+  path: string
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(record)) {
-    Object.defineProperty(copy, key, {
-      value: record[key],
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  let keys: string[];
+  try {
+    keys = Object.keys(record);
+  } catch (error) {
+    throw new KiteError(code, `Failed to inspect ${path} keys.`, path, error);
+  }
+  for (const key of keys) {
+    let val: unknown;
+    try {
+      val = record[key];
+    } catch (error) {
+      throw new KiteError(code, `Failed to read ${path}.${key}.`, `${path}.${key}`, error);
+    }
+    const desc = Object.create(null) as PropertyDescriptor;
+    desc.value = val;
+    desc.enumerable = true;
+    desc.writable = true;
+    desc.configurable = true;
+    Object.defineProperty(copy, key, desc);
   }
   return copy;
 }
@@ -139,33 +153,78 @@ function snapshotContractInput(input: unknown): unknown {
       'contract'
     );
   }
-  const snapshot = snapshotOwnEnumerableRecord(input);
+  const snapshot = snapshotOwnEnumerableRecord(
+    input,
+    'KITE_CONTRACT_INVALID',
+    'contract'
+  );
   if (Array.isArray(snapshot.obligations)) {
     const rawObligations = snapshot.obligations;
-    const len = rawObligations.length;
-    const obligations: unknown[] = [];
-    for (let i = 0; i < len; i++) {
-      if (rawObligations.length !== len) {
+    let len: number;
+    try {
+      len = rawObligations.length;
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        len < 0 ||
+        Object.is(len, -0)
+      ) {
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
-          'Contract obligations array length changed during evaluation.',
+          'Contract obligations length is invalid.',
           'obligations'
         );
       }
-      const path = `obligations.${i}`;
-      if (!Object.prototype.hasOwnProperty.call(rawObligations, i)) {
+      if (len > 10_000 && Object.keys(rawObligations).length < len) {
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
           'Obligation must be an object.',
-          path
+          'obligations.0'
         );
       }
-      const item = rawObligations[i];
-      if (rawObligations.length !== len) {
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        'Contract obligations could not be read.',
+        'obligations',
+        error
+      );
+    }
+    const obligations: unknown[] = [];
+    for (let i = 0; i < len; i++) {
+      const path = `obligations.${i}`;
+      let item: unknown;
+      try {
+        if (rawObligations.length !== len) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Contract obligations array length changed during evaluation.',
+            'obligations'
+          );
+        }
+        if (!Object.prototype.hasOwnProperty.call(rawObligations, i)) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Obligation must be an object.',
+            path
+          );
+        }
+        item = rawObligations[i];
+        if (rawObligations.length !== len) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Contract obligations array length changed during evaluation.',
+            'obligations'
+          );
+        }
+      } catch (error) {
+        if (error instanceof KiteError) throw error;
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
-          'Contract obligations array length changed during evaluation.',
-          'obligations'
+          `Obligation at ${path} could not be read.`,
+          path,
+          error
         );
       }
       if (!isPlainObject(item)) {
@@ -175,13 +234,25 @@ function snapshotContractInput(input: unknown): unknown {
           path
         );
       }
-      obligations.push(snapshotOwnEnumerableRecord(item));
+      obligations.push(
+        snapshotOwnEnumerableRecord(item, 'KITE_CONTRACT_INVALID', path)
+      );
     }
-    if (rawObligations.length !== len) {
+    try {
+      if (rawObligations.length !== len) {
+        throw new KiteError(
+          'KITE_CONTRACT_INVALID',
+          'Contract obligations array length changed during evaluation.',
+          'obligations'
+        );
+      }
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
       throw new KiteError(
         'KITE_CONTRACT_INVALID',
-        'Contract obligations array length changed during evaluation.',
-        'obligations'
+        'Contract obligations length could not be verified.',
+        'obligations',
+        error
       );
     }
     snapshot.obligations = obligations;
@@ -198,7 +269,7 @@ function snapshotBoundsInput(input: unknown): unknown {
       'bounds'
     );
   }
-  return snapshotOwnEnumerableRecord(input);
+  return snapshotOwnEnumerableRecord(input, 'BOUND_EXCEEDED', 'bounds');
 }
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
@@ -299,6 +370,18 @@ function snapshotImageBytes(input: unknown): Uint8Array {
       buffer = TYPED_ARRAY_BUFFER_GETTER.call(input) as ArrayBufferLike;
       byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER.call(input) as number;
       byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER.call(input) as number;
+      if (
+        typeof byteOffset !== 'number' ||
+        typeof byteLength !== 'number' ||
+        !Number.isSafeInteger(byteOffset) ||
+        !Number.isSafeInteger(byteLength) ||
+        byteOffset < 0 ||
+        byteLength < 0 ||
+        Object.is(byteOffset, -0) ||
+        Object.is(byteLength, -0)
+      ) {
+        throw new Error('TypedArray bounds are invalid.');
+      }
     } catch (error) {
       throw new KiteError(
         'KITE_IMAGE_INVALID',
