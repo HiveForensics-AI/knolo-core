@@ -4,7 +4,8 @@ import vm from 'node:vm';
 import { buildReflexImageV1, verifyReflexImageV1 } from '../dist/index.js';
 
 function sampleBytes() {
-  return buildReflexImageV1({ namespace: 'support', atoms: [], bundles: [] }).image.bytes;
+  return buildReflexImageV1({ namespace: 'support', atoms: [], bundles: [] })
+    .image.bytes;
 }
 
 test('verifyReflexImageV1 rejects prototype-stripped, tag-spoofed, and cross-realm exotic built-ins as limits', () => {
@@ -23,9 +24,13 @@ test('verifyReflexImageV1 rejects prototype-stripped, tag-spoofed, and cross-rea
   const crossRealmErr = vm.runInNewContext('new Error("cross")');
   const crossRealmDate = vm.runInNewContext('new Date()');
   const crossRealmMap = vm.runInNewContext('new Map()');
-  const fakeArgs = (function () { return arguments; })();
+  const fakeArgs = (function () {
+    return arguments;
+  })();
   const { proxy: revoked, revoke } = Proxy.revocable({}, {});
   revoke();
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
 
   for (const bad of [
     strippedErr,
@@ -39,10 +44,14 @@ test('verifyReflexImageV1 rejects prototype-stripped, tag-spoofed, and cross-rea
     new WeakMap(),
     new WeakSet(),
     Promise.resolve(),
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
   ]) {
     assert.throws(
       () => verifyReflexImageV1(bytes, bad),
-      /Invalid Reflex verification limits/,
+      /Invalid Reflex verification limits/
     );
   }
 });

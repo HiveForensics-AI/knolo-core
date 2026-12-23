@@ -63,7 +63,11 @@ export function verifyReflexImageV1(
     'maxObjects'
   );
   const maxAtoms = resolveLimit(snappedLimits.maxAtoms, 10_000, 'maxAtoms');
-  const maxBundles = resolveLimit(snappedLimits.maxBundles, 2_000, 'maxBundles');
+  const maxBundles = resolveLimit(
+    snappedLimits.maxBundles,
+    2_000,
+    'maxBundles'
+  );
   const maxProjections = resolveLimit(
     snappedLimits.maxProjections,
     10_000,
@@ -137,13 +141,26 @@ const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 const OBJ_TO_STRING = Object.prototype.toString;
 const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!
-  .get!;
-const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
-  .get!;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)!.get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)!.get!;
 const WEAKMAP_HAS = WeakMap.prototype.has;
 const WEAKSET_HAS = WeakSet.prototype.has;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
 const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const ARRAY_IS_ARRAY = Array.isArray;
 const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   DataView.prototype,
   'byteLength'
@@ -212,7 +229,11 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 }
 
 function hasBuiltinBrand(value: object): boolean {
-  if (Array.isArray(value)) return true;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+  } catch {
+    return true;
+  }
   if (IS_ERROR) {
     try {
       if (IS_ERROR(value)) return true;
@@ -244,6 +265,18 @@ function hasBuiltinBrand(value: object): boolean {
     WEAKSET_HAS.call(value, value);
     return true;
   } catch {}
+  if (WEAKREF_DEREF) {
+    try {
+      WEAKREF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_SENTINEL);
+      return true;
+    } catch {}
+  }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
       ARRAY_BUFFER_BYTE_LENGTH.call(value);
@@ -266,7 +299,7 @@ function hasBuiltinBrand(value: object): boolean {
     } catch {}
   }
   try {
-    PROMISE_THEN.call(value, undefined, () => {});
+    PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {}
   if (ERROR_STACK_GET) {
@@ -345,10 +378,15 @@ function snapshotBinaryImageInput(value: unknown): Uint8Array | null {
 
 function ownMeta(object: KnowledgeObjectV1, key: string): unknown {
   const meta = object.meta as Record<string, unknown> | null | undefined;
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+  if (!meta || typeof meta !== 'object') {
     return undefined;
   }
-  return HAS_OWN(meta, key) ? meta[key] : undefined;
+  try {
+    if (ARRAY_IS_ARRAY(meta)) return undefined;
+    return HAS_OWN(meta, key) ? meta[key] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveLimit(value: unknown, fallback: number, name: string): number {
