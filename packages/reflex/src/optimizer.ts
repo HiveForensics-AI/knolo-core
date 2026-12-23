@@ -49,13 +49,26 @@ const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 const OBJ_TO_STRING = Object.prototype.toString;
 const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!
-  .get!;
-const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
-  .get!;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)!.get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)!.get!;
 const WEAKMAP_HAS = WeakMap.prototype.has;
 const WEAKSET_HAS = WeakSet.prototype.has;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
 const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const ARRAY_IS_ARRAY = Array.isArray;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -78,8 +91,20 @@ const IS_ERROR =
     ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
     : null;
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
 function hasBuiltinBrand(value: object): boolean {
-  if (Array.isArray(value)) return true;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+  } catch {
+    return true;
+  }
   if (IS_ERROR) {
     try {
       if (IS_ERROR(value)) return true;
@@ -111,6 +136,18 @@ function hasBuiltinBrand(value: object): boolean {
     WEAKSET_HAS.call(value, value);
     return true;
   } catch {}
+  if (WEAKREF_DEREF) {
+    try {
+      WEAKREF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_SENTINEL);
+      return true;
+    } catch {}
+  }
   try {
     ARRAY_BUFFER_BYTE_LENGTH.call(value);
     return true;
@@ -123,7 +160,7 @@ function hasBuiltinBrand(value: object): boolean {
     if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
   } catch {}
   try {
-    PROMISE_THEN.call(value, undefined, () => {});
+    PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {}
   if (ERROR_STACK_GET) {
@@ -347,7 +384,7 @@ function snapshotReflexMRSProblemV1(
     throw new Error('MRS atoms are required.');
   }
   const rawAtoms = problem.atoms;
-  if (!Array.isArray(rawAtoms)) {
+  if (!safeIsArray(rawAtoms)) {
     throw new Error('MRS atoms are required.');
   }
   const intercept = own(problem, 'intercept') ? problem.intercept : undefined;
@@ -430,7 +467,7 @@ function snapshotReflexMRSProblemV1(
     : undefined;
   const requiredAtomIds: string[] = [];
   if (rawRequiredAtomIds !== undefined) {
-    if (!Array.isArray(rawRequiredAtomIds)) {
+    if (!safeIsArray(rawRequiredAtomIds)) {
       throw new Error('MRS requiredAtomIds must be an array.');
     }
     const reqLen = rawRequiredAtomIds.length;
@@ -466,7 +503,7 @@ function snapshotReflexMRSProblemV1(
       ['conflicts', record.rawConflicts],
     ] as const) {
       if (list === undefined) continue;
-      if (!Array.isArray(list)) {
+      if (!safeIsArray(list)) {
         throw new Error(`MRS atom ${label} must be an array.`);
       }
       const listLen = list.length;
@@ -506,7 +543,7 @@ function snapshotReflexMRSProblemV1(
     : undefined;
   const interactions: SnappedMRSInteraction[] = [];
   if (rawInteractions !== undefined) {
-    if (!Array.isArray(rawInteractions)) {
+    if (!safeIsArray(rawInteractions)) {
       throw new Error('MRS interactions must be an array.');
     }
     const interLen = rawInteractions.length;
@@ -522,7 +559,7 @@ function snapshotReflexMRSProblemV1(
         ? interaction.contribution
         : undefined;
       if (
-        !Array.isArray(pair) ||
+        !safeIsArray(pair) ||
         pair.length !== 2 ||
         !own(pair, 0) ||
         !own(pair, 1)

@@ -20,33 +20,86 @@ test('optimizer rejects exotic, prototype-stripped, and tag-spoofed built-ins fo
   });
   const reparentedDate = Object.assign(new Date(), baseFields);
   Object.setPrototypeOf(reparentedDate, Object.prototype);
-  const fakeArgs = (function () { return Object.assign(arguments, baseFields); })();
+  const fakeArgs = (function () {
+    return Object.assign(arguments, baseFields);
+  })();
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
 
-  for (const bad of [strippedErr, tagSpoofedErr, reparentedDate, fakeArgs]) {
-    assert.throws(() => validateReflexMRSProblemV1(bad), /MRS atoms are required/);
-    assert.throws(() => optimizeMinimumReflexSetV1(bad), /MRS atoms are required/);
+  for (const bad of [
+    strippedErr,
+    tagSpoofedErr,
+    reparentedDate,
+    fakeArgs,
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), baseFields),
+    Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      baseFields
+    ),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), baseFields),
+    Object.assign(Object.setPrototypeOf(rejected, null), baseFields),
+    revoked.proxy,
+  ]) {
+    assert.throws(
+      () => validateReflexMRSProblemV1(bad),
+      /MRS atoms are required/
+    );
+    assert.throws(
+      () => optimizeMinimumReflexSetV1(bad),
+      /MRS atoms are required/
+    );
   }
+  assert.throws(
+    () => validateReflexMRSProblemV1({ ...baseFields, atoms: revoked.proxy }),
+    /MRS atoms are required/
+  );
+  assert.throws(
+    () =>
+      validateReflexMRSProblemV1({
+        ...baseFields,
+        requiredAtomIds: revoked.proxy,
+      }),
+    /MRS requiredAtomIds must be an array/
+  );
+  assert.throws(
+    () =>
+      validateReflexMRSProblemV1({
+        ...baseFields,
+        interactions: revoked.proxy,
+      }),
+    /MRS interactions must be an array/
+  );
 
-  const exoticAtom = Object.assign(new Map(), { id: 'a', tokenCost: 5, contribution: 2 });
+  const exoticAtom = Object.assign(new Map(), {
+    id: 'a',
+    tokenCost: 5,
+    contribution: 2,
+  });
   Object.setPrototypeOf(exoticAtom, Object.prototype);
   assert.throws(
     () => validateReflexMRSProblemV1({ ...baseFields, atoms: [exoticAtom] }),
-    /MRS atom must be an object/,
+    /MRS atom must be an object/
   );
 
-  const exoticInteraction = Object.assign(new Set(), { atomIds: ['a', 'b'], contribution: 1 });
+  const exoticInteraction = Object.assign(new Set(), {
+    atomIds: ['a', 'b'],
+    contribution: 1,
+  });
   Object.setPrototypeOf(exoticInteraction, Object.prototype);
   assert.throws(
-    () => validateReflexMRSProblemV1({
-      atoms: [
-        { id: 'a', tokenCost: 5, contribution: 2 },
-        { id: 'b', tokenCost: 5, contribution: 2 },
-      ],
-      intercept: 0,
-      successThreshold: 0.7,
-      interactions: [exoticInteraction],
-    }),
-    /Invalid MRS interaction/,
+    () =>
+      validateReflexMRSProblemV1({
+        atoms: [
+          { id: 'a', tokenCost: 5, contribution: 2 },
+          { id: 'b', tokenCost: 5, contribution: 2 },
+        ],
+        intercept: 0,
+        successThreshold: 0.7,
+        interactions: [exoticInteraction],
+      }),
+    /Invalid MRS interaction/
   );
 });
 
