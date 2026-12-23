@@ -1,6 +1,11 @@
 import { canonicalize, digest } from '../canonicalize.js';
 import { validatePlan } from '../plan.js';
-import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import {
+  diagnostic,
+  isReservedObjectKey,
+  sortDiagnostics,
+  type CegDiagnostic,
+} from './diagnostics.js';
 import { cegNodeId } from './ids.js';
 
 /**
@@ -38,7 +43,9 @@ export const PRODUCER_LIMITS = Object.freeze({
   maxConcepts: 20_000,
 } as const);
 
-export type ProducerLimits = { -readonly [K in keyof typeof PRODUCER_LIMITS]: number };
+export type ProducerLimits = {
+  -readonly [K in keyof typeof PRODUCER_LIMITS]: number;
+};
 
 export type DomainConceptKind = { id: string; label?: string };
 
@@ -56,19 +63,45 @@ export type DomainBindingRule = {
   requirements: string[];
 };
 
-export const POLICY_CLASSES = Object.freeze(['AUTO_ACCEPT', 'NEEDS_REVIEW', 'OBSERVATION_ONLY'] as const);
+export const POLICY_CLASSES = Object.freeze([
+  'AUTO_ACCEPT',
+  'NEEDS_REVIEW',
+  'OBSERVATION_ONLY',
+] as const);
 export type PolicyClass = (typeof POLICY_CLASSES)[number];
 
 /** Bounded clause templates. These are not a general parser. */
-export const CLAUSE_TEMPLATES = Object.freeze(['party-modal-verb', 'party-modal-not', 'party-agrees-to', 'object-is-required', 'condition-main'] as const);
+export const CLAUSE_TEMPLATES = Object.freeze([
+  'party-modal-verb',
+  'party-modal-not',
+  'party-agrees-to',
+  'object-is-required',
+  'condition-main',
+] as const);
 export type ClauseTemplate = (typeof CLAUSE_TEMPLATES)[number];
 
-export const CLAUSE_MODALS = Object.freeze(['shall', 'must', 'will', 'may', 'agrees', 'required'] as const);
+export const CLAUSE_MODALS = Object.freeze([
+  'shall',
+  'must',
+  'will',
+  'may',
+  'agrees',
+  'required',
+] as const);
 
 export type DomainRule = {
   id: string;
   autoAccept: boolean;
-  kind: 'metadata' | 'heading' | 'phrase' | 'cue' | 'date' | 'authority' | 'section' | 'incomplete' | 'clause';
+  kind:
+    | 'metadata'
+    | 'heading'
+    | 'phrase'
+    | 'cue'
+    | 'date'
+    | 'authority'
+    | 'section'
+    | 'incomplete'
+    | 'clause';
   pattern?: string;
   patternMode?: 'exact' | 'regex';
   ignoreCase?: boolean;
@@ -112,37 +145,118 @@ export type InterpretedDomain =
   | { ok: true; pack: DomainPackV1; diagnostics: CegDiagnostic[] }
   | { ok: false; diagnostics: CegDiagnostic[] };
 
-const RULE_KINDS = ['metadata', 'heading', 'phrase', 'cue', 'date', 'authority', 'section', 'incomplete', 'clause'] as const;
-const PACK_KEYS = ['format', 'id', 'version', 'description', 'conceptKinds', 'concepts', 'relations', 'rules', 'planTemplates', 'limits', 'fixtures'] as const;
-const RULE_KEYS = ['id', 'autoAccept', 'kind', 'pattern', 'patternMode', 'ignoreCase', 'excludePattern', 'metadata', 'metadataExists', 'concept', 'relation', 'binding', 'dateField', 'authorityMetadata', 'targetPattern', 'maxMatches', 'policyClass', 'reason', 'headingContext', 'modal', 'verb'] as const;
+const RULE_KINDS = [
+  'metadata',
+  'heading',
+  'phrase',
+  'cue',
+  'date',
+  'authority',
+  'section',
+  'incomplete',
+  'clause',
+] as const;
+const PACK_KEYS = [
+  'format',
+  'id',
+  'version',
+  'description',
+  'conceptKinds',
+  'concepts',
+  'relations',
+  'rules',
+  'planTemplates',
+  'limits',
+  'fixtures',
+] as const;
+const RULE_KEYS = [
+  'id',
+  'autoAccept',
+  'kind',
+  'pattern',
+  'patternMode',
+  'ignoreCase',
+  'excludePattern',
+  'metadata',
+  'metadataExists',
+  'concept',
+  'relation',
+  'binding',
+  'dateField',
+  'authorityMetadata',
+  'targetPattern',
+  'maxMatches',
+  'policyClass',
+  'reason',
+  'headingContext',
+  'modal',
+  'verb',
+] as const;
 
-export function resolveProducerLimits(override?: Partial<ProducerLimits>): ProducerLimits | CegDiagnostic {
+export function resolveProducerLimits(
+  override?: Partial<ProducerLimits>
+): ProducerLimits | CegDiagnostic {
   const limits: ProducerLimits = { ...PRODUCER_LIMITS };
   if (override === undefined) return limits;
   if (!isRecord(override)) {
-    return diagnostic('error', 'CEG_DOMAIN_INVALID', 'limits', 'limits must be an object.');
+    return diagnostic(
+      'error',
+      'CEG_DOMAIN_INVALID',
+      'limits',
+      'limits must be an object.'
+    );
   }
   let keys: Array<keyof ProducerLimits>;
   try {
     keys = Object.keys(override) as Array<keyof ProducerLimits>;
   } catch {
-    return diagnostic('error', 'CEG_DOMAIN_INVALID', 'limits', 'limits could not be read.');
+    return diagnostic(
+      'error',
+      'CEG_DOMAIN_INVALID',
+      'limits',
+      'limits could not be read.'
+    );
   }
   for (const key of keys) {
     if (!Object.prototype.hasOwnProperty.call(PRODUCER_LIMITS, key)) {
-      return diagnostic('error', 'CEG_UNKNOWN_FIELD', `limits.${key}`, `Unknown producer limit "${key}".`);
+      return diagnostic(
+        'error',
+        'CEG_UNKNOWN_FIELD',
+        `limits.${key}`,
+        `Unknown producer limit "${key}".`
+      );
     }
     let value: unknown;
     try {
       value = override[key];
     } catch {
-      return diagnostic('error', 'CEG_DOMAIN_INVALID', `limits.${key}`, `${key} could not be read.`);
+      return diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `limits.${key}`,
+        `${key} could not be read.`
+      );
     }
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || Object.is(value, -0)) {
-      return diagnostic('error', 'CEG_PRODUCER_LIMIT', `limits.${key}`, `${key} must be a non-negative integer.`);
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0)
+    ) {
+      return diagnostic(
+        'error',
+        'CEG_PRODUCER_LIMIT',
+        `limits.${key}`,
+        `${key} must be a non-negative integer.`
+      );
     }
     if (value > PRODUCER_LIMITS[key]) {
-      return diagnostic('error', 'CEG_PRODUCER_LIMIT', `limits.${key}`, `${key} cannot exceed ${PRODUCER_LIMITS[key]}.`);
+      return diagnostic(
+        'error',
+        'CEG_PRODUCER_LIMIT',
+        `limits.${key}`,
+        `${key} cannot exceed ${PRODUCER_LIMITS[key]}.`
+      );
     }
     limits[key] = value;
   }
@@ -152,27 +266,78 @@ export function resolveProducerLimits(override?: Partial<ProducerLimits>): Produ
 export function interpretDomainPack(value: unknown): InterpretedDomain {
   const diagnostics: CegDiagnostic[] = [];
   if (!isRecord(value)) {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_INVALID', '', 'A domain pack must be an object.')] };
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          '',
+          'A domain pack must be an object.'
+        ),
+      ],
+    };
   }
   try {
     unknownKeys(value, PACK_KEYS, '', diagnostics);
     const rawFormat = ownField(value, 'format');
     if (rawFormat !== CEG_DOMAIN_FORMAT) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', 'format', 'format must be ceg-domain-1.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          'format',
+          'format must be ceg-domain-1.'
+        )
+      );
     }
     const id = token(ownField(value, 'id'), 'id', diagnostics);
     const version = versionOf(ownField(value, 'version'), diagnostics);
-    const description = optionalText(ownField(value, 'description'), 'description', 2_000, diagnostics);
+    const description = optionalText(
+      ownField(value, 'description'),
+      'description',
+      2_000,
+      diagnostics
+    );
     const rawLimits = ownField(value, 'limits');
-    const limits = rawLimits === undefined ? undefined : limitsOf(rawLimits, diagnostics);
-    const conceptKinds = conceptKindsOf(ownField(value, 'conceptKinds'), diagnostics);
-    const concepts = conceptsOf(ownField(value, 'concepts'), conceptKinds, diagnostics);
+    const limits =
+      rawLimits === undefined ? undefined : limitsOf(rawLimits, diagnostics);
+    const conceptKinds = conceptKindsOf(
+      ownField(value, 'conceptKinds'),
+      diagnostics
+    );
+    const concepts = conceptsOf(
+      ownField(value, 'concepts'),
+      conceptKinds,
+      diagnostics
+    );
     const relations = vocabularyOf(ownField(value, 'relations'), diagnostics);
-    const rules = rulesOf(ownField(value, 'rules'), concepts, relations, diagnostics);
-    const planTemplates = plansOf(ownField(value, 'planTemplates'), concepts, diagnostics);
+    const rules = rulesOf(
+      ownField(value, 'rules'),
+      concepts,
+      relations,
+      diagnostics
+    );
+    const planTemplates = plansOf(
+      ownField(value, 'planTemplates'),
+      concepts,
+      diagnostics
+    );
     const rawFixtures = ownField(value, 'fixtures');
-    const fixtures = rawFixtures === undefined ? undefined : fixturesOf(rawFixtures, diagnostics);
-    if (diagnostics.some((item) => item.severity === 'error') || !id || !version || !conceptKinds || !concepts || !relations || !rules || !planTemplates) {
+    const fixtures =
+      rawFixtures === undefined
+        ? undefined
+        : fixturesOf(rawFixtures, diagnostics);
+    if (
+      diagnostics.some((item) => item.severity === 'error') ||
+      !id ||
+      !version ||
+      !conceptKinds ||
+      !concepts ||
+      !relations ||
+      !rules ||
+      !planTemplates
+    ) {
       return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
     }
     const pack: DomainPackV1 = {
@@ -190,7 +355,14 @@ export function interpretDomainPack(value: unknown): InterpretedDomain {
     if (fixtures) pack.fixtures = fixtures;
     return { ok: true, pack, diagnostics: sortDiagnostics(diagnostics) };
   } catch {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', '', 'Domain pack fields could not be read.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        '',
+        'Domain pack fields could not be read.'
+      )
+    );
     return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   }
 }
@@ -202,48 +374,116 @@ export function canonicalDomainBody(pack: DomainPackV1): unknown {
     id: pack.id,
     version: pack.version,
     description: pack.description ?? null,
-    conceptKinds: [...pack.conceptKinds].sort((left, right) => compareText(left.id, right.id)).map((kind) => ({
-      id: kind.id,
-      label: kind.label ?? null,
-    })),
-    concepts: [...pack.concepts].sort((left, right) => compareText(left.name, right.name)).map((concept) => ({
-      name: concept.name,
-      kind: concept.kind ?? null,
-      label: concept.label ?? null,
-      phrases: [...(concept.phrases ?? [])].sort(compareText),
-    })),
+    conceptKinds: [...pack.conceptKinds]
+      .sort((left, right) => compareText(left.id, right.id))
+      .map((kind) => ({
+        id: kind.id,
+        label: kind.label ?? null,
+      })),
+    concepts: [...pack.concepts]
+      .sort((left, right) => compareText(left.name, right.name))
+      .map((concept) => ({
+        name: concept.name,
+        kind: concept.kind ?? null,
+        label: concept.label ?? null,
+        phrases: [...(concept.phrases ?? [])].sort(compareText),
+      })),
     relations: [...pack.relations].sort(compareText),
-    rules: [...pack.rules].sort((left, right) => compareText(left.id, right.id)).map(canonicalRule),
+    rules: [...pack.rules]
+      .sort((left, right) => compareText(left.id, right.id))
+      .map(canonicalRule),
     planTemplates: sortRecord(pack.planTemplates),
     limits,
   };
 }
 
 export function domainPackRoot(pack: DomainPackV1): string {
-  return digest({ domain: 'ceg-domain-pack-v1', pack: canonicalDomainBody(pack) });
+  return digest({
+    domain: 'ceg-domain-pack-v1',
+    pack: canonicalDomainBody(pack),
+  });
 }
 
-export function instantiatePlanTemplate(pack: DomainPackV1, name: string): { ok: true; plan: NonNullable<ReturnType<typeof validatePlan>> } | { ok: false; diagnostics: CegDiagnostic[] } {
+export function instantiatePlanTemplate(
+  pack: DomainPackV1,
+  name: string
+):
+  | { ok: true; plan: NonNullable<ReturnType<typeof validatePlan>> }
+  | { ok: false; diagnostics: CegDiagnostic[] } {
   const safeName = typeof name === 'string' ? name : String(name);
   if (!isRecord(pack) || typeof name !== 'string') {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${safeName}`, `Plan template "${safeName}" is missing.`)] };
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${safeName}`,
+          `Plan template "${safeName}" is missing.`
+        ),
+      ],
+    };
   }
   let template: unknown;
   try {
     const planTemplates = ownField(pack, 'planTemplates');
-    if (!planTemplates || typeof planTemplates !== 'object' || Array.isArray(planTemplates)) {
-      return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is missing.`)] };
+    if (
+      !planTemplates ||
+      typeof planTemplates !== 'object' ||
+      Array.isArray(planTemplates)
+    ) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic(
+            'error',
+            'CEG_DOMAIN_PLAN_INVALID',
+            `planTemplates.${name}`,
+            `Plan template "${name}" is missing.`
+          ),
+        ],
+      };
     }
     template = ownField(planTemplates as Record<string, unknown>, name);
   } catch {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is missing.`)] };
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}`,
+          `Plan template "${name}" is missing.`
+        ),
+      ],
+    };
   }
   if (!isRecord(template)) {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is missing.`)] };
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}`,
+          `Plan template "${name}" is missing.`
+        ),
+      ],
+    };
   }
   const plan = planFromTemplate(template, `planTemplates.${name}`);
   if (!plan) {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is not a frozen KAR plan.`)] };
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}`,
+          `Plan template "${name}" is not a frozen KAR plan.`
+        ),
+      ],
+    };
   }
   return { ok: true, plan };
 }
@@ -268,7 +508,12 @@ function canonicalRule(rule: DomainRule): unknown {
     metadataExists: rule.metadataExists ?? null,
     concept: rule.concept ?? null,
     relation: rule.relation ?? null,
-    binding: rule.binding ? { concept: rule.binding.concept, requirements: [...rule.binding.requirements].sort(compareText) } : null,
+    binding: rule.binding
+      ? {
+          concept: rule.binding.concept,
+          requirements: [...rule.binding.requirements].sort(compareText),
+        }
+      : null,
     dateField: rule.dateField ?? null,
     authorityMetadata: rule.authorityMetadata ?? null,
     targetPattern: rule.targetPattern ?? null,
@@ -282,13 +527,22 @@ function canonicalRule(rule: DomainRule): unknown {
   return body;
 }
 
-function planFromTemplate(template: Record<string, unknown>, _path: string): ReturnType<typeof validatePlan> {
+function planFromTemplate(
+  template: Record<string, unknown>,
+  _path: string
+): ReturnType<typeof validatePlan> {
   if (!isRecord(template.anchor)) return null;
   let anchor: unknown;
   if (template.anchor.mode === 'recompute') {
     anchor = { mode: 'recompute', procedure: template.anchor.procedure };
-  } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string' && template.anchor.concept.length > 0) {
-    const witness: { nodeId: string; queryTerm?: string } = { nodeId: cegNodeId(template.anchor.concept) };
+  } else if (
+    template.anchor.mode === 'supplied' &&
+    typeof template.anchor.concept === 'string' &&
+    template.anchor.concept.length > 0
+  ) {
+    const witness: { nodeId: string; queryTerm?: string } = {
+      nodeId: cegNodeId(template.anchor.concept),
+    };
     if (template.anchor.queryTerm !== undefined) {
       if (typeof template.anchor.queryTerm !== 'string') return null;
       witness.queryTerm = template.anchor.queryTerm;
@@ -300,8 +554,17 @@ function planFromTemplate(template: Record<string, unknown>, _path: string): Ret
   return validatePlan({ ...template, anchor });
 }
 
-function conceptKindsOf(value: unknown, diagnostics: CegDiagnostic[]): DomainConceptKind[] | null {
-  const items = snapshotDenseList(value, 'conceptKinds', PRODUCER_LIMITS.maxConceptKinds, 'Too many concept kinds.', diagnostics);
+function conceptKindsOf(
+  value: unknown,
+  diagnostics: CegDiagnostic[]
+): DomainConceptKind[] | null {
+  const items = snapshotDenseList(
+    value,
+    'conceptKinds',
+    PRODUCER_LIMITS.maxConceptKinds,
+    'Too many concept kinds.',
+    diagnostics
+  );
   if (!items) return null;
   const kinds: DomainConceptKind[] = [];
   const seen = new Set<string>();
@@ -309,11 +572,25 @@ function conceptKindsOf(value: unknown, diagnostics: CegDiagnostic[]): DomainCon
     const item = items[index];
     const itemId = isRecord(item) ? ownField(item, 'id') : undefined;
     if (!isRecord(item) || typeof itemId !== 'string' || !isToken(itemId)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `conceptKinds[${index}]`, 'Concept kind id is invalid.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `conceptKinds[${index}]`,
+          'Concept kind id is invalid.'
+        )
+      );
       continue;
     }
     if (seen.has(itemId)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_DUPLICATE', `conceptKinds.${itemId}`, `Duplicate concept kind "${itemId}".`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_DUPLICATE',
+          `conceptKinds.${itemId}`,
+          `Duplicate concept kind "${itemId}".`
+        )
+      );
       continue;
     }
     seen.add(itemId);
@@ -321,7 +598,14 @@ function conceptKindsOf(value: unknown, diagnostics: CegDiagnostic[]): DomainCon
     const itemLabel = ownField(item, 'label');
     if (itemLabel !== undefined) {
       if (typeof itemLabel !== 'string' || itemLabel.length > 2_000) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `conceptKinds[${index}].label`, 'Concept kind label is invalid.'));
+        diagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_DOMAIN_INVALID',
+            `conceptKinds[${index}].label`,
+            'Concept kind label is invalid.'
+          )
+        );
       } else kind.label = itemLabel;
     }
     kinds.push(kind);
@@ -329,8 +613,18 @@ function conceptKindsOf(value: unknown, diagnostics: CegDiagnostic[]): DomainCon
   return kinds;
 }
 
-function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnostics: CegDiagnostic[]): DomainConcept[] | null {
-  const items = snapshotDenseList(value, 'concepts', PRODUCER_LIMITS.maxConcepts, 'Too many concepts.', diagnostics);
+function conceptsOf(
+  value: unknown,
+  kinds: DomainConceptKind[] | null,
+  diagnostics: CegDiagnostic[]
+): DomainConcept[] | null {
+  const items = snapshotDenseList(
+    value,
+    'concepts',
+    PRODUCER_LIMITS.maxConcepts,
+    'Too many concepts.',
+    diagnostics
+  );
   if (!items) return null;
   const kindIds = new Set((kinds ?? []).map((kind) => kind.id));
   const concepts: DomainConcept[] = [];
@@ -339,12 +633,32 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
     const item = items[index];
     const rawName = isRecord(item) ? ownField(item, 'name') : undefined;
     const name = typeof rawName === 'string' ? rawName : '';
-    if (!isRecord(item) || typeof rawName !== 'string' || !isToken(rawName) || isReservedObjectKey(rawName) || portableString(rawName)) {
-      diagnostics.push(diagnostic('error', portableString(name) ? 'CEG_DOMAIN_PATH' : 'CEG_DOMAIN_INVALID', `concepts[${index}]`, 'Concept name is invalid.'));
+    if (
+      !isRecord(item) ||
+      typeof rawName !== 'string' ||
+      !isToken(rawName) ||
+      isReservedObjectKey(rawName) ||
+      portableString(rawName)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          portableString(name) ? 'CEG_DOMAIN_PATH' : 'CEG_DOMAIN_INVALID',
+          `concepts[${index}]`,
+          'Concept name is invalid.'
+        )
+      );
       continue;
     }
     if (seen.has(rawName)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_DUPLICATE', `concepts.${rawName}`, `Duplicate concept "${rawName}".`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_DUPLICATE',
+          `concepts.${rawName}`,
+          `Duplicate concept "${rawName}".`
+        )
+      );
       continue;
     }
     seen.add(rawName);
@@ -352,30 +666,62 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
     const rawKind = ownField(item, 'kind');
     if (rawKind !== undefined) {
       if (typeof rawKind !== 'string' || !kindIds.has(rawKind)) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${rawName}.kind`, 'Concept kind is not declared.'));
+        diagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_DOMAIN_INVALID',
+            `concepts.${rawName}.kind`,
+            'Concept kind is not declared.'
+          )
+        );
       } else concept.kind = rawKind;
     }
     const rawLabel = ownField(item, 'label');
     if (rawLabel !== undefined) {
       if (typeof rawLabel !== 'string' || rawLabel.length > 2_000) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${rawName}.label`, 'Concept label is invalid.'));
+        diagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_DOMAIN_INVALID',
+            `concepts.${rawName}.label`,
+            'Concept label is invalid.'
+          )
+        );
       } else concept.label = rawLabel;
     }
     const rawPhrases = ownField(item, 'phrases');
     if (rawPhrases !== undefined) {
-      if (!Array.isArray(rawPhrases) || Object.keys(rawPhrases).length < rawPhrases.length) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${rawName}.phrases`, 'Concept phrases must be short strings.'));
+      if (
+        !Array.isArray(rawPhrases) ||
+        Object.keys(rawPhrases).length < rawPhrases.length
+      ) {
+        diagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_DOMAIN_INVALID',
+            `concepts.${rawName}.phrases`,
+            'Concept phrases must be short strings.'
+          )
+        );
       } else {
         let invalidPhrase = false;
         let pathPhrase = false;
         const phrases: string[] = [];
-        for (let phraseIndex = 0; phraseIndex < rawPhrases.length; phraseIndex += 1) {
+        for (
+          let phraseIndex = 0;
+          phraseIndex < rawPhrases.length;
+          phraseIndex += 1
+        ) {
           if (!Object.prototype.hasOwnProperty.call(rawPhrases, phraseIndex)) {
             invalidPhrase = true;
             break;
           }
           const phrase = rawPhrases[phraseIndex];
-          if (typeof phrase !== 'string' || phrase.length === 0 || phrase.length > PRODUCER_LIMITS.maxPatternLength) {
+          if (
+            typeof phrase !== 'string' ||
+            phrase.length === 0 ||
+            phrase.length > PRODUCER_LIMITS.maxPatternLength
+          ) {
             invalidPhrase = true;
             break;
           }
@@ -385,9 +731,23 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
           phrases.push(phrase);
         }
         if (invalidPhrase) {
-          diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${rawName}.phrases`, 'Concept phrases must be short strings.'));
+          diagnostics.push(
+            diagnostic(
+              'error',
+              'CEG_DOMAIN_INVALID',
+              `concepts.${rawName}.phrases`,
+              'Concept phrases must be short strings.'
+            )
+          );
         } else if (pathPhrase) {
-          diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PATH', `concepts.${rawName}.phrases`, 'Concept phrases contain a path, URL, or credential-like value.'));
+          diagnostics.push(
+            diagnostic(
+              'error',
+              'CEG_DOMAIN_PATH',
+              `concepts.${rawName}.phrases`,
+              'Concept phrases contain a path, URL, or credential-like value.'
+            )
+          );
         } else {
           concept.phrases = phrases;
         }
@@ -398,19 +758,44 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
   return concepts;
 }
 
-function vocabularyOf(value: unknown, diagnostics: CegDiagnostic[]): string[] | null {
-  const items = snapshotDenseList(value, 'relations', PRODUCER_LIMITS.maxRelationVocabulary, 'Relation vocabulary is too large.', diagnostics);
+function vocabularyOf(
+  value: unknown,
+  diagnostics: CegDiagnostic[]
+): string[] | null {
+  const items = snapshotDenseList(
+    value,
+    'relations',
+    PRODUCER_LIMITS.maxRelationVocabulary,
+    'Relation vocabulary is too large.',
+    diagnostics
+  );
   if (!items) return null;
   const relations: string[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     if (typeof item !== 'string' || !isToken(item) || portableString(item)) {
-      diagnostics.push(diagnostic('error', typeof item === 'string' && portableString(item) ? 'CEG_DOMAIN_PATH' : 'CEG_DOMAIN_INVALID', `relations[${index}]`, 'Relation symbol is invalid.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          typeof item === 'string' && portableString(item)
+            ? 'CEG_DOMAIN_PATH'
+            : 'CEG_DOMAIN_INVALID',
+          `relations[${index}]`,
+          'Relation symbol is invalid.'
+        )
+      );
       continue;
     }
     if (seen.has(item)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_DUPLICATE', `relations.${item}`, `Duplicate relation "${item}".`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_DUPLICATE',
+          `relations.${item}`,
+          `Duplicate relation "${item}".`
+        )
+      );
       continue;
     }
     seen.add(item);
@@ -419,8 +804,19 @@ function vocabularyOf(value: unknown, diagnostics: CegDiagnostic[]): string[] | 
   return relations;
 }
 
-function rulesOf(value: unknown, concepts: DomainConcept[] | null, relations: string[] | null, diagnostics: CegDiagnostic[]): DomainRule[] | null {
-  const items = snapshotDenseList(value, 'rules', PRODUCER_LIMITS.maxRules, 'Too many rules.', diagnostics);
+function rulesOf(
+  value: unknown,
+  concepts: DomainConcept[] | null,
+  relations: string[] | null,
+  diagnostics: CegDiagnostic[]
+): DomainRule[] | null {
+  const items = snapshotDenseList(
+    value,
+    'rules',
+    PRODUCER_LIMITS.maxRules,
+    'Too many rules.',
+    diagnostics
+  );
   if (!items) return null;
   const names = new Set((concepts ?? []).map((concept) => concept.name));
   const symbols = new Set(relations ?? []);
@@ -431,35 +827,90 @@ function rulesOf(value: unknown, concepts: DomainConcept[] | null, relations: st
     const rule = ruleOf(item, index, names, symbols, diagnostics);
     if (!rule) continue;
     if (seen.has(rule.id)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_DUPLICATE_RULE', `rules.${rule.id}`, `Duplicate rule "${rule.id}".`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_DUPLICATE_RULE',
+          `rules.${rule.id}`,
+          `Duplicate rule "${rule.id}".`
+        )
+      );
       continue;
     }
     seen.add(rule.id);
     if (portableString(JSON.stringify(rule)) !== null) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PATH', `rules.${rule.id}`, 'Rule text contains a path, URL, or credential-like value.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PATH',
+          `rules.${rule.id}`,
+          'Rule text contains a path, URL, or credential-like value.'
+        )
+      );
     }
     rules.push(rule);
   }
   return rules;
 }
 
-function ruleOf(value: unknown, index: number, names: Set<string>, symbols: Set<string>, diagnostics: CegDiagnostic[]): DomainRule | null {
+function ruleOf(
+  value: unknown,
+  index: number,
+  names: Set<string>,
+  symbols: Set<string>,
+  diagnostics: CegDiagnostic[]
+): DomainRule | null {
   const path = `rules[${index}]`;
   if (!isRecord(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, 'A rule must be an object.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        'A rule must be an object.'
+      )
+    );
     return null;
   }
   unknownKeys(value, RULE_KEYS, path, diagnostics);
-  if (typeof value.id !== 'string' || !isToken(value.id) || value.id.length > 200) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.id`, 'Rule id is invalid.'));
+  if (
+    typeof value.id !== 'string' ||
+    !isToken(value.id) ||
+    value.id.length > 200
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.id`,
+        'Rule id is invalid.'
+      )
+    );
     return null;
   }
-  if (typeof value.kind !== 'string' || !(RULE_KINDS as readonly string[]).includes(value.kind)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.kind`, 'Rule kind is not supported.'));
+  if (
+    typeof value.kind !== 'string' ||
+    !(RULE_KINDS as readonly string[]).includes(value.kind)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.kind`,
+        'Rule kind is not supported.'
+      )
+    );
     return null;
   }
   if (value.autoAccept !== undefined && typeof value.autoAccept !== 'boolean') {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.autoAccept`, 'autoAccept must be boolean.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.autoAccept`,
+        'autoAccept must be boolean.'
+      )
+    );
   }
   const rule: DomainRule = {
     id: value.id,
@@ -467,163 +918,496 @@ function ruleOf(value: unknown, index: number, names: Set<string>, symbols: Set<
     kind: value.kind as DomainRule['kind'],
   };
   if (value.pattern !== undefined) {
-    if (typeof value.pattern !== 'string' || value.pattern.length === 0 || value.pattern.length > PRODUCER_LIMITS.maxPatternLength) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.pattern`, 'Rule pattern is empty or too long.'));
+    if (
+      typeof value.pattern !== 'string' ||
+      value.pattern.length === 0 ||
+      value.pattern.length > PRODUCER_LIMITS.maxPatternLength
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.pattern`,
+          'Rule pattern is empty or too long.'
+        )
+      );
     } else rule.pattern = value.pattern;
   }
   if (value.patternMode !== undefined) {
     if (value.patternMode !== 'exact' && value.patternMode !== 'regex') {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.patternMode`, 'patternMode must be exact or regex.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.patternMode`,
+          'patternMode must be exact or regex.'
+        )
+      );
     } else rule.patternMode = value.patternMode;
   }
   if (value.ignoreCase !== undefined) {
-    if (typeof value.ignoreCase !== 'boolean') diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.ignoreCase`, 'ignoreCase must be boolean.'));
+    if (typeof value.ignoreCase !== 'boolean')
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.ignoreCase`,
+          'ignoreCase must be boolean.'
+        )
+      );
     else rule.ignoreCase = value.ignoreCase;
   }
   if (value.excludePattern !== undefined) {
-    if (typeof value.excludePattern !== 'string' || value.excludePattern.length === 0 || value.excludePattern.length > PRODUCER_LIMITS.maxPatternLength) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.excludePattern`, 'excludePattern is invalid.'));
+    if (
+      typeof value.excludePattern !== 'string' ||
+      value.excludePattern.length === 0 ||
+      value.excludePattern.length > PRODUCER_LIMITS.maxPatternLength
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.excludePattern`,
+          'excludePattern is invalid.'
+        )
+      );
     } else rule.excludePattern = value.excludePattern;
   }
   if (value.metadata !== undefined) {
     if (
       !isRecord(value.metadata) ||
       Object.entries(value.metadata).some(
-        ([key, item]) => !isToken(key) || isReservedObjectKey(key) || typeof item !== 'string' || item.length > 2_000,
+        ([key, item]) =>
+          !isToken(key) ||
+          isReservedObjectKey(key) ||
+          typeof item !== 'string' ||
+          item.length > 2_000
       )
     ) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.metadata`, 'metadata must be a string map.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.metadata`,
+          'metadata must be a string map.'
+        )
+      );
     } else rule.metadata = { ...value.metadata } as Record<string, string>;
   }
   if (value.metadataExists !== undefined) {
-    if (typeof value.metadataExists !== 'string' || !isToken(value.metadataExists)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.metadataExists`, 'metadataExists must name a metadata key.'));
+    if (
+      typeof value.metadataExists !== 'string' ||
+      !isToken(value.metadataExists)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.metadataExists`,
+          'metadataExists must name a metadata key.'
+        )
+      );
     } else rule.metadataExists = value.metadataExists;
   }
   if (value.concept !== undefined) {
     if (typeof value.concept !== 'string' || !names.has(value.concept)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.concept`, 'Rule concept is not in the domain registry.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.concept`,
+          'Rule concept is not in the domain registry.'
+        )
+      );
     } else rule.concept = value.concept;
   }
   if (value.relation !== undefined) {
-    const relation = relationOf(value.relation, names, symbols, `${path}.relation`, diagnostics);
+    const relation = relationOf(
+      value.relation,
+      names,
+      symbols,
+      `${path}.relation`,
+      diagnostics
+    );
     if (relation) rule.relation = relation;
   }
   if (value.binding !== undefined) {
-    const binding = bindingOf(value.binding, names, `${path}.binding`, diagnostics);
+    const binding = bindingOf(
+      value.binding,
+      names,
+      `${path}.binding`,
+      diagnostics
+    );
     if (binding) rule.binding = binding;
   }
   if (value.dateField !== undefined) {
     if (value.dateField !== 'validFrom' && value.dateField !== 'validUntil') {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.dateField`, 'dateField must be validFrom or validUntil.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.dateField`,
+          'dateField must be validFrom or validUntil.'
+        )
+      );
     } else rule.dateField = value.dateField;
   }
   if (value.authorityMetadata !== undefined) {
-    if (typeof value.authorityMetadata !== 'string' || !isToken(value.authorityMetadata)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.authorityMetadata`, 'authorityMetadata must name a metadata key.'));
+    if (
+      typeof value.authorityMetadata !== 'string' ||
+      !isToken(value.authorityMetadata)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.authorityMetadata`,
+          'authorityMetadata must name a metadata key.'
+        )
+      );
     } else rule.authorityMetadata = value.authorityMetadata;
   }
   if (value.targetPattern !== undefined) {
-    if (typeof value.targetPattern !== 'string' || value.targetPattern.length === 0 || value.targetPattern.length > PRODUCER_LIMITS.maxPatternLength) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.targetPattern`, 'targetPattern is invalid.'));
+    if (
+      typeof value.targetPattern !== 'string' ||
+      value.targetPattern.length === 0 ||
+      value.targetPattern.length > PRODUCER_LIMITS.maxPatternLength
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.targetPattern`,
+          'targetPattern is invalid.'
+        )
+      );
     } else rule.targetPattern = value.targetPattern;
   }
   const rawMaxMatches = ownField(value, 'maxMatches');
   if (rawMaxMatches !== undefined) {
-    if (typeof rawMaxMatches !== 'number' || !Number.isInteger(rawMaxMatches) || Object.is(rawMaxMatches, -0) || rawMaxMatches < 1 || rawMaxMatches > PRODUCER_LIMITS.maxMatchesPerRule) {
-      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_LIMIT', `${path}.maxMatches`, 'maxMatches is outside the supported range.'));
+    if (
+      typeof rawMaxMatches !== 'number' ||
+      !Number.isInteger(rawMaxMatches) ||
+      Object.is(rawMaxMatches, -0) ||
+      rawMaxMatches < 1 ||
+      rawMaxMatches > PRODUCER_LIMITS.maxMatchesPerRule
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_PRODUCER_LIMIT',
+          `${path}.maxMatches`,
+          'maxMatches is outside the supported range.'
+        )
+      );
     } else rule.maxMatches = rawMaxMatches;
   }
   if (value.policyClass !== undefined) {
-    if (typeof value.policyClass !== 'string' || !(POLICY_CLASSES as readonly string[]).includes(value.policyClass)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, 'policyClass must be AUTO_ACCEPT, NEEDS_REVIEW, or OBSERVATION_ONLY.'));
+    if (
+      typeof value.policyClass !== 'string' ||
+      !(POLICY_CLASSES as readonly string[]).includes(value.policyClass)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.policyClass`,
+          'policyClass must be AUTO_ACCEPT, NEEDS_REVIEW, or OBSERVATION_ONLY.'
+        )
+      );
     } else rule.policyClass = value.policyClass as PolicyClass;
   }
   if (value.reason !== undefined) {
-    if (typeof value.reason !== 'string' || !isToken(value.reason) || value.reason.length > 80) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.reason`, 'reason must be a short identifier.'));
+    if (
+      typeof value.reason !== 'string' ||
+      !isToken(value.reason) ||
+      value.reason.length > 80
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.reason`,
+          'reason must be a short identifier.'
+        )
+      );
     } else rule.reason = value.reason;
   }
   if (value.headingContext !== undefined) {
-    if (typeof value.headingContext !== 'string' || value.headingContext.length === 0 || value.headingContext.length > 80 || portableString(value.headingContext) !== null) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.headingContext`, 'headingContext must be a short heading.'));
+    if (
+      typeof value.headingContext !== 'string' ||
+      value.headingContext.length === 0 ||
+      value.headingContext.length > 80 ||
+      portableString(value.headingContext) !== null
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.headingContext`,
+          'headingContext must be a short heading.'
+        )
+      );
     } else rule.headingContext = value.headingContext;
   }
   if (value.modal !== undefined) {
-    if (typeof value.modal !== 'string' || !(CLAUSE_MODALS as readonly string[]).includes(value.modal)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.modal`, 'modal is not a supported clause modal.'));
+    if (
+      typeof value.modal !== 'string' ||
+      !(CLAUSE_MODALS as readonly string[]).includes(value.modal)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.modal`,
+          'modal is not a supported clause modal.'
+        )
+      );
     } else rule.modal = value.modal;
   }
   if (value.verb !== undefined) {
-    if (typeof value.verb !== 'string' || !/^[a-z][a-z-]{2,24}$/.test(value.verb)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.verb`, 'verb must be a lowercase clause verb.'));
+    if (
+      typeof value.verb !== 'string' ||
+      !/^[a-z][a-z-]{2,24}$/.test(value.verb)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.verb`,
+          'verb must be a lowercase clause verb.'
+        )
+      );
     } else rule.verb = value.verb;
   }
   if (rule.policyClass === 'AUTO_ACCEPT' && rule.autoAccept !== true) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, 'AUTO_ACCEPT requires autoAccept: true.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.policyClass`,
+        'AUTO_ACCEPT requires autoAccept: true.'
+      )
+    );
   }
-  if (rule.policyClass && rule.policyClass !== 'AUTO_ACCEPT' && rule.autoAccept === true) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, `${rule.policyClass} requires autoAccept: false.`));
+  if (
+    rule.policyClass &&
+    rule.policyClass !== 'AUTO_ACCEPT' &&
+    rule.autoAccept === true
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.policyClass`,
+        `${rule.policyClass} requires autoAccept: false.`
+      )
+    );
   }
-  if ((rule.kind === 'date' || rule.kind === 'incomplete') && rule.policyClass === 'AUTO_ACCEPT') {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, `${rule.kind} rules cannot be AUTO_ACCEPT.`));
+  if (
+    (rule.kind === 'date' || rule.kind === 'incomplete') &&
+    rule.policyClass === 'AUTO_ACCEPT'
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.policyClass`,
+        `${rule.kind} rules cannot be AUTO_ACCEPT.`
+      )
+    );
   }
-  if (rule.kind === 'clause' && rule.pattern === 'condition-main' && rule.policyClass === 'AUTO_ACCEPT') {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, 'condition-main does not resolve an endpoint and cannot be AUTO_ACCEPT.'));
+  if (
+    rule.kind === 'clause' &&
+    rule.pattern === 'condition-main' &&
+    rule.policyClass === 'AUTO_ACCEPT'
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.policyClass`,
+        'condition-main does not resolve an endpoint and cannot be AUTO_ACCEPT.'
+      )
+    );
   }
-  if (rule.reason === 'INCOMPLETE_REFERENCE' && (rule.relation || rule.binding)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.reason`, 'INCOMPLETE_REFERENCE cannot invent a relation or binding.'));
+  if (
+    rule.reason === 'INCOMPLETE_REFERENCE' &&
+    (rule.relation || rule.binding)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.reason`,
+        'INCOMPLETE_REFERENCE cannot invent a relation or binding.'
+      )
+    );
   }
-  if ((rule.kind === 'phrase' || rule.kind === 'cue' || rule.kind === 'heading' || rule.kind === 'date' || rule.kind === 'incomplete' || rule.kind === 'section' || rule.kind === 'clause') && !rule.pattern) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.pattern`, `${rule.kind} rules require a pattern.`));
+  if (
+    (rule.kind === 'phrase' ||
+      rule.kind === 'cue' ||
+      rule.kind === 'heading' ||
+      rule.kind === 'date' ||
+      rule.kind === 'incomplete' ||
+      rule.kind === 'section' ||
+      rule.kind === 'clause') &&
+    !rule.pattern
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.pattern`,
+        `${rule.kind} rules require a pattern.`
+      )
+    );
   }
-  if (rule.kind === 'clause' && rule.pattern && !(CLAUSE_TEMPLATES as readonly string[]).includes(rule.pattern)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.pattern`, 'clause pattern must name a bounded template.'));
+  if (
+    rule.kind === 'clause' &&
+    rule.pattern &&
+    !(CLAUSE_TEMPLATES as readonly string[]).includes(rule.pattern)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.pattern`,
+        'clause pattern must name a bounded template.'
+      )
+    );
   }
   if (rule.kind === 'section' && !rule.targetPattern) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.targetPattern`, 'section rules require targetPattern.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.targetPattern`,
+        'section rules require targetPattern.'
+      )
+    );
   }
-  if (rule.kind === 'regex' as string) return rule;
-  if (rule.patternMode === 'regex' && rule.pattern && !regexIsSafe(rule.pattern)) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_INVALID', `${path}.pattern`, 'Regex is empty, too long, or uses an unsupported construct.'));
+  if (rule.kind === ('regex' as string)) return rule;
+  if (
+    rule.patternMode === 'regex' &&
+    rule.pattern &&
+    !regexIsSafe(rule.pattern)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_PRODUCER_RULE_INVALID',
+        `${path}.pattern`,
+        'Regex is empty, too long, or uses an unsupported construct.'
+      )
+    );
   }
   return rule;
 }
 
-function relationOf(value: unknown, names: Set<string>, symbols: Set<string>, path: string, diagnostics: CegDiagnostic[]): DomainRelationRef | null {
-  if (!isRecord(value) || typeof value.from !== 'string' || typeof value.type !== 'string' || typeof value.to !== 'string') {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, 'A relation needs from, type, and to.'));
+function relationOf(
+  value: unknown,
+  names: Set<string>,
+  symbols: Set<string>,
+  path: string,
+  diagnostics: CegDiagnostic[]
+): DomainRelationRef | null {
+  if (
+    !isRecord(value) ||
+    typeof value.from !== 'string' ||
+    typeof value.type !== 'string' ||
+    typeof value.to !== 'string'
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        'A relation needs from, type, and to.'
+      )
+    );
     return null;
   }
   if (!names.has(value.from) || !names.has(value.to)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, 'Relation endpoints must be registry concepts.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        'Relation endpoints must be registry concepts.'
+      )
+    );
     return null;
   }
   if (!symbols.has(value.type)) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RELATION_UNKNOWN', path, `Relation "${value.type}" is not in the domain vocabulary.`));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_PRODUCER_RELATION_UNKNOWN',
+        path,
+        `Relation "${value.type}" is not in the domain vocabulary.`
+      )
+    );
     return null;
   }
   return { from: value.from, type: value.type, to: value.to };
 }
 
-function bindingOf(value: unknown, names: Set<string>, path: string, diagnostics: CegDiagnostic[]): DomainBindingRule | null {
-  if (!isRecord(value) || typeof value.concept !== 'string' || !Array.isArray(value.requirements)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, 'A binding needs a concept and requirements.'));
+function bindingOf(
+  value: unknown,
+  names: Set<string>,
+  path: string,
+  diagnostics: CegDiagnostic[]
+): DomainBindingRule | null {
+  if (
+    !isRecord(value) ||
+    typeof value.concept !== 'string' ||
+    !Array.isArray(value.requirements)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        'A binding needs a concept and requirements.'
+      )
+    );
     return null;
   }
   if (!names.has(value.concept)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.concept`, 'Binding concept is not in the registry.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        `${path}.concept`,
+        'Binding concept is not in the registry.'
+      )
+    );
     return null;
   }
   const requirements: string[] = [];
   for (let reqIndex = 0; reqIndex < value.requirements.length; reqIndex += 1) {
     if (!Object.prototype.hasOwnProperty.call(value.requirements, reqIndex)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.requirements`, 'Requirements must be identifiers.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.requirements`,
+          'Requirements must be identifiers.'
+        )
+      );
       return null;
     }
     const item = value.requirements[reqIndex];
     if (typeof item !== 'string' || !isToken(item)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.requirements`, 'Requirements must be identifiers.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `${path}.requirements`,
+          'Requirements must be identifiers.'
+        )
+      );
       return null;
     }
     requirements.push(item);
@@ -631,35 +1415,85 @@ function bindingOf(value: unknown, names: Set<string>, path: string, diagnostics
   return { concept: value.concept, requirements };
 }
 
-function plansOf(value: unknown, concepts: DomainConcept[] | null, diagnostics: CegDiagnostic[]): Record<string, unknown> | null {
+function plansOf(
+  value: unknown,
+  concepts: DomainConcept[] | null,
+  diagnostics: CegDiagnostic[]
+): Record<string, unknown> | null {
   if (value === undefined) return {};
   if (!isRecord(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', 'planTemplates', 'planTemplates must be an object.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        'planTemplates',
+        'planTemplates must be an object.'
+      )
+    );
     return null;
   }
   const names = Object.keys(value);
   if (names.length > PRODUCER_LIMITS.maxPlanTemplates) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_LIMIT', 'planTemplates', 'Too many plan templates.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_PRODUCER_LIMIT',
+        'planTemplates',
+        'Too many plan templates.'
+      )
+    );
     return null;
   }
   const conceptNames = new Set((concepts ?? []).map((concept) => concept.name));
   const templates: Record<string, unknown> = {};
   for (const name of names) {
     if (!isToken(name) || isReservedObjectKey(name)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `planTemplates.${name}`, 'Plan template name is invalid.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          `planTemplates.${name}`,
+          'Plan template name is invalid.'
+        )
+      );
       continue;
     }
     const template = value[name];
     if (!isRecord(template) || !isRecord(template.anchor)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, 'Plan template anchor is missing.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}`,
+          'Plan template anchor is missing.'
+        )
+      );
       continue;
     }
-    if (template.anchor.mode === 'supplied' && (typeof template.anchor.concept !== 'string' || !conceptNames.has(template.anchor.concept))) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}.anchor`, 'Supplied anchor concept is not in the registry.'));
+    if (
+      template.anchor.mode === 'supplied' &&
+      (typeof template.anchor.concept !== 'string' ||
+        !conceptNames.has(template.anchor.concept))
+    ) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}.anchor`,
+          'Supplied anchor concept is not in the registry.'
+        )
+      );
       continue;
     }
     if (!planFromTemplate(template, `planTemplates.${name}`)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, 'Plan template does not instantiate a frozen KAR plan.'));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          `planTemplates.${name}`,
+          'Plan template does not instantiate a frozen KAR plan.'
+        )
+      );
       continue;
     }
     templates[name] = template;
@@ -667,13 +1501,32 @@ function plansOf(value: unknown, concepts: DomainConcept[] | null, diagnostics: 
   return templates;
 }
 
-function fixturesOf(value: unknown, diagnostics: CegDiagnostic[]): unknown[] | null {
-  return snapshotDenseList(value, 'fixtures', PRODUCER_LIMITS.maxRules, 'Too many fixtures.', diagnostics);
+function fixturesOf(
+  value: unknown,
+  diagnostics: CegDiagnostic[]
+): unknown[] | null {
+  return snapshotDenseList(
+    value,
+    'fixtures',
+    PRODUCER_LIMITS.maxRules,
+    'Too many fixtures.',
+    diagnostics
+  );
 }
 
-function limitsOf(value: unknown, diagnostics: CegDiagnostic[]): Partial<ProducerLimits> | undefined {
+function limitsOf(
+  value: unknown,
+  diagnostics: CegDiagnostic[]
+): Partial<ProducerLimits> | undefined {
   if (!isRecord(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', 'limits', 'limits must be an object.'));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        'limits',
+        'limits must be an object.'
+      )
+    );
     return undefined;
   }
   const resolved = resolveProducerLimits(value as Partial<ProducerLimits>);
@@ -690,44 +1543,100 @@ function limitsOf(value: unknown, diagnostics: CegDiagnostic[]): Partial<Produce
   return cloned;
 }
 
-function versionOf(value: unknown, diagnostics: CegDiagnostic[]): string | null {
-  const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : value;
-  if (typeof text !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(text)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', 'version', 'version must be a short token.'));
+function versionOf(
+  value: unknown,
+  diagnostics: CegDiagnostic[]
+): string | null {
+  const text =
+    typeof value === 'number' && Number.isInteger(value)
+      ? String(value)
+      : value;
+  if (
+    typeof text !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(text)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        'version',
+        'version must be a short token.'
+      )
+    );
     return null;
   }
   return text;
 }
 
-function token(value: unknown, path: string, diagnostics: CegDiagnostic[]): string | null {
+function token(
+  value: unknown,
+  path: string,
+  diagnostics: CegDiagnostic[]
+): string | null {
   if (typeof value !== 'string' || !isToken(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} must be an identifier.`));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        `${path} must be an identifier.`
+      )
+    );
     return null;
   }
   if (portableString(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PATH', path, `${path} contains a path, URL, or credential-like value.`));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_PATH',
+        path,
+        `${path} contains a path, URL, or credential-like value.`
+      )
+    );
     return null;
   }
   return value;
 }
 
-function optionalText(value: unknown, path: string, max: number, diagnostics: CegDiagnostic[]): string | undefined {
+function optionalText(
+  value: unknown,
+  path: string,
+  max: number,
+  diagnostics: CegDiagnostic[]
+): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.length > max || portableString(value) !== null) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} is empty, too long, or not portable.`));
+  if (
+    typeof value !== 'string' ||
+    value.length > max ||
+    portableString(value) !== null
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        `${path} is empty, too long, or not portable.`
+      )
+    );
     return undefined;
   }
   return value;
 }
 
 export function regexIsSafe(pattern: string): boolean {
-  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > PRODUCER_LIMITS.maxPatternLength) return false;
+  if (
+    typeof pattern !== 'string' ||
+    pattern.length === 0 ||
+    pattern.length > PRODUCER_LIMITS.maxPatternLength
+  )
+    return false;
   if (/\\[1-9]/.test(pattern) || /\(\?[=<!]/.test(pattern)) return false;
   const groups = matchGroups(pattern);
   if (!groups) return false;
   for (const group of groups) {
     const after = pattern[group.end + 1];
-    const quantified = after === '*' || after === '+' || after === '?' || after === '{';
+    const quantified =
+      after === '*' || after === '+' || after === '?' || after === '{';
     if (quantified && hasQuantifier(group.body)) return false;
   }
   try {
@@ -738,7 +1647,9 @@ export function regexIsSafe(pattern: string): boolean {
   return true;
 }
 
-function matchGroups(pattern: string): Array<{ end: number; body: string }> | null {
+function matchGroups(
+  pattern: string
+): Array<{ end: number; body: string }> | null {
   const groups: Array<{ end: number; body: string }> = [];
   const stack: number[] = [];
   let inClass = false;
@@ -771,7 +1682,8 @@ function hasQuantifier(body: string): boolean {
     }
     if (ch === '[') inClass = true;
     else if (ch === ']' && inClass) inClass = false;
-    else if (!inClass && (ch === '*' || ch === '+' || ch === '?' || ch === '{')) return true;
+    else if (!inClass && (ch === '*' || ch === '+' || ch === '?' || ch === '{'))
+      return true;
   }
   return false;
 }
@@ -783,10 +1695,22 @@ function portableString(value: string): string | null {
   return null;
 }
 
-function unknownKeys(value: Record<string, unknown>, allowed: readonly string[], path: string, diagnostics: CegDiagnostic[]): void {
+function unknownKeys(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  diagnostics: CegDiagnostic[]
+): void {
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) {
-      diagnostics.push(diagnostic('error', 'CEG_UNKNOWN_FIELD', path ? `${path}.${key}` : key, `Unknown field "${key}".`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_UNKNOWN_FIELD',
+          path ? `${path}.${key}` : key,
+          `Unknown field "${key}".`
+        )
+      );
     }
   }
 }
@@ -805,7 +1729,12 @@ function sortRecord<T>(value: Record<string, T>): Record<string, T> {
 }
 
 function isToken(value: string): boolean {
-  return value.length > 0 && value.length <= 200 && !/\s/u.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
+  return (
+    value.length > 0 &&
+    value.length <= 200 &&
+    !/\s/u.test(value) &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
 }
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
@@ -871,31 +1800,73 @@ function snapshotDenseList(
   diagnostics: CegDiagnostic[]
 ): unknown[] | null {
   if (!ARRAY_IS_ARRAY(value)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} must be an array.`));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        `${path} must be an array.`
+      )
+    );
     return null;
   }
   const len = value.length;
-  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} must be a dense array.`));
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        `${path} must be a dense array.`
+      )
+    );
     return null;
   }
   if (len > maxLen) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_LIMIT', path, tooManyMessage));
+    diagnostics.push(
+      diagnostic('error', 'CEG_PRODUCER_LIMIT', path, tooManyMessage)
+    );
     return null;
   }
   if (Object.keys(value).length < len) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} must not contain sparse holes.`));
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        path,
+        `${path} must not contain sparse holes.`
+      )
+    );
     return null;
   }
   const out: unknown[] = [];
   for (let index = 0; index < len; index += 1) {
     if (!REFLECT_APPLY(HAS_OWN, value, [index])) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} must not contain sparse holes.`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          path,
+          `${path} must not contain sparse holes.`
+        )
+      );
       return null;
     }
     const item = value[index];
     if (value.length !== len) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', path, `${path} mutated during traversal.`));
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_INVALID',
+          path,
+          `${path} mutated during traversal.`
+        )
+      );
       return null;
     }
     out.push(item);
@@ -920,34 +1891,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -956,7 +1990,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -966,11 +2005,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -978,7 +2013,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   }
 }
 
-export function inspectDomainPack(pack: DomainPackV1, fixtureCount = pack.fixtures?.length ?? 0): string {
+export function inspectDomainPack(
+  pack: DomainPackV1,
+  fixtureCount = pack.fixtures?.length ?? 0
+): string {
   const lines = [
     'CEG DOMAIN',
     `id               ${pack.id}`,
