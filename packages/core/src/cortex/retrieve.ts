@@ -1,5 +1,10 @@
 import { digest } from '../experimental/kar/canonicalize.js';
-import { isKnowledgeImageV5, mountKnowledgeImageV5, type KnowledgeImageV5, type KnowledgeObjectV1 } from '../knowledge_image_v5.js';
+import {
+  isKnowledgeImageV5,
+  mountKnowledgeImageV5,
+  type KnowledgeImageV5,
+  type KnowledgeObjectV1,
+} from '../knowledge_image_v5.js';
 import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer, type Pack } from '../pack.runtime.js';
 import { packDigest, queryWithReceipt } from '../receipt.js';
@@ -8,7 +13,11 @@ import { sha256Hex } from '../utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
 import { CortexError } from './errors.js';
 import { CORTEX_LIMITS } from './policy.js';
-import type { CortexImageIdentity, CortexPolicyV1, CortexQueryReceiptV1 } from './types.js';
+import type {
+  CortexImageIdentity,
+  CortexPolicyV1,
+  CortexQueryReceiptV1,
+} from './types.js';
 
 export type RetrievedHit = {
   id: string;
@@ -18,7 +27,10 @@ export type RetrievedHit = {
   sourceDigest: string;
 };
 
-export type CortexRetriever = (input: { query: string; limit: number }) => CortexRetrieverResult | Promise<CortexRetrieverResult>;
+export type CortexRetriever = (input: {
+  query: string;
+  limit: number;
+}) => CortexRetrieverResult | Promise<CortexRetrieverResult>;
 
 export type CortexRetrieverResult = {
   hits: Array<{ id: string; score?: number }>;
@@ -33,20 +45,35 @@ export type CortexMounted = {
   byId: ReadonlyMap<string, RetrievedHit>;
 };
 
-export function mountCortexImage(input: Uint8Array | ArrayBuffer): CortexMounted {
+export function mountCortexImage(
+  input: Uint8Array | ArrayBuffer
+): CortexMounted {
   try {
     const bytes = copyBytes(input);
     if (isKnowledgeImageV5(bytes)) return mountV5(bytes);
     return mountV4(bytes);
   } catch (error) {
     if (error instanceof CortexError) throw error;
-    throw new CortexError('CORTEX_IMAGE_INVALID', error instanceof Error ? error.message : 'Image could not be mounted.', 'image', error);
+    throw new CortexError(
+      'CORTEX_IMAGE_INVALID',
+      error instanceof Error ? error.message : 'Image could not be mounted.',
+      'image',
+      error
+    );
   }
 }
 
 export function normalizeCortexQuery(query: string): string {
-  if (typeof query !== 'string' || query.includes('\u0000') || hasLoneSurrogate(query)) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a valid UTF-16 string without NUL bytes.', 'query');
+  if (
+    typeof query !== 'string' ||
+    query.includes('\u0000') ||
+    hasLoneSurrogate(query)
+  ) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Retrieval query must be a valid UTF-16 string without NUL bytes.',
+      'query'
+    );
   }
   return normalize(query).replace(/\s+/gu, ' ').trim();
 }
@@ -63,15 +90,30 @@ export async function retrieveHits(
   policy: CortexPolicyV1,
   query: string,
   retriever: CortexRetriever | undefined,
-  queryEmbedding?: Float32Array,
-): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
+  queryEmbedding?: Float32Array
+): Promise<{
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+}> {
   if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
-    throw new CortexError('CORTEX_IMAGE_INVALID', 'Mounted image is invalid.', 'image');
+    throw new CortexError(
+      'CORTEX_IMAGE_INVALID',
+      'Mounted image is invalid.',
+      'image'
+    );
   }
   if (!isPlainRecord(policy)) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be a plain object.', 'policy');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be a plain object.',
+      'policy'
+    );
   }
-  const maxCandidates = Object.prototype.hasOwnProperty.call(policy, 'maxCandidatesPerRound')
+  const maxCandidates = Object.prototype.hasOwnProperty.call(
+    policy,
+    'maxCandidatesPerRound'
+  )
     ? policy.maxCandidatesPerRound
     : undefined;
   if (
@@ -84,27 +126,47 @@ export async function retrieveHits(
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       `maxCandidatesPerRound must be an integer from 1 to ${CORTEX_LIMITS.maxCandidatesPerRound}.`,
-      'maxCandidatesPerRound',
+      'maxCandidatesPerRound'
     );
   }
   if (retriever !== undefined && typeof retriever !== 'function') {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Retriever must be a function.', 'retriever');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Retriever must be a function.',
+      'retriever'
+    );
   }
   if (queryEmbedding !== undefined && !isValidQueryEmbedding(queryEmbedding)) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       'queryEmbedding must be a non-detached Float32Array of finite numbers.',
-      'queryEmbedding',
+      'queryEmbedding'
     );
   }
   const normalizedQuery = normalizeCortexQuery(query);
   if (!normalizedQuery) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Retrieval query is empty.',
+      'query'
+    );
   }
-  if (retriever) return retrieveHost(mounted, policy, query, normalizedQuery, retriever);
+  if (retriever)
+    return retrieveHost(mounted, policy, query, normalizedQuery, retriever);
   if (mounted.v5) return retrieveV5(mounted.v5, policy, query, normalizedQuery);
-  if (!mounted.pack) throw new CortexError('CORTEX_IMAGE_INVALID', 'No pack is mounted.', 'image');
-  return retrieveV4(mounted.pack, policy, query, normalizedQuery, queryEmbedding);
+  if (!mounted.pack)
+    throw new CortexError(
+      'CORTEX_IMAGE_INVALID',
+      'No pack is mounted.',
+      'image'
+    );
+  return retrieveV4(
+    mounted.pack,
+    policy,
+    query,
+    normalizedQuery,
+    queryEmbedding
+  );
 }
 
 function mountV4(bytes: Uint8Array): CortexMounted {
@@ -126,9 +188,14 @@ function mountV4(bytes: Uint8Array): CortexMounted {
 function mountV5(bytes: Uint8Array): CortexMounted {
   const image = mountKnowledgeImageV5(bytes);
   const byId = new Map<string, RetrievedHit>();
-  for (const object of image.objects) byId.set(object.id, hitFromObject(object, 0));
+  for (const object of image.objects)
+    byId.set(object.id, hitFromObject(object, 0));
   return {
-    image: { kind: 'v5-image', stateRoot: image.stateRoot, commitDigest: image.commitDigest },
+    image: {
+      kind: 'v5-image',
+      stateRoot: image.stateRoot,
+      commitDigest: image.commitDigest,
+    },
     bytes,
     v5: image,
     ids: new Set(byId.keys()),
@@ -141,20 +208,36 @@ function retrieveV4(
   policy: CortexPolicyV1,
   query: string,
   normalizedQuery: string,
-  queryEmbedding?: Float32Array,
-): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
+  queryEmbedding?: Float32Array
+): {
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+} {
   if (policy.allowSemanticRerank && queryEmbedding && !pack.semantic) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Semantic rerank needs vectors already stored on the pack.', 'queryEmbedding');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Semantic rerank needs vectors already stored on the pack.',
+      'queryEmbedding'
+    );
   }
-  const semantic = policy.allowSemanticRerank && queryEmbedding
-    ? { enabled: true as const, force: true, queryEmbedding, topN: policy.maxCandidatesPerRound }
-    : { enabled: false as const };
+  const semantic =
+    policy.allowSemanticRerank && queryEmbedding
+      ? {
+          enabled: true as const,
+          force: true,
+          queryEmbedding,
+          topN: policy.maxCandidatesPerRound,
+        }
+      : { enabled: false as const };
   const result = queryWithReceipt(pack, query, {
     topK: policy.maxCandidatesPerRound,
     queryExpansion: { enabled: false },
     semantic,
   });
-  const hits = result.hits.slice(0, policy.maxCandidatesPerRound).map((hit) => hitFromBlock(pack, hit.blockId, hit.score));
+  const hits = result.hits
+    .slice(0, policy.maxCandidatesPerRound)
+    .map((hit) => hitFromBlock(pack, hit.blockId, hit.score));
   const receiptHit = result.receipt;
   return {
     hits,
@@ -172,13 +255,25 @@ function retrieveV5(
   image: KnowledgeImageV5,
   policy: CortexPolicyV1,
   query: string,
-  normalizedQuery: string,
-): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
+  normalizedQuery: string
+): {
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+} {
   const limit = Math.min(policy.maxCandidatesPerRound, 1000);
-  const result = queryKnowledgeImageV5(image, `FROM chunk SEARCH "${escapeEql(query)}" LIMIT ${limit}`);
+  const result = queryKnowledgeImageV5(
+    image,
+    `FROM chunk SEARCH "${escapeEql(query)}" LIMIT ${limit}`
+  );
   const hits = result.hits.map((hit, index) => {
     const object = image.objects.find((item) => item.id === hit.objectId);
-    if (!object) throw new CortexError('CORTEX_EVIDENCE_UNBOUND', `V5 hit ${hit.objectId} is not in the image.`, hit.objectId);
+    if (!object)
+      throw new CortexError(
+        'CORTEX_EVIDENCE_UNBOUND',
+        `V5 hit ${hit.objectId} is not in the image.`,
+        hit.objectId
+      );
     return hitFromObject(object, result.hits.length - index);
   });
   return {
@@ -199,9 +294,16 @@ async function retrieveHost(
   policy: CortexPolicyV1,
   query: string,
   normalizedQuery: string,
-  retriever: CortexRetriever,
-): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
-  const returned = await retriever({ query, limit: policy.maxCandidatesPerRound });
+  retriever: CortexRetriever
+): Promise<{
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+}> {
+  const returned = await retriever({
+    query,
+    limit: policy.maxCandidatesPerRound,
+  });
   if (
     !returned ||
     typeof returned !== 'object' ||
@@ -209,7 +311,11 @@ async function retrieveHost(
     !Object.prototype.hasOwnProperty.call(returned, 'hits') ||
     !Array.isArray(returned.hits)
   ) {
-    throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'Host retriever did not return hits.', 'retriever');
+    throw new CortexError(
+      'CORTEX_EVIDENCE_UNBOUND',
+      'Host retriever did not return hits.',
+      'retriever'
+    );
   }
   const hits: RetrievedHit[] = [];
   const seen = new Set<string>();
@@ -222,11 +328,21 @@ async function retrieveHost(
       !Object.prototype.hasOwnProperty.call(hit, 'id') ||
       typeof hit.id !== 'string' ||
       seen.has(hit.id)
-    ) continue;
+    )
+      continue;
     const known = mounted.byId.get(hit.id);
-    if (!known) throw new CortexError('CORTEX_EVIDENCE_UNBOUND', `Retriever id ${hit.id} is not in the image.`, hit.id);
+    if (!known)
+      throw new CortexError(
+        'CORTEX_EVIDENCE_UNBOUND',
+        `Retriever id ${hit.id} is not in the image.`,
+        hit.id
+      );
     seen.add(hit.id);
-    const rawScore = Object.prototype.hasOwnProperty.call(hit, 'score') && typeof hit.score === 'number' ? hit.score : 0;
+    const rawScore =
+      Object.prototype.hasOwnProperty.call(hit, 'score') &&
+      typeof hit.score === 'number'
+        ? hit.score
+        : 0;
     hits.push({ ...known, score: roundScore(rawScore) });
   }
   const retrieverRoot = digest({
@@ -241,7 +357,11 @@ async function retrieveHost(
   };
 }
 
-function hitFromBlock(pack: Pack, blockId: number, score: number): RetrievedHit {
+function hitFromBlock(
+  pack: Pack,
+  blockId: number,
+  score: number
+): RetrievedHit {
   const text = pack.blocks[blockId] ?? '';
   const source = pack.docIds?.[blockId];
   const hit: RetrievedHit = {
@@ -277,7 +397,8 @@ function truncateExcerpt(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const before = text.charCodeAt(maxChars - 1);
   const after = text.charCodeAt(maxChars);
-  const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+  const splitsPair =
+    before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
   return text.slice(0, splitsPair ? maxChars - 1 : maxChars);
 }
 
@@ -287,14 +408,22 @@ function escapeEql(query: string): string {
 
 function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (!input || typeof input !== 'object') {
-    throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
+    throw new CortexError(
+      'CORTEX_IMAGE_INVALID',
+      'Image must be a Uint8Array or ArrayBuffer.',
+      'image'
+    );
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
       const byteLength = REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, input, []);
       if (typeof byteLength === 'number') {
         if (isDetachedArrayBuffer(input as ArrayBuffer)) {
-          throw new CortexError('CORTEX_IMAGE_INVALID', 'Image ArrayBuffer is detached.', 'image');
+          throw new CortexError(
+            'CORTEX_IMAGE_INVALID',
+            'Image ArrayBuffer is detached.',
+            'image'
+          );
         }
         return new Uint8Array(new Uint8Array(input as ArrayBuffer));
       }
@@ -309,8 +438,14 @@ function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
     TYPED_ARRAY_BYTE_LENGTH
   ) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, input, []) === 'Uint8Array') {
-        const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, input, []) as ArrayBufferLike;
+      if (
+        REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, input, []) === 'Uint8Array'
+      ) {
+        const buffer = REFLECT_APPLY(
+          TYPED_ARRAY_BUFFER,
+          input,
+          []
+        ) as ArrayBufferLike;
         const byteOffset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, input, []);
         const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, input, []);
         if (
@@ -319,23 +454,50 @@ function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
           byteOffset < 0 ||
           byteLength < 0
         ) {
-          throw new CortexError('CORTEX_IMAGE_INVALID', 'Image Uint8Array view is invalid.', 'image');
+          throw new CortexError(
+            'CORTEX_IMAGE_INVALID',
+            'Image Uint8Array view is invalid.',
+            'image'
+          );
         }
         if (ARRAY_BUFFER_BYTE_LENGTH) {
           try {
-            const backingLen = REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
-            if (isDetachedArrayBuffer(buffer as ArrayBuffer) || byteOffset + byteLength > backingLen) {
-              throw new CortexError('CORTEX_IMAGE_INVALID', 'Image Uint8Array buffer is detached.', 'image');
+            const backingLen = REFLECT_APPLY(
+              ARRAY_BUFFER_BYTE_LENGTH,
+              buffer,
+              []
+            );
+            if (
+              isDetachedArrayBuffer(buffer as ArrayBuffer) ||
+              byteOffset + byteLength > backingLen
+            ) {
+              throw new CortexError(
+                'CORTEX_IMAGE_INVALID',
+                'Image Uint8Array buffer is detached.',
+                'image'
+              );
             }
           } catch (error) {
             if (error instanceof CortexError) throw error;
             if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-              const sharedLen = REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
+              const sharedLen = REFLECT_APPLY(
+                SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+                buffer,
+                []
+              );
               if (byteOffset + byteLength > sharedLen) {
-                throw new CortexError('CORTEX_IMAGE_INVALID', 'Image SharedArrayBuffer view is out of bounds.', 'image');
+                throw new CortexError(
+                  'CORTEX_IMAGE_INVALID',
+                  'Image SharedArrayBuffer view is out of bounds.',
+                  'image'
+                );
               }
             } else {
-              throw new CortexError('CORTEX_IMAGE_INVALID', 'Image backing buffer is invalid.', 'image');
+              throw new CortexError(
+                'CORTEX_IMAGE_INVALID',
+                'Image backing buffer is invalid.',
+                'image'
+              );
             }
           }
         }
@@ -345,7 +507,11 @@ function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
       if (error instanceof CortexError) throw error;
     }
   }
-  throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
+  throw new CortexError(
+    'CORTEX_IMAGE_INVALID',
+    'Image must be a Uint8Array or ArrayBuffer.',
+    'image'
+  );
 }
 
 function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -446,8 +612,13 @@ function isValidQueryEmbedding(raw: unknown): boolean {
     return false;
   }
   try {
-    if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, raw, []) !== 'Float32Array') return false;
-    const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, raw, []) as ArrayBufferLike;
+    if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, raw, []) !== 'Float32Array')
+      return false;
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      raw,
+      []
+    ) as ArrayBufferLike;
     const byteOffset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, raw, []);
     const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, raw, []);
     if (
@@ -462,12 +633,19 @@ function isValidQueryEmbedding(raw: unknown): boolean {
     if (ARRAY_BUFFER_BYTE_LENGTH) {
       try {
         const backingLen = REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
-        if (isDetachedArrayBuffer(buffer as ArrayBuffer) || byteOffset + byteLength > backingLen) {
+        if (
+          isDetachedArrayBuffer(buffer as ArrayBuffer) ||
+          byteOffset + byteLength > backingLen
+        ) {
           return false;
         }
       } catch {
         if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-          const sharedLen = REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
+          const sharedLen = REFLECT_APPLY(
+            SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+            buffer,
+            []
+          );
           if (byteOffset + byteLength > sharedLen) return false;
         } else {
           return false;
@@ -501,34 +679,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -537,7 +778,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -547,11 +793,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
