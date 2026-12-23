@@ -528,7 +528,11 @@ test('diff-base compares committed bytes and cleans up on change or failure', as
       'base',
     ]);
     writeFileSync(path.join(dir, 'notes.knolo'), other);
-    const reported = runDiffBase(dir, 'notes.knolo', false);
+    const reported = runDiffBase(dir, 'notes.knolo\n*.knolo', false);
+    assert.deepEqual(
+      reported.results.map((row) => row.check),
+      ['pack verify', 'pack diff']
+    );
     assert.equal(
       reported.status,
       0,
@@ -975,12 +979,14 @@ console.log(JSON.stringify({ verified: file !== 'bad.knolo' }));
     readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim().split('\n'),
     expected
   );
-  assert.deepEqual(result.results.map((row) => row.artifact), expected);
-  assert.deepEqual(result.results.map((row) => row.status), [
-    'pass',
-    'pass',
-    'fail',
-  ]);
+  assert.deepEqual(
+    result.results.map((row) => row.artifact),
+    expected
+  );
+  assert.deepEqual(
+    result.results.map((row) => row.status),
+    ['pass', 'pass', 'fail']
+  );
   assert.equal(result.status, 1);
 });
 
@@ -995,8 +1001,30 @@ test('identical paths in separate checks still run both checks', (t) => {
     fake
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.results.map((row) => row.check), [
-    'kar coverage verify',
-    'compose verify',
-  ]);
+  assert.deepEqual(
+    result.results.map((row) => row.check),
+    ['kar coverage verify', 'compose verify']
+  );
+});
+
+test('overlapping globs keep unmatched selections visible', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-globs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'dist'));
+  cpSync(
+    path.join(repo, 'conformance/packs/verified-v4.knolo'),
+    path.join(dir, 'dist', 'release.knolo')
+  );
+  const result = runRunner(dir, {
+    packs: 'dist/*.knolo\n**/*.knolo\nmissing/*.knolo',
+  });
+  assert.deepEqual(
+    result.results.map(({ artifact, status }) => [artifact, status]),
+    [
+      ['dist/release.knolo', 'pass'],
+      ['missing/*.knolo', 'fail'],
+    ]
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.output, /passed=false/);
 });
