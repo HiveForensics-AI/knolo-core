@@ -9,6 +9,75 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const fixtureRoot = path.join(here, 'fixtures');
 
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
+
+function safeIsArray(value) {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
+    let proto = OBJ_GET_PROTOTYPE_OF(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+      proto = OBJ_GET_PROTOTYPE_OF(proto);
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function assertSafeSegment(value, label) {
   if (
@@ -35,15 +104,15 @@ function requireLabeledId(byLabel, label, context) {
 }
 
 export function materializeScenario(spec) {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+  if (!isPlainRecord(spec)) {
     throw new TypeError('materializeScenario requires a scenario object.');
   }
   assertSafeSegment(spec.id, 'scenario id');
   if (
-    !Array.isArray(spec.documents) ||
-    !Array.isArray(spec.nodes) ||
-    !Array.isArray(spec.relations) ||
-    !Array.isArray(spec.bindings)
+    !safeIsArray(spec.documents) ||
+    !safeIsArray(spec.nodes) ||
+    !safeIsArray(spec.relations) ||
+    !safeIsArray(spec.bindings)
   ) {
     throw new TypeError('materializeScenario requires documents, nodes, relations, and bindings arrays.');
   }
@@ -98,7 +167,7 @@ export function materializeScenario(spec) {
 }
 
 export function selectedIds(built, selection) {
-  if (!selection || !Array.isArray(selection.labels)) {
+  if (!isPlainRecord(selection) || !safeIsArray(selection.labels)) {
     throw new TypeError('selectedIds requires selection.labels array.');
   }
   const sorted = selection.labels
@@ -109,12 +178,12 @@ export function selectedIds(built, selection) {
 }
 
 export function frontierIds(built, frontiers) {
-  if (!frontiers || typeof frontiers !== 'object') {
+  if (!isPlainRecord(frontiers)) {
     throw new TypeError('frontierIds requires a frontiers object.');
   }
   const mapList = (frontier) => {
     const list = frontiers[frontier];
-    if (!Array.isArray(list)) {
+    if (!safeIsArray(list)) {
       throw new TypeError(`frontierIds requires an array for ${frontier}.`);
     }
     return list
@@ -156,7 +225,7 @@ export function normalizedCase(built, caseSpec, plan, envelope) {
 }
 
 export function writeFixtures(scenarios = SCENARIOS) {
-  if (!Array.isArray(scenarios)) {
+  if (!safeIsArray(scenarios)) {
     throw new TypeError('writeFixtures requires an array of scenarios.');
   }
   fs.mkdirSync(fixtureRoot, { recursive: true });

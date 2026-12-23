@@ -78,4 +78,57 @@ test('selectedIds, frontierIds, and writeFixtures fail closed on unknown labels 
       ]),
     /Invalid fixture case name/
   );
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => materializeScenario(revoked.proxy),
+    /materializeScenario requires a scenario object/
+  );
+  assert.throws(
+    () => materializeScenario(validSpec({ documents: revoked.proxy })),
+    /materializeScenario requires documents, nodes, relations, and bindings arrays/
+  );
+  assert.throws(
+    () => selectedIds(built, revoked.proxy),
+    /selectedIds requires selection\.labels array/
+  );
+  assert.throws(
+    () => selectedIds(built, { kind: 'set', labels: revoked.proxy }),
+    /selectedIds requires selection\.labels array/
+  );
+  assert.throws(
+    () => frontierIds(built, revoked.proxy),
+    /frontierIds requires a frontiers object/
+  );
+  assert.throws(
+    () =>
+      frontierIds(built, {
+        F_S: revoked.proxy,
+        F_O: [],
+        F_Q: [],
+        F_T: [],
+        F_A: [],
+      }),
+    /frontierIds requires an array for F_S/
+  );
+  assert.throws(
+    () => writeFixtures(revoked.proxy),
+    /writeFixtures requires an array of scenarios/
+  );
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.assign(Object.setPrototypeOf(new WeakRef({}), null), validSpec()),
+    Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), validSpec()),
+    Object.assign(Object.setPrototypeOf(Promise.resolve(), null), validSpec()),
+    Object.assign(Object.setPrototypeOf(rejected, null), validSpec()),
+  ];
+  for (const exotic of strippedExotics) {
+    assert.throws(
+      () => materializeScenario(exotic),
+      /materializeScenario requires a scenario object/
+    );
+  }
 });
