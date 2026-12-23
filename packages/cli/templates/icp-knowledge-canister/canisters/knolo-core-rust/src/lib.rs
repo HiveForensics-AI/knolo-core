@@ -225,7 +225,10 @@ pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {
         .map(|(bid, tf_map)| {
             let mut score = 0.0;
             let len = *pack.block_token_lens.get(bid).unwrap_or(&1) as f64;
-            for (tid, tf) in tf_map {
+            // Sum in term-id order: HashMap order would change the float result run to run.
+            let mut terms: Vec<(u32, f64)> = tf_map.into_iter().collect();
+            terms.sort_by_key(|(tid, _)| *tid);
+            for (tid, tf) in terms {
                 let df = *dfs.get(&tid).unwrap_or(&0) as f64;
                 let idf = (1.0 + (doc_count - df + 0.5) / (df + 0.5)).ln();
                 let k1 = 1.5;
@@ -239,11 +242,16 @@ pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {
         .filter(|(_, score)| *score >= opts.min_score)
         .collect::<Vec<_>>();
 
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    // Total order: a score-only sort leaves equal hits in random HashMap order.
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
 
     scored
         .into_iter()
-        .take(opts.top_k.max(1))
+        .take(opts.top_k)
         .map(|(bid, score)| Hit {
             block_id: bid,
             score,

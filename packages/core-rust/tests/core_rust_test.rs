@@ -30,6 +30,28 @@ fn push_section(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 #[test]
+fn query_orders_equal_hits_by_block_id_repeatedly() {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":3,\"blocks\":3,\"terms\":1,\"avgBlockLen\":1}}";
+    let lexicon = b"[[\"alpha\",1]]";
+    let postings: Vec<u32> = vec![1, 1, 1, 0, 2, 1, 0, 3, 1, 0, 0];
+    let blocks = b"[{\"text\":\"alpha\"},{\"text\":\"alpha\"},{\"text\":\"alpha\"}]";
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for p in postings {
+        bytes.extend_from_slice(&p.to_le_bytes());
+    }
+    push_section(&mut bytes, blocks);
+    let pack = mount_pack_from_bytes(&bytes).expect("pack should mount");
+    // Equal scores used to keep the random HashMap order, so runs could differ.
+    for _ in 0..20 {
+        let hits = query(&pack, "alpha", QueryOptions::default());
+        assert_eq!(hits.iter().map(|hit| hit.block_id).collect::<Vec<_>>(), vec![0, 1, 2]);
+    }
+}
+
+#[test]
 fn mounts_pack_and_exposes_meta() {
     let bytes = build_test_pack_bytes();
     let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
