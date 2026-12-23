@@ -26,19 +26,136 @@ export type KnowledgeStudioServiceV1 = {
 
 const DEFAULT_STUDIO_PATH = '/studio/v5';
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const JSON_HEADERS = {
+const HTTP_METHOD_TOKEN_RE = /^[A-Z!#$%&'*+\-.^_`|~]+$/;
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const JSON_HEADERS = Object.freeze({
   'cache-control': 'no-store',
   'content-type': 'application/json; charset=utf-8',
-};
+});
+
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
 
 function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
+  return HAS_OWN.call(record, key);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  let proto: object | null;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    let parent: object | null;
+    try {
+      parent = Object.getPrototypeOf(proto);
+    } catch {
+      return false;
+    }
+    if (parent !== null) return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 /**
@@ -57,7 +174,8 @@ function isNormalizedAbsolutePath(value: unknown): value is string {
     value.includes('//') ||
     value.includes('\\') ||
     value.includes('%') ||
-    CONTROL_CHAR_RE.test(value)
+    CONTROL_CHAR_RE.test(value) ||
+    LONE_SURROGATE_RE.test(value)
   ) {
     return false;
   }
@@ -142,15 +260,39 @@ export function createKnowledgeStudioServiceV5(
     if (!request || typeof request !== 'object') {
       return json({ error: 'invalid_request' }, 400, 'GET');
     }
+    try {
+      if (Array.isArray(request)) {
+        return json({ error: 'invalid_request' }, 400, 'GET');
+      }
+    } catch {
+      return json({ error: 'invalid_request' }, 400, 'GET');
+    }
 
-    const rawMethod: unknown = (request as { method?: unknown }).method;
+    let rawMethod: unknown;
+    try {
+      rawMethod = (request as { method?: unknown }).method;
+    } catch {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
     if (typeof rawMethod !== 'string' || rawMethod.trim().length === 0) {
       return json({ error: 'invalid_request_method' }, 400, 'GET');
     }
     const method = rawMethod.trim().toUpperCase();
+    if (!HTTP_METHOD_TOKEN_RE.test(method)) {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
 
-    const rawUrl: unknown = (request as { url?: unknown }).url;
-    if (typeof rawUrl !== 'string') {
+    let rawUrl: unknown;
+    try {
+      rawUrl = (request as { url?: unknown }).url;
+    } catch {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
+    if (
+      typeof rawUrl !== 'string' ||
+      CONTROL_CHAR_RE.test(rawUrl) ||
+      LONE_SURROGATE_RE.test(rawUrl)
+    ) {
       return json({ error: 'invalid_request_url' }, 400, method);
     }
 
