@@ -26,6 +26,14 @@ export class VqfByteReader {
     maxBytes = MAX_VQF_BUFFER_BYTES
   ) {
     checkBufferLimit(maxBytes);
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('VQF input must be a Uint8Array.');
+    }
+    if (
+      (bytes.buffer as ArrayBuffer & { detached?: boolean }).detached === true
+    ) {
+      throw new TypeError('VQF input buffer must not be detached.');
+    }
     if (bytes.length > maxBytes) {
       throw new RangeError('VQF input exceeds the byte buffer limit.');
     }
