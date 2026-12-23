@@ -366,4 +366,21 @@ test('tool context helpers fail closed on missing, malformed, or async contexts'
   );
   assert.equal(reads, 2);
   assert.equal(boundThis, getterCtx);
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const exoticCtxs = [
+    revoked.proxy,
+    new Date(),
+    new Error('x'),
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+  ];
+  for (const exotic of exoticCtxs) {
+    assert.equal(callerFromToolContext(exotic), undefined);
+    await assert.rejects(
+      executeWithCurrentToolContext(exotic, async () => 'nope'),
+      (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
+    );
+  }
 });
