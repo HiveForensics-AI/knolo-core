@@ -328,9 +328,7 @@ def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     expected = item["value"]
     if not _is_scalar(actual):
         return False
-    if isinstance(actual, str) and isinstance(expected, str):
-        return _normalize_query_text(actual) == expected
-    return actual == expected
+    return _same_scalar(actual, expected)
 
 
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
@@ -378,7 +376,7 @@ def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    if left == right:
+    if isinstance(left, bool) == isinstance(right, bool) and left == right:
         return 0
     if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
         return -1 if left < right else 1
@@ -394,6 +392,8 @@ def _is_scalar(value: Any) -> bool:
 
 
 def _same_scalar(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
     if isinstance(left, str) and isinstance(right, str):
         return _normalize_query_text(left) == _normalize_query_text(right)
     return left == right
