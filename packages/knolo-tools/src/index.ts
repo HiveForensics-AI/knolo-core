@@ -548,7 +548,18 @@ export class KnoloOpenClawService {
     request: KnoloGetRequest,
     caller: KnoloCaller
   ): Promise<KnoloGetResult> {
-    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    // Array.isArray throws a raw TypeError on a revoked Proxy, so the
+    // array check runs inside try and reports QUERY_INVALID instead.
+    let requestIsArray = false;
+    try {
+      requestIsArray = Array.isArray(request);
+    } catch {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'get request must be an object.'
+      );
+    }
+    if (!request || typeof request !== 'object' || requestIsArray) {
       throw new KnoloPluginError(
         'QUERY_INVALID',
         'get request must be an object.'
