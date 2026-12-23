@@ -776,7 +776,21 @@ function digest(bytes) {
 
 function decodeBase64(value) {
   if (typeof value !== 'string' || value.length === 0) throw new Error('Expected base64.');
-  return new Uint8Array(Buffer.from(value, 'base64'));
+  if (
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(value) ||
+    (value.endsWith('=') && value.length % 4 !== 0)
+  ) {
+    throw new Error('Invalid base64 encoding.');
+  }
+  const stripped = value.replace(/=+$/, '');
+  if (stripped.length % 4 === 1) {
+    throw new Error('Invalid base64 encoding.');
+  }
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.toString('base64').replace(/=+$/, '') !== stripped) {
+    throw new Error('Invalid base64 encoding.');
+  }
+  return new Uint8Array(bytes);
 }
 
 export function safeJoin(root, relative, options = {}) {
