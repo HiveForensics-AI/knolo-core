@@ -5,9 +5,31 @@ import { Document, KnoLoRetriever } from '../src/index.js';
 
 test('KnoLoRetriever and Document reject exotic/null options, inherited paths, invalid paths, and -0 topK', () => {
   const strippedErr = Object.setPrototypeOf(new Error('x'), null);
-  for (const bad of [null, [], 'str', new Date(), strippedErr]) {
-    assert.throws(() => new KnoLoRetriever(bad), TypeError);
-    assert.throws(() => new Document(bad), TypeError);
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const badRecords = [
+    null,
+    [],
+    'str',
+    new Date(),
+    strippedErr,
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
+    revoked.proxy,
+  ];
+  for (const bad of badRecords) {
+    assert.throws(
+      () => new KnoLoRetriever(bad),
+      /KnoLoRetriever options must be a plain object/
+    );
+    assert.throws(
+      () => new Document(bad),
+      /Document options must be a plain object/
+    );
   }
 
   const inheritedOpts = Object.create({ packPath: '/tmp/evil.knolo', imagePath: '/tmp/evil.v5' });
