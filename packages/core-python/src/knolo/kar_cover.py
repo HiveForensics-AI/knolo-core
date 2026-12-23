@@ -51,7 +51,7 @@ class CoverOutcome:
 @dataclass
 class _Candidate:
     id: str
-    mask: str = ""
+    mask: tuple = ()
     requirements: list[tuple[str, set[str]]] = field(default_factory=list)
     nonempty: set[str] = field(default_factory=set)
     tokens: list[str] = field(default_factory=list)
@@ -135,7 +135,8 @@ def covers_plan(
 ) -> bool:
     micros = _frontier_micros(plan)
     base = _build_candidates(plan, admissions, texts)
-    chosen = [candidate for candidate in base if candidate.id in evidence_ids]
+    chosen_ids = set(evidence_ids)
+    chosen = [candidate for candidate in base if candidate.id in chosen_ids]
     return _coverage_of(plan, chosen, micros)[0]
 
 
@@ -243,18 +244,17 @@ def _minimum_cover_pool(plan: Plan, base: list[_Candidate]) -> list[_Candidate]:
 
 def _mask_key(
     requirements: list[tuple[str, set[str]]], nonempty: set[str], plan: Plan
-) -> str:
+) -> tuple[str, ...] | tuple[tuple[str, tuple[str, ...]], ...]:
     if plan.coverage_mode == "nonempty":
-        ids = sorted(nonempty, key=utf16_units)
-        return ",".join(ids)
-    parts: list[str] = []
+        return tuple(sorted(nonempty, key=utf16_units))
+    parts: list[tuple[str, tuple[str, ...]]] = []
     for frontier in FRONTIERS:
         have = next((items for name, items in requirements if name == frontier), set())
         required = lookup_requirement(plan, frontier)
-        ids = sorted((item for item in have if item in required), key=utf16_units)
+        ids = tuple(sorted((item for item in have if item in required), key=utf16_units))
         if ids:
-            parts.append(f"{frontier}={'+'.join(ids)}")
-    return "|".join(parts)
+            parts.append((frontier, ids))
+    return tuple(parts)
 
 
 def _requirement_bits(
@@ -484,13 +484,13 @@ def _cmp_feasible(left: _ScoredCombo, right: _ScoredCombo) -> int:
     order = _compare_rat(_redundancy(left.combo), _redundancy(right.combo))
     if order:
         return order
-    left_ids = utf16_units(_join_ids(left.combo))
-    right_ids = utf16_units(_join_ids(right.combo))
+    left_ids = _combo_id_key(left.combo)
+    right_ids = _combo_id_key(right.combo)
     return (left_ids > right_ids) - (left_ids < right_ids)
 
 
-def _join_ids(combo: list[_Candidate]) -> str:
-    return "\0".join(item.id for item in combo)
+def _combo_id_key(combo: list[_Candidate]) -> tuple[tuple[int, ...], ...]:
+    return tuple(utf16_units(item.id) for item in combo)
 
 
 def _better_exp1(left: _ScoredCombo, right: _ScoredCombo) -> bool:
@@ -501,4 +501,4 @@ def _better_exp1(left: _ScoredCombo, right: _ScoredCombo) -> bool:
             return left_count > right_count
     if len(left.combo) != len(right.combo):
         return len(left.combo) < len(right.combo)
-    return utf16_units(_join_ids(left.combo)) < utf16_units(_join_ids(right.combo))
+    return _combo_id_key(left.combo) < _combo_id_key(right.combo)
