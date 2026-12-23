@@ -23,7 +23,33 @@ test('resolveAnchor rejects unknown modes, sparse witnesses, inherited fields, a
     Object.setPrototypeOf(new Error('x'), null),
     { mode: 'supplied', witness: [{ nodeId: 'n1' }] }
   );
-  assert.equal(resolveAnchor('n1', nodes, strippedErr).rejected, true);
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    { mode: 'supplied', witness: [{ nodeId: 'n1' }] }
+  );
+  const strippedRegistry = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    { mode: 'supplied', witness: [{ nodeId: 'n1' }] }
+  );
+  const strippedPromise = Object.assign(
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    { mode: 'supplied', witness: [{ nodeId: 'n1' }] }
+  );
+  const { proxy: revokedAnchor, revoke: revokeAnchor } = Proxy.revocable(
+    { mode: 'supplied', witness: [{ nodeId: 'n1' }] },
+    {}
+  );
+  revokeAnchor();
+  const { proxy: revokedWitness, revoke: revokeWitness } = Proxy.revocable(
+    [{ nodeId: 'n1' }],
+    {}
+  );
+  revokeWitness();
+
+  for (const bad of [strippedErr, strippedWeakRef, strippedRegistry, strippedPromise, revokedAnchor]) {
+    assert.equal(resolveAnchor('n1', nodes, bad).rejected, true);
+  }
+  assert.equal(resolveAnchor('n1', nodes, { mode: 'supplied', witness: revokedWitness }).rejected, true);
 
   const sparseProto = Object.create(Array.prototype);
   sparseProto[0] = { nodeId: 'n1' };
