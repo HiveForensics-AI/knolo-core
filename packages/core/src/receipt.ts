@@ -276,21 +276,141 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
   }
 }
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 const sharedArrayBufferByteLength =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+const BUILTIN_PROTOTYPES = new Set<object>([
+  Error.prototype,
+  Map.prototype,
+  Set.prototype,
+  WeakMap.prototype,
+  WeakSet.prototype,
+  Promise.prototype,
+  Date.prototype,
+  RegExp.prototype,
+  ArrayBuffer.prototype,
+  Boolean.prototype,
+  Number.prototype,
+  String.prototype,
+  BigInt.prototype,
+  Symbol.prototype,
+  ...(typeof SharedArrayBuffer === 'function'
+    ? [SharedArrayBuffer.prototype]
+    : []),
+  ...(typeof WeakRef === 'function' ? [WeakRef.prototype] : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? [FinalizationRegistry.prototype]
+    : []),
+]);
+
+const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  ...(WEAK_REF_DEREF ? [[WEAK_REF_DEREF, []] as [Function, unknown[]]] : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? [
+        [FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]] as [
+          Function,
+          unknown[],
+        ],
+      ]
+    : []),
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
 
 function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    sharedArrayBufferByteLength,
+  ]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    if (REFLECT_APPLY(SET_HAS, BUILTIN_PROTOTYPES, [value])) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isReceiptDecision(value: unknown): value is ReceiptDecision {
@@ -335,16 +455,23 @@ function snapshotReceiptValue(
   }
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      const out: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!own(value, i)) {
+    let isArr: boolean;
+    try {
+      isArr = ARRAY_IS_ARRAY(value);
+    } catch {
+      throw new Error('Receipt contains non-plain object.');
+    }
+    if (isArr) {
+      const arr = value as unknown[];
+      const out: unknown[] = new Array(arr.length);
+      for (let i = 0; i < arr.length; i += 1) {
+        if (!own(arr, i)) {
           if (path === 'hits') {
             throw new Error('Receipt hits must not be sparse.');
           }
           throw new Error('Receipt must not contain sparse arrays.');
         }
-        out[i] = snapshotReceiptValue(value[i], seen, `${path}[${i}]`);
+        out[i] = snapshotReceiptValue(arr[i], seen, `${path}[${i}]`);
       }
       return out;
     }
@@ -396,16 +523,22 @@ function assertAttachedTypedArray(
 }
 
 export function packDigest(pack: Pack): string {
-  if (
-    !pack ||
-    typeof pack !== 'object' ||
-    Array.isArray(pack) ||
-    !pack.meta ||
-    typeof pack.meta !== 'object' ||
-    Array.isArray(pack.meta) ||
-    !Array.isArray(pack.blocks) ||
-    !(pack.lexicon instanceof Map)
-  ) {
+  let validPack = false;
+  try {
+    validPack = Boolean(
+      pack &&
+        typeof pack === 'object' &&
+        !ARRAY_IS_ARRAY(pack) &&
+        pack.meta &&
+        typeof pack.meta === 'object' &&
+        !ARRAY_IS_ARRAY(pack.meta) &&
+        ARRAY_IS_ARRAY(pack.blocks) &&
+        pack.lexicon instanceof Map
+    );
+  } catch {
+    validPack = false;
+  }
+  if (!validPack) {
     throw new Error('Invalid pack for receipt digest.');
   }
   const postings = assertAttachedTypedArray(pack.postings, 'postings');
@@ -448,39 +581,6 @@ function calculateAnswerability(hits: Array<{ score: number }>): number {
   const top = Math.max(0, hits[0].score);
   return Math.max(0, Math.min(1, top / (top + 1)));
 }
-function findCaseInsensitiveSpan(
-  text: string,
-  needle: string
-): { start: number; end: number } | null {
-  if (!needle) return null;
-  const lower = text.toLocaleLowerCase();
-  if (lower.length === text.length) {
-    const idx = lower.indexOf(needle);
-    return idx >= 0
-      ? { start: idx, end: Math.min(text.length, idx + needle.length) }
-      : null;
-  }
-  let lowered = '';
-  const origStarts: number[] = [];
-  const origEnds: number[] = [];
-  for (let i = 0; i < text.length; ) {
-    const cp = text.codePointAt(i)!;
-    const step = cp > 0xffff ? 2 : 1;
-    const chunk = text.slice(i, i + step).toLocaleLowerCase();
-    for (let k = 0; k < chunk.length; k += 1) {
-      origStarts.push(i);
-      origEnds.push(i + step);
-    }
-    lowered += chunk;
-    i += step;
-  }
-  const idx = lowered.indexOf(needle);
-  if (idx < 0) return null;
-  const lastIdx = idx + needle.length - 1;
-  const start = origStarts[idx] ?? 0;
-  const end = Math.min(text.length, origEnds[lastIdx] ?? text.length);
-  return end >= start ? { start, end } : null;
-}
 function makeEvidenceSpan(
   pack: Pack,
   blockId: number,
@@ -489,14 +589,19 @@ function makeEvidenceSpan(
   const text = pack.blocks[blockId] ?? '';
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   const needle = terms[0] ?? '';
-  const matched = findCaseInsensitiveSpan(text, needle);
-  const safeStart = matched ? matched.start : 0;
-  const end = matched ? matched.end : text.length;
+  // Match case-insensitively on the block itself so offsets index `text`. Lowercasing first
+  // shifts offsets when a character changes length (U+0130 becomes two code units) and
+  // toLocaleLowerCase() makes the span depend on the host locale.
+  const match = needle
+    ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text)
+    : null;
+  const start = match ? match.index : 0;
+  const end = match ? start + match[0].length : text.length;
   return {
     blockId,
     source: pack.docIds?.[blockId] ?? undefined,
-    start: safeStart,
+    start,
     end,
-    text: text.slice(safeStart, end),
+    text: text.slice(start, end),
   };
 }
