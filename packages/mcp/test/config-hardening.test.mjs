@@ -159,6 +159,18 @@ test('configPathFromArgs and loadKnoloMcpConfigFile reject sparse argv, NUL byte
     () => configPathFromArgs(sparse, {}),
     (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
   );
+  const { proxy: revokedArgv, revoke: revokeArgv } = Proxy.revocable([], {});
+  revokeArgv();
+  assert.throws(
+    () => configPathFromArgs(revokedArgv, {}),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+  const { proxy: revokedEnv, revoke: revokeEnv } = Proxy.revocable({}, {});
+  revokeEnv();
+  assert.throws(
+    () => configPathFromArgs([], revokedEnv),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
   assert.throws(
     () => configPathFromArgs(['--config', path.join(dir, 'a\0b.json')], {}),
     (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'

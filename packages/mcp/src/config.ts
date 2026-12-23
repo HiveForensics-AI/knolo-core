@@ -299,16 +299,40 @@ export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
 ): string {
-  if (!Array.isArray(argv)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(argv);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP argv must be an array of argument strings.'
     );
   }
   let fromFlag: string | undefined;
-  for (let index = 0; index < argv.length; index += 1) {
-    const hasArg = Object.prototype.hasOwnProperty.call(argv, index);
-    const arg = hasArg ? argv[index] : undefined;
+  let length: number;
+  try {
+    length = argv.length;
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
+  for (let index = 0; index < length; index += 1) {
+    let hasArg = false;
+    let arg: unknown;
+    try {
+      hasArg = Object.prototype.hasOwnProperty.call(argv, index);
+      arg = hasArg ? argv[index] : undefined;
+    } catch {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo MCP argv must be an array of argument strings.'
+      );
+    }
     if (!hasArg || typeof arg !== 'string') {
       throw new KnoloPluginError(
         'QUERY_INVALID',
@@ -322,8 +346,17 @@ export function configPathFromArgs(
           '--config may only be specified once.'
         );
       }
-      const hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
-      const value = hasValue ? argv[index + 1] : undefined;
+      let hasValue = false;
+      let value: unknown;
+      try {
+        hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
+        value = hasValue ? argv[index + 1] : undefined;
+      } catch {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config requires an absolute path.'
+        );
+      }
       if (
         !hasValue ||
         typeof value !== 'string' ||
@@ -343,13 +376,21 @@ export function configPathFromArgs(
     }
     throw new KnoloPluginError('QUERY_INVALID', `Unknown argument ${arg}.`);
   }
-  const envConfig =
-    env &&
-    typeof env === 'object' &&
-    !Array.isArray(env) &&
-    Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
-      ? env.KNOLO_MCP_CONFIG
-      : undefined;
+  let envConfig: unknown;
+  try {
+    envConfig =
+      env &&
+      typeof env === 'object' &&
+      !Array.isArray(env) &&
+      Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
+        ? env.KNOLO_MCP_CONFIG
+        : undefined;
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
+    );
+  }
   const selected = fromFlag ?? envConfig;
   if (
     typeof selected !== 'string' ||
