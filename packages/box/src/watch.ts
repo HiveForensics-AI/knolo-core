@@ -54,7 +54,14 @@ export async function watchBox(
   const signal = options.signal;
   if (signal?.aborted) return;
 
-  const log = options.onLog ?? (() => undefined);
+  const rawLog = options.onLog ?? (() => undefined);
+  const log = (line: string): void => {
+    try {
+      rawLog(line);
+    } catch {
+      // Never let a failing logger turn a background watch tick into an unhandled rejection.
+    }
+  };
   const now = options.now ?? (() => new Date());
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
@@ -263,13 +270,57 @@ export async function watchBox(
 }
 
 export function watchRoots(config: BoxConfig): string[] {
-  const roots = new Set<string>();
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
+  }
+  const scopes = Object.prototype.hasOwnProperty.call(config, 'scopes')
+    ? config.scopes
+    : undefined;
+  if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
+    throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
+  }
+  const roots = new Map<string, string>();
+  const caseInsensitive = process.platform === 'win32';
   for (const name of SCOPE_NAMES) {
-    for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+    const scope = Object.prototype.hasOwnProperty.call(scopes, name)
+      ? scopes[name]
+      : undefined;
+    const scopeRoots =
+      scope &&
+      typeof scope === 'object' &&
+      Object.prototype.hasOwnProperty.call(scope, 'roots')
+        ? scope.roots
+        : undefined;
+    if (!Array.isArray(scopeRoots)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    for (let index = 0; index < scopeRoots.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(scopeRoots, index)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" roots must not be sparse.`
+        );
+      }
+      const root = scopeRoots[index];
+      if (
+        typeof root !== 'string' ||
+        root.trim().length === 0 ||
+        root.includes('\0')
+      ) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" root must be a non-empty NUL-free path.`
+        );
+      }
+      const resolved = path.resolve(root);
+      const dedupKey = caseInsensitive ? resolved.toLowerCase() : resolved;
+      if (!roots.has(dedupKey)) roots.set(dedupKey, resolved);
     }
   }
-  return [...roots].sort();
+  return [...roots.values()].sort();
 }
 
 function insideOutput(target: string, output: string): boolean {
@@ -283,7 +334,13 @@ function insideOutput(target: string, output: string): boolean {
 }
 
 function checkedMs(value: number, label: string): number {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_WATCH_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0 ||
+    value > MAX_WATCH_MS
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
       `--${label} must be a whole number of milliseconds from 0 to ${MAX_WATCH_MS}.`
