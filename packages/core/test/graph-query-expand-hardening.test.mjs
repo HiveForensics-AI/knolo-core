@@ -67,4 +67,31 @@ test('expandQueryWithGraph validates options and rejects NaN or non-plain opts',
     expandQueryWithGraph(pack, 'alpha', Object.create(null)),
     'alpha one three two'
   );
+
+  const strippedErrOpts = Object.assign(
+    Object.setPrototypeOf(new Error('opts'), null),
+    { [Symbol.toStringTag]: 'Object', maxExtraTerms: 2 }
+  );
+  assert.throws(
+    () => expandQueryWithGraph(pack, 'alpha', strippedErrOpts),
+    TypeError
+  );
+
+  const definedAsPack = samplePack({
+    version: 1,
+    nodes: [
+      { id: 'n1', label: 'knolo' },
+      { id: 'n2', label: 'deterministic engine' },
+    ],
+    edges: [{ id: 'e1', from: 'n1', p: 'defined_as', to: 'n2', evidence: [0] }],
+    index: {
+      labelToId: { knolo: 'n1' },
+      out: { n1: ['e1'] },
+      in: { n2: ['e1'] },
+    },
+  });
+  assert.equal(
+    expandQueryWithGraph(definedAsPack, 'knolo', { maxExtraTerms: 5 }),
+    'knolo deterministic engine'
+  );
 });
