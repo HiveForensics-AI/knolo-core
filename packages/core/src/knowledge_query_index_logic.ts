@@ -270,9 +270,30 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
   return fallback;
 }
 
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteLength'
+)?.get;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 const sharedArrayBufferByteLength =
@@ -280,6 +301,18 @@ const sharedArrayBufferByteLength =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const regexpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_TOKEN = {};
+const NOOP = () => {};
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -292,16 +325,64 @@ function ownField<T = unknown>(
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+function hasInternalBrand(check: () => unknown): boolean {
+  try {
+    check();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  let proto: unknown;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  if (
+    hasInternalBrand(() => Date.prototype.getTime.call(value)) ||
+    (regexpSourceGetter !== undefined &&
+      hasInternalBrand(() => regexpSourceGetter.call(value))) ||
+    hasInternalBrand(() => Map.prototype.has.call(value, undefined)) ||
+    hasInternalBrand(() => Set.prototype.has.call(value, undefined)) ||
+    hasInternalBrand(() => WeakMap.prototype.has.call(value, BRAND_TOKEN)) ||
+    hasInternalBrand(() => WeakSet.prototype.has.call(value, BRAND_TOKEN)) ||
+    (arrayBufferByteLengthGetter !== undefined &&
+      hasInternalBrand(() => arrayBufferByteLengthGetter.call(value))) ||
+    (sharedArrayBufferByteLength !== undefined &&
+      hasInternalBrand(() => sharedArrayBufferByteLength.call(value))) ||
+    (dataViewByteLengthGetter !== undefined &&
+      hasInternalBrand(() => dataViewByteLengthGetter.call(value))) ||
+    hasInternalBrand(() => Number.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => String.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => Boolean.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => Symbol.prototype.valueOf.call(value)) ||
+    hasInternalBrand(() => BigInt.prototype.valueOf.call(value)) ||
+    (typeof WeakRef === 'function' &&
+      hasInternalBrand(() => WeakRef.prototype.deref.call(value))) ||
+    (typeof FinalizationRegistry === 'function' &&
+      hasInternalBrand(() =>
+        FinalizationRegistry.prototype.unregister.call(value, BRAND_TOKEN)
+      )) ||
+    hasInternalBrand(() => Promise.prototype.then.call(value, NOOP, NOOP))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   try {
+    if (value instanceof Uint8Array) return true;
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
     return false;
@@ -311,7 +392,9 @@ function isUint8Array(value: unknown): value is Uint8Array {
 function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
+    const buffer = (
+      typedArrayBufferGetter ? typedArrayBufferGetter.call(value) : value.buffer
+    ) as ArrayBufferLike;
     let isShared = false;
     if (sharedArrayBufferByteLength) {
       try {
@@ -322,9 +405,18 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
       }
     }
     if (!isShared) {
+      if (arrayBufferDetachedGetter?.call(buffer) === true) return null;
       arrayBufferSlice.call(buffer, 0, 0);
     }
-    return Uint8Array.from(value);
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
   } catch {
     return null;
   }
@@ -367,14 +459,22 @@ function filterPostings(
   )
     return checkedOwnPosting(index.fieldPostings, indexKey(field, value));
   // Mounted images decode CBOR integers as bigint, while EQL literals parse
-  // as numbers, so an integer can sit under either key.
-  const asNumber = checkedOwnPosting(
-    index.fieldPostings,
-    indexKey(field, Number(value))
-  );
+  // as numbers, so safe-range integers can sit under either key. Out-of-safe-range
+  // bigints cannot round-trip through IEEE-754 Number without precision loss, so
+  // only query their exact bigint key.
   const asBigint = checkedOwnPosting(
     index.fieldPostings,
     indexKey(field, BigInt(value))
+  );
+  if (
+    typeof value === 'bigint' &&
+    (value < MIN_SAFE_BIGINT || value > MAX_SAFE_BIGINT)
+  ) {
+    return asBigint;
+  }
+  const asNumber = checkedOwnPosting(
+    index.fieldPostings,
+    indexKey(field, Number(value))
   );
   if (!asNumber || !asBigint) return asNumber ?? asBigint;
   return [...new Set([...asNumber, ...asBigint])];
