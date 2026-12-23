@@ -66,7 +66,12 @@ function isNumericTypedArray(value: unknown): value is ArrayLike<number> {
 }
 
 export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedVector {
-  const isArray = Array.isArray(embedding);
+  let isArray = false;
+  try {
+    isArray = Array.isArray(embedding);
+  } catch {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
   const isTypedArray = !isArray && isNumericTypedArray(embedding);
   if (!isArray && !isTypedArray) {
     throw new TypeError('Embedding input must be a numeric array or typed array.');
