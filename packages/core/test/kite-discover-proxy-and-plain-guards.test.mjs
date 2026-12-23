@@ -92,3 +92,53 @@ test('discoverObligation rejects non-plain objects and wraps throwing Proxy/gett
     (err) => err instanceof KiteError && err.code === 'KITE_OBLIGATION_UNBOUND'
   );
 });
+
+test('discoverObligation rejects prototype-stripped Errors including spoofed Symbol.toStringTag = Object', async () => {
+  const strippedMounted = Object.assign(
+    Object.setPrototypeOf(new Error('mounted'), null),
+    { v5: {} }
+  );
+  await assert.rejects(
+    () => discoverObligation(strippedMounted, { id: 'ob-1', term: 'term' }),
+    (err) => err instanceof KiteError && err.code === 'KITE_IMAGE_INVALID'
+  );
+
+  const spoofedMounted = Object.assign(
+    Object.setPrototypeOf(new Error('spoofed-mounted'), null),
+    { [Symbol.toStringTag]: 'Object', v5: {} }
+  );
+  await assert.rejects(
+    () => discoverObligation(spoofedMounted, { id: 'ob-1', term: 'term' }),
+    (err) => err instanceof KiteError && err.code === 'KITE_IMAGE_INVALID'
+  );
+
+  const spoofedV5 = Object.assign(
+    Object.setPrototypeOf(new Error('spoofed-v5'), null),
+    { [Symbol.toStringTag]: 'Object' }
+  );
+  await assert.rejects(
+    () => discoverObligation({ v5: spoofedV5 }, { id: 'ob-1', term: 'term' }),
+    (err) => err instanceof KiteError && err.code === 'KITE_IMAGE_INVALID'
+  );
+
+  const spoofedObligation = Object.assign(
+    Object.setPrototypeOf(new Error('spoofed-ob'), null),
+    { [Symbol.toStringTag]: 'Object', id: 'ob-1', term: 'term' }
+  );
+  await assert.rejects(
+    () => discoverObligation({ v5: {} }, spoofedObligation),
+    (err) => err instanceof KiteError && err.code === 'KITE_OBLIGATION_UNBOUND'
+  );
+
+  const protoSpoofedObligation = Object.assign(
+    Object.setPrototypeOf(
+      new Error('proto-spoofed-ob'),
+      Object.create(null, { [Symbol.toStringTag]: { value: 'Object' } })
+    ),
+    { id: 'ob-1', term: 'term' }
+  );
+  await assert.rejects(
+    () => discoverObligation({ v5: {} }, protoSpoofedObligation),
+    (err) => err instanceof KiteError && err.code === 'KITE_OBLIGATION_UNBOUND'
+  );
+});
