@@ -300,6 +300,18 @@ test('mount add checks maxImageBytes before installing a Hub image or changing p
       await writeFile(config, JSON.stringify({ ...settings, maxImageBytes }));
       await assert.rejects(runMountCli(args, options), /maxImageBytes/);
     }
+    // JSON.stringify(-0) writes 0, so insert the literal after serialization.
+    const negativeZero = JSON.stringify({
+      ...settings,
+      maxImageBytes: 0,
+    }).replace('"maxImageBytes":0', '"maxImageBytes":-0');
+    assert.ok(Object.is(JSON.parse(negativeZero).maxImageBytes, -0));
+    await writeFile(config, negativeZero);
+    await assert.rejects(
+      runMountCli(args, options),
+      /Config maxImageBytes must be an integer between 1 and 536870912/
+    );
+    assert.equal(await readFile(config, 'utf8'), negativeZero);
     assert.deepEqual(requests, []);
     const before = JSON.stringify({
       ...settings,
