@@ -3,6 +3,71 @@ import { readUVarint, u64ToNumber } from './varint.js';
 /** Existing V5 physical segment ceiling; this is not a logical decode budget. */
 export const MAX_VQF_BUFFER_BYTES = 512 * 1024 * 1024;
 
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const sharedArrayBufferByteLength =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function normalizeUint8Array(bytes: unknown): Uint8Array {
+  if (!bytes || typeof bytes !== 'object' || !typedArrayToStringTag) {
+    throw new TypeError('Expected a Uint8Array for VQF byte input.');
+  }
+  let tag: unknown;
+  try {
+    tag = typedArrayToStringTag.call(bytes);
+  } catch {
+    throw new TypeError('Expected a Uint8Array for VQF byte input.');
+  }
+  if (tag !== 'Uint8Array') {
+    throw new TypeError('Expected a Uint8Array for VQF byte input.');
+  }
+  try {
+    const byteLength = typedArrayByteLength!.call(bytes) as number;
+    const byteOffset = typedArrayByteOffset!.call(bytes) as number;
+    const buffer = typedArrayBuffer!.call(bytes) as ArrayBufferLike;
+    const isShared =
+      typeof SharedArrayBuffer === 'function' &&
+      buffer instanceof SharedArrayBuffer;
+    if (!isShared && arrayBufferDetached?.call(buffer) === true) {
+      throw new Error('detached');
+    }
+    const backingLength = isShared
+      ? (sharedArrayBufferByteLength!.call(buffer) as number)
+      : (arrayBufferByteLength!.call(buffer) as number);
+    if (byteOffset + byteLength > backingLength) {
+      throw new Error('detached');
+    }
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new TypeError('Detached or invalid Uint8Array for VQF byte input.');
+  }
+}
+
 export function checkBufferLimit(maxBytes: number): void {
   if (
     !Number.isSafeInteger(maxBytes) ||
@@ -19,17 +84,21 @@ export function checkBufferLimit(maxBytes: number): void {
  */
 export class VqfByteReader {
   private cursor = 0;
+  private readonly bytes: Uint8Array;
   private readonly view: DataView;
 
-  constructor(
-    private readonly bytes: Uint8Array,
-    maxBytes = MAX_VQF_BUFFER_BYTES
-  ) {
+  constructor(bytes: Uint8Array, maxBytes = MAX_VQF_BUFFER_BYTES) {
     checkBufferLimit(maxBytes);
-    if (bytes.length > maxBytes) {
+    const normalized = normalizeUint8Array(bytes);
+    if (normalized.length > maxBytes) {
       throw new RangeError('VQF input exceeds the byte buffer limit.');
     }
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.bytes = normalized;
+    this.view = new DataView(
+      normalized.buffer,
+      normalized.byteOffset,
+      normalized.byteLength
+    );
   }
 
   get offset(): number {
@@ -92,6 +161,9 @@ export class VqfByteReader {
   }
 
   readUVarintNumber(maximum = Number.MAX_SAFE_INTEGER): number {
+    if (!Number.isSafeInteger(maximum) || maximum < 0) {
+      throw new RangeError('Invalid VQF varint maximum.');
+    }
     const result = readUVarint(this.bytes, this.cursor);
     const value = u64ToNumber(result.value, maximum);
     this.cursor = result.nextOffset;
