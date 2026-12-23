@@ -39,10 +39,8 @@ const ARRAY_BUFFER_DETACHED = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const TYPED_ARRAY_PROTO = OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype);
 const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
@@ -153,34 +151,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -189,7 +250,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -293,13 +359,17 @@ export class VqfByteStore {
       typeof input === 'string' ||
       (typeof input !== 'object' && typeof input !== 'function')
     ) {
-      throw new TypeError('VQF byte store input must be an iterable of Uint8Array.');
+      throw new TypeError(
+        'VQF byte store input must be an iterable of Uint8Array.'
+      );
     }
     let isArrayInput = false;
     try {
       isArrayInput = ARRAY_IS_ARRAY(input);
     } catch {
-      throw new TypeError('VQF byte store input must be an iterable of Uint8Array.');
+      throw new TypeError(
+        'VQF byte store input must be an iterable of Uint8Array.'
+      );
     }
     const candidates = new Map<string, Uint8Array[]>();
     const references: Uint8Array[] = [];
@@ -348,7 +418,9 @@ export class VqfByteStore {
         len < 0 ||
         Object.is(len, -0)
       ) {
-        throw new TypeError('VQF byte store input array has an invalid length.');
+        throw new TypeError(
+          'VQF byte store input array has an invalid length.'
+        );
       }
       for (let i = 0; i < len; i++) {
         if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
@@ -356,7 +428,9 @@ export class VqfByteStore {
         }
         const item = arr[i];
         if (arr.length !== len) {
-          throw new TypeError('VQF byte store input array mutated during build.');
+          throw new TypeError(
+            'VQF byte store input array mutated during build.'
+          );
         }
         processBlob(item);
       }
@@ -365,7 +439,9 @@ export class VqfByteStore {
         Symbol.iterator
       ];
       if (typeof iteratorMethod !== 'function') {
-        throw new TypeError('VQF byte store input must be an iterable of Uint8Array.');
+        throw new TypeError(
+          'VQF byte store input must be an iterable of Uint8Array.'
+        );
       }
       for (const inputBytes of input) {
         processBlob(inputBytes);
