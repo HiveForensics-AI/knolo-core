@@ -32,7 +32,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "npm run build --workspace @knolo/core && tsc -p tsconfig.json",
     "prepublishOnly": "npm run build",
     "test": "npm run build && node ../../scripts/run-node-tests.mjs test"
   },
