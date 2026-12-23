@@ -46,28 +46,54 @@ export type MemoryProvenanceV1 = {
   actor?: string;
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
 const DATE_GET_TIME = Date.prototype.getTime;
 const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
     : undefined;
-const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
-const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
 const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [DATE_GET_TIME, []],
@@ -75,23 +101,30 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [SET_HAS, [undefined]],
   [WEAK_MAP_HAS, [WEAK_PROBE]],
   [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  ...(WEAK_REF_DEREF ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>) : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<[Function, unknown[]]>)
+    : []),
   [STRING_VALUE_OF, []],
   [NUMBER_VALUE_OF, []],
   [BOOLEAN_VALUE_OF, []],
   [SYMBOL_VALUE_OF, []],
-  [BIGINT_VALUE_OF, []],
+  ...(BIGINT_VALUE_OF ? ([[BIGINT_VALUE_OF, []]] as Array<[Function, unknown[]]>) : []),
 ];
 
 function hasErrorBrand(value: object): boolean {
-  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
-  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
-  // both miss it. structuredClone restores a real Error for that brand.
-  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
   try {
-    return STRUCTURED_CLONE(value) instanceof Error;
+    return value instanceof Error;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -105,7 +138,12 @@ function hasBuiltinBrand(value: object): boolean {
       // not this built-in slot
     }
   }
-  for (const getter of [REGEXP_SOURCE, ARRAY_BUFFER_BYTE_LENGTH, SHARED_ARRAY_BUFFER_BYTE_LENGTH]) {
+  for (const getter of [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+    DATA_VIEW_BUFFER,
+  ]) {
     if (!getter) continue;
     try {
       REFLECT_APPLY(getter, value, []);
@@ -120,17 +158,26 @@ function hasBuiltinBrand(value: object): boolean {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (ARRAY_IS_ARRAY(value) || ArrayBuffer.isView(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (proto !== null && REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) {
+      return false;
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
     return !hasBuiltinBrand(value);
   } catch {
     return false;
   }
 }
 
-function ownField<T extends object, K extends keyof T>(obj: T, key: K): T[K] | undefined {
+function ownField<T extends object, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 }
 
@@ -183,30 +230,57 @@ export function normalizeMemoryInput(
     (ownField(input, 'ts') ?? ownField(provenance, 'ts') ?? 0) as number
   );
   const actor = normalizeMemoryActor(
-    (ownField(input, 'actor') ?? ownField(provenance, 'actor') ?? 'cortex') as string
+    (ownField(input, 'actor') ??
+      ownField(provenance, 'actor') ??
+      'cortex') as string
   );
   if (!actor) {
     throw new Error('Memory actor must be a non-empty string.');
   }
   const rawLabels = ownField(input, 'labels');
-  if (rawLabels !== undefined && rawLabels !== null && typeof rawLabels !== 'string') {
+  let labelSnapshot: string | string[] | null | undefined;
+  if (
+    rawLabels === undefined ||
+    rawLabels === null ||
+    typeof rawLabels === 'string'
+  ) {
+    labelSnapshot = rawLabels;
+  } else {
     if (!Array.isArray(rawLabels)) {
       throw new Error('Memory labels must be a string or an array of strings.');
     }
-    for (let i = 0; i < rawLabels.length; i += 1) {
-      if (
-        !Object.prototype.hasOwnProperty.call(rawLabels, i) ||
-        typeof rawLabels[i] !== 'string'
-      ) {
+    const len = rawLabels.length;
+    const copied: string[] = [];
+    for (let i = 0; i < len; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(rawLabels, i)) {
         throw new Error('Memory labels must be strings.');
       }
+      const item = rawLabels[i];
+      if (typeof item !== 'string') {
+        throw new Error('Memory labels must be strings.');
+      }
+      copied.push(item);
     }
+    if (rawLabels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
+    labelSnapshot = copied;
   }
-  const labels = validateMemoryLabels(rawLabels);
-  const namespace = normalizeMemoryNamespace(ownField(input, 'namespace') as string | undefined);
-  const source = normalizeMemorySource(ownField(input, 'source') as string | undefined);
-  const importance = normalizeMemoryRatio(ownField(input, 'importance') as number | undefined, 'importance');
-  const confidence = normalizeMemoryRatio(ownField(input, 'confidence') as number | undefined, 'confidence');
+  const labels = validateMemoryLabels(labelSnapshot);
+  const namespace = normalizeMemoryNamespace(
+    ownField(input, 'namespace') as string | undefined
+  );
+  const source = normalizeMemorySource(
+    ownField(input, 'source') as string | undefined
+  );
+  const importance = normalizeMemoryRatio(
+    ownField(input, 'importance') as number | undefined,
+    'importance'
+  );
+  const confidence = normalizeMemoryRatio(
+    ownField(input, 'confidence') as number | undefined,
+    'confidence'
+  );
 
   return {
     version: 1,
@@ -227,20 +301,26 @@ export function normalizeMemoryInput(
 // Also normalizes link relations (linkMemories and replayed link ops), so the
 // error names both.
 export function normalizeMemoryKind(kind: string): string {
-  return normalize(memoryString(kind, 'kind or link relation')).replace(/\s+/g, ' ').trim();
+  return normalize(memoryString(kind, 'kind or link relation'))
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function normalizeMemoryText(text: string): string {
   return memoryString(text, 'text').trim();
 }
 
-export function normalizeMemoryNamespace(namespace?: string): string | undefined {
+export function normalizeMemoryNamespace(
+  namespace?: string
+): string | undefined {
   const normalized = normalizeMemoryLabel(memoryString(namespace, 'namespace'));
   return normalized || undefined;
 }
 
 export function normalizeMemorySource(source?: string): string | undefined {
-  const normalized = normalize(memoryString(source, 'source')).replace(/\s+/g, ' ').trim();
+  const normalized = normalize(memoryString(source, 'source'))
+    .replace(/\s+/g, ' ')
+    .trim();
   return normalized || undefined;
 }
 
@@ -266,7 +346,10 @@ function memoryString(value: unknown, field: string): string {
   return value;
 }
 
-function normalizeMemoryRatio(value: number | undefined, name: string): number | undefined {
+function normalizeMemoryRatio(
+  value: number | undefined,
+  name: string
+): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Number.isFinite(value)) {
     throw new Error(`Memory ${name} must be a finite number.`);
