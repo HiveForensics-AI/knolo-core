@@ -1096,3 +1096,16 @@ test('pinned KAR graphs fail closed on oversized files, directories, and invalid
     await rm(workspace.root, { recursive: true, force: true });
   }
 });
+
+test('reads UTF-8 BOM-prefixed knolo.config.json cleanly', async () => {
+  const built = await fixture();
+  try {
+    const cfgPath = path.join(built.root, 'knolo.config.json');
+    await writeFile(cfgPath, `\uFEFF${JSON.stringify(built.config)}`);
+    const cfg = await loadKnoloMastraConfigFile(cfgPath);
+    const tools = await knoloMastraTools(cfg);
+    assert.ok(tools);
+  } finally {
+    await rm(built.root, { recursive: true, force: true });
+  }
+});

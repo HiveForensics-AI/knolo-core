@@ -267,7 +267,9 @@ async function skillRootsBesideHub(configPath, hubSkills, homeDir) {
 async function skillRoots(configPath) {
   let config;
   try {
-    config = JSON.parse(await readFile(configPath, 'utf8'));
+    config = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     return [];
   }
