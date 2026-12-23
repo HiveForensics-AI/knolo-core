@@ -230,6 +230,26 @@ jobs:
           export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
           python examples/langflow/smoke.py
 
+  dyad-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Run Dyad config unit tests
+        run: node --test --test-isolation=none examples/dyad/server.test.mjs
+      - name: Build the local MCP server
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Smoke the stdio MCP server with Dyad transport options
+        run: node examples/dyad/smoke.mjs
+
   dify-smoke:
     runs-on: ubuntu-latest
     permissions:
