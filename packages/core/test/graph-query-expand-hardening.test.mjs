@@ -54,6 +54,17 @@ test('expandQueryWithGraph validates options and rejects NaN or non-plain opts',
     () => expandQueryWithGraph(pack, 'alpha', { predicates: sparse }),
     TypeError
   );
+  const revokedPreds = Proxy.revocable(['is'], {});
+  revokedPreds.revoke();
+  assert.throws(
+    () =>
+      expandQueryWithGraph(pack, 'alpha', { predicates: revokedPreds.proxy }),
+    /predicates option must be an array of strings/
+  );
+  assert.throws(
+    () => expandQueryWithGraph(pack, 'alpha', { predicates: 'not-array' }),
+    /predicates option must be an array of strings/
+  );
   const inherited = Object.create({ maxExtraTerms: 1, predicates: ['other'] });
   assert.throws(
     () => expandQueryWithGraph(pack, 'alpha', inherited),

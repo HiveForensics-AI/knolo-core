@@ -74,7 +74,11 @@ function hasBuiltinBrand(value: object): boolean {
       return true;
     }
   }
-  if (value instanceof Error) return true;
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
   try {
     if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
@@ -221,15 +225,44 @@ function readPredicates(opts: Record<string, unknown>): Set<string> {
     );
   }
   const raw = opts.predicates;
-  if (!Array.isArray(raw)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(raw);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
+    throw new TypeError('predicates option must be an array of strings.');
+  }
+  const arr = raw as unknown[];
+  let len: number;
+  try {
+    len = arr.length;
+  } catch {
+    throw new TypeError('predicates option must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
     throw new TypeError('predicates option must be an array of strings.');
   }
   const out = new Set<string>();
-  for (let i = 0; i < raw.length; i++) {
-    if (!hasOwn(raw, i) || typeof raw[i] !== 'string') {
+  for (let i = 0; i < len; i++) {
+    let hasItem = false;
+    let item: unknown;
+    try {
+      hasItem = hasOwn(arr, i);
+      item = hasItem ? arr[i] : undefined;
+    } catch {
       throw new TypeError('predicates option must contain only strings.');
     }
-    out.add(normalize(raw[i]));
+    if (!hasItem || typeof item !== 'string') {
+      throw new TypeError('predicates option must contain only strings.');
+    }
+    out.add(normalize(item));
   }
   return out;
 }
@@ -286,8 +319,14 @@ export function expandQueryWithGraph(
   for (const nodeId of sortedNodeIds) {
     const rawEdgeIds =
       outIdx && hasOwn(outIdx, nodeId) ? outIdx[nodeId] : undefined;
-    if (!Array.isArray(rawEdgeIds)) continue;
-    const edgeIds = [...rawEdgeIds]
+    let isEdgeArr = false;
+    try {
+      isEdgeArr = Array.isArray(rawEdgeIds);
+    } catch {
+      isEdgeArr = false;
+    }
+    if (!isEdgeArr) continue;
+    const edgeIds = [...(rawEdgeIds as unknown[])]
       .filter((id): id is string => typeof id === 'string')
       .sort(cmpStr);
     for (const edgeId of edgeIds) {
