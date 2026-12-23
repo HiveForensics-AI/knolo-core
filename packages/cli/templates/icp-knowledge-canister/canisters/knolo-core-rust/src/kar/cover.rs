@@ -1,7 +1,7 @@
 //! Exact minimum cover. Combinations are visited smallest size first.
 //! A visit above `maxCoverVisits` is `SEARCH_BOUND_EXCEEDED`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::kar::closure::Admission;
 use crate::kar::json::{digest_json, utf16_cmp, Json};
@@ -42,10 +42,25 @@ pub struct CoverOutcome {
     pub decision: Decision,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum MaskKey {
+    NonEmpty(Vec<String>),
+    Requirements(Vec<(String, Vec<String>)>),
+}
+
+impl MaskKey {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::NonEmpty(ids) => ids.is_empty(),
+            Self::Requirements(parts) => parts.is_empty(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Candidate {
     id: String,
-    mask: String,
+    mask: MaskKey,
     requirements: Vec<(String, BTreeSet<String>)>,
     nonempty: BTreeSet<String>,
     tokens: Vec<String>,
@@ -170,9 +185,10 @@ pub fn covers_plan(
 ) -> bool {
     let micros = frontier_micros(plan);
     let base = build_candidates(plan, admissions, texts);
+    let wanted: HashSet<&str> = evidence_ids.iter().map(String::as_str).collect();
     let chosen: Vec<Candidate> = base
         .into_iter()
-        .filter(|candidate| evidence_ids.iter().any(|id| id == &candidate.id))
+        .filter(|candidate| wanted.contains(candidate.id.as_str()))
         .collect();
     coverage_of(plan, &chosen, &micros).ok
 }
@@ -246,34 +262,38 @@ fn build_candidates(
     admissions: &[Admission],
     texts: &[(String, String)],
 ) -> Vec<Candidate> {
+    let mut text_by_id: HashMap<&str, &str> = HashMap::with_capacity(texts.len());
+    for (id, text) in texts {
+        text_by_id.entry(id.as_str()).or_insert(text.as_str());
+    }
     let mut grouped: Vec<Candidate> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
     for admission in admissions {
         if !admission.applicable {
             continue;
         }
-        if !grouped
-            .iter()
-            .any(|candidate| candidate.id == admission.evidence_id)
-        {
-            grouped.push(Candidate {
-                id: admission.evidence_id.clone(),
-                mask: String::new(),
-                requirements: Vec::new(),
-                nonempty: BTreeSet::new(),
-                tokens: ascii_tokens(
-                    texts
-                        .iter()
-                        .find(|(id, _)| id == &admission.evidence_id)
-                        .map(|(_, text)| text.as_str())
-                        .unwrap_or(""),
-                ),
-                bits: Vec::new(),
-            });
-        }
-        let candidate = grouped
-            .iter_mut()
-            .find(|candidate| candidate.id == admission.evidence_id)
-            .unwrap();
+        let idx = match index_by_id.get(&admission.evidence_id).copied() {
+            Some(idx) => idx,
+            None => {
+                let idx = grouped.len();
+                index_by_id.insert(admission.evidence_id.clone(), idx);
+                grouped.push(Candidate {
+                    id: admission.evidence_id.clone(),
+                    mask: MaskKey::NonEmpty(Vec::new()),
+                    requirements: Vec::new(),
+                    nonempty: BTreeSet::new(),
+                    tokens: ascii_tokens(
+                        text_by_id
+                            .get(admission.evidence_id.as_str())
+                            .copied()
+                            .unwrap_or(""),
+                    ),
+                    bits: Vec::new(),
+                });
+                idx
+            }
+        };
+        let candidate = &mut grouped[idx];
         candidate.nonempty.insert(admission.frontier.clone());
         if let Some((_, bucket)) = candidate
             .requirements
@@ -313,12 +333,15 @@ fn minimum_cover_pool(plan: &Plan, base: &[Candidate]) -> Vec<Candidate> {
         return base.to_vec();
     }
     let mut best: Vec<Candidate> = Vec::new();
+    let mut index_by_mask: HashMap<MaskKey, usize> = HashMap::new();
     for candidate in base {
-        if let Some(current) = best.iter_mut().find(|item| item.mask == candidate.mask) {
-            if utf16_cmp(&candidate.id, &current.id) == std::cmp::Ordering::Less {
-                *current = candidate.clone();
+        if let Some(&idx) = index_by_mask.get(&candidate.mask) {
+            if utf16_cmp(&candidate.id, &best[idx].id) == std::cmp::Ordering::Less {
+                best[idx] = candidate.clone();
             }
         } else {
+            let idx = best.len();
+            index_by_mask.insert(candidate.mask.clone(), idx);
             best.push(candidate.clone());
         }
     }
@@ -330,34 +353,34 @@ fn mask_key(
     requirements: &[(String, BTreeSet<String>)],
     nonempty: &BTreeSet<String>,
     plan: &Plan,
-) -> String {
+) -> MaskKey {
     if plan.coverage_mode == "nonempty" {
-        let mut ids: Vec<&str> = nonempty.iter().map(String::as_str).collect();
+        let mut ids: Vec<String> = nonempty.iter().cloned().collect();
         ids.sort_by(|left, right| utf16_cmp(left, right));
-        return ids.join(",");
+        return MaskKey::NonEmpty(ids);
     }
     let mut parts = Vec::new();
     for frontier in FRONTIERS {
-        let mut ids: Vec<&str> = requirements
+        let required: HashSet<&str> = lookup_requirement(plan, frontier)
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut ids: Vec<String> = requirements
             .iter()
             .find(|(name, _)| name == frontier)
             .map(|(_, set)| {
                 set.iter()
-                    .filter(|id| {
-                        lookup_requirement(plan, frontier)
-                            .iter()
-                            .any(|required| required == *id)
-                    })
-                    .map(String::as_str)
+                    .filter(|id| required.contains(id.as_str()))
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default();
         ids.sort_by(|left, right| utf16_cmp(left, right));
         if !ids.is_empty() {
-            parts.push(format!("{frontier}={}", ids.join("+")));
+            parts.push((frontier.to_string(), ids));
         }
     }
-    parts.join("|")
+    MaskKey::Requirements(parts)
 }
 
 fn requirement_bits(
@@ -689,4 +712,133 @@ fn count_of(counts: &[(String, i64)], frontier: &str) -> i64 {
         .find(|(name, _)| name == frontier)
         .map(|(_, value)| *value)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kar::model::{AnchorSpec, Bounds};
+
+    fn make_plan(requirements: Vec<(&str, Vec<&str>)>, floors: Vec<(&str, &str)>) -> Plan {
+        let mut req_map: Vec<(String, Vec<String>)> = FRONTIERS
+            .iter()
+            .map(|f| ((*f).to_string(), Vec::new()))
+            .collect();
+        for (f, items) in requirements {
+            if let Some(entry) = req_map.iter_mut().find(|(k, _)| k == f) {
+                entry.1 = items.into_iter().map(String::from).collect();
+            }
+        }
+        let mut floor_map: Vec<(String, String)> = FRONTIERS
+            .iter()
+            .map(|f| ((*f).to_string(), "0".to_string()))
+            .collect();
+        for (f, val) in floors {
+            if let Some(entry) = floor_map.iter_mut().find(|(k, _)| k == f) {
+                entry.1 = val.to_string();
+            }
+        }
+        Plan {
+            anchor: AnchorSpec::Supplied { witness: Vec::new() },
+            frontier_map: Vec::new(),
+            depth: 1,
+            cardinality_bound: 8,
+            coverage_mode: "requirements".to_string(),
+            requirements: req_map,
+            floors: floor_map,
+            profile: "minimum-cover".to_string(),
+            as_of: "2026-06-01".to_string(),
+            min_authority: None,
+            bounds: Bounds {
+                max_anchor_nodes: 8,
+                max_closure_nodes: 32,
+                max_closure_edges: 32,
+                max_frontier_evidence: 8,
+                max_requirements_per_frontier: 8,
+                max_evidence_bindings: 16,
+                max_cover_visits: 1000,
+            },
+            lexical: None,
+        }
+    }
+
+    fn admission(evidence_id: &str, frontier: &str, reqs: &[&str]) -> Admission {
+        Admission {
+            evidence_id: evidence_id.to_string(),
+            frontier: frontier.to_string(),
+            applicable: true,
+            requirements: reqs.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn select_cover_avoids_plus_delimiter_collision_in_minimum_cover() {
+        let plan = make_plan(
+            vec![("F_S", vec!["a", "b", "a+b"])],
+            vec![("F_S", "1")],
+        );
+        let admissions = vec![
+            admission("ev1", "F_S", &["a+b"]),
+            admission("ev2", "F_S", &["a", "b"]),
+        ];
+        let texts = vec![
+            ("ev1".to_string(), "combined".to_string()),
+            ("ev2".to_string(), "parts".to_string()),
+        ];
+        let outcome = select_cover(&plan, &admissions, &texts);
+        assert_eq!(outcome.status, "SATISFIED");
+        assert_eq!(outcome.evidence_ids, vec!["ev1".to_string(), "ev2".to_string()]);
+    }
+
+    #[test]
+    fn select_cover_avoids_pipe_and_equals_delimiter_collision_in_minimum_cover() {
+        let plan = make_plan(
+            vec![("F_S", vec!["x", "x|F_O=y"]), ("F_O", vec!["y"])],
+            vec![("F_S", "1"), ("F_O", "1")],
+        );
+        let admissions = vec![
+            admission("ev1", "F_S", &["x|F_O=y"]),
+            admission("ev2", "F_S", &["x"]),
+            admission("ev2", "F_O", &["y"]),
+        ];
+        let texts = vec![
+            ("ev1".to_string(), "first".to_string()),
+            ("ev2".to_string(), "second".to_string()),
+        ];
+        let outcome = select_cover(&plan, &admissions, &texts);
+        assert_eq!(outcome.status, "SATISFIED");
+        assert_eq!(outcome.evidence_ids, vec!["ev1".to_string(), "ev2".to_string()]);
+    }
+
+    #[test]
+    fn select_cover_deduplicates_identical_masks_by_utf16_id() {
+        let plan = make_plan(vec![("F_S", vec!["a", "b"])], vec![("F_S", "1")]);
+        let admissions = vec![
+            admission("ev2", "F_S", &["a", "b"]),
+            admission("ev1", "F_S", &["a", "b"]),
+        ];
+        let texts = vec![
+            ("ev1".to_string(), "one".to_string()),
+            ("ev2".to_string(), "two".to_string()),
+        ];
+        let outcome = select_cover(&plan, &admissions, &texts);
+        assert_eq!(outcome.status, "SATISFIED");
+        assert_eq!(outcome.evidence_ids, vec!["ev1".to_string()]);
+    }
+
+    #[test]
+    fn build_candidates_preserves_first_text_entry_for_duplicate_ids() {
+        let plan = make_plan(vec![("F_S", vec!["a"])], vec![("F_S", "1")]);
+        let admissions = vec![admission("ev1", "F_S", &["a"])];
+        let texts = vec![
+            ("ev1".to_string(), "alpha first".to_string()),
+            ("ev1".to_string(), "beta second".to_string()),
+        ];
+        let candidates = build_candidates(&plan, &admissions, &texts);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(
+            candidates[0].tokens,
+            vec!["alpha".to_string(), "first".to_string()]
+        );
+    }
 }
