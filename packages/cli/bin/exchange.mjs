@@ -209,23 +209,35 @@ export async function runExchangeCli(argv) {
         : undefined;
     if (!Array.isArray(exchange) || exchange.length === 0)
       throw new Error('V5 exchange advertisement is missing.');
+    const exchangeLen = exchange.length;
+    if (!Number.isSafeInteger(exchangeLen) || exchangeLen <= 0)
+      throw new Error('V5 exchange advertisement is missing.');
     const validated = [];
-    for (let i = 0; i < exchange.length; i += 1) {
+    for (let i = 0; i < exchangeLen; i += 1) {
       const endpoint = Object.hasOwn(exchange, i) ? exchange[i] : undefined;
+      if (!isPlainRecord(endpoint)) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
+      const url = Object.hasOwn(endpoint, 'url') ? endpoint.url : undefined;
+      const keyId = Object.hasOwn(endpoint, 'keyId')
+        ? endpoint.keyId
+        : undefined;
+      const keyringRoot = Object.hasOwn(endpoint, 'keyringRoot')
+        ? endpoint.keyringRoot
+        : undefined;
       if (
-        !isPlainRecord(endpoint) ||
-        !Object.hasOwn(endpoint, 'url') ||
-        !Object.hasOwn(endpoint, 'keyId') ||
-        !Object.hasOwn(endpoint, 'keyringRoot') ||
-        !isValidAdvertisementUrl(endpoint.url) ||
-        typeof endpoint.keyId !== 'string' ||
-        !/^[\x21-\x7e]{1,256}$/.test(endpoint.keyId) ||
-        typeof endpoint.keyringRoot !== 'string' ||
-        !/^sha256-[0-9a-f]{64}$/.test(endpoint.keyringRoot)
+        !isValidAdvertisementUrl(url) ||
+        typeof keyId !== 'string' ||
+        !/^[\x21-\x7e]{1,256}$/.test(keyId) ||
+        typeof keyringRoot !== 'string' ||
+        !/^sha256-[0-9a-f]{64}$/.test(keyringRoot)
       ) {
         throw new Error('V5 exchange advertisement entry is invalid.');
       }
-      validated.push(endpoint);
+      validated.push({ url, keyId, keyringRoot });
+    }
+    if (exchange.length !== exchangeLen) {
+      throw new Error('V5 exchange advertisement entry is invalid.');
     }
     for (const endpoint of validated) {
       console.log(`url: ${endpoint.url}`);
@@ -263,10 +275,71 @@ function isNonEmptyText(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
+
+export function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isValidAdvertisementUrl(value) {
@@ -339,7 +412,7 @@ async function readDiscoverJson(response) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunk = value instanceof Uint8Array ? value : Buffer.from(value);
+        const chunk = Buffer.from(value);
         total += chunk.byteLength;
         if (total > DISCOVER_MAX_BYTES) {
           await reader.cancel().catch(() => {});
@@ -371,16 +444,23 @@ async function readDiscoverJson(response) {
 }
 
 function parse(argv) {
-  if (!Array.isArray(argv)) {
+  if (!isArraySafe(argv)) {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  const len = argv.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Exchange arguments must be an array of strings.');
   }
   const positional = [];
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+  const flags = Object.create(null);
+  for (let i = 0; i < len; i += 1) {
+    if (!Object.hasOwn(argv, i)) {
       throw new Error('Exchange arguments must be strings.');
     }
     const arg = argv[i];
+    if (typeof arg !== 'string') {
+      throw new Error('Exchange arguments must be strings.');
+    }
     if (arg.includes('\0')) {
       throw new Error('Exchange arguments must not contain NUL bytes.');
     }
@@ -400,7 +480,7 @@ function parse(argv) {
       const key = arg.slice(2);
       if (Object.hasOwn(flags, key))
         throw new Error(`Duplicate flag for exchange: ${arg}`);
-      const hasValue = Object.hasOwn(argv, i + 1);
+      const hasValue = i + 1 < len && Object.hasOwn(argv, i + 1);
       const value = hasValue ? argv[i + 1] : undefined;
       const numericFlag = arg === '--now' || arg === '--ttl';
       if (
@@ -421,6 +501,9 @@ function parse(argv) {
     ) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
+  }
+  if (argv.length !== len) {
+    throw new Error('Exchange arguments must not mutate during parsing.');
   }
   return { command: positional[0], positional: positional.slice(1), flags };
 }
