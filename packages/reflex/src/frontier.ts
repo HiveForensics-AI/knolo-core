@@ -77,6 +77,15 @@ function isArray(value: unknown): value is any[] {
   }
 }
 
+function isRevokedProxy(value: unknown): boolean {
+  try {
+    Array.isArray(value);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -115,7 +124,10 @@ function snapshotValidatedProblem(
   const invalid = 'Invalid Reflex MRS problem.';
   if (isRevokedProxy(problem)) throw new Error(invalid);
   for (const key of ['atoms', 'interactions', 'requiredAtomIds']) {
-    if (isRecord(problem) && isRevokedProxy(ownValue(problem, key))) {
+    if (
+      isRecord(problem) &&
+      isRevokedProxy(Object.getOwnPropertyDescriptor(problem, key)?.value)
+    ) {
       throw new Error(invalid);
     }
   }
