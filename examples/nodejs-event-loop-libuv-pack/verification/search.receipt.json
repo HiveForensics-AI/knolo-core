@@ -1,0 +1,176 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "c2333e195dfa13b72552fe7dde247420bca15531d636cd831e7b4e0bc17cb0f1",
+    "stateRoot": "sha256-8d5a3f99fa37376ad37e5c88e452759f9cbd81b79a473c176c2e10a2257fe7f8"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_72ae99e3f11f43a5b6565906",
+    "createdAt": "2026-12-23T02:57:17.984Z",
+    "imageId": "skills",
+    "byteSha256": "c2333e195dfa13b72552fe7dde247420bca15531d636cd831e7b4e0bc17cb0f1",
+    "stateRoot": "sha256-8d5a3f99fa37376ad37e5c88e452759f9cbd81b79a473c176c2e10a2257fe7f8",
+    "query": "Node.js event loop nextTick microtask UV_THREADPOOL_SIZE dns.lookup backpressure",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 62,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-8d5a3f99fa37376ad37e5c88e452759f9cbd81b79a473c176c2e10a2257fe7f8",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "node.js",
+              "phrase": false
+            },
+            {
+              "text": "event",
+              "phrase": false
+            },
+            {
+              "text": "loop",
+              "phrase": false
+            },
+            {
+              "text": "nexttick",
+              "phrase": false
+            },
+            {
+              "text": "microtask",
+              "phrase": false
+            },
+            {
+              "text": "uv_threadpool_size",
+              "phrase": false
+            },
+            {
+              "text": "dns.lookup",
+              "phrase": false
+            },
+            {
+              "text": "backpressure",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-fcc0a2e0482f3dee0b43f203559753abcc38e4c795442ceb56f54d3673f664bb",
+      "hits": [
+        {
+          "objectId": "sha256-5c6a574fd981a1b8aeca5c2f05b408a60d06718e2812b74c9bda3e91a2a787d0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9b25739f6bd2adfb534cc2669bbae0243cf8741136833c3c532cad4db59b616c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-065af68712ae55f9d78ff1e9ab36a56edeb579baab8aa294e9aaeef62b8d24b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3cb6d51e54faf322cf08f1c27f2d58da082227217c348978518bd087d996199b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-57746b0d48f87c2114627354267a5c0417adb72124ba72c85fb38bf048cec6b8",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a47eb139d8e0cdd3ed014245e9e4d2b7077321faa2d2f57956d6583ec95d62b3"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-8d5a3f99fa37376ad37e5c88e452759f9cbd81b79a473c176c2e10a2257fe7f8",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-fcc0a2e0482f3dee0b43f203559753abcc38e4c795442ceb56f54d3673f664bb",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-5c6a574fd981a1b8aeca5c2f05b408a60d06718e2812b74c9bda3e91a2a787d0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9b25739f6bd2adfb534cc2669bbae0243cf8741136833c3c532cad4db59b616c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-065af68712ae55f9d78ff1e9ab36a56edeb579baab8aa294e9aaeef62b8d24b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3cb6d51e54faf322cf08f1c27f2d58da082227217c348978518bd087d996199b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-57746b0d48f87c2114627354267a5c0417adb72124ba72c85fb38bf048cec6b8",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-a8a5fca38a34026b63d9addf54342be5a0c4401a090ea93a1e8b739045765033"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-5c6a574fd981a1b8aeca5c2f05b408a60d06718e2812b74c9bda3e91a2a787d0",
+        "start": 0,
+        "end": 367
+      },
+      {
+        "objectId": "sha256-9b25739f6bd2adfb534cc2669bbae0243cf8741136833c3c532cad4db59b616c",
+        "start": 0,
+        "end": 687
+      },
+      {
+        "objectId": "sha256-065af68712ae55f9d78ff1e9ab36a56edeb579baab8aa294e9aaeef62b8d24b3",
+        "start": 0,
+        "end": 278
+      },
+      {
+        "objectId": "sha256-3cb6d51e54faf322cf08f1c27f2d58da082227217c348978518bd087d996199b",
+        "start": 0,
+        "end": 744
+      },
+      {
+        "objectId": "sha256-57746b0d48f87c2114627354267a5c0417adb72124ba72c85fb38bf048cec6b8",
+        "start": 0,
+        "end": 412
+      }
+    ]
+  }
+}
