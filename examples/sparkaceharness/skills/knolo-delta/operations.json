@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "script": "delta.py",
+  "operations": {
+    "compare": {
+      "tool": "op_knolo_delta",
+      "description": "Count kept, removed and added bytes in returned Knolo excerpts.",
+      "function": "compare",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string", "const": "spans.json" },
+          "report": { "type": "string", "const": "delta.json" }
+        },
+        "required": ["source", "report"],
+        "additionalProperties": false
+      },
+      "reads": ["source"],
+      "writes": ["report"],
+      "args": [{ "parameter": "source", "read": "json" }],
+      "result_file": "report",
+      "summary_fields": ["kept", "removed", "added"]
+    }
+  }
+}
