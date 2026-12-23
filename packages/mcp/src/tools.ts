@@ -108,7 +108,15 @@ export function registerKnoloTools(
       description: KNOLO_SEARCH_DESCRIPTION,
       inputSchema: z.object({
         query: z.string().min(1),
-        imageIds: z.array(z.string().min(1)).nullish(),
+        imageIds: z
+          .array(z.string().min(1))
+          .min(1, 'At least one mounted image is required.')
+          .refine(
+            (ids) => new Set(ids).size === ids.length,
+            'Image IDs must be unique.'
+          )
+          .meta({ uniqueItems: true })
+          .nullish(),
         limit: z.number().int().min(1).nullish(),
       }),
       annotations: readOnly,
