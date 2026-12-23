@@ -683,15 +683,7 @@ function isPlainRecord(value: unknown): value is Record<string, CborValue> {
   } catch {
     return false;
   }
-  if (proto !== Object.prototype && proto !== null) {
-    let parent: object | null;
-    try {
-      parent = Object.getPrototypeOf(proto);
-    } catch {
-      return false;
-    }
-    if (parent !== null) return false;
-  }
+  if (proto !== Object.prototype && proto !== null) return false;
   if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
     return false;
   }
