@@ -1,5 +1,12 @@
 import { evaluateBound } from './evaluate.js';
-import { buildKarIndexes, prepareGraph, prepareImage, semanticRootOf, unresolvedEvidence, type PreparedImage } from './graph.js';
+import {
+  buildKarIndexes,
+  prepareGraph,
+  prepareImage,
+  semanticRootOf,
+  unresolvedEvidence,
+  type PreparedImage,
+} from './graph.js';
 import { validatePlan } from './plan.js';
 import {
   KAR_API,
@@ -16,7 +23,11 @@ import {
   type Plan,
 } from './types.js';
 import { validateKarSidecar } from './validate.js';
-import { projectKnowledgeImage, openKarImage, type KarImageInput } from './v5.js';
+import {
+  projectKnowledgeImage,
+  openKarImage,
+  type KarImageInput,
+} from './v5.js';
 
 export type KarSession = {
   readonly experimental: true;
@@ -30,7 +41,15 @@ export type KarSession = {
   readonly relationsByFrom: KarIndexes['relationsByFrom'];
   readonly bindingsByNode: KarIndexes['bindingsByNode'];
   readonly indexes: KarIndexes;
-  readonly objects: ReadonlyMap<string, { id: string; text: string; source?: string; metadata?: Record<string, unknown> }>;
+  readonly objects: ReadonlyMap<
+    string,
+    {
+      id: string;
+      text: string;
+      source?: string;
+      metadata?: Record<string, unknown>;
+    }
+  >;
   readonly roots: {
     stateRoot: string | null;
     knowledgeRoot: string;
@@ -44,10 +63,18 @@ export type KarSession = {
  * Compile a session from a mounted V5 image and a CEG sidecar.
  * Indexes are built once. verifyKar does not accept this object.
  */
-export function createKarSession(input: { image: KarImageInput; graph: unknown }): KarSession {
+export function createKarSession(input: {
+  image: KarImageInput;
+  graph: unknown;
+}): KarSession {
   const mounted = openKarImage(input.image);
   const sidecar = validateKarSidecar(input.graph);
-  if (!sidecar.ok) throw new KarError(sidecar.errors[0].code, sidecar.errors[0].message, sidecar.errors);
+  if (!sidecar.ok)
+    throw new KarError(
+      sidecar.errors[0].code,
+      sidecar.errors[0].message,
+      sidecar.errors
+    );
   const projected = projectKnowledgeImage(mounted);
   const binding = bindingError(sidecar.value, projected);
   if (binding) throw new KarError(binding.code, binding.message, [binding]);
@@ -63,49 +90,97 @@ export function createKarSession(input: { image: KarImageInput; graph: unknown }
  * Session over a research projection image and a CEG.
  * Used by conformance and by the scaling benchmark. V5 developers use createKarSession.
  */
-export function createKarProjectionSession(input: { image: unknown; graph: unknown }): KarSession {
+export function createKarProjectionSession(input: {
+  image: unknown;
+  graph: unknown;
+}): KarSession {
   if (!isPlainPlanObject(input)) {
-    throw new KarError('KAR_GRAPH_INVALID', 'The projection session input must be a plain object.');
+    throw new KarError(
+      'KAR_GRAPH_INVALID',
+      'The projection session input must be a plain object.'
+    );
   }
   const imageField = readOwnField(input, 'image');
   const graphField = readOwnField(input, 'graph');
-  if (!imageField.ok || !imageField.present || !graphField.ok || !graphField.present) {
-    throw new KarError('KAR_GRAPH_INVALID', 'The projection image or committed evidence graph is not valid.');
+  if (
+    !imageField.ok ||
+    !imageField.present ||
+    !graphField.ok ||
+    !graphField.present
+  ) {
+    throw new KarError(
+      'KAR_GRAPH_INVALID',
+      'The projection image or committed evidence graph is not valid.'
+    );
   }
   const prepared = prepareImage(imageField.value);
   const graph = prepareGraph(graphField.value);
   if (!prepared || !graph) {
-    throw new KarError('KAR_GRAPH_INVALID', 'The projection image or committed evidence graph is not valid.');
+    throw new KarError(
+      'KAR_GRAPH_INVALID',
+      'The projection image or committed evidence graph is not valid.'
+    );
   }
-  if (graph.knowledgeRoot !== prepared.knowledgeRoot || unresolvedEvidence(graph, prepared.texts)) {
-    throw new KarError('KAR_GRAPH_NOT_BOUND', 'The committed evidence graph is not bound to this projection.');
+  if (
+    graph.knowledgeRoot !== prepared.knowledgeRoot ||
+    unresolvedEvidence(graph, prepared.texts)
+  ) {
+    throw new KarError(
+      'KAR_GRAPH_NOT_BOUND',
+      'The committed evidence graph is not bound to this projection.'
+    );
   }
   return finishSession('projection', prepared, graph, {
     stateRoot: null,
     objectRoot: null,
     commitDigest: null,
-    objects: new Map([...prepared.texts].map(([id, text]) => [id, { id, text }])),
+    objects: new Map(
+      [...prepared.texts].map(([id, text]) => [id, { id, text }])
+    ),
   });
 }
 
 function bindingError(
-  sidecar: { stateRoot: string; objectRoot: string; commitDigest: string; knowledgeRoot: string },
-  projected: { stateRoot: string; objectRoot: string; commitDigest: string; knowledgeRoot: string },
+  sidecar: {
+    stateRoot: string;
+    objectRoot: string;
+    commitDigest: string;
+    knowledgeRoot: string;
+  },
+  projected: {
+    stateRoot: string;
+    objectRoot: string;
+    commitDigest: string;
+    knowledgeRoot: string;
+  }
 ): { code: string; path: string; message: string } | null {
   if (sidecar.stateRoot !== projected.stateRoot) {
-    return { code: 'KAR_GRAPH_NOT_BOUND', path: 'stateRoot', message: 'Sidecar stateRoot does not match the mounted V5 image.' };
+    return {
+      code: 'KAR_GRAPH_NOT_BOUND',
+      path: 'stateRoot',
+      message: 'Sidecar stateRoot does not match the mounted V5 image.',
+    };
   }
   if (sidecar.objectRoot !== projected.objectRoot) {
-    return { code: 'KAR_GRAPH_NOT_BOUND', path: 'objectRoot', message: 'Sidecar objectRoot does not match the mounted V5 image.' };
+    return {
+      code: 'KAR_GRAPH_NOT_BOUND',
+      path: 'objectRoot',
+      message: 'Sidecar objectRoot does not match the mounted V5 image.',
+    };
   }
   if (sidecar.commitDigest !== projected.commitDigest) {
-    return { code: 'KAR_GRAPH_NOT_BOUND', path: 'commitDigest', message: 'Sidecar commitDigest does not match the mounted V5 image.' };
+    return {
+      code: 'KAR_GRAPH_NOT_BOUND',
+      path: 'commitDigest',
+      message: 'Sidecar commitDigest does not match the mounted V5 image.',
+    };
   }
   if (sidecar.knowledgeRoot !== projected.knowledgeRoot) {
     return {
       code: 'KAR_GRAPH_NOT_BOUND',
       path: 'knowledgeRoot',
-      message: 'Sidecar knowledgeRoot does not match the frozen KAR projection of this image.',
+      message:
+        'Sidecar knowledgeRoot does not match the frozen KAR projection of this image.',
     };
   }
   return null;
@@ -119,8 +194,16 @@ function finishSession(
     stateRoot: string | null;
     objectRoot: string | null;
     commitDigest: string | null;
-    objects: Map<string, { id: string; text: string; source?: string; metadata?: Record<string, unknown> }>;
-  },
+    objects: Map<
+      string,
+      {
+        id: string;
+        text: string;
+        source?: string;
+        metadata?: Record<string, unknown>;
+      }
+    >;
+  }
 ): KarSession {
   const indexes = buildKarIndexes(graph, prepared.texts);
   const image: KarImageIdentity = {
@@ -209,34 +292,97 @@ const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
 function hasIntrinsicSlotBrand(value: object): boolean {
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -245,7 +391,12 @@ function hasIntrinsicSlotBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -258,11 +409,7 @@ function isPlainPlanObject(
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (ERROR_IS_ERROR) {
       if (ERROR_IS_ERROR(value)) return false;
     }
@@ -280,7 +427,10 @@ function isPlainPlanObject(
   }
 }
 
-function readOwnField(record: Record<string, unknown>, key: string): { ok: true; present: boolean; value: unknown } | { ok: false } {
+function readOwnField(
+  record: Record<string, unknown>,
+  key: string
+): { ok: true; present: boolean; value: unknown } | { ok: false } {
   try {
     if (!REFLECT_APPLY(HAS_OWN, record, [key])) {
       return { ok: true, present: false, value: undefined };
@@ -306,7 +456,12 @@ function snapshotPlanInput(
   if (budget.visited > MAX_PLAN_NODES) {
     return { ok: false };
   }
-  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return { ok: true, value };
   }
   if (typeof value === 'number') {
@@ -404,25 +559,48 @@ function snapshotPlanForEvaluate(rawPlan: unknown): unknown {
     slotSafe: new WeakSet<object>(),
   });
   if (snap.ok) return snap.value;
-  if (typeof rawPlan === 'function' || typeof rawPlan === 'symbol' || typeof rawPlan === 'bigint' || typeof rawPlan === 'number') {
+  if (
+    typeof rawPlan === 'function' ||
+    typeof rawPlan === 'symbol' ||
+    typeof rawPlan === 'bigint' ||
+    typeof rawPlan === 'number'
+  ) {
     return rawPlan;
   }
   return UNSERIALIZABLE_PLAN;
 }
 
-export function evaluateKar(session: KarSession, input: { proposition: string; plan: unknown }): KarEvaluation {
+export function evaluateKar(
+  session: KarSession,
+  input: { proposition: string; plan: unknown }
+): KarEvaluation {
   if (!isPlainPlanObject(session)) {
-    throw new KarError('KAR_GRAPH_INVALID', 'KAR session must be a valid session object.');
+    throw new KarError(
+      'KAR_GRAPH_INVALID',
+      'KAR session must be a valid session object.'
+    );
   }
   const validInput = isPlainPlanObject(input);
-  const propositionField = validInput ? readOwnField(input, 'proposition') : { ok: false as const };
-  const planField = validInput ? readOwnField(input, 'plan') : { ok: false as const };
-  const rawProposition = propositionField.ok && propositionField.present ? propositionField.value : undefined;
-  const rawPlan = planField.ok && planField.present ? planField.value : undefined;
+  const propositionField = validInput
+    ? readOwnField(input, 'proposition')
+    : { ok: false as const };
+  const planField = validInput
+    ? readOwnField(input, 'plan')
+    : { ok: false as const };
+  const rawProposition =
+    propositionField.ok && propositionField.present
+      ? propositionField.value
+      : undefined;
+  const rawPlan =
+    planField.ok && planField.present ? planField.value : undefined;
   const planInput = snapshotPlanForEvaluate(rawPlan);
   const plan = validatePlan(planInput);
   const certificate = evaluateBound({
-    prepared: { image: session.projection, knowledgeRoot: session.image.knowledgeRoot, texts: session.texts as Map<string, string> },
+    prepared: {
+      image: session.projection,
+      knowledgeRoot: session.image.knowledgeRoot,
+      texts: session.texts as Map<string, string>,
+    },
     graph: session.graph,
     indexes: session.indexes,
     imageInput: session.projection,
@@ -435,20 +613,29 @@ export function evaluateKar(session: KarSession, input: { proposition: string; p
   return toEvaluation(session, rawProposition as string, plan, certificate);
 }
 
-export function toEvaluation(session: KarSession, proposition: string, plan: Plan | null, certificate: KarResult): KarEvaluation {
-  const choiceById = new Map(certificate.choices.map((choice) => [choice.evidenceId, choice]));
-  const selectedEvidence: KarSelectedEvidence[] = certificate.evidenceIds.map((id) => {
-    const object = session.objects.get(id);
-    const row: KarSelectedEvidence = {
-      id,
-      frontiers: choiceById.get(id)?.frontiers ?? [],
-    };
-    const text = object?.text ?? session.texts.get(id);
-    if (text !== undefined) row.text = text;
-    if (object?.source !== undefined) row.source = object.source;
-    if (object?.metadata !== undefined) row.metadata = object.metadata;
-    return row;
-  });
+export function toEvaluation(
+  session: KarSession,
+  proposition: string,
+  plan: Plan | null,
+  certificate: KarResult
+): KarEvaluation {
+  const choiceById = new Map(
+    certificate.choices.map((choice) => [choice.evidenceId, choice])
+  );
+  const selectedEvidence: KarSelectedEvidence[] = certificate.evidenceIds.map(
+    (id) => {
+      const object = session.objects.get(id);
+      const row: KarSelectedEvidence = {
+        id,
+        frontiers: choiceById.get(id)?.frontiers ?? [],
+      };
+      const text = object?.text ?? session.texts.get(id);
+      if (text !== undefined) row.text = text;
+      if (object?.source !== undefined) row.source = object.source;
+      if (object?.metadata !== undefined) row.metadata = object.metadata;
+      return row;
+    }
+  );
   return {
     experimental: true,
     api: KAR_API,
