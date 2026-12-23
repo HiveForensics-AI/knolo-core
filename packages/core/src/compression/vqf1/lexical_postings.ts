@@ -60,6 +60,38 @@ const readerCache = new WeakMap<
   { offsetBlockIds: boolean; reader: LexicalPostingsReader }
 >();
 
+function readBooleanOption(
+  options: unknown,
+  key: string,
+  defaultValue: boolean
+): boolean {
+  if (options === undefined) return defaultValue;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Expected V4 postings options object.');
+  }
+  if (!Object.prototype.hasOwnProperty.call(options, key)) return defaultValue;
+  const value = (options as Record<string, unknown>)[key];
+  if (value === undefined) return defaultValue;
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`Expected boolean V4 postings option ${key}.`);
+  }
+  return value;
+}
+
+function ownRecordField(
+  record: unknown,
+  key: string,
+  message: string
+): unknown {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new TypeError(message);
+  }
+  if (!Object.prototype.hasOwnProperty.call(record, key)) {
+    throw new TypeError(message);
+  }
+  return (record as Record<string, unknown>)[key];
+}
+
 export function createLegacyLexicalPostingsReader(
   postings: Uint32Array,
   options: { offsetBlockIds?: boolean } = {}
@@ -67,7 +99,7 @@ export function createLegacyLexicalPostingsReader(
   if (!(postings instanceof Uint32Array)) {
     throw new Error('Expected V4 postings.');
   }
-  const offsetBlockIds = options.offsetBlockIds !== false;
+  const offsetBlockIds = readBooleanOption(options, 'offsetBlockIds', true);
   const cached = readerCache.get(postings);
   if (cached && cached.offsetBlockIds === offsetBlockIds) return cached.reader;
   const reader = new LegacyLexicalPostingsReader(postings, offsetBlockIds);
@@ -82,21 +114,56 @@ export function encodeLegacyLexicalPostings(
   }>,
   options: { offsetBlockIds?: boolean } = {}
 ): Uint32Array {
-  const offsetBlockIds = options.offsetBlockIds !== false;
+  if (!Array.isArray(streams)) {
+    throw new TypeError('Expected V4 posting streams array.');
+  }
+  const offsetBlockIds = readBooleanOption(options, 'offsetBlockIds', true);
   const out: number[] = [];
   const seen = new Set<number>();
-  for (const stream of streams) {
-    const termId = stream.termId;
+  for (let sIndex = 0; sIndex < streams.length; sIndex++) {
+    if (!Object.prototype.hasOwnProperty.call(streams, sIndex)) {
+      throw new TypeError('Sparse V4 posting streams array is not allowed.');
+    }
+    const stream = streams[sIndex];
+    const termId = ownRecordField(
+      stream,
+      'termId',
+      'Invalid V4 posting stream.'
+    ) as number;
     if (!Number.isSafeInteger(termId) || termId < 1 || termId > 0xffffffff) {
       throw new RangeError('Invalid V4 posting term id.');
     }
     if (seen.has(termId)) throw new Error('Duplicate V4 posting term.');
     seen.add(termId);
     out.push(termId);
-    for (const document of stream.documents) {
-      const encodedBid = offsetBlockIds
-        ? document.blockId + 1
-        : document.blockId;
+    const documents = ownRecordField(
+      stream,
+      'documents',
+      'Invalid V4 posting stream documents.'
+    );
+    if (!Array.isArray(documents)) {
+      throw new TypeError('Expected V4 posting documents array.');
+    }
+    for (let dIndex = 0; dIndex < documents.length; dIndex++) {
+      if (!Object.prototype.hasOwnProperty.call(documents, dIndex)) {
+        throw new TypeError(
+          'Sparse V4 posting documents array is not allowed.'
+        );
+      }
+      const document = documents[dIndex];
+      const blockId = ownRecordField(
+        document,
+        'blockId',
+        'Invalid V4 posting document.'
+      ) as number;
+      if (
+        typeof blockId !== 'number' ||
+        !Number.isSafeInteger(blockId) ||
+        Object.is(blockId, -0)
+      ) {
+        throw new RangeError('Invalid V4 posting block id.');
+      }
+      const encodedBid = offsetBlockIds ? blockId + 1 : blockId;
       if (
         !Number.isSafeInteger(encodedBid) ||
         encodedBid < 1 ||
@@ -105,9 +172,25 @@ export function encodeLegacyLexicalPostings(
         throw new RangeError('Invalid V4 posting block id.');
       }
       out.push(encodedBid);
-      for (const position of document.positions) {
+      const positions = ownRecordField(
+        document,
+        'positions',
+        'Invalid V4 posting document positions.'
+      );
+      if (!Array.isArray(positions)) {
+        throw new TypeError('Expected V4 posting positions array.');
+      }
+      for (let pIndex = 0; pIndex < positions.length; pIndex++) {
+        if (!Object.prototype.hasOwnProperty.call(positions, pIndex)) {
+          throw new TypeError(
+            'Sparse V4 posting positions array is not allowed.'
+          );
+        }
+        const position = positions[pIndex] as number;
         if (
+          typeof position !== 'number' ||
           !Number.isSafeInteger(position) ||
+          Object.is(position, -0) ||
           position < 0 ||
           position >= 0xffffffff
         ) {
@@ -204,8 +287,8 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   ): Iterable<LexicalPosting> {
     const term = this.terms.get(termId);
     if (!term) throw new Error('Absent V4 posting term.');
+    const copyPositions = readBooleanOption(options, 'positions', true);
     this.query.postingListsRead++;
-    const copyPositions = options.positions !== false;
     const out: LexicalPosting[] = [];
     for (const document of term.documents) {
       this.query.documentsVisited++;
