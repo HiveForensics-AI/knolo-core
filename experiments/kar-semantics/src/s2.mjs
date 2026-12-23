@@ -61,10 +61,15 @@ function aliasList(value, tokenize) {
   return out;
 }
 
+function compareCodeUnit(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function mapClaim(raw, tokenize) {
   const relations = [];
-  for (const item of raw?.relations ?? []) {
-    const relation = String(item?.relation ?? '');
+  const rawRelations = Array.isArray(raw?.relations) ? raw.relations : [];
+  for (const item of rawRelations) {
+    const relation = typeof item?.relation === 'string' ? item.relation : '';
     if (RELATION_SET.has(relation)) relations.push(relation);
   }
   const modality = ['permit', 'prohibit', 'require', 'define'].includes(raw?.modality) ? raw.modality : 'define';
@@ -72,16 +77,17 @@ function mapClaim(raw, tokenize) {
   if (modality === 'prohibit' && !relations.includes('prohibits')) relations.push('prohibits');
   if (modality === 'permit' && !relations.includes('permits')) relations.push('permits');
   if (modality === 'require' && !relations.includes('requires')) relations.push('requires');
-  if ((raw?.conditions ?? []).length > 0 && !relations.includes('qualifies')) relations.push('qualifies');
+  if (Array.isArray(raw?.conditions) && raw.conditions.length > 0 && !relations.includes('qualifies')) relations.push('qualifies');
   if (raw?.validity?.before && !relations.includes('valid_before')) relations.push('valid_before');
   if (raw?.validity?.after && !relations.includes('valid_after')) relations.push('valid_after');
   if (relations.length === 0) relations.push('equivalent');
-  const predicate = clip(raw?.predicate, 80) || 'state';
-  const aliases = aliasList([predicate, ...(raw?.aliases ?? [])], tokenize);
+  const predicate = clip(typeof raw?.predicate === 'string' ? raw.predicate : '', 80) || 'state';
+  const rawAliases = Array.isArray(raw?.aliases) ? raw.aliases : [];
+  const aliases = aliasList([predicate, ...rawAliases], tokenize);
   return {
-    subject: clip(raw?.subject, 80),
+    subject: clip(typeof raw?.subject === 'string' ? raw.subject : '', 80),
     predicate,
-    object: clip(raw?.object, 120),
+    object: clip(typeof raw?.object === 'string' ? raw.object : '', 120),
     modality,
     polarity,
     aliases,
@@ -90,8 +96,9 @@ function mapClaim(raw, tokenize) {
 }
 
 function parseClaims(text) {
-  const start = String(text ?? '').indexOf('{');
-  const end = String(text ?? '').lastIndexOf('}');
+  if (typeof text !== 'string') return [];
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return [];
   let body;
   try {
@@ -100,7 +107,15 @@ function parseClaims(text) {
     return [];
   }
   const list = Array.isArray(body?.claims) ? body.claims : [];
-  return list.filter((item) => Number.isInteger(item?.index));
+  return list.filter(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      !Array.isArray(item) &&
+      typeof item.index === 'number' &&
+      Number.isSafeInteger(item.index) &&
+      item.index >= 0
+  );
 }
 
 async function ollamaChat(model, user) {
@@ -137,9 +152,22 @@ function loadCache(file) {
   const map = new Map();
   if (!file || !existsSync(file)) return map;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    const row = JSON.parse(line);
-    map.set(row.key, row.value);
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const row = JSON.parse(trimmed);
+      if (
+        row &&
+        typeof row === 'object' &&
+        !Array.isArray(row) &&
+        typeof row.key === 'string' &&
+        Array.isArray(row.value)
+      ) {
+        map.set(row.key, row.value);
+      }
+    } catch {
+      // Skip malformed cache lines
+    }
   }
   return map;
 }
@@ -155,6 +183,9 @@ function remember(file, map, key, value) {
  * A second call with the same cache does not contact the model.
  */
 export async function compileWithModel(documents, tokenize, options = {}) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('compileWithModel requires a tokenize function.');
+  }
   const model = options.model ?? S2_MODEL;
   const cache = loadCache(options.cacheFile);
   const groups = new Map();
@@ -167,7 +198,7 @@ export async function compileWithModel(documents, tokenize, options = {}) {
       groups.get(key).docs.push({ id: document.id, sentenceIndex, source: document.source ?? {} });
     });
   }
-  const uniques = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const uniques = [...groups.entries()].sort((a, b) => compareCodeUnit(a[0], b[0]));
   const extracted = new Map();
   let calls = 0;
   let cacheHits = 0;
@@ -188,7 +219,15 @@ export async function compileWithModel(documents, tokenize, options = {}) {
       remember(options.cacheFile, cache, cacheKey, parsed);
     }
     for (const rawClaim of parsed) {
-      if (rawClaim.index < 0 || rawClaim.index >= batch.length) continue;
+      if (
+        !rawClaim ||
+        typeof rawClaim !== 'object' ||
+        !Number.isSafeInteger(rawClaim.index) ||
+        rawClaim.index < 0 ||
+        rawClaim.index >= batch.length
+      ) {
+        continue;
+      }
       const key = batch[rawClaim.index][0];
       if (!extracted.has(key)) extracted.set(key, []);
       extracted.get(key).push(mapClaim(rawClaim, tokenize));
@@ -196,7 +235,7 @@ export async function compileWithModel(documents, tokenize, options = {}) {
   }
   const claims = [];
   const edges = [];
-  const aliases = {};
+  const aliases = Object.create(null);
   for (const [key, group] of uniques) {
     const mapped = extracted.get(key) ?? [];
     for (const doc of group.docs) {
@@ -215,7 +254,7 @@ export async function compileWithModel(documents, tokenize, options = {}) {
           evidenceIds: [doc.id],
         });
         const target = `concept:${conceptToken}`;
-        aliases[conceptToken] = [...new Set([...(aliases[conceptToken] ?? []), ...item.aliases])].sort();
+        aliases[conceptToken] = [...new Set([...(aliases[conceptToken] ?? []), ...item.aliases])].sort(compareCodeUnit);
         for (const relation of item.relations) {
           edges.push({ from: id, relation, to: target, evidenceIds: [doc.id] });
         }
@@ -224,10 +263,10 @@ export async function compileWithModel(documents, tokenize, options = {}) {
       });
     }
   }
-  claims.sort((a, b) => a.id.localeCompare(b.id));
-  edges.sort((a, b) => `${a.from}|${a.relation}|${a.to}`.localeCompare(`${b.from}|${b.relation}|${b.to}`));
+  claims.sort((a, b) => compareCodeUnit(a.id, b.id));
+  edges.sort((a, b) => compareCodeUnit(`${a.from}|${a.relation}|${a.to}`, `${b.from}|${b.relation}|${b.to}`));
   const aliasMap = {};
-  for (const key of Object.keys(aliases).sort()) aliasMap[key] = aliases[key];
+  for (const key of Object.keys(aliases).sort(compareCodeUnit)) aliasMap[key] = aliases[key];
   return {
     artifact: { version: 1, kind: 's2', compiler: S2_VERSION, claims, edges, aliases: aliasMap },
     calls,
