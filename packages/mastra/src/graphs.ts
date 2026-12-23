@@ -81,34 +81,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -117,7 +180,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -144,10 +212,22 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
 }
 
 function snapshotDenseArray(value: unknown, label: string): unknown[] {
-  if (!ARRAY_IS_ARRAY(value)) {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
     throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
   }
-  const len = value.length;
+  if (!isArr) {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  const arr = value as unknown[];
+  let len: number;
+  try {
+    len = arr.length;
+  } catch {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} has invalid length.`);
+  }
   if (
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
@@ -157,14 +237,25 @@ function snapshotDenseArray(value: unknown, label: string): unknown[] {
     throw new KnoloPluginError('IMAGE_INVALID', `${label} has invalid length.`);
   }
   const out = new Array<unknown>(len);
-  for (let i = 0; i < len; i += 1) {
-    if (!REFLECT_APPLY(HAS_OWN, value, [i])) {
-      throw new KnoloPluginError('IMAGE_INVALID', `${label} must not be sparse.`);
+  try {
+    for (let i = 0; i < len; i += 1) {
+      if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `${label} must not be sparse.`
+        );
+      }
+      out[i] = arr[i];
     }
-    out[i] = value[i];
-  }
-  if (value.length !== len) {
-    throw new KnoloPluginError('IMAGE_INVALID', `${label} mutated during read.`);
+    if (arr.length !== len) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `${label} mutated during read.`
+      );
+    }
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
   }
   return out;
 }
@@ -174,15 +265,19 @@ function hasOwnProtoKey(root: unknown): boolean {
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current || typeof current !== 'object') continue;
-    if (ARRAY_IS_ARRAY(current)) {
-      for (let i = 0; i < current.length; i += 1) {
-        stack.push(current[i]);
+    try {
+      if (ARRAY_IS_ARRAY(current)) {
+        for (let i = 0; i < current.length; i += 1) {
+          stack.push(current[i]);
+        }
+        continue;
       }
-      continue;
-    }
-    if (REFLECT_APPLY(HAS_OWN, current, ['__proto__'])) return true;
-    for (const key of Object.keys(current as Record<string, unknown>)) {
-      stack.push((current as Record<string, unknown>)[key]);
+      if (REFLECT_APPLY(HAS_OWN, current, ['__proto__'])) return true;
+      for (const key of Object.keys(current as Record<string, unknown>)) {
+        stack.push((current as Record<string, unknown>)[key]);
+      }
+    } catch {
+      return true;
     }
   }
   return false;
@@ -194,14 +289,21 @@ export async function pinConfiguredGraphs(
   agentId?: string
 ): Promise<Map<string, PinnedKarGraph>> {
   if (!isPlainRecord(config)) {
-    throw new KnoloPluginError('IMAGE_INVALID', 'KAR graph config must be a plain object.');
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR graph config must be a plain object.'
+    );
   }
   if (
     !service ||
     typeof service !== 'object' ||
-    typeof (service as { readAuthorizedMount?: unknown }).readAuthorizedMount !== 'function'
+    typeof (service as { readAuthorizedMount?: unknown })
+      .readAuthorizedMount !== 'function'
   ) {
-    throw new KnoloPluginError('IMAGE_INVALID', 'KAR graph service is invalid.');
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR graph service is invalid.'
+    );
   }
   const resolvedAgentId =
     agentId === undefined ? ownProp(config, 'agentId') : agentId;
@@ -210,7 +312,10 @@ export async function pinConfiguredGraphs(
     resolvedAgentId.trim().length === 0 ||
     resolvedAgentId.includes('\0')
   ) {
-    throw new KnoloPluginError('IMAGE_INVALID', 'KAR graph agentId must be a non-empty string.');
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR graph agentId must be a non-empty string.'
+    );
   }
   const maxImageBytes = ownProp(config, 'maxImageBytes');
   if (
@@ -224,11 +329,17 @@ export async function pinConfiguredGraphs(
       'KAR graph maxImageBytes must be a positive safe integer.'
     );
   }
-  const rawMounts = snapshotDenseArray(ownProp(config, 'mounts'), 'KAR graph mounts');
+  const rawMounts = snapshotDenseArray(
+    ownProp(config, 'mounts'),
+    'KAR graph mounts'
+  );
   const pinned = new Map<string, PinnedKarGraph>();
   for (const rawMount of rawMounts) {
     if (!isPlainRecord(rawMount)) {
-      throw new KnoloPluginError('IMAGE_INVALID', 'KAR graph mount entry must be a plain object.');
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'KAR graph mount entry must be a plain object.'
+      );
     }
     const mountId = ownProp(rawMount, 'id');
     if (
@@ -236,7 +347,10 @@ export async function pinConfiguredGraphs(
       mountId.trim().length === 0 ||
       mountId.includes('\0')
     ) {
-      throw new KnoloPluginError('IMAGE_INVALID', 'KAR graph mount id must be a non-empty string.');
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'KAR graph mount id must be a non-empty string.'
+      );
     }
     const rawKar = ownProp(rawMount, 'kar');
     if (rawKar === undefined || rawKar === null) continue;

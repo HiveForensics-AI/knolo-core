@@ -48,7 +48,10 @@ requirements:
   - cancel-allowed
 `);
   assert.equal(parsed.ok, true);
-  const compiled = compileCegSource({ source: parsed.source, image: image.bytes });
+  const compiled = compileCegSource({
+    source: parsed.source,
+    image: image.bytes,
+  });
   assert.equal(compiled.ok, true);
   const graphBytes = encoder.encode(JSON.stringify(compiled.sidecar));
   const graphSha256 = createHash('sha256').update(graphBytes).digest('hex');
@@ -68,7 +71,9 @@ test('mastra pinConfiguredGraphs rejects exotic built-ins, prototype-stripped Er
   const validConfig = {
     agentId: 'agent-1',
     maxImageBytes: 1024 * 1024,
-    mounts: [{ id: 'm1', agents: ['agent-1'], kar: { graphPath, graphSha256 } }],
+    mounts: [
+      { id: 'm1', agents: ['agent-1'], kar: { graphPath, graphSha256 } },
+    ],
   };
 
   const strippedError = Object.setPrototypeOf(new Error('boom'), null);
@@ -99,7 +104,8 @@ test('mastra pinConfiguredGraphs rejects exotic built-ins, prototype-stripped Er
 });
 
 test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, invalid maxImageBytes, __proto__ graphs, and double-reads', async (t) => {
-  const { dir, graphPath, graphSha256, service } = await createBoundGraphFixture(t);
+  const { dir, graphPath, graphSha256, service } =
+    await createBoundGraphFixture(t);
 
   const nullParent = Object.assign(Object.create(null), {
     kar: { graphPath, graphSha256 },
@@ -111,7 +117,11 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
   assert.equal(
     (
       await pinConfiguredGraphs(
-        { agentId: 'agent-1', maxImageBytes: 1024 * 1024, mounts: [inheritedMount] },
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [inheritedMount],
+        },
         service
       )
     ).size,
@@ -127,7 +137,9 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
         {
           agentId: 'agent-1',
           maxImageBytes: 1024 * 1024,
-          mounts: [{ id: 'm1', agents: sparseAgents, kar: { graphPath, graphSha256 } }],
+          mounts: [
+            { id: 'm1', agents: sparseAgents, kar: { graphPath, graphSha256 } },
+          ],
         },
         service
       ),
@@ -160,7 +172,13 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
           {
             agentId: 'agent-1',
             maxImageBytes: badMax,
-            mounts: [{ id: 'm1', agents: ['agent-1'], kar: { graphPath, graphSha256 } }],
+            mounts: [
+              {
+                id: 'm1',
+                agents: ['agent-1'],
+                kar: { graphPath, graphSha256 },
+              },
+            ],
           },
           service
         ),
@@ -179,7 +197,11 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
           agentId: 'agent-1',
           maxImageBytes: 1024 * 1024,
           mounts: [
-            { id: 'm1', agents: ['agent-1'], kar: { graphPath: protoPath, graphSha256: protoSha } },
+            {
+              id: 'm1',
+              agents: ['agent-1'],
+              kar: { graphPath: protoPath, graphSha256: protoSha },
+            },
           ],
         },
         service
@@ -209,4 +231,59 @@ test('mastra pinConfiguredGraphs rejects duplicate mount ids, sparse arrays, inv
   );
   assert.equal(ok.size, 1);
   assert.equal(reads, 1);
+
+  const { proxy: revokedMounts, revoke: revokeMounts } = Proxy.revocable(
+    [],
+    {}
+  );
+  revokeMounts();
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: revokedMounts,
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+
+  const { proxy: revokedAgents, revoke: revokeAgents } = Proxy.revocable(
+    ['agent-1'],
+    {}
+  );
+  revokeAgents();
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [
+            {
+              id: 'm1',
+              agents: revokedAgents,
+              kar: { graphPath, graphSha256 },
+            },
+          ],
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  for (const exotic of [strippedWeakRef, strippedRegistry, strippedPromise]) {
+    await assert.rejects(
+      () => pinConfiguredGraphs(exotic, service),
+      (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+    );
+  }
 });
