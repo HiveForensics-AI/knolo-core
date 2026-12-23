@@ -223,6 +223,9 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -258,6 +261,8 @@ const BUILTIN_PROTOTYPES = new Set<object>([
   BigInt.prototype,
   Symbol.prototype,
   ...(typeof SharedArrayBuffer === 'function' ? [SharedArrayBuffer.prototype] : []),
+  ...(typeof WeakRef === 'function' ? [WeakRef.prototype] : []),
+  ...(typeof FinalizationRegistry === 'function' ? [FinalizationRegistry.prototype] : []),
 ]);
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
@@ -267,6 +272,10 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [WEAK_MAP_HAS, [WEAK_PROBE]],
   [WEAK_SET_HAS, [WEAK_PROBE]],
   [PROMISE_THEN, [NOOP, NOOP]],
+  ...(WEAK_REF_DEREF ? [[WEAK_REF_DEREF, []] as [Function, unknown[]]] : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? [[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]] as [Function, unknown[]]]
+    : []),
   [STRING_VALUE_OF, []],
   [NUMBER_VALUE_OF, []],
   [BOOLEAN_VALUE_OF, []],
@@ -317,6 +326,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
     return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
   } catch {
     return false;
   }
@@ -385,7 +402,7 @@ function snapshotKeyring(raw: unknown): KnowledgeAuthorityKeyringV1 {
   const sequence = ownField(raw, 'sequence');
   const rawKeys = ownField(raw, 'keys');
   const rawRotations = ownField(raw, 'rotations');
-  if (version !== 1 || !isNonNegativeSafeInteger(sequence) || !Array.isArray(rawKeys) || !Array.isArray(rawRotations)) throw new Error('Malformed V5 authority keyring.');
+  if (version !== 1 || !isNonNegativeSafeInteger(sequence) || !isArraySafe(rawKeys) || !isArraySafe(rawRotations)) throw new Error('Malformed V5 authority keyring.');
   const keys: KnowledgeAuthorityKeyV1[] = [];
   const ids = new Set<string>();
   for (let i = 0; i < rawKeys.length; i += 1) {
@@ -565,8 +582,8 @@ function cloneRotation(record: KnowledgeKeyRotationRecordV1): KnowledgeKeyRotati
   return { ...record, publicKey: new Uint8Array(record.publicKey), signature: new Uint8Array(record.signature) };
 }
 
-function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Expected V5 authority keyring map.'); return value as Record<string, CborValue>; }
-function asArray(value: CborValue | undefined): CborValue[] { if (!Array.isArray(value)) throw new Error('Expected V5 authority keyring array.'); for (let i = 0; i < value.length; i += 1) if (!hasOwn(value, i)) throw new Error('Expected V5 authority keyring array.'); return value; }
+function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || isArraySafe(value) || value instanceof Uint8Array) throw new Error('Expected V5 authority keyring map.'); return value as Record<string, CborValue>; }
+function asArray(value: CborValue | undefined): CborValue[] { if (!isArraySafe(value)) throw new Error('Expected V5 authority keyring array.'); for (let i = 0; i < value.length; i += 1) if (!hasOwn(value, i)) throw new Error('Expected V5 authority keyring array.'); return value; }
 function asString(value: CborValue | undefined): string { if (typeof value !== 'string') throw new Error('Expected V5 authority keyring text.'); return value; }
 function asNumber(value: CborValue | undefined): number { if (typeof value !== 'number' && typeof value !== 'bigint') throw new Error('Expected V5 authority keyring integer.'); const number = Number(value); if (!Number.isSafeInteger(number) || Object.is(number, -0)) throw new Error('V5 authority keyring integer exceeds safe range.'); return number; }
 function asBytes(value: CborValue | undefined): Uint8Array { const copied = copyNonDetachedBytes(value); if (!copied) throw new Error('Expected V5 authority keyring bytes.'); return copied; }

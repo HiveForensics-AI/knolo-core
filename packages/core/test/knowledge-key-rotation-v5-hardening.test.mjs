@@ -259,6 +259,8 @@ test('V5 key rotation rejects prototype-stripped Error, built-in brands, built-i
       ['WeakMap', new WeakMap()],
       ['WeakSet', new WeakSet()],
       ['Promise', Promise.resolve('ok')],
+      ['WeakRef', new WeakRef({})],
+      ['FinalizationRegistry', new FinalizationRegistry(() => {})],
       ['Date', new Date(1000)],
       ['RegExp', /abc/],
       ['ArrayBuffer', new ArrayBuffer(8)],
@@ -380,6 +382,8 @@ test('V5 key rotation rejects prototype-stripped Error, built-in brands, built-i
     Date.prototype,
     RegExp.prototype,
     Promise.prototype,
+    WeakRef.prototype,
+    FinalizationRegistry.prototype,
   ]) {
     assert.throws(
       () => authorityKeyPayloadV1(proto),
@@ -520,6 +524,40 @@ test('V5 key rotation rejects stripped Error and Promise on Node 20/22 without s
       /Malformed V5 authority key/i
     );
     assert.equal(promiseReads(), 0);
+
+    // Stripped WeakRef and FinalizationRegistry report '[object Object]' on Node 20/22 and must be rejected with 0 getter reads.
+    for (const [label, target] of [
+      ['WeakRef', new WeakRef({})],
+      ['FinalizationRegistry', new FinalizationRegistry(() => {})],
+    ]) {
+      const strippedWeak = Object.assign(
+        Object.setPrototypeOf(target, null),
+        fx.keyring.keys[0]
+      );
+      const weakReads = attachSpyGetter(strippedWeak, 'version', 1);
+      assert.throws(
+        () => mod.authorityKeyPayloadV1(strippedWeak),
+        /Malformed V5 authority key/i,
+        `${label} stripped`
+      );
+      assert.equal(weakReads(), 0, `${label} stripped getter must not run`);
+    }
+
+    // Revoked Proxy fails closed with domain error rather than raw TypeError.
+    const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+    revoke();
+    assert.throws(
+      () => mod.authorityKeyPayloadV1(revoked),
+      (err) =>
+        !(err instanceof TypeError) &&
+        /Malformed V5 authority key/i.test(err.message)
+    );
+    assert.throws(
+      () => mod.authorityKeyringRootV1({ ...fx.keyring, keys: revoked }),
+      (err) =>
+        !(err instanceof TypeError) &&
+        /Malformed V5 authority keyring/i.test(err.message)
+    );
 
     // Legitimate null-prototype plain record remains accepted and reads getter once.
     const nullRecord = Object.assign(Object.create(null), fx.record);
