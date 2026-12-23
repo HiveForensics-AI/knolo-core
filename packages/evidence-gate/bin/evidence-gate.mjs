@@ -31,42 +31,75 @@ function hasOwnProtoKey(root) {
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current || typeof current !== 'object') continue;
-    if (Array.isArray(current)) {
-      for (let i = 0; i < current.length; i += 1) stack.push(current[i]);
-      continue;
-    }
-    if (HAS_OWN.call(current, '__proto__')) return true;
-    for (const key of Object.keys(current)) {
-      stack.push(current[key]);
+    try {
+      if (Array.isArray(current)) {
+        for (let i = 0; i < current.length; i += 1) stack.push(current[i]);
+        continue;
+      }
+      if (HAS_OWN.call(current, '__proto__')) return true;
+      for (const key of Object.keys(current)) {
+        stack.push(current[key]);
+      }
+    } catch {
+      return true;
     }
   }
   return false;
 }
 
 function validateArgsArray(args) {
-  if (!Array.isArray(args)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(args);
+  } catch {
     throw new Error('Evidence Gate CLI arguments must be an array of strings.');
   }
-  const len = args.length;
-  const out = new Array(len);
-  for (let i = 0; i < len; i += 1) {
-    if (!HAS_OWN.call(args, i)) {
-      throw new Error('Evidence Gate CLI arguments must not be sparse.');
-    }
-    const item = args[i];
-    if (
-      typeof item !== 'string' ||
-      item.includes('\0') ||
-      LONE_SURROGATE.test(item)
-    ) {
-      throw new Error(
-        'Evidence Gate CLI arguments must be valid strings without NUL bytes or lone surrogates.'
-      );
-    }
-    out[i] = item;
+  if (!isArr) {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
   }
-  if (args.length !== len) {
-    throw new Error('Evidence Gate CLI arguments mutated during read.');
+  let len;
+  try {
+    len = args.length;
+  } catch {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  const out = new Array(len);
+  try {
+    for (let i = 0; i < len; i += 1) {
+      if (!HAS_OWN.call(args, i)) {
+        throw new Error('Evidence Gate CLI arguments must not be sparse.');
+      }
+      const item = args[i];
+      if (
+        typeof item !== 'string' ||
+        item.includes('\0') ||
+        LONE_SURROGATE.test(item)
+      ) {
+        throw new Error(
+          'Evidence Gate CLI arguments must be valid strings without NUL bytes or lone surrogates.'
+        );
+      }
+      out[i] = item;
+    }
+    if (args.length !== len) {
+      throw new Error('Evidence Gate CLI arguments mutated during read.');
+    }
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Evidence Gate CLI arguments')
+    ) {
+      throw error;
+    }
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
   }
   return out;
 }

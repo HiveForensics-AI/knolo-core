@@ -63,6 +63,16 @@ test('runEvidenceGate rejects non-array, sparse, non-string, NUL-byte, lone-surr
   assert.throws(() => runEvidenceGate(null), /must be an array of strings/);
   assert.throws(() => runEvidenceGate('check'), /must be an array of strings/);
 
+  const { proxy: revokedArgs, revoke: revokeArgs } = Proxy.revocable(['help'], {});
+  revokeArgs();
+  assert.throws(
+    () => runEvidenceGate(revokedArgs),
+    (err) =>
+      err instanceof Error &&
+      !(err instanceof TypeError) &&
+      /must be an array of strings/.test(err.message)
+  );
+
   const sparseProto = Object.create(Array.prototype);
   sparseProto[1] = '--help';
   const sparseArgs = Object.setPrototypeOf(['check', ,], sparseProto);
