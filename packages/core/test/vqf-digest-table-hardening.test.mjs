@@ -166,3 +166,24 @@ test('VqfDigestTable.digestAt rejects -0 and VqfDigestTable.ordinalOf rejects bo
   assert.throws(() => table.ordinalOf(new String(digest(10))), /digest/);
   assert.throws(() => table.ordinalOf(` ${digest(10)}`), /digest/);
 });
+
+function strippedWeak(extra = {}) {
+  return [new WeakRef({}), new FinalizationRegistry(() => {})].map((value) =>
+    Object.assign(Object.setPrototypeOf(value, Object.prototype), extra)
+  );
+}
+
+function revokedProxy() {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
+test('rejects prototype-stripped weak built-ins and revoked proxies', () => {
+  for (const bad of [...strippedWeak(), revokedProxy()]) {
+    assert.throws(
+      () => VqfDigestTable.build([digest(0)], bad),
+      (err) => err instanceof TypeError && /options/i.test(err.message)
+    );
+  }
+});

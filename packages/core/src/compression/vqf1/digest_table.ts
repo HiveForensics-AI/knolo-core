@@ -154,6 +154,24 @@ function hasBuiltinBrand(value: object): boolean {
       // not this boxed primitive
     }
   }
+  const weak = globalThis as unknown as {
+    WeakRef?: { prototype: { deref: () => unknown } };
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  };
+  try {
+    weak.WeakRef!.prototype.deref.call(value);
+    return true;
+  } catch {
+    // not a WeakRef
+  }
+  try {
+    weak.FinalizationRegistry!.prototype.unregister.call(value, {});
+    return true;
+  } catch {
+    // not a FinalizationRegistry
+  }
   if (value instanceof Error) return true;
   return false;
 }
