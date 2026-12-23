@@ -9,9 +9,30 @@ import {
   rmSync,
   writeSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, basename, join } from 'node:path';
 
 let tempCounter = 0;
+
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const MAX_TEMP_BASE_PREFIX = 120;
 
 /**
  * Replace a file through a flushed exclusive temporary file in the same
@@ -28,17 +49,22 @@ export function writeFileDurablySync(
   if (
     typeof filePath !== 'string' ||
     filePath.trim().length === 0 ||
-    filePath.includes('\0')
+    filePath.includes('\0') ||
+    LONE_SURROGATE_RE.test(filePath)
   ) {
     throw new Error(
       'writeFileDurablySync: filePath must be a non-empty string without NUL bytes.'
     );
   }
+  const base = basename(filePath);
   if (
     filePath.endsWith('/') ||
     filePath.endsWith('\\') ||
     filePath === '.' ||
-    filePath === '..'
+    filePath === '..' ||
+    base === '' ||
+    base === '.' ||
+    base === '..'
   ) {
     throw new Error(
       'writeFileDurablySync: filePath must name a file rather than a directory path.'
@@ -47,16 +73,16 @@ export function writeFileDurablySync(
   if (!isUint8Array(bytes)) {
     throw new Error('writeFileDurablySync: bytes must be a Uint8Array.');
   }
-  if (isDetachedBuffer(bytes.buffer)) {
-    throw new Error(
-      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
-    );
-  }
+  const snapshot = snapshotUint8Array(bytes);
 
   tempCounter = (tempCounter + 1) >>> 0;
   const nonce = randomBytes(6).toString('hex');
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.${tempCounter}.${nonce}.tmp`;
   const dir = dirname(filePath);
+  const tempSuffix = `.${process.pid}.${Date.now()}.${tempCounter}.${nonce}.tmp`;
+  const tempPath =
+    base.length <= MAX_TEMP_BASE_PREFIX
+      ? `${filePath}${tempSuffix}`
+      : join(dir, `.knolo-tmp-${base.slice(0, 64)}${tempSuffix}`);
   mkdirSync(dir, { recursive: true });
 
   let tempCreated = false;
@@ -65,7 +91,7 @@ export function writeFileDurablySync(
     const fd = openSync(tempPath, 'wx');
     tempCreated = true;
     try {
-      writeAllSync(fd, bytes);
+      writeAllSync(fd, snapshot);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -91,9 +117,40 @@ function isUint8Array(value: unknown): value is Uint8Array {
   return types.isUint8Array(value);
 }
 
+function snapshotUint8Array(bytes: Uint8Array): Uint8Array {
+  const buffer = TYPED_ARRAY_BUFFER_GETTER
+    ? (Reflect.apply(TYPED_ARRAY_BUFFER_GETTER, bytes, []) as ArrayBufferLike)
+    : bytes.buffer;
+  if (isDetachedBuffer(buffer)) {
+    throw new Error(
+      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
+    );
+  }
+  const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET_GETTER, bytes, []))
+    : bytes.byteOffset;
+  const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+    ? Number(Reflect.apply(TYPED_ARRAY_BYTE_LENGTH_GETTER, bytes, []))
+    : bytes.byteLength;
+  let view: Uint8Array;
+  try {
+    view = new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new Error(
+      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
+    );
+  }
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
+}
+
 function isDetachedBuffer(buffer: ArrayBufferLike): boolean {
   if (!types.isArrayBuffer(buffer)) return false;
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
+  if (
+    ARRAY_BUFFER_DETACHED_GETTER &&
+    Reflect.apply(ARRAY_BUFFER_DETACHED_GETTER, buffer, []) === true
+  ) {
     return true;
   }
   try {
