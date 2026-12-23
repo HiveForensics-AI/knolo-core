@@ -31,7 +31,16 @@ const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
   .get!;
 const WEAKMAP_HAS = WeakMap.prototype.has;
 const WEAKSET_HAS = WeakSet.prototype.has;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
 const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const ARRAY_IS_ARRAY = Array.isArray;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -54,8 +63,20 @@ const IS_ERROR =
     ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
     : null;
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
 function hasBuiltinBrand(value: object): boolean {
-  if (Array.isArray(value)) return true;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+  } catch {
+    return true;
+  }
   if (IS_ERROR) {
     try {
       if (IS_ERROR(value)) return true;
@@ -87,6 +108,18 @@ function hasBuiltinBrand(value: object): boolean {
     WEAKSET_HAS.call(value, value);
     return true;
   } catch {}
+  if (WEAKREF_DEREF) {
+    try {
+      WEAKREF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_SENTINEL);
+      return true;
+    } catch {}
+  }
   try {
     ARRAY_BUFFER_BYTE_LENGTH.call(value);
     return true;
@@ -99,7 +132,7 @@ function hasBuiltinBrand(value: object): boolean {
     if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
   } catch {}
   try {
-    PROMISE_THEN.call(value, undefined, () => {});
+    PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {}
   if (ERROR_STACK_GET) {
@@ -117,9 +150,9 @@ function hasBuiltinBrand(value: object): boolean {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
-  if (HAS_OWN(value, Symbol.toStringTag)) return false;
   let proto: unknown;
   try {
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
     proto = Object.getPrototypeOf(value);
     while (proto !== null && proto !== Object.prototype) {
       if (HAS_OWN(proto, Symbol.toStringTag)) return false;
@@ -198,17 +231,18 @@ export async function adoptExchangeReceipt(
     throw new Error('V5 exchange adopt receive policy must be an object.');
   }
   const rawSenders = ownProp(receivePolicy, 'senders');
-  if (!Array.isArray(rawSenders)) {
+  if (!safeIsArray(rawSenders)) {
     throw new Error('V5 exchange adopt receive senders must be an array.');
   }
   const allowedSenders = new Set<string>();
   for (let i = 0; i < rawSenders.length; i += 1) {
-    if (!HAS_OWN(rawSenders, i) || typeof rawSenders[i] !== 'string') {
+    const sender = HAS_OWN(rawSenders, i) ? rawSenders[i] : undefined;
+    if (typeof sender !== 'string') {
       throw new Error(
         'V5 exchange adopt receive senders must contain strings.'
       );
     }
-    allowedSenders.add(rawSenders[i]);
+    allowedSenders.add(sender);
   }
   const maxBytes = ownProp(receivePolicy, 'maxBytes');
   if (

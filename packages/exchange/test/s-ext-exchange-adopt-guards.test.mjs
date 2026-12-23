@@ -41,6 +41,36 @@ test('adoptExchangeReceipt rejects exotic/prototype-stripped built-ins for confi
   await assert.rejects(() => adoptExchangeReceipt(validCfg, reparentedDate), /input must be an object/);
   const fakeArgs = (function () { return arguments; })();
   await assert.rejects(() => adoptExchangeReceipt(validCfg, fakeArgs), /input must be an object/);
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
+  ];
+  for (const exotic of strippedExotics) {
+    await assert.rejects(
+      () => adoptExchangeReceipt(exotic, validInput),
+      /V5 exchange adopt config must be an object\./
+    );
+    await assert.rejects(
+      () => adoptExchangeReceipt(validCfg, exotic),
+      /V5 exchange adopt input must be an object\./
+    );
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  await assert.rejects(
+    () => adoptExchangeReceipt(revoked.proxy, validInput),
+    /V5 exchange adopt config must be an object\./
+  );
+  await assert.rejects(
+    () => adoptExchangeReceipt(validCfg, revoked.proxy),
+    /V5 exchange adopt input must be an object\./
+  );
 });
 
 test('adoptExchangeReceipt validates own receive policy senders, maxBytes, and identity principal after receipt read', async () => {
