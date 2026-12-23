@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
   KnowledgeImageStoreV5,
@@ -54,10 +54,25 @@ export class DurableKnowledgeImageStoreV5 {
     if (
       typeof filePath !== 'string' ||
       !filePath.trim() ||
-      filePath.includes('\0')
+      filePath.includes('\0') ||
+      LONE_SURROGATE_RE.test(filePath)
     ) {
       throw new Error(
         'V5 durable store filePath must be a non-empty string without NUL bytes.'
+      );
+    }
+    const base = basename(filePath);
+    if (
+      filePath.endsWith('/') ||
+      filePath.endsWith('\\') ||
+      filePath === '.' ||
+      filePath === '..' ||
+      base === '' ||
+      base === '.' ||
+      base === '..'
+    ) {
+      throw new Error(
+        'V5 durable store filePath must name a file rather than a directory path.'
       );
     }
     if (!isPlainObject(options)) {
@@ -222,9 +237,37 @@ export class DurableKnowledgeImageStoreV5 {
   }
 }
 
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
 const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
 )?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
@@ -233,14 +276,72 @@ const sharedArrayBufferByteLengthGetter =
         'byteLength'
       )?.get
     : undefined;
-const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
 )?.get;
-const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 
-function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(arrayBufferByteLengthGetter, value) ||
+    hasIntrinsicSlot(sharedArrayBufferByteLengthGetter, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return HAS_OWN.call(value, key);
 }
 
 function ownField(value: Record<string, unknown>, key: string): unknown {
@@ -248,16 +349,47 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  let proto: object | null;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    let parent: object | null;
+    try {
+      parent = Object.getPrototypeOf(proto);
+    } catch {
+      return false;
+    }
+    if (parent !== null) return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
-    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+    return (
+      typeof Reflect.apply(arrayBufferByteLengthGetter!, value, []) === 'number'
+    );
   } catch {
     return false;
   }
@@ -271,24 +403,38 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
-    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+    return (
+      typeof Reflect.apply(sharedArrayBufferByteLengthGetter, value, []) ===
+      'number'
+    );
   } catch {
     return false;
   }
 }
 
-function isUint8Array(value: unknown): value is Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (arrayBufferDetachedGetter) {
+    try {
+      if (Reflect.apply(arrayBufferDetachedGetter, buffer, []) === true) {
+        return true;
+      }
+    } catch {
+      // SharedArrayBuffer
+    }
+  }
   try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object' || !TYPED_ARRAY_TAG) return false;
+  try {
+    return Reflect.apply(TYPED_ARRAY_TAG, value, []) === 'Uint8Array';
   } catch {
     return false;
   }
@@ -297,33 +443,63 @@ function isUint8Array(value: unknown): value is Uint8Array {
 function copyBinaryBytes(value: unknown): Uint8Array | null {
   if (isUint8Array(value)) {
     try {
-      if (isArrayBuffer(value.buffer)) {
-        arrayBufferSlice.call(value.buffer, 0, 0);
-      } else if (!isSharedArrayBuffer(value.buffer)) {
+      const buffer = TYPED_ARRAY_BUFFER
+        ? (Reflect.apply(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
+        : value.buffer;
+      if (isArrayBuffer(buffer)) {
+        if (isDetachedArrayBuffer(buffer)) return null;
+      } else if (!isSharedArrayBuffer(buffer)) {
         return null;
       }
-      return Uint8Array.from(value);
+      const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+        ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET, value, []))
+        : value.byteOffset;
+      const byteLength = TYPED_ARRAY_BYTE_LENGTH
+        ? Number(Reflect.apply(TYPED_ARRAY_BYTE_LENGTH, value, []))
+        : value.byteLength;
+      const view = new Uint8Array(buffer, byteOffset, byteLength);
+      const copy = new Uint8Array(byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
   }
   if (isArrayBuffer(value)) {
     try {
-      arrayBufferSlice.call(value, 0, 0);
-      return Uint8Array.from(new Uint8Array(value));
+      if (isDetachedArrayBuffer(value)) return null;
+      const len = Number(
+        Reflect.apply(arrayBufferByteLengthGetter!, value, [])
+      );
+      const copy = new Uint8Array(len);
+      copy.set(new Uint8Array(value, 0, len));
+      return copy;
     } catch {
       return null;
     }
   }
   if (isSharedArrayBuffer(value)) {
-    return Uint8Array.from(new Uint8Array(value));
+    const len = Number(
+      Reflect.apply(sharedArrayBufferByteLengthGetter!, value, [])
+    );
+    const copy = new Uint8Array(len);
+    copy.set(new Uint8Array(value, 0, len));
+    return copy;
   }
   return null;
 }
 
 function readRegularFileSync(filePath: string): Uint8Array {
   const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
-  const fd = openSync(filePath, flags);
+  let fd: number;
+  try {
+    fd = openSync(filePath, flags);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EISDIR') {
+      throw new Error(`V5 durable store path is not a regular file: ${filePath}.`);
+    }
+    throw error;
+  }
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) {
