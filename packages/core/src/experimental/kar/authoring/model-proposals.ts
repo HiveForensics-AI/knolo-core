@@ -134,10 +134,11 @@ export function validateModelProposals(input: {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `bindings[${index}].validUntil`, 'A model date was not present in the quoted evidence.'));
       } else binding.validUntil = item.validUntil;
     }
-    if (item.authority !== undefined) {
-      if (!quotesAuthority(quote, item.authority)) {
+    const authority = ownProp(item, 'authority');
+    if (authority !== undefined) {
+      if (!quotesAuthority(quote, authority)) {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AUTHORITY_UNGROUNDED', `bindings[${index}].authority`, 'Model authority was not copied. It is not evidence authority.'));
-      } else binding.authority = item.authority;
+      } else binding.authority = authority;
     }
     const observation = observe(evidenceId, item, `model.binding.${concept}`, input.catalog);
     observations.push(observation);
@@ -297,7 +298,7 @@ function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | und
  */
 function quotesAuthority(quote: string, authority: unknown): authority is number {
   if (typeof authority !== 'number' || !Number.isSafeInteger(authority) || authority < 0 || Object.is(authority, -0)) return false;
-  return new RegExp(`(?<!\\d[.,:-]?|(?<![\\p{L}\\d])[-\u2212])${authority}(?![.,:-]?\\d)`, 'u').test(quote);
+  return new RegExp(`(?<!\\d[.,:/-]?|(?<![\\p{L}\\d])[-\u2212])${authority}(?![.,:/-]?\\d)`, 'u').test(quote);
 }
 
 function spanOf(item: Record<string, unknown>): { start: number; end: number } | null {

@@ -153,6 +153,8 @@ test('validateModelProposals warns when the quote does not state the authority',
     ['This clause has authority 80.5', 80],
     ['This clause has authority 80.5', 80.5],
     ['Valid from 2026-01-01', 2026],
+    ['Valid from 12/31/2026', 12],
+    ['Valid from 12/31/2026', 2026],
     ['Authority 0, valid from 2026-01-01', -0],
     ['Authority -0', -0],
     ['Authority -5', -5],
@@ -165,4 +167,25 @@ test('validateModelProposals warns when the quote does not state the authority',
       `${text} / ${authority}`,
     );
   }
+});
+
+test('validateModelProposals reads the authority once', () => {
+  let reads = 0;
+  const extra = {
+    quote: 'This clause has authority 80.',
+    get authority() {
+      reads += 1;
+      return reads === 1 ? 80 : 99;
+    },
+  };
+  const evidence = makeCatalog(extra.quote);
+  const binding = Object.assign(Object.create(null, Object.getOwnPropertyDescriptors(extra)), {
+    concept: 'notice',
+    evidenceId: evidence.objects[0].id,
+    requirements: ['r1'],
+  });
+  const ran = validateModelProposals({ catalog: evidence, output: baseOutput({ bindings: [binding] }) });
+  assert.equal(ran.ok, true);
+  assert.equal(ran.run.proposals[0].fragment.bindings[0].authority, 80);
+  assert.equal(reads, 1);
 });
