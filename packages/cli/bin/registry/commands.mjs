@@ -1493,23 +1493,27 @@ export function renderSearchTable(packs) {
 export function renderPackInfo(body) {
   const pack = body.pack || {};
   const latest = body.latest || {};
+  const publisher = body.publisher || pack.publisher || '';
+  const slug = body.slug || pack.slug || '';
+  const name =
+    body.name || pack.name || (publisher && slug ? `${publisher}/${slug}` : '');
   const lines = [
-    `name        ${body.name}`,
-    `description ${body.description || pack.description || ''}`,
-    `publisher   ${body.publisher || pack.publisher || ''}`,
-    `slug        ${body.slug || pack.slug || ''}`,
-    `format      ${pack.format || ''}`,
-    `version     ${pack.version || latest.version || ''}`,
-    `license     ${pack.license || latest.license || ''}`,
+    `name        ${singleLine(name)}`,
+    `description ${singleLine(body.description || pack.description || '')}`,
+    `publisher   ${singleLine(publisher)}`,
+    `slug        ${singleLine(slug)}`,
+    `format      ${singleLine(pack.format || '')}`,
+    `version     ${singleLine(pack.version || latest.version || '')}`,
+    `license     ${singleLine(pack.license || latest.license || '')}`,
     `sizeBytes   ${pack.sizeBytes ?? latest.sizeBytes ?? 0}`,
     `docs        ${pack.docs ?? 0}`,
     `blocks      ${pack.blocks ?? 0}`,
-    `namespaces  ${Array.isArray(pack.namespaces) ? pack.namespaces.join(', ') : ''}`,
+    `namespaces  ${singleLine(Array.isArray(pack.namespaces) ? pack.namespaces.join(', ') : '')}`,
     `pulls       ${pack.pulls ?? 0}`,
     `stars       ${pack.stars ?? 0}`,
-    `topics      ${Array.isArray(pack.topics) ? pack.topics.join(', ') : ''}`,
-    `latest      ${latest.version || ''}`,
-    `sha256      ${latest.sha256 || pack.sha256 || ''}`,
+    `topics      ${singleLine(Array.isArray(pack.topics) ? pack.topics.join(', ') : '')}`,
+    `latest      ${singleLine(latest.version || '')}`,
+    `sha256      ${singleLine(latest.sha256 || pack.sha256 || '')}`,
   ];
   const privatePack =
     body.visibility === 'private' ||
@@ -1518,9 +1522,13 @@ export function renderPackInfo(body) {
   lines.push(
     privatePack
       ? 'visibility  private'
-      : `url         ${latest.url || pack.blobUrl || ''}`
+      : `url         ${singleLine(latest.url || pack.blobUrl || '')}`
   );
   return lines.join('\n');
+}
+
+function singleLine(value) {
+  return String(value).replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/gu, ' ');
 }
 
 function truncate(value, width) {
