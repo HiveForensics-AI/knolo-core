@@ -625,8 +625,15 @@ function lineAt(text: string, index: number): { text: string } {
 function isBoundary(text: string, start: number, end: number): boolean {
   const before = start === 0 ? '' : text[start - 1] ?? '';
   const after = end >= text.length ? '' : text[end] ?? '';
-  return !isWord(before) && !isWord(after);
+  return !isWord(before) && !isWord(after)
+    && !ACCENTED_PAIR.test(text.slice(Math.max(0, start - 1), start + 1))
+    && !ACCENTED_PAIR.test(text.slice(end - 1, end + 1));
 }
+
+// Two neighbors in one word: "aç" in "alteração", or a letter and its separate
+// accent. This covers only the Latin alphabet. In other scripts a phrase may
+// touch the next letters: 영수증 matches in 영수증이, 收据 in 保留收据.
+const ACCENTED_PAIR = /^(?:(?=\p{Script=Latin})[\p{Lu}\p{Ll}]|[\u0300-\u036f]){2}$/u;
 
 function isWord(char: string): boolean {
   return /[A-Za-z0-9]/.test(char);
