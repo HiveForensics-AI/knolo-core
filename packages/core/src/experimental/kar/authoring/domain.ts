@@ -766,7 +766,8 @@ function hasQuantifier(body: string): boolean {
 }
 
 function portableString(value: string): string | null {
-  if (/(^|[\s"'`(])(\/|[A-Za-z]:\\)/.test(value)) return value;
+  // A slash with a space after it joins words, as in "Fees / Charges". It does not start a path.
+  if (/(^|[\s"'`(])(\/(?!\s)|[A-Za-z]:\\)/.test(value)) return value;
   if (/[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) return value;
   if (/BEGIN [A-Z ]*PRIVATE KEY/.test(value)) return value;
   return null;
