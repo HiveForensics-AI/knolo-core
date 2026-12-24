@@ -484,7 +484,9 @@ async function readLock(cwd) {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+    throw new Error(
+      'knolo.lock.json must be a JSON object. Nothing was written.'
+    );
   }
   const packs =
     Object.hasOwn(value, 'packs') &&
@@ -544,8 +546,10 @@ function parseFlags(args) {
 }
 
 function assertId(value, label) {
-  if (!ID_PATTERN.test(value)) {
-    throw new Error(`${label} must match ${ID_PATTERN}. Nothing was written.`);
+  if (!ID_PATTERN.test(value) || value === '.' || value === '..') {
+    throw new Error(
+      `${label} must match ${ID_PATTERN} and must not be "." or "..". Nothing was written.`
+    );
   }
 }
 
