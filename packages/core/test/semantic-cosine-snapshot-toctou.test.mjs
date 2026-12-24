@@ -40,17 +40,17 @@ test('normalizeVector and cosineSimilarity read array elements once and reject m
   });
   assert.throws(() => cosineSimilarity(shrinking, [1, 2]), TypeError);
 
-  // cosineSimilarity reads each array element at most once.
+  // cosineSimilarity reads each array element at most once and computes scale-invariant cosine.
   let cosReads = 0;
-  const vecA = [0, 1];
+  const vecA = [0, 4];
   Object.defineProperty(vecA, 0, {
     enumerable: true,
     get() {
       cosReads += 1;
-      return cosReads === 1 ? 0.5 : 999;
+      return cosReads === 1 ? 3 : 999;
     },
   });
-  assert.equal(cosineSimilarity(vecA, [1, 0]), 0.5);
+  assert.ok(Math.abs(cosineSimilarity(vecA, [1, 0]) - 0.6) < 1e-12);
   assert.equal(cosReads, 1);
 });
 
