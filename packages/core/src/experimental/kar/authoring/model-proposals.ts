@@ -291,10 +291,13 @@ function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | und
   return '';
 }
 
-/** The quote must contain the whole number. Digits inside a date, a time, or a longer number do not count. */
+/**
+ * The quote must contain the whole number. Digits inside a date, a time, or a
+ * longer number do not count, and neither do the digits of a negative number.
+ */
 function quotesAuthority(quote: string, authority: unknown): authority is number {
   if (typeof authority !== 'number' || !Number.isSafeInteger(authority) || authority < 0 || Object.is(authority, -0)) return false;
-  return new RegExp(`(?<!\\d[.,:-]?)${authority}(?![.,:-]?\\d)`).test(quote);
+  return new RegExp(`(?<!\\d[.,:-]?|(?<![\\p{L}\\d])[-\u2212])${authority}(?![.,:-]?\\d)`, 'u').test(quote);
 }
 
 function spanOf(item: Record<string, unknown>): { start: number; end: number } | null {

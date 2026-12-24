@@ -135,6 +135,8 @@ test('validateModelProposals copies the authority that the quote states', () => 
     ['Authority 0, valid from 2026-01-01', 0],
     ['Authority\r\n80\r\n', 80],
     ['이 조항의 권한은 80이다.', 80],
+    ['Authority-80 clause', 80],
+    ['Authority - 80', 80],
   ]) {
     assert.deepEqual(bindingWithAuthority(text, authority), { authority, warnings: [] }, text);
   }
@@ -154,6 +156,8 @@ test('validateModelProposals warns when the quote does not state the authority',
     ['Authority 0, valid from 2026-01-01', -0],
     ['Authority -0', -0],
     ['Authority -5', -5],
+    ['Authority -5', 5],
+    ['Authority: \u22125', 5],
   ]) {
     assert.deepEqual(
       bindingWithAuthority(text, authority),
