@@ -142,6 +142,70 @@ test('package is byte-identical, refuses overwrite, and the question is searchab
   }
 });
 
+test('a second agent can mount a pack with the policy in the guide', () => {
+  const guide = readFileSync(
+    new URL('../../../docs/guides/research-packs.md', import.meta.url),
+    'utf8'
+  );
+  const policy = guide.match(
+    /`research\.policy\.json`:\s+```json\r?\n([\s\S]*?)```/
+  );
+  assert.ok(policy, 'the guide shows no policy file');
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-mount-'));
+  try {
+    writeFileSync(
+      path.join(dir, 'policy.md'),
+      'Annual enterprise refunds are available within 30 days.\n'
+    );
+    writeFileSync(path.join(dir, 'research.policy.json'), policy[1]);
+    const packed = run(
+      [
+        'research',
+        'package',
+        '--question',
+        'When are refunds available?',
+        '--agent',
+        'reviewer',
+        '--source',
+        'policy.md',
+        '--out',
+        'research.knolo',
+      ],
+      dir
+    );
+    assert.equal(packed.status, 0, packed.stderr || packed.stdout);
+    const digest = createHash('sha256')
+      .update(readFileSync(path.join(dir, 'research.knolo')))
+      .digest('hex');
+    const added = run(
+      [
+        'mount',
+        'add',
+        `sha256:${digest}`,
+        '--path',
+        'research.knolo',
+        '--policy',
+        'research.policy.json',
+        '--config',
+        'knolo-mcp.json',
+        '--audit-dir',
+        'audit',
+        '--id',
+        'research',
+        '--agent',
+        'reviewer',
+      ],
+      dir
+    );
+    // mount add needs a policy that matches the image and that lets one
+    // principal both query and read chunks, as knolo_search and knolo_get do.
+    assert.equal(added.status, 0, added.stderr || added.stdout);
+    assert.equal(JSON.parse(added.stdout).principal, 'research:reader');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a missing source writes nothing', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-missing-'));
   try {
