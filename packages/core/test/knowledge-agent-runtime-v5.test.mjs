@@ -89,6 +89,30 @@ test('V5 agent runtime persists through the Node durable run store', async () =>
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('V5 agent runtime default clock accepts a run stamped ahead of the local clock', async () => {
+  // As created or checkpointed by a host whose clock is a minute ahead of this one.
+  const createdAt = Date.now() + 60_000;
+  const ahead = createKnowledgeRunV1({ agentId: 'universal-agent', imageStateRoot: run().imageStateRoot, input: { task: 'lookup' }, createdAt });
+  const execute = (current, executeStep) => executeKnowledgeAgentRunV1({ run: current, input: { task: 'lookup' }, executeStep });
+
+  const first = await execute(ahead, () => ({ kind: 'checkpoint', state: { phase: 'saved' } }));
+  assert.equal(first.status, 'paused');
+  const second = await execute(first.run, () => ({ kind: 'complete', result: { phase: 'done' } }));
+  assert.equal(second.status, 'completed');
+  assert.deepEqual(second.run.events.map((event) => event.at), Array(4).fill(createdAt));
+  verifyKnowledgeRunV1(second.run);
+
+  const failed = await execute(ahead, () => { throw new Error('model offline'); });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.run.events.at(-1).payload.error, 'model offline');
+
+  // An injected clock is still taken as is and may not move backward.
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({ run: ahead, input: { task: 'lookup' }, now: () => createdAt - 1, executeStep: () => ({ kind: 'complete' }) }),
+    /cannot move backward/i,
+  );
+});
+
 test('V5 agent runtime verifies running runs before executing steps or tools and isolates checkpoint state', async () => {
   const started = startKnowledgeRunV1(run(), 2);
   let stepCalled = false;
