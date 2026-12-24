@@ -7,6 +7,7 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type ClaimOp =
   | {
@@ -52,7 +53,7 @@ export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
-  const parsed = JSON.parse(new TextDecoder().decode(data));
+  const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
   if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
     throw new Error('Invalid ClaimGraphLog payload');
   }
@@ -135,9 +136,9 @@ export function applyClaimGraphLog(
 
 function compareOps(a: ClaimOp, b: ClaimOp): number {
   if (a.ts !== b.ts) return a.ts - b.ts;
-  const actorCmp = a.actor.localeCompare(b.actor);
+  const actorCmp = cmpStr(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
-  return stableSerializeOp(a).localeCompare(stableSerializeOp(b));
+  return cmpStr(stableSerializeOp(a), stableSerializeOp(b));
 }
 
 function stableSerializeOp(op: ClaimOp): string {

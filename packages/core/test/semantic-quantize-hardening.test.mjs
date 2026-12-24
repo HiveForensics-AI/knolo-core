@@ -56,3 +56,21 @@ test('encodeScaleF16 and decodeScaleF16 validate types and uint16 bit bounds', (
   assert.equal(decodeScaleF16(0x0000), 0);
   assert.equal(Number.isNaN(decodeScaleF16(0x7e00)), true);
 });
+
+test('quantization snapshots the embedding once instead of reading it per pass', () => {
+  // A getter that reports 3 on the first read and 0 afterwards. Three separate
+  // passes over the input used to see different values.
+  let reads = 0;
+  const flipping = [0, 0];
+  Object.defineProperty(flipping, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      reads += 1;
+      return reads === 1 ? 3 : 0;
+    },
+  });
+  const result = quantizeEmbeddingInt8L2Norm(flipping);
+  assert.equal(result.scale > 0, true);
+  assert.deepEqual([...result.q], [127, 0]);
+});

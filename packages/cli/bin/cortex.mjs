@@ -5,7 +5,7 @@
  * take an API key. Verification recomputes roots. It does not mean the
  * answer is true.
  */
-import { writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -73,6 +73,11 @@ async function writeTrace(result) {
   const json = `${JSON.stringify(result.trace, null, 2)}\n`;
   if (result.flags.out) {
     const out = path.resolve(process.cwd(), result.flags.out);
+    // Windows can follow a dangling file symlink even with 'wx'. Inspect the
+    // directory entry itself, then keep exclusive creation for competing writers.
+    if (lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite ${out}`);
+    }
     try {
       writeFileSync(out, json, { flag: 'wx', mode: 0o600 });
     } catch (error) {

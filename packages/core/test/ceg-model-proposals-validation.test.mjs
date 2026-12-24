@@ -97,3 +97,18 @@ test('validateModelProposals rejects reserved object keys and inherited proposal
   });
   assert.equal(valid.ok, true);
 });
+
+test('a span-only proposal records the span excerpt and its digest', () => {
+  const catalog = makeCatalog();
+  const evidenceId = catalog.objects[0].id;
+  const result = validateModelProposals({
+    catalog,
+    output: baseOutput({
+      concepts: [{ name: 'notice', evidenceId, span: { start: 0, end: 11 } }],
+    }),
+  });
+  assert.equal(result.ok, true);
+  const observation = result.run.observations[0];
+  assert.equal(observation.excerpt, 'Termination');
+  assert.deepEqual(observation.span, { start: 0, end: 11 });
+});

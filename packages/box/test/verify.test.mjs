@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const { buildBox, verifyBox } = await import('../dist/index.js');
+const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
@@ -63,6 +63,36 @@ test('verify passes when every image matches its pin', async () => {
     const cli = await quietMain(['verify', '--config', configPath]);
     assert.equal(cli.code, 0);
     assert.equal(cli.report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify, status, and rebuild accept a UTF-8 BOM-prefixed pins.json', async () => {
+  const { home, config } = await setup();
+  try {
+    const first = await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const pinsPath = path.join(config.output, 'pins.json');
+    const rawPins = await readFile(pinsPath, 'utf8');
+    await writeFile(pinsPath, `\uFEFF${rawPins}`);
+
+    const report = await verifyBox(config);
+    assert.equal(report.ok, true);
+    assert.equal(report.scopes.length, 1);
+    assert.equal(report.scopes[0].id, 'memory');
+    assert.equal(report.scopes[0].pinMatches, true);
+
+    const status = await boxStatus(config);
+    assert.equal(status.length, 1);
+    assert.equal(status[0].id, 'memory');
+
+    // A rebuild must see the previous pins, not treat the box as unbuilt:
+    // unchanged sources keep the original builtAt instead of churning.
+    const rebuilt = await buildBox(
+      config,
+      new Date('2026-12-04T00:00:00.000Z')
+    );
+    assert.deepEqual(rebuilt.scopes.memory, first.scopes.memory);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

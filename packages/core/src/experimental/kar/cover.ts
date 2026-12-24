@@ -244,6 +244,14 @@ function* combinations(items: readonly Candidate[], size: number): Generator<Can
   }
 }
 
+function compareIdTuples(left: readonly string[], right: readonly string[]): number {
+  const minLen = Math.min(left.length, right.length);
+  for (let i = 0; i < minLen; i += 1) {
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
 function betterExp1(
   left: { counts: Record<Frontier, number>; ids: string[] },
   right: { counts: Record<Frontier, number>; ids: string[] },
@@ -252,9 +260,7 @@ function betterExp1(
     if (left.counts[frontier] !== right.counts[frontier]) return left.counts[frontier] > right.counts[frontier];
   }
   if (left.ids.length !== right.ids.length) return left.ids.length < right.ids.length;
-  const a = left.ids.join('\0');
-  const b = right.ids.join('\0');
-  return a < b;
+  return compareIdTuples(left.ids, right.ids) < 0;
 }
 
 function minimumCoverPool(plan: Plan, base: readonly Candidate[]): Candidate[] {
@@ -323,15 +329,18 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
       if (scored.ok) feasibleAtSize.push({ combo, pairs: scored.pairs, counts: scored.counts });
     }
     if (plan.profile === 'minimum-cover-redundancy-v1' && feasibleAtSize.length > 0) {
-      feasibleAtSize.sort((left, right) => {
-        const redundancyOrder = compareRat(redundancy(left.combo), redundancy(right.combo));
+      const scoredFeasible = feasibleAtSize.map((entry) => ({
+        entry,
+        red: redundancy(entry.combo),
+        ids: entry.combo.map((item) => item.id),
+      }));
+      scoredFeasible.sort((left, right) => {
+        const redundancyOrder = compareRat(left.red, right.red);
         if (redundancyOrder !== 0) return redundancyOrder;
-        const a = left.combo.map((item) => item.id).join('\0');
-        const b = right.combo.map((item) => item.id).join('\0');
-        return a < b ? -1 : a > b ? 1 : 0;
+        return compareIdTuples(left.ids, right.ids);
       });
-      const winner = feasibleAtSize[0];
-      return finish(plan, 'SATISFIED', winner.combo, winner.pairs, micros, redundancy(winner.combo));
+      const winner = scoredFeasible[0];
+      return finish(plan, 'SATISFIED', winner.entry.combo, winner.entry.pairs, micros, winner.red);
     }
     if (plan.profile === 'exp1-lexicographic') {
       for (const item of feasibleAtSize) {
@@ -394,9 +403,27 @@ export function decisionRoot(decision: Decision): string {
 
 /** Coverage of one evidence set. Used by the explainer. Does not search. */
 export function coversPlan(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>, evidenceIds: readonly string[]): boolean {
+  if (!Array.isArray(evidenceIds)) {
+    throw new TypeError('KAR coversPlan evidenceIds must be an array.');
+  }
+  const len = evidenceIds.length;
+  const idSet = new Set<string>();
+  for (let i = 0; i < len; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(evidenceIds, i)) {
+      throw new TypeError('KAR coversPlan evidenceIds must not contain sparse holes.');
+    }
+    const id = evidenceIds[i];
+    if (typeof id !== 'string') {
+      throw new TypeError('KAR coversPlan evidenceIds must contain only strings.');
+    }
+    idSet.add(id);
+  }
+  if (evidenceIds.length !== len) {
+    throw new TypeError('KAR coversPlan evidenceIds mutated during validation.');
+  }
   const micros = {} as Record<Frontier, number>;
   for (const frontier of FRONTIERS) micros[frontier] = floorMicros(plan.floors[frontier]) ?? 0;
   const base = buildCandidates(plan, admissions, texts);
-  const chosen = base.filter((candidate) => evidenceIds.includes(candidate.id));
+  const chosen = base.filter((candidate) => idSet.has(candidate.id));
   return coverageOf(plan, chosen, micros).ok;
 }
