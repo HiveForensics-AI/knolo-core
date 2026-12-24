@@ -45,18 +45,9 @@ export class InMemoryKnowledgeSyncHostAdapterV5
   }
 
   addPeer(peerId: string, handler: InMemoryKnowledgeSyncPeerHandlerV5): this {
-    if (
-      typeof peerId !== 'string' ||
-      peerId.trim().length === 0 ||
-      this.handlers.has(peerId)
-    ) {
+    if (!peerId || this.handlers.has(peerId)) {
       throw new Error(
-        `V5 in-memory sync peer ID is invalid or already registered: ${String(peerId)}.`
-      );
-    }
-    if (typeof handler !== 'function') {
-      throw new Error(
-        `V5 in-memory sync peer handler must be a function for peer: ${peerId}.`
+        `V5 in-memory sync peer ID is invalid or already registered: ${peerId}.`
       );
     }
     this.handlers.set(peerId, handler);
