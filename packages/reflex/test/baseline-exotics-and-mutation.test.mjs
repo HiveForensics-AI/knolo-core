@@ -4,7 +4,14 @@ import { compareReflexVariantsV1 } from '../dist/index.js';
 
 const baseTasks = [{ id: 't1', family: 'support', query: 'reset account' }];
 const baseVariants = [
-  { id: 'v1', model: { modelId: 'm1', revision: 'r1', run: async () => ({ failure: false }) } },
+  {
+    id: 'v1',
+    model: {
+      modelId: 'm1',
+      revision: 'r1',
+      run: async () => ({ failure: false }),
+    },
+  },
 ];
 
 test('compareReflexVariantsV1 rejects exotic built-ins for options, tasks, variants, and results', async () => {
@@ -93,7 +100,11 @@ test('compareReflexVariantsV1 rejects forged Map prototypes in session and detec
     get() {
       mutatingVariants.push({
         id: 'v2',
-        model: { modelId: 'm2', revision: 'r1', run: async () => ({ failure: false }) },
+        model: {
+          modelId: 'm2',
+          revision: 'r1',
+          run: async () => ({ failure: false }),
+        },
       });
       return baseVariants[0];
     },
