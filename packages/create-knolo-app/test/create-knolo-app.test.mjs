@@ -269,6 +269,7 @@ test('scaffolded chat route answers with the part of a file that matches', async
       ['CAFE parcel', 'A refund takes 30 days after'],
       ['warranty years', 'The warranty covers two years.'],
       ['invoice', 'Keep the invoice.'],
+      ['keep the invoice', 'Keep the invoice.'],
     ]) {
       const response = await POST(
         new Request('http://localhost/api/chat', {

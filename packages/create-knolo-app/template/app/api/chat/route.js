@@ -91,7 +91,9 @@ function relevantPart(text, question, maxUnits) {
       score += Math.min(match.word.length, 8);
       end = match.end;
     }
-    if (score > best.score) best = { start, end, score };
+    // The same words from a later start: more room for the text behind them.
+    const tighter = score === best.score && end === best.end;
+    if (score > best.score || tighter) best = { start, end, score };
   }
 
   // Go back to the start of the line or sentence while the words still fit.
