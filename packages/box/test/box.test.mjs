@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import fs, {
   access,
   chmod,
   mkdir,
@@ -16,6 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -838,6 +839,88 @@ test('a grokHome reached through a symlink labels sources like the real path', a
       grokHome: path.join(link, 'skills'),
     });
     assert.notEqual(wrongHome.sourceDigest, linked.sourceDigest);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a rebuild reads the note, skill and chat once per edit', async (t) => {
+  const home = await realpath(await tempHome());
+  try {
+    const { config, grok, output } = await writeComputer(home);
+    const first = await buildBox(config);
+    const note = path.join(grok, 'notes', 'hours.md');
+    const skill = path.join(grok, 'skills', 'release-notes', 'SKILL.md');
+    const session = path.join(grok, 'sessions', 'demo', 'chat_history.jsonl');
+    const reads = new Map([note, skill, session].map((file) => [file, 0]));
+    const read = fs.readFile;
+    const stub = t.mock.method(fs, 'readFile', (file, ...args) => {
+      if (reads.has(file)) reads.set(file, reads.get(file) + 1);
+      return read(file, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      for (const revision of ['morning', 'afternoon']) {
+        await writeFile(note, `Warehouse hours: ${revision}.\n`);
+        const result = await box.rebuildChanged(config);
+        assert.equal(result.ok, true);
+        assert.deepEqual(result.scopes, ['files']);
+        assert.deepEqual([...reads.values()], [1, 1, 1]);
+        for (const file of reads.keys()) reads.set(file, 0);
+        assert.ok(
+          (await indexedText(output)).includes(`Warehouse hours: ${revision}.`)
+        );
+      }
+    } finally {
+      stub.mock.restore();
+      syncBuiltinESMExports();
+    }
+    const pins = JSON.parse(
+      await readFile(path.join(output, 'pins.json'), 'utf8')
+    );
+    assert.deepEqual(pins.skipped, first.skipped);
+    assert.deepEqual(pins.scopes.skills, first.scopes.skills);
+    assert.deepEqual(
+      await box.digestScopeSources({
+        scope: 'transcripts',
+        roots: config.scopes.transcripts.roots,
+        grokHome: grok,
+      }),
+      {
+        sourceDigest: first.scopes.transcripts.sourceDigest,
+        missingRoot: false,
+      }
+    );
+    assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a blocked scope prevents a partial rebuild and recovers on the next edit', async () => {
+  const home = await tempHome();
+  try {
+    const { config, grok, output } = await writeComputer(home);
+    await buildBox(config);
+    const pins = path.join(output, 'pins.json');
+    const image = path.join(output, 'files.v5');
+    const beforePins = await readFile(pins);
+    const beforeImage = await readFile(image);
+    const skill = path.join(grok, 'skills', 'release-notes', 'SKILL.md');
+    await writeFile(path.join(grok, 'notes', 'hours.md'), 'New hours.\n');
+    await writeFile(skill, '-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n');
+    const blocked = await box.rebuildChanged(config);
+    assert.equal(blocked.ok, false);
+    assert.deepEqual(blocked.scopes, ['files', 'skills']);
+    assert.match(blocked.reason, /No new image was written/);
+    assert.deepEqual(await readFile(pins), beforePins);
+    assert.deepEqual(await readFile(image), beforeImage);
+
+    await writeFile(skill, '# Revised release notes\n');
+    const retry = await box.rebuildChanged(config);
+    assert.equal(retry.ok, true);
+    assert.deepEqual(retry.scopes, ['files', 'skills']);
+    assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

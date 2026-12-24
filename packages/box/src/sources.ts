@@ -42,15 +42,28 @@ const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
 
-export async function digestScopeSources(input: {
+export const CORPUS_ORDER = [
+  'skills',
+  'files',
+  'memory',
+  'transcripts',
+] as const;
+
+type ScopeSourceInput = {
   scope: BoxScopeName;
   roots: readonly string[];
   grokHome: string;
-}): Promise<{
+};
+
+type ScopeDigest = {
   sourceDigest: string | null;
   missingRoot: boolean;
   blocked?: boolean;
-}> {
+};
+
+export async function digestScopeSources(
+  input: ScopeSourceInput
+): Promise<ScopeDigest> {
   const scopes: BoxConfig['scopes'] = {
     files: { roots: [] },
     skills: { roots: [] },
@@ -64,20 +77,33 @@ export async function digestScopeSources(input: {
     agents: ['box'],
     scopes,
   };
+  return (await inspectScopeSources(config, input.scope)).digest;
+}
+
+// Only the internal rebuild path needs the chunks. Keep them out of the
+// public digest, including for private memory and transcript scopes.
+export async function inspectScopeSources(
+  config: BoxConfig,
+  scope: BoxScopeName
+): Promise<{ digest: ScopeDigest; corpus?: ScopeCorpus }> {
   try {
-    const corpora = await collectCorpora(config);
-    const corpus = corpora.find((item) => item.scope === input.scope);
-    if (!corpus) return { sourceDigest: null, missingRoot: true };
+    const [corpus] = await collectCorpora(config, scope);
+    if (!corpus) return { digest: { sourceDigest: null, missingRoot: true } };
     return {
-      sourceDigest: corpus.sourceDigest,
-      missingRoot: scopeMissingRoot(input.roots, corpus),
+      corpus,
+      digest: {
+        sourceDigest: corpus.sourceDigest,
+        missingRoot: scopeMissingRoot(config.scopes[scope].roots, corpus),
+      },
     };
   } catch (error) {
     if (error instanceof BoxError && error.code === 'BOX_SECRET') {
-      return { sourceDigest: null, missingRoot: false, blocked: true };
+      return {
+        digest: { sourceDigest: null, missingRoot: false, blocked: true },
+      };
     }
     if (isUnreadableSource(error)) {
-      return { sourceDigest: null, missingRoot: true };
+      return { digest: { sourceDigest: null, missingRoot: true } };
     }
     throw error;
   }
@@ -126,7 +152,8 @@ export function isUnreadableSource(error: unknown): boolean {
 }
 
 export async function collectCorpora(
-  config: BoxConfig
+  config: BoxConfig,
+  only?: BoxScopeName
 ): Promise<ScopeCorpus[]> {
   // Scope roots are walked through realpath, so file paths are always
   // resolved. Resolve grokHome the same way, or a grokHome reached through a
@@ -137,7 +164,8 @@ export async function collectCorpora(
     grokHome: await realpathOrSelf(config.grokHome),
   };
   const corpora: ScopeCorpus[] = [];
-  for (const scope of ['skills', 'files', 'memory', 'transcripts'] as const) {
+  for (const scope of CORPUS_ORDER) {
+    if (only !== undefined && scope !== only) continue;
     const corpus =
       scope === 'transcripts'
         ? await collectTranscripts(resolved)

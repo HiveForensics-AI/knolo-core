@@ -7,8 +7,10 @@ import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
-  digestScopeSources,
+  CORPUS_ORDER,
+  inspectScopeSources,
   scopeRootsAllMissing,
+  type ScopeCorpus,
   utf8,
 } from './sources.js';
 
@@ -93,9 +95,10 @@ export async function buildBox(
 // and rebuild in the same transaction without acquiring the lock twice.
 async function buildBoxUnlocked(
   config: BoxConfig,
-  now: Date
+  now: Date,
+  snapshot?: ScopeCorpus[]
 ): Promise<BoxPins> {
-  const corpora = await collectCorpora(config);
+  const corpora = snapshot ?? (await collectCorpora(config));
   const previous = await readPins(config.output);
   await mkdir(config.output, { recursive: true, mode: 0o700 });
   const auditDir = path.join(config.output, 'audit');
@@ -258,7 +261,7 @@ export async function verifyBox(
   }
   if (!strict) return { ok: true, strict, scopes };
   // A scope with no image is still stale once it gains text, the same way
-  // changedScopes (watch, ensure-fresh) decides to rebuild it.
+  // scanForRebuild (watch, ensure-fresh) decides to rebuild it.
   const stale: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const pinned = scopes.find((scope) => scope.id === name);
@@ -333,7 +336,7 @@ async function rebuildChangedUnlocked(
   config: BoxConfig,
   now: Date
 ): Promise<BoxRebuild | null> {
-  const scopes = await changedScopes(config);
+  const { scopes, corpora } = await scanForRebuild(config);
   if (scopes.length === 0) return null;
   const at = now.toISOString();
   await writeAutoRebuild(config.output, {
@@ -343,7 +346,7 @@ async function rebuildChangedUnlocked(
     reason: 'rebuild did not finish',
   });
   try {
-    await buildBoxUnlocked(config, now);
+    await buildBoxUnlocked(config, now, corpora);
     await writeAutoRebuild(config.output, { version: 1, at, ok: true });
     return { at, ok: true, scopes };
   } catch (error) {
@@ -565,14 +568,10 @@ async function readScopeDigest(
   name: BoxScopeName,
   pin: BoxPin | undefined,
   emptyDigest: string | undefined
-): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
-  const digest = await digestScopeSources({
-    scope: name,
-    roots: config.scopes[name].roots,
-    grokHome: config.grokHome,
-  });
+) {
+  const { digest, corpus } = await inspectScopeSources(config, name);
   if (digest.blocked) {
-    return { stale: true, sourceDigest: null, blocked: true };
+    return { stale: true, blocked: true, corpus };
   }
   // A recorded empty fingerprint already covers a missing root, so compare
   // against it. Without one, a missing root alone does not mark the scope.
@@ -585,24 +584,31 @@ async function readScopeDigest(
       (emptyDigest !== undefined || !digest.missingRoot);
   return {
     stale,
-    sourceDigest: digest.sourceDigest,
+    corpus,
     blocked: false,
   };
 }
 
-async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
+async function scanForRebuild(config: BoxConfig) {
   const pins = await readPins(config.output);
-  const changed: BoxScopeName[] = [];
-  for (const name of SCOPE_NAMES) {
+  const corpora: ScopeCorpus[] = [];
+  const changed = new Set<BoxScopeName>();
+  for (const name of CORPUS_ORDER) {
     const digest = await readScopeDigest(
       config,
       name,
       pins.scopes[name],
       pins.emptyDigests?.[name]
     );
-    if (digest.blocked || digest.stale) changed.push(name);
+    if (digest.blocked || digest.stale) changed.add(name);
+    if (digest.corpus) corpora.push(digest.corpus);
   }
-  return changed;
+  return {
+    scopes: SCOPE_NAMES.filter((name) => changed.has(name)),
+    // Only reuse a complete scan under this lock. A blocked or unreadable
+    // source still takes the normal build path, never a partial publish.
+    corpora: corpora.length === CORPUS_ORDER.length ? corpora : undefined,
+  };
 }
 
 type StoredAutoRebuild = {
