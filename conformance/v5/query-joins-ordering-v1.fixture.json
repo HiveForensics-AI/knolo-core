@@ -1,0 +1,127 @@
+{
+  "image": "query-joins-ordering-v1.fixture.base64",
+  "stateRoot": "sha256-bcc306b33ed5b2f162dfa50d1c1cc81450616dc1cc9be9c827a32a860302d342",
+  "queries": [
+    {
+      "expression": "FROM order JOIN customer ON meta.customer = meta.customer ORDER BY meta.amount DESC",
+      "planRoot": "sha256-00f48c868597cbfb3b42257660a3b532449dd84805f81497a1a75136290dc660",
+      "resultRoot": "sha256-ed061ba514994dccd4b7afaff73e0119bb29cde8c2994d5472ffe2b67f0b9c52",
+      "objectIds": [
+        "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585",
+        "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+        "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed"
+      ],
+      "joinedObjectIds": [
+        [
+          "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3"
+        ],
+        [
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ],
+        [
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ]
+      ]
+    },
+    {
+      "expression": "FROM order JOIN customer ON meta.customer = meta.customer JOIN note ON meta.customer = meta.topic WHERE kind = \"order\" SEARCH \"refund\" ORDER BY meta.amount LIMIT 1",
+      "planRoot": "sha256-c59bbb6680fed8955d8edad53c5a95e846e3bf634809a8d062c67ce13a43522f",
+      "resultRoot": "sha256-84468a570986ca413b44fd2b7ae80da2585e4ddda972dfdb08f5ebd5e6b922a6",
+      "objectIds": [
+        "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed"
+      ],
+      "joinedObjectIds": [
+        [
+          "sha256-90bcf6b145cebc2c3bce52dc1a189f0f19103474c2366594d55a306dc67f8ab9",
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ]
+      ]
+    },
+    {
+      "expression": "FROM * JOIN * ON meta.customer = meta.customer",
+      "planRoot": "sha256-ee836cf6eb5d753d08bf844dd193919ca8f7f049f022c1fecfe501f79ca9a3e0",
+      "resultRoot": "sha256-5a9395c72d2a53a11ddc1c68d2490354408ed6593b340c28ce8ad68f432acaee",
+      "objectIds": [
+        "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+        "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+        "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+        "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b",
+        "sha256-bcad9c7390f6a58c0679acc6069057b5206726b07af06ec2805bbc7631f7c505",
+        "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585"
+      ],
+      "joinedObjectIds": [
+        [
+          "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+          "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ],
+        [
+          "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+          "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585"
+        ],
+        [
+          "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+          "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ],
+        [
+          "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+          "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+          "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b"
+        ],
+        [
+          "sha256-bcad9c7390f6a58c0679acc6069057b5206726b07af06ec2805bbc7631f7c505"
+        ],
+        [
+          "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+          "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585"
+        ]
+      ]
+    },
+    {
+      "expression": "FROM order JOIN invoice ON meta.customer = meta.customer",
+      "planRoot": "sha256-3fb7fd04aa52f33ce57f0dd165dba9159082e0132cf9b45203f8fac97f6e0617",
+      "resultRoot": "sha256-f79446477b01b2b1ac6c0657eb0ac3235f48abd585b0a18cf8692945fea95cf7",
+      "objectIds": [],
+      "joinedObjectIds": []
+    },
+    {
+      "expression": "FROM * ORDER BY meta.rank",
+      "planRoot": "sha256-ae8e9fd4ff26d65c95f110d18ece703fc6780931e5cb3863874ba9c15aebd6ae",
+      "resultRoot": "sha256-95811b5cb9389e7709f4ce4271ff031efb3e392faa7cb71431e44360d93e715d",
+      "objectIds": [
+        "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+        "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+        "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585",
+        "sha256-bcad9c7390f6a58c0679acc6069057b5206726b07af06ec2805bbc7631f7c505",
+        "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+        "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b",
+        "sha256-8359ad95507e52d7cc2711a1259edffedef3045f1bd71a132a2ae5c7fec8633d",
+        "sha256-90bcf6b145cebc2c3bce52dc1a189f0f19103474c2366594d55a306dc67f8ab9"
+      ]
+    },
+    {
+      "expression": "FROM * ORDER BY meta.rank DESC LIMIT 7",
+      "planRoot": "sha256-82d3a8616772416e86d8ea4af83a049bc15f76e2b8c7b060d76a3c64fe220114",
+      "resultRoot": "sha256-462e7e0aad951e127507ca2f405a2eb35f3ff8aed8f45beacb7b36bdd266dd40",
+      "objectIds": [
+        "sha256-b9604ac1fc7ba298ce0ee66263b26a27d5735161e6da1f7a1814ceca6fb2790b",
+        "sha256-452ff95310e0ea7477ea7fda2b774c40d8d945d31b912dd4a86dbcd6c02515ed",
+        "sha256-bcad9c7390f6a58c0679acc6069057b5206726b07af06ec2805bbc7631f7c505",
+        "sha256-bd17a2889e66852d992bed412c399653e0941e3564df7bb43acb4943d5882585",
+        "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+        "sha256-6ff226df148fc2fd684c01a55558151897ac235dc6be1741a78c6373687f7788",
+        "sha256-8359ad95507e52d7cc2711a1259edffedef3045f1bd71a132a2ae5c7fec8633d"
+      ]
+    },
+    {
+      "expression": "FROM customer ORDER BY meta.name ASC LIMIT 2",
+      "planRoot": "sha256-9ecc03ac043952de1cb68f5285ad91a7e55ad90122f09beb144f4c2001732c5c",
+      "resultRoot": "sha256-308443239d4c4744bc7bf8c4c95106f69b69e91af462b5a06f05765d28b4cfcc",
+      "objectIds": [
+        "sha256-62376e73fdeb06f5f555ade623b82806e87eeb43964fd99b8d7c8c03837474b3",
+        "sha256-bcad9c7390f6a58c0679acc6069057b5206726b07af06ec2805bbc7631f7c505"
+      ]
+    }
+  ]
+}
