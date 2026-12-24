@@ -362,7 +362,8 @@ This builds the pack as above. It also writes three files next to it:
 - `knowledge.policy.json`: the policy of the image. It lets the principal
   `docs:reader` search and read.
 - `knolo-mcp.json`: the config of the [MCP server](../mcp/README.md) with the
-  pins of the image. The paths in it are absolute.
+  pins of the image. The paths in it are absolute. The server writes a receipt
+  of each search to `knolo-receipts/` in the same folder.
 
 The command prints the line that starts the server. For Claude Code:
 

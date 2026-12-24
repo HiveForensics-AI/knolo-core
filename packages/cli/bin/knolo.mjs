@@ -33,7 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
-import { writeMcpImage } from './mcp-image.mjs';
+import { isMcpOutput, writeMcpImage } from './mcp-image.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
@@ -806,7 +806,12 @@ async function buildFromConfig(core, { silent = false, mcp = false } = {}) {
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
+  const isDocument = ({ absolutePath }) =>
+    !isMcpOutput(absolutePath, path.resolve(config.output.path));
+  const { docs, skipped } = buildDocsFromFiles(
+    files.filter(isDocument),
+    process.cwd()
+  );
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);

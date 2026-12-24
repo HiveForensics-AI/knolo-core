@@ -82,14 +82,12 @@ test('knolo build --mcp turns files into an image that an agent can search', asy
     await mkdir(path.join(cwd, 'docs'));
     for (const [name, text] of Object.entries(files))
       await writeFile(path.join(cwd, name), text);
-    await writeFile(
-      path.join(cwd, 'knolo.config.json'),
-      JSON.stringify({
-        version: 1,
-        sources: [{ name: 'docs', path: './docs' }],
-        output: { path: './dist/my docs.knolo' },
-      })
-    );
+    const project = JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: './docs' }],
+      output: { path: './dist/my docs.knolo' },
+    });
+    await writeFile(path.join(cwd, 'knolo.config.json'), project);
     const cli = fileURLToPath(new URL('../bin/knolo.mjs', import.meta.url));
     const build = (...args) =>
       execFileSync(process.execPath, [cli, 'build', ...args], {
@@ -156,6 +154,19 @@ test('knolo build --mcp turns files into an image that an agent can search', asy
     const answer = passages.find(({ body }) => body.includes('30 days'));
     assert.equal(answer.section, 'Returns > Refunds');
     assert.ok(answer.from > 100);
+
+    // A project folder as source holds the output too. It does not change it.
+    const root = { version: 1, sources: [{ name: 'all', path: '.' }] };
+    root.output = { path: './out/all.knolo' };
+    await writeFile(path.join(cwd, 'knolo.config.json'), JSON.stringify(root));
+    build('--mcp');
+    const all = await readFile(path.join(cwd, 'out', 'all.v5'));
+    const receipts = path.join(cwd, 'out', 'knolo-receipts', 'mcp');
+    await mkdir(receipts, { recursive: true });
+    await writeFile(path.join(receipts, 'a.json'), '{"a":1}');
+    build('--mcp');
+    assert.deepEqual(await readFile(path.join(cwd, 'out', 'all.v5')), all);
+    await writeFile(path.join(cwd, 'knolo.config.json'), project);
 
     // A new build moves the pin and keeps the settings of the user.
     await writeFile(configPath, JSON.stringify({ ...config, maxHits: 3 }));

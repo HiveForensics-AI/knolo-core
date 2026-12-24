@@ -18,13 +18,35 @@ const POLICY = {
   ],
 };
 
+function filesNextTo(packPath) {
+  const base = packPath.slice(0, -path.extname(packPath).length || undefined);
+  const dir = path.dirname(packPath);
+  return {
+    id: path.basename(base).replace(/[^a-zA-Z0-9_.-]/g, '-'),
+    imagePath: `${base}.v5`,
+    policyPath: `${base}.policy.json`,
+    configPath: path.join(dir, 'knolo-mcp.json'),
+    auditDir: path.join(dir, 'knolo-receipts'),
+  };
+}
+
+/** A source folder can hold the output. Its JSON files are not documents. */
+export function isMcpOutput(file, packPath) {
+  const { policyPath, configPath, auditDir } = filesNextTo(packPath);
+  return (
+    file === policyPath ||
+    file === configPath ||
+    file.startsWith(auditDir + path.sep)
+  );
+}
+
 /**
  * Writes the V5 image, its policy, and the config of the MCP server next to
  * the pack at packPath.
  */
 export async function writeMcpImage(core, docs, packPath) {
-  const base = packPath.slice(0, -path.extname(packPath).length || undefined);
-  const imagePath = `${base}.v5`;
+  const { id, imagePath, policyPath, configPath, auditDir } =
+    filesNextTo(packPath);
   if (imagePath === packPath)
     throw new Error('output.path must not end in .v5 to build for MCP.');
   const objects = docs.flatMap(chunksOf);
@@ -33,17 +55,14 @@ export async function writeMcpImage(core, docs, packPath) {
     policy: POLICY,
     objects,
   });
-  const policyPath = `${base}.policy.json`;
-  const configPath = path.join(path.dirname(packPath), 'knolo-mcp.json');
   writeFileSync(imagePath, image.bytes);
   writeFileSync(policyPath, `${JSON.stringify(POLICY, null, 2)}\n`);
   const sha256 = createHash('sha256').update(image.bytes).digest('hex');
-  const id = path.basename(base).replace(/[^a-zA-Z0-9_.-]/g, '-');
   // The same command as for any other image. It checks the image and the policy
   // and keeps the other settings of an existing config.
   const args = [`sha256:${sha256}`, '--id', id, '--path', imagePath];
   args.push('--policy', policyPath, '--config', configPath);
-  args.push('--audit-dir', path.join(path.dirname(packPath), 'receipts'));
+  args.push('--audit-dir', auditDir);
   await runMountCli(['add', ...args], { core, print: () => {} });
   return { imagePath, configPath, chunkCount: objects.length };
 }
