@@ -288,6 +288,12 @@ const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
@@ -344,6 +350,12 @@ function isBuiltInExotic(value: object): boolean {
   if (hasInternalSlot(BIGINT_VALUE_OF, value)) return true;
   try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not a WeakMap */ }
   try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not a WeakSet */ }
+  if (WEAK_REF_DEREF) {
+    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not a WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value, value); return true; } catch { /* not a FinalizationRegistry */ }
+  }
   try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not a Promise */ }
   if (hasErrorBrand(value)) return true;
   const tag = OBJECT_TO_STRING.call(value);
