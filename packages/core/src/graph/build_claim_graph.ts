@@ -112,12 +112,34 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !hasExoticBrand(value);
 }
 
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+// hasExoticBrand does not know these two, and the prototype of a class would hide them.
+function hasWeakBrand(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try { WEAK_REF_DEREF.call(value as WeakRef<object>); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value as FinalizationRegistry<unknown>, NOOP); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  return false;
+}
+
 // A doc may be an instance of an application class (an ORM row, a parsed page) or come from
 // another realm, as in buildPack. Only its own fields are read, so the prototype does not matter.
 function isDocRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    return !Array.isArray(value) && !hasExoticBrand(value);
+    return (
+      !Array.isArray(value) &&
+      !(Symbol.toStringTag in value) &&
+      !hasExoticBrand(value) &&
+      !hasWeakBrand(value)
+    );
   } catch {
     return false; // A revoked Proxy.
   }
