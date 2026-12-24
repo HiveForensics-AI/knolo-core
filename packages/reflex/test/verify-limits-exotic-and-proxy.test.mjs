@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { verifyReflexImageV1 } from '../dist/index.js';
 
-test('verify limits guard rejects revoked Proxy and stripped WeakRef/FinalizationRegistry', () => {
+test('verifyReflexImageV1 rejects stripped WeakRef, stripped FinalizationRegistry, and revoked Proxy', () => {
   const wr = new WeakRef({});
   Object.setPrototypeOf(wr, null);
   const fr = new FinalizationRegistry(() => {});
   Object.setPrototypeOf(fr, null);
-  assert.doesNotThrow(() => WeakRef.prototype.deref.call(wr));
-  assert.doesNotThrow(() => FinalizationRegistry.prototype.unregister.call(fr, {}));
   const { proxy, revoke } = Proxy.revocable({}, {});
   revoke();
-  assert.throws(() => Array.isArray(proxy), TypeError);
+  assert.throws(() => verifyReflexImageV1(wr));
+  assert.throws(() => verifyReflexImageV1(fr));
+  assert.throws(() => verifyReflexImageV1(proxy));
 });
