@@ -1,16 +1,29 @@
 import Foundation
 import KnoloVerify
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.count == 1 || (arguments.count == 3 && arguments[1] == "--state-root") else {
-  FileHandle.standardError.write(Data("usage: knolo-swift-verify <image.knolo> [--state-root sha256-...]\n".utf8))
-  exit(2)
+func fail(_ message: String, code: Int32) -> Never {
+  FileHandle.standardError.write(Data("\(message)\n".utf8))
+  exit(code)
 }
+
+let usage = "usage: knolo-swift-verify <image> [--state-root sha256-<hex> [--sha256 <hex>]]"
+var arguments = Array(CommandLine.arguments.dropFirst())
+var pins: [String: String] = [:]
+while arguments.count >= 3, ["--state-root", "--sha256"].contains(arguments[arguments.count - 2]) {
+  let value = arguments.removeLast()
+  guard pins.updateValue(value, forKey: arguments.removeLast()) == nil else { fail(usage, code: 2) }
+}
+guard arguments.count == 1, !arguments[0].hasPrefix("--"),
+  pins["--sha256"] == nil || pins["--state-root"] != nil
+else { fail(usage, code: 2) }
+
 do {
-  let image = try KnowledgeImage(verifying: Data(contentsOf: URL(fileURLWithPath: arguments[0])))
-  if arguments.count == 3 && arguments[2] != image.stateRoot {
-    FileHandle.standardError.write(Data("state root mismatch: image has \(image.stateRoot)\n".utf8))
-    exit(1)
+  let data = try Data(contentsOf: URL(fileURLWithPath: arguments[0]))
+  let image: KnowledgeImage
+  if let stateRoot = pins["--state-root"] {
+    image = try KnowledgeImage(verifying: data, stateRoot: stateRoot, sha256: pins["--sha256"])
+  } else {
+    image = try KnowledgeImage(verifying: data)
   }
   print("valid")
   print("stateRoot \(image.stateRoot)")
@@ -19,6 +32,5 @@ do {
   print("objects \(image.objects.count)")
   print("events \(image.eventCount)")
 } catch {
-  FileHandle.standardError.write(Data("invalid: \(error)\n".utf8))
-  exit(1)
+  fail("invalid: \(error)", code: 1)
 }

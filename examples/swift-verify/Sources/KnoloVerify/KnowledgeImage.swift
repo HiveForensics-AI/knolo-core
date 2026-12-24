@@ -25,6 +25,7 @@ public struct KnowledgeImage {
   private static let segmentHeaderSize = 48
   private static let dataStart = 16 + 2 * 128
   private static let maxSegments = 1024
+  private static let maxSegmentSize: UInt64 = 512 * 1024 * 1024
 
   private struct Segment {
     let kind: UInt8
@@ -32,6 +33,24 @@ public struct KnowledgeImage {
     let length: Int
     let digest: String
     let payload: ArraySlice<UInt8>
+  }
+
+  /// Verifies `source` and requires it to be the image named by the pins, as written in a
+  /// pack's `pins.json` or receipt bundle. `sha256` pins the exact file bytes and
+  /// may be given with or without the `sha256-` prefix.
+  public init<Bytes: Sequence>(
+    verifying source: Bytes, stateRoot pinnedStateRoot: String, sha256 pinnedBytes: String? = nil
+  ) throws where Bytes.Element == UInt8 {
+    let data = Array(source)
+    if let pinnedBytes {
+      let expected = pinnedBytes.hasPrefix("sha256-") ? pinnedBytes : "sha256-" + pinnedBytes
+      let actual = Self.hex(SHA256.hash(data: data))
+      guard actual == expected else { throw KnoloError("sha256 mismatch: file has \(actual)") }
+    }
+    try self.init(verifying: data)
+    guard stateRoot == pinnedStateRoot else {
+      throw KnoloError("state root mismatch: image has \(stateRoot)")
+    }
   }
 
   /// Parses `data` and checks every digest. Throws on the first mismatch.
@@ -151,17 +170,17 @@ public struct KnowledgeImage {
       let schema = data[offset + 5]
       let flags = integer(data, offset + 6, 2)
       let payloadLength = integer(data, offset + 8, 8)
-      guard payloadLength <= UInt64(data.count - offset - segmentHeaderSize) else {
+      guard payloadLength <= min(maxSegmentSize, UInt64(data.count - offset - segmentHeaderSize)) else {
         throw KnoloError("invalid segment length")
       }
       guard (1...3).contains(kind) || kind >= 128 else {
         throw KnoloError("unknown required segment \(kind)")
       }
+      guard flags == 0 else {
+        throw KnoloError("unsupported segment flags (VQF-1 compression is not supported)")
+      }
       if kind <= 3 {
         guard schema == 1 else { throw KnoloError("unsupported segment schema") }
-        guard flags == 0 else {
-          throw KnoloError("unsupported segment flags (VQF-1 compression is not supported)")
-        }
         guard !segments.contains(where: { $0.kind == kind }) else {
           throw KnoloError("duplicate required segment")
         }
@@ -169,7 +188,7 @@ public struct KnowledgeImage {
       let start = offset + segmentHeaderSize
       let payload = data[start..<start + Int(payloadLength)]
       let stored = hex(data[offset + 16..<offset + 48])
-      if flags == 0 && stored != digest("segment", payload) {
+      guard stored == digest("segment", payload) else {
         throw KnoloError("segment digest mismatch: \(kind)")
       }
       let length = segmentHeaderSize + Int(payloadLength)
@@ -236,6 +255,8 @@ private struct Fields {
 
   func unsigned(_ name: String) throws -> UInt64 {
     guard case .unsigned(let number) = try value(name) else { throw KnoloError("\(name) is not an unsigned integer") }
+    // `@knolo/core` rejects integers that JavaScript cannot represent exactly.
+    guard number <= 9_007_199_254_740_991 else { throw KnoloError("\(name) exceeds the safe integer range") }
     return number
   }
 
