@@ -126,7 +126,9 @@ function snapshotUint8Array(value: unknown): Uint8Array | null {
 function resolveCodecOptions(options: unknown): IndexLimits {
   if (options === undefined) return codecLimits(undefined);
   if (!isPlainRecord(options)) {
-    throw new TypeError('VQF query-index codec options must be a plain object.');
+    throw new TypeError(
+      'VQF query-index codec options must be a plain object.'
+    );
   }
   const limits = ownField(options, 'limits');
   return codecLimits(limits as VqfQueryIndexCodecLimits | undefined);
@@ -145,10 +147,7 @@ function codecLimits(options?: VqfQueryIndexCodecLimits): IndexLimits {
       : {}),
     ...(rawMaxBytes !== undefined ? { maxBytes: rawMaxBytes as number } : {}),
   };
-  if (
-    Object.is(rawMaxEntries, -0) ||
-    Object.is(rawMaxBytes, -0)
-  ) {
+  if (Object.is(rawMaxEntries, -0) || Object.is(rawMaxBytes, -0)) {
     throw new RangeError('Invalid VQF query-index codec table limit.');
   }
   const table = tableLimits(ownTableOpts);
