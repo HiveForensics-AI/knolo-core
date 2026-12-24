@@ -116,7 +116,12 @@ function copyDefinedOwnFields(
   for (const key of Object.keys(source)) {
     const value = source[key];
     if (value !== undefined) {
-      out[key] = value;
+      Object.defineProperty(out, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
   return out;
