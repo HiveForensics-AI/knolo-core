@@ -124,7 +124,7 @@ function hasWeakBrand(value: object): boolean {
     try { WEAK_REF_DEREF.call(value as WeakRef<object>); return true; } catch { /* not WeakRef */ }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { FINALIZATION_REGISTRY_UNREGISTER.call(value as FinalizationRegistry<unknown>, NOOP); return true; } catch { /* not FinalizationRegistry */ }
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value as FinalizationRegistry<unknown>, {}); return true; } catch { /* not FinalizationRegistry */ }
   }
   return false;
 }
