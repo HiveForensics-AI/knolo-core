@@ -384,25 +384,49 @@ These commands stay local-first:
 
 ## 📁 Expected Project Structure
 
-Example:
+`knolo init` creates this:
 
 ```
-/knowledge
-  mobile.json
-  backend.json
-knolo.config.ts
+my-project/
+  docs/
+    hello.md
+  knolo.config.json
 ```
+
+`knolo build` reads `knolo.config.json` in the current folder and writes the
+pack to `dist/knowledge.knolo`.
 
 ---
 
-## ⚙️ knolo.config.ts Example
+## ⚙️ knolo.config.json Example
 
-```ts
-export default {
-  input: './knowledge',
-  output: './dist/knowledge.knolo',
-};
+```json
+{
+  "version": 1,
+  "sources": [
+    {
+      "name": "docs",
+      "path": "./docs"
+    }
+  ],
+  "output": {
+    "path": "./dist/knowledge.knolo"
+  },
+  "query": {
+    "topK": 5
+  }
+}
 ```
+
+| Field            | Meaning                                                                                                     |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `version`        | Always `1`.                                                                                                 |
+| `sources[].name` | Name of the source. It is also the namespace of its documents. `knolo add <name> <path>` writes this entry. |
+| `sources[].path` | A file or a folder with `.md`, `.txt`, or `.json` files. Subfolders are read too.                           |
+| `output.path`    | Where `knolo build` writes the pack.                                                                        |
+| `query.topK`     | Number of hits of `knolo query` when `--k` is absent. Optional, 5 by default.                               |
+
+Paths start at the current folder. The CLI does not read a `knolo.config.ts`.
 
 ---
 
