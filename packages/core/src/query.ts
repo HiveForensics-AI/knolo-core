@@ -133,7 +133,10 @@ function normalizePlanOptions(opts: QueryOptions, namespace: Iterable<string>, s
 }
 
 export function validateQueryOptions(opts?: QueryOptions): void {
-  if (!opts) return;
+  if (opts) validateOptions(opts, opts.namespace);
+}
+
+function validateOptions(opts: QueryOptions, namespace: QueryOptions["namespace"]): void {
   if (opts.topK !== undefined && (!Number.isInteger(opts.topK) || opts.topK < 1)) {
     throw new Error("query(...): topK must be a positive integer.");
   }
@@ -143,7 +146,7 @@ export function validateQueryOptions(opts?: QueryOptions): void {
   if (opts.requirePhrases !== undefined && (!Array.isArray(opts.requirePhrases) || opts.requirePhrases.some((p) => typeof p !== "string"))) {
     throw new Error("query(...): requirePhrases must be an array of strings when provided.");
   }
-  validateStringOrStringArrayOption("namespace", opts.namespace);
+  validateStringOrStringArrayOption("namespace", namespace);
   validateStringOrStringArrayOption("source", opts.source);
   if (opts.queryExpansion) {
     const qe = opts.queryExpansion;
@@ -322,7 +325,11 @@ function harvestTermPostings(
 }
 
 export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
-  validateQueryOptions(opts);
+  // Read and copy the namespace once. A getter could return another one later, so
+  // the check, the filter, and the look-alike check all use this value.
+  const requested = opts.namespace;
+  const namespaces = Array.isArray(requested) ? requested.slice() : requested;
+  validateOptions(opts, namespaces);
   const topK = opts.topK ?? 10;
   const planHash = (opts as QueryOptions & { __planHash?: string }).__planHash;
   const minScore = Number.isFinite(opts.minScore) ? Math.max(0, opts.minScore as number) : 0;
@@ -372,7 +379,6 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   const requiredPhrases: string[][] = [...quoted, ...extraReq];
 
-  const namespaces = typeof opts.namespace === "string" ? [opts.namespace] : opts.namespace?.slice();
   const namespaceFilter = normalizeNamespaceFilter(namespaces);
   const excludedNamespaces = findLookalikeNamespaces(pack, namespaces);
   const sourceFilter = normalizeSourceFilter(opts.source);
@@ -820,12 +826,13 @@ function normalizeNamespaceFilter(input?: string | string[]): Set<string> {
  * (pizza) differ by a mark that it drops, C# and C+ by punctuation. When the
  * pack has a requested namespace, return the other names with its folded form.
  */
-function findLookalikeNamespaces(pack: Pack, requested: string[] = []): Set<string> {
+function findLookalikeNamespaces(pack: Pack, requested: string | string[] = []): Set<string> {
   const lookalikes = new Set<string>();
-  if (requested.length === 0 || !pack.namespaces) return lookalikes;
+  const names = typeof requested === "string" ? [requested] : requested;
+  if (names.length === 0 || !pack.namespaces) return lookalikes;
   // Case and width do not tell namespaces apart: "Docs" still finds "docs".
   const key = (name: string) => name.normalize("NFKC").toLowerCase();
-  const wanted = new Set(requested.map(key));
+  const wanted = new Set(names.map(key));
   const folded = new Set<string>();
   for (const name of new Set(pack.namespaces)) {
     if (typeof name !== "string") continue;

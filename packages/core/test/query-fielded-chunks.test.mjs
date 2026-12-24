@@ -102,3 +102,44 @@ test('a namespace filter still ignores case, width, accents and punctuation', as
   assert.deepEqual(found('creme/brulee'), ['Crème brûlée']);
   assert.deepEqual(found('kitchen'), []);
 });
+
+test('query() reads and copies the namespace option once', async () => {
+  const pack = await mount([
+    { namespace: 'ビザ', text: 'fee table' },
+    { namespace: 'ピザ', text: 'fee table for the kitchen' },
+  ]);
+  // Each read gives another value, as a getter on a shared object can do.
+  const later = ['ピザ', 'other', undefined, 7];
+  let reads = 0;
+  const changing = {
+    ...options,
+    get namespace() {
+      reads += 1;
+      return reads === 1 ? 'ビザ' : later[(reads - 2) % later.length];
+    },
+  };
+  assert.deepEqual(
+    query(pack, 'fee', changing).map((hit) => hit.namespace),
+    ['ビザ']
+  );
+  assert.equal(reads, 1);
+
+  let items = 0;
+  const list = Object.defineProperty([], 0, {
+    enumerable: true,
+    get: () => (items++ === 0 ? 'ビザ' : 'ピザ'),
+  });
+  assert.deepEqual(
+    query(pack, 'fee', { ...options, namespace: list }).map(
+      (hit) => hit.namespace
+    ),
+    ['ビザ']
+  );
+  assert.equal(items, 1);
+
+  // The value that was read is still checked.
+  assert.throws(
+    () => query(pack, 'fee', { namespace: 7 }),
+    /namespace must be a string/
+  );
+});
