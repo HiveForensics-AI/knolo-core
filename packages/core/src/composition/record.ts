@@ -241,6 +241,10 @@ export type CompositionVerification =
 
 export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]): Digest {
   const items = requireDenseArray(files, 'files');
+  if (items.length > COMPOSITION_MAX_FILES) {
+    throw new CompositionError('COMPOSITION_INVALID', `files accepts at most ${COMPOSITION_MAX_FILES} entries.`, 'files');
+  }
+  const seen = new Set<string>();
   const rows = items.map((file, index) => {
     if (!isPlainObject(file)) {
       throw new CompositionError('COMPOSITION_INVALID', `files[${index}] must be an object.`, 'files');
@@ -249,6 +253,10 @@ export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]
     if (!validRelativePath(filePath)) {
       throw new CompositionError('COMPOSITION_INVALID', `files[${index}].path is invalid.`, 'files');
     }
+    if (seen.has(filePath)) {
+      throw new CompositionError('COMPOSITION_DUPLICATE', `files repeats ${filePath}.`, 'files');
+    }
+    seen.add(filePath);
     return { path: filePath, sha256: requireDigest(ownField(file, 'sha256'), `files[${index}].sha256`) };
   });
   rows.sort((left, right) => compareUtf16(left.path, right.path));
