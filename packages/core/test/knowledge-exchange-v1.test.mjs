@@ -644,3 +644,35 @@ test('KIP-0028 replay claim reports a full or failing replay cache as such, not 
     /ENOSPC/
   );
 });
+
+test('KIP-0028 exchange verifiers call resolveKey and verifySignature on their own options', async () => {
+  const fx = await makeExchangeFixture();
+  const offer = createKnowledgeExchangeOfferV1({
+    sender: 'agent-a',
+    recipient: 'agent-b',
+    artifactKind: 'knowledge-image',
+    sha256: fx.described.sha256,
+    stateRoot: fx.described.stateRoot,
+    sizeBytes: fx.described.sizeBytes,
+    algorithm: 'test',
+    nonce: Uint8Array.from([41, 42, 43, 44]),
+    issuedAt: 100,
+    expiresAt: 300,
+  });
+  offer.signature = Uint8Array.from([1]);
+  const host = {
+    now: 150,
+    expectedRecipient: 'agent-b',
+    keys: new Map([['agent-a', Uint8Array.from([1])]]),
+    verified: 0,
+    resolveKey(principal) {
+      return this.keys.get(principal);
+    },
+    async verifySignature(_algorithm, key, _message, signature) {
+      this.verified += 1;
+      return key[0] === signature[0];
+    },
+  };
+  await verifyKnowledgeExchangeOfferV1(offer, host);
+  assert.equal(host.verified, 1);
+});

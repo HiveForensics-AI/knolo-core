@@ -25,6 +25,7 @@ import {
   type KnowledgeSyncRequestV1,
   type KnowledgeSyncResponseV1,
 } from './knowledge_sync_protocol_v5.js';
+import { callOnHost } from './utils/host_callback.js';
 
 // String() throws for a null-prototype object; keep the intended error.
 function describeValue(value: unknown): string {
@@ -385,7 +386,7 @@ function snapshotExchangeOptions<
   for (const key of ['now', 'resolveKey', 'verifySignature', 'expectedKeyringRoot']) {
     if (hasOwn(optRecord, key)) {
       Object.defineProperty(verificationOptions, key, {
-        value: optRecord[key],
+        value: callOnHost(optRecord[key], options),
         enumerable: true,
         writable: true,
         configurable: true,
