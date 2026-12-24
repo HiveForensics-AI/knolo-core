@@ -103,9 +103,9 @@ function extractEncodeOptions(options: VqfObjectCodecOptions): {
   };
 }
 
-function extractDecodeLimits(
-  options: { limits?: VqfObjectCodecLimits }
-): VqfObjectCodecLimits {
+function extractDecodeLimits(options: {
+  limits?: VqfObjectCodecLimits;
+}): VqfObjectCodecLimits {
   if (!isPlainObject(options)) {
     throw new RangeError('Invalid VQF object codec options.');
   }
