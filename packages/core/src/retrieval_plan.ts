@@ -5,7 +5,11 @@ export type RetrievalPlan = {
   version: 'retrieval-v4.0';
   analyzer?: { id: string; digest: string };
   normalize: string;
-  scope: { namespace?: string[]; source?: string[]; requiredPhrases?: string[][] };
+  scope: {
+    namespace?: string[];
+    source?: string[];
+    requiredPhrases?: string[][];
+  };
   generate: string[];
   constrain: string[];
   expand: { enabled: boolean; graph: boolean };
@@ -168,9 +172,13 @@ function canonicalizePlanValue(
   value: unknown,
   seen: Set<object>,
   depth: number,
-  omitKeys?: ReadonlySet<string>,
+  omitKeys?: ReadonlySet<string>
 ): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return value;
   }
   if (typeof value === 'number') {
@@ -185,7 +193,9 @@ function canonicalizePlanValue(
     typeof value === 'symbol' ||
     typeof value === 'bigint'
   ) {
-    throw new TypeError(`Retrieval plan contains unsupported ${typeof value} value.`);
+    throw new TypeError(
+      `Retrieval plan contains unsupported ${typeof value} value.`
+    );
   }
   if (typeof value !== 'object') {
     throw new TypeError('Retrieval plan contains unsupported value.');
@@ -206,22 +216,30 @@ function canonicalizePlanValue(
       const out: unknown[] = new Array(len);
       for (let i = 0; i < len; i += 1) {
         if (value.length !== len) {
-          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+          throw new TypeError(
+            'Retrieval plan array mutated during canonicalization.'
+          );
         }
         if (!hasOwn(value, i)) {
           throw new TypeError('Retrieval plan contains sparse array.');
         }
         const item = value[i];
         if (value.length !== len) {
-          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+          throw new TypeError(
+            'Retrieval plan array mutated during canonicalization.'
+          );
         }
         out[i] = canonicalizePlanValue(item, seen, depth + 1);
         if (value.length !== len) {
-          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+          throw new TypeError(
+            'Retrieval plan array mutated during canonicalization.'
+          );
         }
       }
       if (value.length !== len) {
-        throw new TypeError('Retrieval plan array mutated during canonicalization.');
+        throw new TypeError(
+          'Retrieval plan array mutated during canonicalization.'
+        );
       }
       return out;
     }
@@ -244,7 +262,8 @@ function canonicalizePlanValue(
       if (omitKeys?.has(key)) {
         continue;
       }
-      const entry = key === 'toJSON' && hasOwnToJson ? ownToJsonValue : value[key];
+      const entry =
+        key === 'toJSON' && hasOwnToJson ? ownToJsonValue : value[key];
       if (entry !== undefined) {
         Object.defineProperty(cloned, key, {
           value: canonicalizePlanValue(entry, seen, depth + 1),
@@ -275,13 +294,17 @@ function serializeCanonicalJson(value: unknown): string {
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
   return `{${keys
-    .map((key) => `${JSON.stringify(key)}:${serializeCanonicalJson(record[key])}`)
+    .map(
+      (key) => `${JSON.stringify(key)}:${serializeCanonicalJson(record[key])}`
+    )
     .join(',')}}`;
 }
 
 const ROOT_OMIT_KEYS = new Set(['planHash']);
 
-export function createRetrievalPlan(input: Omit<RetrievalPlan, 'planHash'>): RetrievalPlan {
+export function createRetrievalPlan(
+  input: Omit<RetrievalPlan, 'planHash'>
+): RetrievalPlan {
   if (!isPlainRecord(input)) {
     throw new TypeError('Retrieval plan input must be a plain object.');
   }
@@ -289,8 +312,11 @@ export function createRetrievalPlan(input: Omit<RetrievalPlan, 'planHash'>): Ret
     input,
     new Set<object>(),
     0,
-    ROOT_OMIT_KEYS,
+    ROOT_OMIT_KEYS
   ) as Omit<RetrievalPlan, 'planHash'>;
   const canonical = serializeCanonicalJson(snapshot);
-  return { ...snapshot, planHash: `sha256-${sha256Hex(getTextEncoder().encode(canonical))}` };
+  return {
+    ...snapshot,
+    planHash: `sha256-${sha256Hex(getTextEncoder().encode(canonical))}`,
+  };
 }
