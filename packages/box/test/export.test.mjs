@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import {
   mkdtemp,
   mkdir,
@@ -12,6 +13,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
 import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
@@ -38,7 +40,7 @@ function quietEnv() {
   return env;
 }
 
-async function builtBox({ skill = CLEAN, memory } = {}) {
+async function builtBox({ skill = CLEAN, memory, transcript } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
   const skills = path.join(home, 'skills', 'refund-notes');
   await mkdir(skills, { recursive: true });
@@ -47,6 +49,23 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
   if (memory) {
     await mkdir(path.join(memoryRoot, 'topics'), { recursive: true });
     await writeFile(path.join(memoryRoot, 'topics', 'note.md'), memory);
+  }
+  const transcriptsRoot = path.join(home, 'sessions');
+  if (transcript) {
+    const session = path.join(transcriptsRoot, 's-test');
+    await mkdir(session, { recursive: true });
+    await writeFile(
+      path.join(session, 'summary.json'),
+      JSON.stringify({
+        agent_name: 'box',
+        generated_title: 'test session',
+        updated_at: '2026-11-12T00:00:00.000Z',
+      })
+    );
+    await writeFile(
+      path.join(session, 'chat_history.jsonl'),
+      `${JSON.stringify({ type: 'user', content: transcript })}\n`
+    );
   }
   const output = path.join(home, 'box');
   const config = {
@@ -58,7 +77,7 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
       files: { roots: [] },
       skills: { roots: [path.join(home, 'skills')] },
       memory: { roots: memory ? [memoryRoot] : [] },
-      transcripts: { roots: [] },
+      transcripts: { roots: transcript ? [transcriptsRoot] : [] },
     },
   };
   await buildBox(config);
@@ -456,6 +475,75 @@ test('a private scope is refused unless the flag records it', async () => {
     const source = await readFile(path.join(output, 'memory.v5'));
     const copy = await readFile(path.join(out, 'memory.v5'));
     assert.deepEqual(copy, source);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('reusing a private export directory cannot produce a misleading shareable report', async () => {
+  const { home, configPath } = await builtBox({
+    memory: 'A private memory note.\n',
+    transcript: 'A private session turn.',
+  });
+  const bin = fileURLToPath(new URL('../bin/knolo-box.mjs', import.meta.url));
+  try {
+    for (const scope of ['memory', 'transcripts']) {
+      const out = path.join(home, `export-${scope}`);
+      const name = `${scope}.v5`;
+      const base = [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        out,
+        '--license',
+        'MIT',
+      ];
+      const run = (...args) =>
+        spawnSync(process.execPath, [bin, ...base, ...args], {
+          cwd: home,
+          env: quietEnv(),
+          encoding: 'utf8',
+        });
+      const allowed = run('--scope', scope, '--allow-private');
+      assert.equal(allowed.status, 0, allowed.stderr);
+      const oldImage = await readFile(path.join(out, name));
+      const oldReport = await readFile(path.join(out, 'export-report.json'));
+
+      for (const args of [[], ['--scope', 'skills', '--allow-private']]) {
+        const refused = run(...args);
+        assert.notEqual(
+          refused.status,
+          0,
+          'a private image would remain behind'
+        );
+        assert.ok(refused.stderr.includes(name), refused.stderr);
+        assert.match(refused.stderr, /different|new|another/i);
+        assert.deepEqual((await readdir(out)).sort(), [
+          'export-report.json',
+          name,
+        ]);
+        assert.deepEqual(await readFile(path.join(out, name)), oldImage);
+        assert.deepEqual(
+          await readFile(path.join(out, 'export-report.json')),
+          oldReport
+        );
+      }
+
+      // Explicitly including the prior private scope still permits a repeat export.
+      const repeat = run(
+        '--scope',
+        'skills',
+        '--scope',
+        scope,
+        '--allow-private'
+      );
+      assert.equal(repeat.status, 0, repeat.stderr);
+      assert.deepEqual(
+        JSON.parse(repeat.stdout).images.map((item) => item.scope),
+        ['skills', scope]
+      );
+    }
   } finally {
     await rm(home, { recursive: true, force: true });
   }
