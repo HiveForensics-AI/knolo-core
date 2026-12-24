@@ -4,6 +4,7 @@ import {
   KarError,
   createKarProjectionSession,
   evaluateKar,
+  validateKarPlan,
 } from '../dist/experimental/kar/index.js';
 import { prepareImage } from '../dist/experimental/kar/graph.js';
 
@@ -91,4 +92,47 @@ test('evaluateKar bounds plan DAG expansion and rejects -0 numbers and huge spar
     plan: { version: 1, list: new Array(10_000_000) },
   });
   assert.equal(sparseRes.status, 'PLAN_INVALID');
+});
+
+test('evaluateKar accepts a valid plan that lists more than 25,000 evidence ids', () => {
+  const { session } = makeProjectionSession();
+  const ids = Array.from(
+    { length: 30_000 },
+    (_, i) => `x${String(i).padStart(6, '0')}`
+  );
+  const plan = {
+    version: 1,
+    anchor: { mode: 'supplied', witness: [{ nodeId: 'n1' }] },
+    frontierMap: { supports: 'F_S' },
+    depth: 1,
+    cardinalityBound: 1,
+    coverageMode: 'requirements',
+    requirements: { F_S: ['r1'], F_O: [], F_Q: [], F_A: [], F_T: [] },
+    floors: { F_S: '0', F_O: '0', F_Q: '0', F_A: '0', F_T: '0' },
+    profile: 'minimum-cover',
+    asOf: '2026-01-01',
+    minAuthority: null,
+    bounds: {
+      maxAnchorNodes: 10,
+      maxClosureNodes: 10,
+      maxClosureEdges: 10,
+      maxFrontierEvidence: 50_000,
+      maxRequirementsPerFrontier: 10,
+      maxEvidenceBindings: 50_000,
+      maxCoverVisits: 1_000,
+    },
+    lexical: { frontier: 'F_S', evidenceIds: ['e1', ...ids] },
+  };
+  assert.equal(validateKarPlan(plan).ok, true);
+  const result = evaluateKar(session, { proposition: 'Refund?', plan });
+  // The image has none of the other ids, which is a finding about the graph,
+  // not about the plan.
+  assert.equal(result.status, 'GRAPH_NOT_BOUND');
+  assert.deepEqual(result.plan?.lexical, plan.lexical);
+
+  // Every object needs the slow plain-object checks, so 25,000 is still the limit for them.
+  const witness = new Array(25_000).fill({ nodeId: 'n1' });
+  const objects = { ...plan, anchor: { mode: 'supplied', witness } };
+  assert.equal(validateKarPlan(objects).ok, true);
+  assert.equal(evaluateKar(session, { proposition: 'Refund?', plan: objects }).status, 'PLAN_INVALID');
 });
