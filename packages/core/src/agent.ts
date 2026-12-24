@@ -72,6 +72,13 @@ const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -118,7 +125,13 @@ function isExoticBuiltinObject(value: object): boolean {
     hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
     hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
     hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
-    hasIntrinsicSlot(PROMISE_THEN, value)
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(
+      FINALIZATION_REGISTRY_UNREGISTER,
+      value,
+      FINALIZATION_REGISTRY_PROBE
+    )
   );
 }
 

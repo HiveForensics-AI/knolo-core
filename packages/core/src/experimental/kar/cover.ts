@@ -25,6 +25,12 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const PROMISE_THEN = Promise.prototype.then;
 const DATE_GET_TIME = Date.prototype.getTime;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
@@ -205,6 +211,22 @@ function hasBuiltinBrand(value: object): boolean {
       return true;
     } catch {
       // not DataView
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not FinalizationRegistry
     }
   }
   return false;

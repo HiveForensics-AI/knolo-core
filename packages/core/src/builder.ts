@@ -148,6 +148,9 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
     value === Set.prototype ||
     value === WeakMap.prototype ||
     value === WeakSet.prototype ||
+    (typeof WeakRef === 'function' && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === 'function' &&
+      value === FinalizationRegistry.prototype) ||
     value === Promise.prototype ||
     value === Error.prototype ||
     value === ArrayBuffer.prototype

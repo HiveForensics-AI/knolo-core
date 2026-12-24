@@ -28,6 +28,13 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -71,7 +78,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
     hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
     hasIntrinsicSlot(PROMISE_THEN, value) ||
-    hasIntrinsicSlot(ERROR_STACK, value)
+    hasIntrinsicSlot(ERROR_STACK, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(
+      FINALIZATION_REGISTRY_UNREGISTER,
+      value,
+      FINALIZATION_REGISTRY_PROBE
+    )
   ) {
     return false;
   }

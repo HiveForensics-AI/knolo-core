@@ -8,7 +8,9 @@ import {
 } from './claim_graph.js';
 import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 // The subject is lazy so it ends at the first "is" or "are". A greedy subject
 // would run on to the last one: "Paris is a city that is in France." gave the
@@ -17,10 +19,24 @@ const DEF_RE = /^([A-Za-z0-9 _-]{2,80}?)\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
 const WIKI_RE = /\[\[([^\]]{1,200})\]\]/g;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/gm;
-const STOPWORDS = new Set(['a', 'an', 'and', 'or', 'the', 'it', 'they', 'this', 'that', 'these', 'those']);
+const STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'or',
+  'the',
+  'it',
+  'they',
+  'this',
+  'that',
+  'these',
+  'those',
+]);
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJECT_TO_STRING = Object.prototype.toString;
-const ERROR_IS_ERROR = (Error as unknown as { isError?: (value: unknown) => boolean }).isError;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return HAS_OWN.call(value, key);
@@ -36,7 +52,12 @@ function hasErrorBrand(value: object): boolean {
   }
   if (hasOwn(value, Symbol.toStringTag)) return false;
   const proto = Object.getPrototypeOf(value);
-  if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) return false;
+  if (
+    proto !== null &&
+    proto !== Object.prototype &&
+    Symbol.toStringTag in value
+  )
+    return false;
   try {
     return OBJECT_TO_STRING.call(value) === '[object Error]';
   } catch {
@@ -81,7 +102,9 @@ export function buildClaimGraph(
       !Number.isSafeInteger(rawMaxEdges) ||
       rawMaxEdges < 1
     ) {
-      throw new RangeError('Claim graph maxEdgesPerDoc must be a positive safe integer.');
+      throw new RangeError(
+        'Claim graph maxEdgesPerDoc must be a positive safe integer.'
+      );
     }
     maxEdgesPerDoc = rawMaxEdges;
   }
@@ -109,7 +132,9 @@ export function buildClaimGraph(
     }
     const heading = ownField(doc, 'heading');
     if (heading !== undefined && typeof heading !== 'string') {
-      throw new TypeError('Claim graph doc heading must be a string when provided.');
+      throw new TypeError(
+        'Claim graph doc heading must be a string when provided.'
+      );
     }
     snapshots.push({ text, id, heading });
   }
@@ -127,7 +152,14 @@ export function buildClaimGraph(
     const local: ClaimEdge[] = [];
 
     for (const m of text.matchAll(MD_LINK_RE)) {
-      addEdge(local, nodeById, normalizeLabel(m[1]), 'ref', normalizeLabel(m[2]), [i]);
+      addEdge(
+        local,
+        nodeById,
+        normalizeLabel(m[1]),
+        'ref',
+        normalizeLabel(m[2]),
+        [i]
+      );
     }
 
     for (const m of text.matchAll(WIKI_RE)) {
@@ -140,7 +172,14 @@ export function buildClaimGraph(
       const headingStart = h.index ?? 0;
       const sentence = firstSentenceAfter(text, headingStart + h[0].length);
       if (sentence) {
-        addEdge(local, nodeById, headingLabel, 'defined_as', normalizeLabel(sentence), [i]);
+        addEdge(
+          local,
+          nodeById,
+          headingLabel,
+          'defined_as',
+          normalizeLabel(sentence),
+          [i]
+        );
       }
     }
 
@@ -157,14 +196,21 @@ export function buildClaimGraph(
     for (const edge of local.slice(0, maxEdgesPerDoc)) {
       const existing = edgeById.get(edge.id);
       if (existing) {
-        existing.evidence = canonicalEvidence([...(existing.evidence ?? []), ...(edge.evidence ?? [])]);
+        existing.evidence = canonicalEvidence([
+          ...(existing.evidence ?? []),
+          ...(edge.evidence ?? []),
+        ]);
       } else {
         edgeById.set(edge.id, edge);
       }
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function addEdge(
@@ -211,7 +257,10 @@ function sliceUtf16Safe(text: string, maxLen: number): string {
 }
 
 function firstSentenceAfter(text: string, startIdx: number): string {
-  const tail = text.slice(startIdx).replace(/^[^\n]*\n+/, '').trim();
+  const tail = text
+    .slice(startIdx)
+    .replace(/^[^\n]*\n+/, '')
+    .trim();
   if (!tail) return '';
   const first = splitSentences(tail)[0] ?? '';
   return sliceUtf16Safe(first, 240);
