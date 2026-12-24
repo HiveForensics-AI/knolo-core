@@ -71,11 +71,15 @@ export function createPackFingerprint(
 
   let hash = 2166136261;
   hash = hashFnv1aText(hash, String(version));
+  hash = hashFnv1aText(hash, `:${docIds.length}:`);
   for (let i = 0; i < docIds.length; i += 1) {
-    hash = hashFnv1aText(hash, docIds[i]);
+    const id = docIds[i];
+    hash = hashFnv1aText(hash, `${id.length}:${id}:`);
   }
+  hash = hashFnv1aText(hash, `${blocks.length}:`);
   for (let i = 0; i < blocks.length; i += 1) {
-    hash = hashFnv1aText(hash, blocks[i]);
+    const block = blocks[i];
+    hash = hashFnv1aText(hash, `${block.length}:${block}:`);
   }
   return `fnv1a-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
