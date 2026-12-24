@@ -222,6 +222,30 @@ test('V5 EQL rejects unsupported or unbounded expressions', () => {
   );
 });
 
+test('V5 query results keep their plan when the caller reuses the plan object', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['refund policy', 'shipping policy'].map((text, page) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { page },
+    })),
+  });
+  const plan = parseKnowledgeQueryV5(
+    'FROM chunk WHERE meta.page = 0 SEARCH "refund"'
+  );
+  const expected = queryKnowledgeImageV5(image, structuredClone(plan));
+  const first = queryKnowledgeImageV5(image, plan);
+
+  plan.search = 'shipping';
+  plan.filters[0].value = 1;
+  const second = queryKnowledgeImageV5(image, plan);
+  assert.deepEqual(first, expected);
+  assert.equal(second.plan.search, 'shipping');
+  assert.equal(second.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, first);
+  verifyKnowledgeQueryResultV5(image, second);
+});
+
 test('V5 EQL ordering is deterministic with an object-id tie break', () => {
   const image = createKnowledgeImageV5({
     objects: [

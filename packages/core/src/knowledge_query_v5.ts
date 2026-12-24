@@ -278,7 +278,7 @@ export function queryKnowledgeImageV5(
   return {
     version: 1,
     stateRoot: image.stateRoot,
-    plan,
+    plan: copyPlanValue(plan),
     planRoot,
     hits,
     resultRoot,
@@ -317,6 +317,23 @@ export function verifyKnowledgeQueryResultV5(
   ) {
     throw new Error('V5 query result root mismatch.');
   }
+}
+
+/** Copy a plan, so a caller can change and reuse its own object. */
+function copyPlanValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyPlanValue) as T;
+  if (!value || typeof value !== 'object' || value instanceof Uint8Array)
+    return value;
+  const copy = Object.create(Object.getPrototypeOf(value)) as T;
+  for (const [key, item] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      value: copyPlanValue(item),
+      writable: true,
+    });
+  }
+  return copy;
 }
 
 type Token = { type: 'word' | 'string' | 'equals'; value: string };
