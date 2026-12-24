@@ -395,13 +395,22 @@ function selectorMatches(
   return true;
 }
 
+/** Selectors and rules compare metadata as text. CBOR integers decode as bigint. */
+function metadataText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'bigint' || typeof value === 'boolean')
+    return String(value);
+  return undefined;
+}
+
 function toEvidenceObject(
   object: KnowledgeObjectV1,
   text: string
 ): EvidenceObject {
   const meta: Record<string, string> = {};
-  for (const [key, value] of Object.entries(object.meta)) {
-    if (typeof value === 'string') {
+  for (const [key, raw] of Object.entries(object.meta)) {
+    const value = metadataText(raw);
+    if (value !== undefined) {
       Object.defineProperty(meta, key, {
         value,
         enumerable: true,
