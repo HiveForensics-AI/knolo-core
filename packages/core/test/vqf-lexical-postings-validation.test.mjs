@@ -16,9 +16,10 @@ test('createLegacyLexicalPostingsReader validates Uint32Array via intrinsic slot
     `new Uint32Array([${Array.from(encoded).join(',')}])`
   );
   const crossReader = createLegacyLexicalPostingsReader(crossRealm);
-  assert.deepEqual([...crossReader.read(1)], [
-    { blockId: 0, positions: [0, 3], termFrequency: 2 },
-  ]);
+  assert.deepEqual(
+    [...crossReader.read(1)],
+    [{ blockId: 0, positions: [0, 3], termFrequency: 2 }]
+  );
 
   // Forged Uint32Array prototype and detached ArrayBuffer must be rejected.
   const forged = Object.create(Uint32Array.prototype);
