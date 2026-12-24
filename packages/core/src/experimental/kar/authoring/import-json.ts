@@ -1,6 +1,7 @@
 import { CEG_IMPORT_MAP_FORMAT, CEG_SOURCE_VERSION } from './constants.js';
 import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import { canonicalCegSource, type CegEvidenceSelector, type CegSourceV1 } from './model.js';
+import { hasBuiltInSlot } from '../../../utils/builtin_slots.js';
 
 export function importJsonGraph(
   input: unknown,
@@ -270,37 +271,8 @@ function valueAt(input: unknown, path: string): unknown {
   return cursor;
 }
 
-const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
-const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const WEAK_PROBE: object = {};
-const NOOP = (): void => {};
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
 const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
-
-function hasInternalSlot(fn: (() => unknown) | undefined, value: object): boolean {
-  if (!fn) return false;
-  try {
-    Reflect.apply(fn, value, []);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function hasErrorBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
@@ -315,50 +287,12 @@ function hasErrorBrand(value: object): boolean {
   }
 }
 
-function hasBuiltinBrand(value: object): boolean {
-  if (hasErrorBrand(value)) return true;
-  for (const fn of [
-    MAP_SIZE_GETTER,
-    SET_SIZE_GETTER,
-    ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-    SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-    REGEXP_SOURCE_GETTER,
-    DATE_VALUE_OF,
-    NUMBER_VALUE_OF,
-    STRING_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    BIGINT_VALUE_OF,
-  ]) {
-    if (hasInternalSlot(fn, value)) return true;
-  }
-  try {
-    Reflect.apply(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    Reflect.apply(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  return false;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
     if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-    return !hasBuiltinBrand(value);
+    return !hasErrorBrand(value) && !hasBuiltInSlot(value);
   } catch {
     return false;
   }
