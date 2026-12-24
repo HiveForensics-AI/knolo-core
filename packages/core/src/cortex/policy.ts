@@ -199,6 +199,7 @@ const ALLOWED_POLICY_KEYS = new Set<string>([
   'requireCitations',
   'allowSemanticRerank',
   'allowAbstain',
+  'allowPartialMatch',
 ]);
 
 function assertPolicyObject(value: unknown): Record<string, unknown> {
@@ -256,6 +257,7 @@ export function resolveCortexPolicy(
     requireCitations: ownFieldOrDefault(record, 'requireCitations'),
     allowSemanticRerank: ownFieldOrDefault(record, 'allowSemanticRerank'),
     allowAbstain: ownFieldOrDefault(record, 'allowAbstain'),
+    allowPartialMatch: ownField(record, 'allowPartialMatch'),
   } as CortexPolicyV1;
   return validateCortexPolicy(policy);
 }
@@ -274,6 +276,10 @@ export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
     'allowSemanticRerank'
   ) as boolean;
   const allowAbstain = ownField(record, 'allowAbstain') as boolean;
+  const partialMatch = ownField(record, 'allowPartialMatch');
+  const allowPartialMatch = (
+    partialMatch === undefined ? false : partialMatch
+  ) as boolean;
   assertInteger(maxRounds, 1, CORTEX_LIMITS.maxRounds, 'maxRounds');
   assertInteger(
     maxCandidatesPerRound,
@@ -290,6 +296,7 @@ export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
   assertBoolean(requireCitations, 'requireCitations');
   assertBoolean(allowSemanticRerank, 'allowSemanticRerank');
   assertBoolean(allowAbstain, 'allowAbstain');
+  assertBoolean(allowPartialMatch, 'allowPartialMatch');
   return {
     maxRounds,
     maxCandidatesPerRound,
@@ -297,6 +304,8 @@ export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
     requireCitations,
     allowSemanticRerank,
     allowAbstain,
+    // Left out when it is off, so the traces of a default policy stay the same.
+    ...(allowPartialMatch ? { allowPartialMatch } : {}),
   };
 }
 

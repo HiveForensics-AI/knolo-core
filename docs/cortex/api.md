@@ -91,6 +91,8 @@ Across rounds, the first selection of an id is kept. The final evidence is sorte
 
 Semantic rerank applies only to a V4 pack that already stores vectors. It needs `allowSemanticRerank: true` and a `queryEmbedding`.
 
+`SEARCH` needs every word in the same chunk, so a whole question such as `How do refunds work?` rarely finds anything in a V5 image. With `allowPartialMatch: true` a V5 round looks for the words of the question as whole words, leaves out words such as `how` and `do`, and takes every chunk that has at least one of the others. It uses the first 64 different words. A part of a word does not count, so `refund` misses a chunk that only has `refunds`, which `SEARCH` finds. Chunks with more of the words come first, then chunks with a word in the first line or the file name. When no chunk has any of them, the round runs the `SEARCH` above. The `planRoot` of the round commits to the query that ran.
+
 A host retriever replaces built-in retrieval:
 
 ```ts
@@ -111,6 +113,7 @@ Each id must already exist on the mounted image: `block:<n>` for a V4 pack, the 
 | `requireCitations` | `true` | Boolean |
 | `allowSemanticRerank` | `false` | Boolean |
 | `allowAbstain` | `true` | Boolean |
+| `allowPartialMatch` | absent | Boolean. For V5 images, see [Retrieval](#retrieval). The trace records it only when it is `true`. |
 
 `CORTEX_LIMITS` also fixes a question at 4000 characters, an excerpt at 500, answer text at 8000, and a model reason at 500. The resolved policy is stored in the trace. Verification replays with that policy.
 
