@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -8,6 +10,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -344,6 +347,71 @@ test('watch follows a removed root that returns after a quiet period without pol
     await watcher.stop();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('watch limits do not turn zero debounce into a scan loop, and retries catch missed edits', async (t) => {
+  const home = await tempHome();
+  const { topic, config } = await memoryBox(home);
+  await buildBox(config);
+  let limited = true;
+  let checks = 0;
+  const attempts = { parent: 0, root: 0 };
+  const handles = new Set();
+  const stub = t.mock.method(fs, 'watch', (_dir, { recursive }) => {
+    attempts[recursive ? 'root' : 'parent']++;
+    // Linux can throw at registration. macOS can return a handle first,
+    // then report the limit before any change event.
+    if (limited && !recursive) {
+      throw Object.assign(new Error('watch limit'), { code: 'ENOSPC' });
+    }
+    const handle = new EventEmitter();
+    handles.add(handle);
+    handle.close = () => handles.delete(handle);
+    if (limited) {
+      queueMicrotask(() =>
+        handle.emit(
+          'error',
+          Object.assign(new Error('files'), { code: 'EMFILE' })
+        )
+      );
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  const watcher = startWatch(config, {
+    debounceMs: 0,
+    now() {
+      checks++;
+      return new Date();
+    },
+  });
+  try {
+    await waitFor(() => checks > 0, 'initial check');
+    await delay(200);
+    assert.equal(checks, 1);
+    assert.deepEqual(attempts, { parent: 1, root: 1 });
+    assert.equal(handles.size, 0);
+    assert.equal(
+      watcher.logs.filter((line) => /retrying/.test(line)).length,
+      1
+    );
+
+    await writeFile(topic, 'WATCH_PHRASE edit during outage.\n');
+    limited = false;
+    await waitFor(() => watcher.events.length > 0, 'recovery without polling');
+    assert.deepEqual(attempts, { parent: 2, root: 2 });
+    assert.equal(handles.size, 2);
+    assert.match(
+      await imageText(config.output, 'memory'),
+      /edit during outage/
+    );
+  } finally {
+    await watcher.stop();
+    stub.mock.restore();
+    syncBuiltinESMExports();
+    await rm(home, { recursive: true, force: true });
+  }
+  assert.equal(handles.size, 0);
 });
 
 test('watch roots are resolved, sorted, and listed once', () => {
