@@ -21,6 +21,8 @@ import {
   completeKnowledgeRunV1,
   deserializeKnowledgeRunV1,
   failKnowledgeRunV1,
+  ownKnowledgeRunStepV1,
+  ownKnowledgeRunV1,
   resumeKnowledgeRunV1,
   serializeKnowledgeRunV1,
   startKnowledgeRunV1,
@@ -49,7 +51,7 @@ export class DurableKnowledgeRunStoreV5 {
     acquireLock(lockPath, filePath, 'V5 run store');
     try {
       const bytes = readRegularFileSync(filePath, 'V5 durable run store');
-      const run = deserializeKnowledgeRunV1(bytes);
+      const run = ownKnowledgeRunV1(deserializeKnowledgeRunV1(bytes));
       return new DurableKnowledgeRunStoreV5(filePath, run);
     } catch (error) {
       if (
@@ -73,7 +75,7 @@ export class DurableKnowledgeRunStoreV5 {
 
   snapshot(): KnowledgeRunV1 {
     this.assertOpen();
-    return cloneRun(this.current);
+    return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(this.current));
   }
 
   get runId(): string {
@@ -97,31 +99,44 @@ export class DurableKnowledgeRunStoreV5 {
         'V5 durable run update does not extend the current run journal.'
       );
     }
-    this.persist(verified);
-    this.current = verified;
-    return this.snapshot();
+    return this.commit(verified);
   }
 
   start(at: number): KnowledgeRunV1 {
-    return this.update(startKnowledgeRunV1(this.current, at));
+    return this.step(startKnowledgeRunV1(this.current, at));
   }
   checkpoint(state: KnowledgeRunStateV1, at: number): KnowledgeRunV1 {
-    return this.update(checkpointKnowledgeRunV1(this.current, state, at));
+    return this.step(checkpointKnowledgeRunV1(this.current, state, at));
   }
   resume(at: number): KnowledgeRunV1 {
-    return this.update(resumeKnowledgeRunV1(this.current, at));
+    return this.step(resumeKnowledgeRunV1(this.current, at));
   }
   complete(result: KnowledgeRunStateV1 = {}, at: number): KnowledgeRunV1 {
-    return this.update(completeKnowledgeRunV1(this.current, result, at));
+    return this.step(completeKnowledgeRunV1(this.current, result, at));
   }
   fail(error: string, at: number): KnowledgeRunV1 {
-    return this.update(failKnowledgeRunV1(this.current, error, at));
+    return this.step(failKnowledgeRunV1(this.current, error, at));
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
     rmSync(this.lockPath, { force: true });
+  }
+
+  /** `next` is what one of the functions above made from `current`. */
+  private step(next: KnowledgeRunV1): KnowledgeRunV1 {
+    this.assertOpen();
+    return this.commit(ownKnowledgeRunStepV1(this.current, next));
+  }
+
+  private commit(run: KnowledgeRunV1): KnowledgeRunV1 {
+    const bytes = serializeKnowledgeRunV1(run);
+    // Reading the copy to return verifies the whole run before it is written.
+    const copy = deserializeKnowledgeRunV1(bytes);
+    writeFileDurablySync(this.filePath, bytes);
+    this.current = run;
+    return copy;
   }
 
   private persist(run: KnowledgeRunV1): void {
@@ -407,11 +422,9 @@ function snapshotVerifiedRun(input: unknown): KnowledgeRunV1 {
     throw new Error('Malformed V5 durable run.');
   }
   const snapped = snapshotValue(input, 0, new Set<object>()) as KnowledgeRunV1;
-  return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(snapped));
-}
-
-function cloneRun(run: KnowledgeRunV1): KnowledgeRunV1 {
-  return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(run));
+  return ownKnowledgeRunV1(
+    deserializeKnowledgeRunV1(serializeKnowledgeRunV1(snapped))
+  );
 }
 
 function hasEventPrefix(

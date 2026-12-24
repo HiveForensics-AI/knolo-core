@@ -92,6 +92,11 @@ export function failKnowledgeRunV1(run: KnowledgeRunV1, error: string, at: numbe
 }
 
 export function verifyKnowledgeRunV1(run: KnowledgeRunV1): void {
+  verifyRun(run, 0);
+}
+
+/** `verifiedEvents` events at the start of the journal were verified before, so their IDs are not computed again. */
+function verifyRun(run: KnowledgeRunV1, verifiedEvents: number): void {
   if (!isPlainRecord(run) || !hasAllowedKeys(run, RUN_REQUIRED_KEYS, RUN_OPTIONAL_KEYS) || run.version !== 1 || !isDigest(run.runId) || typeof run.agentId !== 'string' || !run.agentId.trim() || !isDigest(run.imageStateRoot) || !isDigest(run.inputRoot) || !isDigest(run.runRoot) || !isNonNegativeSafeInteger(run.createdAt) || !isNonNegativeSafeInteger(run.updatedAt) || !isNonNegativeSafeInteger(run.sequence) || !['pending', 'running', 'paused', 'completed', 'failed'].includes(run.status) || !Array.isArray(run.events)) throw new Error('Malformed V5 durable run.');
   const expectedRunId = digestDomain('run-id', canonicalCbor({ agentId: run.agentId, createdAt: run.createdAt, imageStateRoot: run.imageStateRoot, inputRoot: run.inputRoot, version: 1 } as unknown as CborValue));
   if (run.runId !== expectedRunId) throw new Error('V5 durable run identity mismatch.');
@@ -101,7 +106,7 @@ export function verifyKnowledgeRunV1(run: KnowledgeRunV1): void {
   let latestCheckpoint: { sequence: number; stateRoot: Digest } | undefined;
   for (let index = 0; index < run.events.length; index++) {
     const event = run.events[index];
-    if (!hasOwn(run.events, String(index)) || !validEvent(event, run.runId, index + 1)) throw new Error('Malformed V5 run journal.');
+    if (!hasOwn(run.events, String(index)) || (index >= verifiedEvents && !validEvent(event, run.runId, index + 1))) throw new Error('Malformed V5 run journal.');
     if (event.at < lastAt) throw new Error('V5 run event time cannot move backwards.');
     lastAt = event.at;
     if (event.kind === 'run.started' && status === 'pending') {
@@ -133,7 +138,7 @@ export function verifyKnowledgeRunV1(run: KnowledgeRunV1): void {
 }
 
 export function serializeKnowledgeRunV1(run: KnowledgeRunV1): Uint8Array {
-  verifyKnowledgeRunV1(run);
+  if (!ownedRuns.has(run)) verifyKnowledgeRunV1(run);
   return canonicalCbor(runToCbor(run));
 }
 
@@ -156,12 +161,41 @@ export function deserializeKnowledgeRunV1(bytes: Uint8Array): KnowledgeRunV1 {
     runRoot: asDigest(value.runRoot),
   };
   verifyKnowledgeRunV1(run);
-  if (!bytesEqual(serializeKnowledgeRunV1(run), bytes)) throw new Error('Non-canonical V5 durable run.');
+  if (!bytesEqual(canonicalCbor(runToCbor(run)), bytes)) throw new Error('Non-canonical V5 durable run.');
   return run;
 }
 
+// Runs that a durable store holds. Each was verified when the store took it, and
+// callers only get copies, so the functions above do not verify it again.
+const ownedRuns = new WeakSet<KnowledgeRunV1>();
+
+/** Internal, for the durable run store: `run` is verified, and nobody but the store can reach it. */
+export function ownKnowledgeRunV1(run: KnowledgeRunV1): KnowledgeRunV1 {
+  ownedRuns.add(run);
+  return run;
+}
+
+/**
+ * Internal, for the durable run store: owns the run that one of the functions
+ * above made from the owned run `current`. The earlier events were verified
+ * before. The new event and the checkpoint are read back from their canonical
+ * bytes and checked, and so are the journal order and the roots.
+ */
+export function ownKnowledgeRunStepV1(current: KnowledgeRunV1, next: KnowledgeRunV1): KnowledgeRunV1 {
+  const { checkpoint, runRoot, ...body } = next;
+  const added = next.events.slice(current.events.length).map(eventToCbor);
+  const run: KnowledgeRunV1 = {
+    ...body,
+    events: [...current.events, ...asEvents(decodeCanonicalCbor(canonicalCbor(added)))],
+    ...(checkpoint ? { checkpoint: asCheckpoint(decodeCanonicalCbor(canonicalCbor(checkpoint as unknown as CborValue))) } : {}),
+    runRoot,
+  };
+  verifyRun(run, current.events.length);
+  return ownKnowledgeRunV1(run);
+}
+
 function append(run: KnowledgeRunV1, kind: KnowledgeRunEventKindV1, payload: Record<string, CborValue>, at: number, status: KnowledgeRunStatusV1): KnowledgeRunV1 {
-  verifyKnowledgeRunV1(run);
+  if (!ownedRuns.has(run)) verifyKnowledgeRunV1(run);
   validateAt(at);
   if (at < run.updatedAt) throw new Error('V5 run event time cannot move backwards.');
   const allowed = run.status === 'pending' && kind === 'run.started' || run.status === 'running' && ['run.checkpointed', 'run.completed', 'run.failed'].includes(kind) || run.status === 'paused' && ['run.resumed', 'run.completed', 'run.failed'].includes(kind);
