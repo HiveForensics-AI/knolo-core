@@ -13,7 +13,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox, exportBox } from '../dist/index.js';
+import {
+  BoxError,
+  buildBox,
+  digestScopeSources,
+  exportBox,
+} from '../dist/index.js';
 import { main } from '../dist/cli.js';
 import { sliceText } from '../dist/chunk.js';
 
@@ -161,6 +166,91 @@ function markdownRanges(lines) {
     endLine,
   ]);
 }
+
+test('Markdown comment blocks keep their text without splitting or swallowing sections', () => {
+  const lines = [
+    '# Returns',
+    '   <!--',
+    '### Old section',
+    '```sh',
+    '-->',
+    '## Shipping',
+    'Dispatch next day',
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    let changes = 0;
+    const slices = sliceText(lines.join(eol), true, () => changes++);
+    assert.deepEqual(slices, [
+      { startLine: 1, endLine: 5, text: lines.slice(0, 5).join('\n') },
+      { startLine: 6, endLine: 7, text: lines.slice(5).join('\n') },
+    ]);
+    assert.equal(changes, 1);
+  }
+});
+
+test('Markdown comment detection leaves ordinary section boundaries and pins alone', () => {
+  for (const lines of [
+    ['<!-- note -->'],
+    ['<!--', 'draft', '-->'],
+    ['    <!--'],
+    ['inline <!--'],
+    ['~~~html', '<!--', '~~~'],
+    ['<!--', '```bad`info', '-->'],
+  ]) {
+    const text = [...lines, '## Heading'].join('\n');
+    const slices = sliceText(text, true, () =>
+      assert.fail('unexpected change')
+    );
+    assert.deepEqual(
+      slices.map((slice) => slice.startLine),
+      [1, lines.length + 1]
+    );
+  }
+  const plain = '<!--\n# Example\n-->\n## Heading';
+  assert.deepEqual(sliceText(plain, false, () => assert.fail()), [
+    { startLine: 1, endLine: 4, text: plain },
+  ]);
+});
+
+test('Markdown unterminated comment blocks still respect the 80-line window', () => {
+  const lines = ['<!--', ...Array(80).fill('# draft'), '~~~'];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+  ]);
+});
+
+test('Markdown comments invalidate only affected cached file citations', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'box-comments-'));
+  try {
+    const file = 'guide.md';
+    const digest = async () => {
+      const result = await digestScopeSources({
+        scope: 'files',
+        roots: [home],
+        grokHome: home,
+      });
+      assert.equal(result.missingRoot, false);
+      assert.match(result.sourceDigest, /^[a-f0-9]{64}$/);
+      return result.sourceDigest;
+    };
+    for (const line of ['note', '# Old title', '~~~sh']) {
+      const text = ['<!--', line, '-->', '## Shipping'].join('\n');
+      await writeFile(path.join(home, file), text);
+      const previous = createHash('sha256')
+        .update(file)
+        .update('\0')
+        .update(text)
+        .update('\0')
+        .digest('hex');
+      const current = await digest();
+      assert.equal(current === previous, line === 'note', line);
+      assert.equal(await digest(), current);
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
