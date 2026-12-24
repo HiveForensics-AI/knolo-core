@@ -30,7 +30,9 @@ export function findLowestByteOffset(
   target: Uint8Array
 ): number | undefined {
   if (!(source instanceof Uint8Array) || !(target instanceof Uint8Array)) {
-    throw new TypeError('Expected Uint8Array inputs for VQF byte offset lookup.');
+    throw new TypeError(
+      'Expected Uint8Array inputs for VQF byte offset lookup.'
+    );
   }
   if (target.length > source.length) return undefined;
   outer: for (
@@ -100,8 +102,7 @@ export class VqfByteStore {
       ...(ownMaxBytes !== undefined ? { maxBytes: ownMaxBytes } : {}),
     });
     const customHash = ownCandidateHash as
-      | ((bytes: Uint8Array) => string)
-      | undefined;
+      ((bytes: Uint8Array) => string) | undefined;
     const hash = customHash ?? sha256Hex;
     const candidates = new Map<string, Uint8Array[]>();
     const references: Uint8Array[] = [];

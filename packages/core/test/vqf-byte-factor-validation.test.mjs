@@ -29,14 +29,8 @@ test('VqfByteStore.build validates iterable, options, own limits/candidateHash, 
   for (const badOpts of [null, [], 'strict', 123]) {
     assert.throws(() => VqfByteStore.build([a], badOpts), RangeError);
   }
-  assert.throws(
-    () => VqfByteStore.build([a], { maxEntries: -0 }),
-    RangeError
-  );
-  assert.throws(
-    () => VqfByteStore.build([a], { maxBytes: -0 }),
-    RangeError
-  );
+  assert.throws(() => VqfByteStore.build([a], { maxEntries: -0 }), RangeError);
+  assert.throws(() => VqfByteStore.build([a], { maxBytes: -0 }), RangeError);
   assert.throws(
     () => VqfByteStore.build([a], { candidateHash: 'not-a-fn' }),
     TypeError
