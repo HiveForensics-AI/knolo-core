@@ -22,7 +22,7 @@ export function passageFor(text, question, { insideWords = false } = {}) {
 function wordsOf(question) {
   const words = new Set();
   for (const [word] of question.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
-    const chars = Array.from(word);
+    const chars = Array.from(fold(word).normalize('NFC'));
     if (!UNSPACED.test(word) || chars.length === 1) words.add(word);
     else chars.slice(1).forEach((c, i) => words.add(chars[i] + c));
   }
@@ -87,7 +87,9 @@ function bestWindow(matches) {
       score += UNSPACED.test(match.word) ? 4 : Math.min(match.word.length, 8);
       end = match.end;
     }
-    if (!best || score > best.score) best = { start, end, score };
+    // The same words from a later start: more room for the text behind them.
+    const tighter = score === best?.score && end === best.end;
+    if (!best || score > best.score || tighter) best = { start, end, score };
   }
   return best;
 }

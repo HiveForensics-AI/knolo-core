@@ -2913,10 +2913,10 @@ test('query shows the passage that matches, not the start of the file', (t) => {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   runCli(['init'], cwd);
   const filler = 'This section has general notes about the shop.\n'.repeat(20);
-  const write = (name, answer) =>
+  const write = (name, answer, around = filler) =>
     writeFileSync(
       path.join(cwd, 'docs', name),
-      `# ${name}\n\n${filler}\n${answer}\n\n${filler}`,
+      `# ${name}\n\n${around}\n${answer}\n\n${around}`,
       'utf8'
     );
   write('returns.md', 'A refund takes 30 days after the café gets the parcel.');
@@ -2925,6 +2925,11 @@ test('query shows the passage that matches, not the start of the file', (t) => {
     'korean.md',
     '환불 신청은 마이페이지에서 합니다. 환불은 30일 이내에 됩니다.'
   );
+  write(
+    'thai.md',
+    'คืนเงิน ภายในเจ็ดวัน',
+    'วันนี้อากาศดีมาก เงียบมาก\n'.repeat(20)
+  );
   runCli(['build'], cwd);
 
   for (const [question, start] of [
@@ -2932,7 +2937,9 @@ test('query shows the passage that matches, not the start of the file', (t) => {
     ['CAFE parcel', 'A refund takes 30 days after the café'],
     ['warranty years', 'The warranty covers two years.'],
     ['invoice', 'Keep the invoice. This section'],
+    ['keep the invoice', 'Keep the invoice. This section'],
     ['환불 신청은', '환불 신청은 마이페이지에서 합니다.'],
+    ['คืนเงิน', 'คืนเงิน ภายในเจ็ดวัน'],
   ]) {
     const args = ['query', question, '--k', '1'];
     const { hits, contextPatch } = JSON.parse(runCli([...args, '--json'], cwd));
