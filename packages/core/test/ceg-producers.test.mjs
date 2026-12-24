@@ -199,6 +199,54 @@ test('a producer fragment compiles only through the frozen compiler', async () =
   assert.equal(verdict.ok, true);
 });
 
+test('a clause sentence can go over the lines of one paragraph', () => {
+  const run = (pattern, text, extra = {}) => {
+    const result = runRuleProducer({
+      pack: {
+        format: 'ceg-domain-1',
+        id: 'clause-lines',
+        version: 1,
+        conceptKinds: [{ id: 'record' }],
+        concepts: [{ name: 'record', kind: 'record' }],
+        relations: [],
+        rules: [{ id: 'record.v1', autoAccept: false, concept: 'record', kind: 'clause', pattern, ...extra }],
+        planTemplates: {},
+      },
+      image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    return result.run.observations.map((item) => {
+      assert.equal(text.slice(item.span.start, item.span.end), item.excerpt);
+      return item.excerpt;
+    });
+  };
+  for (const eol of ['\n', '\r\n']) {
+    const duty = `The Supplier shall${eol}deliver the goods.`;
+    assert.deepEqual(run('party-modal-verb', `${eol}# Delivery${eol}${eol}${duty} Thank you.`), [duty]);
+    assert.deepEqual(run('party-modal-verb', `- The Supplier shall${eol}  deliver the goods.`), [`- The Supplier shall${eol}  deliver the goods.`]);
+    const condition = `The Customer shall pay all fees,${eol}unless the parties agree otherwise in this${eol}Agreement.`;
+    assert.deepEqual(run('condition-main', condition), [condition]);
+    assert.deepEqual(run('condition-main', condition, { excludePattern: 'in this Agreement' }), []);
+    // A line that matches on its own stays the match.
+    assert.deepEqual(run('party-modal-verb', condition), ['The Customer shall pay all fees,']);
+  }
+  // Other blocks do not go on in the next line.
+  for (const text of [
+    'The Supplier shall\n\ndeliver the goods.',
+    '# The Supplier shall\ndeliver the goods.',
+    'The Supplier shall\n# deliver the goods.',
+    '- The Supplier shall\n- deliver the goods.',
+    'The Supplier shall\n(a) deliver the goods.',
+    '| The Supplier shall |\n| deliver the goods. |',
+    '```\nThe Supplier shall\ndeliver the goods.\n```',
+  ]) {
+    assert.deepEqual(run('party-modal-verb', text), [], text);
+  }
+  // The 200 sentences still end at the same place, so a long document does not reach the match limit.
+  const long = Array.from({ length: 150 }, (_, index) => `${index + 1}. The Supplier shall deliver the goods in\nAnnex ${index + 1} to the Customer at the agreed\ntime and place.`).join('\n\n');
+  assert.equal(run('party-modal-verb', long).length, 67);
+});
+
 test('review states admit only accepted proposals', () => {
   const loaded = domain('generic');
   const image = imageFrom('ceg-producers', [{ source: 'note.md', text: 'The record is related to the topic.\n', meta: { type: 'record' } }]);
