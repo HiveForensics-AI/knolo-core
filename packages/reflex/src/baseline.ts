@@ -384,7 +384,11 @@ function isExoticBuiltIn(value: object): boolean {
     hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
     hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
     hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
-    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, SENTINEL_TARGET) ||
+    hasIntrinsicSlot(
+      FINALIZATION_REGISTRY_UNREGISTER,
+      value,
+      SENTINEL_TARGET
+    ) ||
     hasIntrinsicSlot(ERROR_STACK, value) ||
     ERROR_IS_ERROR?.(value) === true
   ) {
@@ -401,7 +405,10 @@ function isExoticBuiltIn(value: object): boolean {
 const own = (obj: object, key: string): unknown =>
   HAS_OWN.call(obj, key) ? (obj as Record<string, unknown>)[key] : undefined;
 const isObj = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v) && !isExoticBuiltIn(v);
+  v !== null &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  !isExoticBuiltIn(v);
 const isSession = (v: unknown): v is ReflexSessionV1 => {
   if (!isObj(v)) return false;
   const reader = own(v, 'reader');
