@@ -116,8 +116,10 @@ tx.addObject({
 const next = tx.commit();
 ```
 
-Concurrent writers, stale-lock recovery, and model/tool execution remain
-intentionally deferred. Durable run journals, checkpointing, query indexes,
+A store has one writer at a time. Recovery of an expired writer lease is off
+unless you turn it on, see
+[`docs/V5_COORDINATION.md`](../../docs/V5_COORDINATION.md). The host runs models
+and tools. Durable run journals, checkpointing, query indexes,
 query history, synchronization, and conflict merging are bounded V5 foundation
 features. The byte-level contracts live under
 [`/spec`](../../spec/README.md).

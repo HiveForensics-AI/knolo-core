@@ -90,7 +90,7 @@ When agent definitions are embedded into `meta.agents`, `resolveAgent(pack, { ag
 * **Deterministic Retrieval**: lexical signals (terms, phrases, positions), not embeddings.
 * **Proximity**: bonus for smaller minimal span covering all query terms.
 * **MMR**: Maximum Marginal Relevance to promote diversity in the top-K.
-* **KNS**: tiny lexical numeric signature for stable tie-breaking.
+* **Tie-break**: equal scores are ordered by block id. MMR runs after that, so a hit that differs more can come before one with the same score.
 * **Context Patch**: structured snippets for LLM prompts (budgeted).
 
 ---
@@ -202,7 +202,7 @@ if (hasSemantic(pack)) {
 }
 ```
 
-`validateQueryOptions(...)` and `validateSemanticQueryOptions(...)` throw useful errors for invalid option types/ranges (for example `topK`, `queryExpansion.docs`, `topN`, `minLexConfidence`, blend weights, and missing `Float32Array` embedding types).
+`validateQueryOptions(...)` and `validateSemanticQueryOptions(...)` throw useful errors for invalid option types/ranges (for example `topK`, `queryExpansion.docs`, `topN`, `minLexConfidence`, blend weights, and an embedding that is not a `Float32Array`).
 
 **What the ranker does**
 
@@ -211,7 +211,7 @@ if (hasSemantic(pack)) {
 3. **Proximity bonus** (minimal span cover)
 4. **Heading overlap** boost
 5. Deterministic **pseudo-relevance query expansion** from top lexical seeds
-6. **KNS** tie-breaker (small, deterministic)
+6. Equal scores ordered by block id
 7. Optional semantic rerank over lexical top-N when confidence is low
 8. **De-dupe + MMR** diversity for final top-K
 
@@ -234,9 +234,15 @@ const patch = makeContextPatch(hits, { budget: "mini" | "small" | "full" });
 
 **Budgets**
 
-* `mini` ≈ 512 tokens
-* `small` ≈ 1k tokens
-* `full` ≈ 2k tokens
+| Budget | Snippets | Characters for each snippet |
+| --- | --- | --- |
+| `mini` | 3 | 240 |
+| `small` (default) | 6 | 420 |
+| `full` | 10 | 900 |
+
+A longer text is cut at the limit and ends with `…`. At about 4 characters for a token, the snippets of a filled patch in English have about 180, 630, or 2,250 tokens.
+
+`definitions` and `facts` are reserved. `makeContextPatch` returns them as empty arrays.
 
 **Best practices**
 
@@ -565,7 +571,6 @@ A: Yes, end-to-end.
 * **BM25L**: length-normalized lexical ranking.
 * **Minimal span cover**: smallest token window containing all query terms.
 * **MMR**: diversity-promoting re-ranker balancing relevance & novelty.
-* **KNS**: deterministic lexical numeric signature (tie-breaker).
 
 ---
 
