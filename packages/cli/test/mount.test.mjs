@@ -76,6 +76,7 @@ test('knolo build --mcp turns files into an image that an agent can search', asy
     const long = `오늘은 비가 옵니다. ${'가나다라마바사😀'.repeat(400)} The end.`;
     const files = {
       'docs/returns.md': `# Returns\r\n\r\n## Refunds\n${'The shop is open.\n\n'.repeat(120)}The money comes after 30 days.\n${'The shop is closed.\n'.repeat(120)}`,
+      'docs/code.md': `# Code\n\n- a\n  - b\n\n    def f(x):\r\n        return x\r\n`,
       'docs/notes.txt': `# not a heading\n\n${long}\n\nLast line`,
       'docs/data.json': `{"text":"${'a b '.repeat(1_000)}"}`,
     };
@@ -150,6 +151,10 @@ test('knolo build --mcp turns files into an image that an agent can search', asy
     assert.deepEqual(
       found,
       Object.fromEntries(Object.entries(files).map(([k, v]) => [k, words(v)]))
+    );
+    assert.equal(
+      passages.find(({ name }) => name === 'docs/code.md').body,
+      '# Code\n\n- a\n  - b\n\n    def f(x):\n        return x'
     );
     const answer = passages.find(({ body }) => body.includes('30 days'));
     assert.equal(answer.section, 'Returns > Refunds');

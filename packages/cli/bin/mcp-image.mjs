@@ -157,7 +157,9 @@ function piecesOf(line) {
       const best = ends.findLast(([mark]) => mark.trim()) ?? ends.at(-1);
       length = best?.index > head.length / 2 ? best.index + 1 : head.length;
     }
-    pieces.push(line.slice(from, from + length).trim());
+    // The indentation of a line is part of its code, YAML or list.
+    const piece = line.slice(from, from + length).trimEnd();
+    pieces.push(from === 0 ? piece : piece.trimStart());
     from += length;
   } while (from < end);
   return pieces;
