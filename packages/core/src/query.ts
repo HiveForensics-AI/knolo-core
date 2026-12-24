@@ -14,6 +14,7 @@ import { rankBM25L } from "./rank.js";
 import type { Pack } from "./pack.js";
 import { minCoverSpan, proximityMultiplier } from "./quality/proximity.js";
 import { diversifyAndDedupe } from "./quality/diversify.js";
+import { ngramSet } from "./quality/similarity.js";
 import { decodeScaleF16, quantizeEmbeddingInt8L2Norm } from "./semantic.js";
 import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
@@ -530,7 +531,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   // --- Stable block-id ordering + de-dup/MMR. Relevance scores are never
   // modified by an unrelated query/text signature.
-  const pool = prelim.slice(0, topK * 5).map((r) => {
+  const toHit = (r: { blockId: number; score: number }): Hit => {
     const text = pack.blocks[r.blockId] || "";
     return {
       blockId: r.blockId,
@@ -552,10 +553,51 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         modelId: semanticOpts.provider?.modelId ?? semanticOpts.sidecar?.modelId,
       },
     };
-  });
+  };
 
+  const pool = prelim.slice(0, topK * 5).map(toHit);
   const finalHits = diversifyAndDedupe(pool, { k: topK });
+  if (finalHits.length < topK && pool.length < prelim.length) {
+    fillPastDuplicates(finalHits, prelim.slice(pool.length, pool.length + MAX_FILL_MATCHES), topK, toHit);
+  }
   return finalHits;
+}
+
+/** Every further match costs a full text comparison, so a pack of copies must not slow a query without limit. */
+const MAX_FILL_MATCHES = 2000;
+
+/**
+ * Near-duplicates can use up the whole diversity pool and leave too few hits.
+ * Go on down the ranking and keep every hit that repeats none of the kept ones,
+ * until there are `k`.
+ */
+function fillPastDuplicates<T>(kept: Hit[], ranked: T[], k: number, toHit: (item: T) => Hit): void {
+  const keptTexts = new Set(kept.map((hit) => hit.text));
+  const keptGrams = kept.map((hit) => ngramSet(hit.text));
+  for (const item of ranked) {
+    if (kept.length >= k) return;
+    const hit = toHit(item);
+    if (keptTexts.has(hit.text)) continue;
+    const grams = ngramSet(hit.text);
+    if (keptGrams.some((other) => isNearDuplicate(grams, other))) continue;
+    kept.push(hit);
+    keptTexts.add(hit.text);
+    keptGrams.push(grams);
+  }
+}
+
+/**
+ * True when two 5-gram sets reach the near-duplicate cutoff of
+ * diversifyAndDedupe. Different texts are ruled out after a few grams.
+ */
+function isNearDuplicate(a: Set<string>, b: Set<string>): boolean {
+  let shared = a.size; // An upper bound until every gram of `a` is checked.
+  const differs = () => shared / (a.size + b.size - shared) < 0.92;
+  for (const gram of a) {
+    if (differs()) return false;
+    if (!b.has(gram)) shared--;
+  }
+  return !differs();
 }
 
 export function lexConfidence(hits: Array<{ score: number }>): number {

@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  buildPack,
+  mountPack,
+  query,
+  queryWithReceipt,
+  verifyReceipt,
+} from '../dist/index.js';
 import { diversifyAndDedupe } from '../dist/quality/diversify.js';
 
 test('diversifyAndDedupe filters NaN scores, enforces dedupe without fallback reversal, and normalizes options', () => {
@@ -60,4 +67,71 @@ test('diversifyAndDedupe filters NaN scores, enforces dedupe without fallback re
     { k: 1, simThreshold: 0 }
   );
   assert.equal(zeroThreshold.length, 1);
+});
+
+test('query fills topK with the next matches when near-duplicates use up the candidate pool', async () => {
+  // Thirty releases of one page differ only in their version number.
+  const releases = Array.from({ length: 30 }, (_, i) => ({
+    id: `v${i}/install`,
+    text: `Install release ${i}: install the package, restart the server, open the dashboard and sign in with the administrator account to finish the installation of this product.`,
+  }));
+  const guides = [
+    {
+      id: 'docker',
+      text: 'To install with Docker, pull the image first and then start one container for each worker of the cluster.',
+    },
+    {
+      id: 'windows',
+      text: 'On Windows you can also install a service, so that the program starts together with the computer and keeps running after a sign-out.',
+    },
+    {
+      id: 'docker-copy',
+      text: 'To install with Docker, pull the image first and then start one container for each worker of the cluster!',
+    },
+  ];
+  for (const format of [3, 4]) {
+    const pack = await mountPack({
+      src: await buildPack([...releases, ...guides], { format }),
+    });
+    const options = { queryExpansion: { enabled: false } };
+    const sources = (topK) =>
+      query(pack, 'install', { ...options, topK }).map((hit) => hit.source);
+    assert.deepEqual(sources(1), ['v0/install']);
+    for (const topK of [2, 3, 5, 10]) {
+      assert.deepEqual(
+        sources(topK),
+        ['v0/install', 'docker', 'windows'].slice(0, topK),
+        `format ${format}, topK ${topK}`
+      );
+    }
+    const { receipt } = queryWithReceipt(pack, 'install', {
+      ...options,
+      topK: 3,
+    });
+    assert.equal(receipt.hits.length, 3);
+    verifyReceipt(receipt, pack);
+  }
+});
+
+test('query reads a limited number of further matches to fill topK', async () => {
+  const copies = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `copy${i}`,
+      text: 'install',
+    }));
+  const guide = { id: 'guide', text: 'install with a long guide for docker' };
+  for (const [count, expected] of [
+    [2009, ['copy0', 'guide']],
+    [2010, ['copy0']],
+  ]) {
+    const src = await buildPack([...copies(count), guide]);
+    const hits = query(await mountPack({ src }), 'install', {
+      topK: 2,
+      queryExpansion: { enabled: false },
+    });
+    assert.deepEqual(
+      hits.map((hit) => hit.source),
+      expected
+    );
+  }
 });
