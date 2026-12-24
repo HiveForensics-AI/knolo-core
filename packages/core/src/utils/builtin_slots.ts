@@ -44,6 +44,8 @@ function getter(prototype: object, key: string): (() => unknown) | undefined {
   return Object.getOwnPropertyDescriptor(prototype, key)?.get;
 }
 
+const WEAK_SET_ADD = WeakSet.prototype.add;
+const WEAK_SET_HAS = WeakSet.prototype.has;
 const WEAK_KEY = {};
 const NOOP = (): void => {};
 
@@ -68,7 +70,7 @@ const PROBES: Probe[] = [
   [getter(RegExp.prototype, 'source'), []],
   [getter(Set.prototype, 'size'), []],
   [WeakMap.prototype.has, [WEAK_KEY]],
-  [WeakSet.prototype.has, [WEAK_KEY]],
+  [WEAK_SET_HAS, [WEAK_KEY]],
 ];
 
 const PROBES_FOR_EVERY_HOST: Probe[] = [
@@ -115,16 +117,20 @@ function probeSlots(value: object, probes: Probe[]): boolean {
  * Exported for tests. Use `hasBuiltInSlot`.
  */
 export function createBuiltInSlotCheck(): (value: object) => boolean {
-  const checks = hostChecks();
-  if (!checks) {
-    const probes = [...PROBES, ...PROBES_FOR_EVERY_HOST];
-    return (value) => ArrayBuffer.isView(value) || probeSlots(value, probes);
-  }
+  const checks = hostChecks() ?? [];
+  const probes = checks.length
+    ? PROBES_FOR_EVERY_HOST
+    : [...PROBES, ...PROBES_FOR_EVERY_HOST];
+  // An object never gains one of these slots, so a "no" holds for its lifetime.
+  const cleared = new WeakSet<object>();
   return (value) => {
+    if (WEAK_SET_HAS.call(cleared, value)) return false;
     // The `source` getter also accepts RegExp.prototype.
     if (ArrayBuffer.isView(value) || value === RegExp.prototype) return true;
     for (const check of checks) if (check(value)) return true;
-    return probeSlots(value, PROBES_FOR_EVERY_HOST);
+    if (probeSlots(value, probes)) return true;
+    WEAK_SET_ADD.call(cleared, value);
+    return false;
   };
 }
 

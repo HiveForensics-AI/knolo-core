@@ -119,6 +119,19 @@ test('the host check does not pay for one error per built-in type', (t) => {
   assert.equal(probesFor(probeCheck), 1);
 });
 
+test('a repeated check of the same object needs no probe and stays right', () => {
+  const plain = { id: 1 };
+  const map = new Map();
+  assert.equal(probeCheck(plain), false);
+  assert.equal(probeCheck(map), true);
+  const before = probe.mock.callCount();
+  Object.setPrototypeOf(plain, Map.prototype);
+  Object.setPrototypeOf(map, Object.prototype);
+  assert.equal(probeCheck(plain), false);
+  assert.equal(probe.mock.callCount(), before);
+  assert.equal(probeCheck(map), true);
+});
+
 test('the check leaves Error.stackTraceLimit as it was', () => {
   const own = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
   try {
