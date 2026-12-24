@@ -237,3 +237,67 @@ test('AI SDK KITE, KAR, and Cortex input schemas preserve JSON Schema export and
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('AI SDK KITE, KAR, and Cortex input schemas fail closed on top-level and nested revoked Proxies', async () => {
+  const { root, tools } = await createToolsFixture();
+  try {
+    const { proxy: revokedObj, revoke: revokeObj } = Proxy.revocable({}, {});
+    revokeObj();
+    const { proxy: revokedArr, revoke: revokeArr } = Proxy.revocable([], {});
+    revokeArr();
+    const nestedObj = { inner: revokedObj };
+    const nestedArr = { items: [revokedObj] };
+    const throwingGetter = Object.defineProperty({}, 'boom', {
+      enumerable: true,
+      get() {
+        throw new TypeError('getter failed');
+      },
+    });
+
+    for (const bad of [
+      revokedObj,
+      revokedArr,
+      nestedObj,
+      nestedArr,
+      throwingGetter,
+    ]) {
+      const kiteRes = tools.knolo_kite_evaluate.inputSchema.safeParse({
+        mountId: 'policy',
+        contract: bad,
+        rules: { ok: 1 },
+      });
+      assert.equal(kiteRes.success, false);
+
+      const karRes = tools.knolo_kar_evaluate.inputSchema.safeParse({
+        mountId: 'policy',
+        proposition: 'alpha',
+        plan: bad,
+      });
+      assert.equal(karRes.success, false);
+
+      const dossierTopRes = tools.knolo_kar_verify.inputSchema.safeParse({
+        mountId: 'policy',
+        proposition: 'alpha',
+        plan: { ok: 1 },
+        dossier: bad,
+      });
+      assert.equal(dossierTopRes.success, false);
+
+      const dossierNestedRes = tools.knolo_kar_verify.inputSchema.safeParse({
+        mountId: 'policy',
+        proposition: 'alpha',
+        plan: { ok: 1 },
+        dossier: { manifest: bad, certificate: { ok: 1 } },
+      });
+      assert.equal(dossierNestedRes.success, false);
+
+      const cortexRes = tools.knolo_cortex_verify.inputSchema.safeParse({
+        mountId: 'policy',
+        answer: bad,
+      });
+      assert.equal(cortexRes.success, false);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
