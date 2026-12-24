@@ -1,4 +1,5 @@
 import { tokenize, normalize } from '../tokenize.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
@@ -469,12 +470,18 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 
-/** These two stay hidden from hasBuiltinBrand() behind another prototype. */
-function hasWeakBrand(value: object): boolean {
-  for (const method of [WEAK_REF_DEREF, FINALIZATION_REGISTRY_UNREGISTER]) {
+const NOOP = (): void => {};
+
+/** These three stay hidden from hasBuiltinBrand() behind another prototype. */
+function hasHiddenBrand(value: object): boolean {
+  for (const method of [
+    PROMISE_THEN,
+    WEAK_REF_DEREF,
+    FINALIZATION_REGISTRY_UNREGISTER,
+  ]) {
     if (!method) continue;
     try {
-      REFLECT_APPLY(method, value, [{}]);
+      REFLECT_APPLY(method, value, [NOOP, NOOP]);
       return true;
     } catch {
       // not this built-in slot
@@ -497,7 +504,7 @@ function isMemoryRecord(value: unknown): value is MemoryEngramV1 {
       !(Symbol.toStringTag in value) &&
       REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]' &&
       !hasBuiltinBrand(value) &&
-      !hasWeakBrand(value)
+      !hasHiddenBrand(value)
     );
   } catch {
     return false;

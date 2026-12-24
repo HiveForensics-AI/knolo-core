@@ -107,6 +107,7 @@ test('recall finds memories that are class instances or come from another realm'
   }
   for (const prototype of [null, Object.prototype, MemoryRow.prototype])
     for (const value of [
+      Promise.resolve(),
       new WeakRef({}),
       new FinalizationRegistry(() => {}),
       new Map(),
