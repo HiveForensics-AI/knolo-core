@@ -116,7 +116,7 @@ export class CegSourceBuilder {
         evidence,
         relations: [...base.relations, ...built.source.relations],
         bindings: [...base.bindings, ...built.source.bindings],
-        requirements: [...base.requirements, ...built.source.requirements],
+        requirements: joinRequirements(base.requirements, built.source.requirements),
       }),
       diagnostics: [],
     };
@@ -205,6 +205,12 @@ export function addCegBinding(source: CegSourceV1, binding: CegBindingSource): {
   };
 }
 
+/** Parts may declare the same requirement. A repeat inside one part stays, so the compiler still reports it. */
+function joinRequirements(base: string[], added: string[]): string[] {
+  const declared = new Set(base);
+  return [...base, ...added.filter((name) => !declared.has(name))];
+}
+
 export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): { source: CegSourceV1; diagnostics: CegDiagnostic[] } {
   let source: CegSourceV1 = {
     format: CEG_SOURCE_VERSION,
@@ -260,7 +266,7 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
       ...source,
       relations: [...source.relations, ...(Array.isArray(part.relations) ? part.relations : [])],
       bindings: [...source.bindings, ...(Array.isArray(part.bindings) ? part.bindings : [])],
-      requirements: [...source.requirements, ...(Array.isArray(part.requirements) ? part.requirements : [])],
+      requirements: joinRequirements(source.requirements, Array.isArray(part.requirements) ? part.requirements : []),
     };
   }
   if (hasErrors(diagnostics)) {
