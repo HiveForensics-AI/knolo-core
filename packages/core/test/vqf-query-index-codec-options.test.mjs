@@ -42,28 +42,55 @@ test('VQF query-index codec validates options/limits objects, ignores inherited 
 
   // Forged Uint8Array prototype and detached ArrayBuffer fail closed.
   const forged = Object.create(Uint8Array.prototype);
-  assert.throws(() => encodeVqfQueryIndexPayload(forged), /Expected VQF logical/i);
-  assert.throws(() => decodeVqfQueryIndexPayload(forged), /Expected VQF query-index body/i);
+  assert.throws(
+    () => encodeVqfQueryIndexPayload(forged),
+    /Expected VQF logical/i
+  );
+  assert.throws(
+    () => decodeVqfQueryIndexPayload(forged),
+    /Expected VQF query-index body/i
+  );
 
   const ab = new ArrayBuffer(8);
   const detached = new Uint8Array(ab);
   structuredClone(ab, { transfer: [ab] });
-  assert.throws(() => encodeVqfQueryIndexPayload(detached), /Expected VQF logical/i);
-  assert.throws(() => decodeVqfQueryIndexPayload(detached), /Expected VQF query-index body/i);
+  assert.throws(
+    () => encodeVqfQueryIndexPayload(detached),
+    /Expected VQF logical/i
+  );
+  assert.throws(
+    () => decodeVqfQueryIndexPayload(detached),
+    /Expected VQF query-index body/i
+  );
 
   // Non-plain options and limits objects throw TypeError.
   for (const bad of [null, 'fast', 42, []]) {
     assert.throws(() => encodeVqfQueryIndexPayload(logical, bad), TypeError);
-    assert.throws(() => decodeVqfQueryIndexPayload(encoded.bytes, bad), TypeError);
-    assert.throws(() => encodeVqfQueryIndexPayload(logical, { limits: bad }), TypeError);
-    assert.throws(() => decodeVqfQueryIndexPayload(encoded.bytes, { limits: bad }), TypeError);
+    assert.throws(
+      () => decodeVqfQueryIndexPayload(encoded.bytes, bad),
+      TypeError
+    );
+    assert.throws(
+      () => encodeVqfQueryIndexPayload(logical, { limits: bad }),
+      TypeError
+    );
+    assert.throws(
+      () => decodeVqfQueryIndexPayload(encoded.bytes, { limits: bad }),
+      TypeError
+    );
   }
 
   // Prototype-inherited options/limits are ignored rather than altering bounds.
   const inheritedOpts = Object.create({ limits: { maxObjects: 0 } });
-  assert.throws(() => encodeVqfQueryIndexPayload(logical, inheritedOpts), TypeError);
+  assert.throws(
+    () => encodeVqfQueryIndexPayload(logical, inheritedOpts),
+    TypeError
+  );
   const plainWithInheritedLimit = { limits: Object.create({ maxObjects: 0 }) };
-  assert.throws(() => encodeVqfQueryIndexPayload(logical, plainWithInheritedLimit), TypeError);
+  assert.throws(
+    () => encodeVqfQueryIndexPayload(logical, plainWithInheritedLimit),
+    TypeError
+  );
 
   // Negative zero (-0) limits must fail closed with RangeError.
   for (const key of [
@@ -82,7 +109,8 @@ test('VQF query-index codec validates options/limits objects, ignores inherited 
       RangeError
     );
     assert.throws(
-      () => decodeVqfQueryIndexPayload(encoded.bytes, { limits: { [key]: -0 } }),
+      () =>
+        decodeVqfQueryIndexPayload(encoded.bytes, { limits: { [key]: -0 } }),
       RangeError
     );
   }
