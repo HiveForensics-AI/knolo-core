@@ -23,6 +23,7 @@ import type { KnowledgeMergeApplyOptionsV1 } from './knowledge_merge_v5.js';
 import {
   DurableKnowledgeWriterLeaseV5,
   type DurableKnowledgeWriterLeaseOptionsV1,
+  type DurableKnowledgeWriterLeaseRecordV1,
 } from './knowledge_lease_v5.node.js';
 
 export type DurableKnowledgeImageStoreOptionsV5 = {
@@ -184,6 +185,18 @@ export class DurableKnowledgeImageStoreV5 {
     );
     this.activeTransaction = transaction;
     return transaction;
+  }
+
+  /**
+   * Extends the writer lease before it expires, by its current lifetime
+   * unless `ttlMs` is given. Renewal is explicit; the store starts no timer.
+   */
+  renewLease(ttlMs?: number): DurableKnowledgeWriterLeaseRecordV1 {
+    this.assertOpen();
+    if (!this.lease) {
+      throw new Error('V5 durable store was opened without a writer lease.');
+    }
+    return this.lease.renew(ttlMs);
   }
 
   close(): void {
