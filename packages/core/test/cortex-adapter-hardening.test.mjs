@@ -285,15 +285,17 @@ test('Cortex accepts model outputs that are class instances or come from another
     assert.equal(ok, true);
   }
 
-  // Built-ins stay rejected, also through a subclass or behind the prototype of a class.
+  // Built-ins stay rejected, also through a subclass, without a prototype, or
+  // behind the prototype of a class.
   class MapOutput extends Map {}
-  const { prototype } = ModelOutput;
   for (const builtin of [
     new MapOutput(),
     new Error('boom'),
-    Object.setPrototypeOf(new Map(), prototype),
-    Object.setPrototypeOf(new WeakRef({}), prototype),
-    Object.setPrototypeOf(new FinalizationRegistry(() => {}), prototype),
+    ...[null, Object.prototype, ModelOutput.prototype].flatMap((prototype) =>
+      [new Map(), new WeakRef({}), new FinalizationRegistry(() => {})].map(
+        (value) => Object.setPrototypeOf(value, prototype)
+      )
+    ),
   ]) {
     await assert.rejects(
       () => ask((value) => Object.assign(builtin, value)),
