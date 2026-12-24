@@ -327,6 +327,23 @@ export async function verifyCompositionAttestation(
   } = {}
 ): Promise<AttestationVerification> {
   try {
+    if (!isRecord(options)) {
+      return { ok: false, code: 'ATTESTATION_INVALID' };
+    }
+    const rawCheckSignature = ownField(options, 'checkSignature');
+    if (
+      rawCheckSignature !== undefined &&
+      typeof rawCheckSignature !== 'boolean'
+    ) {
+      return { ok: false, code: 'ATTESTATION_INVALID', path: 'checkSignature' };
+    }
+    const rawRequireUsage = ownField(options, 'requireUsage');
+    if (
+      rawRequireUsage !== undefined &&
+      typeof rawRequireUsage !== 'boolean'
+    ) {
+      return { ok: false, code: 'ATTESTATION_INVALID', path: 'requireUsage' };
+    }
     const parsed = parseAttestation(attestation);
     if (attestationRootOf(parsed) !== parsed.attestationRoot) {
       return {
@@ -336,7 +353,7 @@ export async function verifyCompositionAttestation(
       };
     }
     let signature: 'absent' | 'verified' | 'content-only' = 'absent';
-    if (parsed.signature && options.checkSignature !== false) {
+    if (parsed.signature && rawCheckSignature !== false) {
       await verifyEnvelope(parsed.signature, parsed.attestationRoot, options);
       signature = 'verified';
     } else if (parsed.signature) {
@@ -440,11 +457,12 @@ async function verifyEnvelope(
     ) => Promise<boolean> | boolean;
   }
 ): Promise<void> {
+  const rawNow = ownField(options, 'now');
   if (
-    typeof options.now !== 'number' ||
-    !Number.isSafeInteger(options.now) ||
-    options.now < 0 ||
-    Object.is(options.now, -0)
+    typeof rawNow !== 'number' ||
+    !Number.isSafeInteger(rawNow) ||
+    rawNow < 0 ||
+    Object.is(rawNow, -0)
   ) {
     throw new CompositionError(
       'ATTESTATION_INVALID',
@@ -452,7 +470,7 @@ async function verifyEnvelope(
       'now'
     );
   }
-  const now = options.now as number;
+  const now = rawNow;
   if (now < signature.issuedAt || now >= signature.expiresAt) {
     throw new CompositionError(
       'ATTESTATION_EXPIRED',
