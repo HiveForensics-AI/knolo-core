@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import type { VqfByteReader } from './byte_reader.js';
 import type { VqfByteWriter } from './byte_writer.js';
 
@@ -9,7 +17,7 @@ export function writeIncreasingUIntList(
   values: number[],
   writer: VqfByteWriter
 ): void {
-  if (!Array.isArray(values)) throw new Error('Expected VQF integer list.');
+  if (!safeIsArray(values)) throw new Error('Expected VQF integer list.');
   writer.writeUVarint(values.length);
   let previous = -1;
   for (let i = 0; i < values.length; i++) {
