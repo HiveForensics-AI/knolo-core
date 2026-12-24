@@ -12,6 +12,7 @@ import { OllamaEmbeddingProvider } from '@knolo/semantic-ollama';
 const embeddings = new OllamaEmbeddingProvider({
   endpoint: 'http://localhost:11434',
   modelId: 'qwen3-embedding:4b',
+  timeoutMs: 120_000, // for each request; the default is 30_000
 });
 const vector = await embeddings.embedQuery('billing policy');
 ```

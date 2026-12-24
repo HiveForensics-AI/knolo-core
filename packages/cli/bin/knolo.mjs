@@ -410,7 +410,7 @@ The example adapter is examples/persona-chat.`,
       'Usage: knolo verify-attestation <attestation.json> [--composition composition.json] [--public-key key.json] [--keyring keyring.json] [--now <ms>] [--content-only]\n\nSame check as knolo attest verify. A bad signature exits 1 even when the content root matches. --content-only checks the content root and ignores the envelope. statement used is not a truth verdict. Hub attested: true is unrelated.',
     icp: 'Usage: knolo icp <command> [options]',
     'semantic:index':
-      'Usage: knolo semantic:index --pack <path> [--out <path>] [--model <id>] [--endpoint <url>]',
+      'Usage: knolo semantic:index --pack <path> [--out <path>] [--model <id>] [--endpoint <url>] [--timeout-ms <ms>]\n\n--timeout-ms is the time limit for each request to Ollama. The default is 30000. Set a higher value for a large model or a slow computer.',
     'semantic:inspect': 'Usage: knolo semantic:inspect --sidecar <path>',
     'semantic:validate':
       'Usage: knolo semantic:validate --pack <path> --sidecar <path> --model <id>',
@@ -1678,8 +1678,22 @@ async function loadOllamaProvider() {
   );
 }
 
+function parseTimeoutMs(value) {
+  const timeoutMs = Number(value);
+  // Node runs a timer above this limit after 1 ms.
+  if (!/^\d+$/.test(value) || timeoutMs < 1 || timeoutMs > 0x7fffffff) {
+    throw createError(
+      '--timeout-ms must be a positive integer from 1 to 2147483647.'
+    );
+  }
+  return timeoutMs;
+}
+
 async function cmdSemanticIndex(core, args) {
   const flags = parseKeyValueArgs(args);
+  const timeoutMs = Object.hasOwn(flags, 'timeout-ms')
+    ? parseTimeoutMs(flags['timeout-ms'])
+    : undefined;
   const packPath = path.resolve(
     process.cwd(),
     flags.pack || 'dist/knowledge.knolo'
@@ -1702,7 +1716,11 @@ async function cmdSemanticIndex(core, args) {
     );
   const pack = await mountPackFromBytes(core, bytes);
   const OllamaEmbeddingProvider = await loadOllamaProvider();
-  const provider = new OllamaEmbeddingProvider({ modelId, endpoint });
+  const provider = new OllamaEmbeddingProvider({
+    modelId,
+    endpoint,
+    timeoutMs,
+  });
   const vectors = await provider.embedTexts(pack.blocks);
   const sidecar = {
     version: 1,

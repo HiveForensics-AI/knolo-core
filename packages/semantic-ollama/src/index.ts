@@ -142,6 +142,11 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       return json as Record<string, unknown>;
     } catch (error) {
       if (error instanceof OllamaHttpError) throw error;
+      if (controller.signal.aborted) {
+        throw new Error(
+          `Failed to embed with Ollama at ${this.endpoint}: no complete answer within ${this.timeoutMs} ms. Set a higher timeoutMs for a large model or a slow computer.`
+        );
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(
         `Failed to embed with Ollama at ${this.endpoint}: ${message}`
