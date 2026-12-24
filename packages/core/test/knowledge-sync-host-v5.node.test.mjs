@@ -540,6 +540,14 @@ test('V5 host deployment rejects empty peerId, non-string or inherited peer entr
     { requestId: value.request.requestId, offset: -0 },
     { requestId: value.request.requestId, offset: 0, totalBytes: -0 },
     Object.create({ requestId: value.request.requestId, offset: 0 }),
+    (() => {
+      const revoked = Proxy.revocable(
+        { requestId: value.request.requestId, offset: 0 },
+        {}
+      );
+      revoked.revoke();
+      return revoked.proxy;
+    })(),
   ]) {
     await assert.rejects(
       () =>
@@ -559,22 +567,37 @@ test('V5 host deployment rejects empty peerId, non-string or inherited peer entr
     );
   }
 
-  // Falsy non-undefined checkpoint on KnowledgeSyncTransferErrorV1 must also fail closed.
-  await assert.rejects(
-    () =>
-      executeKnowledgeSyncHostDeploymentV5({
-        request: value.request,
-        discovery: adapter,
-        transport: {
-          requestImage: () => {
-            throw new KnowledgeSyncTransferErrorV1('bad checkpoint', null);
+  // Falsy non-undefined and revoked Proxy checkpoints on KnowledgeSyncTransferErrorV1 must also fail closed.
+  for (const badErrCheckpoint of [
+    null,
+    (() => {
+      const revoked = Proxy.revocable(
+        { requestId: value.request.requestId, offset: 0 },
+        {}
+      );
+      revoked.revoke();
+      return revoked.proxy;
+    })(),
+  ]) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: adapter,
+          transport: {
+            requestImage: () => {
+              throw new KnowledgeSyncTransferErrorV1(
+                'bad checkpoint',
+                badErrCheckpoint
+              );
+            },
           },
-        },
-        verification: verification(new KnowledgeSyncReplayCacheV1()),
-        now: 150,
-        peerId: 'remote',
-        maxAttempts: 2,
-      }),
-    /malformed v5 host transfer checkpoint/i
-  );
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+          peerId: 'remote',
+          maxAttempts: 2,
+        }),
+      /malformed v5 host transfer checkpoint/i
+    );
+  }
 });

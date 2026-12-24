@@ -211,10 +211,30 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     peerId: peer.peerId,
   });
 
-  let checkpoint = await options.checkpointStore?.load({
-    requestId: options.request.requestId,
-    peerId: peer.peerId,
-  });
+  let checkpoint: KnowledgeSyncTransferCheckpointV1 | undefined;
+  if (options.checkpointStore) {
+    const loaded = options.checkpointStore.load({
+      requestId: options.request.requestId,
+      peerId: peer.peerId,
+    });
+    let isThenable = false;
+    if (
+      loaded !== null &&
+      (typeof loaded === 'object' || typeof loaded === 'function')
+    ) {
+      try {
+        isThenable =
+          typeof (loaded as PromiseLike<unknown>).then === 'function';
+      } catch {
+        throw new Error('Malformed V5 host transfer checkpoint.');
+      }
+    }
+    checkpoint = isThenable
+      ? await (loaded as PromiseLike<
+          KnowledgeSyncTransferCheckpointV1 | undefined
+        >)
+      : (loaded as KnowledgeSyncTransferCheckpointV1 | undefined);
+  }
   if (checkpoint !== undefined) {
     checkpoint = validateCheckpoint(checkpoint, options.request.requestId);
   }
@@ -332,22 +352,34 @@ function selectPeer(
   peers: KnowledgeSyncPeerV1[],
   peerId?: string
 ): KnowledgeSyncPeerV1 {
-  if (
-    !Array.isArray(peers) ||
-    peers.some(
-      (peer) =>
+  let validPeers: KnowledgeSyncPeerV1[];
+  try {
+    if (!Array.isArray(peers)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    validPeers = [];
+    for (let i = 0; i < peers.length; i += 1) {
+      if (!hasOwn(peers, String(i))) {
+        throw new Error('V5 host peer discovery returned malformed peers.');
+      }
+      const peer = peers[i];
+      if (
         !peer ||
         typeof peer !== 'object' ||
         Array.isArray(peer) ||
         !hasOwn(peer, 'peerId') ||
         typeof peer.peerId !== 'string' ||
         !peer.peerId
-    )
-  ) {
+      ) {
+        throw new Error('V5 host peer discovery returned malformed peers.');
+      }
+      validPeers.push(peer);
+    }
+  } catch {
     throw new Error('V5 host peer discovery returned malformed peers.');
   }
   const unique = [
-    ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
+    ...new Map(validPeers.map((peer) => [peer.peerId, peer])).values(),
   ].sort((left, right) =>
     left.peerId < right.peerId ? -1 : left.peerId > right.peerId ? 1 : 0
   );
@@ -372,35 +404,48 @@ function validateCheckpoint(
   checkpoint: KnowledgeSyncTransferCheckpointV1,
   requestId: Digest
 ): KnowledgeSyncTransferCheckpointV1 {
+  let cpRequestId: unknown;
+  let offset: unknown;
+  let totalBytes: unknown;
+  try {
+    if (
+      !checkpoint ||
+      typeof checkpoint !== 'object' ||
+      Array.isArray(checkpoint) ||
+      !hasOwn(checkpoint, 'requestId') ||
+      !hasOwn(checkpoint, 'offset')
+    ) {
+      throw new Error('Malformed V5 host transfer checkpoint.');
+    }
+    cpRequestId = checkpoint.requestId;
+    offset = checkpoint.offset;
+    totalBytes = hasOwn(checkpoint, 'totalBytes')
+      ? checkpoint.totalBytes
+      : undefined;
+  } catch {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
   if (
-    !checkpoint ||
-    typeof checkpoint !== 'object' ||
-    Array.isArray(checkpoint) ||
-    !hasOwn(checkpoint, 'requestId') ||
-    !hasOwn(checkpoint, 'offset') ||
-    checkpoint.requestId !== requestId ||
-    typeof checkpoint.offset !== 'number' ||
-    !Number.isSafeInteger(checkpoint.offset) ||
-    checkpoint.offset < 0 ||
-    Object.is(checkpoint.offset, -0)
+    cpRequestId !== requestId ||
+    typeof offset !== 'number' ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    Object.is(offset, -0)
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
-  const totalBytes = hasOwn(checkpoint, 'totalBytes')
-    ? checkpoint.totalBytes
-    : undefined;
   if (
     totalBytes !== undefined &&
     (typeof totalBytes !== 'number' ||
       !Number.isSafeInteger(totalBytes) ||
       Object.is(totalBytes, -0) ||
-      totalBytes < checkpoint.offset)
+      totalBytes < offset)
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
   return {
-    requestId: checkpoint.requestId,
-    offset: checkpoint.offset,
+    requestId: cpRequestId,
+    offset,
     ...(totalBytes === undefined ? {} : { totalBytes }),
   };
 }
