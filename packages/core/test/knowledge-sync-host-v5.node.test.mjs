@@ -764,6 +764,31 @@ test('V5 host deployment rejects built-ins, prototype-stripped Errors, and revok
         }),
       /malformed peers/
     );
+    if (bad === resolvedPromise) {
+      // checkpointStore.load is awaited, so test a raw Promise via the sync error path.
+      const promiseCheckpointAdapter = new InMemoryKnowledgeSyncHostAdapterV5([
+        {
+          peerId: 'remote',
+          handler: () => {
+            throw new KnowledgeSyncTransferErrorV1('bad checkpoint', bad);
+          },
+        },
+      ]);
+      await assert.rejects(
+        () =>
+          executeKnowledgeSyncHostDeploymentV5({
+            request: value.request,
+            discovery: promiseCheckpointAdapter,
+            transport: promiseCheckpointAdapter,
+            verification: verification(new KnowledgeSyncReplayCacheV1()),
+            now: 150,
+            peerId: 'remote',
+            maxAttempts: 2,
+          }),
+        /Malformed V5 host transfer checkpoint/
+      );
+      continue;
+    }
     await assert.rejects(
       () =>
         executeKnowledgeSyncHostDeploymentV5({
