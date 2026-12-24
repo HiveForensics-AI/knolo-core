@@ -419,6 +419,9 @@ export function getAgent(
   return undefined;
 }
 
+// A name may use the letters of any alphabet: {{name}}, {{prénom}}, {{이름}}.
+const PLACEHOLDER = /\{\{\s*([\p{L}\p{M}\p{N}_.-]+)\s*\}\}/gu;
+
 export function buildSystemPrompt(
   agent: AgentDefinitionV1,
   patch: Record<string, string | number | boolean> = {}
@@ -457,9 +460,9 @@ export function buildSystemPrompt(
     );
   }
 
-  const placeholders = Array.from(
-    source.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g)
-  ).map((m) => m[1]);
+  const placeholders = Array.from(source.matchAll(PLACEHOLDER)).map(
+    (m) => m[1]
+  );
   // Inherited properties are not prompt patch values.
   const requireOwnPatchValue = (key: string): void => {
     if (Reflect.getOwnPropertyDescriptor(patch, key) === undefined) {
@@ -470,7 +473,7 @@ export function buildSystemPrompt(
   };
   for (const key of placeholders) requireOwnPatchValue(key);
 
-  return source.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key) => {
+  return source.replace(PLACEHOLDER, (_match, key) => {
     // An earlier replacement may have changed the patch.
     requireOwnPatchValue(key);
     const value = patch[key];

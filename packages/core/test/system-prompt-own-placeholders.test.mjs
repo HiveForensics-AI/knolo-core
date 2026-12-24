@@ -36,6 +36,28 @@ test('buildSystemPrompt rejects placeholders that only exist on Object.prototype
   }
 });
 
+test('placeholder names may use letters of any alphabet', () => {
+  const patch = {
+    이름: '지민',
+    prénom: 'Zoé',
+    नाम: 'आशा',
+    客户_2: '王芳',
+    name: 'Ava',
+  };
+  for (const [key, value] of Object.entries(patch)) {
+    const agent = templateAgent(`Hello {{${key}}}, {{ ${key} }}.`);
+    assert.equal(buildSystemPrompt(agent, patch), `Hello ${value}, ${value}.`);
+    // A missing value is reported for these names too.
+    assert.throws(
+      () => buildSystemPrompt(agent, {}),
+      new RegExp(`missing patch value for placeholder: ${key}$`)
+    );
+  }
+  // Text that is not a name stays as it is.
+  const other = '{{ 이름 님 }} {{#if x}} {{🏠}} {{}}';
+  assert.equal(buildSystemPrompt(templateAgent(other), {}), other);
+});
+
 test('buildSystemPrompt ignores inherited patch fields', () => {
   const inherited = Object.create({ name: 'Mallory' });
   assert.throws(
