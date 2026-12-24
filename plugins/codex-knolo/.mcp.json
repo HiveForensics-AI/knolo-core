@@ -2,7 +2,8 @@
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "${KNOLO_MCP_CONFIG}"]
+      "args": ["-y", "@knolo/mcp@0.2.6"],
+      "env_vars": ["KNOLO_MCP_CONFIG"]
     }
   }
 }

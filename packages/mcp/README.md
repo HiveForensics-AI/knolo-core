@@ -455,10 +455,12 @@ Codex CLI installs this server from the repository marketplace:
 
 ```sh
 codex plugin marketplace add HiveForensics-AI/knolo-core
+codex plugin add codex-knolo@knolo
 ```
 
-The plugin is `codex-knolo`. It starts
-`npx -y @knolo/mcp@0.2.6 --config ${KNOLO_MCP_CONFIG}`. A missing
+The plugin is `codex-knolo`. Set `KNOLO_MCP_CONFIG` to the absolute path of
+`knolo-mcp.json` in the environment that starts Codex. The plugin starts
+`npx -y @knolo/mcp@0.2.6` and passes that variable to the server. A missing
 `KNOLO_MCP_CONFIG` fails closed. The server does not listen on a port.
 
 Continue loads this server from `.continue/mcpServers/knolo.yaml` or from
