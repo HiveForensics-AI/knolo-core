@@ -348,6 +348,33 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Give Your Files to an Agent
+
+```bash
+knolo build --mcp
+```
+
+This builds the pack as above. It also writes three files next to it:
+
+- `knowledge.v5`: a V5 image of the same files, cut into passages of up to
+  1,600 bytes. Each passage starts with its file, its lines, and its headings,
+  so that an agent can cite the place.
+- `knowledge.policy.json`: the policy of the image. It lets the principal
+  `docs:reader` search and read.
+- `knolo-mcp.json`: the config of the [MCP server](../mcp/README.md) with the
+  pins of the image. The paths in it are absolute.
+
+The command prints the line that starts the server. For Claude Code:
+
+```bash
+claude mcp add knolo -- npx -y @knolo/mcp --config /absolute/dist/knolo-mcp.json
+```
+
+Run `knolo build --mcp` again after a change. It updates the pins and keeps your
+other settings, and a running server loads the new image at the next call.
+Everything in the source folders becomes readable for the agent. The build does
+not look for secrets.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
