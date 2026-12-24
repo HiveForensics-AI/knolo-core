@@ -187,7 +187,7 @@ export function buildClaimGraph(
     for (const h of headingMatches) {
       const headingLabel = normalizeLabel(h[2] || '');
       const headingStart = h.index ?? 0;
-      const sentence = firstSentenceAfter(text, headingStart + h[0].length);
+      const sentence = beforeNextHeading(firstSentenceAfter(text, headingStart + h[0].length));
       if (sentence) {
         addEdge(local, nodeById, headingLabel, 'defined_as', normalizeLabel(sentence), [i]);
       }
@@ -264,6 +264,17 @@ function firstSentenceAfter(text: string, startIdx: number): string {
   if (!tail) return '';
   const first = splitSentences(tail)[0] ?? '';
   return sliceUtf16Safe(first, 240);
+}
+
+/** A section without a full stop ends at the next heading. A "#" line in a code block is a comment. */
+function beforeNextHeading(sentence: string): string {
+  const lines = sentence.split('\n');
+  let fenced = false;
+  const next = lines.findIndex((line, index) => {
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
+    return index > 0 && !fenced && /^#{1,6}\s/.test(line);
+  });
+  return next < 0 ? sentence : lines.slice(0, next).join('\n');
 }
 
 function isStopwordOnly(subject: string): boolean {
