@@ -12,6 +12,12 @@ const core = await import('@knolo/core');
 const [command, ...args] = process.argv.slice(2);
 const USAGE =
   'Usage: reflex <build|inspect|verify|query|compare|evaluate|calibrate> ...';
+// An atom that names a locale or a product version is only selected by a
+// session that has the same one.
+const SCOPE_OPTIONS = new Map([
+  ['--locale', 'locale'],
+  ['--product-version', 'productVersion'],
+]);
 
 try {
   if (command === 'build') await build(args);
@@ -80,24 +86,29 @@ async function verify(args) {
 }
 
 async function query(args) {
-  const { paths } = parseSubcommandArgs(
+  const { paths, scope } = parseSubcommandArgs(
     args,
-    'query <image.knolo> <namespace> <query>',
-    { min: 3 }
+    'query <image.knolo> <namespace> <query> [--locale <locale>] [--product-version <version>]',
+    { min: 3, scopeOptions: true }
   );
   const [imagePath, namespace, ...queryParts] = paths;
   const session = await api.openReflexSessionV1(
     new Uint8Array(await fs.readFile(imagePath)),
-    { namespace }
+    { namespace, ...scope }
   );
   print(api.selectReflexContextV1(session, queryParts.join(' ')));
 }
 
 async function compare(args) {
-  const { paths, flags } = parseSubcommandArgs(
+  const { paths, flags, scope } = parseSubcommandArgs(
     args,
-    'compare <image.knolo> <namespace> <tasks.json> --mock-pass',
-    { min: 3, max: 3, allowedFlags: new Set(['--mock-pass', '--mock-fail']) }
+    'compare <image.knolo> <namespace> <tasks.json> --mock-pass [--locale <locale>] [--product-version <version>]',
+    {
+      min: 3,
+      max: 3,
+      allowedFlags: new Set(['--mock-pass', '--mock-fail']),
+      scopeOptions: true,
+    }
   );
   const [imagePath, namespace, tasksPath] = paths;
   const hasPass = flags.has('--mock-pass');
@@ -114,7 +125,7 @@ async function compare(args) {
   }
   const session = await api.openReflexSessionV1(
     new Uint8Array(await fs.readFile(imagePath)),
-    { namespace }
+    { namespace, ...scope }
   );
   const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
   const failure = hasFail;
@@ -132,10 +143,15 @@ async function compare(args) {
 }
 
 async function evaluate(args) {
-  const { paths, flags } = parseSubcommandArgs(
+  const { paths, flags, scope } = parseSubcommandArgs(
     args,
-    'evaluate <image.knolo> <namespace> <tasks.json> --mock-pass',
-    { min: 3, max: 3, allowedFlags: new Set(['--mock-pass']) }
+    'evaluate <image.knolo> <namespace> <tasks.json> --mock-pass [--locale <locale>] [--product-version <version>]',
+    {
+      min: 3,
+      max: 3,
+      allowedFlags: new Set(['--mock-pass']),
+      scopeOptions: true,
+    }
   );
   const [imagePath, namespace, tasksPath] = paths;
   if (!flags.has('--mock-pass'))
@@ -144,7 +160,7 @@ async function evaluate(args) {
     );
   const session = await api.openReflexSessionV1(
     new Uint8Array(await fs.readFile(imagePath)),
-    { namespace }
+    { namespace, ...scope }
   );
   const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
   const report = await api.evaluateReflexPolicyV1(session, tasks, {
@@ -184,12 +200,22 @@ function normalizeInput(input) {
 function parseSubcommandArgs(
   args,
   syntax,
-  { min, max, allowedFlags = new Set() }
+  { min, max, allowedFlags = new Set(), scopeOptions = false }
 ) {
   const paths = [];
   const flags = new Set();
-  for (const arg of args) {
-    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+  const scope = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (scopeOptions && SCOPE_OPTIONS.has(arg)) {
+      const value = args[(index += 1)];
+      if (!value || value.startsWith('--'))
+        throw new Error(`${arg} requires a value.`);
+      scope[SCOPE_OPTIONS.get(arg)] = value;
+    } else if (
+      arg.startsWith('--') ||
+      (arg.startsWith('-') && arg.length > 1)
+    ) {
       if (!allowedFlags.has(arg)) throw new Error(`Unknown option: ${arg}`);
       flags.add(arg);
     } else {
@@ -200,7 +226,7 @@ function parseSubcommandArgs(
   if (max !== undefined && paths.length > max) {
     throw new Error(`Unexpected argument: ${paths[max]}`);
   }
-  return { paths, flags };
+  return { paths, flags, scope };
 }
 
 function print(value) {
