@@ -3137,6 +3137,63 @@ test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   );
 });
 
+test('YAML agents preserve code lines and trailing breaks in folded prompts', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-folded-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'reset', namespace: 'mobile', text: 'Reset steps.' }])
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'agents', 'steps.yaml'),
+    [
+      'id: mobile.steps',
+      'version: 1',
+      'name: Steps',
+      'retrievalDefaults:',
+      '  namespace:',
+      '    - mobile',
+      '  topK: 5',
+      'toolPolicy:',
+      '  mode: allow',
+      '  tools:',
+      '    - search_docs',
+      'description: |+',
+      '  Example commands.',
+      '',
+      'systemPrompt:',
+      '  format: markdown',
+      '  template: >',
+      '    Run these',
+      '    commands:',
+      '',
+      '      first',
+      '      second',
+      '    Then report',
+      '    results.',
+    ].join('\r\n')
+  );
+  const build = spawnSync(
+    process.execPath,
+    [cliPath, 'docs.json', 'knowledge.knolo', '--agents', './agents'],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(build.status, 0, build.stderr);
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const pack = await core.mountPack({
+    src: Uint8Array.from(readFileSync(path.join(cwd, 'knowledge.knolo'))),
+  });
+  const agent = core.getAgent(pack, 'mobile.steps');
+  assert.equal(agent.description, 'Example commands.\n\n');
+  assert.equal(
+    agent.systemPrompt.template,
+    'Run these commands:\n\n  first\n  second\nThen report results.'
+  );
+});
+
 test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
   writeFileSync(
