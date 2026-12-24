@@ -157,10 +157,12 @@ knolo login --token kno_…
 # write requests use: Authorization: Bearer kno_…
 ```
 
-`knolo publish` asks Hub for a Blob PUT grant with the dashboard token, PUTs
-bytes to that grant URL, then completes with the public pack URL from the PUT
-response. A `kno_…` token is the only credential. Do not set
-`PACKS_READ_WRITE_TOKEN` — that is Hub’s store secret, not a publisher token.
+`knolo publish` first checks that the file is a V4 or V5 Knowledge Image and
+refuses any other file before the first request. It then asks Hub for a Blob
+PUT grant with the dashboard token, PUTs bytes to that grant URL, then
+completes with the public pack URL from the PUT response. A `kno_…` token is
+the only credential. Do not set `PACKS_READ_WRITE_TOKEN` — that is Hub’s store
+secret, not a publisher token.
 
 ```bash
 knolo login --token kno_…

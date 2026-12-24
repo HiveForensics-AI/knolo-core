@@ -356,6 +356,9 @@ export async function runHubPublish(
     if (!report.ok) {
       throw new Error('Publish preflight failed before any network request.');
     }
+  } else {
+    // Refuse any other file here, before its bytes leave this computer.
+    await requireKnowledgeImage(bytes, packPath);
   }
 
   const credentials = await loadCredentials({ env, homeDir });
@@ -365,7 +368,7 @@ export async function runHubPublish(
   );
   const authHeaders = authorizationHeaders(credentials.token);
 
-  // The V5 preflight above is local. This request is the first network call:
+  // The file checks above are local. This request is the first network call:
   // it proves the stored dashboard token before any upload or publish mutation.
   const account = await getJson(registryApiUrl(registry, ['account']), {
     fetchImpl,
@@ -833,6 +836,17 @@ async function preflightKnowledgeImage(bytes, flags, print) {
     print(`preflight finding ${finding.code} ${finding.detail}`);
   }
   return report;
+}
+
+async function requireKnowledgeImage(bytes, packPath) {
+  const core = await loadPublishCore();
+  try {
+    await validateKnowledgeImage(core, bytes);
+  } catch (error) {
+    throw new Error(
+      `Cannot publish ${packPath}: ${error instanceof Error ? error.message : String(error)}. Nothing was uploaded.`
+    );
+  }
 }
 
 function createSha256(bytes) {
