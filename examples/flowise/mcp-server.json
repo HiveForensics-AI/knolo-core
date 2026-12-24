@@ -1,0 +1,8 @@
+{
+  "command": "node",
+  "args": [
+    "/opt/knolo/node_modules/@knolo/mcp/bin/knolo-mcp.mjs",
+    "--config",
+    "/absolute/knolo-mcp.json"
+  ]
+}
