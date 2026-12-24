@@ -7,6 +7,11 @@ fixture roots, segment digests and flags, physical bytes, and decoded counts.
 
 - `required-object-vqf.fixture.base64` exercises the compressed object segment.
 - `required-event-vqf.fixture.base64` exercises the compressed event segment.
+- `noncanonical-bodies.json` holds one canonical image and rewrites of its
+  object and event bodies that decode to the same payload with the same state
+  root. Every reader must mount the first and reject the rest. Regenerate it with
+  `node emit-noncanonical-bodies.mjs` after building `@knolo/core`; `--check`
+  reports drift.
 - `optional-query-index.fixture.base64` remains an optional, skip-compatible
   query-index prototype.
 
