@@ -360,6 +360,48 @@ test('clause match limits count only the requested heading', () => {
   assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
+test('headingContext finds matches below lists, tables, and wrapped lines of its section', () => {
+  const run = (rule, text) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'context',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'record', kind: 'record' }],
+      relations: [],
+      rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', headingContext: 'Refunds', ...rule }],
+      planTemplates: {},
+    });
+    const image = imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes;
+    return runRuleProducer({ pack: interpreted.pack, image }).run.observations.map((item) => item.excerpt);
+  };
+  const phrase = { kind: 'phrase', pattern: 'may cancel' };
+  const clause = { kind: 'clause', pattern: 'party-modal-verb' };
+
+  for (const body of [
+    'The buyer may cancel the order.',
+    '- Keep the receipt\n- The buyer may cancel the order.',
+    '1. Keep the receipt\n2. The buyer may cancel the order.',
+    '| Step | Days |\n| --- | --- |\n| Refund | 3 |\n\nThe buyer may cancel the order.',
+    'After the delivery of the goods and\nthe invoice, the buyer may cancel the order.',
+    'Online orders\nThe buyer may cancel the order.',
+  ]) {
+    for (const text of [`# Shop\n\n## Refunds\n\n${body}`, `# Shop\n\n## Refunds\n\n${body}`.replace(/\n/g, '\r\n')]) {
+      assert.deepEqual(run(phrase, text), ['may cancel'], body);
+      assert.equal(run(clause, text).length, 1, body);
+    }
+    // Another Markdown heading still ends the section.
+    const next = `## Refunds\n\nSee below.\n\n## Orders\n\n${body}`;
+    assert.deepEqual(run(phrase, next), [], body);
+    assert.deepEqual(run(clause, next), [], body);
+  }
+  // So does one that is too long to be a context.
+  const long = `## Refunds\n\n## ${'Orders '.repeat(20)}\n\n- Keep the receipt\n- The buyer may cancel the order.`;
+  assert.deepEqual(run(phrase, long), []);
+  // A plain short line is still a heading.
+  assert.deepEqual(run(phrase, '# Shop\n\nRefunds\n\nThe buyer may cancel the order.'), ['may cancel']);
+});
+
 test('policy class keeps review and observation matches out of committed source', () => {
   const pack = {
     format: 'ceg-domain-1',

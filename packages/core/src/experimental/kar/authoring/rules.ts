@@ -220,7 +220,8 @@ function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerL
   else if (rule.patternMode === 'regex') hits = matchRegex(rule, evidence, cap, limits, diagnostics);
   else hits = matchExact(rule, evidence, cap, limits, diagnostics);
   if (!rule.headingContext) return hits;
-  return hits.filter((hit) => nearestHeading(hit.evidence.text, hit.start) === rule.headingContext);
+  const context = rule.headingContext;
+  return hits.filter((hit) => headingCursor(hit.evidence.text)(hit.start).includes(context));
 }
 
 function matchMetadata(rule: DomainRule, evidence: EvidenceObject): Hit[] {
@@ -367,7 +368,7 @@ function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number, di
     if (rule.modal && parsed.modal !== rule.modal) continue;
     if (rule.verb && parsed.verb !== rule.verb) continue;
     if (rule.excludePattern && sentence.text.includes(rule.excludePattern)) continue;
-    if (headingAt && headingAt(sentence.start) !== rule.headingContext) continue;
+    if (headingAt && rule.headingContext && !headingAt(sentence.start).includes(rule.headingContext)) continue;
     hits.push(hitOf(rule, evidence, sentence.start, sentence.end, sentence.text));
     if (hits.length > cap) break;
   }
@@ -443,33 +444,27 @@ function isClauseVerb(token: string): boolean {
   return /^[A-Za-z][A-Za-z-]{2,24}$/.test(token) && token.toLowerCase() !== 'not';
 }
 
-// boundedSentences yields increasing starts. As in nearestHeading, only
-// lines starting strictly before the requested position contribute.
-function headingCursor(text: string): (index: number) => string | null {
+// The nearest heading line and the nearest Markdown heading before a position.
+// The first one can be a short list item, a table row, or a wrapped line, so on
+// its own it would hide the section that the position is in.
+// Only lines starting strictly before the position contribute, and the
+// positions of one cursor must not decrease.
+function headingCursor(text: string): (index: number) => string[] {
   let offset = 0;
-  let last: string | null = null;
+  let last = '';
+  let section = '';
   return (index) => {
     while (offset < index) {
       const newline = text.indexOf('\n', offset);
       const end = newline < 0 ? text.length : newline;
-      const heading = headingText(text.slice(offset, end));
+      const line = text.slice(offset, end);
+      const heading = headingText(line);
       if (heading) last = heading;
+      if (/^\s*#{1,6}\s/.test(line)) section = heading ?? '';
       offset = end + 1;
     }
-    return last;
+    return [last, section];
   };
-}
-
-function nearestHeading(text: string, index: number): string | null {
-  let offset = 0;
-  let last: string | null = null;
-  for (const line of text.split('\n')) {
-    if (offset >= index) break;
-    const heading = headingText(line);
-    if (heading) last = heading;
-    offset += line.length + 1;
-  }
-  return last;
 }
 
 function policyOf(rule: DomainRule): PolicyClass {
