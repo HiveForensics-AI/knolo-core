@@ -123,6 +123,10 @@ The Glama catalog check uses the pinned demo in
 `node examples/glama/start.mjs`. A start with no config still fails closed.
 The demo server does not listen on a port.
 
+[MCP Inspector](../../examples/mcp-inspector/README.md) uses the same demo
+to check a search across server restarts. It reads past a truncated excerpt
+with `knolo_get` and replays the original search receipt offline.
+
 [Goose](../../docs/integrations/goose.md) launches this server as a stdio
 extension. The draft is
 [`listings/goose/extension.yaml`](listings/goose/extension.yaml). Goose does
