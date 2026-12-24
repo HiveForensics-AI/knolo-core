@@ -384,6 +384,7 @@ function boundedSentences(text: string): Array<{ start: number; end: number; tex
   for (let index = 0; index <= text.length; index += 1) {
     const ch = index === text.length ? '\n' : text[index];
     if (ch !== '.' && ch !== '!' && ch !== '?' && ch !== '\n' && index !== text.length) continue;
+    if (ch !== '\n' && isInsideToken(text, index)) continue;
     const end = ch === '\n' || index === text.length ? index : index + 1;
     const raw = text.slice(start, end);
     const trimmed = raw.trim();
@@ -395,6 +396,12 @@ function boundedSentences(text: string): Array<{ start: number; end: number; tex
     if (sentences.length >= 200) break;
   }
   return sentences;
+}
+
+/** True for the dots in 2.5, .5, v1.2.3, and example.com, which do not end a sentence. */
+function isInsideToken(text: string, index: number): boolean {
+  const around = text.slice(Math.max(0, index - 1), index + 2);
+  return /^(?:[\s\d].\d|[A-Za-z\d].[a-z])$/.test(around);
 }
 
 function parseClause(template: string, sentence: string): { modal: string; verb: string } | null {
