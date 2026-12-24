@@ -165,11 +165,27 @@ export class KnowledgeSyncTransferErrorV1 extends Error {
 export async function executeKnowledgeSyncHostDeploymentV5(
   options: KnowledgeSyncHostDeploymentOptionsV1
 ): Promise<KnowledgeSyncHostDeploymentResultV1> {
-  const maxAttempts = options.maxAttempts ?? 3;
-  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+  if (!isPlainRecord(options)) {
+    throw new Error('V5 host deployment options must be an object.');
+  }
+  const rawMaxAttempts = hasOwn(options, 'maxAttempts')
+    ? options.maxAttempts
+    : undefined;
+  const maxAttempts = rawMaxAttempts === undefined ? 3 : rawMaxAttempts;
+  if (
+    typeof maxAttempts !== 'number' ||
+    !Number.isSafeInteger(maxAttempts) ||
+    maxAttempts < 1
+  ) {
     throw new Error(
       'V5 host deployment attempt limit must be a positive safe integer.'
     );
+  }
+  const requestedPeerId = hasOwn(options, 'peerId')
+    ? options.peerId
+    : undefined;
+  if (requestedPeerId !== undefined && !isNonEmptyString(requestedPeerId)) {
+    throw new Error('V5 host deployment peerId must be a non-empty string.');
   }
 
   await options.monitor?.({
@@ -186,7 +202,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
       sender: options.request.sender,
       summaryRoot: options.request.summary.summaryRoot,
     });
-    peer = selectPeer(peers, options.peerId);
+    peer = selectPeer(peers, requestedPeerId);
   } catch (error) {
     await options.monitor?.({
       kind: 'peer.discovery.failed',
@@ -206,7 +222,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     requestId: options.request.requestId,
     peerId: peer.peerId,
   });
-  if (checkpoint) {
+  if (checkpoint !== undefined) {
     checkpoint = validateCheckpoint(checkpoint, options.request.requestId);
   }
   let lastError: unknown;
@@ -252,7 +268,10 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         });
         throw error;
       }
-      if (error instanceof KnowledgeSyncTransferErrorV1 && error.checkpoint) {
+      if (
+        error instanceof KnowledgeSyncTransferErrorV1 &&
+        error.checkpoint !== undefined
+      ) {
         checkpoint = validateCheckpoint(
           error.checkpoint,
           options.request.requestId
@@ -320,13 +339,31 @@ function selectPeer(
   peers: KnowledgeSyncPeerV1[],
   peerId?: string
 ): KnowledgeSyncPeerV1 {
-  if (!Array.isArray(peers) || peers.some((peer) => !peer?.peerId)) {
+  if (!Array.isArray(peers)) {
     throw new Error('V5 host peer discovery returned malformed peers.');
   }
-  const unique = [
-    ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
-  ].sort((left, right) => left.peerId.localeCompare(right.peerId));
-  if (peerId) {
+  const byId = new Map<string, KnowledgeSyncPeerV1>();
+  for (let index = 0; index < peers.length; index++) {
+    if (!hasOwn(peers, index)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    const candidate: unknown = peers[index];
+    if (!isPlainRecord(candidate) || !hasOwn(candidate, 'peerId')) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    const peerName = candidate.peerId;
+    if (!isNonEmptyString(peerName)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    byId.set(peerName, candidate as KnowledgeSyncPeerV1);
+  }
+  const unique = [...byId.values()].sort((left, right) =>
+    compareCodeUnits(left.peerId, right.peerId)
+  );
+  if (peerId !== undefined) {
+    if (!isNonEmptyString(peerId)) {
+      throw new Error('V5 host deployment peerId must be a non-empty string.');
+    }
     const selected = unique.find((peer) => peer.peerId === peerId);
     if (!selected)
       throw new Error(`V5 host peer was not discovered: ${peerId}.`);
@@ -341,20 +378,149 @@ function selectPeer(
 }
 
 function validateCheckpoint(
-  checkpoint: KnowledgeSyncTransferCheckpointV1,
+  checkpoint: unknown,
   requestId: Digest
 ): KnowledgeSyncTransferCheckpointV1 {
   if (
-    checkpoint.requestId !== requestId ||
-    !Number.isSafeInteger(checkpoint.offset) ||
-    checkpoint.offset < 0 ||
-    (checkpoint.totalBytes !== undefined &&
-      (!Number.isSafeInteger(checkpoint.totalBytes) ||
-        checkpoint.totalBytes < checkpoint.offset))
+    !isPlainRecord(checkpoint) ||
+    !hasOwn(checkpoint, 'requestId') ||
+    !hasOwn(checkpoint, 'offset')
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
-  return { ...checkpoint };
+  const checkpointRequestId = checkpoint.requestId;
+  const offset = checkpoint.offset;
+  if (checkpointRequestId !== requestId || !isNonNegativeSafeInteger(offset)) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  if ('totalBytes' in checkpoint && !hasOwn(checkpoint, 'totalBytes')) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  const totalBytes = hasOwn(checkpoint, 'totalBytes')
+    ? checkpoint.totalBytes
+    : undefined;
+  if (
+    totalBytes !== undefined &&
+    (!isNonNegativeSafeInteger(totalBytes) || totalBytes < offset)
+  ) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  return totalBytes === undefined
+    ? { requestId: checkpointRequestId, offset }
+    : { requestId: checkpointRequestId, offset, totalBytes };
+}
+
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+  ]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    // Reject own Symbol.toStringTag without invoking tag getters so built-ins
+    // such as prototype-stripped Error cannot spoof '[object Object]' on
+    // Node 20/22 where Error.isError is unavailable.
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isExpiredError(error: unknown): boolean {
