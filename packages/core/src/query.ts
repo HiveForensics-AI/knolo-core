@@ -25,6 +25,7 @@ import {
   type LexicalPostingsReader,
 } from './compression/vqf1/lexical_postings.js';
 import { createVqfLexicalPostingsReader } from './compression/vqf1/postings.js';
+import { getTextDecoder } from './utils/utf8.js';
 
 export type QueryOptions = {
   topK?: number;
@@ -617,7 +618,14 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
 function decodeBase64(input: string): string {
   const normalized = input.replace(/\s+/g, "");
   const atobFn = (globalThis as { atob?: (s: string) => string }).atob;
-  if (typeof atobFn === "function") return atobFn(normalized);
+  if (typeof atobFn === "function") {
+    const binary = atobFn(normalized);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return getTextDecoder().decode(bytes);
+  }
 
   const maybeBufferCtor = (globalThis as { Buffer?: { from: (s: string, enc: string) => { toString: (enc: string) => string } } }).Buffer;
   if (maybeBufferCtor?.from) return maybeBufferCtor.from(normalized, "base64").toString("utf8");
