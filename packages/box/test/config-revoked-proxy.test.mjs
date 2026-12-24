@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadBoxConfig, BoxError } from '../dist/index.js';
 
-test('revoked Proxy throws TypeError from Array.isArray unless guarded', () => {
+test('loadBoxConfig fails closed on invalid config input', async () => {
   const { proxy, revoke } = Proxy.revocable({}, {});
   revoke();
-  assert.throws(() => Array.isArray(proxy), TypeError);
+  await assert.rejects(
+    async () => loadBoxConfig(proxy),
+    (err) => err instanceof BoxError || err instanceof TypeError
+  );
 });
