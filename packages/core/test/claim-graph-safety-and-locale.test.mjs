@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildClaimGraph,
+  buildPack,
   expandQueryWithGraph,
+  mountPack,
+  query,
   validateClaimGraph,
 } from '../dist/index.js';
 import { buildGraphIndex, finalizeGraph } from '../dist/graph/claim_graph.js';
@@ -179,4 +182,49 @@ test('buildClaimGraph keeps local edge truncation deterministic', () => {
   const graphB = buildClaimGraph(docs, { maxEdgesPerDoc: 2 });
   assert.equal(graphA.edges.length, 2);
   assert.deepEqual(graphA, graphB);
+});
+
+test('graph expansion follows the topic of a question, not its short words', async () => {
+  const glossary =
+    'Account is ledger record. Adapter is provider plugin. ' +
+    'Address is delivery location. Agent is support worker. ' +
+    'Alert is risk warning. Audit is yearly review. ' +
+    'Archive is cold storage. Invoice is payment request. ' +
+    'Issue is open ticket. Issuer is card bank.';
+  const docs = glossary.split(/(?<=\.) /).map((text) => ({ text }));
+  docs.push({ id: 'refund', text: 'Refund is reversed charge.' });
+  docs.push({
+    id: 'timing',
+    text: 'A reversed charge reaches the buyer in five days.',
+  });
+  const pack = await mountPack({ src: await buildPack(docs) });
+  const expand = (q) => expandQueryWithGraph(pack, q).slice(q.length);
+
+  assert.equal(expand('refund'), ' charge reversed');
+  assert.equal(expand('What is a refund?'), ' charge reversed');
+  assert.equal(expand('Is a refund slow'), ' charge reversed');
+
+  const hits = query(pack, 'What is a refund?', {
+    topK: 2,
+    graph: { expand: true },
+  });
+  assert.deepEqual(
+    hits.map((hit) => hit.source),
+    ['refund', 'timing']
+  );
+});
+
+test('graph expansion spends its term limit on the most specific labels', () => {
+  const docs = Array.from({ length: 20 }, (_, i) => ({
+    text: `The ${String.fromCharCode(97 + i)} team is group${i} number${i}.`,
+  }));
+  docs.push({ text: 'Refund is reversed charge.' });
+  docs.push({ text: 'V5 image is signed container.' });
+  const claimGraph = buildClaimGraph(docs);
+  const expand = (q) =>
+    expandQueryWithGraph({ claimGraph }, q, { maxExtraTerms: 2 });
+
+  assert.equal(expand('the refund'), 'the refund charge reversed');
+  // A short word still matches a label together with its neighbor.
+  assert.equal(expand('the v5 image'), 'the v5 image container signed');
 });
