@@ -12,7 +12,7 @@ A run is bound to an agent identifier, the mounted Knowledge Image state root,
 and a canonical input root. The run ID is:
 
 ```text
-SHA-256("knolo:run-id:v1" || canonical_cbor({
+SHA-256("knolo:run-id:v1\0" || canonical_cbor({
   agentId, createdAt, imageStateRoot, inputRoot, version: 1
 }))
 ```
