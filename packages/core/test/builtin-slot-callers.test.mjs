@@ -12,6 +12,12 @@ import {
 } from '../dist/experimental/kar/authoring/catalog.js';
 import { cegBindingId } from '../dist/experimental/kar/authoring/ids.js';
 import { interpretCegSource } from '../dist/experimental/kar/authoring/model.js';
+import { frontierRoot } from '../dist/experimental/kar/closure.js';
+import { prepareImage } from '../dist/experimental/kar/graph.js';
+import {
+  createKarProjectionSession,
+  evaluateKar,
+} from '../dist/experimental/kar/session.js';
 import { FRONTIERS, PROFILES } from '../dist/experimental/kar/types.js';
 import { validatePlan } from '../dist/experimental/kar/plan.js';
 import { validateKarSidecar } from '../dist/experimental/kar/validate.js';
@@ -56,12 +62,36 @@ const plan = {
   },
   lexical: null,
 };
+const projection = {
+  version: 1,
+  evidence: [{ id: 'a', text: 'Alpha evidence' }],
+};
+const session = createKarProjectionSession({
+  image: projection,
+  graph: {
+    version: 1,
+    knowledgeRoot: prepareImage(projection).knowledgeRoot,
+    provenance: { producer: 'test' },
+    nodes: [{ id: 'n' }],
+    relations: [],
+    bindings: [],
+  },
+});
 const callers = {
   'buildPack document': [doc, (value) => buildPack([value])],
   'buildClaimGraph document': [doc, (value) => buildClaimGraph([value])],
   anchorRoot: [{}, anchorRoot],
   cegBindingId: [{}, cegBindingId],
   createKnowledgeQueryIndexV5: [{ ...image }, createKnowledgeQueryIndexV5],
+  evaluateKar: [
+    { proposition: 'Alpha?', plan },
+    (value) => evaluateKar(session, value),
+  ],
+  'evaluateKar plan': [
+    plan,
+    (value) => evaluateKar(session, { proposition: 'Alpha?', plan: value }),
+  ],
+  frontierRoot: [perFrontier([]), frontierRoot],
   interpretCegSource: [{}, (value) => interpretCegSource(value, {})],
   resolveEvidenceSelector: [
     { source: 'doc.md' },
