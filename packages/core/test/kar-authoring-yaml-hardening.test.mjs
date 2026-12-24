@@ -53,6 +53,37 @@ test('parseAuthoringDocument preserves maxDepth: 0 for flat YAML maps and reject
   assert.equal(nested.diagnostics[0].code, 'CEG_LIMIT_EXCEEDED');
 });
 
+test('one "---" line may open a YAML document', () => {
+  const body = 'format: ceg-source-1\nconcepts:\n  leave:\n    label: Leave\n';
+  const plain = parseAuthoringDocument(body);
+  assert.equal(plain.ok, true);
+  for (const opening of [
+    '---\n',
+    '---\r\n',
+    '--- # leave policy\n',
+    '# leave policy\n\n---\n',
+    '\uFEFF---\n',
+    '\uFEFF# leave policy\n---\n',
+  ]) {
+    assert.deepEqual(parseAuthoringDocument(opening + body), plain, JSON.stringify(opening));
+  }
+  assert.deepEqual(parseAuthoringDocument('---\n- a\n- b\n'), { ok: true, value: ['a', 'b'] });
+
+  // It is still one document, and line numbers still count the marker.
+  for (const [text, code, path] of [
+    [`${body}---\n${body}`, 'CEG_YAML_UNSUPPORTED', '5'],
+    [`---\n---\n${body}`, 'CEG_YAML_UNSUPPORTED', '2'],
+    [`  ---\n${body}`, 'CEG_YAML_UNSUPPORTED', '1'],
+    ['---\na: 1\na: 2\n', 'CEG_DUPLICATE_KEY', '3'],
+    ['---\n', 'CEG_PARSE', ''],
+  ]) {
+    const refused = parseAuthoringDocument(text);
+    assert.equal(refused.ok, false, JSON.stringify(text));
+    assert.equal(refused.diagnostics[0].code, code, JSON.stringify(text));
+    assert.equal(refused.diagnostics[0].path, path, JSON.stringify(text));
+  }
+});
+
 test('parseYamlSubset reads limit getters once (no TOCTOU)', () => {
   let bytesReads = 0;
   let linesReads = 0;
