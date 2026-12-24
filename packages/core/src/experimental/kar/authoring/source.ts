@@ -239,7 +239,7 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
         continue;
       }
       const concept = concepts[name];
-      if (concept) source = { ...source, concepts: { ...source.concepts, [name]: concept } };
+      if (concept) source.concepts[name] = concept;
     }
     const evidence = part.evidence && typeof part.evidence === 'object' && !Array.isArray(part.evidence) ? part.evidence : {};
     for (const alias of Object.keys(evidence).sort(compareText)) {
@@ -254,7 +254,7 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
         continue;
       }
       const selector = evidence[alias];
-      if (selector) source = { ...source, evidence: { ...source.evidence, [alias]: selector } };
+      if (selector) source.evidence[alias] = selector;
     }
     source = {
       ...source,
