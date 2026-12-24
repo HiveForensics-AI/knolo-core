@@ -1391,3 +1391,306 @@ test('runSkillCli rejects unknown options, cross-subcommand flags, and extra pos
     await assert.rejects(() => runSkillCli(args), pattern);
   }
 });
+
+function shQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function writeNodeBox(binDir, logPath) {
+  const worker = path.join(binDir, 'fake-box.mjs');
+  writeFileSync(
+    worker,
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(logPath)}, process.argv.slice(2).join(' ') + '\\n');\n`
+  );
+  if (process.platform === 'win32') {
+    writeFileSync(
+      path.join(binDir, 'knolo-box.cmd'),
+      `@"${process.execPath}" "${worker}" %*\r\n`
+    );
+  } else {
+    const file = path.join(binDir, 'knolo-box');
+    writeFileSync(
+      file,
+      `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(worker)} "$@"\n`
+    );
+    chmodSync(file, 0o755);
+  }
+}
+
+test('guidance and skill check reject Windows tilde, forward-slash drive, and UNC host paths', async (t) => {
+  for (const hostPath of [
+    '~\\.knolo\\skills\\policy.md',
+    'C:/Users/alice/skills/policy.md',
+    'd:/work/project/notes.md',
+    '\\\\fileserver\\team\\skills\\policy.md',
+    '\\\\10.0.0.5\\share\\docs',
+  ]) {
+    assert.match(
+      guidanceError(`Read ${hostPath}.\n${receiptBody}`),
+      /SKILL_GUIDANCE/,
+      `expected host path ${hostPath} to be rejected`
+    );
+  }
+  for (const allowed of [
+    `See https://hub.knolo.dev/skills and knowledge/policy.md.\n${receiptBody}`,
+    `Ratio 2:3/4, latency ~10ms, and note: keep citations deterministic.\n${receiptBody}`,
+    `Split JSON escapes like "\\\\r\\\\n", \`\\\\n\\\\t\`, "\\\\u0020\\\\n", and \\\\alpha\\\\beta.\n${receiptBody}`,
+  ]) {
+    assert.equal(guidanceError(allowed), null);
+  }
+
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  for (const badDesc of [
+    'Read C:/Users/alice/skills before answering.',
+    'Read ~\\.knolo\\skills before answering.',
+    'Read \\\\fileserver\\team\\skills before answering.',
+  ]) {
+    writeFileSync(
+      path.join(skillDir, 'SKILL.md'),
+      `---\nname: refund-policy\ndescription: ${badDesc}\n---\n\n${receiptBody}\n`
+    );
+    const checked = run(['skill', 'check', skillDir], root);
+    assert.notEqual(checked.status, 0, `expected check to reject: ${badDesc}`);
+    assert.match(checked.stderr, /SKILL_GUIDANCE/);
+  }
+
+  // Escaped sequences like \r\n and \n\t in descriptions serialize with \\ in
+  // manifest.json and must not trigger false-positive UNC rejections on pack.
+  writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    `---\nname: refund-policy\ndescription: Normalize \\r\\n and \\n\\t escapes before citing.\n---\n\nUse "\\\\r\\\\n" when quoting JSON.\n${receiptBody}\n`
+  );
+  const escapeChecked = run(['skill', 'check', skillDir], root);
+  assert.equal(escapeChecked.status, 0, escapeChecked.stderr);
+  const escapePacked = run(
+    ['skill', 'pack', skillDir, '--out', 'escape-pack', '--json'],
+    root
+  );
+  assert.equal(escapePacked.status, 0, escapePacked.stderr);
+
+  // Tampering manifest.json with a JSON-escaped UNC path must still fail closed.
+  const uncPack = path.join(root, 'unc-manifest-pack');
+  cpSync(path.join(root, 'escape-pack'), uncPack, { recursive: true });
+  const tamperedManifest = JSON.parse(
+    readFileSync(path.join(uncPack, 'manifest.json'), 'utf8')
+  );
+  tamperedManifest.extra = '\\\\fileserver\\team\\skills';
+  writeFileSync(
+    path.join(uncPack, 'manifest.json'),
+    `${JSON.stringify(tamperedManifest, null, 2)}\n`
+  );
+  await assert.rejects(
+    () =>
+      installSkill(undefined, {
+        pack: uncPack,
+        dir: path.join(root, 'unc-dest'),
+        env: { USERPROFILE: path.join(root, 'home'), Path: '' },
+        print() {},
+        printError() {},
+      }),
+    /SKILL_PACK:.*home directory or a host layout/
+  );
+});
+
+test('skill install honors USERPROFILE, HOMEDRIVE+HOMEPATH, mixed-case Path, and ~\\ Box roots', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const packed = run(
+    ['skill', 'pack', path.join(root, 'refund-policy'), '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+
+  const bin = path.join(root, 'bin');
+  const log = path.join(root, 'calls.log');
+  mkdirSync(bin, { recursive: true });
+  writeNodeBox(bin, log);
+
+  const winHome = path.join(root, 'win-home');
+  const configPath = path.join(winHome, '.knolo', 'box', 'box.config.json');
+  mkdirSync(path.dirname(configPath), { recursive: true });
+  writeFileSync(
+    configPath,
+    `${JSON.stringify({ scopes: { skills: { roots: ['~\\.knolo\\skills'] } } })}\n`
+  );
+
+  const warnings = [];
+  const installed = await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    env: { USERPROFILE: winHome, Path: bin },
+    print() {},
+    printError: (line) => warnings.push(line),
+  });
+  assert.equal(
+    installed.dir,
+    path.join(winHome, '.knolo', 'skills', 'refund-policy')
+  );
+  assert.equal(existsSync(path.join(installed.dir, 'SKILL.md')), true);
+  assert.deepEqual(warnings, []);
+  const calls = readFileSync(log, 'utf8').trim().split(/\r?\n/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], `build --config ${configPath}`);
+  assert.deepEqual(
+    JSON.parse(readFileSync(configPath, 'utf8')).scopes.skills.roots,
+    ['~\\.knolo\\skills']
+  );
+
+  // grokHome spelled with Windows ~\ expands consistently with @knolo/box,
+  // and undefined/empty case variants of PATH do not shadow a populated Path.
+  writeFileSync(configPath, `${JSON.stringify({ grokHome: '~\\.grok' })}\n`);
+  const grokWarnings = [];
+  await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    dir: path.join(winHome, '.grok', 'skills'),
+    env: { USERPROFILE: winHome, PATH: undefined, path: '', Path: bin },
+    print() {},
+    printError: (line) => grokWarnings.push(line),
+  });
+  assert.deepEqual(grokWarnings, []);
+  assert.equal(readFileSync(log, 'utf8').trim().split(/\r?\n/).length, 2);
+
+  // HOMEDRIVE + HOMEPATH fallback works when HOME and USERPROFILE are absent.
+  const driveHome = path.join(root, 'drive-home');
+  mkdirSync(driveHome, { recursive: true });
+  const parsed = path.parse(driveHome);
+  const homeDrive =
+    process.platform === 'win32' ? driveHome.slice(0, 2) : parsed.root;
+  const homePath =
+    process.platform === 'win32'
+      ? driveHome.slice(2)
+      : driveHome.slice(parsed.root.length);
+  const driveInstalled = await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    env: { HOMEDRIVE: homeDrive, HOMEPATH: homePath, Path: '' },
+    print() {},
+    printError() {},
+  });
+  assert.equal(
+    driveInstalled.dir,
+    path.join(driveHome, '.knolo', 'skills', 'refund-policy')
+  );
+
+  // On Windows, drive/path casing differences match the same canonical root.
+  if (process.platform === 'win32') {
+    const caseHome = path.join(root, 'Case-Home');
+    const caseConfig = path.join(caseHome, '.knolo', 'box', 'box.config.json');
+    const lowerRoot = path.join(caseHome, '.knolo', 'skills').toLowerCase();
+    mkdirSync(path.dirname(caseConfig), { recursive: true });
+    writeFileSync(
+      caseConfig,
+      `${JSON.stringify({ scopes: { skills: { roots: [lowerRoot] } } })}\n`
+    );
+    const caseWarnings = [];
+    await installSkill(undefined, {
+      pack: path.join(root, 'pack'),
+      env: { USERPROFILE: caseHome, Path: bin },
+      print() {},
+      printError: (line) => caseWarnings.push(line),
+    });
+    assert.deepEqual(caseWarnings, []);
+    assert.deepEqual(
+      JSON.parse(readFileSync(caseConfig, 'utf8')).scopes.skills.roots,
+      [lowerRoot]
+    );
+  }
+});
+
+test('skill install and local hub publish refuse the home directory root across HOME and USERPROFILE', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const packed = run(
+    ['skill', 'pack', path.join(root, 'refund-policy'), '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+
+  const userHome = path.join(root, 'user-home');
+  mkdirSync(userHome, { recursive: true });
+
+  // Local pack install directly into USERPROFILE fails closed without writing.
+  await assert.rejects(
+    () =>
+      installSkill(undefined, {
+        pack: path.join(root, 'pack'),
+        dir: userHome,
+        env: { USERPROFILE: userHome },
+        print() {},
+        printError() {},
+      }),
+    /SKILL_PACK:.*not the home directory itself/
+  );
+  assert.equal(existsSync(path.join(userHome, 'refund-policy')), false);
+
+  // Registry install directly into USERPROFILE fails closed before any fetch.
+  let fetchCalled = false;
+  await assert.rejects(
+    () =>
+      installSkill('acme/refund-policy', {
+        dir: userHome,
+        env: { USERPROFILE: userHome },
+        fetchImpl: () => {
+          fetchCalled = true;
+          throw new Error('unexpected network call');
+        },
+        print() {},
+        printError() {},
+      }),
+    /SKILL_PACK:.*not the home directory itself/
+  );
+  assert.equal(fetchCalled, false);
+
+  // Direct installSkillFromRegistry also fails closed before any fetch.
+  await assert.rejects(
+    () =>
+      installSkillFromRegistry('acme/refund-policy', userHome, {
+        registry: 'https://hub.knolo.dev',
+        env: { USERPROFILE: userHome },
+        fetchImpl: () => {
+          fetchCalled = true;
+          throw new Error('unexpected network call');
+        },
+      }),
+    /SKILL_PACK:.*not the home directory itself/
+  );
+  assert.equal(fetchCalled, false);
+
+  // Publishing to --hub equal to the user's home directory fails closed.
+  const publishEnv = { ...process.env, HOME: userHome, USERPROFILE: userHome };
+  const publishDirect = spawnSync(
+    process.execPath,
+    [cliPath, 'skill', 'publish', path.join(root, 'pack'), '--hub', userHome],
+    { cwd: root, env: publishEnv, encoding: 'utf8' }
+  );
+  assert.notEqual(publishDirect.status, 0);
+  assert.match(publishDirect.stderr, /SKILL_PACK:.*not the home directory itself/);
+  assert.equal(existsSync(path.join(userHome, 'refund-policy')), false);
+
+  // Installing into a sibling directory sharing a prefix (e.g. user-home vs
+  // user-home-2) or a subdirectory beneath USERPROFILE remains allowed.
+  const siblingDir = path.join(root, 'user-home-2');
+  const siblingOk = await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    dir: siblingDir,
+    env: { USERPROFILE: userHome, Path: '' },
+    print() {},
+    printError() {},
+  });
+  assert.equal(siblingOk.dir, path.join(siblingDir, 'refund-policy'));
+  assert.equal(existsSync(path.join(siblingOk.dir, 'SKILL.md')), true);
+
+  const subdir = path.join(userHome, 'my-skills');
+  const ok = await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    dir: subdir,
+    env: { USERPROFILE: userHome, Path: '' },
+    print() {},
+    printError() {},
+  });
+  assert.equal(ok.dir, path.join(subdir, 'refund-policy'));
+  assert.equal(existsSync(path.join(ok.dir, 'SKILL.md')), true);
+});
