@@ -40,6 +40,7 @@ export {
 } from './knowledge_publish_check_v5.js';
 export type {
   KnowledgePublishCheckOptionsV5,
+  KnowledgePublishFindingCodeV5,
   KnowledgePublishFindingV5,
   KnowledgePublishReportV5,
   KnowledgePublishSecretRuleV5,
@@ -317,6 +318,7 @@ export type {
   Pack,
   PackChunk,
 } from './pack.runtime.js';
+export type { PackManifestV4 } from './pack.v4.js';
 export type { QueryOptions, Hit, QueryWithPlanResult } from './query.js';
 export type { RetrievalPlan } from './retrieval_plan.js';
 export type {
@@ -477,7 +479,7 @@ export type {
   KnowledgeSyncReplayEntryV1,
   KnowledgeSyncReplayStateV1,
 } from './knowledge_sync_exchange_v5.js';
-export type { LivePackOptions } from './live.js';
+export type { LiveDocumentPatch, LivePackOptions } from './live.js';
 export type {
   PatchPack,
   PatchPackV1,
@@ -491,6 +493,7 @@ export type {
   SemanticQueryOptions,
   RetrievalEvidence,
 } from './semantic/types.js';
+export type { QuantizedVector } from './semantic.js';
 export type { ContextPatch } from './patch.js';
 export type { BuildInputDoc, BuildPackOptions } from './builder.js';
 export type { AnalyzerProfile } from './analyzer.js';
@@ -505,6 +508,7 @@ export type {
 } from './agent.js';
 export type { ClaimGraph, ClaimNode, ClaimEdge } from './graph/claim_graph.js';
 export type { ClaimGraphLog, ClaimOp } from './graph/log.js';
+export type { GraphQueryExpandOptions } from './graph/query_expand.js';
 
 export { parseToolCallV1FromText } from './tool_parse.js';
 export { nowIso, createTrace } from './trace.js';

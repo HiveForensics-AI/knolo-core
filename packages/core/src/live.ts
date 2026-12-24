@@ -302,7 +302,7 @@ export async function createLivePack(
   return live;
 }
 
-type LiveDocumentPatch = {
+export type LiveDocumentPatch = {
   id: string;
   text?: string;
   heading?: string;
