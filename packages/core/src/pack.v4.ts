@@ -43,19 +43,25 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   }
   if (pack.claimGraph) sections.push({ name: 'claims', schema: 1, encoding: 'json', required: false, capabilities: ['claims'], bytes: enc.encode(JSON.stringify(pack.claimGraph)) });
 
-  const manifestDigest = `sha256-${sha256Hex(sections.find((s) => s.name === 'manifest')!.bytes)}`;
+  const manifestBytes = sections.find((s) => s.name === 'manifest')!.bytes;
+  const manifestDigest = `sha256-${sha256Hex(manifestBytes)}`;
   let directory: DirectoryEntry[] = [];
+  let dirBytes: Uint8Array = new Uint8Array(0);
   let headerLength = FIXED_HEADER;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let converged = false;
+  const maxAttempts = sections.length + 8;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let offset = headerLength;
     directory = sections.map((s) => { const entry = { name: s.name, schema: s.schema, encoding: s.encoding, required: s.required, capabilities: s.capabilities, offset, length: s.bytes.byteLength, digest: `sha256-${sha256Hex(s.bytes)}` }; offset += s.bytes.byteLength; return entry; });
-    const dirBytes = enc.encode(JSON.stringify(directory));
-    const next = FIXED_HEADER + enc.encode(JSON.stringify(manifest)).byteLength + dirBytes.byteLength;
-    if (next === headerLength) break;
+    dirBytes = enc.encode(JSON.stringify(directory));
+    const next = FIXED_HEADER + manifestBytes.byteLength + dirBytes.byteLength;
+    if (next === headerLength) {
+      converged = true;
+      break;
+    }
     headerLength = next;
   }
-  const dirBytes = enc.encode(JSON.stringify(directory));
-  const manifestBytes = enc.encode(JSON.stringify(manifest));
+  if (!converged) throw new Error('Failed to converge v4 pack header length.');
   const sectionBytes = sections.reduce((n, s) => n + s.bytes.byteLength, 0);
   const total = headerLength + sectionBytes;
   const out = new Uint8Array(total);
