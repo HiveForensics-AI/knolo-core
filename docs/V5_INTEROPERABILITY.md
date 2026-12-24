@@ -23,6 +23,10 @@ listed in [`conformance/v5/README.md`](../conformance/v5/README.md). Python’s
 V5 profile is intentionally read-only, so it verifies and queries the shared
 image but does not produce V5 mutations or migration receipts.
 
+[`examples/swift-verify`](../examples/swift-verify/README.md) is an example
+verifier for iOS and macOS. It reads the four base64 image fixtures and is
+compared with the TypeScript reader. It is not a supported runtime profile.
+
 ## Receipt and root rules
 
 - A V5 image is identified by its verified state root. The root is computed
