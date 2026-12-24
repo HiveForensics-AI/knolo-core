@@ -25,16 +25,23 @@ const identifierSchema = z
   });
 
 const nonBlankText = (label: string, maxLen?: number) => {
-  const base = maxLen !== undefined ? z.string().min(1).max(maxLen) : z.string().min(1);
-  return base.refine((value) => value.trim().length > 0 && !value.includes('\0'), {
-    message: `${label} must be a non-empty string without NUL bytes.`,
-  });
+  const base =
+    maxLen !== undefined ? z.string().min(1).max(maxLen) : z.string().min(1);
+  return base.refine(
+    (value) => value.trim().length > 0 && !value.includes('\0'),
+    {
+      message: `${label} must be a non-empty string without NUL bytes.`,
+    }
+  );
 };
 
 const pathStringSchema = (label: string) =>
-  z.string().min(1).refine((value) => value.trim().length > 0 && !value.includes('\0'), {
-    message: `${label} must be a non-empty path without NUL bytes.`,
-  });
+  z
+    .string()
+    .min(1)
+    .refine((value) => value.trim().length > 0 && !value.includes('\0'), {
+      message: `${label} must be a non-empty path without NUL bytes.`,
+    });
 
 const karMountSchema = z
   .object({
@@ -230,13 +237,22 @@ export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
 ): string {
-  if (!Array.isArray(argv)) {
+  let argLen: number;
+  try {
+    if (!Array.isArray(argv)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Arguments must be an array of strings.'
+      );
+    }
+    argLen = argv.length;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Arguments must be an array of strings.'
     );
   }
-  const argLen = argv.length;
   if (
     typeof argLen !== 'number' ||
     !Number.isSafeInteger(argLen) ||
@@ -250,18 +266,27 @@ export function configPathFromArgs(
   }
   let fromFlag: string | undefined;
   for (let index = 0; index < argLen; index += 1) {
-    if (argv.length !== argLen || !Object.prototype.hasOwnProperty.call(argv, index)) {
+    let arg: unknown;
+    try {
+      if (
+        argv.length !== argLen ||
+        !Object.prototype.hasOwnProperty.call(argv, index)
+      ) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'Arguments must be a dense array of strings.'
+        );
+      }
+      arg = argv[index];
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError(
         'QUERY_INVALID',
-        'Arguments must be a dense array of strings.'
+        'Arguments must be an array of strings.'
       );
     }
-    const arg = argv[index];
     if (typeof arg !== 'string') {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'Arguments must be strings.'
-      );
+      throw new KnoloPluginError('QUERY_INVALID', 'Arguments must be strings.');
     }
     if (arg === '--config') {
       if (fromFlag !== undefined) {
@@ -270,17 +295,31 @@ export function configPathFromArgs(
           '--config may only be specified once.'
         );
       }
-      if (
-        index + 1 >= argLen ||
-        !Object.prototype.hasOwnProperty.call(argv, index + 1)
-      ) {
+      let value: unknown;
+      try {
+        if (
+          index + 1 >= argLen ||
+          !Object.prototype.hasOwnProperty.call(argv, index + 1)
+        ) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            '--config requires an absolute path.'
+          );
+        }
+        value = argv[index + 1];
+      } catch (error) {
+        if (error instanceof KnoloPluginError) throw error;
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
         );
       }
-      const value = argv[index + 1];
-      if (typeof value !== 'string' || !value.trim() || value.startsWith('--') || value.includes('\0')) {
+      if (
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.startsWith('--') ||
+        value.includes('\0')
+      ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
@@ -292,14 +331,23 @@ export function configPathFromArgs(
     }
     throw new KnoloPluginError('QUERY_INVALID', `Unknown argument ${arg}.`);
   }
-  const envConfig =
-    env &&
-    typeof env === 'object' &&
-    Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
-      ? env.KNOLO_MCP_CONFIG
-      : undefined;
+  let envConfig: unknown;
+  try {
+    envConfig =
+      env &&
+      typeof env === 'object' &&
+      Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
+        ? env.KNOLO_MCP_CONFIG
+        : undefined;
+  } catch {
+    envConfig = undefined;
+  }
   const selected = fromFlag ?? envConfig;
-  if (typeof selected !== 'string' || !selected.trim() || selected.includes('\0')) {
+  if (
+    typeof selected !== 'string' ||
+    !selected.trim() ||
+    selected.includes('\0')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'

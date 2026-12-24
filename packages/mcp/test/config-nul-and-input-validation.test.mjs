@@ -27,13 +27,24 @@ function makeValidConfig() {
   };
 }
 
-test('configPathFromArgs and loadKnoloMcpConfigFile reject non-array/sparse/non-string argv, non-string filePath, and NUL bytes', async () => {
-  for (const badArgv of [null, undefined, 'not-array', {}]) {
+test('configPathFromArgs and loadKnoloMcpConfigFile reject non-array/sparse/non-string argv, revoked Proxies, non-string filePath, and NUL bytes', async () => {
+  const revokedArgv = Proxy.revocable([], {});
+  revokedArgv.revoke();
+  for (const badArgv of [null, undefined, 'not-array', {}, revokedArgv.proxy]) {
     assert.throws(
       () => configPathFromArgs(badArgv, {}),
-      (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+      (err) =>
+        err instanceof KnoloPluginError &&
+        err.code === 'QUERY_INVALID' &&
+        /Arguments must be an array of strings/.test(err.message)
     );
   }
+  const revokedEnv = Proxy.revocable({}, {});
+  revokedEnv.revoke();
+  assert.throws(
+    () => configPathFromArgs([], revokedEnv.proxy),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
   const sparseArgv = new Array(2);
   sparseArgv[0] = '--config';
   assert.throws(
@@ -56,7 +67,13 @@ test('configPathFromArgs and loadKnoloMcpConfigFile reject non-array/sparse/non-
     (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
   );
 
-  for (const badPath of [null, undefined, 42, '   ', `${path.resolve('cfg')}\0.json`]) {
+  for (const badPath of [
+    null,
+    undefined,
+    42,
+    '   ',
+    `${path.resolve('cfg')}\0.json`,
+  ]) {
     await assert.rejects(
       () => loadKnoloMcpConfigFile(badPath),
       (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
