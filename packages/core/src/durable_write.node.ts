@@ -6,7 +6,7 @@ import {
   mkdirSync,
   openSync,
   renameSync,
-  rmSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
@@ -100,12 +100,36 @@ export function writeFileDurablySync(
   } catch (error) {
     if (tempCreated && !renamed) {
       try {
-        rmSync(tempPath, { force: true });
+        removeFileSync(tempPath);
       } catch {
         // Preserve the original write/fsync/rename failure.
       }
     }
     throw error;
+  }
+}
+
+/**
+ * Delete one file if it is there.
+ *
+ * `rmSync()` in Node 24.0 to 24.13.0 misreads a non-ASCII path on Windows. It
+ * leaves the file in place or ends the process without a message, so a lock in a
+ * folder such as `C:\Users\José` stayed behind and the store could not be opened
+ * again. `unlinkSync()` reads the same path correctly.
+ */
+export function removeFileSync(filePath: string): void {
+  try {
+    unlinkSync(filePath);
+  } catch (error) {
+    if (!isMissingFileError(error)) throw error;
+  }
+}
+
+function isMissingFileError(error: unknown): boolean {
+  try {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  } catch {
+    return false;
   }
 }
 

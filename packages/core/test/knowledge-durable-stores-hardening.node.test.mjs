@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -6,6 +7,8 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  rmdirSync,
+  unlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -301,5 +304,82 @@ test('DurableKnowledgeRunStoreV5.open and update snapshot inputs once to prevent
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Opens, closes and reopens every durable store in the folder it is given.
+const REOPEN_STORES = `
+import { join } from 'node:path';
+import {
+  createKnowledgeImageV5,
+  createKnowledgeRunV1,
+} from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)};
+import {
+  DurableAuthorityKeyringStoreV5,
+  DurableKnowledgeImageStoreV5,
+  DurableKnowledgeQueryHistoryStoreV5,
+  DurableKnowledgeQueryIndexStoreV5,
+  DurableKnowledgeRunStoreV5,
+  DurableKnowledgeSyncReplayStoreV5,
+} from ${JSON.stringify(new URL('../dist/node.js', import.meta.url).href)};
+const path = (name) => join(process.argv[1], name);
+const image = createKnowledgeImageV5({
+  objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('note'), meta: {} }],
+});
+const run = createKnowledgeRunV1({
+  agentId: 'agent-a',
+  imageStateRoot: image.stateRoot,
+  input: {},
+  createdAt: 10,
+});
+const keyring = { version: 1, sequence: 0, keys: [], rotations: [] };
+const lease = { ttlMs: 60000 };
+const stores = {
+  image: () => DurableKnowledgeImageStoreV5.open(path('image'), image),
+  leased: () =>
+    DurableKnowledgeImageStoreV5.open(path('leased'), image, { lease }),
+  run: () => DurableKnowledgeRunStoreV5.open(path('run'), run),
+  keyring: () => DurableAuthorityKeyringStoreV5.open(path('keyring'), keyring),
+  index: () => DurableKnowledgeQueryIndexStoreV5.open(path('index'), image),
+  history: () => DurableKnowledgeQueryHistoryStoreV5.open(path('history')),
+  replay: () => DurableKnowledgeSyncReplayStoreV5.open(path('replay')),
+};
+for (const [name, open] of Object.entries(stores)) {
+  console.log(name);
+  open().close();
+  open().close();
+}
+`;
+
+test('V5 durable stores can be opened again in a folder with a non-ASCII name', (t) => {
+  const dir = makeTempDir('knolo-v5-stores-name-');
+  const folders = ['José', '홍길동'].map((name) => join(dir, name));
+  t.after(() => {
+    for (const folder of folders) {
+      // Not rmSync(): some Node 24 releases on Windows misread these names.
+      for (const file of readdirSync(folder)) unlinkSync(join(folder, file));
+      rmdirSync(folder);
+    }
+    rmdirSync(dir);
+  });
+  for (const folder of folders) mkdirSync(folder);
+
+  for (const folder of folders) {
+    // A process for each folder, because the failure can end the process.
+    const child = spawnSync(
+      process.execPath,
+      ['--input-type=module', '--eval', REOPEN_STORES, folder],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, `${folder}: ${child.stdout}${child.stderr}`);
+    assert.deepEqual(readdirSync(folder).sort(), [
+      'history',
+      'image',
+      'index',
+      'keyring',
+      'leased',
+      'replay',
+      'run',
+    ]);
   }
 });

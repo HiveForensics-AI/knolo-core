@@ -4,11 +4,10 @@ import {
   mkdirSync,
   openSync,
   readSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { removeFileSync, writeFileDurablySync } from './durable_write.node.js';
 import {
   deserializeKnowledgeSyncReplayStateV1,
   KnowledgeSyncReplayCacheV1,
@@ -326,7 +325,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
       return new DurableKnowledgeSyncReplayStoreV5(resolvedPath, cache, guard);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        rmSync(lockPath, { force: true });
+        removeFileSync(lockPath);
         throw error;
       }
       try {
@@ -341,7 +340,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
           guard
         );
       } catch (initialError) {
-        rmSync(lockPath, { force: true });
+        removeFileSync(lockPath);
         throw initialError;
       }
     }
@@ -358,7 +357,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
   close(): void {
     if (this.guard.closed) return;
     this.guard.closed = true;
-    rmSync(`${this.filePath}.lock`, { force: true });
+    removeFileSync(`${this.filePath}.lock`);
   }
   private assertOpen(): void {
     if (this.guard.closed)
@@ -377,7 +376,7 @@ function acquireLock(filePath: string): string {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(`V5 sync replay store is already locked: ${filePath}.`);
     }
-    rmSync(lockPath, { force: true });
+    removeFileSync(lockPath);
     throw error;
   } finally {
     if (fd !== null) closeSync(fd);
