@@ -91,6 +91,51 @@ test('parseYamlSubset rejects unescaped inner double quotes and escaped closing 
   assert.deepEqual(ok.value, { a: 'escaped "quote" and \\ slash' });
 });
 
+test('parseYamlSubset reads the character escapes of double-quoted text', () => {
+  // The bytes PyYAML writes for these labels with its default settings.
+  const text = [
+    'concepts:',
+    '  leave:',
+    '    label: "Cong\\xE9 annuel"',
+    '    note: "Dur\\xE9e\\_: 5"',
+    '  vacation:',
+    '    label: "\\uC5F0\\uCC28 \\uD734\\uAC00 \\U0001F600" # Korean',
+    '"cong\\xe9": "JSON writes a pair: \\ud83d\\ude00"',
+    '"\\L\\P\\N": 1',
+  ].join('\n');
+  assert.deepEqual(parseYamlSubset(text, CEG_LIMITS), {
+    ok: true,
+    value: {
+      concepts: {
+        leave: { label: 'Congé annuel', note: 'Durée\u00a0: 5' },
+        vacation: { label: '연차 휴가 😀' },
+      },
+      congé: 'JSON writes a pair: 😀',
+      '\u2028\u2029\u0085': 1,
+    },
+  });
+
+  for (const bad of [
+    'a: "\\xE"',
+    'a: "\\u00E"',
+    'a: "\\u+0E9"',
+    'a: "\\U0001F60"',
+    'a: "\\U00110000"',
+    'a: "\\0"',
+    'a: "\\x00"',
+    'a: "\\u0000"',
+    'a: "\\ud83d"',
+    'a: "\\ude00\\ud83d"',
+    'a: "\\d+"',
+    'a: "\\bword"',
+    '"\\x5f_proto__": 1',
+  ]) {
+    const res = parseYamlSubset(bad, CEG_LIMITS);
+    assert.equal(res.ok, false, `expected failure for ${bad}`);
+    assert.equal(res.diagnostics[0].code, 'CEG_PARSE');
+  }
+});
+
 test('parseYamlSubset rejects stray unescaped single quotes even when doubled quotes are present', () => {
   for (const bad of ["a: 'x''y'z'", "a: 'x''''", "a: 'x'y'"]) {
     const res = parseYamlSubset(bad, CEG_LIMITS);
