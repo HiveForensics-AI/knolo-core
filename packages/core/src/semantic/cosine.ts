@@ -22,7 +22,11 @@ const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
 const HAS_OWN = Object.prototype.hasOwnProperty;
 
 type NumericTypedArrayCtor = {
-  new (buffer: ArrayBufferLike, byteOffset: number, length: number): ArrayLike<number>;
+  new (
+    buffer: ArrayBufferLike,
+    byteOffset: number,
+    length: number
+  ): ArrayLike<number>;
   readonly BYTES_PER_ELEMENT: number;
 };
 
@@ -37,8 +41,9 @@ const NUMERIC_TYPED_ARRAY_CTORS: Record<string, NumericTypedArrayCtor> = {
   Float32Array,
   Float64Array,
 };
-const float16Ctor = (globalThis as unknown as { Float16Array?: NumericTypedArrayCtor })
-  .Float16Array;
+const float16Ctor = (
+  globalThis as unknown as { Float16Array?: NumericTypedArrayCtor }
+).Float16Array;
 if (typeof float16Ctor === 'function') {
   NUMERIC_TYPED_ARRAY_CTORS.Float16Array = float16Ctor;
 }
@@ -53,7 +58,8 @@ function snapshotNumericVector(value: unknown): VectorSnapshot | null {
   try {
     if (Array.isArray(value)) {
       const len = value.length;
-      if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) return null;
+      if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0))
+        return null;
       const values = new Float64Array(len);
       let hasNonFinite = false;
       for (let i = 0; i < len; i += 1) {
@@ -72,11 +78,18 @@ function snapshotNumericVector(value: unknown): VectorSnapshot | null {
     }
     if (!ArrayBuffer.isView(value)) return null;
     const tag = TYPED_ARRAY_TAG?.call(value);
-    if (typeof tag !== 'string' || !HAS_OWN.call(NUMERIC_TYPED_ARRAY_CTORS, tag)) {
+    if (
+      typeof tag !== 'string' ||
+      !HAS_OWN.call(NUMERIC_TYPED_ARRAY_CTORS, tag)
+    ) {
       return null;
     }
     const Ctor = NUMERIC_TYPED_ARRAY_CTORS[tag];
-    if (!TYPED_ARRAY_BUFFER || !TYPED_ARRAY_BYTE_OFFSET || !TYPED_ARRAY_BYTE_LENGTH) {
+    if (
+      !TYPED_ARRAY_BUFFER ||
+      !TYPED_ARRAY_BYTE_OFFSET ||
+      !TYPED_ARRAY_BYTE_LENGTH
+    ) {
       return null;
     }
     const buf = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
@@ -144,7 +157,9 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   const snapA = snapshotNumericVector(a);
   const snapB = snapshotNumericVector(b);
   if (!snapA || !snapB) {
-    throw new TypeError('Cosine similarity inputs must be numeric arrays or typed arrays.');
+    throw new TypeError(
+      'Cosine similarity inputs must be numeric arrays or typed arrays.'
+    );
   }
   if (
     snapA.length !== snapB.length ||
