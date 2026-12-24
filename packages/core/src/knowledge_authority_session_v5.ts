@@ -1,4 +1,5 @@
 import {
+  assertPolicyFields,
   canonicalCbor,
   digestDomain,
   mountKnowledgeImageV5,
@@ -278,6 +279,7 @@ function snapshotSessionPolicy(raw: unknown): KnowledgePolicyV1 {
   if (version !== 1 || (defaultEffect !== 'allow' && defaultEffect !== 'deny')) {
     throw new Error('Malformed V5 authority session policy.');
   }
+  assertPolicyFields(raw, 'policy');
   const rawRules = ownProp(raw, 'rules', 'Malformed V5 authority session policy.');
   if (rawRules === undefined) {
     return { version: 1, default: defaultEffect };
@@ -299,6 +301,7 @@ function snapshotSessionPolicy(raw: unknown): KnowledgePolicyV1 {
     const action = ownProp(rawRule, 'action', 'Malformed V5 authority session policy.');
     const principal = ownProp(rawRule, 'principal', 'Malformed V5 authority session policy.');
     const kind = ownProp(rawRule, 'kind', 'Malformed V5 authority session policy.');
+    assertPolicyFields(rawRule, 'policy rule');
     if (
       (effect !== 'allow' && effect !== 'deny') ||
       (action !== 'query' && action !== 'read') ||
