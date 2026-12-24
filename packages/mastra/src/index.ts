@@ -60,19 +60,25 @@ function hasOwnProtoKey(root: unknown): boolean {
 // validation and mutating tool payloads before verification.
 function guardProto<T extends z.ZodType>(schema: T) {
   return z.preprocess((value, context) => {
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      hasOwnProtoKey(value)
-    ) {
+    if (typeof value !== 'object' || value === null) {
+      return value;
+    }
+    try {
+      if (!Array.isArray(value) && hasOwnProtoKey(value)) {
+        context.addIssue({
+          code: 'custom',
+          message: 'JSON objects must not contain an own __proto__ property.',
+        });
+        return z.NEVER;
+      }
+      return value;
+    } catch {
       context.addIssue({
         code: 'custom',
-        message: 'JSON objects must not contain an own __proto__ property.',
+        message: 'JSON object input could not be inspected.',
       });
       return z.NEVER;
     }
-    return value;
   }, schema);
 }
 
