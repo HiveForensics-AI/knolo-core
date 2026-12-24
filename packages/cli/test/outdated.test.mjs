@@ -92,6 +92,103 @@ async function runOutdated(args, { cwd, packs, fetchImpl, homeDir, env }) {
   };
 }
 
+function partialFixture(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-partial-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pin = { version: '1.0.0', sha256: PIN };
+  return {
+    cwd,
+    homeDir: cwd,
+    env: {},
+    packs: { 'acme/c': pin, 'acme/a': pin, 'acme/b': pin },
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/a'))
+        return jsonResponse(infoBody('1.0.0', PIN));
+      if (String(url).endsWith('/b'))
+        return jsonResponse({ error: 'private upstream detail' }, 404);
+      return jsonResponse(infoBody('2.0.0', LATEST));
+    },
+  };
+}
+
+test('--keep-going preserves earlier and later rows without copying error bodies', async (t) => {
+  const { result, printed, before, after, urls } = await runOutdated(
+    ['--keep-going', '--json'],
+    partialFixture(t)
+  );
+  assert.equal(result.exitCode, 2);
+  assert.equal(after, before);
+  assert.equal(urls.length, 3);
+  assert.equal(printed.length, 1);
+  assert.doesNotMatch(printed[0], /private upstream detail/);
+  const { packs } = JSON.parse(printed[0]);
+  assert.deepEqual(
+    packs.map((p) => p.status),
+    ['current', 'unavailable', 'newer']
+  );
+  assert.deepEqual(packs[1], {
+    name: 'acme/b',
+    pinned: { version: '1.0.0', sha256: PIN },
+    latest: null,
+    status: 'unavailable',
+    httpStatus: 404,
+  });
+});
+
+test('--keep-going table shows failed lookups and drift, omitting current pins', async (t) => {
+  const { printed } = await runOutdated(['--keep-going'], partialFixture(t));
+  assert.doesNotMatch(printed[0], /acme\/a|private upstream detail/);
+  assert.match(printed[0], /acme\/b\s+1\.0\.0\s+-\s+unavailable \(404\)/);
+  assert.match(printed[0], /acme\/c\s+1\.0\.0\s+2\.0\.0\s+newer/);
+});
+
+test('gone packs require explicit opt-in and never count as current', async (t) => {
+  const options = {
+    ...partialFixture(t),
+    fetchImpl: async () => jsonResponse({}, 410),
+  };
+  await assert.rejects(runOutdated([], options), { status: 410 });
+  const { result } = await runOutdated(['--keep-going'], options);
+  assert.equal(result.exitCode, 2);
+  assert.deepEqual(
+    result.report.packs.map((p) => p.httpStatus),
+    [410, 410, 410]
+  );
+  await assert.rejects(
+    runOutdated(['--keep-going', '--keep-going'], options),
+    /Duplicate flag/
+  );
+});
+
+test('--keep-going retains normal exit codes for complete reports', async (t) => {
+  for (const [version, expected] of [
+    ['1.0.0', 0],
+    ['2.0.0', 1],
+  ]) {
+    const { result } = await runOutdated(['--keep-going'], {
+      ...partialFixture(t),
+      fetchImpl: async () => jsonResponse(infoBody(version, PIN)),
+    });
+    assert.equal(result.exitCode, expected);
+  }
+});
+
+test('--keep-going stops on authentication, throttling or malformed data', async (t) => {
+  for (const status of [401, 403, 429, 500, 200]) {
+    let calls = 0;
+    await assert.rejects(
+      runOutdated(['--keep-going'], {
+        ...partialFixture(t),
+        fetchImpl: async () => {
+          calls++;
+          return jsonResponse({}, status);
+        },
+      })
+    );
+    assert.equal(calls, 1);
+  }
+});
+
 test('a current pin prints nothing and leaves the lockfile unchanged', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-current-'));
   const { result, printed, urls, before, after } = await runOutdated([], {

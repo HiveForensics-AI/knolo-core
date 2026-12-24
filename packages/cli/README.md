@@ -208,7 +208,19 @@ bytes or change the lockfile.
 ```bash
 knolo outdated
 knolo outdated --json
+knolo outdated --json --keep-going
 ```
+
+By default a failed lookup stops the check before it prints a report. If a
+pack has been removed, use `--keep-going` to see updates for the remaining
+packs. HTTP 404 and 410 produce a row with `status: "unavailable"`,
+`latest: null` and a numeric `httpStatus`. This says only what the registry
+returned. The pack may still exist with restricted visibility.
+
+An incomplete report exits with code 2 even if other packs have updates.
+Complete reports keep their usual codes (0 for all current, 1 for drift).
+Other errors, including rate limits and invalid responses, still stop the
+check without a report.
 
 ## Skill packs
 
