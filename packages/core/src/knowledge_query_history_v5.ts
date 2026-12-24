@@ -40,9 +40,9 @@ export function appendToOwnedKnowledgeQueryHistoryV5(
 ): KnowledgeQueryHistoryV1 {
   const bytes = canonicalCbor(entryToCbor(createEntry(history, result, at)));
   const entry = asEntry(normalizeCbor(decodeCanonicalCbor(bytes)));
-  // Reading drops plan fields that the format does not know.
-  if (!bytesEqual(canonicalCbor(entryToCbor(entry)), bytes))
-    throw new Error('V5 query history plan root mismatch.');
+  // Reading drops plan fields that the format does not know, and a getter in
+  // `result` can answer differently on each read. So check what was read back.
+  verifyEntryRoots(entry);
   return rebuild({ version: 1, entries: [...history.entries, entry] });
 }
 
@@ -98,12 +98,16 @@ export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1):
       throw new Error('Malformed V5 query history entry.');
     }
     validatePlan(entry.plan);
-    if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
-    const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
-    if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
+    verifyEntryRoots(entry);
     previousAt = entry.at;
   }
   if (history.historyRoot !== computeHistoryRoot(history)) throw new Error('V5 query history root mismatch.');
+}
+
+function verifyEntryRoots(entry: KnowledgeQueryHistoryEntryV1): void {
+  if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
+  const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
+  if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
 }
 
 export function serializeKnowledgeQueryHistoryV1(history: KnowledgeQueryHistoryV1): Uint8Array {

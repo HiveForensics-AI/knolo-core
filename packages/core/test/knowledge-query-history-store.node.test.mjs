@@ -82,6 +82,21 @@ test('Node V5 query history store appends exactly what the pure functions do', (
       () => store.append({ ...last, plan, planRoot }, 9),
       /plan root mismatch/
     );
+    // A value that changes between two reads never reaches the file.
+    for (let reads = 1; reads <= 6; reads += 1) {
+      const changing = structuredClone(last);
+      const limits = Array(reads).fill(changing.plan.limit);
+      Object.defineProperty(changing.plan, 'limit', {
+        enumerable: true,
+        get: () => limits.pop() ?? 20,
+      });
+      try {
+        expected = store.append(changing, 9);
+      } catch (error) {
+        assert.match(error.message, /root mismatch/);
+      }
+      verifyKnowledgeQueryHistoryV5(store.snapshot());
+    }
     assert.deepEqual(store.snapshot(), expected);
     store.close();
     const reopened = DurableKnowledgeQueryHistoryStoreV5.open(file.path);

@@ -156,7 +156,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
 
   snapshot(): KnowledgeQueryHistoryV1 {
     this.assertOpen();
-    return structuredClone(this.current);
+    return copyPlain(this.current);
   }
   get historyRoot(): string {
     this.assertOpen();
@@ -377,6 +377,15 @@ function cloneIndex(index: KnowledgeQueryIndexV1): KnowledgeQueryIndexV1 {
   return deserializeKnowledgeQueryIndexV1(
     serializeKnowledgeQueryIndexV1(index)
   );
+}
+
+/** Not structuredClone: under Jest its objects have another Object.prototype, and the history checks refuse them. */
+function copyPlain<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(copyPlain) as T;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, copyPlain(item)])
+  ) as T;
 }
 
 function cloneHistory(
