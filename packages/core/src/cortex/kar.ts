@@ -213,10 +213,14 @@ function isPlainObject(
 }
 
 const MAX_KAR_PLAN_DEPTH = 128;
-const MAX_KAR_PLAN_NODES = 25_000;
+// A valid plan can list every evidence id of a large graph.
+const MAX_KAR_PLAN_NODES = 500_000;
+// Each object needs the slow built-in slot checks, so objects keep a lower cap.
+const MAX_KAR_PLAN_OBJECTS = 25_000;
 
 interface CloneBudget {
   visited: number;
+  objects: number;
   slotSafe: WeakSet<object>;
 }
 
@@ -371,6 +375,14 @@ function cloneJsonValue(
     }
     return out;
   }
+  budget.objects += 1;
+  if (budget.objects > MAX_KAR_PLAN_OBJECTS) {
+    throw new CortexError(
+      'CORTEX_KAR_UNBOUND',
+      'KAR plan exceeds maximum node budget.',
+      'plan'
+    );
+  }
   if (isPlainObject(value, budget.slotSafe)) {
     if (seen.has(value)) {
       throw new CortexError(
@@ -439,6 +451,7 @@ function snapshotJsonPlan(plan: unknown): Record<string, unknown> {
   }
   return cloneJsonValue(plan, new Set<object>(), 0, {
     visited: 0,
+    objects: 0,
     slotSafe,
   }) as Record<string, unknown>;
 }
