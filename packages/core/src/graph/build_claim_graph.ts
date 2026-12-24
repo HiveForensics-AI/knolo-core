@@ -242,10 +242,28 @@ function normalizeLabel(input: string): string {
   return normalizeClaimLabel(input, 200);
 }
 
+// Headings, table rows, quotes, code fences, and rules. A list item can go on in the next line.
+const BLOCK_LINE_RE = /^\s*(?:#{1,6}\s|>|```|~~~|[-=*_]{3,}\s*$)|\|/;
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
+
+/** Keeps "\n" only between Markdown blocks. A line break inside a paragraph becomes a space. */
+function joinParagraphLines(text: string): string {
+  let fenced = false;
+  let paragraph = false;
+  const joined = text.replace(/\r\n/g, '\n').split('\n').map((line) => {
+    const block = line.trim().length === 0 || BLOCK_LINE_RE.test(line);
+    // Code is not joined, and "\r" does not end the block.
+    const gap = fenced ? '\r' : paragraph && !block && !LIST_ITEM_RE.test(line) ? ' ' : '\n';
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
+    paragraph = !fenced && !block;
+    return gap + line;
+  });
+  return joined.join('').slice(1);
+}
+
 function splitSentences(text: string): string[] {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split(/(?<=[.?!])\s+/)
+  return joinParagraphLines(text)
+    .split(/(?<=[.?!])\s+|\n/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -262,7 +280,7 @@ function sliceUtf16Safe(text: string, maxLen: number): string {
 function firstSentenceAfter(text: string, startIdx: number): string {
   const tail = text.slice(startIdx).replace(/^[^\n]*\n+/, '').trim();
   if (!tail) return '';
-  const first = splitSentences(tail)[0] ?? '';
+  const first = tail.replace(/\r\n/g, '\n').split(/(?<=[.?!])\s+/, 1)[0];
   return sliceUtf16Safe(first, 240);
 }
 
