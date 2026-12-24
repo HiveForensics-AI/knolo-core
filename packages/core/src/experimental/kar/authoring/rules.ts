@@ -572,25 +572,36 @@ function hitOf(rule: DomainRule, evidence: EvidenceObject, start: number, end: n
 function findExact(text: string, pattern: string, cap: number, excludePattern?: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = [];
   if (pattern.length === 0) return spans;
-  let from = 0;
-  while (spans.length < cap && from <= text.length) {
-    const start = text.indexOf(pattern, from);
-    if (start < 0) break;
-    const end = start + pattern.length;
-    if (isBoundary(text, start, end)) {
-      if (excludePattern && lineAt(text, start).text.includes(excludePattern)) {
+  const phrase = phraseExpression(pattern);
+  const exclude = excludePattern ? phraseExpression(excludePattern) : null;
+  let excluded = exclude?.exec(text) ?? null;
+  let match: RegExpExecArray | null;
+  while (spans.length < cap && (match = phrase.exec(text)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    phrase.lastIndex = start + 1;
+    if (!isBoundary(text, start, end)) continue;
+    if (exclude) {
+      if (lineAt(text, start, end).text.search(exclude) >= 0) {
         // Every remaining start on this line would be excluded too.
         const newline = text.indexOf('\n', start);
         if (newline < 0) break;
-        from = newline + 1;
+        phrase.lastIndex = newline + 1;
         continue;
       }
-      spans.push({ start, end });
+      // The excluded text can go over a line break as well: "must\nnot" is no "must".
+      while (excluded && excluded.index + excluded[0].length <= start) excluded = exclude.exec(text);
+      if (excluded && excluded.index < end) continue;
     }
-    from = start + 1;
-    if (from > text.length) break;
+    spans.push({ start, end });
   }
   return spans;
+}
+
+/** Each space between two words of the phrase also matches other blanks and one line break, so wrapped text reads like one line. */
+function phraseExpression(phrase: string): RegExp {
+  const literal = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(literal.replace(/(?<=\S) +(?=\S)/g, '(?:[^\\S\\n]+(?:\\n[^\\S\\n]*)?|\\n[^\\S\\n]*)'), 'g');
 }
 
 function findDate(text: string, from: number, maxSpan: number): { date: string; end: number } | null {
@@ -616,9 +627,9 @@ function headingText(line: string): string | null {
   return null;
 }
 
-function lineAt(text: string, index: number): { text: string } {
+function lineAt(text: string, index: number, until = index): { text: string } {
   const start = text.lastIndexOf('\n', index - 1) + 1;
-  const end = text.indexOf('\n', index);
+  const end = text.indexOf('\n', until);
   return { text: text.slice(start, end < 0 ? text.length : end) };
 }
 
