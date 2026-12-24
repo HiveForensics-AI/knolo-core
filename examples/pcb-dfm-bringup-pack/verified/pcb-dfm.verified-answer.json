@@ -1,0 +1,9 @@
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-2fabc95509b16d26d24ce776d05cfecf310caf8215fea6e9739be85d989cf9e8",
+  "pack": {
+    "byteSha256": "d83c96350a85a1c1437910d72e51a28cbcd4f2ff02d5b0f447855610dd3ff628",
+    "stateRoot": "sha256-052be51dc1271bf042ca1d94bab7dbfa9e16b775d4e7f41cf419ec70c6a5b192",
+    "reference": "community/pcb-dfm-bringup-pack@1.0.0"
+  }
+}
