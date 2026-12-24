@@ -77,8 +77,8 @@ export function recall(
 
   const memories: MemoryEngramV1[] = [];
   rawMemories.forEach((entry) => {
-    if (isPlainObject(entry)) {
-      memories.push({ ...(entry as unknown as MemoryEngramV1) });
+    if (isMemoryRecord(entry)) {
+      memories.push({ ...entry });
     }
   });
 
@@ -457,6 +457,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
       return false;
     }
     return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A stored memory may be a class instance, such as an ORM row, or an object
+ * from another realm. Its own fields are the record, as in
+ * consolidateMemories(). Only primitives, arrays and built-ins are skipped.
+ */
+function isMemoryRecord(value: unknown): value is MemoryEngramV1 {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return (
+      !Array.isArray(value) &&
+      !ArrayBuffer.isView(value) &&
+      !OBJ_HAS_OWN_PROPERTY.call(value, Symbol.toStringTag) &&
+      REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]' &&
+      !hasBuiltinBrand(value)
+    );
   } catch {
     return false;
   }
