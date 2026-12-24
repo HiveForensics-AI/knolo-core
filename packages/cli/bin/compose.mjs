@@ -728,9 +728,11 @@ async function signAttestation(api, attestation, flags) {
     ...(keyringRoot ? { keyringRoot } : {}),
   };
   const payload = api.attestationSignaturePayload(envelope);
-  const cryptoKey = privateKey.length === 32
-    ? await crypto.subtle.importKey('raw', privateKey, { name: 'Ed25519' }, false, ['sign'])
-    : await crypto.subtle.importKey('pkcs8', privateKey, { name: 'Ed25519' }, false, ['sign']);
+  // WebCrypto reads 32 raw bytes as a public key, so a seed gets its PKCS #8 header.
+  const pkcs8 = privateKey.length === 32
+    ? Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), privateKey])
+    : privateKey;
+  const cryptoKey = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign']);
   const signature = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, cryptoKey, payload));
   return api.withCompositionSignature(attestation, {
     principal,
