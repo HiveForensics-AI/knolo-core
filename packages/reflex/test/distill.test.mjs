@@ -242,6 +242,44 @@ test('creates separate bounded bundles for distinct behavior signatures', async 
   );
 });
 
+test('an atom that every teacher record shares keeps distillation linear', async () => {
+  const sourceId = (index) => `sha256-${index.toString(16).padStart(64, '0')}`;
+  // Highest source first, so the merged list has to be sorted.
+  const records = Array.from({ length: 4000 }, (_, index) => ({
+    schema: 'knolo.reflex.teacher-record/v1',
+    id: `record-${String(index).padStart(4, '0')}`,
+    family: 'recovery',
+    query: `question ${index}`,
+    teacherOutput: `Answer ${index}.`,
+    sourceIds: [sourceId(3999 - index)],
+    provenance,
+  }));
+  const distill = async (keyOf) => {
+    const started = performance.now();
+    const result = await distillReflexBehaviorV1(records, {
+      namespace: 'support',
+      extractor: (record) => ({
+        atoms: [atom(keyOf(record), 'constraint'), atom(`intent.${record.id}`)],
+      }),
+    });
+    return { result, ms: performance.now() - started };
+  };
+  const separate = await distill((record) => `tone.${record.id}`);
+  const shared = await distill(() => 'tone');
+
+  const tone = shared.result.atoms.find((item) => item.key === 'tone');
+  assert.deepEqual(
+    tone.sourceIds,
+    records.map((_, index) => sourceId(index))
+  );
+  assert.equal(shared.result.duplicateAtomCount, records.length - 1);
+  // The same records with one tone atom each are the measure for this machine.
+  assert.ok(
+    shared.ms < separate.ms * 4,
+    `one shared atom took ${shared.ms.toFixed(0)} ms, separate atoms ${separate.ms.toFixed(0)} ms`
+  );
+});
+
 test('verifies extraction record clusterId and omits whitespace-only behaviorSignature', async () => {
   const record = {
     schema: 'knolo.reflex.teacher-record/v1',
