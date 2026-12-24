@@ -1,0 +1,55 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "knolo-mcp-evidence-receipt-v1",
+  "pack": {
+    "byteSha256": "3d56c12aa02e06b38956082c9697cf595fa1f271164c3b706a7a91f9ca2900fa",
+    "stateRoot": "sha256-36b54034e806ce5d25fa46c0ae29a68cb63cd7706fabf75fa3773c3f2d2af257"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "deny",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "claim"
+      }
+    ]
+  },
+  "redacted": null,
+  "receipt": {
+    "version": "knolo-mcp-evidence-receipt-v1",
+    "receiptId": "er_0123456789abcdef01234567",
+    "createdAt": "2026-12-01T00:00:00.000Z",
+    "imageId": "skills",
+    "byteSha256": "3d56c12aa02e06b38956082c9697cf595fa1f271164c3b706a7a91f9ca2900fa",
+    "stateRoot": "sha256-36b54034e806ce5d25fa46c0ae29a68cb63cd7706fabf75fa3773c3f2d2af257",
+    "caller": {
+      "agentId": "mcp"
+    },
+    "tool": "knolo_other",
+    "graphSha256": null,
+    "outcome": {
+      "status": "SATISFIED",
+      "ok": true,
+      "roots": {
+        "knowledgeRoot": "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "recordDigest": "bda87eca2ab0df8de704b96656cc0f7b762bb5d4ef1bbb0a8b019027c971c0a2"
+  }
+}
