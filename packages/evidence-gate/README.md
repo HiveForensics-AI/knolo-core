@@ -46,6 +46,11 @@ const result = evaluateEvidenceGateV1({
 verifyEvidenceGateV1(result, {/* the same request */});
 ```
 
+`policy` can also set `asOf` and `minAuthority`. With `asOf`, evidence that is not
+yet valid on that date (`validFrom`) or no longer valid (`validUntil`) does not
+count. With `minAuthority`, evidence with a lower `authority`, or without one,
+does not count. A policy with any other field is an error.
+
 For a file-based workflow, the package also includes `evidence-gate check` and
 `evidence-gate explain`. The request JSON contains `principal`, `policy`, and
 `claims`; the V5 image is passed separately so the CLI can verify its bytes.

@@ -100,6 +100,14 @@ export const DEFAULT_EVIDENCE_GATE_LIMITS_V1: EvidenceGateLimitsV1 = {
   maxClaimTextBytes: 10_000,
 };
 
+const POLICY_FIELDS: readonly string[] = [
+  'knowledge',
+  'asOf',
+  'minAuthority',
+  'onConflict',
+  'requireEvidenceFor',
+];
+
 export function evaluateEvidenceGateV1(
   request: EvidenceGateRequestV1
 ): EvidenceGateResultV1 {
@@ -310,6 +318,13 @@ function validateRequest(
     throw new Error(
       `Evidence Gate claims must contain between 1 and ${limits.maxClaims} entries.`
     );
+  // A misspelled `asOf` or `minAuthority` would silently switch that check off.
+  for (const key of Object.keys(request.policy)) {
+    if (!POLICY_FIELDS.includes(key))
+      throw new Error(
+        `Unknown Evidence Gate policy field: ${key}. Known fields: ${POLICY_FIELDS.join(', ')}.`
+      );
+  }
   if (
     request.policy.onConflict !== 'contested' &&
     request.policy.onConflict !== 'abstain'

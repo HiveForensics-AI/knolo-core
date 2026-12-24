@@ -146,6 +146,33 @@ test('missing, unauthorized, and stale evidence fail closed', () => {
   assert.equal(evaluateEvidenceGateV1(empty).overall, 'unknown');
 });
 
+test('a misspelled policy field is an error, not a check that is switched off', () => {
+  const { image } = fixture();
+  const claims = [
+    {
+      id: 'refund-window',
+      text: 'Refunds are available.',
+      modality: 'fact',
+      evidence: [ref(image, 0, 'supports')],
+    },
+  ];
+  const base = request(image, claims);
+  const decide = (fields) =>
+    evaluateEvidenceGateV1({ ...base, policy: { ...base.policy, ...fields } })
+      .overall;
+  assert.equal(decide({}), 'supported');
+  assert.equal(decide({ asOf: '2028-01-01' }), 'unknown');
+  assert.equal(decide({ minAuthority: 1 }), 'unknown');
+  for (const [fields, name] of [
+    [{ asof: '2028-01-01' }, 'asof'],
+    [{ minAutority: 1 }, 'minAutority'],
+  ]) {
+    assert.throws(() => decide(fields), {
+      message: `Unknown Evidence Gate policy field: ${name}. Known fields: knowledge, asOf, minAuthority, onConflict, requireEvidenceFor.`,
+    });
+  }
+});
+
 test('authority thresholds fail closed for missing and nonnumeric metadata', () => {
   const knowledgePolicy = {
     version: 1,
