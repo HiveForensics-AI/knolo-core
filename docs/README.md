@@ -148,6 +148,7 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.6` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
   means evidence requirements were met.
+- [Flowise](integrations/flowise.md) — Custom MCP stdio configuration and an offline fixture smoke.
 - [Langflow](integrations/langflow.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.6` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
