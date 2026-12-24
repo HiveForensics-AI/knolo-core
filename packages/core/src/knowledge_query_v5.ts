@@ -487,8 +487,10 @@ function matchesPlan(
   if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
   if (plan.search !== null) {
     const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
-    if (!plan.search.split(' ').every((term) => text.includes(term)))
-      return false;
+    // The parser stores normalized text, but a caller can write the plan.
+    // Text that is only white space has no terms, so it stays as it is.
+    const terms = (normalizeQueryText(plan.search) || plan.search).split(' ');
+    if (!terms.every((term) => text.includes(term))) return false;
   }
   return true;
 }
