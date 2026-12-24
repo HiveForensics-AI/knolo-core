@@ -2972,6 +2972,62 @@ test('overlapping transcript roots and a symlinked summary index a session once'
   }
 });
 
+test('a transcript turn that is only JSON data is indexed, tool payloads stay out', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const sessionDir = path.join(sessions, 's1');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(path.join(sessionDir, 'summary.json'), '{}\n');
+    const contents = [
+      '{"port": 8080, "host": "PLAIN_OBJECT"}',
+      '[8080, 8081]',
+      '["red", "blue"]',
+      '[{"type":"text","text":"BLOCK_TEXT"}]',
+      `[{"data":${'['.repeat(50_000)}${']'.repeat(50_000)}},{"type":"text","text":"DEEP_TEXT"}]`,
+      '[{"type":"tool_result","content":"TOOL_SECRET"}]',
+      '{"data":[{"type":"tool_use","input":"NESTED_TOOL_SECRET"}]}',
+      '[]',
+      '{}',
+    ];
+    await writeFile(
+      path.join(sessionDir, 'chat_history.jsonl'),
+      contents
+        .map((content) => JSON.stringify({ type: 'user', content }))
+        .join('\n')
+    );
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [sessions] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    const image = core.mountKnowledgeImageV5(
+      await readFile(path.join(output, 'transcripts.v5'))
+    );
+    const bodies = image.objects.map((object) =>
+      Buffer.from(object.bytes).toString('utf8').split('\n\n').at(-1)
+    );
+    assert.deepEqual(
+      bodies.sort(),
+      [...contents.slice(0, 3), 'BLOCK_TEXT', 'DEEP_TEXT'].sort()
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('loadBoxConfig derives omitted scope defaults from configured grokHome', async () => {
   const home = await tempHome();
   try {
