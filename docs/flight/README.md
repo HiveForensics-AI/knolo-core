@@ -85,7 +85,39 @@ flight-logs: dist/flight.knolo=dist/flight.ulg
 
 Published `@knolo/cli@6.2.9` includes `knolo flight verify-log`. Callers can pass `flight-logs`. A log-byte mismatch still fails closed at `knolo flight ingest`, which writes nothing. `verify-log` is separate from `knolo cortex verify`. `SATISFIED` means the evidence requirements were met. It does not mean a flight was safe, legal, or compliant.
 
-`@knolo/mcp` can mount the resulting V5 image with the existing read-only tools. This slice does not add a flight tool and it does not call a model.
+`@knolo/mcp` can mount the resulting V5 image with the existing read-only tools. Every flight image commits the same policy: query and read of `chunk` objects, which are the events, for principal `flight:reader`. Save it as `flight.policy.json`:
+
+```json
+{
+  "version": 1,
+  "default": "deny",
+  "rules": [
+    {
+      "effect": "allow",
+      "action": "query",
+      "principal": "flight:reader",
+      "kind": "chunk"
+    },
+    {
+      "effect": "allow",
+      "action": "read",
+      "principal": "flight:reader",
+      "kind": "chunk"
+    }
+  ]
+}
+```
+
+`knolo mount add` checks that file against the image and writes the mount with the pins:
+
+```bash
+knolo mount add "sha256:<64 hex>" --path flight.knolo --policy flight.policy.json \
+  --config knolo-mcp.json --audit-dir audit --id flight
+```
+
+`<64 hex>` is the SHA-256 of the image file. An image from `@knolo/cli@6.2.13` or older commits a policy that denies every search. Ingest its events and log again to mount it.
+
+This slice does not add a flight tool and it does not call a model.
 
 ## Domain pack
 
