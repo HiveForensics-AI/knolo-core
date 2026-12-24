@@ -41,7 +41,11 @@ dependency closure. New atom relationships should use logical keys such as
 `support.verify-identity`; digest relationships remain readable for early
 0.1 images. Bundles use `triggerMode: "all"` by default for compatibility;
 distilled bundles use `triggerMode: "any"` so one learned intent can route to a
-small behavior bundle without requiring every trigger in the family.
+small behavior bundle without requiring every trigger in the family. Explicit
+extraction trigger keys must name atoms in that same extraction record; an
+unknown key is rejected during distillation and frozen replay instead of
+silently widening bundle activation. Omitting trigger keys (or passing an
+empty list) retains automatic trigger selection.
 
 ## Runtime API
 
