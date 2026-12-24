@@ -23,10 +23,8 @@ Creates a Next.js app preconfigured with:
 
 - `@knolo/core`
 - `@knolo/cli`
-- Knowledge folder
+- A `docs` folder with two sample files
 - Build scripts
-- Example agents
-- Example namespaces
 
 ---
 
@@ -36,14 +34,13 @@ Creates a Next.js app preconfigured with:
 npx create-knolo-app my-app
 cd my-app
 npm install
+npm run knolo:build
 npm run dev
 ```
 
-First-time build:
-
-```bash
-npm run knolo:build
-```
+Open http://localhost:3000 and ask about the files in `docs`. The app reads
+`dist/knowledge.knolo`, so run `npm run knolo:build` again after you change a
+file, or keep `npm run knolo:dev` open in a second terminal.
 
 ---
 
@@ -51,11 +48,19 @@ npm run knolo:build
 
 ```
 my-app/
-  knowledge/
-  dist/
-  knolo.config.ts
-  package.json
   app/
+    api/chat/route.js
+    globals.css
+    layout.js
+    page.js
+  docs/
+    citations.md
+    getting-started.md
+  .gitignore
+  README.md
+  knolo.config.json
+  next.config.mjs
+  package.json
 ```
 
 ---
@@ -64,8 +69,7 @@ my-app/
 
 - Working Next.js playground
 - Deterministic knowledge querying
-- Agent resolution examples
-- Example structured documents
+- Two sample documents in Markdown
 - Fully local-first setup
 
 ---
@@ -76,7 +80,10 @@ my-app/
 {
   "scripts": {
     "dev": "next dev",
-    "knolo:build": "knolo build"
+    "build": "next build",
+    "start": "next start",
+    "knolo:build": "knolo build",
+    "knolo:dev": "knolo dev"
   }
 }
 ```
@@ -85,25 +92,15 @@ my-app/
 
 ## 🔍 Example Query
 
-```ts
-query(pack, {
-  namespace: 'mobile',
-  q: 'react native bridge',
-});
+```js
+import { query } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
+
+const pack = await mountPack({ src: './dist/knowledge.knolo' });
+const hits = query(pack, 'grounded citations', { namespace: 'docs', topK: 4 });
 ```
 
----
-
-## 🤖 Agent Support
-
-Includes example agent definitions with:
-
-- System prompts
-- Tool policies
-- Routing metadata
-- Patch variables
-
-You can experiment directly in the playground UI.
+`namespace` is the `name` of a source in `knolo.config.json`.
 
 ---
 
