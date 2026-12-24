@@ -232,8 +232,13 @@ async function collectFiles(
       files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
     });
   }
-  // The digest depends on order. Sort by the exact bytes fed into the hash.
-  files.sort((left, right) => Buffer.compare(left.key, right.key));
+  // The digest depends on order. Sort by the exact bytes fed into the hash,
+  // breaking ties on full path so duplicate root basenames stay deterministic.
+  files.sort(
+    (left, right) =>
+      Buffer.compare(left.key, right.key) ||
+      Buffer.compare(Buffer.from(left.abs), Buffer.from(right.abs))
+  );
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
@@ -242,7 +247,7 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
+    const markdown = path.extname(file.abs).toLowerCase() !== '.txt';
     for (const slice of sliceText(text, markdown)) {
       chunks.push({
         scope,
@@ -435,17 +440,28 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         });
       } else {
         try {
-          const raw = await readFile(chatFile.realPath, 'utf8');
+          const raw = (await readFile(chatFile.realPath, 'utf8')).replace(
+            /^\uFEFF/,
+            ''
+          );
           let turn = 0;
           let keptBytes = 0;
           for (const line of raw.split('\n')) {
             if (!line.trim()) continue;
-            let row: { type?: unknown; content?: unknown };
+            let parsedRow: unknown;
             try {
-              row = JSON.parse(line) as { type?: unknown; content?: unknown };
+              parsedRow = JSON.parse(line);
             } catch {
               continue;
             }
+            if (
+              !parsedRow ||
+              typeof parsedRow !== 'object' ||
+              Array.isArray(parsedRow)
+            ) {
+              continue;
+            }
+            const row = parsedRow as { type?: unknown; content?: unknown };
             if (row.type !== 'user' && row.type !== 'assistant') continue;
             turn += 1;
             const text = textFromContent(row.content).trim();
@@ -526,7 +542,9 @@ type SessionSummary = {
 async function readSummary(filePath: string): Promise<SessionSummary> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     return {};
   }

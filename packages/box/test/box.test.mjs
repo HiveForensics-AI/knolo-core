@@ -3520,3 +3520,116 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('transcripts keep later turns after non-object JSONL rows and strip UTF-8 BOM', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const sessionDir = path.join(grok, 'sessions', 's1');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, 'summary.json'),
+      `\uFEFF${JSON.stringify({
+        agent_name: 'helper',
+        generated_title: 'BOM Session',
+        updated_at: '2026-12-20T10:00:00Z',
+      })}\n`
+    );
+    await writeFile(
+      path.join(sessionDir, 'chat_history.jsonl'),
+      [
+        `\uFEFF${JSON.stringify({ type: 'user', content: 'first turn with bom' })}`,
+        'null',
+        '123',
+        '"plain string"',
+        '[]',
+        JSON.stringify({ type: 'assistant', content: 'later turn survives' }),
+      ].join('\n')
+    );
+
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: false,
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [path.join(grok, 'sessions')] },
+      },
+    };
+    await buildBox(config, new Date('2026-12-20T12:00:00.000Z'));
+    const image = mountKnowledgeImageV5(
+      await readFile(path.join(config.output, 'transcripts.v5'))
+    );
+    const texts = image.objects.map((object) =>
+      Buffer.from(object.bytes).toString('utf8')
+    );
+    assert.equal(
+      texts.some((text) => text.includes('title: BOM Session')),
+      true
+    );
+    assert.equal(
+      texts.some((text) => text.includes('first turn with bom')),
+      true
+    );
+    assert.equal(
+      texts.some((text) => text.includes('later turn survives')),
+      true
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('uppercase .TXT files are sliced as plain text and duplicate root basenames sort deterministically', async () => {
+  const home = await tempHome();
+  try {
+    const rootA = path.join(home, 'a', 'docs');
+    const rootB = path.join(home, 'b', 'docs');
+    await mkdir(rootA, { recursive: true });
+    await mkdir(rootB, { recursive: true });
+    await writeFile(
+      path.join(rootA, 'NOTES.TXT'),
+      'first line\n# not a markdown heading\nthird line\n'
+    );
+    await writeFile(path.join(rootB, 'NOTES.TXT'), 'second root text\n');
+
+    const configA = {
+      output: path.join(home, 'out-a'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['box'],
+      autoRebuild: false,
+      scopes: {
+        files: { roots: [rootA, rootB] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    const configB = {
+      ...configA,
+      output: path.join(home, 'out-b'),
+      scopes: {
+        ...configA.scopes,
+        files: { roots: [rootB, rootA] },
+      },
+    };
+
+    const pinsA = await buildBox(configA, new Date('2026-12-20T12:00:00.000Z'));
+    const pinsB = await buildBox(configB, new Date('2026-12-20T12:00:00.000Z'));
+    assert.equal(
+      pinsA.scopes.files.sourceDigest,
+      pinsB.scopes.files.sourceDigest
+    );
+    assert.equal(pinsA.scopes.files.stateRoot, pinsB.scopes.files.stateRoot);
+
+    const image = mountKnowledgeImageV5(
+      await readFile(path.join(configA.output, 'files.v5'))
+    );
+    assert.equal(image.objects.length, 2);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
