@@ -203,6 +203,55 @@ test('excerpt bytes, composition roots, and keyring roots fail closed', async ()
   }
 });
 
+test('compose create nests the output of compose create together with its members', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-nested-'));
+  try {
+    for (const name of ['host', 'leaf']) {
+      const image = createKnowledgeImageV5({
+        actor: `cli-${name}`,
+        sequence: 1,
+        objects: [{ kind: 'chunk', bytes: encoder.encode(`Refund rule from the ${name}.`), meta: { source: `${name}.txt` } }],
+      });
+      writeFileSync(path.join(dir, `${name}.knolo`), image.bytes);
+    }
+    const members = (file, list) => writeFileSync(path.join(dir, file), JSON.stringify({ format: 'composition-members-1', version: 1, members: list }));
+    members('child.json', [
+      { alias: 'leaf', kind: 'v5-image', path: 'leaf.knolo' },
+      { alias: 'rules', kind: 'domain-pack', path: path.resolve(process.cwd(), '../../domains/contracts') },
+    ]);
+    members('parent.json', [{ alias: 'child', kind: 'composition', path: 'child' }]);
+    members('outer.json', [{ alias: 'parent', kind: 'composition', path: 'parent' }]);
+    for (const args of [
+      ['--members', 'child.json', '--out', 'child', '--host', 'host.knolo'],
+      ['--members', 'parent.json', '--out', 'parent'],
+      ['--members', 'outer.json', '--out', 'outer'],
+      ['--members', 'parent.json', '--out', 'by-digest', '--availability', 'digest'],
+    ]) {
+      const created = run(['compose', 'create', ...args], dir);
+      assert.equal(created.status, 0, created.stderr || created.stdout);
+    }
+    for (const args of [['parent'], ['outer'], ['outer', '--require-material'], ['by-digest'], ['parent', '--member', 'child=child'], ['outer/members/parent/members/child']]) {
+      const verified = run(['compose', 'verify', ...args], dir);
+      assert.equal(verified.status, 0, `${args.join(' ')}: ${verified.stderr || verified.stdout}`);
+      assert.equal(verified.stdout.trim(), args[0] === 'by-digest' ? 'VERIFIED digest-bound' : 'VERIFIED');
+    }
+    const query = run(['compose', 'query', '--composition', 'outer', '--eql', 'FROM chunk SEARCH "refund" LIMIT 5'], dir);
+    assert.equal(query.status, 0, query.stderr || query.stdout);
+
+    const leaf = path.join(dir, 'outer/members/parent/members/child/members/leaf.knolo');
+    const bytes = readFileSync(leaf);
+    bytes[bytes.length - 1] ^= 1;
+    writeFileSync(leaf, bytes);
+    const tampered = run(['compose', 'verify', 'outer'], dir);
+    assert.equal(tampered.status, 1);
+    assert.match(tampered.stdout, /COMPOSITION_DIGEST_MISMATCH/);
+    rmSync(leaf);
+    assert.equal(run(['compose', 'verify', 'outer'], dir).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('compose verify supports directory --member overrides and checks nested composition bundle digests', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-override-'));
   try {
