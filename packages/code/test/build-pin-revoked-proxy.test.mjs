@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadCodeImage } from '../dist/index.js';
 
-test('revoked Proxy throws TypeError from Array.isArray unless guarded', () => {
+test('loadCodeImage rejects invalid root input cleanly', async () => {
   const { proxy, revoke } = Proxy.revocable({}, {});
   revoke();
-  assert.throws(() => Array.isArray(proxy), TypeError);
+  await assert.rejects(async () => loadCodeImage(proxy));
 });
