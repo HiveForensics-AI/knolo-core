@@ -58,12 +58,30 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
     },
     { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
     { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
+    // A PyPI token starts with the encoded name of its site: pypi.org or
+    // test.pypi.org.
+    {
+      id: 'pypi-token',
+      pattern:
+        /\bpypi-AgE(?:IcHlwaS5vcmc|NdGVzdC5weXBpLm9yZ)[0-9A-Za-z_-]{50,}/u,
+    },
     { id: 'gitlab-token', pattern: /\bglpat-[0-9A-Za-z_-]{20,}/u },
-    { id: 'ai-api-key', pattern: /\bsk-(?:ant|proj)-[0-9A-Za-z_-]{20,}/u },
+    {
+      id: 'ai-api-key',
+      // Anthropic and OpenAI project keys, every other OpenAI key by the
+      // T3BlbkFJ inside it, then OpenRouter, Hugging Face, Groq, xAI and
+      // Perplexity keys by their prefix and exact length.
+      pattern:
+        /\bsk-(?:(?:ant|proj)-[0-9A-Za-z_-]{20,}|[0-9A-Za-z_-]{20,120}T3BlbkFJ[0-9A-Za-z_-]{20}|or-v1-[0-9a-f]{64}\b)|\b(?:hf_[0-9A-Za-z]{34}|gsk_[0-9A-Za-z]{52}|xai-[0-9A-Za-z_]{80}|pplx-[0-9A-Za-z]{48})\b/u,
+    },
     {
       id: 'slack-webhook',
       pattern:
         /\bhooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]{20,}/u,
+    },
+    {
+      id: 'slack-app-token',
+      pattern: /\bxapp-[0-9]-[0-9A-Z]+-[0-9]+-[0-9a-f]{64}\b/u,
     },
     {
       id: 'env-secret',
