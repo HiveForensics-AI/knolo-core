@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
   KnowledgeImageStoreV5,
   createKnowledgeImageV5,
@@ -15,7 +16,7 @@ const create = (bytes) =>
     ],
   });
 
-test('V5 object bytes that hold no binary data are rejected', () => {
+test('V5 object bytes are only taken from a Uint8Array', () => {
   const store = new KnowledgeImageStoreV5(create(hello));
   const transaction = store.beginTransaction({ actor: 'writer' });
   const detached = hello.slice();
@@ -30,7 +31,11 @@ test('V5 object bytes that hold no binary data are rejected', () => {
     number: 5,
     'JSON copy of a Uint8Array': JSON.parse(JSON.stringify(hello)),
     'JSON copy of a Buffer': JSON.parse(JSON.stringify(Buffer.from(hello))),
+    'array of numbers': [...hello],
+    ArrayBuffer: hello.slice().buffer,
     DataView: new DataView(hello.slice().buffer),
+    Uint8ClampedArray: new Uint8ClampedArray(hello),
+    'forged Uint8Array': Object.create(Uint8Array.prototype),
     Blob: new Blob(['hello']),
     'detached Uint8Array': detached,
     'detached ArrayBuffer': detached.buffer,
@@ -55,15 +60,16 @@ test('V5 object bytes that hold no binary data are rejected', () => {
   assert.deepEqual(transaction.objects, []);
 });
 
-test('V5 object bytes keep their content for every binary source', () => {
+test('V5 object bytes are a copy of the Uint8Array of the caller', () => {
   const expected = create(hello).stateRoot;
   for (const bytes of [
+    hello.slice(),
     Buffer.from(hello),
-    hello.slice().buffer,
-    [...hello],
-    new Uint8ClampedArray(hello),
+    new Uint8Array([0, ...hello, 0]).subarray(1, -1),
+    vm.runInNewContext('new Uint8Array(values)', { values: [...hello] }),
   ]) {
     const image = create(bytes);
+    bytes.fill(0);
     assert.equal(image.stateRoot, expected);
     const object = mountKnowledgeImageV5(image.bytes).objects.find(
       ({ kind }) => kind === 'document'
@@ -74,6 +80,5 @@ test('V5 object bytes keep their content for every binary source', () => {
 
 test('V5 objects may still be empty on purpose', () => {
   const expected = create(new Uint8Array(0)).stateRoot;
-  for (const bytes of [Buffer.alloc(0), new ArrayBuffer(0), []])
-    assert.equal(create(bytes).stateRoot, expected);
+  assert.equal(create(Buffer.alloc(0)).stateRoot, expected);
 });

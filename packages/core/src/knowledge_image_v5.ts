@@ -359,16 +359,8 @@ export function isKnowledgeImageV5(
 // new Uint8Array() turns text, undefined and plain objects into no bytes at
 // all, so the image would verify although the content is gone.
 export function copyObjectBytes(value: unknown, label: string): Uint8Array {
-  if (typeof value === 'object' && value !== null) {
-    try {
-      const source = value as { length?: unknown; byteLength?: unknown };
-      const bytes = new Uint8Array(value as ArrayLike<number>);
-      if (bytes.length > 0 || source.length === 0 || source.byteLength === 0)
-        return bytes;
-    } catch {
-      // A detached buffer or a revoked Proxy holds no bytes either.
-    }
-  }
+  const copy = copyNonDetachedUint8Array(value);
+  if (copy) return copy;
   throw new TypeError(
     `${label} must be a Uint8Array. Use new TextEncoder().encode(text) for text.`
   );
