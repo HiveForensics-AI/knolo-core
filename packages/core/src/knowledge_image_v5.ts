@@ -935,9 +935,12 @@ function parseKnowledgeImage(
   if (getTextDecoder().decode(bytes.slice(0, 8)) !== KNOWLEDGE_IMAGE_V5_MAGIC)
     throw new Error('Invalid V5 image magic.');
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // No digest covers the header, so its flags and reserved field must be 0.
   if (
     header.getUint16(8, true) !== KNOWLEDGE_IMAGE_V5_VERSION ||
-    header.getUint16(12, true) !== KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE
+    header.getUint16(10, true) !== 0 ||
+    header.getUint16(12, true) !== KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE ||
+    header.getUint16(14, true) !== 0
   )
     throw new Error('Unsupported V5 image header.');
   const candidates = (['A', 'B'] as const)
