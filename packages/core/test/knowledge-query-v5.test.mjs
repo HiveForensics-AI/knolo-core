@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -287,6 +288,29 @@ test('V5 queries read a plan object once and fail closed when it cannot be read'
       { name: 'Error', message: 'Malformed V5 query plan.' },
       name
     );
+  }
+
+  // The copy of a built-in must not pass as a plain object.
+  const index = createKnowledgeQueryIndexV5(image);
+  for (const builtIn of [
+    () => new Map(),
+    () => new Error('x'),
+    () => Promise.resolve(),
+    () => new WeakRef({}),
+    () => new FinalizationRegistry(() => {}),
+  ]) {
+    for (const prototype of [null, Object.prototype]) {
+      const strip = (fields) =>
+        Object.setPrototypeOf(Object.assign(builtIn(), fields), prototype);
+      const filter = { field: 'kind', op: '=', value: 'chunk' };
+      for (const plan of [strip(base), { ...base, filters: [strip(filter)] }]) {
+        for (const given of [undefined, index]) {
+          assert.throws(() => queryKnowledgeImageV5(image, plan, given), {
+            message: 'Malformed V5 query plan.',
+          });
+        }
+      }
+    }
   }
 
   // Bytes are found by their internal slot: a prototype alone is not enough.

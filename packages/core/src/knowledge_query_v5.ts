@@ -8,6 +8,7 @@ import {
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { isPlainObject } from './knowledge_query_index_logic.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
@@ -353,6 +354,7 @@ function copyPlanValue(value: unknown, depth: number): unknown {
     }
     return items;
   }
+  if (isReparentedBuiltIn(value)) throw new Error('Not a plain object.');
   // The prototype stays, so canonical CBOR still rejects a class instance.
   const copy = Object.create(Object.getPrototypeOf(value)) as object;
   for (const [key, item] of Object.entries(value)) {
@@ -458,6 +460,28 @@ function normalizeQueryText(value: string): string {
 }
 function scalarKey(value: KnowledgeQueryScalarV1): string {
   return value === null ? 'null:' : `${typeof value}:${String(value)}`;
+}
+/**
+ * A built-in whose prototype was replaced, such as an Error or a WeakRef with
+ * a null prototype. A copy of its fields would pass as a plain object.
+ */
+function isReparentedBuiltIn(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype) return false;
+  if (!isPlainObject(value)) return true;
+  // Other built-ins throw here, and so does a plain object.
+  const brands: Array<() => unknown> = [
+    () => WeakRef.prototype.deref.call(value as never),
+    () => FinalizationRegistry.prototype.unregister.call(value as never, {}),
+  ];
+  return brands.some((read) => {
+    try {
+      read();
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 function compareUtf8Text(left: string, right: string): number {
   const a = getTextEncoder().encode(left);
