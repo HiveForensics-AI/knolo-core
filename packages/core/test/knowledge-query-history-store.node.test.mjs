@@ -109,7 +109,7 @@ test('Node V5 query history store appends exactly what the pure functions do', (
   }
 });
 
-test('Node V5 query history store does not verify every stored entry again for each append', () => {
+test('Node V5 query history store verifies the stored entries once per append, for the copy it returns', () => {
   const file = temp('history-checks');
   // Every verified entry hashes its domain name, so count those. Core keeps its
   // encoder from the time it loads, hence the child process with a wrapped one.
@@ -153,8 +153,10 @@ test('Node V5 query history store does not verify every stored entry again for e
     const { append, reopen } = JSON.parse(child.stdout);
     // Opening a file verifies all 41 entries.
     assert.ok(reopen >= 41, `opening the store hashed ${reopen} entries`);
-    // An append makes one entry and checks it. It used to verify all of them five times.
-    assert.ok(append <= 3, `one append hashed ${append} entries`);
+    // An append makes one entry and checks it, and the copy it returns is verified
+    // in full. It used to verify all entries five times.
+    assert.ok(append >= 41, `the returned copy hashed ${append} entries`);
+    assert.ok(append <= 41 + 3, `one append hashed ${append} entries`);
   } finally {
     rmSync(file.directory, { recursive: true, force: true });
   }

@@ -112,8 +112,8 @@ export class DurableKnowledgeQueryIndexStoreV5 {
 export class DurableKnowledgeQueryHistoryStoreV5 {
   private closed = false;
   // `current` is verified when the store opens, each later entry when it is
-  // appended, and callers only get copies, so the stored entries never have to
-  // be verified again.
+  // appended, and callers only get verified copies, so an append does not verify
+  // the stored entries before it adds one and again before it writes the file.
   private constructor(
     private readonly filePath: string,
     private current: KnowledgeQueryHistoryV1
@@ -156,7 +156,9 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
 
   snapshot(): KnowledgeQueryHistoryV1 {
     this.assertOpen();
-    return copyPlain(this.current);
+    return deserializeKnowledgeQueryHistoryV1(
+      encodeOwnedKnowledgeQueryHistoryV1(this.current)
+    );
   }
   get historyRoot(): string {
     this.assertOpen();
@@ -377,15 +379,6 @@ function cloneIndex(index: KnowledgeQueryIndexV1): KnowledgeQueryIndexV1 {
   return deserializeKnowledgeQueryIndexV1(
     serializeKnowledgeQueryIndexV1(index)
   );
-}
-
-/** Not structuredClone: under Jest its objects have another Object.prototype, and the history checks refuse them. */
-function copyPlain<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(copyPlain) as T;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, copyPlain(item)])
-  ) as T;
 }
 
 function cloneHistory(
