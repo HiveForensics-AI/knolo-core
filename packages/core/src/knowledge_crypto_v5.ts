@@ -105,12 +105,22 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const PROMISE_THEN = Promise.prototype.then;
+const ERROR_IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : undefined;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,
@@ -137,12 +147,15 @@ function isExoticBuiltinObject(value: object): boolean {
     hasIntrinsicSlot(SET_SIZE, value) ||
     hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
     hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, {}) ||
     hasIntrinsicSlot(STRING_VALUE_OF, value) ||
     hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
     hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
     hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
     hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
-    hasIntrinsicSlot(PROMISE_THEN, value)
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    (ERROR_IS_ERROR ? ERROR_IS_ERROR(value) : value instanceof Error)
   );
 }
 
@@ -155,7 +168,12 @@ function ownField(value: object, key: string | number): unknown {
 }
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
   if (isExoticBuiltinObject(value)) {
     return false;
   }
