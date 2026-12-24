@@ -148,6 +148,11 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
       );
     }
     const isFileURL = /^file:\//i.test(src);
+    if (isFileURL && /%00/i.test(src)) {
+      throw new Error(
+        'mountPack src path or URL must be a non-empty string without NUL bytes.'
+      );
+    }
     if (isFileURL || isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
       const filePath = isFileURL ? fileURLToPath(src) : src;

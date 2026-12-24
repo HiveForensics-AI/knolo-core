@@ -738,10 +738,18 @@ function captureRecordOnce(
   }
   const entries: { key: string; enumerable: boolean; value: unknown }[] = [];
   for (const [key, descriptor] of descriptors) {
+    if (descriptor.enumerable !== true) {
+      appendArrayValue(entries, {
+        key,
+        enumerable: false,
+        value: undefined,
+      });
+      continue;
+    }
     const read = readOwnDossierField(record, key, descriptor);
     appendArrayValue(entries, {
       key,
-      enumerable: descriptor.enumerable === true,
+      enumerable: true,
       value: read.value,
     });
   }

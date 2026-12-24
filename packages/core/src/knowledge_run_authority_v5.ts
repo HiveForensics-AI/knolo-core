@@ -45,7 +45,9 @@ export type KnowledgeRunAuthorityAsyncVerificationOptionsV1 = Omit<KnowledgeRunA
 };
 
 export function runAuthorityPayloadV1(envelope: KnowledgeRunAuthorityEnvelopeV1): Uint8Array {
-  return canonicalCbor({ algorithm: envelope.algorithm, expiresAt: envelope.expiresAt, imageStateRoot: envelope.imageStateRoot, issuedAt: envelope.issuedAt, issuer: envelope.issuer, keyId: ownField(envelope, 'keyId') ?? null, keyringRoot: ownField(envelope, 'keyringRoot') ?? null, runId: envelope.runId, runRoot: envelope.runRoot, subject: envelope.subject, version: envelope.version } as unknown as CborValue);
+  const keyId = ownField(envelope, 'keyId');
+  const keyringRoot = ownField(envelope, 'keyringRoot');
+  return canonicalCbor({ algorithm: envelope.algorithm, expiresAt: envelope.expiresAt, imageStateRoot: envelope.imageStateRoot, issuedAt: envelope.issuedAt, issuer: envelope.issuer, ...(keyId === undefined ? {} : { keyId }), ...(keyringRoot === undefined ? {} : { keyringRoot }), runId: envelope.runId, runRoot: envelope.runRoot, subject: envelope.subject, version: envelope.version } as unknown as CborValue);
 }
 
 export function runAuthorityRootV1(envelope: KnowledgeRunAuthorityEnvelopeV1): Digest {

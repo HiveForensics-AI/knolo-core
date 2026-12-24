@@ -456,6 +456,10 @@ function resolveVerifiedImage(
   const objects = input.objects;
   const events = input.events;
   const segments = input.segments;
+  const hasActiveSuperblock = hasOwn(input, 'activeSuperblock');
+  const activeSuperblock = hasActiveSuperblock
+    ? input.activeSuperblock
+    : undefined;
   if (
     !isUint8ArrayLike(rawBytes) ||
     !isPlainRecord(rawCommit) ||
@@ -463,7 +467,6 @@ function resolveVerifiedImage(
   ) {
     throw new Error('Malformed V5 runtime diagnostics image.');
   }
-  const commitSequence = rawCommit.sequence;
   const verified = mountKnowledgeImageV5(
     snapshotUint8Array(
       rawBytes,
@@ -474,7 +477,9 @@ function resolveVerifiedImage(
   if (
     stateRoot !== verified.stateRoot ||
     commitDigest !== verified.commitDigest ||
-    commitSequence !== verified.commit.sequence ||
+    (hasActiveSuperblock &&
+      activeSuperblock !== undefined &&
+      activeSuperblock !== verified.activeSuperblock) ||
     !Array.isArray(objects) ||
     objects.length !== verified.objects.length ||
     !Array.isArray(events) ||
@@ -484,7 +489,56 @@ function resolveVerifiedImage(
   ) {
     throw new Error('V5 runtime diagnostics image mismatch.');
   }
+  let snappedCommit: unknown;
+  let snappedObjects: unknown;
+  let snappedEvents: unknown;
+  let snappedSegments: unknown;
+  try {
+    snappedCommit = snapshotArtifactValue(rawCommit);
+    snappedObjects = snapshotArtifactValue(objects);
+    snappedEvents = snapshotArtifactValue(events);
+    snappedSegments = snapshotArtifactValue(segments);
+  } catch {
+    throw new Error('Malformed V5 runtime diagnostics image.');
+  }
+  if (
+    !sameImageValue(snappedCommit, verified.commit) ||
+    !sameImageValue(snappedObjects, verified.objects) ||
+    !sameImageValue(snappedEvents, verified.events) ||
+    !sameImageValue(snappedSegments, verified.segments)
+  ) {
+    throw new Error('V5 runtime diagnostics image mismatch.');
+  }
   return verified;
+}
+
+function sameImageValue(actual: unknown, expected: unknown): boolean {
+  if (expected instanceof Uint8Array) {
+    return isUint8ArrayLike(actual) && bytesEqual(actual, expected);
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual) || actual.length !== expected.length) {
+      return false;
+    }
+    for (let i = 0; i < expected.length; i += 1) {
+      if (!hasOwn(actual, i) || !sameImageValue(actual[i], expected[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isPlainRecord(expected)) {
+    if (!isPlainRecord(actual)) return false;
+    const expectedKeys = Object.keys(expected);
+    if (Object.keys(actual).length !== expectedKeys.length) return false;
+    for (const key of expectedKeys) {
+      if (!hasOwn(actual, key) || !sameImageValue(actual[key], expected[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return Object.is(actual, expected);
 }
 
 function trySnapshotBinaryImage(input: unknown): Uint8Array | null {

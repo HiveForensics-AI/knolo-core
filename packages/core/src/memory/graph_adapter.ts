@@ -35,15 +35,14 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
   if (!Array.isArray(links)) {
     throw new Error('Memory links must be an array.');
   }
-  const rawLabels = ownField(memory, 'labels') as
-    MemoryEngramV1['labels'] | undefined;
+  const labels = normalizeEngramLabels(ownField(memory, 'labels'));
 
   const nodeOps = new Map<string, ClaimNodeOp>();
   const edgeOps = new Map<string, ClaimEdgeOp>();
 
   upsertNode(nodeOps, memoryLabel, rawTs, actor);
 
-  for (const label of validateMemoryLabels(rawLabels)) {
+  for (const label of labels) {
     const entityLabel = normalizeClaimLabel(label);
     if (!entityLabel) continue;
     upsertNode(nodeOps, entityLabel, rawTs, actor);
@@ -132,6 +131,28 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function ownField(obj: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function normalizeEngramLabels(rawLabels: unknown): string[] {
+  if (rawLabels === undefined || rawLabels === null) return [];
+  if (typeof rawLabels === 'string') {
+    return validateMemoryLabels(rawLabels);
+  }
+  if (!Array.isArray(rawLabels)) {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+  const copy: string[] = [];
+  for (let i = 0; i < rawLabels.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawLabels, i)) {
+      throw new Error('Memory labels must not contain sparse holes.');
+    }
+    const label = rawLabels[i];
+    if (typeof label !== 'string') {
+      throw new Error('Memory labels must be strings.');
+    }
+    copy.push(label);
+  }
+  return validateMemoryLabels(copy);
 }
 
 function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
