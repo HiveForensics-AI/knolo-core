@@ -9,6 +9,8 @@
  * FinalizationRegistry, which `util.types` does not know.
  */
 
+import { PROMISE_THEN } from './promise_then.js';
+
 const HOST_CHECKS = [
   'isAnyArrayBuffer',
   'isBoxedPrimitive',
@@ -66,7 +68,7 @@ const PROBES: Probe[] = [
   [typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined, []],
   [Date.prototype.valueOf, []],
   [getter(Map.prototype, 'size'), []],
-  [Promise.prototype.then, [NOOP, NOOP]],
+  [PROMISE_THEN, [NOOP, NOOP]],
   [getter(RegExp.prototype, 'source'), []],
   [getter(Set.prototype, 'size'), []],
   [WeakMap.prototype.has, [WEAK_KEY]],

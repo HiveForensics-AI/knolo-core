@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test, { mock } from 'node:test';
 import vm from 'node:vm';
 
@@ -163,4 +164,28 @@ test('the check leaves Error.stackTraceLimit as it was', () => {
   } finally {
     Object.defineProperty(Error, 'stackTraceLimit', own);
   }
+});
+
+// The Promise of React Native is such a Promise. The modules read `then` while
+// they load, so this needs its own process.
+test('plain objects have no slot where Promise.prototype.then accepts any object', () => {
+  const url = new URL('../dist/utils/builtin_slots.js', import.meta.url).href;
+  const script = `
+    process.getBuiltinModule = undefined;
+    const { then } = Promise.prototype;
+    Promise.prototype.then = function (...args) {
+      if (this instanceof Promise) return Reflect.apply(then, this, args);
+      return new this.constructor(() => {});
+    };
+    const { hasBuiltInSlot } = await import(${JSON.stringify(url)});
+    const values = [{ id: 1 }, Promise.resolve(1), new Map()];
+    console.log(JSON.stringify(values.map((value) => hasBuiltInSlot(value))));
+  `;
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', script],
+    { encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), [false, true, true]);
 });
