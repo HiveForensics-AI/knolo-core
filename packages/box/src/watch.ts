@@ -256,7 +256,11 @@ export async function watchBox(
   };
 
   try {
-    await attachMissing();
+    // A retry or file event can fire while a later root is still in stat().
+    // The first check below covers anything queued during this initial pass.
+    running = attachMissing();
+    await running;
+    running = undefined;
     if (closed) {
       closeWatchers();
       return;

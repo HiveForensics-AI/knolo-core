@@ -414,6 +414,57 @@ test('watch limits do not turn zero debounce into a scan loop, and retries catch
   assert.equal(handles.size, 0);
 });
 
+test('a limit retry during startup cannot double-attach a slow root', async (t) => {
+  const home = await tempHome();
+  const { grok, memory, config } = await memoryBox(home);
+  const controller = new AbortController();
+  const handles = new Set();
+  let firstParent = true;
+  let roots = 0;
+  const watchStub = t.mock.method(fs, 'watch', (_dir, { recursive }) => {
+    if (!recursive && firstParent) {
+      firstParent = false;
+      throw Object.assign(new Error('watch limit'), { code: 'ENOSPC' });
+    }
+    if (recursive) roots++;
+    const handle = new EventEmitter();
+    handles.add(handle);
+    handle.close = () => handles.delete(handle);
+    return handle;
+  });
+  const stat = fs.promises.stat;
+  let slow = true;
+  const statStub = t.mock.method(fs.promises, 'stat', async (dir, ...args) => {
+    if (dir !== memory && dir !== grok) return stat(dir, ...args);
+    if (dir === memory && slow) {
+      slow = false;
+      // Let the retry expire and any competing attachment finish before
+      // the first root stat returns, without a five-second wall-clock wait.
+      t.mock.timers.tick(5_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return fs.statSync(dir, ...args);
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  syncBuiltinESMExports();
+  try {
+    await watchBox(config, {
+      intervalMs: 0,
+      signal: controller.signal,
+      onLog(line) {
+        if (line.startsWith('watching ')) controller.abort();
+      },
+    });
+    assert.deepEqual({ roots, open: handles.size }, { roots: 1, open: 0 });
+  } finally {
+    watchStub.mock.restore();
+    statStub.mock.restore();
+    t.mock.timers.reset();
+    syncBuiltinESMExports();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('watch roots are resolved, sorted, and listed once', () => {
   const config = {
     output: '/tmp/out',
