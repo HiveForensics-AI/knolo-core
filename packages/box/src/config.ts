@@ -306,7 +306,13 @@ function rootList(
   grokHome: string,
   configDir: string
 ): string[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
+  }
+  if (!value || typeof value !== 'object' || isArr) {
     throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
   }
   const roots = Object.hasOwn(value, 'roots')
