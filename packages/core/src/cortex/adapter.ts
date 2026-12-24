@@ -44,6 +44,11 @@ function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
+/** A model that answers in JSON writes `null` for a list it leaves out. */
+function optionalField(record: Record<string, unknown>, key: string): unknown {
+  return ownField(record, key) ?? undefined;
+}
+
 function ownField(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
@@ -138,7 +143,7 @@ export function validateSelection(output: unknown, hits: readonly RetrievedHit[]
   }
   const rawSelectedIds = ownField(output, 'selectedIds');
   const rawReason = ownField(output, 'reason');
-  const rawRejected = ownField(output, 'rejected');
+  const rawRejected = optionalField(output, 'rejected');
   if (!Array.isArray(rawSelectedIds) || typeof rawReason !== 'string') {
     throw new CortexError('CORTEX_MODEL_UNBOUND', 'selectEvidence must return selectedIds and a reason.', 'model.selectEvidence');
   }
@@ -196,9 +201,9 @@ export function validateSynthesis(
     throw new CortexError('CORTEX_MODEL_UNBOUND', 'synthesizeAnswer must return text.', 'model.synthesizeAnswer');
   }
   const text = ownField(output, 'text');
-  const rawClaims = ownField(output, 'claims');
-  const rawCitations = ownField(output, 'citations');
-  const rawGaps = ownField(output, 'gaps');
+  const rawClaims = optionalField(output, 'claims');
+  const rawCitations = optionalField(output, 'citations');
+  const rawGaps = optionalField(output, 'gaps');
   if (typeof text !== 'string') {
     throw new CortexError('CORTEX_MODEL_UNBOUND', 'synthesizeAnswer must return text.', 'model.synthesizeAnswer');
   }
