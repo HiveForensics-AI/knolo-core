@@ -4,6 +4,9 @@ import {
   normalizeMemoryActor,
   normalizeMemoryInput,
   normalizeMemoryKind,
+  normalizeMemoryNamespace,
+  normalizeMemorySource,
+  normalizeMemoryText,
   normalizeMemoryTimestamp,
 } from './engram.js';
 import {
@@ -216,10 +219,15 @@ export function remember(
   input: MemoryInputV1
 ): CortexWriteResult<{ memory: MemoryEngramV1; op: MemoryOpV1 }> {
   const state = snapshotCortex(cortex);
-  const memory = normalizeMemoryInput(input, {
+  let memory = normalizeMemoryInput(input, {
     actor: state.actor,
     ts: state.now(),
   });
+  while (isIdTaken(state.log, memory)) {
+    const ts = memory.ts + 1;
+    if (ts === memory.ts) break;
+    memory = { ...memory, id: createMemoryId({ ...memory, ts }), ts };
+  }
   const op: MemoryOpV1 = {
     op: 'remember',
     ts: memory.ts,
@@ -227,6 +235,23 @@ export function remember(
     memory,
   };
   return applyWrite(state, op, { memory });
+}
+
+// A memory id covers only the kind, normalized text, time and actor, and a
+// replay keeps one memory per id. "Done" for two projects, or "C++" and "C#",
+// share an id when they are written in the same millisecond, so the later one
+// needs its own time. Labels and scores do not make a different memory.
+function isIdTaken(log: MemoryLogV1, memory: MemoryEngramV1): boolean {
+  return log.ops.some((op) => {
+    if (op.op !== 'remember' || op.memory.id !== memory.id) return false;
+    // A log from elsewhere can hold fields as they were typed ("Team.A").
+    const { text, namespace, source } = op.memory;
+    return (
+      normalizeMemoryText(text) !== memory.text ||
+      normalizeMemoryNamespace(namespace) !== memory.namespace ||
+      normalizeMemorySource(source) !== memory.source
+    );
+  });
 }
 
 export function forget(
