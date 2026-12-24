@@ -1097,6 +1097,56 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('a misspelled config field is an error and does not index the default scopes', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const memory = path.join(home, 'memory-v2', 'topics');
+  const output = path.join(home, 'out');
+  const configPath = path.join(home, 'box.json');
+  await mkdir(docs);
+  await mkdir(memory, { recursive: true });
+  await writeFile(path.join(docs, 'guide.md'), 'Refunds take five days.\n');
+  await writeFile(path.join(memory, 'note.md'), 'A private note.\n');
+  const base = { grokHome: home, output };
+  const scopes = {
+    files: { roots: [docs] },
+    memory: { roots: [] },
+    transcripts: { roots: [] },
+  };
+  const build = async (config) => {
+    await writeFile(configPath, JSON.stringify(config));
+    return buildBox(await loadBoxConfig(configPath, {}, home));
+  };
+
+  for (const [config, message] of [
+    [
+      { ...base, scope: scopes },
+      /^Unknown field "scope" in Box config\. Known fields: output, grokHome, agents, agentId, sessionId, autoRebuild, scopes\.$/,
+    ],
+    [
+      { ...base, scopes, agent: ['mcp'] },
+      /Unknown field "agent" in Box config/,
+    ],
+    [
+      {
+        ...base,
+        scopes: { ...scopes, files: { roots: [docs], exclude: ['drafts'] } },
+      },
+      /^Unknown field "exclude" in scope "files"\. Known fields: roots\.$/,
+    ],
+  ]) {
+    await assert.rejects(build(config), { code: 'BOX_CONFIG', message });
+    await assert.rejects(access(output));
+  }
+
+  await build({ ...base, scopes });
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  assert.deepEqual(Object.keys(pins.scopes), ['files']);
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);

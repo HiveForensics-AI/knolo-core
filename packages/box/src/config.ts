@@ -23,6 +23,15 @@ export type BoxConfig = {
   configPath?: string;
 };
 
+const CONFIG_FIELDS: readonly string[] = [
+  'output',
+  'grokHome',
+  'agents',
+  'agentId',
+  'sessionId',
+  'autoRebuild',
+  'scopes',
+];
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -137,6 +146,8 @@ export async function loadBoxConfig(
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
+  // With a misspelled `scopes`, the defaults would index memory and sessions.
+  rejectUnknownFields(record, CONFIG_FIELDS, 'Box config');
   // Relative paths in the file are relative to the file, not to the shell
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
@@ -172,7 +183,7 @@ export async function loadBoxConfig(
       if (!Object.hasOwn(incoming, name) || incoming[name] === undefined)
         continue;
       scopes[name] = {
-        roots: rootList(incoming[name], home, grokHome, configDir),
+        roots: rootList(incoming[name], name, home, grokHome, configDir),
       };
     }
   }
@@ -229,6 +240,21 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
     'BOX_CONFIG',
     'KNOLO_BOX_AUTO_REBUILD must be true or false.'
   );
+}
+
+function rejectUnknownFields(
+  record: object,
+  known: readonly string[],
+  label: string
+): void {
+  for (const key of Object.keys(record)) {
+    if (!known.includes(key)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Unknown field "${key}" in ${label}. Known fields: ${known.join(', ')}.`
+      );
+    }
+  }
 }
 
 function checkedPathString(value: unknown, label: string): string {
@@ -302,6 +328,7 @@ function agentList(value: unknown): string[] {
 
 function rootList(
   value: unknown,
+  name: BoxScopeName,
   home: string,
   grokHome: string,
   configDir: string
@@ -309,6 +336,7 @@ function rootList(
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
   }
+  rejectUnknownFields(value, ['roots'], `scope "${name}"`);
   const roots = Object.hasOwn(value, 'roots')
     ? (value as { roots?: unknown }).roots
     : undefined;
