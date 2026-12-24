@@ -218,18 +218,20 @@ test('buildClaimGraph reads docs that are class instances or come from another r
 
   const revoked = Proxy.revocable(new Doc(fields[0]), {});
   revoked.revoke();
-  // Built-ins stay rejected behind the prototype of a class, with or without a tag.
+  // Built-ins stay rejected without a prototype, or behind the one of a class.
   class Tagged {
     get [Symbol.toStringTag]() {
       return 'Object';
     }
   }
-  const hidden = [
-    new WeakRef({}),
-    new FinalizationRegistry(() => {}),
-    new Map(),
-    new Date(0),
-  ].map((value) => Object.setPrototypeOf(value, Doc.prototype));
+  const hidden = [null, Object.prototype, Doc.prototype].flatMap((prototype) =>
+    [
+      new WeakRef({}),
+      new FinalizationRegistry(() => {}),
+      new Map(),
+      new Date(0),
+    ].map((value) => Object.setPrototypeOf(value, prototype))
+  );
   hidden.push(Object.setPrototypeOf(new Error('x'), Tagged.prototype));
   for (const doc of [
     revoked.proxy,
