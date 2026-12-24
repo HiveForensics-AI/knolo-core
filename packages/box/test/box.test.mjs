@@ -1122,7 +1122,7 @@ test('a misspelled config field is an error and does not index the default scope
   for (const [config, message] of [
     [
       { ...base, scope: scopes },
-      /^Unknown field "scope" in Box config\. Known fields: output, grokHome, agents, agentId, sessionId, autoRebuild, scopes\.$/,
+      /^Unknown field "scope" in Box config\. Known fields: output, grokHome, agents, agentId, sessionId, autoRebuild, scopes, note\.$/,
     ],
     [
       { ...base, scopes, agent: ['mcp'] },
@@ -1138,9 +1138,21 @@ test('a misspelled config field is an error and does not index the default scope
   ]) {
     await assert.rejects(build(config), { code: 'BOX_CONFIG', message });
     await assert.rejects(access(output));
+    // A merge would keep the field, and write the default roots next to it.
+    const before = await readFile(configPath, 'utf8');
+    const merge = { configPath, roots: [home], home, env: {}, tolerant: true };
+    await assert.rejects(initBox({ ...merge, merge: true }), {
+      code: 'BOX_CONFIG',
+      message,
+    });
+    assert.equal(await readFile(configPath, 'utf8'), before);
   }
 
-  await build({ ...base, scopes });
+  // A comment is allowed, and so is a config that loadBoxConfig returned.
+  await writeFile(configPath, JSON.stringify({ ...base, scopes, note: 'x' }));
+  const loaded = await loadBoxConfig(configPath, {}, home);
+  await build(loaded);
+  assert.deepEqual(await loadBoxConfig(configPath, {}, home), loaded);
   const pins = JSON.parse(
     await readFile(path.join(output, 'pins.json'), 'utf8')
   );

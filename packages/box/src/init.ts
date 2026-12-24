@@ -7,7 +7,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import {
+  defaultBoxConfig,
+  expandPath,
+  rejectUnknownConfigFields,
+  type BoxConfig,
+} from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -271,6 +276,8 @@ async function mergeConfig(
   home: string,
   configPath: string
 ): Promise<Record<string, unknown>> {
+  // The merged file would be refused by every other command.
+  rejectUnknownConfigFields(existing);
   const next: Record<string, unknown> = { ...existing };
   const rawScopes = ownField(existing, 'scopes');
   const priorScopes =
