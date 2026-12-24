@@ -145,12 +145,10 @@ export function validateReflexExtractionRecordV1(
   if (!Array.isArray(extractionValue.atoms))
     throw new Error('Extraction record atoms are required.');
   for (const atom of extractionValue.atoms) validateReflexAtomV1(atom);
-  if (
-    extractionValue.triggerAtomKeys !== undefined &&
-    (!Array.isArray(extractionValue.triggerAtomKeys) ||
-      extractionValue.triggerAtomKeys.some((key) => typeof key !== 'string'))
-  )
-    throw new Error('Extraction record trigger keys are invalid.');
+  assertExtractedTriggerKeys(
+    extractionValue.triggerAtomKeys,
+    new Set(extractionValue.atoms.map((atom) => atom.key))
+  );
   if (
     extractionValue.behaviorSignature !== undefined &&
     (typeof extractionValue.behaviorSignature !== 'string' ||
@@ -405,6 +403,10 @@ export async function distillReflexBehaviorV1(
       });
       continue;
     }
+    // Do not silently discard a misspelled explicit trigger. An empty
+    // cluster trigger set would otherwise fall back to every required atom,
+    // widening activation to constraints and other non-intent atoms.
+    assertExtractedTriggerKeys(extracted.triggerAtomKeys, recordAtomKeys);
     acceptedRecordIds.push(record.id);
     const signature =
       extracted.behaviorSignature?.trim() || `record:${record.id}`;
@@ -465,9 +467,7 @@ export async function distillReflexBehaviorV1(
           (key) => atomsByKey.get(key)?.type === 'intent'
         );
     const triggersForCluster = cluster.triggerKeys;
-    for (const key of triggerKeys) {
-      if (recordAtomKeys.has(key)) triggersForCluster.add(key);
-    }
+    for (const key of triggerKeys) triggersForCluster.add(key);
   }
 
   const atoms = [...atomsByKey.values()].sort((left, right) =>
@@ -571,6 +571,21 @@ export async function distillReflexFrozenExtractionsV1(
         extractionById.get(record.id) as ReflexBehaviorExtractionV1,
     }
   );
+}
+
+function assertExtractedTriggerKeys(
+  triggerKeys: unknown,
+  atomKeys: ReadonlySet<string>
+): void {
+  if (triggerKeys === undefined) return;
+  if (!Array.isArray(triggerKeys))
+    throw new Error('Extraction record trigger keys are invalid.');
+  for (const key of triggerKeys) {
+    if (typeof key !== 'string')
+      throw new Error('Extraction record trigger keys are invalid.');
+    if (!atomKeys.has(key))
+      throw new Error(`Unknown extracted trigger atom key: ${key}`);
+  }
 }
 
 function normalizeAtom(

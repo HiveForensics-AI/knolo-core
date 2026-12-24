@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildReflexImageV1,
   computeReflexExtractionRootV1,
   computeReflexTeacherRecordRootV1,
   distillReflexBehaviorV1,
   distillReflexFrozenExtractionsV1,
+  openReflexSessionV1,
+  selectReflexContextV1,
   validateReflexExtractionRecordV1,
   validateReflexTeacherRecordV1,
 } from '../dist/index.js';
@@ -279,5 +282,111 @@ test('verifies extraction record clusterId and omits whitespace-only behaviorSig
           'sha256-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
       }),
     /cluster ID mismatch/
+  );
+});
+
+test('rejects explicit triggers outside the extracted record instead of widening activation', async () => {
+  const record = {
+    schema: 'knolo.reflex.teacher-record/v1',
+    id: 'trigger-record',
+    family: 'recovery',
+    query: 'recover account',
+    teacherOutput: 'Verify ownership before recovery.',
+    provenance,
+  };
+  const atoms = [
+    {
+      ...atom('support.account-recovery'),
+      body: { phrases: ['account recovery'] },
+    },
+    {
+      ...atom('support.verify-ownership', 'constraint'),
+      body: { must: ['verify ownership'] },
+    },
+  ];
+  const distill = (triggerAtomKeys) =>
+    distillReflexBehaviorV1([record], {
+      namespace: 'support',
+      extractor: () => ({ atoms, triggerAtomKeys }),
+    });
+
+  // A completely misspelled trigger previously fell back to both atoms,
+  // turning the constraint into an unintended activation trigger.
+  await assert.rejects(
+    () => distill(['support.account-recovey']),
+    /Unknown extracted trigger atom key: support\.account-recovey/
+  );
+  await assert.rejects(
+    () => distill(['support.account-recovery', 'support.account-recovey']),
+    /Unknown extracted trigger atom key: support\.account-recovey/
+  );
+
+  for (const triggers of [undefined, [], ['support.account-recovery']]) {
+    const result = await distill(triggers);
+    assert.deepEqual(result.bundles[0].triggerAtomKeys, [
+      'support.account-recovery',
+    ]);
+    const built = buildReflexImageV1({
+      namespace: 'support',
+      atoms: result.atoms,
+      bundles: result.bundles,
+    });
+    const session = await openReflexSessionV1(built.image.bytes, {
+      namespace: 'support',
+      topK: 1,
+    });
+    assert.equal(
+      selectReflexContextV1(session, 'verify ownership').disposition,
+      'no_applicable_bundle'
+    );
+    assert.equal(
+      selectReflexContextV1(session, 'account recovery').disposition,
+      'ready'
+    );
+  }
+});
+
+test('frozen replay rejects a recomputed extraction with an unknown trigger', async () => {
+  const result = await distillReflexBehaviorV1(
+    [
+      {
+        schema: 'knolo.reflex.teacher-record/v1',
+        id: 'frozen-trigger-record',
+        family: 'recovery',
+        query: 'recover account',
+        teacherOutput: 'Verify ownership before recovery.',
+        provenance,
+      },
+    ],
+    {
+      namespace: 'support',
+      extractor: () => ({
+        atoms: [
+          atom('support.account-recovery'),
+          atom('support.verify-ownership', 'constraint'),
+        ],
+        triggerAtomKeys: ['support.account-recovery'],
+      }),
+    }
+  );
+  const frozen = JSON.parse(JSON.stringify(result.extractionRecords[0]));
+  const replayed = await distillReflexFrozenExtractionsV1([frozen], {
+    namespace: 'support',
+  });
+  assert.deepEqual(replayed.bundles, result.bundles);
+
+  // A matching digest alone cannot make an invalid explicit trigger valid.
+  frozen.extraction.triggerAtomKeys = ['support.account-recovey'];
+  frozen.extractionRoot = computeReflexExtractionRootV1(
+    frozen.teacherRecordRoot,
+    frozen.extraction
+  );
+  assert.throws(
+    () => validateReflexExtractionRecordV1(frozen),
+    /Unknown extracted trigger atom key: support\.account-recovey/
+  );
+  await assert.rejects(
+    () => distillReflexFrozenExtractionsV1([frozen], { namespace: 'support' }),
+    /Unknown extracted trigger atom key: support\.account-recovey/
   );
 });
