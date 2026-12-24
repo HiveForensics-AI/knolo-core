@@ -469,6 +469,67 @@ test('mixed JavaScript exports retain individual ranges and signatures', async (
   );
 });
 
+test('a function exported by name can be queried and expanded at its declaration', async () => {
+  const root = await mkdirTemp();
+  const source = [
+    'const internal = () => "privatemarker";',
+    'const format = (value) => {',
+    '  return "saffronstamp" + value;',
+    '};',
+    'export { format, format as label };',
+  ];
+  await writeFile(path.join(root, 'label.js'), source.join('\n'));
+  const pin = await code.buildCodeImage(root);
+  const result = await code.codeImageQuery({
+    root,
+    query: 'saffronstamp',
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.chunks.length, 1);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/label.js#L2-L4/function/format');
+  const expanded = await code.codeImageExpand({ root, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, source.slice(1, 4).join('\n'));
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  const structure = await code.codeImageStructure('label.js', root);
+  assert.equal(structure.ok, true);
+  assert.match(structure.chunks[0].text, /const format = \(value\) =>/u);
+  assert.ok(structure.chunks[0].text.includes(source[4]));
+  assert.doesNotMatch(structure.chunks[0].text, /saffronstamp|internal/u);
+});
+
+test('local export lists select only the matching top-level function bindings', async () => {
+  const root = await mkdirTemp();
+  const handler = 'run = (function () { return 42; }) as () => number';
+  await writeFile(
+    path.join(root, 'actions.ts'),
+    [
+      'export { run as start, type Shape };',
+      'export type { Other };',
+      'export { external } from "./other";',
+      'const start = () => 0, ' + handler + ';',
+      'const Shape = () => 1, Other = () => 2, external = () => 3;',
+      'const hidden = () => { const run = () => 4; };',
+      'const indirect = wrap(() => 5);',
+      'export { indirect };',
+      'const reset = () => 6;',
+      'export default reset;',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind === 'function')
+      .map(({ name, text }) => [name, text]),
+    [
+      ['run', handler],
+      ['reset', 'const reset = () => 6;'],
+    ]
+  );
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

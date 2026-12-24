@@ -42,6 +42,12 @@ Add this to the workspace `.gitignore`:
 
 ## CLI
 
+For a module such as `const format = (n) => n.toFixed(2); export { format as price };`,
+query `format` with `--type function` to retrieve the implementation under its
+local name. The export list still shows the public alias. Rebuild existing
+images to index these top-level functions. The scanner does not follow
+re-exports into another file.
+
 ```bash
 npx knolo-code build --root .
 npx knolo-code structure --root . routes.ts
