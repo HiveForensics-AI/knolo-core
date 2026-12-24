@@ -74,4 +74,23 @@ test('code image tools validate input shapes, string arguments, and byte range o
   assert.equal(validZeroStart.ok, true);
   assert.equal(validZeroStart.chunks[0].byteStart, 0);
   assert.equal(validZeroStart.chunks[0].byteEnd, 6);
+
+  // JSON cache keys serialize -0 as 0 and non-finite numbers as null.
+  // A valid cached slice or full chunk must not mask invalid offsets.
+  const full = await codeImageExpand({ root: dir, chunkId });
+  assert.equal(full.ok, true);
+  const empty = await codeImageExpand({ root: dir, chunkId, end: 0 });
+  assert.equal(empty.ok, true);
+  for (const range of [
+    { start: -0, end: 6 },
+    { end: -0 },
+    { start: NaN },
+    { end: NaN },
+    { start: Infinity },
+    { end: -Infinity },
+  ]) {
+    const result = await codeImageExpand({ root: dir, chunkId, ...range });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'CODE_RANGE');
+  }
 });

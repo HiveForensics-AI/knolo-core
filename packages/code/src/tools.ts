@@ -236,11 +236,16 @@ export async function codeImageExpand(
         'chunkId must be a non-empty string.'
       );
     }
+    // Validate before building a JSON cache key: -0 becomes 0 and
+    // non-finite numbers become null, just like omitted offsets.
+    const { start, end } = input;
+    validateOffset(start);
+    validateOffset(end);
     const loaded = await loadCodeImage(resolveRoot(input.root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
       chunkId: input.chunkId,
-      start: input.start ?? null,
-      end: input.end ?? null,
+      start: start ?? null,
+      end: end ?? null,
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
@@ -250,12 +255,10 @@ export async function codeImageExpand(
     let text = found.text;
     let byteStart: number | undefined;
     let byteEnd: number | undefined;
-    if (input.start !== undefined || input.end !== undefined) {
-      const start = input.start ?? 0;
-      const end = input.end ?? Buffer.byteLength(found.text, 'utf8');
-      text = sliceUtf8(found.text, start, end);
-      byteStart = start;
-      byteEnd = end;
+    if (start !== undefined || end !== undefined) {
+      byteStart = start ?? 0;
+      byteEnd = end ?? Buffer.byteLength(found.text, 'utf8');
+      text = sliceUtf8(found.text, byteStart, byteEnd);
     }
     const result = finish(
       'code_image_expand',
@@ -426,20 +429,19 @@ function sourceDigest(docId: string, text: string): string {
   return `sha256-${createHash('sha256').update(`${docId}\n${text}`, 'utf8').digest('hex')}`;
 }
 
-function sliceUtf8(text: string, start: number, end: number): string {
+function validateOffset(offset: number | undefined): void {
   if (
-    typeof start !== 'number' ||
-    typeof end !== 'number' ||
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    Object.is(start, -0) ||
-    Object.is(end, -0)
+    offset !== undefined &&
+    (!Number.isSafeInteger(offset) || Object.is(offset, -0))
   ) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range must be integer byte offsets.'
     );
   }
+}
+
+function sliceUtf8(text: string, start: number, end: number): string {
   const bytes = Buffer.from(text, 'utf8');
   if (start < 0 || end < start || end > bytes.length) {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
