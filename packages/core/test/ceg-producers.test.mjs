@@ -149,6 +149,42 @@ test('section match limits require the target heading', () => {
   assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
+test('a sentence on its own line is not a heading in any script', () => {
+  for (const [heading, first, second, pattern] of [
+    ['Refunds', 'Refunds arrive within three days.', 'You need the receipt.', 'receipt'],
+    ['退款', '退款将在三个工作日内完成。', '请保留收据。', '收据'],
+    ['返金', '本当に三日で返金されますか？', '領収書が必要です。', '領収書'],
+    ['환불', '환불은 3일 안에 됩니다.', '영수증이 필요합니다.', '영수증'],
+    ['धनवापसी', 'धनवापसी में तीन दिन लगते हैं।', 'रसीद रखें।', 'रसीद'],
+  ]) {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'heading-context',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'record', kind: 'record' }],
+      relations: [],
+      rules: [{
+        id: 'record.v1', autoAccept: true, concept: 'record',
+        kind: 'phrase', pattern, headingContext: heading,
+      }],
+      planTemplates: {},
+    });
+    assert.equal(interpreted.ok, true, JSON.stringify(interpreted.diagnostics));
+    const excerpts = (text) => {
+      const result = runRuleProducer({
+        pack: interpreted.pack,
+        image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+      });
+      assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+      return result.run.observations.map((item) => item.excerpt);
+    };
+    assert.deepEqual(excerpts(`# ${heading}\n\n${first}\n${second}`), [pattern]);
+    assert.deepEqual(excerpts(`${heading}\n\n${first}\n${second}`), [pattern]);
+    assert.deepEqual(excerpts(`# ${heading}\n\n${first}\n\n# ABC\n\n${second}`), []);
+  }
+});
+
 test('rule order, metadata key order, and cache hits stay byte-identical', () => {
   const loaded = domain('contracts');
   const image = imageFrom('ceg-producers', [
