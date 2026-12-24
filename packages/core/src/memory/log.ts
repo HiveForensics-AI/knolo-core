@@ -204,20 +204,38 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   }
 
   if (opKind === 'forget') {
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const id = ownField(record, 'id');
+    if (typeof id !== 'string') {
+      throw new Error('Memory id must be a string.');
+    }
     return {
       op: 'forget',
-      ts: normalizeMemoryTimestamp(rawTs),
-      actor: normalizeMemoryActor(rawActor),
-      id: String(ownField(record, 'id')),
+      ts,
+      actor,
+      id,
     };
   }
 
   if (opKind === 'label') {
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const id = ownField(record, 'id');
+    if (typeof id !== 'string') {
+      throw new Error('Memory id must be a string.');
+    }
     return {
       op: 'label',
-      ts: normalizeMemoryTimestamp(rawTs),
-      actor: normalizeMemoryActor(rawActor),
-      id: String(ownField(record, 'id')),
+      ts,
+      actor,
+      id,
       labels: validateMemoryLabelsInCodeUnitOrder(
         ownField(record, 'labels') as Parameters<
           typeof validateMemoryLabelsInHostOrder
@@ -227,15 +245,37 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   }
 
   if (opKind === 'link') {
-    const confidence = ownField(record, 'confidence') as number | undefined;
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const from = ownField(record, 'from');
+    const to = ownField(record, 'to');
+    if (typeof from !== 'string' || typeof to !== 'string') {
+      throw new Error('Memory link endpoints must be strings.');
+    }
+    const relation = normalizeMemoryKind(ownField(record, 'relation') as string);
+    if (!relation) {
+      throw new Error('Memory link relation must be a non-empty string.');
+    }
+    const rawConfidence = ownField(record, 'confidence');
+    let confidence: number | undefined;
+    if (rawConfidence !== undefined) {
+      if (typeof rawConfidence !== 'number' || !Number.isFinite(rawConfidence)) {
+        throw new Error('Memory link confidence must be a finite number.');
+      }
+      const clamped = clamp01(rawConfidence);
+      confidence = clamped === 0 ? 0 : clamped;
+    }
     return {
       op: 'link',
-      ts: normalizeMemoryTimestamp(rawTs),
-      actor: normalizeMemoryActor(rawActor),
-      from: String(ownField(record, 'from')),
-      to: String(ownField(record, 'to')),
-      relation: normalizeMemoryKind(ownField(record, 'relation') as string),
-      confidence: confidence === undefined ? undefined : clamp01(confidence),
+      ts,
+      actor,
+      from,
+      to,
+      relation,
+      confidence,
     };
   }
 
