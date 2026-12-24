@@ -38,6 +38,66 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: (value: unknown) => boolean }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
+const NOOP_BRAND = (): void => {};
+const WEAK_PROBE_BRAND: object = {};
+const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
+const MAP_HAS_BRAND = Map.prototype.has;
+const SET_HAS_BRAND = Set.prototype.has;
+const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
+const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
+const WEAK_REF_DEREF_BRAND =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN_BRAND = Promise.prototype.then;
+const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
+const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
+const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF_BRAND =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+const RECORD_BRAND_PROBES: Array<[Function | undefined, unknown[]]> = [
+  [DATE_VALUE_OF_BRAND, []],
+  [MAP_HAS_BRAND, [undefined]],
+  [SET_HAS_BRAND, [undefined]],
+  [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
+  [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
+  [WEAK_REF_DEREF_BRAND, []],
+  [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
+  [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
+  [REGEXP_SOURCE_BRAND, []],
+  [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+  [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+  [DATA_VIEW_BYTE_LENGTH_BRAND, []],
+  [BOOLEAN_VALUE_OF_BRAND, []],
+  [NUMBER_VALUE_OF_BRAND, []],
+  [STRING_VALUE_OF_BRAND, []],
+  [SYMBOL_VALUE_OF_BRAND, []],
+  [BIGINT_VALUE_OF_BRAND, []],
+];
+
+function hasExoticRecordBrand(value: object): boolean {
+  for (const [fn, args] of RECORD_BRAND_PROBES) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  return false;
+}
 
 function own(value: object, key: string | number | symbol): boolean {
   return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
@@ -73,6 +133,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     if (isErrorInstance(value)) return false;
     if (own(value, Symbol.toStringTag)) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    if (hasExoticRecordBrand(value)) return false;
     return true;
   } catch {
     return false;

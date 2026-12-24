@@ -46,6 +46,12 @@ const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
@@ -128,6 +134,22 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return false;
   } catch {
     /* not a WeakSet */
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not a WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, value);
+      return false;
+    } catch {
+      /* not a FinalizationRegistry */
+    }
   }
   try {
     PROMISE_THEN.call(value, NOOP, NOOP);

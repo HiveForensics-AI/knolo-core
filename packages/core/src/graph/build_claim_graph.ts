@@ -7,7 +7,9 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 // The subject is lazy so it ends at the first "is" or "are". A greedy subject
 // would run on to the last one: "Paris is a city that is in France." gave the
@@ -16,7 +18,19 @@ const DEF_RE = /^([A-Za-z0-9 _-]{2,80}?)\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
 const WIKI_RE = /\[\[([^\]]{1,200})\]\]/g;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/gm;
-const STOPWORDS = new Set(['a', 'an', 'and', 'or', 'the', 'it', 'they', 'this', 'that', 'these', 'those']);
+const STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'or',
+  'the',
+  'it',
+  'they',
+  'this',
+  'that',
+  'these',
+  'those',
+]);
 const NOOP = (): void => {};
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJECT_TO_STRING = Object.prototype.toString;
@@ -25,21 +39,41 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (Error as unknown as { isError?: (value: unknown) => boolean }).isError;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return HAS_OWN.call(value, key);
@@ -55,7 +89,12 @@ function hasErrorBrand(value: object): boolean {
   }
   if (hasOwn(value, Symbol.toStringTag)) return false;
   const proto = Object.getPrototypeOf(value);
-  if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) return false;
+  if (
+    proto !== null &&
+    proto !== Object.prototype &&
+    Symbol.toStringTag in value
+  )
+    return false;
   try {
     return OBJECT_TO_STRING.call(value) === '[object Error]';
   } catch {
@@ -79,28 +118,119 @@ function hasExoticBrand(value: object): boolean {
       // Non-TypedArray throws or returns undefined.
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    MAP_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    SET_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {
+    /* not RegExp */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (DATA_VIEW_BYTE_LENGTH) {
-    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
+    try {
+      DATA_VIEW_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
   if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_REGISTRY_PROBE);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   return false;
 }
@@ -112,23 +242,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !hasExoticBrand(value);
 }
 
-const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-
-// hasExoticBrand does not know these two, and the prototype of a class would hide them.
-function hasWeakBrand(value: object): boolean {
-  if (WEAK_REF_DEREF) {
-    try { WEAK_REF_DEREF.call(value as WeakRef<object>); return true; } catch { /* not WeakRef */ }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { FINALIZATION_REGISTRY_UNREGISTER.call(value as FinalizationRegistry<unknown>, {}); return true; } catch { /* not FinalizationRegistry */ }
-  }
-  return false;
-}
-
 // A doc may be an instance of an application class (an ORM row, a parsed page) or come from
 // another realm, as in buildPack. Only its own fields are read, so the prototype does not matter.
 function isDocRecord(value: unknown): value is Record<string, unknown> {
@@ -137,8 +250,7 @@ function isDocRecord(value: unknown): value is Record<string, unknown> {
     return (
       !Array.isArray(value) &&
       !(Symbol.toStringTag in value) &&
-      !hasExoticBrand(value) &&
-      !hasWeakBrand(value)
+      !hasExoticBrand(value)
     );
   } catch {
     return false; // A revoked Proxy.
@@ -163,7 +275,9 @@ export function buildClaimGraph(
       !Number.isSafeInteger(rawMaxEdges) ||
       rawMaxEdges < 1
     ) {
-      throw new RangeError('Claim graph maxEdgesPerDoc must be a positive safe integer.');
+      throw new RangeError(
+        'Claim graph maxEdgesPerDoc must be a positive safe integer.'
+      );
     }
     maxEdgesPerDoc = rawMaxEdges;
   }
@@ -191,7 +305,9 @@ export function buildClaimGraph(
     }
     const heading = ownField(doc, 'heading');
     if (heading !== undefined && typeof heading !== 'string') {
-      throw new TypeError('Claim graph doc heading must be a string when provided.');
+      throw new TypeError(
+        'Claim graph doc heading must be a string when provided.'
+      );
     }
     snapshots.push({ text, id, heading });
   }
@@ -209,7 +325,14 @@ export function buildClaimGraph(
     const local: ClaimEdge[] = [];
 
     for (const m of text.matchAll(MD_LINK_RE)) {
-      addEdge(local, nodeById, normalizeLabel(m[1]), 'ref', normalizeLabel(m[2]), [i]);
+      addEdge(
+        local,
+        nodeById,
+        normalizeLabel(m[1]),
+        'ref',
+        normalizeLabel(m[2]),
+        [i]
+      );
     }
 
     for (const m of text.matchAll(WIKI_RE)) {
@@ -222,7 +345,14 @@ export function buildClaimGraph(
       const headingStart = h.index ?? 0;
       const sentence = firstSentenceAfter(text, headingStart + h[0].length);
       if (sentence) {
-        addEdge(local, nodeById, headingLabel, 'defined_as', normalizeLabel(sentence), [i]);
+        addEdge(
+          local,
+          nodeById,
+          headingLabel,
+          'defined_as',
+          normalizeLabel(sentence),
+          [i]
+        );
       }
     }
 
@@ -239,14 +369,21 @@ export function buildClaimGraph(
     for (const edge of local.slice(0, maxEdgesPerDoc)) {
       const existing = edgeById.get(edge.id);
       if (existing) {
-        existing.evidence = canonicalEvidence([...(existing.evidence ?? []), ...(edge.evidence ?? [])]);
+        existing.evidence = canonicalEvidence([
+          ...(existing.evidence ?? []),
+          ...(edge.evidence ?? []),
+        ]);
       } else {
         edgeById.set(edge.id, edge);
       }
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function addEdge(
@@ -293,7 +430,10 @@ function sliceUtf16Safe(text: string, maxLen: number): string {
 }
 
 function firstSentenceAfter(text: string, startIdx: number): string {
-  const tail = text.slice(startIdx).replace(/^[^\n]*\n+/, '').trim();
+  const tail = text
+    .slice(startIdx)
+    .replace(/^[^\n]*\n+/, '')
+    .trim();
   if (!tail) return '';
   const first = splitSentences(tail)[0] ?? '';
   return sliceUtf16Safe(first, 240);
