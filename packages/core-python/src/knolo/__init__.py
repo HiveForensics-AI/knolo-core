@@ -12,6 +12,14 @@ from .kar_session import (
     verify_kar_v5,
 )
 from .kite import KiteDerivation, KiteVerification, derive_kite_world, replay_kite_certificate
+from .receipt_bundle import (
+    ReceiptBundleCitation,
+    ReceiptBundleError,
+    ReceiptBundleReportV1,
+    cite_receipt_bundle_v1,
+    parse_receipt_bundle_json,
+    verify_receipt_bundle_v1,
+)
 from .models import (
     Hit,
     KnowledgeHitV5,
@@ -37,6 +45,12 @@ from .v5 import (
 __version__ = "5.6.0"
 
 __all__ = [
+    "ReceiptBundleCitation",
+    "ReceiptBundleError",
+    "ReceiptBundleReportV1",
+    "cite_receipt_bundle_v1",
+    "parse_receipt_bundle_json",
+    "verify_receipt_bundle_v1",
     "__version__",
     "Hit",
     "InvalidKnowledgeImageError",

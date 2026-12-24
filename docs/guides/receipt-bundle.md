@@ -136,3 +136,19 @@ a minor release.
 page can check a bundle locally. The sample is
 [`examples/receipt-bundle`](../../examples/receipt-bundle/README.md). The page
 reads files you pick. It does not send them anywhere.
+
+## Python
+
+The Python package `knolo` in [`packages/core-python`](../../packages/core-python/README.md)
+checks the same bundle offline, without Node.js:
+
+```bash
+cd packages/core-python
+python -m knolo.receipt_bundle_cli verify refund.receipt.json --pack ./skills.v5
+python -m knolo.receipt_bundle_cli cite refund.receipt.json --pack ./skills.v5
+```
+
+`--pack` is a local image file. The Python check returns the same report as
+`verifyKnoloReceiptBundleV1` and fails with the same message. `cite` prints
+the same `knolo-verified-answer-v1` object as `knolo receipt cite` for the
+same bundle bytes.

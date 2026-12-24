@@ -92,6 +92,40 @@ The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
 
+## Portable receipt bundles
+
+`verify_receipt_bundle_v1()` checks a `knolo-receipt-bundle-v1` file, the
+portable bundle written by `knolo receipt export`, against a local V5 image.
+It follows `verifyKnoloReceiptBundleV1` in `@knolo/core`: the same report on
+success and the same error message on failure. A query bundle is replayed
+against the image (query result roots, policy decision, returned evidence
+ranges, and record digest). An evidence bundle checks the record digest and
+the image pins; it does not replay the tool.
+
+```python
+from pathlib import Path
+
+from knolo import cite_receipt_bundle_v1, parse_receipt_bundle_json, verify_receipt_bundle_v1
+
+raw = Path("refund.receipt.json").read_bytes()
+report = verify_receipt_bundle_v1(parse_receipt_bundle_json(raw), "skills.v5")
+print(report.to_dict())
+
+# The knolo-verified-answer-v1 object that `knolo receipt cite` prints.
+print(cite_receipt_bundle_v1(raw, "skills.v5").answer)
+```
+
+The same checks run from the command line:
+
+```bash
+python -m knolo.receipt_bundle_cli verify refund.receipt.json --pack skills.v5
+python -m knolo.receipt_bundle_cli cite refund.receipt.json --pack skills.v5
+```
+
+A failed check raises `ReceiptBundleError`, and the command exits 1 with
+nothing on stdout. Nothing is downloaded, and the image is not rebuilt.
+A receipt is an integrity check. It does not mean a claim is proven.
+
 ## Release Readiness
 
 The package publishes from GitHub release events via Trusted Publishing. No secret-based PyPI credentials are required in CI.
@@ -148,6 +182,10 @@ The public package exports:
 - `InvalidKnowledgeImageError`
 - `tokenize()`
 - `normalize()`
+- `verify_receipt_bundle_v1(bundle, image)`
+- `cite_receipt_bundle_v1(raw_bundle, image)`
+- `parse_receipt_bundle_json(raw)`
+- `ReceiptBundleError`
 - `evaluate_kar_v5(image, sidecar_json, proposition, plan_json)`
 - `verify_kar_v5(image, sidecar_json, proposition, plan_json, claimed_json)`
 - `replay_kite_certificate(world_json, certificate_json)`
