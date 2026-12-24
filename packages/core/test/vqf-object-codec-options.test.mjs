@@ -35,7 +35,10 @@ test('VQF object codec validates options/limits/sourceSpans, ignores inherited f
   const encodedSpans = encodeVqfObjectPayload(payload, { sourceSpans: true });
   assert.equal(encoded.bytes[1], 0);
   assert.equal(encodedSpans.bytes[1], 1);
-  assert.deepEqual(decodeVqfObjectPayload(encodedSpans.bytes).logicalPayload, payload);
+  assert.deepEqual(
+    decodeVqfObjectPayload(encodedSpans.bytes).logicalPayload,
+    payload
+  );
 
   // Non-object options/limits and non-boolean sourceSpans must fail closed.
   for (const bad of [null, [], 'strict', 123]) {
