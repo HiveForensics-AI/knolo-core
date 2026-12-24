@@ -1723,6 +1723,19 @@ test('K16: small Uint8Array view into an oversized (>64 MiB) backing ArrayBuffer
   assert.equal(rejectedWhole.code, 'KAR_IMAGE_REJECTED');
 });
 
+test('an image larger than 64 MiB is copied and one larger than 512 MiB is rejected', () => {
+  const size = 64 * 1024 * 1024 + 1;
+  for (const image of [new Uint8Array(size), new ArrayBuffer(size)]) {
+    const snapshot = snapshotDossierInput({ ...baseInput(), image });
+    assert.equal(snapshot.image.byteLength, size);
+  }
+  const tooLarge = new ArrayBuffer(512 * 1024 * 1024 + 1);
+  assert.throws(
+    () => snapshotDossierInput({ ...baseInput(), image: tooLarge }),
+    { code: 'KAR_IMAGE_REJECTED' }
+  );
+});
+
 test('K17: createKarDossier and verifyKarDossier share the same input normalization policy across sidecars, foreign views/buffers, detached buffers, and SharedArrayBuffer', () => {
   const x = baseInput();
   const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
