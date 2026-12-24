@@ -902,6 +902,35 @@ test('a scope root that links to a directory is indexed, not skipped as missing'
   }
 });
 
+test('a scope root that links into a denied directory is not indexed', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const denied = path.join(home, '.aws', 'notes');
+    await mkdir(denied, { recursive: true });
+    await writeFile(path.join(denied, 'a.md'), 'LINKED_ROOT_DENIED_PHRASE\n');
+    await mkdir(grok, { recursive: true });
+    const root = path.join(grok, 'docs');
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(denied, root, type);
+    const pins = await buildBox({
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [root] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    });
+    assert.deepEqual(pins.scopes, {});
+    assert.deepEqual(pins.skipped, [{ path: root, reason: 'missing-root' }]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('an absent sibling root stays fresh until a real root changes', async () => {
   const home = await tempHome();
   try {

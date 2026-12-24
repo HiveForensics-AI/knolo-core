@@ -1,5 +1,5 @@
 import { createHash, type Hash } from 'node:crypto';
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   matchKnowledgePublishSecretsV5,
@@ -214,6 +214,10 @@ async function collectFiles(
         continue;
       }
       realRoot = await realpath(root);
+      if (await linksToDenied(root, realRoot)) {
+        skipped.push({ path: root, reason: 'missing-root' });
+        continue;
+      }
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -373,6 +377,10 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         continue;
       }
       realRoot = await realpath(root);
+      if (await linksToDenied(root, realRoot)) {
+        skipped.push({ path: root, reason: 'missing-root' });
+        continue;
+      }
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -670,6 +678,11 @@ async function resolveAllowedSidecar(
   }
   if (!info.isFile()) return null;
   return { realPath, size: info.size };
+}
+
+/** Like a link below a root, a linked root must not lead into a denied path. */
+async function linksToDenied(root: string, realRoot: string): Promise<boolean> {
+  return isDeniedPath(realRoot) && (await lstat(root)).isSymbolicLink();
 }
 
 function deniedResolvedPath(root: string, target: string): boolean {
