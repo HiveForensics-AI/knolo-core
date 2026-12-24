@@ -1,16 +1,16 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createKnowledgeImageV5 } from '../dist/index.js';
-import { openEvidenceCatalog, validateModelProposals } from '../dist/experimental/kar/authoring/index.js';
+import { applyProducerDecisions, openEvidenceCatalog, validateModelProposals } from '../dist/experimental/kar/authoring/index.js';
 
-function makeCatalog() {
+function makeCatalog(text = 'Termination notice requires 30 days.') {
   const image = createKnowledgeImageV5({
     actor: 'test',
     sequence: 1,
     objects: [
       {
         kind: 'chunk',
-        bytes: new TextEncoder().encode('Termination notice requires 30 days.'),
+        bytes: new TextEncoder().encode(text),
         meta: { source: 'clause.md' },
       },
     ],
@@ -111,4 +111,51 @@ test('a span-only proposal records the span excerpt and its digest', () => {
   const observation = result.run.observations[0];
   assert.equal(observation.excerpt, 'Termination');
   assert.deepEqual(observation.span, { start: 0, end: 11 });
+});
+
+function bindingWithAuthority(text, authority, extra = { quote: text }) {
+  const catalog = makeCatalog(text);
+  const evidenceId = catalog.objects[0].id;
+  const ran = validateModelProposals({
+    catalog,
+    output: baseOutput({
+      bindings: [{ concept: 'notice', evidenceId, requirements: ['r1'], authority, ...extra }],
+    }),
+  });
+  assert.equal(ran.ok, true, JSON.stringify(ran.diagnostics));
+  const decisions = [{ id: ran.run.proposals[0].id, state: 'ACCEPTED' }];
+  const applied = applyProducerDecisions(ran.run, { format: 'ceg-decisions-1', decisions });
+  assert.equal(applied.ok, true, JSON.stringify(applied.diagnostics));
+  return { authority: applied.source.bindings[0].authority, warnings: ran.run.diagnostics.map((item) => item.code) };
+}
+
+test('validateModelProposals copies the authority that the quote states', () => {
+  for (const [text, authority] of [
+    ['This clause has authority 80.', 80],
+    ['Authority 0, valid from 2026-01-01', 0],
+    ['Authority\r\n80\r\n', 80],
+    ['이 조항의 권한은 80이다.', 80],
+  ]) {
+    assert.deepEqual(bindingWithAuthority(text, authority), { authority, warnings: [] }, text);
+  }
+  const text = 'This clause has authority 80.';
+  const span = { start: 0, end: text.length };
+  assert.deepEqual(bindingWithAuthority(text, 80, { span }), { authority: 80, warnings: [] });
+});
+
+test('validateModelProposals warns when the quote does not state the authority', () => {
+  for (const [text, authority] of [
+    ['This clause has authority 80.', 99],
+    ['This clause has authority 80.', 8],
+    ['This clause has authority 80.', '80'],
+    ['This clause has authority 80.5', 80],
+    ['This clause has authority 80.5', 80.5],
+    ['Valid from 2026-01-01', 2026],
+  ]) {
+    assert.deepEqual(
+      bindingWithAuthority(text, authority),
+      { authority: undefined, warnings: ['CEG_PRODUCER_AUTHORITY_UNGROUNDED'] },
+      `${text} / ${authority}`,
+    );
+  }
 });
