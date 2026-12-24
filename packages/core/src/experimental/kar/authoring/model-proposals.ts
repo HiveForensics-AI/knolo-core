@@ -293,7 +293,7 @@ function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | und
 
 /** The quote must contain the whole number. Digits inside a date, a time, or a longer number do not count. */
 function quotesAuthority(quote: string, authority: unknown): authority is number {
-  if (typeof authority !== 'number' || !Number.isSafeInteger(authority) || authority < 0) return false;
+  if (typeof authority !== 'number' || !Number.isSafeInteger(authority) || authority < 0 || Object.is(authority, -0)) return false;
   return new RegExp(`(?<!\\d[.,:-]?)${authority}(?![.,:-]?\\d)`).test(quote);
 }
 

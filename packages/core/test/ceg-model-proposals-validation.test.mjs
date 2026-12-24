@@ -151,6 +151,9 @@ test('validateModelProposals warns when the quote does not state the authority',
     ['This clause has authority 80.5', 80],
     ['This clause has authority 80.5', 80.5],
     ['Valid from 2026-01-01', 2026],
+    ['Authority 0, valid from 2026-01-01', -0],
+    ['Authority -0', -0],
+    ['Authority -5', -5],
   ]) {
     assert.deepEqual(
       bindingWithAuthority(text, authority),
