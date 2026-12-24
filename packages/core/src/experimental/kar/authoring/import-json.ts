@@ -287,6 +287,8 @@ const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf 
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
@@ -349,6 +351,22 @@ function hasBuiltinBrand(value: object): boolean {
     return true;
   } catch {
     // not a Promise
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      Reflect.apply(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   return false;
 }
