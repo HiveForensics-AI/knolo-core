@@ -57,6 +57,42 @@ test('durable writes create parent directories and replace existing bytes', () =
   });
 });
 
+test(
+  'durable writes keep the permission bits of the file they replace',
+  { skip: process.platform === 'win32' && 'POSIX permission bits' },
+  () => {
+    withDir((dir) => {
+      const file = path.join(dir, 'state.bin');
+      const bits = (target) => fs.statSync(target).mode & 0o777;
+      const umask = process.umask(0o022);
+      const { writeSync } = fs;
+      const whileWriting = [];
+      fs.writeSync = (fd, ...rest) => {
+        whileWriting.push(fs.fstatSync(fd).mode & 0o777);
+        return writeSync(fd, ...rest);
+      };
+      syncBuiltinESMExports();
+      try {
+        writeFileDurablySync(file, Uint8Array.of(1));
+        assert.equal(bits(file), 0o644);
+        for (const mode of [0o600, 0o664, 0o440]) {
+          fs.chmodSync(file, mode);
+          whileWriting.length = 0;
+          writeFileDurablySync(file, Uint8Array.of(mode & 0xff));
+          assert.equal(bits(file), mode);
+          assert.deepEqual(whileWriting, [mode]);
+          assert.deepEqual([...fs.readFileSync(file)], [mode & 0xff]);
+        }
+        assert.deepEqual(fs.readdirSync(dir), ['state.bin']);
+      } finally {
+        process.umask(umask);
+        fs.writeSync = writeSync;
+        syncBuiltinESMExports();
+      }
+    });
+  }
+);
+
 test('durable writes flush through a writable handle under Windows rules', () => {
   withDir((dir) => {
     withWindowsHandles((flushed) => {
