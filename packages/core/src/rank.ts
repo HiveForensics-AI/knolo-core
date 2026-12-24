@@ -3,6 +3,8 @@
  * BM25L ranker with optional heading/phrase boosts and a proximity bonus hook.
  */
 
+import { naturalLog } from './utils/natural_log.js';
+
 export type RankOptions = {
   k1?: number;
   b?: number;
@@ -106,7 +108,7 @@ export function rankBM25L(
       if (typeof tf !== 'number' || !Number.isFinite(tf) || tf <= 0) continue;
       const rawDf = dfs.get(tid) ?? 0;
       const df = Math.min(Math.max(0, Number.isFinite(rawDf) ? rawDf : 0), safeDocCount);
-      const idf = Math.log(1 + (safeDocCount - df + 0.5) / (df + 0.5));
+      const idf = naturalLog(1 + (safeDocCount - df + 0.5) / (df + 0.5));
       const lengthNorm = k1 * (1 - b + b * (len / safeAvgLen));
       const normFactor = lengthNorm / tf;
       if (!Number.isFinite(normFactor) || normFactor < 0) continue;
