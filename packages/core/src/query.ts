@@ -251,17 +251,21 @@ export function applyHardConstraints(
   candidates: Map<number, Candidate>,
   constraints: {
     namespace?: Set<string>;
+    /** Stored names that stay out of scope although `namespace` has their folded form. */
+    excludedNamespaces?: Set<string>;
     source?: Set<string>;
     requiredPhrases?: string[][];
   },
 ): void {
   const namespaceFilter = constraints.namespace ?? new Set<string>();
+  const excludedNamespaces = constraints.excludedNamespaces ?? new Set<string>();
   const sourceFilter = constraints.source ?? new Set<string>();
   const requiredPhrases = constraints.requiredPhrases ?? [];
 
   for (const [bid, data] of [...candidates]) {
     if (namespaceFilter.size > 0) {
-      const namespace = typeof pack.namespaces?.[bid] === "string" ? normalize(pack.namespaces[bid] as string) : "";
+      const name = pack.namespaces?.[bid];
+      const namespace = typeof name === "string" && !excludedNamespaces.has(name) ? normalize(name) : "";
       if (!namespace || !namespaceFilter.has(namespace)) {
         candidates.delete(bid);
         continue;
@@ -368,7 +372,9 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   const requiredPhrases: string[][] = [...quoted, ...extraReq];
 
-  const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
+  const namespaces = typeof opts.namespace === "string" ? [opts.namespace] : opts.namespace?.slice();
+  const namespaceFilter = normalizeNamespaceFilter(namespaces);
+  const excludedNamespaces = findLookalikeNamespaces(pack, namespaces);
   const sourceFilter = normalizeSourceFilter(opts.source);
 
   // --- Term ids for the free (unquoted) tokens in q
@@ -434,7 +440,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       }
       candidates.set(chunk.id, entry);
     }
-    applyHardConstraints(pack, candidates, { namespace: namespaceFilter, source: sourceFilter, requiredPhrases });
+    applyHardConstraints(pack, candidates, { namespace: namespaceFilter, excludedNamespaces, source: sourceFilter, requiredPhrases });
   }
 
   // 2) Phrase-first rescue:
@@ -455,6 +461,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   applyHardConstraints(pack, candidates, {
     namespace: namespaceFilter,
+    excludedNamespaces,
     source: sourceFilter,
     requiredPhrases,
   });
@@ -499,6 +506,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       scanForTermIds(expansionWeights, { collectPositions: false, createCandidates: true });
       applyHardConstraints(pack, candidates, {
         namespace: namespaceFilter,
+        excludedNamespaces,
         source: sourceFilter,
         requiredPhrases,
       });
@@ -805,6 +813,31 @@ function normalizeNamespaceFilter(input?: string | string[]): Set<string> {
   if (input === undefined) return new Set();
   const values = Array.isArray(input) ? input : [input];
   return new Set(values.map((v) => normalize(v)).filter(Boolean));
+}
+
+/**
+ * normalize() gives different names the same folded form: ビザ (visa) and ピザ
+ * (pizza) differ by a mark that it drops, C# and C+ by punctuation. When the
+ * pack has a requested namespace, return the other names with its folded form.
+ */
+function findLookalikeNamespaces(pack: Pack, requested: string[] = []): Set<string> {
+  const lookalikes = new Set<string>();
+  if (requested.length === 0 || !pack.namespaces) return lookalikes;
+  // Case and width do not tell namespaces apart: "Docs" still finds "docs".
+  const key = (name: string) => name.normalize("NFKC").toLowerCase();
+  const wanted = new Set(requested.map(key));
+  const folded = new Set<string>();
+  for (const name of new Set(pack.namespaces)) {
+    if (typeof name !== "string") continue;
+    if (wanted.has(key(name))) folded.add(normalize(name));
+    else lookalikes.add(name);
+  }
+  for (const name of lookalikes) {
+    const form = normalize(name);
+    // Names without a letter or digit (🇰🇷, 🇯🇵) all fold to blanks.
+    if (form.trim() && !folded.has(form)) lookalikes.delete(name);
+  }
+  return lookalikes;
 }
 
 function normalizeSourceFilter(input?: string | string[]): Set<string> {

@@ -58,3 +58,47 @@ test('V4 uses all field positions for terms indexed in another block', async () 
   assert.ok(score('near') > score('adjacent'));
   assert.ok(score('adjacent') > score('far'));
 });
+
+test('a namespace filter leaves out names that only look alike when folded', async () => {
+  const names = 'ビザ ピザ ป่า ป้า 🇰🇷 🇯🇵 C# C+ cafe café'.split(' ');
+  for (const format of [3, 4]) {
+    const pack = await mount(
+      names.map((namespace, i) => ({ namespace, text: `fee table ${i}` })),
+      format
+    );
+    const found = (namespace, opts = {}) =>
+      query(pack, 'fee', { topK: 20, ...opts, namespace })
+        .map((hit) => hit.namespace)
+        .sort();
+    for (const name of names) {
+      assert.deepEqual(found(name), [name]);
+      assert.deepEqual(found(name.normalize('NFD')), [name]);
+    }
+    assert.deepEqual(found('🇺🇸'), []);
+    // Phrases and lists of names keep the same scope.
+    const phrase = { requirePhrases: ['fee table'] };
+    assert.deepEqual(found('ビザ', phrase), ['ビザ']);
+    assert.deepEqual(found(['ビザ', 'ピザ', 'C#']), ['C#', 'ビザ', 'ピザ']);
+    const { receipt } = queryWithReceipt(pack, 'fee', { namespace: 'ビザ' });
+    assert.equal(receipt.hits.length, 1);
+    verifyReceipt(receipt, pack);
+  }
+});
+
+test('a namespace filter still ignores case, width, accents and punctuation', async () => {
+  const pack = await mount([
+    { namespace: 'Docs', text: 'fee table' },
+    { namespace: 'docs', text: 'fee table for the docs' },
+    { namespace: 'Crème brûlée', text: 'fee table for the kitchen' },
+    { text: 'fee table without a namespace' },
+  ]);
+  const found = (namespace) =>
+    query(pack, 'fee', { ...options, namespace }).map((hit) => hit.namespace);
+  for (const name of ['docs', 'DOCS', 'ｄｏｃｓ']) {
+    assert.deepEqual(found(name).sort(), ['Docs', 'docs']);
+  }
+  // No namespace has these exact names, so the folded form decides.
+  assert.deepEqual(found('creme brulee'), ['Crème brûlée']);
+  assert.deepEqual(found('creme/brulee'), ['Crème brûlée']);
+  assert.deepEqual(found('kitchen'), []);
+});
