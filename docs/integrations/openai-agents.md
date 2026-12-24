@@ -42,10 +42,18 @@ Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the 
 `@knolo/openai-agents` wraps `@knolo/tools` with the Agents SDK `tool()` helper. `@knolo/openai-agents@0.1.3` is on npm. It depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/openai-agents@0.1.0` does not include the KITE host tools. The peer dependency is `@openai/agents` `^0.21.0`. The package asks for Node.js 22 or newer. Knolo does not call a model.
 
 ```js
+import { Agent } from '@openai/agents';
 import { knoloTools } from '@knolo/openai-agents';
 
 const tools = await knoloTools(config);
+const agent = new Agent({
+  name: 'Knowledge reader',
+  instructions: 'Answer from knolo_search hits only.',
+  tools: Object.values(tools),
+});
 ```
+
+`knoloTools` returns an object with one entry per tool name. `Agent` takes an array, so pass `Object.values(tools)`. A run with the object itself fails with `this.tools is not iterable`.
 
 `knoloTools` accepts the same object as `knolo-mcp.json`. Paths are absolute. A bad image pin, graph pin, or policy root throws before any tool is returned. `loadKnoloOpenAIAgentsConfigFile(path)` reads an absolute config file.
 
