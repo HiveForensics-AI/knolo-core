@@ -18,6 +18,10 @@ const create = (bytes) =>
 test('V5 object bytes that hold no binary data are rejected', () => {
   const store = new KnowledgeImageStoreV5(create(hello));
   const transaction = store.beginTransaction({ actor: 'writer' });
+  const detached = hello.slice();
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
+  const revocable = Proxy.revocable([...hello], {});
+  revocable.revoke();
   const cases = {
     text: 'hello',
     'numeric text': '12',
@@ -28,6 +32,9 @@ test('V5 object bytes that hold no binary data are rejected', () => {
     'JSON copy of a Buffer': JSON.parse(JSON.stringify(Buffer.from(hello))),
     DataView: new DataView(hello.slice().buffer),
     Blob: new Blob(['hello']),
+    'detached Uint8Array': detached,
+    'detached ArrayBuffer': detached.buffer,
+    'revoked Proxy': revocable.proxy,
   };
   for (const [name, bytes] of Object.entries(cases)) {
     assert.throws(

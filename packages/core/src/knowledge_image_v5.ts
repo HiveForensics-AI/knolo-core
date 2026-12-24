@@ -360,10 +360,14 @@ export function isKnowledgeImageV5(
 // all, so the image would verify although the content is gone.
 export function copyObjectBytes(value: unknown, label: string): Uint8Array {
   if (typeof value === 'object' && value !== null) {
-    const source = value as { length?: unknown; byteLength?: unknown };
-    const bytes = new Uint8Array(value as ArrayLike<number>);
-    if (bytes.length > 0 || source.length === 0 || source.byteLength === 0)
-      return bytes;
+    try {
+      const source = value as { length?: unknown; byteLength?: unknown };
+      const bytes = new Uint8Array(value as ArrayLike<number>);
+      if (bytes.length > 0 || source.length === 0 || source.byteLength === 0)
+        return bytes;
+    } catch {
+      // A detached buffer or a revoked Proxy holds no bytes either.
+    }
   }
   throw new TypeError(
     `${label} must be a Uint8Array. Use new TextEncoder().encode(text) for text.`
