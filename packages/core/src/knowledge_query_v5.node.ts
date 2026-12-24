@@ -168,9 +168,13 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   append(result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
     this.assertOpen();
     const next = appendToOwnedKnowledgeQueryHistoryV5(this.current, result, at);
-    this.persist(next);
+    const bytes = encodeOwnedKnowledgeQueryHistoryV1(next);
+    // Reading the copy to return verifies the whole history before it is written.
+    const copy = deserializeKnowledgeQueryHistoryV1(bytes);
+    this.assertOpen();
+    writeFileDurablySync(this.filePath, bytes);
     this.current = next;
-    return this.snapshot();
+    return copy;
   }
 
   close(): void {
