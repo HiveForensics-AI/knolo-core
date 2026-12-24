@@ -301,7 +301,7 @@ const mounted = mountKnowledgeImageV5(image);
 
 console.log({
   verified: verification.valid,
-  stateRoot: mounted.commit.stateRoot,
+  stateRoot: mounted.stateRoot,
   migratedFrom: receipt.sourceDigest,
 });
 ```
