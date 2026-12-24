@@ -410,6 +410,14 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     : undefined;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
 const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const NOOP = (): void => {};
 const WEAK_PROBE: object = {};
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
@@ -418,11 +426,16 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [SET_HAS, [undefined]],
   [WEAK_MAP_HAS, [WEAK_PROBE]],
   [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
   [STRING_VALUE_OF, []],
   [NUMBER_VALUE_OF, []],
   [BOOLEAN_VALUE_OF, []],
   [SYMBOL_VALUE_OF, []],
   [BIGINT_VALUE_OF, []],
+  ...(WEAK_REF_DEREF ? [[WEAK_REF_DEREF, []] as [Function, unknown[]]] : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? [[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]] as [Function, unknown[]]]
+    : []),
 ];
 
 function hasErrorBrand(value: object): boolean {
@@ -492,15 +505,56 @@ function extraKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   }
 }
 
-function interpretBuild(value: unknown): { ok: true; value: CegBuildRecord } | { ok: false; diagnostics: CegDiagnostic[] } {
-  if (!isPlain(value) || value.format !== 'ceg-build-1') {
+function interpretBuild(value: unknown): {
+  ok: true;
+  value: {
+    format: 'ceg-build-1';
+    identity: {
+      semanticRoot: string;
+      sidecarDigest: string;
+      image: {
+        knowledgeRoot: string;
+        stateRoot: string;
+        objectRoot: string;
+        commitDigest: string;
+      };
+    };
+  };
+} | { ok: false; diagnostics: CegDiagnostic[] } {
+  if (!isPlain(value) || own(value, 'format') !== 'ceg-build-1') {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build', 'Build record format must be ceg-build-1.')] };
   }
-  const identity = value.identity;
-  const image = isPlain(identity) ? identity.image : undefined;
-  if (!isPlain(identity) || typeof identity.semanticRoot !== 'string' || typeof identity.sidecarDigest !== 'string'
-    || !isPlain(image) || !isDigest(image.knowledgeRoot) || !isDigest(image.stateRoot) || !isDigest(image.objectRoot) || !isDigest(image.commitDigest)) {
+  const identity = own(value, 'identity');
+  if (!isPlain(identity)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build.identity', 'Build record identity is missing or incomplete.')] };
   }
-  return { ok: true, value: value as CegBuildRecord };
+  const semanticRoot = own(identity, 'semanticRoot');
+  const sidecarDigest = own(identity, 'sidecarDigest');
+  const image = own(identity, 'image');
+  if (!isDigest(semanticRoot) || !isDigest(sidecarDigest) || !isPlain(image)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build.identity', 'Build record identity is missing or incomplete.')] };
+  }
+  const knowledgeRoot = own(image, 'knowledgeRoot');
+  const stateRoot = own(image, 'stateRoot');
+  const objectRoot = own(image, 'objectRoot');
+  const commitDigest = own(image, 'commitDigest');
+  if (!isDigest(knowledgeRoot) || !isDigest(stateRoot) || !isDigest(objectRoot) || !isDigest(commitDigest)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build.identity', 'Build record identity is missing or incomplete.')] };
+  }
+  return {
+    ok: true,
+    value: {
+      format: 'ceg-build-1',
+      identity: {
+        semanticRoot,
+        sidecarDigest,
+        image: {
+          knowledgeRoot,
+          stateRoot,
+          objectRoot,
+          commitDigest,
+        },
+      },
+    },
+  };
 }
