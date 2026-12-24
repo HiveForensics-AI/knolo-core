@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -109,57 +110,51 @@ test('Node V5 query history store appends exactly what the pure functions do', (
 });
 
 test('Node V5 query history store does not verify every stored entry again for each append', () => {
-  const image = createKnowledgeImageV5({
-    objects: [
-      { kind: 'source', bytes: new TextEncoder().encode('one'), meta: {} },
-    ],
-  });
-  const result = queryKnowledgeImageV5(image, 'FROM source LIMIT 10');
-  const { plan, planRoot, resultRoot, stateRoot } = result;
-  const entries = Array.from({ length: 2_000 }, (_, index) => {
-    const body = {
-      at: index,
-      plan,
-      planRoot,
-      resultRoot,
-      sequence: index + 1,
-      stateRoot,
-      version: 1,
+  const file = temp('history-checks');
+  // Every verified entry hashes its domain name, so count those. Core keeps its
+  // encoder from the time it loads, hence the child process with a wrapped one.
+  const script = `
+    const { encode } = TextEncoder.prototype;
+    let hashed = 0;
+    TextEncoder.prototype.encode = function (text) {
+      if (String(text).startsWith('knolo:query-history-entry:')) hashed += 1;
+      return Reflect.apply(encode, this, [text]);
     };
-    return {
-      ...body,
-      entryRoot: digestDomain('query-history-entry', canonicalCbor(body)),
+    const count = (work) => {
+      hashed = 0;
+      work();
+      return hashed;
     };
-  });
-  const initial = {
-    version: 1,
-    entries,
-    historyRoot: digestDomain(
-      'query-history',
-      canonicalCbor({ entries, version: 1 })
-    ),
-  };
-  const fastest = (work) =>
-    Math.min(
-      ...[0, 1, 2].map((round) => {
-        const start = performance.now();
-        work(round);
-        return performance.now() - start;
-      })
-    );
-  const file = temp('history-speed');
-  try {
-    const store = DurableKnowledgeQueryHistoryStoreV5.open(file.path, initial);
-    const verifyMs = fastest(() => verifyKnowledgeQueryHistoryV5(initial));
-    const appendMs = fastest((round) =>
-      store.append(result, entries.length + round)
-    );
+    const { createKnowledgeImageV5, queryKnowledgeImageV5 } =
+      await import(${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)});
+    const { DurableKnowledgeQueryHistoryStoreV5 } =
+      await import(${JSON.stringify(new URL('../dist/node.js', import.meta.url).href)});
+    const path = ${JSON.stringify(file.path)};
+    const image = createKnowledgeImageV5({
+      objects: [
+        { kind: 'source', bytes: new TextEncoder().encode('one'), meta: {} },
+      ],
+    });
+    const result = queryKnowledgeImageV5(image, 'FROM source LIMIT 10');
+    const store = DurableKnowledgeQueryHistoryStoreV5.open(path);
+    for (let at = 0; at < 40; at += 1) store.append(result, at);
+    const append = count(() => store.append(result, 40));
     store.close();
-    // One append used to verify the whole history five times.
-    assert.ok(
-      appendMs < verifyMs * 3,
-      `append took ${appendMs.toFixed(0)} ms, one verification ${verifyMs.toFixed(0)} ms`
+    const reopen = count(() => DurableKnowledgeQueryHistoryStoreV5.open(path).close());
+    console.log(JSON.stringify({ append, reopen }));
+  `;
+  try {
+    const child = spawnSync(
+      process.execPath,
+      ['--input-type=module', '--eval', script],
+      { encoding: 'utf8' }
     );
+    assert.equal(child.status, 0, child.stderr);
+    const { append, reopen } = JSON.parse(child.stdout);
+    // Opening a file verifies all 41 entries.
+    assert.ok(reopen >= 41, `opening the store hashed ${reopen} entries`);
+    // An append makes one entry and checks it. It used to verify all of them five times.
+    assert.ok(append <= 3, `one append hashed ${append} entries`);
   } finally {
     rmSync(file.directory, { recursive: true, force: true });
   }
