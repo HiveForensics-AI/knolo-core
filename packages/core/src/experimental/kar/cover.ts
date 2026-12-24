@@ -67,7 +67,6 @@ const ERROR_IS_ERROR = (
 ).isError;
 const FRONTIER_SET: ReadonlySet<string> = new Set<string>(FRONTIERS);
 const PROFILE_SET: ReadonlySet<string> = new Set<string>(PROFILES);
-const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 type PlanSnapshot = {
   coverageMode: Plan['coverageMode'];
@@ -573,15 +572,12 @@ function compareRat(a: Rat, b: Rat): number {
   return 0;
 }
 
+/**
+ * Rounds each part to the nearest number, as `kar-1-research-1` does. About six
+ * passages of ordinary length already need more than 53 bits. The set is chosen
+ * from the exact fraction, so rounding does not change it.
+ */
 function toRational(value: Rat): Rational {
-  if (
-    value.n < -MAX_SAFE_BIGINT ||
-    value.n > MAX_SAFE_BIGINT ||
-    value.d <= 0n ||
-    value.d > MAX_SAFE_BIGINT
-  ) {
-    throw new RangeError('KAR redundancy rational exceeds safe integer range.');
-  }
   return { numerator: Number(value.n), denominator: Number(value.d) };
 }
 
