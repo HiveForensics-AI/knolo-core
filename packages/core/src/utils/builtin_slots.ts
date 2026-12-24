@@ -127,7 +127,12 @@ export function createBuiltInSlotCheck(): (value: object) => boolean {
     if (WEAK_SET_HAS.call(cleared, value)) return false;
     // The `source` getter also accepts RegExp.prototype.
     if (ArrayBuffer.isView(value) || value === RegExp.prototype) return true;
-    for (const check of checks) if (check(value)) return true;
+    if (checks.some((check) => check(value))) {
+      // The Promise probe also handles a rejection. Without it, a rejected
+      // Promise passed by mistake would end the process, not just this call.
+      probeSlots(value, PROBES);
+      return true;
+    }
     if (probeSlots(value, probes)) return true;
     WEAK_SET_ADD.call(cleared, value);
     return false;

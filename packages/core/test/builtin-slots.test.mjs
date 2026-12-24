@@ -132,6 +132,19 @@ test('a repeated check of the same object needs no probe and stays right', () =>
   assert.equal(probeCheck(map), true);
 });
 
+test('a rejected Promise is found and does not stay unhandled', async (t) => {
+  const unhandled = [];
+  const listen = (reason) => unhandled.push(reason.message);
+  process.on('unhandledRejection', listen);
+  t.after(() => process.off('unhandledRejection', listen));
+  for (const [source, check] of checks) {
+    const rejected = Promise.reject(new Error(source));
+    assert.equal(check(Object.setPrototypeOf(rejected, null)), true, source);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unhandled, []);
+});
+
 test('the check leaves Error.stackTraceLimit as it was', () => {
   const own = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
   try {
