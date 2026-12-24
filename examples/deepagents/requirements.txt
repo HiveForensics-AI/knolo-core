@@ -1,0 +1,4 @@
+deepagents==0.7.56
+langchain-core==1.9.6
+langsmith==0.18.3
+mcp==1.30.0
