@@ -462,6 +462,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
 }
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+/** These two stay hidden from hasBuiltinBrand() behind another prototype. */
+function hasWeakBrand(value: object): boolean {
+  for (const method of [WEAK_REF_DEREF, FINALIZATION_REGISTRY_UNREGISTER]) {
+    if (!method) continue;
+    try {
+      REFLECT_APPLY(method, value, [{}]);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
 /**
  * A stored memory may be a class instance, such as an ORM row, or an object
  * from another realm. Its own fields are the record, as in
@@ -473,9 +494,10 @@ function isMemoryRecord(value: unknown): value is MemoryEngramV1 {
     return (
       !Array.isArray(value) &&
       !ArrayBuffer.isView(value) &&
-      !OBJ_HAS_OWN_PROPERTY.call(value, Symbol.toStringTag) &&
+      !(Symbol.toStringTag in value) &&
       REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]' &&
-      !hasBuiltinBrand(value)
+      !hasBuiltinBrand(value) &&
+      !hasWeakBrand(value)
     );
   } catch {
     return false;

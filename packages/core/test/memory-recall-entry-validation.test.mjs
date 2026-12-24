@@ -99,5 +99,29 @@ test('recall finds memories that are class instances or come from another realm'
     Object.assign([], memory),
     Object.assign(vm.runInNewContext('new Date(0)'), memory),
   ];
+  // The same values behind the prototype of a class, with or without a tag.
+  class TaggedRow {
+    get [Symbol.toStringTag]() {
+      return 'Object';
+    }
+  }
+  for (const value of [
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+    new Map(),
+    new Date(0),
+  ])
+    builtins.push(
+      Object.setPrototypeOf(Object.assign(value, memory), MemoryRow.prototype)
+    );
+  builtins.push(
+    Object.setPrototypeOf(
+      Object.assign(new Error('alpha'), memory),
+      TaggedRow.prototype
+    )
+  );
+  const { proxy, revoke } = Proxy.revocable({ ...memory }, {});
+  revoke();
+  builtins.push(proxy);
   assert.deepEqual(recall(builtins, 'alpha'), []);
 });
