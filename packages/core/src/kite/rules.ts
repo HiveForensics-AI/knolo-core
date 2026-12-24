@@ -1,3 +1,4 @@
+import { getStrictTextDecoder } from '../utils/utf8.js';
 import { KiteError } from './errors.js';
 import {
   KITE_CHANGE_KINDS,
@@ -777,7 +778,7 @@ function decodeGraphBytes(bytes: Uint8Array): string {
     );
   }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(copy);
+    return getStrictTextDecoder().decode(copy);
   } catch (error) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
