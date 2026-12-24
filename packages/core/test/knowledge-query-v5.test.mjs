@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -82,6 +83,74 @@ test('V5 query verification treats undefined optional hit fields as omitted', ()
   assert.doesNotThrow(() =>
     verifyKnowledgeQueryResultV5(image, withUndefinedOptional)
   );
+});
+
+test('V5 query plans treat undefined optional fields as omitted', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['refund policy', 'refund form', 'shipping'].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { topic: text.split(' ')[0], text },
+    })),
+  });
+  const index = createKnowledgeQueryIndexV5(image);
+  const base = parseKnowledgeQueryV5('FROM chunk LIMIT 2');
+  const optional = {
+    orderBy: { field: 'meta.text', direction: 'desc' },
+    joins: [
+      { kind: 'chunk', leftField: 'meta.topic', rightField: 'meta.topic' },
+    ],
+    textQuery: {
+      mode: 'any',
+      rank: 'relevance',
+      terms: [{ text: 'refund', phrase: false }],
+    },
+  };
+  const unset = { orderBy: undefined, joins: undefined, textQuery: undefined };
+  const plans = [{}, optional].concat(
+    Object.entries(optional).map(([field, value]) => ({ [field]: value }))
+  );
+  for (const fields of plans) {
+    const expected = queryKnowledgeImageV5(image, { ...base, ...fields });
+    const plan = { ...base, ...unset, ...fields };
+    const result = queryKnowledgeImageV5(image, plan);
+    // deepEqual is strict, so the echoed plan has no undefined field either.
+    assert.deepEqual(result, expected);
+    assert.deepEqual(queryKnowledgeImageV5(image, plan, index), expected);
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), expected);
+    verifyKnowledgeQueryResultV5(image, result);
+    verifyKnowledgeQueryResultV5(image, { ...expected, plan });
+  }
+
+  // An undefined field does not turn another kind of object into a plan.
+  class Plan {}
+  for (const target of [new Map(), new Error('x'), new Plan(), () => {}]) {
+    const plan = Object.assign(target, base, unset);
+    assert.throws(
+      () => queryKnowledgeImageV5(image, plan),
+      /Unsupported V5 CBOR value/
+    );
+  }
+  // Nor does one whose prototype was replaced.
+  for (const builtIn of [
+    () => new Map(),
+    () => new Error('x'),
+    () => Promise.resolve(),
+    () => new WeakRef({}),
+    () => new FinalizationRegistry(() => {}),
+  ]) {
+    for (const prototype of [null, Object.prototype]) {
+      const plan = Object.assign(builtIn(), base, unset);
+      Object.setPrototypeOf(plan, prototype);
+      for (const given of [undefined, index])
+        assert.throws(() => queryKnowledgeImageV5(image, plan, given));
+    }
+  }
+  const { proxy, revoke } = Proxy.revocable({ ...base }, {});
+  revoke();
+  assert.throws(() => queryKnowledgeImageV5(image, proxy), {
+    message: 'Malformed V5 query plan.',
+  });
 });
 
 test('V5 query verification rejects an extra hit field', () => {

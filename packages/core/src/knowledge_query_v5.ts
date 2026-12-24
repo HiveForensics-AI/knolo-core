@@ -8,6 +8,7 @@ import {
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { isPlainObject } from './knowledge_query_index_logic.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
@@ -227,7 +228,7 @@ export function queryKnowledgeImageV5(
   const plan =
     typeof expression === 'string'
       ? parseKnowledgeQueryV5(expression)
-      : expression;
+      : omitUndefinedPlanFields(expression);
   assertExecutablePlan(plan);
   if (index) verifyKnowledgeQueryIndexV5(image, index);
   const candidates = index
@@ -412,12 +413,57 @@ function normalizeQueryText(value: string): string {
 function scalarKey(value: KnowledgeQueryScalarV1): string {
   return value === null ? 'null:' : `${typeof value}:${String(value)}`;
 }
+/**
+ * A built-in whose prototype was replaced, such as an Error or a WeakRef with
+ * a null prototype. A copy of its fields would pass as a plain object.
+ */
+function isReparentedBuiltIn(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype) return false;
+  if (!isPlainObject(value)) return true;
+  // Other built-ins throw here, and so does a plain object.
+  const brands: Array<() => unknown> = [
+    () => WeakRef.prototype.deref.call(value as never),
+    () => FinalizationRegistry.prototype.unregister.call(value as never, {}),
+  ];
+  return brands.some((read) => {
+    try {
+      read();
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 function compareUtf8Text(left: string, right: string): number {
   const a = getTextEncoder().encode(left);
   const b = getTextEncoder().encode(right);
   for (let index = 0; index < Math.min(a.length, b.length); index++)
     if (a[index] !== b[index]) return a[index] - b[index];
   return a.length - b.length;
+}
+
+/**
+ * An optional plan field that is undefined means the same as a missing one,
+ * but canonical CBOR has no undefined. Other plans are returned unchanged, so
+ * canonical CBOR still rejects a class instance or a built-in such as a Map.
+ */
+export function omitUndefinedPlanFields(
+  plan: KnowledgeQueryPlanV1
+): KnowledgeQueryPlanV1 {
+  let fields: [string, unknown][];
+  try {
+    const prototype: unknown = Object.getPrototypeOf(plan);
+    if (prototype !== Object.prototype && prototype !== null) return plan;
+    if (isReparentedBuiltIn(plan)) return plan;
+    fields = Object.entries(plan);
+  } catch {
+    throw new Error('Malformed V5 query plan.');
+  }
+  const defined = fields.filter(([, value]) => value !== undefined);
+  return defined.length === fields.length
+    ? plan
+    : (Object.fromEntries(defined) as KnowledgeQueryPlanV1);
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {

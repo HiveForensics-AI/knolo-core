@@ -375,7 +375,7 @@ function ownField<T = unknown>(
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (ArrayBuffer.isView(value)) return false;
   if (typedArrayTagGetter) {

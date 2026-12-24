@@ -78,6 +78,38 @@ test('V5 query history rejects backwards time and tampering', () => {
   );
 });
 
+test('V5 query history treats undefined optional plan fields as omitted', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'source', bytes: new TextEncoder().encode('history'), meta: {} },
+    ],
+  });
+  const result = queryKnowledgeImageV5(image, 'FROM source LIMIT 1');
+  const plan = {
+    ...result.plan,
+    orderBy: undefined,
+    joins: undefined,
+    textQuery: undefined,
+  };
+  const empty = createKnowledgeQueryHistoryV5();
+  const expected = appendKnowledgeQueryHistoryV5(empty, result, 10);
+  assert.deepEqual(
+    appendKnowledgeQueryHistoryV5(empty, { ...result, plan }, 10),
+    expected
+  );
+  const history = {
+    ...expected,
+    entries: [{ ...expected.entries[0], plan }],
+  };
+  verifyKnowledgeQueryHistoryV5(history);
+  assert.deepEqual(
+    deserializeKnowledgeQueryHistoryV1(
+      serializeKnowledgeQueryHistoryV1(history)
+    ),
+    expected
+  );
+});
+
 test('V5 query history round-trips a textQuery plan', () => {
   const image = createKnowledgeImageV5({
     objects: [
