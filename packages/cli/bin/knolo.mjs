@@ -1894,18 +1894,32 @@ function parseSimpleYaml(content) {
       body.push(raw.slice(blockIndent));
       last = i;
     }
-    while (body.length && body[body.length - 1] === '') body.pop();
+    // The final empty split segment at EOF is not another physical break.
+    const end = Math.min(from + body.length, rawLines.length - 2);
+    const breaks = Math.max(0, end - last + Number(last > from));
+    body.length = last - from;
     let text = '';
     if (block[1] === '|') {
       text = body.join('\n');
     } else {
+      // Fold only between ordinary lines. More-indented prompt examples
+      // need their original line breaks, including adjacent blank lines.
+      let previous = -1;
       body.forEach((line, index) => {
-        if (index === 0) text = line;
-        else if (line === '') text += '\n';
-        else text += (body[index - 1] === '' ? '' : ' ') + line;
+        if (!line) return;
+        const blanks = index - previous - 1;
+        if (previous < 0) text += '\n'.repeat(blanks);
+        else if (line.startsWith(' ') || body[previous].startsWith(' ')) {
+          text += '\n'.repeat(blanks + 1);
+        } else {
+          text += blanks ? '\n'.repeat(blanks) : ' ';
+        }
+        text += line;
+        previous = index;
       });
     }
-    if (body.length && block[2] !== '-') text += '\n';
+    if (block[2] === '+') text += '\n'.repeat(breaks);
+    else if (!block[2] && body.length && breaks) text += '\n';
     return { value: text, last };
   };
 
