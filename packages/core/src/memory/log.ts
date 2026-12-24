@@ -232,7 +232,9 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   }
 
   if (opKind === 'link') {
-    const confidence = ownField(record, 'confidence') as number | undefined;
+    // null is no confidence, as it is for a memory. It must not become 0.
+    const confidence = (ownField(record, 'confidence') ?? undefined) as
+      number | undefined;
     return {
       op: 'link',
       ts: normalizeMemoryTimestamp(rawTs),
@@ -351,11 +353,12 @@ function mergeLinks(
 }
 
 function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
+  const confidence = op.confidence ?? undefined;
   return {
     version: 1,
     id: createMemoryId({
       kind: 'link',
-      text: [op.from, op.relation, op.to, op.confidence ?? ''].join('\u0001'),
+      text: [op.from, op.relation, op.to, confidence ?? ''].join('\u0001'),
       ts: op.ts,
       actor: op.actor,
     }),
@@ -364,7 +367,7 @@ function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
     relation: op.relation,
     ts: op.ts,
     actor: op.actor,
-    confidence: op.confidence,
+    confidence,
   };
 }
 

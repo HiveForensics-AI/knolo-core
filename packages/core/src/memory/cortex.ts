@@ -298,7 +298,8 @@ export function linkMemories(
   }
   const rawTs = ownField(provenance, 'ts') as number | undefined;
   const rawActor = ownField(provenance, 'actor') as string | undefined;
-  const confidence = ownField(provenance, 'confidence') as number | undefined;
+  const confidence = (ownField(provenance, 'confidence') ?? undefined) as
+    number | undefined;
   if (
     confidence !== undefined &&
     (typeof confidence !== 'number' ||
