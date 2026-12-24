@@ -121,3 +121,6 @@ tests/icp-local/data/
 tests/icp-local/generated/
 tests/icp-local/.runtime/
 tests/icp-local/**/*.knolo
+# VS Code example config is tracked on purpose
+!examples/vscode/.vscode/
+!examples/vscode/.vscode/mcp.json
