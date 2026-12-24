@@ -41,32 +41,31 @@ test('a field that cannot be written as text or as JSON gets a generic descripti
     '{"version":[{"toString":1}]}',
     'Unsupported semantic sidecar version: [{"toString":1}]'
   );
-  // Nesting so deep that JSON.stringify overflows the stack. The array has no
-  // usable toString, so String fails on it too.
+  // Deeply nested values. The array has no usable toString, so String overflows
+  // the stack on it. The object has no usable toString either, so String fails.
   const depth = 100000;
   const deepArray = '['.repeat(depth) + ']'.repeat(depth);
-  rejectsWith(
-    '{"version":' + deepArray + '}',
-    'Unsupported semantic sidecar version: [object Array]'
-  );
-  // The object has no usable toString either, so String fails and JSON.stringify
-  // is tried; it overflows the stack because of the nesting.
   const deepObject =
     '{"toString":1,"a":' +
     '{"a":'.repeat(depth) +
     '1' +
     '}'.repeat(depth) +
     '}';
-  rejectsWith(
-    '{"version":1,"metric":' + deepObject + '}',
-    'Unsupported semantic metric: [object Object]'
-  );
-  // JSON.stringify failing for another reason (replaced here) gives the same description.
+  // JSON.stringify is replaced so that it fails too. Whether it overflows on
+  // nesting this deep differs between Node versions.
   const stringify = JSON.stringify;
   JSON.stringify = () => {
-    throw new TypeError('stubbed');
+    throw new RangeError('stubbed');
   };
   try {
+    rejectsWith(
+      '{"version":' + deepArray + '}',
+      'Unsupported semantic sidecar version: [object Array]'
+    );
+    rejectsWith(
+      '{"version":1,"metric":' + deepObject + '}',
+      'Unsupported semantic metric: [object Object]'
+    );
     rejectsWith(
       '{"version":{"toString":1}}',
       'Unsupported semantic sidecar version: [object Object]'

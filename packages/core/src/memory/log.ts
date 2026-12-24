@@ -76,8 +76,10 @@ export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   const memories = new Map<string, MemoryEngramV1>();
   const tombstones = new Set<string>();
-  const pendingLabels = new Map<string, Set<string>>();
-  const pendingLinks = new Map<string, Map<string, MemoryLinkV1>>();
+  // Labels and links from their own ops. Keep them after the memory exists:
+  // merged logs can repeat its remember op, which rebuilds the memory.
+  const addedLabels = new Map<string, Set<string>>();
+  const addedLinks = new Map<string, Map<string, MemoryLinkV1>>();
 
   for (const op of [...log.ops].sort(compareMemoryOps)) {
     if (op.op === 'remember') {
@@ -89,12 +91,12 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
       });
       const mergedLabels = mergeLabels(
         memory.labels,
-        pendingLabels.get(memory.id)
+        addedLabels.get(memory.id)
       );
       const mergedLinks = mergeLinks(
         memory.id,
         memory.links,
-        pendingLinks.get(memory.id)
+        addedLinks.get(memory.id)
       );
 
       memories.set(memory.id, {
@@ -102,22 +104,23 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         labels: mergedLabels,
         links: mergedLinks,
       });
-      pendingLabels.delete(memory.id);
-      pendingLinks.delete(memory.id);
       continue;
     }
 
     if (op.op === 'forget') {
       memories.delete(op.id);
       tombstones.add(op.id);
-      pendingLabels.delete(op.id);
-      pendingLinks.delete(op.id);
+      addedLabels.delete(op.id);
+      addedLinks.delete(op.id);
       continue;
     }
 
     if (op.op === 'label') {
       if (tombstones.has(op.id)) continue;
       const labels = validateMemoryLabelsInCodeUnitOrder(op.labels);
+      const added = addedLabels.get(op.id) ?? new Set<string>();
+      for (const label of labels) added.add(label);
+      addedLabels.set(op.id, added);
       const memory = memories.get(op.id);
       if (memory) {
         memories.set(op.id, {
@@ -127,27 +130,21 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
             ...labels,
           ]),
         });
-      } else if (labels.length > 0) {
-        const pending = pendingLabels.get(op.id) ?? new Set<string>();
-        for (const label of labels) pending.add(label);
-        pendingLabels.set(op.id, pending);
       }
       continue;
     }
 
     if (tombstones.has(op.from)) continue;
     const link = createLink(op);
+    const added = addedLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
+    added.set(link.id, link);
+    addedLinks.set(op.from, added);
     const memory = memories.get(op.from);
     if (memory) {
       memories.set(op.from, {
         ...memory,
         links: mergeLinks(memory.id, memory.links, new Map([[link.id, link]])),
       });
-    } else {
-      const pending =
-        pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
-      pending.set(link.id, link);
-      pendingLinks.set(op.from, pending);
     }
   }
 

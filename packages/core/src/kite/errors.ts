@@ -50,11 +50,22 @@ export class KiteError extends Error {
         `Unknown KiteError code: ${describeInvalidCode(code)}.`
       );
     }
-    if (typeof message !== 'string') {
-      throw new TypeError('KiteError message must be a string.');
+    if (
+      typeof message !== 'string' ||
+      !message.trim() ||
+      message.includes('\0')
+    ) {
+      throw new TypeError(
+        'KiteError message must be a non-empty string without NUL bytes.'
+      );
     }
-    if (path !== undefined && typeof path !== 'string') {
-      throw new TypeError('KiteError path must be a string when provided.');
+    if (
+      path !== undefined &&
+      (typeof path !== 'string' || path.includes('\0'))
+    ) {
+      throw new TypeError(
+        'KiteError path must be a string without NUL bytes when provided.'
+      );
     }
     super(message);
     defineOwnValue(this, 'name', 'KiteError', true);

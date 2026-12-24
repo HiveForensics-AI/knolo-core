@@ -41,6 +41,10 @@ const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
 
 type ReadFieldResult =
   | { ok: true; present: boolean; value: unknown }
@@ -62,7 +66,14 @@ function readOwnField(record: object, key: string): ReadFieldResult {
 }
 
 function hasBuiltinBrand(value: object): boolean {
-  return hasBuiltInSlot(value) || value instanceof Error;
+  // hasBuiltInSlot does not cover errors, and a tag can hide one.
+  return (
+    ERROR_IS_ERROR?.(value) ||
+    value instanceof Error ||
+    REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag]) ||
+    REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]' ||
+    hasBuiltInSlot(value)
+  );
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -73,9 +84,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (proto !== Object.prototype && proto !== null) {
       const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
       if (grandProto !== null) return false;
-      if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-        return false;
-      }
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (hasBuiltinBrand(value)) return false;
     return true;
@@ -156,6 +165,14 @@ export function verifyKarProjection(
   result: unknown
 ): KarVerification {
   const actual = evaluateKarProjection(image, graph, proposition, plan);
+  if (!isPlainRecord(result)) {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_INVALID',
+      reason: 'The claimed result is not a KAR certificate.',
+      status: actual.status,
+    };
+  }
   let claimed: KarResult | null;
   try {
     claimed = certificateOf(result);
@@ -380,21 +397,25 @@ function compareClaim(
 
 function mismatchReason(actual: KarResult, claimed: KarResult): string {
   for (const field of RESULT_FIELDS) {
+    const claimedFieldRead = readOwnField(claimed, field);
+    if (!claimedFieldRead.ok) {
+      return `field mismatch ${field}`;
+    }
     const actualField = safeCanonicalize(actual[field]);
-    const claimedField = safeCanonicalize(claimed[field]);
+    const claimedField = safeCanonicalize(claimedFieldRead.value);
     if (actualField.ok && claimedField.ok && actualField.value === claimedField.value) {
       continue;
     }
-    if (field === 'roots' && isPlainRecord(claimed.roots)) {
+    if (field === 'roots' && isPlainRecord(claimedFieldRead.value)) {
       for (const root of ROOT_FIELDS) {
-        const claimedRoot = readOwnField(claimed.roots, root);
+        const claimedRoot = readOwnField(claimedFieldRead.value, root);
         if (!claimedRoot.ok || actual.roots[root] !== claimedRoot.value) {
           return `root mismatch ${root}`;
         }
       }
     }
     if (field === 'status') {
-      return `status ${actual.status} did not match ${claimed.status}`;
+      return `status ${actual.status} did not match ${String(claimedFieldRead.value)}`;
     }
     return `field mismatch ${field}`;
   }

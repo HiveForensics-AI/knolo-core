@@ -585,11 +585,13 @@ function wholeWordCount(text: string, term: string): number {
     const index = haystack.indexOf(needle, from);
     if (index < 0) break;
     // indexOf returns UTF-16 offsets. A neighboring letter can occupy two
-    // code units, so test only the code point touching each edge.
+    // code units, so test only the code point touching each edge. A combining
+    // mark belongs to the letter before it, so it is part of the word too.
     const afterIndex = index + needle.length;
     const before = haystack.slice(Math.max(0, index - 2), index);
     const after = haystack.slice(afterIndex, afterIndex + 2);
-    if (!/\p{L}$/u.test(before) && !/^\p{L}/u.test(after)) count += 1;
+    if (!/(?:\p{L}|\p{M})$/u.test(before) && !/^(?:\p{L}|\p{M})/u.test(after))
+      count += 1;
     from = index + 1;
   }
   return count;

@@ -151,7 +151,18 @@ function sanitizeLimits(
     };
   }
   const resolved: CegLimits = { ...DEFAULT_LIMITS };
-  for (const key of Object.keys(limits)) {
+  let keys: string[];
+  try {
+    keys = Object.keys(limits);
+  } catch {
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic('error', 'CEG_LIMIT_INVALID', '', 'CEG limits threw while enumerating keys.'),
+      ],
+    };
+  }
+  for (const key of keys) {
     if (!LIMIT_KEY_SET.has(key)) {
       return {
         ok: false,

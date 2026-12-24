@@ -1,12 +1,15 @@
 import { KiteError } from './errors.js';
 import {
+  KITE_BOUNDS,
   KITE_CHANGE_KINDS,
   type KiteChange,
   type KiteChangeKind,
 } from './types.js';
 
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const MAX_COMBINATION_ITEMS = 1024;
+// A search inside the variant budget can hold maxVariants - 1 changes, one
+// variant each beside the base world, so a smaller cap threw on valid input.
+const MAX_COMBINATION_ITEMS = KITE_BOUNDS.maxVariants;
 const MAX_COMBINATIONS = 100_000;
 const MAX_CHANGES = 10_000;
 const VALID_CHANGE_KINDS = new Set<string>(KITE_CHANGE_KINDS);

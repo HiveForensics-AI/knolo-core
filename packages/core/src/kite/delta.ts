@@ -37,9 +37,21 @@ export function reviewKiteDelta(input: {
       'input'
     );
   }
-  const rawCertificate = ownField(input, 'certificate');
-  const rawDelta = ownField(input, 'delta');
-  const rawNext = ownField(input, 'next');
+  let rawCertificate: unknown;
+  let rawDelta: unknown;
+  let rawNext: unknown;
+  try {
+    rawCertificate = ownField(input, 'certificate');
+    rawDelta = ownField(input, 'delta');
+    rawNext = ownField(input, 'next');
+  } catch (error) {
+    throw new KiteError(
+      'KITE_DELTA_INVALID',
+      'Delta review input fields could not be read.',
+      'input',
+      error
+    );
+  }
 
   const certificate = parseKiteCertificate(rawCertificate);
   const delta = parseKiteDelta(rawDelta);
@@ -283,39 +295,70 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next'
     );
   }
-  const stateRoot = ownField(value, 'stateRoot');
-  if (typeof stateRoot !== 'string' || stateRoot.length === 0) {
+  const safeRead = (obj: object, key: string, path: string): unknown => {
+    try {
+      return ownField(obj, key);
+    } catch (error) {
+      throw new KiteError(
+        'KITE_DELTA_INVALID',
+        `Failed to read ${path}.`,
+        path,
+        error
+      );
+    }
+  };
+  const stateRoot = safeRead(value, 'stateRoot', 'next.stateRoot');
+  if (
+    typeof stateRoot !== 'string' ||
+    stateRoot.length === 0 ||
+    stateRoot.includes('\u0000') ||
+    hasLoneSurrogate(stateRoot)
+  ) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
-      'Next result stateRoot must be a non-empty string.',
+      'Next result stateRoot must be a non-empty valid UTF-16 string.',
       'next.stateRoot'
     );
   }
-  const question = ownField(value, 'question');
-  if (typeof question !== 'string') {
+  const question = safeRead(value, 'question', 'next.question');
+  if (
+    typeof question !== 'string' ||
+    question.includes('\u0000') ||
+    hasLoneSurrogate(question)
+  ) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
-      'Next result question must be a string.',
+      'Next result question must be a valid UTF-16 string.',
       'next.question'
     );
   }
-  const asOf = ownField(value, 'asOf');
-  if (asOf !== null && typeof asOf !== 'string') {
+  const asOf = safeRead(value, 'asOf', 'next.asOf');
+  if (
+    asOf !== null &&
+    (typeof asOf !== 'string' ||
+      asOf.includes('\u0000') ||
+      hasLoneSurrogate(asOf))
+  ) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
-      'Next result asOf must be a string or null.',
+      'Next result asOf must be a valid UTF-16 string or null.',
       'next.asOf'
     );
   }
-  const semanticRoot = ownField(value, 'semanticRoot');
-  if (semanticRoot !== null && typeof semanticRoot !== 'string') {
+  const semanticRoot = safeRead(value, 'semanticRoot', 'next.semanticRoot');
+  if (
+    semanticRoot !== null &&
+    (typeof semanticRoot !== 'string' ||
+      semanticRoot.includes('\u0000') ||
+      hasLoneSurrogate(semanticRoot))
+  ) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
-      'Next result semanticRoot must be a string or null.',
+      'Next result semanticRoot must be a valid UTF-16 string or null.',
       'next.semanticRoot'
     );
   }
-  const verdict = ownField(value, 'verdict');
+  const verdict = safeRead(value, 'verdict', 'next.verdict');
   if (typeof verdict !== 'string' || !VALID_VERDICTS.has(verdict)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -323,7 +366,7 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.verdict'
     );
   }
-  const dependencies = ownField(value, 'dependencies');
+  const dependencies = safeRead(value, 'dependencies', 'next.dependencies');
   if (!isObjectRecord(dependencies)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -331,14 +374,28 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.dependencies'
     );
   }
-  const obligationIds = snapshotDenseStringList(
-    ownField(dependencies, 'obligationIds'),
+  const rawObligationIds = safeRead(
+    dependencies,
+    'obligationIds',
     'next.obligationIds'
   );
-  const negativeCollections = snapshotDenseStringList(
-    ownField(dependencies, 'negativeCollections'),
+  assertNotHugeSparse(rawObligationIds, 'next.obligationIds');
+  const obligationIds = snapshotDenseStringList(
+    rawObligationIds,
+    'next.obligationIds'
+  );
+  assertCleanStrings(obligationIds, 'next.obligationIds');
+  const rawNegativeCollections = safeRead(
+    dependencies,
+    'negativeCollections',
     'next.negativeCollections'
   );
+  assertNotHugeSparse(rawNegativeCollections, 'next.negativeCollections');
+  const negativeCollections = snapshotDenseStringList(
+    rawNegativeCollections,
+    'next.negativeCollections'
+  );
+  assertCleanStrings(negativeCollections, 'next.negativeCollections');
   return {
     stateRoot,
     question,
@@ -407,4 +464,52 @@ function sameList(left: readonly string[], right: readonly string[]): boolean {
 function overlaps(left: readonly string[], right: readonly string[]): boolean {
   const known = new Set(right);
   return left.some((item) => known.has(item));
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertNotHugeSparse(value: unknown, path: string): void {
+  if (!Array.isArray(value)) return;
+  let len: number;
+  try {
+    len = value.length;
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      throw new KiteError('KITE_DELTA_INVALID', `${path} length is invalid.`, path);
+    }
+    if (len > 10_000 && Object.keys(value).length < len) {
+      throw new KiteError('KITE_DELTA_INVALID', `${path} must not be sparse.`, path);
+    }
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
+    throw new KiteError('KITE_DELTA_INVALID', `${path} could not be read.`, path, error);
+  }
+}
+
+function assertCleanStrings(values: readonly string[], path: string): void {
+  for (const item of values) {
+    if (item.includes('\u0000') || hasLoneSurrogate(item)) {
+      throw new KiteError(
+        'KITE_DELTA_INVALID',
+        `${path} must not contain NUL bytes or lone UTF-16 surrogates.`,
+        path
+      );
+    }
+  }
 }

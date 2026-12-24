@@ -1,10 +1,32 @@
 // src/quality/proximity.ts
 
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const MAP_VALUES = Map.prototype.values;
+
+function isRealMap(value: unknown): value is Map<unknown, unknown> {
+  if (!value || typeof value !== 'object' || !MAP_SIZE_GETTER) return false;
+  try {
+    MAP_SIZE_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Map<termId, positions[]>
 export function minCoverSpan(posMap?: Map<number, number[]>): number | null {
-  if (!(posMap instanceof Map) || posMap.size === 0) return null;
+  if (!isRealMap(posMap) || MAP_SIZE_GETTER!.call(posMap) === 0) return null;
   const lists: number[][] = [];
-  for (const arr of posMap.values()) {
+  let iter: IterableIterator<unknown>;
+  try {
+    iter = MAP_VALUES.call(posMap);
+  } catch {
+    return null;
+  }
+  for (const arr of iter) {
     if (!Array.isArray(arr)) return null;
     const cleaned: number[] = [];
     for (let i = 0; i < arr.length; i += 1) {
