@@ -8,6 +8,7 @@
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {
   KAR_CLI_MAX_IMAGE_BYTES,
   KAR_CLI_MAX_TEXT_BYTES,
@@ -18,7 +19,7 @@ import { loadCoreModule } from './load-core.mjs';
 const USAGE = `Usage: knolo kite <evaluate|verify> [options]
 
   knolo kite evaluate --image <image.knolo> --contract <contract.json> --rules <rules.json> [--completeness <file>] [--changes <file>] [--bounds <file>] [--graph <file>] [--as-of YYYY-MM-DD] [--out <result.json>] [--json]
-  knolo kite verify --image <image.knolo> --contract <contract.json> --rules <rules.json> --certificate <certificate.json> [--completeness <file>] [--changes <file>] [--bounds <file>] [--graph <file>] [--as-of YYYY-MM-DD]
+  knolo kite verify --image <image.knolo> --contract <contract.json> --rules <rules.json> --certificate <result.json|certificate.json> [--completeness <file>] [--changes <file>] [--bounds <file>] [--graph <file>] [--as-of YYYY-MM-DD]
 
 Evaluation names unmet obligations and derives a verdict inside the declared changes.
 Verification recomputes that derivation.
@@ -86,13 +87,33 @@ async function evaluate(flags) {
 
 async function verify(flags) {
   const api = await loadKite();
-  const certificate = readJson(required(flags.certificate, '--certificate'));
+  const given = readJson(required(flags.certificate, '--certificate'));
+  // `kite evaluate` writes the whole result, with the certificate inside.
+  const isResult = given?.format === 'knolo-kite-result-1';
+  const certificate = isResult ? given.certificate : given;
+  if (isResult && !certificate) {
+    throw new Error(
+      'KITE_CERTIFICATE_MISMATCH: The result file has no certificate.'
+    );
+  }
   const verified = await api.verifyKiteCertificate({
     ...inputFrom(flags),
     ...optionsFrom(flags),
     certificate,
   });
   if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`);
+  if (isResult) {
+    // The certificate does not cover every field of the result around it.
+    const replay = await api.evaluateKiteSession(
+      createSession(api, flags),
+      optionsFrom(flags)
+    );
+    if (!isDeepStrictEqual(given, JSON.parse(JSON.stringify(replay)))) {
+      throw new Error(
+        'KITE_CERTIFICATE_MISMATCH: The result file does not match its certificate.'
+      );
+    }
+  }
   console.log(`ok ${verified.invarianceRoot}`);
 }
 
