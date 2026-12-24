@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import { once } from 'node:events';
+import fsPromises, {
   mkdtemp,
   mkdir,
   readdir,
@@ -9,6 +11,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -762,5 +765,193 @@ test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
     );
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+const HOLD_OPEN = [
+  "const fs = require('node:fs');",
+  "const fd = fs.openSync(process.argv[1], 'r');",
+  "process.stdout.write('open\\n');",
+  'setTimeout(() => fs.closeSync(fd), 150);',
+].join(' ');
+
+test('exportBox replaces an existing export while another process is still reading it', async () => {
+  const { home, configPath } = await builtBox();
+  const out = path.join(home, 'export-live-reader');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  let readerExit;
+  try {
+    const first = await exportBox({
+      config,
+      out,
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.equal(first.ok, true);
+    await writeFile(
+      path.join(home, 'skills', 'refund-notes', 'SKILL.md'),
+      'Updated packguide refund note says annual enterprise refunds stay within 45 days.\n'
+    );
+    await buildBox(config);
+
+    const exportedImage = path.join(out, 'skills.v5');
+    const reader = spawn(process.execPath, ['-e', HOLD_OPEN, exportedImage], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      windowsHide: true,
+    });
+    const opened = once(reader.stdout, 'data');
+    readerExit = once(reader, 'exit');
+    const ready = await Promise.race([
+      opened.then(() => 'open'),
+      readerExit.then(([code, signal]) => `exited:${code ?? signal}`),
+    ]);
+    assert.equal(ready, 'open');
+    reader.stdout.resume();
+
+    const second = await exportBox({
+      config,
+      out,
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.deepEqual(await readerExit, [0, null]);
+    assert.equal(second.ok, true);
+    assert.notEqual(second.images[0].sha256, first.images[0].sha256);
+    const bytes = await readFile(exportedImage);
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      second.images[0].sha256
+    );
+    assert.deepEqual(
+      (await readdir(out)).filter((name) => name.endsWith('.tmp')),
+      []
+    );
+  } finally {
+    await readerExit;
+    await rm(home, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  }
+});
+
+test('exportBox retries transient Windows rename errors, bounds persistent EPERM, and fails immediately on POSIX', async () => {
+  const { home, configPath } = await builtBox();
+  const out = path.join(home, 'export-rename-policy');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const platformDescriptor = Object.getOwnPropertyDescriptor(
+    process,
+    'platform'
+  );
+  const originalRename = fsPromises.rename;
+  try {
+    const initial = await exportBox({
+      config,
+      out,
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.equal(initial.ok, true);
+    const initialBytes = await readFile(path.join(out, 'skills.v5'));
+
+    await writeFile(
+      path.join(home, 'skills', 'refund-notes', 'SKILL.md'),
+      'Revised packguide refund note for Windows rename retry testing.\n'
+    );
+    await buildBox(config);
+
+    // Transient Windows EPERM, EBUSY, and EACCES succeed after retries.
+    const transientErrors = ['EPERM', 'EBUSY', 'EACCES'];
+    let attempts = 0;
+    Object.defineProperty(process, 'platform', {
+      ...platformDescriptor,
+      value: 'win32',
+    });
+    fsPromises.rename = async (from, to) => {
+      if (path.basename(String(to)) === 'skills.v5') {
+        attempts += 1;
+        const code = transientErrors.shift();
+        if (code) {
+          throw Object.assign(new Error(`injected ${code}`), { code });
+        }
+      }
+      return originalRename(from, to);
+    };
+    syncBuiltinESMExports();
+    const recovered = await exportBox({
+      config,
+      out,
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.equal(recovered.ok, true);
+    assert.equal(attempts, 4);
+    assert.notDeepEqual(
+      await readFile(path.join(out, 'skills.v5')),
+      initialBytes
+    );
+    assert.deepEqual(
+      (await readdir(out)).filter((name) => name.endsWith('.tmp')),
+      []
+    );
+
+    const updatedBytes = await readFile(path.join(out, 'skills.v5'));
+
+    // Persistent Windows EPERM stops after 7 attempts (initial + 6 retries),
+    // non-transient or codeless Windows errors fail in 1 attempt, and POSIX EPERM fails in 1.
+    for (const [host, code, expectedAttempts] of [
+      ['win32', 'EPERM', 7],
+      ['win32', 'EIO', 1],
+      ['win32', undefined, 1],
+      ['linux', 'EPERM', 1],
+      ['darwin', 'EPERM', 1],
+    ]) {
+      attempts = 0;
+      Object.defineProperty(process, 'platform', {
+        ...platformDescriptor,
+        value: host,
+      });
+      fsPromises.rename = async (from, to) => {
+        if (path.basename(String(to)) === 'skills.v5') {
+          attempts += 1;
+          throw code
+            ? Object.assign(new Error(`injected ${code}`), { code })
+            : new Error('injected codeless error');
+        }
+        return originalRename(from, to);
+      };
+      syncBuiltinESMExports();
+      await assert.rejects(
+        () =>
+          exportBox({
+            config,
+            out,
+            license: 'Apache-2.0',
+            scopes: ['skills'],
+          }),
+        code ? { code } : { message: 'injected codeless error' }
+      );
+      assert.equal(attempts, expectedAttempts, `${host}/${code ?? 'none'}`);
+      assert.deepEqual(
+        await readFile(path.join(out, 'skills.v5')),
+        updatedBytes
+      );
+      assert.deepEqual(
+        (await readdir(out)).filter((name) => name.endsWith('.tmp')),
+        []
+      );
+    }
+  } finally {
+    fsPromises.rename = originalRename;
+    Object.defineProperty(process, 'platform', platformDescriptor);
+    syncBuiltinESMExports();
+    await rm(home, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   }
 });

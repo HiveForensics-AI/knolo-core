@@ -5,6 +5,13 @@ import path from 'node:path';
 // Intercept only filesystem boundaries; image construction and publication run
 // through the real package in a separate process. IPC controls the overlap.
 const spec = JSON.parse(process.argv[2]);
+if (spec.renamePlatform) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', {
+    ...descriptor,
+    value: spec.renamePlatform,
+  });
+}
 const rename = fs.rename;
 const mkdir = fs.mkdir;
 const writeFile = fs.writeFile;
@@ -14,8 +21,10 @@ let contended = false;
 let failed = false;
 let mkdirAttempts = 0;
 let rmdirAttempts = 0;
+let renameAttempts = 0;
 const mkdirLockErrors = [...(spec.mkdirLockErrors ?? [])];
 const rmdirLockErrors = [...(spec.rmdirLockErrors ?? [])];
+const renameErrors = [...(spec.renameErrors ?? [])];
 let releasePause;
 const controller = new AbortController();
 process.on('message', (message) => {
@@ -100,6 +109,19 @@ fs.rename = async (...args) => {
       code: 'EIO',
     });
   }
+  const matchesFrom =
+    !spec.renameFrom || path.basename(String(args[0])) === spec.renameFrom;
+  const matchesTo =
+    !spec.renameTo || path.basename(String(args[1])) === spec.renameTo;
+  if ((spec.renameFrom || spec.renameTo) && matchesFrom && matchesTo) {
+    renameAttempts += 1;
+    const injectedCode = renameErrors.shift() ?? spec.renameAlways;
+    if (injectedCode) {
+      throw Object.assign(new Error(`injected rename ${injectedCode}`), {
+        code: injectedCode,
+      });
+    }
+  }
   return rename(...args);
 };
 syncBuiltinESMExports();
@@ -155,6 +177,7 @@ try {
     result,
     mkdirAttempts,
     rmdirAttempts,
+    renameAttempts,
     elapsedMs: performance.now() - startedAt,
   });
 } catch (error) {
@@ -162,6 +185,7 @@ try {
     event: 'result',
     mkdirAttempts,
     rmdirAttempts,
+    renameAttempts,
     elapsedMs: performance.now() - startedAt,
     error: {
       message: error.message,

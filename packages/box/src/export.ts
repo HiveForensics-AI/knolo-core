@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -8,6 +8,7 @@ import {
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
 import type { BoxPins } from './build.js';
+import { renameOver } from './rename.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
 
@@ -161,11 +162,17 @@ export async function exportBox(input: {
     for (const artifact of artifacts) {
       const temp = await writeExportTemp(out, artifact.bytes);
       temps.push(temp);
-      await rename(temp, artifact.destination);
+      await renameOver(temp, artifact.destination);
       temps.pop();
     }
   } finally {
-    await Promise.all(temps.map((temp) => rm(temp, { force: true })));
+    const rmOptions =
+      process.platform === 'win32'
+        ? { force: true, maxRetries: 6, retryDelay: 40 }
+        : { force: true };
+    await Promise.all(
+      temps.map((temp) => rm(temp, rmOptions).catch(() => undefined))
+    );
   }
   return report;
 }
@@ -225,11 +232,12 @@ async function checkExportDestination(destination: string): Promise<void> {
  * (`wx`, mode 0600) so a racing writer cannot share it, and return its path
  * for the caller to rename into place.
  *
- * Windows note: `rename` over an existing file fails with EPERM/EACCES when
- * the destination is open elsewhere, and unlike POSIX it will not replace a
- * destination that appeared as a symlink between the check and the rename; on
- * POSIX the rename replaces the link itself and never writes through it. Both
- * outcomes leave the export refusing to follow a link.
+ * Windows note: `renameOver` retries brief EPERM/EACCES/EBUSY sharing errors
+ * when another process is still reading an existing destination file, and
+ * unlike POSIX it will not replace a destination that appeared as a symlink
+ * between the check and the rename; on POSIX the rename replaces the link
+ * itself and never writes through it. Both outcomes leave the export refusing
+ * to follow a link.
  */
 async function writeExportTemp(
   out: string,

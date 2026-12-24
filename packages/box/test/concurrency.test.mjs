@@ -1087,3 +1087,120 @@ if (process.platform === 'win32') {
     await consistent(config.output);
   });
 }
+
+test('publishArtifacts retries transient Windows EPERM, EACCES, and EBUSY renames during backup, install, and rollback', async (t) => {
+  const { config, note } = await fixture(t);
+
+  await writeFile(note, 'Transient backup rename retry.\n');
+  const backupRetry = await start(t, {
+    config,
+    renamePlatform: 'win32',
+    renameFrom: 'files.v5',
+    renameTo: 'files.v5.prev',
+    renameErrors: ['EBUSY', 'EPERM'],
+  }).result();
+  assert.equal(backupRetry.error, undefined, JSON.stringify(backupRetry));
+  assert.equal(backupRetry.renameAttempts, 3);
+  await consistent(config.output);
+
+  await writeFile(note, 'Transient live install rename retry.\n');
+  const installRetry = await start(t, {
+    config,
+    renamePlatform: 'win32',
+    renameFrom: 'files.v5.next',
+    renameTo: 'files.v5',
+    renameErrors: ['EPERM', 'EACCES'],
+  }).result();
+  assert.equal(installRetry.error, undefined, JSON.stringify(installRetry));
+  assert.equal(installRetry.renameAttempts, 3);
+  const beforeRollback = await consistent(config.output);
+
+  await writeFile(note, 'Transient rollback restore rename retry.\n');
+  const rollbackRetry = await start(t, {
+    config,
+    fail: true,
+    renamePlatform: 'win32',
+    renameFrom: 'policy.json.prev',
+    renameTo: 'policy.json',
+    renameErrors: ['EPERM', 'EBUSY'],
+  }).result();
+  assert.equal(rollbackRetry.error?.code, 'EIO');
+  assert.equal(rollbackRetry.renameAttempts, 3);
+  assert.deepEqual(await consistent(config.output), beforeRollback);
+});
+
+test('publishArtifacts fails immediately on POSIX EPERM and non-transient Windows errors, and bounds persistent Windows EPERM', async (t) => {
+  const { config, note } = await fixture(t);
+  const before = await consistent(config.output);
+
+  await writeFile(note, 'POSIX EPERM must not retry.\n');
+  const posixRun = await start(t, {
+    config,
+    renamePlatform: 'linux',
+    renameFrom: 'pins.json.next',
+    renameTo: 'pins.json',
+    renameErrors: ['EPERM'],
+  }).result();
+  assert.equal(posixRun.error?.code, 'EPERM');
+  assert.equal(posixRun.renameAttempts, 1);
+  assert.deepEqual(await consistent(config.output), before);
+
+  await writeFile(note, 'Non-transient Windows EIO must not retry.\n');
+  const nonTransientRun = await start(t, {
+    config,
+    renamePlatform: 'win32',
+    renameFrom: 'pins.json.next',
+    renameTo: 'pins.json',
+    renameErrors: ['EIO'],
+  }).result();
+  assert.equal(nonTransientRun.error?.code, 'EIO');
+  assert.equal(nonTransientRun.renameAttempts, 1);
+  assert.deepEqual(await consistent(config.output), before);
+
+  await writeFile(
+    note,
+    'Persistent Windows EPERM stops after bounded retries.\n'
+  );
+  const persistentRun = await start(t, {
+    config,
+    renamePlatform: 'win32',
+    renameFrom: 'pins.json.next',
+    renameTo: 'pins.json',
+    renameAlways: 'EPERM',
+  }).result();
+  assert.equal(persistentRun.error?.code, 'EPERM');
+  assert.equal(persistentRun.renameAttempts, 7);
+  assert.deepEqual(await consistent(config.output), before);
+});
+
+const HOLD_READ_OPEN = [
+  "const fs = require('node:fs');",
+  "const fd = fs.openSync(process.argv[1], 'r');",
+  "process.stdout.write('open\\n');",
+  'setTimeout(() => fs.closeSync(fd), 150);',
+].join(' ');
+
+test('buildBox replaces a live image while another process is still reading it without leaving .prev files', async (t) => {
+  const { config, note } = await fixture(t);
+  const before = await consistent(config.output);
+  await writeFile(note, 'Updated while reader holds live image open.\n');
+
+  const liveImage = path.join(config.output, 'files.v5');
+  const reader = spawn(process.execPath, ['-e', HOLD_READ_OPEN, liveImage], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+  const opened = once(reader.stdout, 'data');
+  const closed = trackChild(t, reader);
+  const ready = await Promise.race([
+    opened.then(() => 'open'),
+    closed.then((code) => `exited:${code}`),
+  ]);
+  assert.equal(ready, 'open');
+
+  const after = await buildBox(config, new Date('2026-11-04T04:05:00.000Z'));
+  await closed;
+  assert.equal(reader.exitCode, 0);
+  assert.notEqual(after.scopes.files.sha256, before.scopes.files.sha256);
+  await consistent(config.output);
+});

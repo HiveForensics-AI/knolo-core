@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
+import { renameOver } from './rename.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -459,42 +460,48 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
     throw error;
   }
 
+  const rmOptions = removeOptions();
   const backups: Array<{ live: string; backup: string }> = [];
   const installed: string[] = [];
   try {
     for (const artifact of artifacts) {
       const backup = `${artifact.live}.prev`;
       try {
-        await rename(artifact.live, backup);
+        await renameOver(artifact.live, backup);
         backups.push({ live: artifact.live, backup });
       } catch (error) {
         if (!isEnoent(error)) throw error;
       }
       if (artifact.remove) continue;
-      await rename(artifact.temp, artifact.live);
+      await renameOver(artifact.temp, artifact.live);
       installed.push(artifact.live);
     }
   } catch (error) {
     for (const live of installed.reverse()) {
-      await rm(live, { force: true }).catch(() => undefined);
+      await rm(live, rmOptions).catch(() => undefined);
     }
     for (const item of backups.reverse()) {
-      await rename(item.backup, item.live).catch(() => undefined);
+      await renameOver(item.backup, item.live).catch(() => undefined);
     }
     await discardTemps(written);
     throw error;
   }
   await Promise.all(
-    backups.map((item) =>
-      rm(item.backup, { force: true }).catch(() => undefined)
-    )
+    backups.map((item) => rm(item.backup, rmOptions).catch(() => undefined))
   );
 }
 
 async function discardTemps(temps: readonly string[]): Promise<void> {
+  const rmOptions = removeOptions();
   await Promise.all(
-    temps.map((temp) => rm(temp, { force: true }).catch(() => undefined))
+    temps.map((temp) => rm(temp, rmOptions).catch(() => undefined))
   );
+}
+
+function removeOptions() {
+  return process.platform === 'win32'
+    ? { force: true, maxRetries: 6, retryDelay: 40 }
+    : { force: true };
 }
 
 function isEnoent(error: unknown): boolean {
