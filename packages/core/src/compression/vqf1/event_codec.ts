@@ -88,9 +88,9 @@ function rejectNegativeZero(value: unknown, name: string): void {
   }
 }
 
-function extractLimitsOption(
-  options: { limits?: VqfEventCodecLimits }
-): VqfEventCodecLimits {
+function extractLimitsOption(options: {
+  limits?: VqfEventCodecLimits;
+}): VqfEventCodecLimits {
   if (!isPlainObject(options)) {
     throw new RangeError('Invalid VQF event codec options.');
   }
@@ -334,7 +334,10 @@ export function encodeVqfEventPayload(
 ): VqfEncodedEventPayload {
   if (!(logicalPayload instanceof Uint8Array))
     throw new Error('Expected VQF logical event bytes.');
-  return encodeEvents(logicalPayload, codecLimits(extractLimitsOption(options)));
+  return encodeEvents(
+    logicalPayload,
+    codecLimits(extractLimitsOption(options))
+  );
 }
 
 function cborHeadLength(value: number | bigint): number {
