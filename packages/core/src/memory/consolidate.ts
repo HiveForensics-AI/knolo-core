@@ -35,6 +35,12 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -71,6 +77,8 @@ function isExoticBuiltinObject(value: object): boolean {
     hasIntrinsicSlot(SET_SIZE, value) ||
     hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
     hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, {}) ||
     hasIntrinsicSlot(STRING_VALUE_OF, value) ||
     hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
     hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
@@ -81,8 +89,21 @@ function isExoticBuiltinObject(value: object): boolean {
   );
 }
 
+function safeIsArray(value: unknown): value is readonly unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
     return false;
   }
   return !isExoticBuiltinObject(value);
@@ -154,7 +175,7 @@ export function consolidateMemories(
   }
   const cortex = isCortex(cortexOrMemories) ? cortexOrMemories : undefined;
   const memories = cortex ? cortex.memories : cortexOrMemories;
-  if (!Array.isArray(memories)) {
+  if (!safeIsArray(memories)) {
     throw new Error('Memory consolidation requires a cortex or memories array.');
   }
 
@@ -203,12 +224,15 @@ function compareCodeUnits(left: string, right: string): number {
 function isCortex(
   input: CortexV1 | readonly MemoryEngramV1[]
 ): input is CortexV1 {
-  return (
-    !Array.isArray(input) &&
-    typeof input === 'object' &&
-    input !== null &&
-    Object.prototype.hasOwnProperty.call(input, 'memories')
-  );
+  if (typeof input !== 'object' || input === null) return false;
+  try {
+    return (
+      !Array.isArray(input) &&
+      Object.prototype.hasOwnProperty.call(input, 'memories')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function normalizeNamespacePrefix(value?: unknown): string {
@@ -221,12 +245,18 @@ function normalizeNamespacePrefix(value?: unknown): string {
 
 function normalizeKindFilters(kind?: unknown): string[] {
   const values = normalizeStringList(kind, 'kind');
-  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort(
+    compareCodeUnits
+  );
 }
 
 function normalizeNamespaceFilters(value?: unknown): string[] {
   const values = normalizeStringList(value, 'namespace');
-  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [
+    ...new Set(
+      values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean)
+    ),
+  ].sort(compareCodeUnits);
 }
 
 function normalizeKind(kind: string): string {
