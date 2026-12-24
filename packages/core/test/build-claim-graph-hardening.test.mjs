@@ -215,4 +215,11 @@ test('buildClaimGraph reads docs that are class instances or come from another r
     }
   }
   assert.throws(() => buildClaimGraph([new Inherited()]), /own string text/i);
+
+  const revoked = Proxy.revocable(new Doc(fields[0]), {});
+  revoked.revoke();
+  assert.throws(
+    () => buildClaimGraph([revoked.proxy]),
+    /must be a plain object/i
+  );
 });

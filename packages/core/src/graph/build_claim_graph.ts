@@ -115,8 +115,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // A doc may be an instance of an application class (an ORM row, a parsed page) or come from
 // another realm, as in buildPack. Only its own fields are read, so the prototype does not matter.
 function isDocRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return !hasExoticBrand(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value) && !hasExoticBrand(value);
+  } catch {
+    return false; // A revoked Proxy.
+  }
 }
 
 export function buildClaimGraph(
