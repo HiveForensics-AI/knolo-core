@@ -112,6 +112,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !hasExoticBrand(value);
 }
 
+// A doc may be an instance of an application class (an ORM row, a parsed page) or come from
+// another realm, as in buildPack. Only its own fields are read, so the prototype does not matter.
+function isDocRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return !hasExoticBrand(value);
+}
+
 export function buildClaimGraph(
   docs: BuildInputDoc[],
   opts: { maxEdgesPerDoc?: number } = {}
@@ -145,7 +152,7 @@ export function buildClaimGraph(
       throw new TypeError('Claim graph docs must not contain sparse holes.');
     }
     const doc = docs[i];
-    if (!isPlainObject(doc)) {
+    if (!isDocRecord(doc)) {
       throw new TypeError('Each claim graph doc must be a plain object.');
     }
     const text = ownField(doc, 'text');
