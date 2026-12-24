@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import vm from 'node:vm';
-
-// The module keeps the built-in methods it probes with from the moment it
-// loads, so this probe is wrapped before the import and restored right after.
-const probe = mock.method(Boolean.prototype, 'valueOf');
-const { createBuiltInSlotCheck, hasBuiltInSlot } =
-  await import('../dist/utils/builtin_slots.js');
-probe.mock.restore();
+import {
+  createBuiltInSlotCheck,
+  hasBuiltInSlot,
+} from '../dist/utils/builtin_slots.js';
 
 function withoutHostChecks(run) {
   const own = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
@@ -53,6 +50,34 @@ const builtIns = {
   WeakSet: () => new WeakSet(),
   'Map subclass': () => new (class extends Map {})(),
 };
+
+const moduleUrl = JSON.stringify(
+  new URL('../dist/utils/builtin_slots.js', import.meta.url).href
+);
+
+// The module reads the built-in methods while it loads, so a script has to
+// change them first. It gets its own process, and this one keeps its built-ins.
+function runInOwnProcess(script) {
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', script],
+    { encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr);
+  return JSON.parse(child.stdout);
+}
+
+const countProbes = `
+  const { valueOf } = Boolean.prototype;
+  let probes = 0;
+  Boolean.prototype.valueOf = function () {
+    probes += 1;
+    return Reflect.apply(valueOf, this, []);
+  };
+  const { createBuiltInSlotCheck, hasBuiltInSlot } = await import(${moduleUrl});
+  process.getBuiltinModule = undefined;
+  const probeCheck = createBuiltInSlotCheck();
+`;
 
 test('built-in slots are found with and without host checks, also behind another prototype', () => {
   for (const [name, create] of Object.entries(builtIns)) {
@@ -111,26 +136,37 @@ test('the host check does not pay for one error per built-in type', (t) => {
     t.skip('process.getBuiltinModule needs Node 20.16 or 22.3');
     return;
   }
-  const probesFor = (check) => {
-    const before = probe.mock.callCount();
-    assert.equal(check({ id: 1 }), false);
-    return probe.mock.callCount() - before;
-  };
-  assert.equal(probesFor(hasBuiltInSlot), 0);
-  assert.equal(probesFor(probeCheck), 1);
+  const results = runInOwnProcess(`${countProbes}
+    const results = [hasBuiltInSlot, probeCheck].map((check) => {
+      probes = 0;
+      return { found: check({ id: 1 }), probes };
+    });
+    console.log(JSON.stringify(results));
+  `);
+  assert.deepEqual(results, [
+    { found: false, probes: 0 },
+    { found: false, probes: 1 },
+  ]);
 });
 
 test('a repeated check of the same object needs no probe and stays right', () => {
-  const plain = { id: 1 };
-  const map = new Map();
-  assert.equal(probeCheck(plain), false);
-  assert.equal(probeCheck(map), true);
-  const before = probe.mock.callCount();
-  Object.setPrototypeOf(plain, Map.prototype);
-  Object.setPrototypeOf(map, Object.prototype);
-  assert.equal(probeCheck(plain), false);
-  assert.equal(probe.mock.callCount(), before);
-  assert.equal(probeCheck(map), true);
+  const result = runInOwnProcess(`${countProbes}
+    const plain = { id: 1 };
+    const map = new Map();
+    const first = [probeCheck(plain), probeCheck(map)];
+    Object.setPrototypeOf(plain, Map.prototype);
+    Object.setPrototypeOf(map, Object.prototype);
+    probes = 0;
+    const again = [probeCheck(plain)];
+    const repeated = probes;
+    again.push(probeCheck(map));
+    console.log(JSON.stringify({ first, again, repeated }));
+  `);
+  assert.deepEqual(result, {
+    first: [false, true],
+    again: [false, true],
+    repeated: 0,
+  });
 });
 
 test('a rejected Promise is found and does not stay unhandled', async (t) => {
@@ -166,26 +202,18 @@ test('the check leaves Error.stackTraceLimit as it was', () => {
   }
 });
 
-// The Promise of React Native is such a Promise. The modules read `then` while
-// they load, so this needs its own process.
+// The Promise of React Native is such a Promise.
 test('plain objects have no slot where Promise.prototype.then accepts any object', () => {
-  const url = new URL('../dist/utils/builtin_slots.js', import.meta.url).href;
-  const script = `
+  const found = runInOwnProcess(`
     process.getBuiltinModule = undefined;
     const { then } = Promise.prototype;
     Promise.prototype.then = function (...args) {
       if (this instanceof Promise) return Reflect.apply(then, this, args);
       return new this.constructor(() => {});
     };
-    const { hasBuiltInSlot } = await import(${JSON.stringify(url)});
+    const { hasBuiltInSlot } = await import(${moduleUrl});
     const values = [{ id: 1 }, Promise.resolve(1), new Map()];
     console.log(JSON.stringify(values.map((value) => hasBuiltInSlot(value))));
-  `;
-  const child = spawnSync(
-    process.execPath,
-    ['--input-type=module', '--eval', script],
-    { encoding: 'utf8' }
-  );
-  assert.equal(child.status, 0, child.stderr);
-  assert.deepEqual(JSON.parse(child.stdout), [false, true, true]);
+  `);
+  assert.deepEqual(found, [false, true, true]);
 });
