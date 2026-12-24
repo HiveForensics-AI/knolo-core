@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -146,6 +146,27 @@ function checkRustPackage({ manifest, expected }) {
   }
   console.log(`Crate publication source check passed: ${manifest}.`);
 }
+
+// npm packs a LICENSE only from the folder of the package, not from the root.
+function checkPackageLicenses() {
+  const license = readFileSync(path.join(root, 'LICENSE'), 'utf8');
+  for (const directory of readdirSync(path.join(root, 'packages'))) {
+    const packageRoot = path.join(root, 'packages', directory);
+    const manifestPath = path.join(packageRoot, 'package.json');
+    if (!existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (manifest.private) continue;
+    const packageLicense = path.join(packageRoot, 'LICENSE');
+    assert.equal(
+      existsSync(packageLicense) ? readFileSync(packageLicense, 'utf8') : '',
+      license,
+      `${manifest.name}: LICENSE must be a copy of the root LICENSE.`
+    );
+  }
+  console.log('Package license check passed.');
+}
+
+checkPackageLicenses();
 
 for (const packageInfo of npmPackages) {
   checkNpmPackage(packageInfo);
