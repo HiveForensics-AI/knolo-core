@@ -1,0 +1,14 @@
+{
+  "1": {
+    "class_type": "KnoloPrompt",
+    "inputs": { "query": "paper lantern" }
+  },
+  "2": {
+    "class_type": "PreviewAny",
+    "inputs": { "source": ["1", 0] }
+  },
+  "3": {
+    "class_type": "PreviewAny",
+    "inputs": { "source": ["1", 1] }
+  }
+}
