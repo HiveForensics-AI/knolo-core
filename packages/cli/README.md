@@ -65,6 +65,8 @@ command does not call a model and does not download an image.
 `knolo research verify <image>` re-checks those stored records.
 `--cited` supplies the cited bytes. Without them, digest mode says the
 bytes were not supplied. `--require-material` fails when they are missing.
+The image policy allows `query` and `read` of the packed files for principal
+`research:reader`. The guide shows the policy file that `knolo mount add` needs.
 `examples/skills/research-and-cite` and `examples/skills/share-findings`
 install with `knolo skill install`. See
 [Research packs](../../docs/guides/research-packs.md).
