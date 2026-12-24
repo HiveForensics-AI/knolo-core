@@ -124,19 +124,44 @@ export async function evaluateEvidence(input: {
   };
 }
 
-function readDossier(dossier: Record<string, unknown>) {
-  const manifest = Object.hasOwn(dossier, 'manifest')
-    ? dossier.manifest
-    : undefined;
-  const certificate = Object.hasOwn(dossier, 'certificate')
-    ? dossier.certificate
-    : undefined;
-  const evaluation = Object.hasOwn(dossier, 'evaluation')
-    ? dossier.evaluation
-    : undefined;
-  const evidenceMarkdown = Object.hasOwn(dossier, 'evidenceMarkdown')
-    ? dossier.evidenceMarkdown
-    : undefined;
+function readDossier(dossier: unknown) {
+  let isArray: boolean;
+  try {
+    isArray = Array.isArray(dossier);
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR dossier must be a JSON object.'
+    );
+  }
+  if (!dossier || typeof dossier !== 'object' || isArray) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR dossier must be a JSON object.'
+    );
+  }
+  const record = dossier as Record<string, unknown>;
+  let manifest: unknown;
+  let certificate: unknown;
+  let evaluation: unknown;
+  let evidenceMarkdown: unknown;
+  try {
+    manifest = Object.hasOwn(record, 'manifest') ? record.manifest : undefined;
+    certificate = Object.hasOwn(record, 'certificate')
+      ? record.certificate
+      : undefined;
+    evaluation = Object.hasOwn(record, 'evaluation')
+      ? record.evaluation
+      : undefined;
+    evidenceMarkdown = Object.hasOwn(record, 'evidenceMarkdown')
+      ? record.evidenceMarkdown
+      : undefined;
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR dossier must be a JSON object.'
+    );
+  }
   if (
     evidenceMarkdown !== undefined &&
     evidenceMarkdown !== null &&
@@ -179,7 +204,8 @@ export async function verifyEvidence(input: {
       'Provide exactly one of result or dossier.'
     );
   }
-  const dossier = input.dossier ? readDossier(input.dossier) : undefined;
+  const dossier =
+    input.dossier !== undefined ? readDossier(input.dossier) : undefined;
   const mount = input.service.readAuthorizedMount(input.mountId, input.caller);
   const pinned = requireGraph(input.graphs, input.mountId);
   const verdict = dossier

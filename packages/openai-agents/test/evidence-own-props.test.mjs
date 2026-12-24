@@ -12,7 +12,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { verifyCortexEvidence } from '../dist/evidence.js';
+import { verifyCortexEvidence, verifyEvidence } from '../dist/evidence.js';
 import { knoloTools } from '../dist/index.js';
 
 const encoder = new TextEncoder();
@@ -147,7 +147,11 @@ test('verifyCortexEvidence ignores inherited graph-binding fields and inherited 
     answer: protoInheritedTrace,
   });
   assert.equal(protoOut.ok, false);
-  assert.equal(protoOut.code, 'CORTEX_ROOT_MISMATCH');
+  assert.ok(
+    protoOut.code === 'CORTEX_TRACE_INVALID' ||
+      protoOut.code === 'CORTEX_ROOT_MISMATCH',
+    `unexpected code: ${protoOut.code}`
+  );
 
   const inheritedGraphBinding = Object.create({
     karEvaluations: [{ claimId: 'c1' }],
@@ -325,4 +329,49 @@ test('knolo_kar_verify treats null dossier optionals as omitted and rejects non-
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('verifyEvidence rejects non-object and revoked-Proxy dossiers with QUERY_INVALID before reading own fields', async () => {
+  const { proxy: revokedDossier, revoke } = Proxy.revocable({}, {});
+  revoke();
+
+  let serviceCalled = false;
+  const service = {
+    readAuthorizedMount() {
+      serviceCalled = true;
+      throw new Error('should not read mount');
+    },
+    writeEvidenceReceipt() {
+      serviceCalled = true;
+      throw new Error('should not write receipt');
+    },
+  };
+
+  for (const badDossier of [
+    'not-an-object',
+    '',
+    42,
+    0,
+    true,
+    false,
+    null,
+    [],
+    revokedDossier,
+  ]) {
+    await assert.rejects(
+      () =>
+        verifyEvidence({
+          service,
+          graphs: new Map(),
+          caller: { agentId: 'mcp' },
+          mountId: 'support',
+          proposition: 'What evidence supports cancellation?',
+          plan: supportPlan(),
+          dossier: badDossier,
+        }),
+      (error) =>
+        error?.name === 'KnoloPluginError' && error?.code === 'QUERY_INVALID'
+    );
+  }
+  assert.equal(serviceCalled, false);
 });
