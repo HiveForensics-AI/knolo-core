@@ -19,7 +19,10 @@ function baseInput() {
 }
 
 test('createRetrievalPlan rejects prototype-stripped WeakRef and FinalizationRegistry (same-realm and cross-realm)', () => {
-  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), Object.prototype);
+  const strippedWeakRef = Object.setPrototypeOf(
+    new WeakRef({}),
+    Object.prototype
+  );
   const crossWeakRef = vm.runInNewContext(
     'Object.setPrototypeOf(new WeakRef({}), Object.prototype)'
   );
