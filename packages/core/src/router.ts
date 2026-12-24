@@ -1,4 +1,5 @@
 import type { AgentDefinitionV1 } from './agent.js';
+import { ERROR_STACK } from './utils/error_stack.js';
 
 export interface RouteCandidateV1 {
   agentId: string;
@@ -42,10 +43,6 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const PROMISE_THEN = Promise.prototype.then;
-const ERROR_STACK = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,
