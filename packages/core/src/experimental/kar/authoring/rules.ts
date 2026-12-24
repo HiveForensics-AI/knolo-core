@@ -253,21 +253,30 @@ function matchAuthority(rule: DomainRule, evidence: EvidenceObject): Hit[] {
   return hits;
 }
 
+/** Text as a rule compares it. `ignoreCase` compares upper case; a letter that would get longer ("\u00df") stays, so offsets stay valid. */
+function comparable(rule: DomainRule, text: string): string {
+  if (!rule.ignoreCase) return text;
+  const upper = text.toUpperCase();
+  if (upper.length === text.length) return upper;
+  return Array.from(text, (char) => (char.toUpperCase().length === char.length ? char.toUpperCase() : char)).join('');
+}
+
 function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number, diagnostics: CegDiagnostic[]): Hit[] {
-  const pattern = rule.pattern ?? '';
+  const pattern = comparable(rule, rule.pattern ?? '');
   const hits: Hit[] = [];
   let offset = 0;
   const lines = evidence.text.split('\n');
   const headings = new Set<string>();
   for (const line of lines) {
-    const heading = headingText(line);
+    const title = headingText(line);
+    const heading = title === null ? null : comparable(rule, title);
     if (heading) headings.add(heading);
     if (heading === pattern) {
       hits.push(hitOf(rule, evidence, offset, offset + line.length, line.trim()));
     }
     offset += line.length + 1;
   }
-  if (rule.kind === 'section' && rule.targetPattern && !headings.has(rule.targetPattern)) return [];
+  if (rule.kind === 'section' && rule.targetPattern && !headings.has(comparable(rule, rule.targetPattern))) return [];
   if (hits.length > cap) {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
     hits.length = cap;
@@ -277,8 +286,9 @@ function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number, d
 
 function matchExact(rule: DomainRule, evidence: EvidenceObject, cap: number, limits: ProducerLimits, diagnostics: CegDiagnostic[]): Hit[] {
   const pattern = rule.pattern ?? '';
+  const exclude = comparable(rule, rule.excludePattern ?? '');
   // One past the cap, so an overflow is detected instead of silently truncated.
-  const spans = findExact(evidence.text, pattern, cap + 1, rule.excludePattern);
+  const spans = findExact(comparable(rule, evidence.text), comparable(rule, pattern), cap + 1, exclude);
   const hits: Hit[] = [];
   let missingDate = false;
   for (const span of spans) {
