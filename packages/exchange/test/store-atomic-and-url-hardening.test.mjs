@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
-import { readEndpoint, writeBytesAtomic, writeEndpoint } from '../dist/store.js';
+import {
+  readEndpoint,
+  writeBytesAtomic,
+  writeEndpoint,
+} from '../dist/store.js';
 
 test('writeBytesAtomic validates paths and uses intrinsic Uint8Array slots for Buffer, subarrays, stripped prototypes, and fakes', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'knolo-store-atomic-'));
