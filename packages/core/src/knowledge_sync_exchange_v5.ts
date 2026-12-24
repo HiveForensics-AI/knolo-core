@@ -225,7 +225,7 @@ export async function exchangeKnowledgeSyncOverTransportV5(
 ): Promise<KnowledgeSyncTransportExchangeResultV1> {
   const { replayCache, verificationOptions } = snapshotExchangeOptions(options);
   const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
-  const requestFn = isRecord(transport) ? ownField(transport, 'request') : undefined;
+  const requestFn = isRecord(transport) ? adapterMethod(transport, 'request') : undefined;
   if (!isRecord(transport) || typeof requestFn !== 'function') {
     throw new Error('Malformed V5 sync transport.');
   }
@@ -249,7 +249,7 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
 ): Promise<KnowledgeSyncImageTransportExchangeResultV1> {
   const { replayCache, verificationOptions } = snapshotExchangeOptions(options);
   const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
-  const requestImageFn = isRecord(transport) ? ownField(transport, 'requestImage') : undefined;
+  const requestImageFn = isRecord(transport) ? adapterMethod(transport, 'requestImage') : undefined;
   if (!isRecord(transport) || typeof requestImageFn !== 'function') {
     throw new Error('Malformed V5 sync image transport.');
   }
@@ -365,6 +365,22 @@ function isBuiltInExotic(value: object): boolean {
 
 function hasOwn(value: object, key: PropertyKey): boolean { return Object.prototype.hasOwnProperty.call(value, key); }
 function ownField(record: Record<string, unknown>, key: string): unknown { return hasOwn(record, key) ? record[key] : undefined; }
+/** Read a method of a host adapter: its own field, or a method of its class. */
+function adapterMethod(adapter: Record<string, unknown>, key: string): unknown {
+  try {
+    let owner: object = adapter;
+    while (!hasOwn(owner, key)) {
+      const next = Object.getPrototypeOf(owner) as object | null;
+      // The last prototype is the Object.prototype of some realm, not a class,
+      // so a polluted one must not supply a method.
+      if (next === null || Object.getPrototypeOf(next) === null) return undefined;
+      owner = next;
+    }
+    return adapter[key];
+  } catch {
+    return undefined;
+  }
+}
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   return !isBuiltInExotic(value);

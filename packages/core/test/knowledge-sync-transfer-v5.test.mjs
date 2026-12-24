@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import {
   KnowledgeSyncReplayCacheV1,
   canonicalCbor,
@@ -14,6 +16,7 @@ import {
   decodeKnowledgeSyncRequestV1,
   encodeKnowledgeSyncResponseV1,
   exchangeKnowledgeSyncImageOverTransportV5,
+  exchangeKnowledgeSyncOverTransportV5,
   serializeKnowledgeSyncReplayStateV1,
   syncSummaryRootV1,
 } from '../dist/index.js';
@@ -46,6 +49,93 @@ test('V5 sync image transfer verifies metadata and image before replay admission
   const failedCache = new KnowledgeSyncReplayCacheV1();
   await assert.rejects(() => exchangeKnowledgeSyncImageOverTransportV5(fixture.request, { ...verifyOptions(failedCache), transport: { requestImage: () => ({ responseBytes: encodeKnowledgeSyncResponseV1(fixture.response), imageBytes: fixture.base.bytes }) } }), /state root/i);
   assert.equal(failedCache.size, 0);
+});
+
+test('V5 sync exchanges accept a transport whose methods are on its class', async () => {
+  const { remote, request, response } = exchangeFixture();
+  class BaseTransport {
+    #calls = 0;
+    get calls() {
+      return this.#calls;
+    }
+    send() {
+      this.#calls += 1;
+      return encodeKnowledgeSyncResponseV1(response);
+    }
+    async request() {
+      return this.send();
+    }
+  }
+  class HttpTransport extends BaseTransport {
+    async requestImage() {
+      return { responseBytes: this.send(), imageBytes: remote.bytes };
+    }
+  }
+  const options = (transport) => ({
+    ...verifyOptions(new KnowledgeSyncReplayCacheV1()),
+    transport,
+  });
+
+  const transport = new HttpTransport();
+  const exchanged = await exchangeKnowledgeSyncOverTransportV5(
+    request,
+    options(transport)
+  );
+  assert.equal(exchanged.response.relation, 'remote-ahead');
+  const transferred = await exchangeKnowledgeSyncImageOverTransportV5(
+    request,
+    options(transport)
+  );
+  assert.equal(transferred.image.stateRoot, remote.stateRoot);
+  assert.equal(transport.calls, 2);
+
+  // A transport without the method is still rejected before anything is sent.
+  await assert.rejects(
+    () =>
+      exchangeKnowledgeSyncImageOverTransportV5(
+        request,
+        options(new BaseTransport())
+      ),
+    /Malformed V5 sync image transport/
+  );
+  const foreign = runInNewContext('Object.prototype.request = () => {}; ({})');
+  let reads = 0;
+  const unreadable = new Proxy(new HttpTransport(), {
+    getPrototypeOf(target) {
+      if (reads++ > 0) throw new Error('trap');
+      return Object.getPrototypeOf(target);
+    },
+  });
+  for (const malformed of [{}, foreign, unreadable]) {
+    await assert.rejects(
+      () => exchangeKnowledgeSyncOverTransportV5(request, options(malformed)),
+      /Malformed V5 sync transport/
+    );
+  }
+});
+
+test('V5 sync exchanges do not take a transport method from a polluted Object.prototype', () => {
+  // In a process of its own, so that this one keeps its Object.prototype.
+  const script = `
+    import { KnowledgeSyncReplayCacheV1, exchangeKnowledgeSyncOverTransportV5 }
+      from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)};
+    const options = {
+      now: 1,
+      resolveKey: () => undefined,
+      verifySignature: () => false,
+      replayCache: new KnowledgeSyncReplayCacheV1(),
+      transport: {},
+    };
+    let called = 0;
+    Object.defineProperty(Object.prototype, 'request', {
+      configurable: true,
+      get: () => () => { called += 1; },
+    });
+    const error = await exchangeKnowledgeSyncOverTransportV5({}, options).catch((error) => error);
+    process.stdout.write(called + ' ' + error.message);
+  `;
+  const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(output, '0 Malformed V5 sync transport.');
 });
 
 test('V5 replay state is canonical and durably recoverable', () => {
