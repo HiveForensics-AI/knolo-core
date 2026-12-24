@@ -27,17 +27,25 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    let rawModelId: unknown;
+    let rawEndpoint: unknown;
+    let rawTimeoutMs: unknown;
+    let rawBatchSize: unknown;
+    let rawDimensions: unknown;
+    let rawApi: unknown;
+    try {
+      if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+        throw new Error('Ollama options must be an object.');
+      }
+      rawModelId = hasOwn(opts, 'modelId') ? opts.modelId : undefined;
+      rawEndpoint = hasOwn(opts, 'endpoint') ? opts.endpoint : undefined;
+      rawTimeoutMs = hasOwn(opts, 'timeoutMs') ? opts.timeoutMs : undefined;
+      rawBatchSize = hasOwn(opts, 'batchSize') ? opts.batchSize : undefined;
+      rawDimensions = hasOwn(opts, 'dimensions') ? opts.dimensions : undefined;
+      rawApi = hasOwn(opts, 'api') ? opts.api : undefined;
+    } catch {
       throw new Error('Ollama options must be an object.');
     }
-    const rawModelId = hasOwn(opts, 'modelId') ? opts.modelId : undefined;
-    const rawEndpoint = hasOwn(opts, 'endpoint') ? opts.endpoint : undefined;
-    const rawTimeoutMs = hasOwn(opts, 'timeoutMs') ? opts.timeoutMs : undefined;
-    const rawBatchSize = hasOwn(opts, 'batchSize') ? opts.batchSize : undefined;
-    const rawDimensions = hasOwn(opts, 'dimensions')
-      ? opts.dimensions
-      : undefined;
-    const rawApi = hasOwn(opts, 'api') ? opts.api : undefined;
 
     this.modelId = validateModelId(rawModelId ?? 'qwen3-embedding:4b');
     this.endpoint = validateEndpoint(rawEndpoint ?? 'http://localhost:11434');

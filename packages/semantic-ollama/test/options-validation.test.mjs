@@ -5,6 +5,12 @@ import { OllamaEmbeddingProvider } from '../dist/index.js';
 test('OllamaEmbeddingProvider rejects invalid options, blank modelId, bad endpoints, and unsafe timeoutMs', () => {
   assert.throws(() => new OllamaEmbeddingProvider(null), /must be an object/);
   assert.throws(() => new OllamaEmbeddingProvider([]), /must be an object/);
+  const revoked = Proxy.revocable({ modelId: 'm' }, {});
+  revoked.revoke();
+  assert.throws(
+    () => new OllamaEmbeddingProvider(revoked.proxy),
+    /must be an object/
+  );
 
   for (const modelId of ['', '   ', 42]) {
     assert.throws(
