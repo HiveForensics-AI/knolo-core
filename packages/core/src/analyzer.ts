@@ -2,7 +2,10 @@ import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
 
 export type AnalyzerProfile = {
-  id: 'knolo-analyzer/en-technical-v1' | 'knolo-analyzer/code-typescript-v1' | 'knolo-analyzer/multilingual-general-v1';
+  id:
+    | 'knolo-analyzer/en-technical-v1'
+    | 'knolo-analyzer/code-typescript-v1'
+    | 'knolo-analyzer/multilingual-general-v1';
   version: 1;
   unicode: 'nfkd-diacritic-fold';
   identifier: 'split-punctuation-preserve-hyphen';
@@ -10,16 +13,48 @@ export type AnalyzerProfile = {
   pathTokens: boolean;
 };
 
-export const ANALYZER_PROFILES: Readonly<Record<AnalyzerProfile['id'], Readonly<AnalyzerProfile>>> = Object.freeze({
-  'knolo-analyzer/en-technical-v1': Object.freeze({ id: 'knolo-analyzer/en-technical-v1', version: 1, unicode: 'nfkd-diacritic-fold', identifier: 'split-punctuation-preserve-hyphen', exactToken: true, pathTokens: true }),
-  'knolo-analyzer/code-typescript-v1': Object.freeze({ id: 'knolo-analyzer/code-typescript-v1', version: 1, unicode: 'nfkd-diacritic-fold', identifier: 'split-punctuation-preserve-hyphen', exactToken: true, pathTokens: true }),
-  'knolo-analyzer/multilingual-general-v1': Object.freeze({ id: 'knolo-analyzer/multilingual-general-v1', version: 1, unicode: 'nfkd-diacritic-fold', identifier: 'split-punctuation-preserve-hyphen', exactToken: true, pathTokens: true }),
+export const ANALYZER_PROFILES: Readonly<
+  Record<AnalyzerProfile['id'], Readonly<AnalyzerProfile>>
+> = Object.freeze({
+  'knolo-analyzer/en-technical-v1': Object.freeze({
+    id: 'knolo-analyzer/en-technical-v1',
+    version: 1,
+    unicode: 'nfkd-diacritic-fold',
+    identifier: 'split-punctuation-preserve-hyphen',
+    exactToken: true,
+    pathTokens: true,
+  }),
+  'knolo-analyzer/code-typescript-v1': Object.freeze({
+    id: 'knolo-analyzer/code-typescript-v1',
+    version: 1,
+    unicode: 'nfkd-diacritic-fold',
+    identifier: 'split-punctuation-preserve-hyphen',
+    exactToken: true,
+    pathTokens: true,
+  }),
+  'knolo-analyzer/multilingual-general-v1': Object.freeze({
+    id: 'knolo-analyzer/multilingual-general-v1',
+    version: 1,
+    unicode: 'nfkd-diacritic-fold',
+    identifier: 'split-punctuation-preserve-hyphen',
+    exactToken: true,
+    pathTokens: true,
+  }),
 });
 
-const DEFAULT_ANALYZER_ID: AnalyzerProfile['id'] = 'knolo-analyzer/en-technical-v1';
-const ANALYZER_PROFILE_KEYS = ['id', 'version', 'unicode', 'identifier', 'exactToken', 'pathTokens'] as const;
-const ANALYZER_PROFILE_KEY_SET: ReadonlySet<string> = new Set<string>(ANALYZER_PROFILE_KEYS);
-
+const DEFAULT_ANALYZER_ID: AnalyzerProfile['id'] =
+  'knolo-analyzer/en-technical-v1';
+const ANALYZER_PROFILE_KEYS = [
+  'id',
+  'version',
+  'unicode',
+  'identifier',
+  'exactToken',
+  'pathTokens',
+] as const;
+const ANALYZER_PROFILE_KEY_SET: ReadonlySet<string> = new Set<string>(
+  ANALYZER_PROFILE_KEYS
+);
 
 const NOOP = (): void => {};
 const OBJECT_TO_STRING = Object.prototype.toString;
@@ -28,6 +63,13 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
@@ -36,7 +78,8 @@ const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   DataView.prototype,
@@ -57,7 +100,8 @@ const ERROR_IS_ERROR = (
 ).isError;
 
 function hasExoticBrand(value: object): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag))
+    return true;
   if (typeof ERROR_IS_ERROR === 'function') {
     if (ERROR_IS_ERROR(value)) return true;
   } else {
@@ -79,28 +123,119 @@ function hasExoticBrand(value: object): boolean {
       // Non-TypedArray throws or returns undefined.
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    MAP_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    SET_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {
+    /* not RegExp */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (DATA_VIEW_BYTE_LENGTH_PROBE) {
-    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
+    try {
+      DATA_VIEW_BYTE_LENGTH_PROBE.call(value);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
   if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_REGISTRY_PROBE);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   return false;
 }
@@ -117,7 +252,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
 }
 
-export function resolveAnalyzerProfile(id?: AnalyzerProfile['id']): AnalyzerProfile {
+export function resolveAnalyzerProfile(
+  id?: AnalyzerProfile['id']
+): AnalyzerProfile {
   const resolvedId = id === undefined ? DEFAULT_ANALYZER_ID : id;
   if (
     typeof resolvedId !== 'string' ||
