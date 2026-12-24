@@ -88,7 +88,9 @@ export function completeKnowledgeRunV1(run: KnowledgeRunV1, result: KnowledgeRun
 
 export function failKnowledgeRunV1(run: KnowledgeRunV1, error: string, at: number): KnowledgeRunV1 {
   if (typeof error !== 'string' || !error.trim()) throw new Error('V5 run failure message must be non-empty.');
-  return append(run, 'run.failed', { error }, at, 'failed');
+  // An error text can hold half an emoji (JSON.parse quotes one UTF-16 unit), which canonical CBOR rejects.
+  const recorded = error.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+  return append(run, 'run.failed', { error: recorded }, at, 'failed');
 }
 
 export function verifyKnowledgeRunV1(run: KnowledgeRunV1): void {

@@ -4,8 +4,11 @@ import {
   checkpointKnowledgeRunV1,
   createKnowledgeImageV5,
   createKnowledgeRunV1,
+  deserializeKnowledgeRunV1,
   executeKnowledgeAgentRunV1,
+  failKnowledgeRunV1,
   resumeKnowledgeRunV1,
+  serializeKnowledgeRunV1,
   startKnowledgeRunV1,
   verifyKnowledgeRunV1,
 } from '../dist/index.js';
@@ -202,4 +205,28 @@ test('V5 agent runtime fails closed on malformed options, inherited step fields,
     /disk full/i,
   );
   assert.deepEqual(persistedStatuses, ['running', 'completed']);
+});
+
+test('V5 agent runtime records a failure whose error text holds half an emoji', async () => {
+  // V8 quotes a single UTF-16 unit here: Unexpected token '\ud83c', "🎉 Here is"... is not valid JSON
+  const persisted = [];
+  const failed = await executeKnowledgeAgentRunV1({
+    run: run(),
+    input: { task: 'lookup' },
+    now: () => 5,
+    persist: (next) => { persisted.push(next.status); },
+    executeStep: () => ({ kind: 'complete', result: JSON.parse('🎉 Here is the JSON you asked for') }),
+  });
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual(persisted, ['running', 'failed']);
+  assert.match(failed.run.events.at(-1).payload.error, /JSON/);
+  verifyKnowledgeRunV1(failed.run);
+
+  // Only the lone half is replaced; whole emoji are recorded unchanged.
+  const started = startKnowledgeRunV1(run(), 2);
+  const cut = failKnowledgeRunV1(started, `🎉 ok, cut ${'🎉'.slice(0, 1)}`, 3);
+  assert.equal(cut.events.at(-1).payload.error, '🎉 ok, cut \uFFFD');
+  const reopened = deserializeKnowledgeRunV1(serializeKnowledgeRunV1(cut));
+  assert.equal(reopened.runRoot, cut.runRoot);
+  assert.deepEqual(reopened.events.at(-1).payload, cut.events.at(-1).payload);
 });
