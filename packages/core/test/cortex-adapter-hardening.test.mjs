@@ -285,14 +285,28 @@ test('Cortex accepts model outputs that are class instances or come from another
     assert.equal(ok, true);
   }
 
-  // Built-ins stay rejected, also through a subclass.
+  // Built-ins stay rejected, also through a subclass or behind the prototype of a class.
   class MapOutput extends Map {}
-  for (const builtin of [new MapOutput(), new Error('boom')]) {
+  const { prototype } = ModelOutput;
+  for (const builtin of [
+    new MapOutput(),
+    new Error('boom'),
+    Object.setPrototypeOf(new Map(), prototype),
+    Object.setPrototypeOf(new WeakRef({}), prototype),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), prototype),
+  ]) {
     await assert.rejects(
       () => ask((value) => Object.assign(builtin, value)),
       (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
     );
   }
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  await assert.rejects(
+    () =>
+      ask((value) => (value.claims ? { ...value, claims: [proxy] } : value)),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
+  );
 });
 
 test('validateSelection reads reason and rejected entries once', async () => {

@@ -58,8 +58,15 @@ function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boole
   }
 }
 
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
+  try { if (Array.isArray(value)) return false; } catch { return false; /* a revoked Proxy */ }
   if (ArrayBuffer.isView(value)) return false;
   if (TYPED_ARRAY_TAG) {
     try {
@@ -83,6 +90,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try { WEAK_MAP_HAS.call(value, value); return false; } catch { /* not a WeakMap */ }
   try { WEAK_SET_HAS.call(value, value); return false; } catch { /* not a WeakSet */ }
   try { PROMISE_THEN.call(value, NOOP, NOOP); return false; } catch { /* not a Promise */ }
+  if (hasInternalSlot(WEAK_REF_DEREF as (() => unknown) | undefined, value)) return false;
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value as FinalizationRegistry<unknown>, NOOP); return false; } catch { /* not a FinalizationRegistry */ }
+  }
   if (hasErrorBrand(value)) return false;
   // Only own fields are read, so class instances and records of another realm are fine,
   // as they are for refineQuery.
