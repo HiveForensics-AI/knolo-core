@@ -26,7 +26,13 @@ term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
 searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted
 stopwords and terms shorter than 3 characters are dropped. A query that drops
 every term matches nothing. Each kept term must appear as a
-whole word. The stored plan uses `rank: relevance`. If every term misses and
+whole word. Chinese, Japanese, Thai, Lao, Khmer, and Burmese have no spaces
+between words, and Korean writes particles behind the word, so a word in these
+scripts is searched by its pairs of neighbouring characters: `영수증` searches
+for `영수` and `수증`, also inside a longer word. A number stays with the
+character beside it, so `30일` does not find `130일`. These terms have
+`substring: true` in the stored plan, and the 3-character minimum does not
+apply to them. The stored plan uses `rank: relevance`. If every term misses and
 at least one term hits, the stored mode is `partial`, so verify replays that
 mode instead of choosing again. `match` on the result and the receipt is
 `all`, `any`, `partial`, or `none`. A new receipt also stores `hitCount`,

@@ -29,7 +29,7 @@ import {
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
-  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
+  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. A word in a script without spaces between words, and in Korean, is searched by its pairs of neighbouring characters, also inside a longer word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
 export const KNOLO_KITE_EVALUATE_DESCRIPTION =
   'Evaluate a KITE contract against a pinned Knowledge Image. A verdict describes that contract. It does not describe real-world truth. SATISFIED is a KAR word and is not a KITE verdict. BOUND_EXCEEDED means the search did not finish and is not a certificate.';
 export const KNOLO_KITE_VERIFY_DESCRIPTION =
@@ -122,6 +122,17 @@ const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
 const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
 const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
+// Chinese, Japanese, Thai, Lao, Khmer, and Burmese have no space between words,
+// and Korean writes particles behind the word: 환불 (refund) is in 환불은.
+const UNSPACED =
+  '\\p{Script_Extensions=Han}\\p{Script_Extensions=Hiragana}\\p{Script_Extensions=Katakana}\\p{Script_Extensions=Hangul}' +
+  '\\p{Script_Extensions=Thai}\\p{Script_Extensions=Lao}\\p{Script_Extensions=Khmer}\\p{Script_Extensions=Myanmar}';
+/** One letter or digit of these scripts, with its vowel signs and tone marks. */
+const UNSPACED_UNIT = `(?=[\\p{L}\\p{N}])[${UNSPACED}]\\p{M}*`;
+const UNSPACED_UNIT_RE = new RegExp(UNSPACED_UNIT, 'gu');
+const CJK_PUNCTUATION = /[\u3001-\u303f\u30fb]+/u;
+const OUTER_MARKS = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu;
+const UNSPACED_RUN_RE = new RegExp(`((?:${UNSPACED_UNIT})+)`, 'u');
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
 const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
@@ -1440,7 +1451,13 @@ function normalizeQuery(query: string, maxBytes: number): string {
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
-  const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+  // NFKC splits the Thai and Lao vowel AM (น้ำ, ทำ), which texts keep as one character.
+  const normalized = query
+    .normalize('NFKC')
+    .replace(/\u0e4d\u0e32/gu, '\u0e33')
+    .replace(/\u0ecd\u0eb2/gu, '\u0eb3')
+    .trim()
+    .replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
   if (new TextEncoder().encode(normalized).length > maxBytes) {
@@ -1730,23 +1747,35 @@ function parseKnoloSearch(query: string): {
   const terms: KnowledgeTextQueryTermV1[] = [];
   const seen = new Set<string>();
   for (const token of tokens) {
-    if (!token.phrase && token.text === 'or') {
+    if (!token.phrase && !token.substring && token.text === 'or') {
       mode = 'any';
       continue;
     }
-    if (
-      !token.phrase &&
-      (token.text.length < MIN_SEARCH_TERM_LENGTH ||
-        SEARCH_STOPWORDS.has(token.text))
-    ) {
-      continue;
-    }
+    if (!token.phrase && isDroppedTerm(token.text)) continue;
     const key = `${token.phrase ? '1' : '0'}\0${token.text}`;
     if (seen.has(key)) continue;
     seen.add(key);
     terms.push(token);
   }
   return { mode, terms };
+}
+
+function isDroppedTerm(text: string): boolean {
+  return (
+    !UNSPACED_RUN_RE.test(text) &&
+    (text.length < MIN_SEARCH_TERM_LENGTH || SEARCH_STOPWORDS.has(text))
+  );
+}
+
+function trimSearchWord(word: string): string {
+  return word
+    .replace(SEARCH_LEADING_PUNCTUATION, '')
+    .replace(SEARCH_TRAILING_PUNCTUATION, '');
+}
+
+/** Pairs of neighbours: 영수증 gives 영수 and 수증. */
+function neighbourPairs(units: string[]): string[] {
+  return units.slice(1).map((unit, index) => units[index] + unit);
 }
 
 function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
@@ -1756,13 +1785,32 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   const pushWord = (): void => {
     // Sentence punctuation around an unquoted word is not part of the term:
     // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
-    const text = word
-      .replace(/\s+/gu, ' ')
-      .trim()
-      .replace(SEARCH_LEADING_PUNCTUATION, '')
-      .replace(SEARCH_TRAILING_PUNCTUATION, '');
+    const text = trimSearchWord(word.replace(/\s+/gu, ' ').trim());
     word = '';
-    if (text) tokens.push({ text, phrase: false });
+    if (!UNSPACED_RUN_RE.test(text)) {
+      if (text) tokens.push({ text, phrase: false });
+      return;
+    }
+    const texts: string[] = [];
+    let units: string[] = [];
+    for (const part of text.split(UNSPACED_RUN_RE)) {
+      if (UNSPACED_RUN_RE.test(part)) {
+        units.push(...(part.match(UNSPACED_UNIT_RE) ?? []));
+      } else if (/^\p{N}+$/u.test(part)) {
+        // A number belongs to its counter: `30일`, `第3章`, `4분기`.
+        units.push(part);
+      } else if (part) {
+        // `JavaScriptの設定` has a spaced word next to unspaced text.
+        texts.push(...neighbourPairs(units));
+        texts.push(...part.split(CJK_PUNCTUATION).map(trimSearchWord));
+        units = [];
+      }
+    }
+    texts.push(...neighbourPairs(units));
+    // `茶` and `B형` have only short parts, so the word itself is the term.
+    const kept = texts.filter((term) => term !== 'or' && !isDroppedTerm(term));
+    for (const term of kept.length ? kept : [text.replace(OUTER_MARKS, '')])
+      tokens.push({ text: term, phrase: false, substring: true });
   };
   while (cursor < query.length) {
     const char = query[cursor] ?? '';
@@ -1799,7 +1847,13 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
         );
       }
       const text = phrase.replace(/\s+/gu, ' ').trim();
-      if (text) tokens.push({ text, phrase: true });
+      if (text) {
+        tokens.push(
+          UNSPACED_RUN_RE.test(text)
+            ? { text, phrase: true, substring: true }
+            : { text, phrase: true }
+        );
+      }
       continue;
     }
     if (/\s/u.test(char)) {
