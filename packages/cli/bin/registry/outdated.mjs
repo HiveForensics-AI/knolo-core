@@ -4,6 +4,7 @@ import {
   resolveRegistryUrl,
 } from './config.mjs';
 import { optionalHubHeaders } from './commands.mjs';
+import { RegistryError } from './errors.mjs';
 import { getJson } from './http.mjs';
 import { LOCKFILE_NAME, lockfilePath, readLockfile } from './lockfile.mjs';
 import { parsePackName } from './specs.mjs';
@@ -44,11 +45,31 @@ export async function runHubOutdated(
       pinned.publisher,
       pinned.slug,
     ]);
-    const body = await getJson(url, { fetchImpl, headers });
+    const pin = { version: pinned.version, sha256: pinned.sha256 };
+    let body;
+    try {
+      body = await getJson(url, { fetchImpl, headers });
+    } catch (error) {
+      // Only a missing pack is local to this lookup. Do not retry a failing Hub.
+      if (
+        !flags.keepGoing ||
+        !(error instanceof RegistryError) ||
+        ![404, 410].includes(error.status)
+      )
+        throw error;
+      rows.push({
+        name,
+        pinned: pin,
+        latest: null,
+        status: 'unavailable',
+        httpStatus: error.status,
+      });
+      continue;
+    }
     const latest = latestFromBody(name, body);
     rows.push({
       name,
-      pinned: { version: pinned.version, sha256: pinned.sha256 },
+      pinned: pin,
       latest: { version: latest.version, sha256: latest.sha256 },
       status: classifyPin(pinned, latest),
     });
@@ -60,6 +81,8 @@ export async function runHubOutdated(
     const visible = rows.filter((row) => row.status !== 'current');
     if (visible.length > 0) print(renderTable(visible));
   }
+  if (rows.some((row) => row.status === 'unavailable'))
+    return { exitCode: 2, report };
   return {
     exitCode: rows.every((row) => row.status === 'current') ? 0 : 1,
     report,
@@ -150,8 +173,10 @@ function renderTable(rows) {
   const body = rows.map((row) => [
     row.name,
     row.pinned.version,
-    row.latest.version,
-    row.status,
+    row.latest?.version ?? '-',
+    row.status === 'unavailable'
+      ? `unavailable (${row.httpStatus})`
+      : row.status,
   ]);
   const widths = header.map((label, index) => {
     let width = label.length;
@@ -172,6 +197,12 @@ function parseOutdatedArgs(args) {
   const flags = {};
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg === '--keep-going') {
+      if (flags.keepGoing)
+        throw new Error(`Duplicate flag for outdated: ${arg}`);
+      flags.keepGoing = true;
+      continue;
+    }
     if (arg === '--json') {
       flags.json = true;
       continue;
@@ -188,7 +219,9 @@ function parseOutdatedArgs(args) {
     }
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
-    throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
+    throw new Error(
+      'Usage: knolo outdated [--json] [--registry <url>] [--keep-going]'
+    );
   }
   return flags;
 }
