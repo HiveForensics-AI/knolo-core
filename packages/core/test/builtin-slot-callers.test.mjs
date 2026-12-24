@@ -13,7 +13,7 @@ import {
 import { cegBindingId } from '../dist/experimental/kar/authoring/ids.js';
 import { interpretCegSource } from '../dist/experimental/kar/authoring/model.js';
 import { frontierRoot } from '../dist/experimental/kar/closure.js';
-import { prepareImage } from '../dist/experimental/kar/graph.js';
+import { prepareGraph, prepareImage } from '../dist/experimental/kar/graph.js';
 import {
   createKarProjectionSession,
   evaluateKar,
@@ -66,17 +66,15 @@ const projection = {
   version: 1,
   evidence: [{ id: 'a', text: 'Alpha evidence' }],
 };
-const session = createKarProjectionSession({
-  image: projection,
-  graph: {
-    version: 1,
-    knowledgeRoot: prepareImage(projection).knowledgeRoot,
-    provenance: { producer: 'test' },
-    nodes: [{ id: 'n' }],
-    relations: [],
-    bindings: [],
-  },
-});
+const graph = {
+  version: 1,
+  knowledgeRoot: prepareImage(projection).knowledgeRoot,
+  provenance: { producer: 'test' },
+  nodes: [{ id: 'n' }],
+  relations: [],
+  bindings: [],
+};
+const session = createKarProjectionSession({ image: projection, graph });
 const callers = {
   'buildPack document': [doc, (value) => buildPack([value])],
   'buildClaimGraph document': [doc, (value) => buildClaimGraph([value])],
@@ -93,6 +91,12 @@ const callers = {
   ],
   frontierRoot: [perFrontier([]), frontierRoot],
   interpretCegSource: [{}, (value) => interpretCegSource(value, {})],
+  prepareGraph: [graph, prepareGraph],
+  'prepareGraph node': [
+    { id: 'n' },
+    (value) => prepareGraph({ ...graph, nodes: [value] }),
+  ],
+  prepareImage: [projection, prepareImage],
   resolveEvidenceSelector: [
     { source: 'doc.md' },
     (value) => resolveEvidenceSelector(value, catalog, 'evidence.a'),
