@@ -11,8 +11,9 @@ records are written locally and can be replayed against the mounted image.
 receipt retention; the oldest Knolo receipts are removed before a new receipt
 is written.
 
-The package requires an OpenClaw host compatible with its declared plugin API
-range and Node 24.16 or newer. The plugin never downloads images during an
+The package requires OpenClaw 2026.10.1 or newer and Node 24.16 or newer. Older
+hosts do not tell a plugin which agent calls it, so every Knolo tool would stay
+hidden there. The plugin never downloads images during an
 agent turn; install and pin Hub artifacts before configuring a mount.
 
 The host-agnostic pin, policy, and receipt service lives in

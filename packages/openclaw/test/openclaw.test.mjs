@@ -311,3 +311,16 @@ test('manifest requires auditDir to match the runtime schema', async () => {
   );
   assert.equal(manifest.configSchema.required.includes('auditDir'), true);
 });
+
+test('the package asks for a host that names the calling agent', async () => {
+  const { openclaw, peerDependencies } = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  );
+  // The first OpenClaw release with toolContext.memoryAudience. Without it
+  // callerFromToolContext returns undefined and no tool is offered.
+  const first = '2026.10.1';
+  assert.equal(openclaw.build.openclawVersion, first);
+  assert.equal(openclaw.compat.minGatewayVersion, first);
+  assert.equal(openclaw.compat.pluginApi, `>=${first} <2027.0.0`);
+  assert.equal(peerDependencies.openclaw, openclaw.compat.pluginApi);
+});
