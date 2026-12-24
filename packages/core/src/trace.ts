@@ -54,7 +54,9 @@ const VALID_TRACE_EVENT_TYPES = new Set<TraceEventV1['type']>([
 const ISO_TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
-const MAX_TRACE_PAYLOAD_DEPTH = 32;
+// Tool results can be deep, such as reply threads and syntax trees. The limit
+// only keeps the recursive copy below from overflowing the call stack.
+const MAX_TRACE_PAYLOAD_DEPTH = 1_024;
 
 const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
 const EXOTIC_TO_STRING = Object.prototype.toString;
@@ -178,6 +180,7 @@ function snapshotNestedValue(
   value: unknown,
   label: string,
   seen: Set<object>,
+  copies: Map<object, { copy: unknown; depth: number }>,
   depth: number
 ): unknown {
   if (depth > MAX_TRACE_PAYLOAD_DEPTH) {
@@ -201,6 +204,11 @@ function snapshotNestedValue(
       `Trace event ${label} must not contain circular references.`
     );
   }
+  // Copy a shared part once: 40 levels that each hold the next one twice would
+  // otherwise need 2^40 copies. Deeper down it is copied again, so that the
+  // depth limit still counts every level.
+  const shared = copies.get(value);
+  if (shared && shared.depth >= depth) return shared.copy;
   let isArr: boolean;
   try {
     isArr = Array.isArray(value);
@@ -233,8 +241,9 @@ function snapshotNestedValue(
             `Trace event ${label} array mutated during snapshot.`
           );
         }
-        out.push(snapshotNestedValue(item, label, seen, depth + 1));
+        out.push(snapshotNestedValue(item, label, seen, copies, depth + 1));
       }
+      copies.set(arr, { copy: out, depth });
       return out;
     } finally {
       seen.delete(arr);
@@ -253,9 +262,10 @@ function snapshotNestedValue(
       defineOwnData(
         out,
         key,
-        snapshotNestedValue(value[key], label, seen, depth + 1)
+        snapshotNestedValue(value[key], label, seen, copies, depth + 1)
       );
     }
+    copies.set(value, { copy: out, depth });
     return out;
   } finally {
     seen.delete(value);
@@ -269,10 +279,13 @@ function snapshotPlainPayload(
   if (!isPlainObject(value)) {
     throw new Error(`Trace event ${label} must be a plain object.`);
   }
-  return snapshotNestedValue(value, label, new Set(), 0) as Record<
-    string,
-    unknown
-  >;
+  return snapshotNestedValue(
+    value,
+    label,
+    new Set(),
+    new Map(),
+    0
+  ) as Record<string, unknown>;
 }
 
 function formatValue(value: unknown): string {
