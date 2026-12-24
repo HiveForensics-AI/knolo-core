@@ -422,6 +422,10 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+A source folder is read with its subfolders, except `node_modules`, `dist`,
+`.git`, `.dfx`, `.cargo-target`, and Python virtual environments (folders
+with a `pyvenv.cfg` file).
+
 ---
 
 ## 🧠 Agent Features
