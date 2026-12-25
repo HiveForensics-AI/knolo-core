@@ -7,14 +7,17 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -3281,6 +3284,113 @@ test('semantic:validate succeeds for matching pack/model and fails on mismatch',
       ),
     /Semantic model mismatch/
   );
+});
+
+test('query --semantic orders the hits with the sidecar', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-query-'));
+  const file = (name, text) => writeFileSync(path.join(cwd, name), text);
+  mkdirSync(path.join(cwd, 'docs'));
+  file('docs/sockets.md', 'Sockets keep a connection open for a chat.');
+  file('docs/chat.md', 'Chat with the team. The team chat is open to all.');
+  file('docs/lunch.md', 'The kitchen serves lunch at noon.');
+  file(
+    'knolo.config.json',
+    JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: './docs' }],
+      output: { path: './dist/knowledge.knolo' },
+    })
+  );
+
+  // A model for which "browser" is close to the text about sockets.
+  const requests = [];
+  let dimension = 2;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const { model, input } = JSON.parse(body);
+    requests.push({ model, input });
+    const embeddings = input.map((text) =>
+      (/browser|socket/i.test(text) ? [1, 0, 0] : [0, 1, 0]).slice(0, dimension)
+    );
+    response.end(JSON.stringify({ embeddings }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const endpoint = ['--endpoint', `http://127.0.0.1:${server.address().port}`];
+
+  const knolo = async (...args) => {
+    const child = spawn(process.execPath, [cliPath, ...args], { cwd });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (chunk) => (output += chunk));
+    const [status] = await once(child, 'close');
+    return { status, output };
+  };
+  const query = async (...args) => {
+    const { status, output } = await knolo('query', ...args, '--json');
+    assert.equal(status, 0, output);
+    return JSON.parse(output);
+  };
+  const sources = ({ hits }) => hits.map(({ source }) => path.basename(source));
+
+  await knolo('build');
+  const question = 'open chat in the browser';
+  const missing = await knolo('query', question, '--semantic', ...endpoint);
+  assert.equal(missing.status, 1);
+  assert.match(
+    missing.output,
+    /no semantic sidecar at dist\/knowledge\.knolo\.semantic\.json.*knolo semantic:index/i
+  );
+
+  await knolo('semantic:index', '--model', 'tiny', ...endpoint);
+  requests.length = 0;
+  const lexical = await query(question);
+  assert.deepEqual(sources(lexical), ['chat.md', 'sockets.md', 'lunch.md']);
+  assert.equal(lexical.semantic, undefined);
+  assert.deepEqual(requests, []);
+
+  const semantic = await query(question, '--semantic', ...endpoint);
+  assert.deepEqual(sources(semantic), ['sockets.md', 'chat.md', 'lunch.md']);
+  assert.equal(semantic.semantic.modelId, 'tiny');
+  assert.deepEqual(requests, [{ model: 'tiny', input: [question] }]);
+
+  // A sidecar in another place, and a receipt that can be checked offline.
+  renameSync(
+    path.join(cwd, 'dist/knowledge.knolo.semantic.json'),
+    path.join(cwd, 'vectors.json')
+  );
+  const sidecar = ['--sidecar', 'vectors.json', ...endpoint];
+  const receipt = ['--receipt', 'receipt.json'];
+  const moved = await query(question, ...sidecar, ...receipt);
+  assert.deepEqual(sources(moved), sources(semantic));
+  const pack = ['--pack', 'dist/knowledge.knolo'];
+  const explained = await knolo('explain', 'receipt.json', ...pack);
+  assert.match(explained.output, /"verified": true/);
+
+  dimension = 3;
+  const other = await knolo('query', question, ...sidecar);
+  assert.equal(other.status, 1);
+  assert.match(other.output, /3 dimensions.*2/);
+
+  file('docs/sockets.md', 'Sockets are gone.');
+  await knolo('build');
+  const stale = await knolo('query', question, ...sidecar);
+  assert.equal(stale.status, 1);
+  assert.match(stale.output, /made for another build.*knolo semantic:index/);
+
+  const packBytes = readFileSync(path.join(cwd, 'dist/knowledge.knolo'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const { image } = await core.migrateV4ToV5(packBytes);
+  writeFileSync(path.join(cwd, 'image.v5'), image);
+  const v5 = await knolo('query', question, '--semantic', '--pack', 'image.v5');
+  assert.match(v5.output, /--semantic works with V4 packs/);
+
+  const lonely = await knolo('query', question, ...endpoint);
+  assert.match(lonely.output, /--endpoint needs --semantic/);
+  await assert.doesNotReject(query(question));
 });
 
 test('semantic:inspect and semantic:validate show usage without --sidecar', () => {
