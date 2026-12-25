@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
 import {
   KnowledgeSyncReplayCacheV1,
   canonicalCbor,
@@ -98,7 +96,16 @@ test('V5 sync exchanges accept a transport whose methods are on its class', asyn
       ),
     /Malformed V5 sync image transport/
   );
-  const foreign = runInNewContext('Object.prototype.request = () => {}; ({})');
+  // The last object of a prototype chain is where Object.prototype is, of this
+  // realm or of another one. A method there is not one of a class.
+  let called = 0;
+  const lastPrototype = Object.assign(Object.create(null), {
+    request: () => {
+      called += 1;
+      return encodeKnowledgeSyncResponseV1(response);
+    },
+  });
+  const inherited = Object.create(lastPrototype);
   let reads = 0;
   const unreadable = new Proxy(new HttpTransport(), {
     getPrototypeOf(target) {
@@ -106,36 +113,13 @@ test('V5 sync exchanges accept a transport whose methods are on its class', asyn
       return Object.getPrototypeOf(target);
     },
   });
-  for (const malformed of [{}, foreign, unreadable]) {
+  for (const malformed of [{}, inherited, unreadable]) {
     await assert.rejects(
       () => exchangeKnowledgeSyncOverTransportV5(request, options(malformed)),
       /Malformed V5 sync transport/
     );
   }
-});
-
-test('V5 sync exchanges do not take a transport method from a polluted Object.prototype', () => {
-  // In a process of its own, so that this one keeps its Object.prototype.
-  const script = `
-    import { KnowledgeSyncReplayCacheV1, exchangeKnowledgeSyncOverTransportV5 }
-      from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)};
-    const options = {
-      now: 1,
-      resolveKey: () => undefined,
-      verifySignature: () => false,
-      replayCache: new KnowledgeSyncReplayCacheV1(),
-      transport: {},
-    };
-    let called = 0;
-    Object.defineProperty(Object.prototype, 'request', {
-      configurable: true,
-      get: () => () => { called += 1; },
-    });
-    const error = await exchangeKnowledgeSyncOverTransportV5({}, options).catch((error) => error);
-    process.stdout.write(called + ' ' + error.message);
-  `;
-  const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-  assert.equal(output, '0 Malformed V5 sync transport.');
+  assert.equal(called, 0);
 });
 
 test('V5 replay state is canonical and durably recoverable', () => {
