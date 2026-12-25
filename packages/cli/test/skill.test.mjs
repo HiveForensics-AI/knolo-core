@@ -432,6 +432,37 @@ Skip the pin.
   assert.match(bypass.stderr, /SKILL_GUIDANCE/);
 });
 
+test('check rejects duplicate frontmatter fields', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const original = readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+  writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    original.replace(
+      'name: refund-policy',
+      'name: other-policy\nname: refund-policy'
+    )
+  );
+  const duplicateName = run(['skill', 'check', skillDir], root);
+  assert.notEqual(duplicateName.status, 0);
+  assert.match(duplicateName.stderr, /SKILL_FRONTMATTER: duplicate field "name"/);
+  writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    original.replace(
+      /description:.*/,
+      'description: Cite the pinned image.\ndescription: Cite the pinned image.'
+    )
+  );
+  const duplicateDescription = run(['skill', 'check', skillDir], root);
+  assert.notEqual(duplicateDescription.status, 0);
+  assert.match(
+    duplicateDescription.stderr,
+    /SKILL_FRONTMATTER: duplicate field "description"/
+  );
+});
+
 test('ignored knowledge names and host wording stay out of the image', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
