@@ -11,6 +11,7 @@ extracting claims and declaring the evidence relations it wants checked.
 ```ts
 import {
   evaluateEvidenceGateV1,
+  findEvidenceReferencesV1,
   verifyEvidenceGateV1,
 } from '@knolo/evidence-gate';
 
@@ -30,15 +31,10 @@ const result = evaluateEvidenceGateV1({
       id: 'refund-window',
       text: 'Refunds are available within 30 days.',
       modality: 'fact',
-      evidence: [
-        {
-          objectId,
-          sourceDigest,
-          start: 0,
-          end: 34,
-          relation: 'supports',
-        },
-      ],
+      evidence: findEvidenceReferencesV1(
+        image,
+        'Refunds are available within 30 days.'
+      ),
     },
   ],
 });
@@ -46,11 +42,23 @@ const result = evaluateEvidenceGateV1({
 verifyEvidenceGateV1(result, {/* the same request */});
 ```
 
-For a file-based workflow, the package also includes `evidence-gate check` and
-`evidence-gate explain`. The request JSON contains `principal`, `policy`, and
-`claims`; the V5 image is passed separately so the CLI can verify its bytes.
+An evidence reference has an `objectId`, a `sourceDigest`, a `start` and `end` in
+UTF-8 bytes, and a `relation`: `supports`, `contradicts`, or `qualifies`.
+`findEvidenceReferencesV1` returns one for each place in the image that holds
+the quote. Case and punctuation must match. Any whitespace matches any other,
+so a quote is also found where the source breaks the line. Pass
+`{ objectId, relation }` to search one object or to set another relation. When
+you already know the range, `evidenceSourceDigestV1(image, objectId)` returns
+the `sourceDigest`. It is not the object id or the SHA-256 of the text.
+
+For a file-based workflow, the package also includes `evidence-gate cite`,
+`evidence-gate check`, and `evidence-gate explain`. `cite` prints the `evidence`
+array for a claim, and fails when the quote is not in the image. The request
+JSON contains `principal`, `policy`, and `claims`; the V5 image is passed
+separately so the CLI can verify its bytes.
 
 ```bash
+evidence-gate cite --image knowledge.v5 --quote "Refunds are available within 30 days."
 evidence-gate check --image knowledge.v5 --request request.json --out result.json
 evidence-gate explain --image knowledge.v5 --request request.json --result result.json
 ```
