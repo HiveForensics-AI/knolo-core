@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {
+import fs, {
   existsSync,
   lstatSync,
   mkdirSync,
@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -197,6 +198,80 @@ test('recoverStaleWriterLeaseV5 can recover with acquire({ recoverStale }) over 
       1
     );
     assert.equal(recovered.snapshot().token, 'two');
+  });
+});
+
+// Other processes own these leases in real use, so a lease can change hands
+// between two file system calls of one acquire. `afterRefusal` and `beforeRetry`
+// run at those points, once each, while `run` acquires the lease.
+function withLeaseChanges({ beforeRetry, afterRefusal }, run) {
+  const { linkSync } = fs;
+  let refused = 0;
+  let nested = false;
+  const change = (step) => {
+    nested = true;
+    try {
+      step?.();
+    } finally {
+      nested = false;
+    }
+  };
+  fs.linkSync = (from, to) => {
+    if (nested) return linkSync(from, to);
+    if (refused === 1) change(beforeRetry);
+    try {
+      return linkSync(from, to);
+    } catch (error) {
+      refused += 1;
+      if (refused === 1) change(afterRefusal);
+      throw error;
+    }
+  };
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    fs.linkSync = linkSync;
+    syncBuiltinESMExports();
+  }
+}
+
+test('a writer takes the lease when its holder releases it right after the refusal', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  const acquire = (ownerId, options) => {
+    const lease = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId,
+      ttlMs: 50,
+      now: () => 10,
+      publication: 'hardlink',
+      ...options,
+    });
+    held.push(lease);
+    return lease;
+  };
+  withCleanup(directory, held, () => {
+    const first = acquire('a');
+    withLeaseChanges({ afterRefusal: () => first.release() }, () => {
+      assert.equal(acquire('b').snapshot().ownerId, 'b');
+    });
+    assert.equal(records(directory).length, 1);
+
+    // A third writer may take the released path first.
+    for (const [options, message] of [
+      [{}, /already held by c/],
+      [{ recoverStale: true }, /still active until 60/],
+    ]) {
+      const holder = held.at(-1);
+      withLeaseChanges(
+        {
+          afterRefusal: () => holder.release(),
+          beforeRetry: () => acquire('c'),
+        },
+        () => assert.throws(() => acquire('d', options), message)
+      );
+      assert.equal(records(directory).length, 1);
+    }
   });
 });
 
