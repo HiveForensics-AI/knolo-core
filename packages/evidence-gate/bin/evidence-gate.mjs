@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   evaluateEvidenceGateV1,
   explainEvidenceGateV1,
+  findEvidenceReferencesV1,
   verifyEvidenceGateV1,
 } from '../dist/index.js';
 
@@ -14,13 +15,19 @@ function usage() {
   console.log(`Evidence Gate CLI
 
 Usage:
+  evidence-gate cite --image <image.v5> --quote <text> [--object <id>] [--relation supports|contradicts|qualifies] [--out <evidence.json>]
   evidence-gate check --image <image.v5> --request <request.json> [--out <result.json>]
   evidence-gate explain --image <image.v5> --request <request.json> --result <result.json>
   evidence-gate help | --help | -h
 
+cite prints the evidence array for a claim: one entry for each place in the
+image that holds the quote.
+
 The request JSON contains principal, policy, and structured claims. The image
 is supplied separately and is always verified from its bytes.`);
 }
+
+const CITE_OPTIONS = ['--quote', '--object', '--relation'];
 
 function parseArgs(args) {
   const positional = [];
@@ -34,7 +41,8 @@ function parseArgs(args) {
       arg === '--image' ||
       arg === '--request' ||
       arg === '--result' ||
-      arg === '--out'
+      arg === '--out' ||
+      CITE_OPTIONS.includes(arg)
     ) {
       const value = args[++i];
       // A following option is not a value: `--out --result` must not write
@@ -80,12 +88,26 @@ function writeOrPrint(value, out) {
   else console.log(json);
 }
 
+function cite(image, flags) {
+  for (const name of ['request', 'result'])
+    if (flags[name] !== undefined)
+      throw new Error(`--${name} is not valid for cite.`);
+  if (!flags.quote) throw new Error('--quote is required.');
+  const evidence = findEvidenceReferencesV1(image, flags.quote, {
+    ...(flags.object === undefined ? {} : { objectId: flags.object }),
+    ...(flags.relation === undefined ? {} : { relation: flags.relation }),
+  });
+  if (evidence.length === 0)
+    throw new Error('The quote was not found in the image.');
+  return evidence;
+}
+
 export function runEvidenceGate(args) {
   const { positional, flags, help, repeated } = parseArgs(args);
   const command = positional[0];
   if (!command) {
     if (help || Object.keys(flags).length === 0) return { help: true };
-    throw new Error('Missing command. Expected check, explain, or help.');
+    throw new Error('Missing command. Expected cite, check, explain, or help.');
   }
   if (command === 'help') {
     if (positional.length > 1)
@@ -94,7 +116,7 @@ export function runEvidenceGate(args) {
       throw new Error('help does not accept options.');
     return { help: true };
   }
-  if (command !== 'check' && command !== 'explain')
+  if (command !== 'cite' && command !== 'check' && command !== 'explain')
     throw new Error(`Unknown command: ${command}.`);
   if (help) {
     if (positional.length > 1)
@@ -102,11 +124,14 @@ export function runEvidenceGate(args) {
     return { help: true };
   }
   const image = Uint8Array.from(readFileSync(required(flags, 'image')));
-  const request = readRequest(required(flags, 'request'), image);
   let output;
-  if (command === 'check') {
+  if (command === 'cite') {
+    output = { value: cite(image, flags), out: flags.out };
+  } else if (command === 'check') {
+    const request = readRequest(required(flags, 'request'), image);
     output = { value: evaluateEvidenceGateV1(request), out: flags.out };
   } else {
+    const request = readRequest(required(flags, 'request'), image);
     const result = readJson(required(flags, 'result'));
     verifyEvidenceGateV1(result, request);
     output = { value: explainEvidenceGateV1(result, request), out: flags.out };
@@ -119,6 +144,9 @@ export function runEvidenceGate(args) {
     throw new Error(`${repeated} was given more than once.`);
   if (command === 'check' && flags.result !== undefined)
     throw new Error('--result is only valid for explain.');
+  for (const option of CITE_OPTIONS)
+    if (command !== 'cite' && flags[option.slice(2)] !== undefined)
+      throw new Error(`${option} is only valid for cite.`);
   if (positional.length > 1)
     throw new Error(`Unexpected argument: ${positional[1]}.`);
   return output;

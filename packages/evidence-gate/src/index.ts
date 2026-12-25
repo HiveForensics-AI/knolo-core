@@ -15,6 +15,12 @@ export type EvidenceGateClaimModalityV1 =
 export type EvidenceGateEvidenceRelationV1 =
   'supports' | 'contradicts' | 'qualifies';
 
+const EVIDENCE_RELATIONS: readonly EvidenceGateEvidenceRelationV1[] = [
+  'supports',
+  'contradicts',
+  'qualifies',
+];
+
 export type EvidenceGateEvidenceReferenceV1 = {
   objectId: string;
   sourceDigest: string;
@@ -241,6 +247,62 @@ export function evidenceSpanTextV1(
   }
 }
 
+/**
+ * Find a quote in an image and return a claim evidence reference for each
+ * place. Any whitespace in the quote matches any whitespace in the text, so a
+ * sentence is also found where the source breaks the line.
+ */
+export function findEvidenceReferencesV1(
+  image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  quote: string,
+  options: {
+    objectId?: string;
+    relation?: EvidenceGateEvidenceRelationV1;
+  } = {}
+): EvidenceGateEvidenceReferenceV1[] {
+  if (typeof quote !== 'string' || !quote.trim())
+    throw new Error('Evidence Gate quote must be non-empty text.');
+  const relation = options.relation ?? 'supports';
+  if (!EVIDENCE_RELATIONS.includes(relation))
+    throw new Error(
+      `Unsupported Evidence Gate evidence relation: ${relation}.`
+    );
+  const { objects } = resolveImage(image);
+  const selected =
+    options.objectId === undefined
+      ? objects
+      : objects.filter((object) => object.id === options.objectId);
+  if (options.objectId !== undefined && selected.length === 0)
+    throw new Error(`Unknown Knowledge Image object: ${options.objectId}.`);
+  const pattern = quote
+    .trim()
+    .split(/\s+/u)
+    .map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/gu, '\\$&'))
+    .join('\\s+');
+  return selected.flatMap((object) => {
+    let text: string;
+    try {
+      // Keep a byte order mark, or every offset after it would be 3 too low.
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        object.bytes
+      );
+    } catch {
+      return [];
+    }
+    const bytes = (part: string) => new TextEncoder().encode(part).length;
+    return [...text.matchAll(new RegExp(pattern, 'gu'))].map((match) => {
+      const start = bytes(text.slice(0, match.index));
+      return {
+        objectId: object.id,
+        sourceDigest: sourceDigest(object),
+        start,
+        end: start + bytes(match[0]),
+        relation,
+      };
+    });
+  });
+}
+
 function resolveImage(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): KnowledgeImageV5 {
@@ -387,7 +449,7 @@ function validateReference(
     !reference.objectId
   )
     throw new Error('Evidence Gate evidence objectId must be non-empty.');
-  if (!['supports', 'contradicts', 'qualifies'].includes(reference.relation))
+  if (!EVIDENCE_RELATIONS.includes(reference.relation))
     throw new Error(
       `Unsupported Evidence Gate evidence relation: ${reference.relation}.`
     );
