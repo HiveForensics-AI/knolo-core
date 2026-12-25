@@ -50,7 +50,8 @@ export function diversifyAndDedupe(
     !Object.is(rawThreshold, -0)
       ? rawThreshold
       : 0.92;
-  const pool: HitLike[] = [];
+  // maxSim covers the first `compared` kept hits, so each pair is compared once.
+  const pool: Array<{ hit: HitLike; maxSim: number; compared: number }> = [];
   const hitsLen = hits.length;
   for (let i = 0; i < hitsLen; i += 1) {
     if (!hasOwn(hits, i)) continue;
@@ -66,38 +67,47 @@ export function diversifyAndDedupe(
     ) {
       continue;
     }
-    pool.push(h);
+    pool.push({ hit: h, maxSim: 0, compared: 0 });
   }
-  pool.sort((a, b) => b.score - a.score || a.blockId - b.blockId);
+  pool.sort(
+    (a, b) => b.hit.score - a.hit.score || a.hit.blockId - b.hit.blockId
+  );
   const kept: HitLike[] = [];
 
   while (pool.length && kept.length < limit) {
     // compute MMR for current pool against kept
     let bestIdx = -1;
     let bestMMR = -Infinity;
-    for (let i = 0; i < pool.length; i++) {
-      const h = pool[i];
-      let maxSim = 0;
+    let i = 0;
+    while (i < pool.length) {
+      const candidate = pool[i];
+      const h = candidate.hit;
+      // Similarity only lowers MMR and the pool is in score order, so neither
+      // this hit nor any later one can beat the best so far.
+      if (bestIdx !== -1 && bestMMR >= safeLambda * h.score) break;
       let duplicate = false;
-      for (const s of kept) {
-        const v = sim(h, s);
+      while (!duplicate && candidate.compared < kept.length) {
+        const v = sim(h, kept[candidate.compared]);
+        candidate.compared += 1;
         if (!Number.isFinite(v)) continue;
-        if (v > maxSim) maxSim = v;
-        if (v >= threshold) {
-          duplicate = true;
-          break;
-        }
+        if (v > candidate.maxSim) candidate.maxSim = v;
+        duplicate = v >= threshold;
       }
-      // skip near-duplicates
-      if (duplicate) continue;
-      const mmr = safeLambda * h.score - (1 - safeLambda) * maxSim;
+      // A near-duplicate of a kept hit stays one, so drop it.
+      if (duplicate) {
+        pool.splice(i, 1);
+        continue;
+      }
+      const mmr =
+        safeLambda * h.score - (1 - safeLambda) * candidate.maxSim;
       if (bestIdx === -1 || mmr > bestMMR) {
         bestMMR = mmr;
         bestIdx = i;
       }
+      i += 1;
     }
     if (bestIdx === -1) break;
-    kept.push(pool.splice(bestIdx, 1)[0]);
+    kept.push(pool.splice(bestIdx, 1)[0].hit);
   }
 
   return kept;
