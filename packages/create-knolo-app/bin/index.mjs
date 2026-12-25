@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -16,14 +17,16 @@ function validateName(name) {
   return /^[a-z0-9][a-z0-9-_]*$/i.test(name);
 }
 
-function scaffold(projectName) {
+async function scaffold(projectName) {
   const destination = path.resolve(process.cwd(), projectName);
   if (existsSync(destination)) {
     throw new Error(`Target directory already exists: ${projectName}`);
   }
 
   mkdirSync(destination, { recursive: true });
-  cpSync(TEMPLATE_DIR, destination, { recursive: true });
+  // cpSync() on Windows misreads non-ASCII paths: Node exits without an error,
+  // or the files land in another folder. The promise version does not.
+  await cp(TEMPLATE_DIR, destination, { recursive: true });
   // npm omits .gitignore from the tarball. Restore its name in the app.
   renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
 
@@ -41,7 +44,17 @@ function scaffold(projectName) {
   console.log('  npm run knolo:build\n');
 }
 
-function main() {
+// A Proxy or a getter on the thrown value can throw a second, raw error.
+function errorText(error) {
+  try {
+    const message = error?.message;
+    return typeof message === 'string' ? message : String(error);
+  } catch {
+    return 'the app could not be created.';
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2);
   if (args.length !== 1 || args[0] === '--help' || args[0] === '-h') {
     printUsage();
@@ -55,11 +68,11 @@ function main() {
   }
 
   try {
-    scaffold(projectName);
+    await scaffold(projectName);
   } catch (error) {
-    console.error(`Error: ${error.message}`);
+    console.error(`Error: ${errorText(error)}`);
     process.exit(1);
   }
 }
 
-main();
+await main();
