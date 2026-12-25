@@ -415,6 +415,15 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
+`knolo build` and `knolo icp build-pack` read `.md`, `.mdx`, `.markdown`,
+`.rst`, `.ipynb`, `.txt`, and `.json` files. MDX and reStructuredText are
+indexed as text, so imports, component tags, and directives stay searchable.
+Other files are left out.
+
+A Jupyter notebook (`.ipynb`) is indexed as the text of its cells, with code in
+fenced blocks. Outputs and metadata are left out. A notebook that is not valid
+version 4 JSON stops the build with its name.
+
 `knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
 IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
 IDs and the order of tied search hits independent of the build machine's
