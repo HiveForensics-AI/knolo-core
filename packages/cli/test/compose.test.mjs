@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { authorityKeyringRootV1, createKnowledgeImageV5 } from '../../core/dist/index.js';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -258,6 +259,40 @@ test('compose verify supports directory --member overrides and checks nested com
     assert.match(tamperedNested.stdout, /COMPOSITION_DIGEST_MISMATCH/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose cleans up a domain pack under a non-ASCII temp folder', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-temp-'));
+  try {
+    const domainDir = path.resolve(process.cwd(), '../../domains/contracts');
+    writeFileSync(path.join(dir, 'members.json'), JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [{ alias: 'rules', kind: 'domain-pack', path: domainDir }],
+    }));
+    for (const [index, name] of ['홍길동', 'é'].entries()) {
+      const temp = path.join(dir, name);
+      await mkdir(temp);
+      const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp };
+      const created = spawnSync(
+        process.execPath,
+        [cliPath, 'compose', 'create', '--members', 'members.json', '--out', `out-${index}`],
+        { cwd: dir, encoding: 'utf8', env }
+      );
+      assert.equal(created.status, 0, created.stderr || created.stdout);
+      assert.deepEqual(await readdir(temp), []);
+      const verified = spawnSync(
+        process.execPath,
+        [cliPath, 'compose', 'verify', `out-${index}`],
+        { cwd: dir, encoding: 'utf8', env }
+      );
+      assert.equal(verified.status, 0, verified.stderr || verified.stdout);
+      assert.deepEqual(await readdir(temp), []);
+    }
+  } finally {
+    // rmSync() has the same path problem, so use the promise version.
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
