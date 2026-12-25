@@ -57,3 +57,27 @@ test('memory cortex validates plain options/provenance, single-read confidence, 
   assert.equal(linked.link.confidence, 0.8);
   assert.equal(linked.op.confidence, 0.8);
 });
+
+test('createCortex starts empty when a host has no stored log yet', () => {
+  // What `JSON.parse(localStorage.getItem(key))` returns before the first save.
+  const stored = new Map();
+  const load = () => JSON.parse(stored.get('memory') ?? 'null');
+  const first = createCortex({ actor: 'app', now: () => 7, log: load() });
+  assert.deepEqual(first.log, { version: 1, ops: [] });
+  assert.deepEqual(first.memories, []);
+
+  const { cortex, memory } = remember(first, { kind: 'fact', text: 'A' });
+  stored.set('memory', JSON.stringify(cortex.log));
+  const second = createCortex({ actor: 'app', now: () => 7, log: load() });
+  assert.deepEqual(second.memories, [memory]);
+
+  const { now, ...rest } = createCortex({ actor: null, now: null, log: null });
+  const { now: clock, ...defaults } = createCortex();
+  assert.deepEqual(rest, defaults);
+  assert.equal(typeof now, typeof clock);
+
+  // Anything else that is not a log is still an error.
+  for (const log of ['', 0, false, [], {}]) {
+    assert.throws(() => createCortex({ log }), /must be a valid MemoryLogV1/);
+  }
+});
