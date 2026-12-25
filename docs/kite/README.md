@@ -53,6 +53,16 @@ node examples/kite-policy/run.mjs
 node conformance/kite/v1/run.mjs
 ```
 
+The CLI verifies the result file that it wrote:
+
+```bash
+knolo kite evaluate --image policy.knolo --contract contract.json --rules rules.json --out result.json
+knolo kite verify --image policy.knolo --contract contract.json --rules rules.json --certificate result.json
+```
+
+`--certificate` takes that result file, or only its `certificate` object. For a
+result file, the fields around the certificate must match the replay too.
+
 `knolo kite evaluate` and `knolo kite verify` are in npm `latest`
 `@knolo/cli@6.2.13`. Published `@knolo/cli@6.2.5` does not include them.
 
