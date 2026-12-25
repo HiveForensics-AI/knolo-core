@@ -175,6 +175,7 @@ def _read_readme() -> str:
 def _wheel_files() -> list[Path]:
     return [
         Path("src/knolo/__init__.py"),
+        Path("src/knolo/__main__.py"),
         Path("src/knolo/errors.py"),
         Path("src/knolo/models.py"),
         Path("src/knolo/runtime.py"),
