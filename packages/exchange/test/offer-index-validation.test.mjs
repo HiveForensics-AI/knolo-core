@@ -135,3 +135,72 @@ test('an inherited-only prototype key does not block a genuine offer', async () 
     }
   );
 });
+
+test('normalizeOfferIndex accepts plain objects including null-prototype records only', () => {
+  const plain = normalizeOfferIndex({ [OFFER_ID]: RECEIPT_ID });
+  assert.equal(plain[OFFER_ID], RECEIPT_ID);
+
+  const nullProto = Object.create(null);
+  nullProto[OFFER_ID] = RECEIPT_ID;
+  const fromNull = normalizeOfferIndex(nullProto);
+  assert.equal(fromNull[OFFER_ID], RECEIPT_ID);
+  assert.equal(Object.getPrototypeOf(fromNull), null);
+});
+
+test('normalizeOfferIndex rejects built-in and exotic objects instead of returning an empty ledger', () => {
+  const builtIns = [
+    new Date(),
+    new Map(),
+    new Set(),
+    new RegExp('a'),
+    new Error('ledger error'),
+    Promise.resolve('receipt'),
+    new Uint8Array([1, 2, 3]),
+    new DataView(new ArrayBuffer(8)),
+    new (Object.getPrototypeOf(async () => {}).constructor)(),
+  ];
+  for (const value of builtIns) {
+    assert.throws(
+      () => normalizeOfferIndex(value),
+      /V5 exchange offer index is malformed/,
+      `expected ${Object.prototype.toString.call(value)} to be rejected`
+    );
+  }
+});
+
+test('normalizeOfferIndex rejects prototype-stripped Errors and built-ins', () => {
+  const stripped = [
+    Object.setPrototypeOf(new Error('x'), null),
+    Object.setPrototypeOf(new Date(), null),
+    Object.setPrototypeOf(new Map(), null),
+    Object.setPrototypeOf(new Set(), null),
+    Object.setPrototypeOf(new Promise(() => {}), null),
+    Object.setPrototypeOf(new Uint8Array(2), null),
+  ];
+  for (const value of stripped) {
+    assert.throws(
+      () => normalizeOfferIndex(value),
+      /V5 exchange offer index is malformed/
+    );
+  }
+});
+
+test('normalizeOfferIndex rejects class instances and hostile getPrototypeOf traps', () => {
+  class CustomLedger {}
+  assert.throws(
+    () => normalizeOfferIndex(new CustomLedger()),
+    /V5 exchange offer index is malformed/
+  );
+  const badProxy = new Proxy(
+    { [OFFER_ID]: RECEIPT_ID },
+    {
+      getPrototypeOf() {
+        throw new Error('trap');
+      },
+    }
+  );
+  assert.throws(
+    () => normalizeOfferIndex(badProxy),
+    /V5 exchange offer index is malformed/
+  );
+});

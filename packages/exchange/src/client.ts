@@ -654,15 +654,170 @@ export async function readOfferIndex(
  * prototype so inherited names such as `constructor` or `__proto__` can never
  * be mistaken for a recorded offer.
  */
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BRAND_PROBE: object = {};
+const NOOP_BRAND = (): void => {};
+
+/**
+ * Brand checks that still recognize built-in objects after their prototype was
+ * stripped (for example Object.setPrototypeOf(new Error(), null)). An empty
+ * replay ledger returned for such an input would silently allow a replay.
+ */
+function hasBuiltinBrand(value: object): boolean {
+  const checks: Array<() => unknown> = [
+    () => Reflect.apply(DATE_GET_TIME, value, []),
+    () => Reflect.apply(MAP_HAS, value, [undefined]),
+    () => Reflect.apply(SET_HAS, value, [undefined]),
+    () => Reflect.apply(WEAK_MAP_HAS, value, [BRAND_PROBE]),
+    () => Reflect.apply(WEAK_SET_HAS, value, [BRAND_PROBE]),
+    () => Reflect.apply(PROMISE_THEN, value, [NOOP_BRAND, NOOP_BRAND]),
+  ];
+  for (const check of checks) {
+    try {
+      check();
+      return true;
+    } catch {
+      // not this built-in kind
+    }
+  }
+  const optionalGetters: Array<Function | undefined> = [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+    DATA_VIEW_BUFFER,
+  ];
+  for (const getter of optionalGetters) {
+    if (!getter) continue;
+    try {
+      Reflect.apply(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in kind
+    }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (Reflect.apply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      // not a TypedArray
+    }
+  }
+  for (const fn of [
+    String.prototype.valueOf,
+    Number.prototype.valueOf,
+    Boolean.prototype.valueOf,
+    Symbol.prototype.valueOf,
+    BigInt.prototype.valueOf,
+  ]) {
+    try {
+      Reflect.apply(fn, value, []);
+      return true;
+    } catch {
+      // not a boxed primitive
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      Reflect.apply(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_REGISTRY_UNREGISTER, value, [BRAND_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return true;
+  try {
+    if (Object.prototype.toString.call(value) !== '[object Object]')
+      return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainLedgerRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The replay ledger is a security control, so a damaged index must fail closed
+ * instead of silently granting a replay claim. Only a plain object whose every
+ * own value is a non-empty receipt id is accepted; the returned map has a null
+ * prototype so inherited names such as `constructor` or `__proto__` can never
+ * be mistaken for a recorded offer.
+ */
 export function normalizeOfferIndex(value: unknown): Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainLedgerRecord(value)) {
     throw new Error('V5 exchange offer index is malformed.');
   }
   const index = emptyOfferIndex();
-  for (const key of Object.keys(value)) {
-    const entry = Object.prototype.hasOwnProperty.call(value, key)
-      ? (value as Record<string, unknown>)[key]
-      : undefined;
+  let keys: string[];
+  try {
+    keys = Object.keys(value);
+  } catch {
+    throw new Error('V5 exchange offer index is malformed.');
+  }
+  for (const key of keys) {
+    let entry: unknown;
+    try {
+      entry = Object.prototype.hasOwnProperty.call(value, key)
+        ? value[key]
+        : undefined;
+    } catch {
+      throw new Error('V5 exchange offer index is malformed.');
+    }
     if (typeof entry !== 'string' || entry.length === 0) {
       throw new Error('V5 exchange offer index is malformed.');
     }
