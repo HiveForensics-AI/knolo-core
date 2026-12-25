@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -170,7 +170,89 @@ test('a symlink outside the root is refused', async () => {
   });
 });
 
-test('oversized files and chunk caps fail closed', async () => {
+test('a file that cannot be indexed is left out and named', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'app.ts'),
+    'export function startServer() { return 1; }\n'
+  );
+  await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
+  await writeFile(
+    path.join(dir, 'latin1.py'),
+    Buffer.from([0x23, 0x20, 0xe9, 0x0a])
+  );
+  const functions = Array.from(
+    { length: 201 },
+    (_, index) => `export function f${index}() { return ${index}; }`
+  ).join('\n');
+  await writeFile(path.join(dir, 'many.ts'), `${functions}\n`);
+  const skipped = [
+    { path: 'big.ts', error: 'CODE_FILE_TOO_LARGE' },
+    { path: 'latin1.py', error: 'CODE_INVALID_UTF8' },
+    { path: 'many.ts', error: 'CODE_TOO_MANY_CHUNKS' },
+  ];
+
+  const built = await code.codeImageBuild(dir);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.skipped, skipped);
+  assert.equal(built.skippedCount, 3);
+
+  const status = await code.codeImageStatus(dir);
+  assert.deepEqual(status.skipped, skipped);
+  assert.equal(status.skippedCount, 3);
+
+  const found = await code.codeImageQuery({ root: dir, query: 'startServer' });
+  assert.ok(found.chunks.some((chunk) => chunk.path === 'app.ts'));
+  const { pack } = await code.loadCodeImage(dir);
+  assert.deepEqual([...new Set(pack.docIds)], ['app.ts']);
+
+  const missing = await code.codeImageStructure('many.ts', dir);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'CODE_NOT_FOUND');
+  assert.match(missing.message, /many\.ts was left out.*CODE_TOO_MANY_CHUNKS/);
+});
+
+test('an image without skipped files does not mention them', async () => {
+  const dir = await tempSample();
+  const built = await code.codeImageBuild(dir);
+  assert.equal('skipped' in built, false);
+  assert.equal('skippedCount' in built, false);
+  assert.equal('skipped' in (await code.loadCodeImage(dir)).pin, false);
+});
+
+test('a long list of skipped files is cut and still counted', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'app.ts'), 'export const ready = 1;\n');
+  for (let index = 0; index < 120; index += 1) {
+    const name = `${String(index).padStart(3, '0')}-${'n'.repeat(150)}.py`;
+    await writeFile(path.join(dir, name), Buffer.from([0xff]));
+  }
+  const built = await code.codeImageBuild(dir);
+  assert.equal(built.skippedCount, 120);
+  assert.ok(built.skipped.length > 0 && built.skipped.length < 120);
+  assert.ok(bytes(JSON.stringify(built)) <= code.MAX_RESPONSE_BYTES);
+});
+
+test('a pin with a malformed skipped list is refused', async () => {
+  const dir = await tempSample();
+  await code.buildCodeImage(dir);
+  const file = path.join(dir, '.knolo/workspace.pin.json');
+  const pin = JSON.parse(await readFile(file, 'utf8'));
+  for (const skipped of [
+    null,
+    {},
+    ['a.ts'],
+    [{ path: 'a.ts' }],
+    [{ path: 1, error: 'X' }],
+  ]) {
+    await writeFile(file, JSON.stringify({ ...pin, skipped }));
+    await assert.rejects(code.loadCodeImage(dir), {
+      code: 'CODE_PIN_MISMATCH',
+    });
+  }
+});
+
+test('a build fails when no file can be indexed', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
@@ -178,7 +260,7 @@ test('oversized files and chunk caps fail closed', async () => {
     assert.equal(error.code, 'CODE_FILE_TOO_LARGE');
     return true;
   });
-  await writeFile(path.join(dir, 'big.ts'), 'export const small = 1;\n');
+  await rm(path.join(dir, 'big.ts'));
   const functions = Array.from(
     { length: 201 },
     (_, index) => `export function f${index}() { return ${index}; }`

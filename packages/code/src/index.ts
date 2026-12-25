@@ -7,7 +7,7 @@ export {
   scanWorkspace,
   typescriptChunkerId,
 } from './scan.js';
-export type { CodeChunk, CodeKind } from './scan.js';
+export type { CodeChunk, CodeKind, SkippedFile } from './scan.js';
 export {
   PACK_NAME,
   PIN_NAME,
