@@ -400,7 +400,9 @@ function acquireLock(filePath: string): string {
     writeFileSync(fd, `${process.pid}\n`, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error(`V5 sync replay store is already locked: ${filePath}.`);
+      throw new Error(
+        `V5 sync replay store is already locked: ${filePath}. The lock file ${lockPath} names the process that opened the store. Delete it only if that process ended without closing the store.`
+      );
     }
     rmSync(lockPath, { force: true });
     throw error;
