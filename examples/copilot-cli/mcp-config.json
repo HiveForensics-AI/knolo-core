@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "type": "local",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.6",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "tools": ["knolo_search", "knolo_get", "knolo_verify", "knolo_status"]
+    }
+  }
+}
