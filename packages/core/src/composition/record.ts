@@ -17,6 +17,7 @@ import {
   ROLE_FOR_KIND,
 } from './constants.js';
 import {
+  asBytes as snapshotBytes,
   compareUtf16,
   exactKeys,
   fileSha256,
@@ -28,19 +29,6 @@ import {
 } from './codec.js';
 import { CompositionError, type CompositionCode } from './errors.js';
 import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
-
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag,
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength',
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
 
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -54,54 +42,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
-}
-
-function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH) return false;
-  try {
-    ARRAY_BUFFER_BYTE_LENGTH.call(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
-  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH) return false;
-  try {
-    SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) return true;
-  try {
-    new Uint8Array(buffer, 0, 0);
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-function snapshotBytes(value: unknown, path: string): Uint8Array {
-  if (!ArrayBuffer.isView(value) || TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array') {
-    throw new CompositionError('COMPOSITION_INVALID', `${path} must be bytes.`, path);
-  }
-  const view = value as Uint8Array;
-  const buffer = view.buffer;
-  if (isArrayBuffer(buffer)) {
-    if (isDetachedArrayBuffer(buffer)) {
-      throw new CompositionError('COMPOSITION_INVALID', `${path} buffer must not be detached.`, path);
-    }
-  } else if (!isSharedArrayBuffer(buffer)) {
-    throw new CompositionError('COMPOSITION_INVALID', `${path} must be bytes.`, path);
-  }
-  const copy = new Uint8Array(view.byteLength);
-  copy.set(new Uint8Array(buffer, view.byteOffset, view.byteLength));
-  return copy;
 }
 
 function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {

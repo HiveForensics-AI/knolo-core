@@ -233,7 +233,7 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
   const rawSpan = ownProp(item, 'span');
   const span = spanOf(item);
   if (rawSpan !== undefined && !span) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span must have integer start and end offsets.'));
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span must have non-negative integer start and end offsets with start <= end.'));
     return false;
   }
   const rawQuote = ownProp(item, 'quote');
@@ -243,6 +243,10 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
   }
   const rawDigest = ownProp(item, 'quoteDigest');
   if (!catalog) {
+    if (span && typeof rawQuote === 'string' && span.end - span.start !== rawQuote.length) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The quoted evidence does not match the span.'));
+      return false;
+    }
     if (rawDigest !== undefined && (typeof rawQuote !== 'string' || rawDigest !== textDigestOf(rawQuote))) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'quoteDigest does not match the quote.'));
       return false;
@@ -295,7 +299,8 @@ function spanOf(item: Record<string, unknown>): { start: number; end: number } |
   const end = ownProp(span, 'end');
   if (typeof start !== 'number' || typeof end !== 'number') return null;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
-  return { start, end };
+  if (start < 0 || end < start) return null;
+  return { start: start === 0 ? 0 : start, end: end === 0 ? 0 : end };
 }
 
 function confidenceOf(item: Record<string, unknown>): number | undefined {

@@ -1,20 +1,72 @@
 import { digest } from '../canonicalize.js';
-import { CEG_BINDING_DOMAIN, CEG_NODE_DOMAIN, CEG_RELATION_DOMAIN } from './constants.js';
+import {
+  CEG_BINDING_DOMAIN,
+  CEG_NODE_DOMAIN,
+  CEG_RELATION_DOMAIN,
+} from './constants.js';
 
 /**
  * Stable compiler identities for `ceg-source-1`.
  * The preimage is canonical JSON. These ids are not KAR certificate roots.
  */
 
-function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
+const MAX_BINDING_REQUIREMENTS = 100_000;
+const hasOwn = Object.prototype.hasOwnProperty;
+const reflectApply = Reflect.apply;
+
+type OwnReadResult =
+  | { ok: true; present: false; value: undefined }
+  | { ok: true; present: true; value: unknown }
+  | { ok: false };
+
+function readOwnProperty(target: object, key: PropertyKey): OwnReadResult {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(target, key);
+  } catch {
+    return { ok: false };
+  }
+  if (!desc) return { ok: true, present: false, value: undefined };
+  if (reflectApply(hasOwn, desc, ['value'])) {
+    return { ok: true, present: true, value: desc.value };
+  }
+  if (typeof desc.get === 'function') {
+    try {
+      return {
+        ok: true,
+        present: true,
+        value: reflectApply(desc.get, target, []),
+      };
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: true, present: true, value: undefined };
 }
 
-function ownField(record: Record<string, unknown>, key: string): unknown {
-  if (!hasOwn(record, key)) {
-    throw new TypeError(`CEG binding id parts must include own property "${key}".`);
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
   }
-  return record[key];
+}
+
+function readSafeArrayLength(
+  array: object
+): { ok: true; value: number } | { ok: false } {
+  const read = readOwnProperty(array, 'length');
+  if (!read.ok || !read.present) return { ok: false };
+  const len = read.value;
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    Object.is(len, -0) ||
+    len < 0
+  ) {
+    return { ok: false };
+  }
+  return { ok: true, value: len };
 }
 
 function assertString(value: unknown, label: string): string {
@@ -43,10 +95,17 @@ function compareUtf16(left: string, right: string): number {
 }
 
 export function cegNodeId(name: string): string {
-  return digest({ domain: CEG_NODE_DOMAIN, name: assertNonEmptyString(name, 'name') });
+  return digest({
+    domain: CEG_NODE_DOMAIN,
+    name: assertNonEmptyString(name, 'name'),
+  });
 }
 
-export function cegRelationId(from: string, relation: string, to: string): string {
+export function cegRelationId(
+  from: string,
+  relation: string,
+  to: string
+): string {
   return digest({
     domain: CEG_RELATION_DOMAIN,
     from: assertString(from, 'from'),
@@ -67,9 +126,14 @@ const BINDING_ID_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 export function cegBindingId(parts: {
@@ -86,56 +150,111 @@ export function cegBindingId(parts: {
     throw new TypeError('CEG binding id parts must be a plain object.');
   }
   const record = parts as unknown as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
+  let ownKeys: Array<string | symbol>;
+  try {
+    ownKeys = Reflect.ownKeys(record);
+  } catch {
+    throw new TypeError('CEG binding id parts keys could not be inspected.');
+  }
+  const snapshot = new Map<string, unknown>();
+  for (const key of ownKeys) {
+    if (typeof key === 'symbol') {
+      throw new TypeError(
+        'CEG binding id parts must not contain symbol properties.'
+      );
+    }
     if (!BINDING_ID_KEYS.has(key)) {
       throw new TypeError(`Unknown CEG binding id property "${key}".`);
     }
+    const read = readOwnProperty(record, key);
+    if (!read.ok) {
+      throw new TypeError(
+        `CEG binding id property "${key}" could not be read.`
+      );
+    }
+    if (read.present) {
+      snapshot.set(key, read.value);
+    }
   }
-  const nodeId = assertNonEmptyString(ownField(record, 'nodeId'), 'nodeId');
-  const evidenceId = assertNonEmptyString(ownField(record, 'evidenceId'), 'evidenceId');
-  const rawReqs = ownField(record, 'requirements');
-  if (!Array.isArray(rawReqs)) {
+  const requiredField = (key: string): unknown => {
+    if (!snapshot.has(key)) {
+      throw new TypeError(
+        `CEG binding id parts must include own property "${key}".`
+      );
+    }
+    return snapshot.get(key);
+  };
+
+  const nodeId = assertNonEmptyString(requiredField('nodeId'), 'nodeId');
+  const evidenceId = assertNonEmptyString(
+    requiredField('evidenceId'),
+    'evidenceId'
+  );
+  const rawReqs = requiredField('requirements');
+  if (!isArraySafe(rawReqs)) {
     throw new TypeError('requirements must be an array.');
   }
-  const reqLen = rawReqs.length;
+  const reqLenRead = readSafeArrayLength(rawReqs);
+  if (!reqLenRead.ok) {
+    throw new TypeError(
+      'requirements length must be a non-negative safe integer.'
+    );
+  }
+  const reqLen = reqLenRead.value;
+  if (reqLen > MAX_BINDING_REQUIREMENTS) {
+    throw new RangeError(
+      'requirements length exceeds maximum supported limit.'
+    );
+  }
   const requirements: string[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < reqLen; i += 1) {
-    if (rawReqs.length !== reqLen) {
-      throw new TypeError('requirements array length changed during validation.');
+    const elemRead = readOwnProperty(rawReqs, String(i));
+    if (!elemRead.ok) {
+      throw new TypeError(`requirements[${i}] could not be read.`);
     }
-    if (!hasOwn(rawReqs, i)) {
+    if (!elemRead.present) {
       throw new TypeError(`requirements[${i}] must not be a sparse hole.`);
     }
-    const rawReq = rawReqs[i];
-    if (rawReqs.length !== reqLen) {
-      throw new TypeError('requirements array length changed during validation.');
+    const lenCheck = readSafeArrayLength(rawReqs);
+    if (!lenCheck.ok || lenCheck.value !== reqLen) {
+      throw new TypeError(
+        'requirements array length changed during validation.'
+      );
     }
-    const req = assertNonEmptyString(rawReq, `requirements[${i}]`);
+    const req = assertNonEmptyString(elemRead.value, `requirements[${i}]`);
     if (seen.has(req)) {
       throw new TypeError(`Duplicate requirement "${req}" in CEG binding id.`);
     }
     seen.add(req);
     requirements.push(req);
   }
-  if (rawReqs.length !== reqLen) {
-    throw new TypeError('requirements array length changed during validation.');
-  }
   requirements.sort(compareUtf16);
-  const authority = ownField(record, 'authority');
+  const authority = requiredField('authority');
   if (
     authority !== null &&
-    (typeof authority !== 'number' || !Number.isSafeInteger(authority) || Object.is(authority, -0))
+    (typeof authority !== 'number' ||
+      !Number.isSafeInteger(authority) ||
+      Object.is(authority, -0))
   ) {
     throw new TypeError('authority must be a safe integer (not -0) or null.');
   }
-  const unauthorized = ownField(record, 'unauthorized');
+  const unauthorized = requiredField('unauthorized');
   if (unauthorized !== null && unauthorized !== true) {
     throw new TypeError('unauthorized must be true or null.');
   }
-  const validFrom = assertNullableString(ownField(record, 'validFrom'), 'validFrom');
-  const validUntil = assertNullableString(ownField(record, 'validUntil'), 'validUntil');
-  const provenance = assertNullableString(ownField(record, 'provenance'), 'provenance');
+  const validFrom = assertNullableString(
+    requiredField('validFrom'),
+    'validFrom'
+  );
+  const validUntil = assertNullableString(
+    requiredField('validUntil'),
+    'validUntil'
+  );
+  const provenance = assertNullableString(
+    requiredField('provenance'),
+    'provenance'
+  );
   return digest({
     domain: CEG_BINDING_DOMAIN,
     nodeId,

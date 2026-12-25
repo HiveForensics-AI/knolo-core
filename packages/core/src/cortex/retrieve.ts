@@ -279,7 +279,9 @@ function escapeEql(query: string): string {
 
 function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (input instanceof Uint8Array) return new Uint8Array(input);
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  // A view over the caller's buffer would let later writes change a mounted
+  // image, so ArrayBuffer inputs are copied too.
+  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
   throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
 }
 

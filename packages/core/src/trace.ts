@@ -102,27 +102,26 @@ function isValidIsoTimestamp(ts: string): boolean {
   return Number.isFinite(Date.parse(ts));
 }
 
-function assertNonEmptyString(
-  obj: Record<string, unknown>,
-  key: string
-): void {
+function readNonEmptyString(obj: Record<string, unknown>, key: string): string {
   const value = ownField(obj, key);
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error(`Trace event ${key} must be a non-empty string.`);
   }
+  return value;
 }
 
-function assertOptionalString(
+function readOptionalString(
   obj: Record<string, unknown>,
   key: string
-): void {
+): string | undefined {
   const value = ownField(obj, key);
   if (value !== undefined && typeof value !== 'string') {
     throw new Error(`Trace event ${key} must be a string.`);
   }
+  return value;
 }
 
-function assertValidTraceEvent(e: unknown): asserts e is TraceEventV1 {
+function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
   if (!isPlainObject(e)) {
     throw new TypeError('Trace event must be a plain object.');
   }
@@ -157,51 +156,82 @@ function assertValidTraceEvent(e: unknown): asserts e is TraceEventV1 {
           'Trace event agentCount must be a non-negative safe integer.'
         );
       }
-      break;
+      return { type: 'route.requested', ts, text, agentCount };
     }
     case 'route.decided': {
-      assertNonEmptyString(e, 'selectedAgentId');
-      if (!isPlainObject(ownField(e, 'decision'))) {
+      const selectedAgentId = readNonEmptyString(e, 'selectedAgentId');
+      const decision = ownField(e, 'decision');
+      if (!isPlainObject(decision)) {
         throw new Error('Trace event decision must be a plain object.');
       }
-      break;
+      return {
+        type: 'route.decided',
+        ts,
+        selectedAgentId,
+        decision: decision as unknown as RouteDecisionV1,
+      };
     }
     case 'agent.selected': {
-      assertNonEmptyString(e, 'agentId');
-      assertOptionalString(e, 'namespace');
-      break;
+      const agentId = readNonEmptyString(e, 'agentId');
+      const namespace = readOptionalString(e, 'namespace');
+      return namespace === undefined
+        ? { type: 'agent.selected', ts, agentId }
+        : { type: 'agent.selected', ts, agentId, namespace };
     }
     case 'prompt.resolved': {
-      assertNonEmptyString(e, 'agentId');
-      assertOptionalString(e, 'promptHash');
-      const patchKeys = ownField(e, 'patchKeys');
-      if (patchKeys !== undefined) {
-        if (!Array.isArray(patchKeys)) {
+      const agentId = readNonEmptyString(e, 'agentId');
+      const promptHash = readOptionalString(e, 'promptHash');
+      const rawPatchKeys = ownField(e, 'patchKeys');
+      let patchKeys: string[] | undefined;
+      if (rawPatchKeys !== undefined) {
+        if (!Array.isArray(rawPatchKeys)) {
           throw new Error('Trace event patchKeys must be an array of strings.');
         }
-        for (let i = 0; i < patchKeys.length; i += 1) {
-          if (
-            !Object.prototype.hasOwnProperty.call(patchKeys, i) ||
-            typeof patchKeys[i] !== 'string'
-          ) {
+        const len = rawPatchKeys.length;
+        patchKeys = [];
+        for (let i = 0; i < len; i += 1) {
+          if (!Object.prototype.hasOwnProperty.call(rawPatchKeys, i)) {
             throw new Error(
               'Trace event patchKeys must be an array of strings.'
             );
           }
+          const item = rawPatchKeys[i];
+          if (typeof item !== 'string') {
+            throw new Error(
+              'Trace event patchKeys must be an array of strings.'
+            );
+          }
+          patchKeys.push(item);
+        }
+        if (rawPatchKeys.length !== len) {
+          throw new Error('Trace event patchKeys must be an array of strings.');
         }
       }
-      break;
+      return {
+        type: 'prompt.resolved',
+        ts,
+        agentId,
+        ...(promptHash === undefined ? {} : { promptHash }),
+        ...(patchKeys === undefined ? {} : { patchKeys }),
+      };
     }
     case 'tool.requested': {
-      assertNonEmptyString(e, 'agentId');
-      if (!isPlainObject(ownField(e, 'call'))) {
+      const agentId = readNonEmptyString(e, 'agentId');
+      const call = ownField(e, 'call');
+      if (!isPlainObject(call)) {
         throw new Error('Trace event call must be a plain object.');
       }
-      break;
+      return {
+        type: 'tool.requested',
+        ts,
+        agentId,
+        call: call as unknown as ToolCallV1,
+      };
     }
     case 'tool.executed': {
-      assertNonEmptyString(e, 'agentId');
-      if (!isPlainObject(ownField(e, 'result'))) {
+      const agentId = readNonEmptyString(e, 'agentId');
+      const result = ownField(e, 'result');
+      if (!isPlainObject(result)) {
         throw new Error('Trace event result must be a plain object.');
       }
       const durationMs = ownField(e, 'durationMs');
@@ -216,15 +246,21 @@ function assertValidTraceEvent(e: unknown): asserts e is TraceEventV1 {
           'Trace event durationMs must be a non-negative finite number.'
         );
       }
-      break;
+      return {
+        type: 'tool.executed',
+        ts,
+        agentId,
+        result: result as unknown as ToolResultV1,
+        ...(durationMs === undefined ? {} : { durationMs }),
+      };
     }
     case 'run.completed': {
-      assertNonEmptyString(e, 'agentId');
+      const agentId = readNonEmptyString(e, 'agentId');
       const status = ownField(e, 'status');
       if (status !== 'ok' && status !== 'error') {
         throw new Error('Trace event status must be "ok" or "error".');
       }
-      break;
+      return { type: 'run.completed', ts, agentId, status };
     }
   }
 }
@@ -237,8 +273,7 @@ export function createTrace(): {
   return {
     events,
     push(e: TraceEventV1): void {
-      assertValidTraceEvent(e);
-      events.push(e);
+      events.push(validateAndSnapshotTraceEvent(e));
     },
   };
 }
