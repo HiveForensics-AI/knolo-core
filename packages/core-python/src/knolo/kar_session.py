@@ -29,6 +29,7 @@ from .kar_model import (
     prepare_image,
     resolve_anchor,
     semantic_root_of,
+    unresolved_evidence,
     validate_plan,
 )
 from .kar_model import AnchorRecompute, AnchorSupplied
@@ -250,6 +251,11 @@ def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Sess
     )
     if binding is not None:
         raise binding
+    if unresolved_evidence(sidecar_value.graph, prepared.texts):
+        raise KarRunError(
+            "KAR_GRAPH_NOT_BOUND",
+            "The committed evidence graph names evidence that is not in this image.",
+        )
     return _Session(
         Json.object(
             [
