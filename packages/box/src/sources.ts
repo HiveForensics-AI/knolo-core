@@ -41,6 +41,7 @@ export type ScopeCorpus = {
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
+const MAX_NAMED_PLACES = 5;
 
 export async function digestScopeSources(input: {
   scope: BoxScopeName;
@@ -696,29 +697,44 @@ function displayPath(
 }
 
 function assertNoSecrets(chunks: readonly IndexedChunk[]): void {
+  const rules = new Set<string>();
+  const places = new Set<string>();
   for (const chunk of chunks) {
     // Check both chunk text and citation/meta fields so build matches checkKnowledgePublishV5.
-    const candidateText = [
-      chunk.text,
+    const fields = joinText([
       chunk.scope,
       chunk.source,
       chunk.locator,
       chunk.when,
       chunk.agent,
-    ]
-      .filter(
-        (value): value is string =>
-          typeof value === 'string' && value.length > 0
-      )
-      .join('\n');
-    const matched = matchKnowledgePublishSecretsV5(candidateText);
-    if (matched.length > 0) {
-      throw new BoxError(
-        'BOX_SECRET',
-        `Indexed content matched a publish secret check (${matched.join(', ')}). No new image was written.`
-      );
-    }
+    ]);
+    const matched = matchKnowledgePublishSecretsV5(
+      joinText([chunk.text, fields])
+    );
+    if (matched.length === 0) continue;
+    for (const rule of matched) rules.add(rule);
+    // A path that holds the secret itself must not end up in the message.
+    places.add(
+      matchKnowledgePublishSecretsV5(fields).length > 0
+        ? `a file name or date in ${chunk.scope}`
+        : `${JSON.stringify(chunk.source)} (${chunk.locator})`
+    );
   }
+  if (places.size === 0) return;
+  const shown = [...places].slice(0, MAX_NAMED_PLACES).join(', ');
+  const more = places.size - MAX_NAMED_PLACES;
+  throw new BoxError(
+    'BOX_SECRET',
+    `Indexed content matched a publish secret check (${[...rules].join(', ')}). No new image was written. Found in ${shown}${more > 0 ? ` and ${more} more` : ''}.`
+  );
+}
+
+function joinText(values: readonly (string | undefined)[]): string {
+  return values
+    .filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    )
+    .join('\n');
 }
 
 export function utf8(text: string): Uint8Array {
