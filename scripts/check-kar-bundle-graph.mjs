@@ -3,12 +3,39 @@
  * Fail if a reachable file imports a Node builtin.
  */
 import { readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'packages/core/dist');
-const nodeImport = /from\s+['"](node:[^'"]+|fs|path|crypto|os|child_process)['"]/g;
+const builtins = new Set(builtinModules);
+
+// Every syntactic form that can pull a module into the graph: static
+// import/export ... from 'x', side-effect import 'x', dynamic import('x'),
+// and require('x'). Matching only `from 'x'` let the other forms smuggle
+// Node builtins (and unwalked relative files) past this check.
+const specifierPatterns = [
+  /\bfrom\s*['"]([^'"]+)['"]/g,
+  /\bimport\s*['"]([^'"]+)['"]/g,
+  /\bimport\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g,
+  /\brequire\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g,
+];
+
+function specifiersOf(text) {
+  const specifiers = [];
+  for (const pattern of specifierPatterns) {
+    for (const match of text.matchAll(pattern)) specifiers.push(match[1]);
+  }
+  return specifiers;
+}
+
+function isNodeBuiltin(specifier) {
+  if (specifier.startsWith('node:')) return true;
+  // builtinModules lists bare names and known subpaths ('fs/promises');
+  // also reject unknown subpaths of a builtin ('fs/anything').
+  return builtins.has(specifier) || builtins.has(specifier.split('/')[0]);
+}
 
 function walk(entry, seen = new Set()) {
   const absolute = path.resolve(entry);
@@ -16,12 +43,14 @@ function walk(entry, seen = new Set()) {
   seen.add(absolute);
   const text = readFileSync(absolute, 'utf8');
   const hits = [];
-  for (const match of text.matchAll(nodeImport)) hits.push(`${path.relative(dist, absolute)} -> ${match[1]}`);
-  const specifier = /from\s+['"](\.[^'"]+)['"]/g;
-  for (const match of text.matchAll(specifier)) {
-    let next = path.resolve(path.dirname(absolute), match[1]);
-    if (!next.endsWith('.js')) next += '.js';
-    hits.push(...walk(next, seen));
+  for (const specifier of specifiersOf(text)) {
+    if (isNodeBuiltin(specifier)) {
+      hits.push(`${path.relative(dist, absolute)} -> ${specifier}`);
+    } else if (specifier.startsWith('.')) {
+      let next = path.resolve(path.dirname(absolute), specifier);
+      if (!next.endsWith('.js')) next += '.js';
+      hits.push(...walk(next, seen));
+    }
   }
   return hits;
 }
