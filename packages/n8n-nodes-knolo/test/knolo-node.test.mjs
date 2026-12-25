@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  writeFile,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -705,4 +712,62 @@ test('Cortex verify uses the pinned graph for a trace from a bound session', asy
   assert.equal(verified.ok, true, JSON.stringify(verified));
   assert.equal(verified.traceRoot, found.receipt.traceRoot);
   assert.equal(verified.receipt.graphSha256, loaded.parameters.karGraphSha256);
+});
+
+test('pinned KAR graphs fail closed on invalid UTF-8, oversized files, and directories', async () => {
+  const loaded = await fixture();
+
+  // Invalid UTF-8 inside a JSON string must fail at decode, not become
+  // U+FFFD and parse as a different graph than the pinned bytes.
+  const badUtf8 = Buffer.concat([
+    Buffer.from('{"a":"'),
+    Buffer.from([0xff]),
+    Buffer.from('"}'),
+  ]);
+  const badUtf8Path = path.join(loaded.root, 'bad-utf8.kar.json');
+  await writeFile(badUtf8Path, badUtf8);
+  await assert.rejects(
+    () =>
+      execute(
+        {
+          ...loaded.parameters,
+          karGraphPath: badUtf8Path,
+          karGraphSha256: hash(badUtf8),
+        },
+        [{ json: {} }]
+      ),
+    /IMAGE_INVALID: KAR graph for image is not valid JSON\./
+  );
+
+  // A graph over the default maxImageBytes cap is rejected from its size,
+  // before the whole file is read into memory.
+  const oversizedPath = path.join(loaded.root, 'oversized.kar.json');
+  const handle = await open(oversizedPath, 'w');
+  await handle.truncate(250 * 1024 * 1024 + 1);
+  await handle.close();
+  await assert.rejects(
+    () =>
+      execute(
+        {
+          ...loaded.parameters,
+          karGraphPath: oversizedPath,
+          karGraphSha256: 'a'.repeat(64),
+        },
+        [{ json: {} }]
+      ),
+    /IMAGE_INVALID: KAR graph for image exceeds maxImageBytes/
+  );
+
+  await assert.rejects(
+    () =>
+      execute(
+        {
+          ...loaded.parameters,
+          karGraphPath: loaded.root,
+          karGraphSha256: 'a'.repeat(64),
+        },
+        [{ json: {} }]
+      ),
+    /IMAGE_INVALID: KAR graph for image is not a regular file\./
+  );
 });
