@@ -172,6 +172,9 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
+  not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
@@ -191,6 +194,9 @@ operational guides for Knolo.
   port. `@knolo/mcp@0.2.6` is the published command. A missing config fails
   closed.
 - [Zed](integrations/zed.md) — a local stdio server for Zed. The server does
+  not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  config fails closed.
+- [Warp](integrations/warp.md) — a local stdio server for Warp. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
 - [Vercel AI SDK](integrations/ai-sdk.md) — `@knolo/ai-sdk` tools over

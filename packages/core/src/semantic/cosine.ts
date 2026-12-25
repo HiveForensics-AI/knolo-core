@@ -1,12 +1,46 @@
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
 function isNumericVector(value: unknown): value is ArrayLike<number> {
-  if (Array.isArray(value)) return true;
-  if (!ArrayBuffer.isView(value)) return false;
-  const tag = Object.prototype.toString.call(value);
-  return (
-    tag !== '[object DataView]' &&
-    tag !== '[object BigInt64Array]' &&
-    tag !== '[object BigUint64Array]'
-  );
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) return false;
+      }
+      return true;
+    }
+    if (!ArrayBuffer.isView(value)) return false;
+    const tag = TYPED_ARRAY_TAG?.call(value);
+    if (
+      typeof tag !== 'string' ||
+      tag === 'BigInt64Array' ||
+      tag === 'BigUint64Array'
+    ) {
+      return false;
+    }
+    if (TYPED_ARRAY_BUFFER && ARRAY_BUFFER_DETACHED) {
+      const buf = TYPED_ARRAY_BUFFER.call(value);
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buf) === true) return false;
+      } catch {
+        // SharedArrayBuffer does not have ArrayBuffer.prototype.detached.
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeVector(vector: Float32Array): Float32Array {

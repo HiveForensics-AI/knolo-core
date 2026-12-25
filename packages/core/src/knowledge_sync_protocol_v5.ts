@@ -162,6 +162,10 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
@@ -179,6 +183,12 @@ const regExpSourceGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
+const weakRefDeref = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const finalizationRegistryUnregister =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
@@ -190,7 +200,7 @@ const errorIsError = (Error as { isError?: (value: unknown) => boolean }).isErro
 const noop = (): void => {};
 
 function hasErrorBrand(value: object): boolean {
-  if (errorIsError?.(value)) return true;
+  if (errorIsError?.(value) || value instanceof Error) return true;
   if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
   try {
     const proto = Object.getPrototypeOf(value);
@@ -232,8 +242,15 @@ function isBuiltInExotic(value: object): boolean {
   if (hasInternalSlot(booleanValueOf, value)) return true;
   if (hasInternalSlot(symbolValueOf, value)) return true;
   if (hasInternalSlot(bigIntValueOf, value)) return true;
+  if (value instanceof Array || value instanceof Date || value instanceof RegExp) return true;
   try { weakMapHas.call(value, value); return true; } catch { /* not a WeakMap */ }
   try { weakSetHas.call(value, value); return true; } catch { /* not a WeakSet */ }
+  if (weakRefDeref) {
+    try { weakRefDeref.call(value); return true; } catch { /* not a WeakRef */ }
+  }
+  if (finalizationRegistryUnregister) {
+    try { finalizationRegistryUnregister.call(value, SENTINEL_TARGET); return true; } catch { /* not a FinalizationRegistry */ }
+  }
   try { promiseThen.call(value, noop, noop); return true; } catch { /* not a Promise */ }
   if (hasErrorBrand(value)) return true;
   const tag = objectToString.call(value);
@@ -272,6 +289,13 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
     const buffer = typedArrayBufferGetter
       ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
       : value.buffer;
+    if (arrayBufferDetachedGetter) {
+      try {
+        if (arrayBufferDetachedGetter.call(buffer) === true) return null;
+      } catch {
+        /* SharedArrayBuffer has no detached getter */
+      }
+    }
     const byteOffset = typedArrayByteOffsetGetter
       ? (typedArrayByteOffsetGetter.call(value) as number)
       : value.byteOffset;
@@ -381,10 +405,10 @@ function snapshotRequest(request: unknown, requireSignature: boolean, requireReq
     kind !== 'sync-request' ||
     (requireRequestId && (typeof requestId !== 'string' || !requestId)) ||
     typeof sender !== 'string' ||
-    !sender ||
+    !sender.trim() ||
     typeof algorithm !== 'string' ||
-    !algorithm ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) ||
+    !algorithm.trim() ||
+    (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim())) ||
     !nonce ||
     nonce.length === 0 ||
     nonce.length > 64
@@ -453,12 +477,12 @@ function snapshotResponse(response: unknown, requireSignature: boolean, requireS
     typeof requestRoot !== 'string' ||
     !requestRoot ||
     typeof responder !== 'string' ||
-    !responder ||
+    !responder.trim() ||
     typeof algorithm !== 'string' ||
-    !algorithm ||
+    !algorithm.trim() ||
     typeof relation !== 'string' ||
     !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation) ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId))
+    (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim()))
   ) {
     throw new Error('Malformed V5 sync response.');
   }
@@ -506,8 +530,10 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
     validateDigest(eventRoot as Digest);
     validateDigest(summaryRoot as Digest);
     if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
+    const parentCount = rawParents.length;
+    if (!isNonNegativeSafeInt(parentCount)) throw new Error('Malformed V5 sync summary parents.');
     const seenParents = new Set<string>();
-    for (let index = 0; index < rawParents.length; index += 1) {
+    for (let index = 0; index < parentCount; index += 1) {
       if (!hasOwn(rawParents, String(index))) throw new Error('Sparse V5 sync summary parents.');
       const parent = rawParents[index];
       validateDigest(parent);
@@ -534,8 +560,10 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
 }
 function snapshotIds(ids: Digest[]): Digest[] {
   if (!Array.isArray(ids)) throw new Error('Invalid V5 sync digest list.');
+  const length = ids.length;
+  if (!isNonNegativeSafeInt(length)) throw new Error('Invalid V5 sync digest list.');
   const copied: Digest[] = [];
-  for (let index = 0; index < ids.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
     if (!hasOwn(ids, String(index))) throw new Error('Invalid V5 sync digest list.');
     const item = ids[index];
     try {
