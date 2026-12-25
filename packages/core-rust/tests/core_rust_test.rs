@@ -373,3 +373,52 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+fn build_pack_with_sections(lexicon: &[u8], blocks: &[u8]) -> Vec<u8> {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":1,\"blocks\":1,\"terms\":1,\"avgBlockLen\":1.0}}";
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    push_section(&mut bytes, blocks);
+    bytes
+}
+
+#[test]
+fn rejects_malformed_legacy_lexicon() {
+    let blocks = b"[{\"text\":\"alpha\",\"heading\":null,\"docId\":\"a\",\"namespace\":null,\"len\":1}]";
+    let malformed: &[&[u8]] = &[
+        b"[[\"alpha\",1],[\"alpha\",2]]",
+        b"[[\"alpha\",-1]]",
+        b"[[\"alpha\",\"1\"]]",
+        b"[[\"alpha\",0]]",
+        b"[[\"alpha\",1.5]]",
+        b"[[\"alpha\",null]]",
+        b"[[\"alpha\",true]]",
+        b"{\"alpha\":1}",
+        b"\"alpha\"",
+        b"42",
+        b"null",
+        b"[[\"alpha\"]]",
+        b"[[\"alpha\",1,2]]",
+        b"[[1,1]]",
+        b"[\"alpha\"]",
+        b"[[\"alpha\",1]] trailing",
+    ];
+    for lexicon in malformed {
+        let bytes = build_pack_with_sections(lexicon, blocks);
+        assert!(
+            mount_pack_from_bytes(&bytes).is_err(),
+            "malformed lexicon must be rejected: {}",
+            String::from_utf8_lossy(lexicon)
+        );
+    }
+
+    let valid = build_pack_with_sections(b"[[\"alpha\",1],[\"caf\\u00e9\",2]]", blocks);
+    let pack = mount_pack_from_bytes(&valid).expect("valid lexicon should mount");
+    assert_eq!(pack.lexicon.get("alpha"), Some(&1));
+    assert_eq!(pack.lexicon.get("café"), Some(&2));
+
+    let empty = build_pack_with_sections(b"[]", blocks);
+    assert!(mount_pack_from_bytes(&empty).is_ok(), "empty lexicon should mount");
+}

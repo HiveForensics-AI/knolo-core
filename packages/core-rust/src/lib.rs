@@ -275,29 +275,72 @@ fn parse_meta(json: &str) -> Result<PackMeta, KnoloError> {
 }
 
 fn parse_lexicon(json: &str) -> Result<HashMap<String, u32>, KnoloError> {
-    let mut map = HashMap::new();
-    let s = compact(json);
-    let mut i = 0usize;
-    while let Some(start) = s[i..].find("[\"") {
-        let abs = i + start + 2;
-        let rest = &s[abs..];
-        let end = rest.find('"').ok_or_else(|| KnoloError::InvalidPack("lexicon key".into()))?;
-        let key = rest[..end].to_string();
-        let rest2 = &rest[end + 1..];
-        let comma = rest2.find(',').ok_or_else(|| KnoloError::InvalidPack("lexicon comma".into()))?;
-        let rest3 = &rest2[comma + 1..];
-        let mut n = String::new();
-        for ch in rest3.chars() {
-            if ch.is_ascii_digit() {
-                n.push(ch);
-            } else {
-                break;
+    use crate::kar::json::{parse_json, Json};
+
+    // The shared JSON parser recurses per nesting level; bound the depth of
+    // this untrusted section before handing it over.
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in json.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
             }
+            continue;
         }
-        if !n.is_empty() {
-            map.insert(key, n.parse::<u32>().map_err(|_| KnoloError::InvalidPack("lexicon tid".into()))?);
+        match ch {
+            '"' => in_string = true,
+            '[' | '{' => {
+                depth += 1;
+                if depth > 128 {
+                    return Err(KnoloError::InvalidPack("lexicon JSON nesting is too deep".into()));
+                }
+            }
+            ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
-        i = abs + end + 1;
+    }
+
+    let parsed = parse_json(json)
+        .map_err(|e| KnoloError::InvalidPack(format!("lexicon JSON: {e}")))?;
+    let entries = match parsed {
+        Json::Array(entries) => entries,
+        _ => return Err(KnoloError::InvalidPack("lexicon must be a JSON array".into())),
+    };
+
+    let mut map = HashMap::new();
+    for entry in entries {
+        let pair = match entry {
+            Json::Array(pair) if pair.len() == 2 => pair,
+            _ => {
+                return Err(KnoloError::InvalidPack(
+                    "lexicon entries must be [term, id] pairs".into(),
+                ))
+            }
+        };
+        let mut pair = pair.into_iter();
+        let term = match pair.next() {
+            Some(Json::String(term)) => term,
+            _ => return Err(KnoloError::InvalidPack("lexicon terms must be strings".into())),
+        };
+        // Term ids start at 1 (0 is the postings delimiter), matching the
+        // Python reader's minimum and the TS indexer's assignment.
+        let tid = match pair.next() {
+            Some(Json::Int(tid)) if tid >= 1 && tid <= u32::MAX as i64 => tid as u32,
+            _ => {
+                return Err(KnoloError::InvalidPack(
+                    "lexicon term ids must be positive integers".into(),
+                ))
+            }
+        };
+        if map.insert(term, tid).is_some() {
+            return Err(KnoloError::InvalidPack("duplicate lexicon term".into()));
+        }
     }
     Ok(map)
 }
