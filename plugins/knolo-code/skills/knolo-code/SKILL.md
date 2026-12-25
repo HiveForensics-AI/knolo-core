@@ -18,6 +18,8 @@ Before reading whole source files for a navigation, explanation, or edit task:
 
 Pass `root` only when the workspace is not the working directory of the MCP server. The image and pin are written to `<root>/.knolo/`.
 
+When `code_image_status` lists `skipped` files, the image does not hold them. Read those from disk.
+
 A result with `ok: false` stops the lookup. Report the `error` code. Do not replace a failed receipt by reading that same range from disk. `CODE_PIN_MISMATCH` and `CODE_RECEIPT` mean the image is not safe to use until it is rebuilt.
 
 `code-image-tokens-v1` estimates tokens as `ceil(utf8ByteLength / 4)` of the returned chunk text. It is the comparison unit for savings. It is not a model tokenizer.

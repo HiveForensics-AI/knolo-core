@@ -1,12 +1,17 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import type { SourceItem } from './braces.js';
 import { CodeImageError } from './errors.js';
+import { scanGoItems } from './go.js';
+import { scanRustItems } from './rust.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
+export const RUST_CHUNKER = 'rust-scan-v1';
+export const GO_CHUNKER = 'go-scan-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -16,6 +21,8 @@ const SOURCE_EXTENSIONS = new Set([
   '.mjs',
   '.cjs',
   '.py',
+  '.rs',
+  '.go',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -46,60 +53,79 @@ export type CodeChunk = {
   signature: string;
 };
 
+/** A source file that breaks a per-file limit, and the code of that limit. */
+export type SkippedFile = { path: string; error: string };
+
 export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
 
-export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
+/**
+ * Read every source file below `root`. A file that is too large, is not UTF-8,
+ * or has too many chunks stops the scan, unless `onSkip` is given: then that
+ * file is reported and left out. A scan that would leave out every file fails.
+ */
+export async function scanWorkspace(
+  root: string,
+  onSkip?: (file: SkippedFile) => void
+): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
   const realRoot = await realpath(resolved);
   const files = await collectFiles(resolved, realRoot);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, or Python files were found.'
+      'No TypeScript, JavaScript, Python, Rust, or Go files were found.'
     );
   }
+  let firstSkip: CodeImageError | undefined;
+  const skip = (file: string, error: CodeImageError) => {
+    if (!onSkip) throw error;
+    firstSkip ??= error;
+    onSkip({ path: file, error: error.code });
+  };
   const chunks: CodeChunk[] = [];
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
     const info = await stat(file);
     if (info.size > MAX_FILE_BYTES) {
-      throw new CodeImageError(
-        'CODE_FILE_TOO_LARGE',
-        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
-      );
+      skip(relative, fileTooLarge(relative));
+      continue;
     }
     const bytes = await readFile(file);
     if (bytes.byteLength > MAX_FILE_BYTES) {
-      throw new CodeImageError(
-        'CODE_FILE_TOO_LARGE',
-        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
-      );
+      skip(relative, fileTooLarge(relative));
+      continue;
     }
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      throw new CodeImageError(
-        'CODE_INVALID_UTF8',
-        `${relative} is not valid UTF-8.`
+      skip(
+        relative,
+        new CodeImageError(
+          'CODE_INVALID_UTF8',
+          `${relative} is not valid UTF-8.`
+        )
       );
+      continue;
     }
-    const extracted =
-      path.extname(file) === '.py'
-        ? scanPython(relative, text)
-        : scanTypeScript(relative, text);
+    const extracted = scanFile(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
-      throw new CodeImageError(
-        'CODE_TOO_MANY_CHUNKS',
-        `${relative} has more than ${MAX_CHUNKS_PER_FILE} chunks.`
+      skip(
+        relative,
+        new CodeImageError(
+          'CODE_TOO_MANY_CHUNKS',
+          `${relative} has more than ${MAX_CHUNKS_PER_FILE} chunks.`
+        )
       );
+      continue;
     }
     chunks.push(...extracted);
     chunks.push(structureChunk(relative, text, extracted));
   }
+  if (chunks.length === 0 && firstSkip) throw firstSkip;
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
   if (chunks.length > MAX_DOCS) {
@@ -109,6 +135,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
     );
   }
   return chunks;
+}
+
+function fileTooLarge(relative: string): CodeImageError {
+  return new CodeImageError(
+    'CODE_FILE_TOO_LARGE',
+    `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
+  );
 }
 
 async function collectFiles(root: string, realRoot: string): Promise<string[]> {
@@ -153,6 +186,7 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
+      if (await isGenerated(entry.name, full)) continue;
       await walk(root, realRoot, full, found);
       continue;
     }
@@ -169,6 +203,23 @@ async function walk(
   }
 }
 
+/** Cargo tags its build output, and Go lists the modules it copied. */
+const GENERATED_MARKERS = new Map([
+  ['target', 'CACHEDIR.TAG'],
+  ['vendor', 'modules.txt'],
+]);
+
+/** Any other directory with such a name holds sources. */
+async function isGenerated(name: string, directory: string): Promise<boolean> {
+  const marker = GENERATED_MARKERS.get(name);
+  if (!marker) return false;
+  try {
+    return (await stat(path.join(directory, marker))).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function escapesRoot(relative: string): boolean {
   return (
     relative === '..' ||
@@ -180,6 +231,53 @@ function escapesRoot(relative: string): boolean {
 function isSourceFile(name: string): boolean {
   if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
   return SOURCE_EXTENSIONS.has(path.extname(name));
+}
+
+function scanFile(filePath: string, text: string): CodeChunk[] {
+  switch (path.posix.extname(filePath)) {
+    case '.py':
+      return scanPython(filePath, text);
+    case '.rs':
+      return itemChunks(filePath, text, scanRustItems(text));
+    case '.go':
+      return itemChunks(filePath, text, scanGoItems(text));
+    default:
+      return scanTypeScript(filePath, text);
+  }
+}
+
+function itemChunks(
+  filePath: string,
+  text: string,
+  items: SourceItem[]
+): CodeChunk[] {
+  const lineStarts = [0];
+  for (const match of text.matchAll(/\n/gu)) lineStarts.push(match.index + 1);
+  const lineOf = (offset: number) => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if ((lineStarts[middle] ?? 0) <= offset) low = middle;
+      else high = middle;
+    }
+    return low + 1;
+  };
+  return items.map((item) => {
+    const start = lineOf(item.start);
+    const end = lineOf(Math.max(item.start, item.end - 1));
+    const name = sanitizeName(item.name);
+    return {
+      id: chunkId(filePath, start, end, item.kind, name),
+      path: filePath,
+      start,
+      end,
+      kind: item.kind,
+      name,
+      text: text.slice(item.start, item.end).trim(),
+      signature: item.signature,
+    };
+  });
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {
