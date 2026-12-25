@@ -11,9 +11,12 @@ MODE emits mode-<Mode>, or mode-<ModeNum> when Mode is absent. The number is
 not translated into a copter or plane name.
 
 ERR failsafe subsystems, and only these, are failsafe edges. Non-zero ECode is
-asserted. Zero is cleared. An opening zero emits nothing. Subsys 5 (radio) and
-8 (gcs) are link edges only, not a second failsafe. Compass, flight-mode,
-crash-check, GPS, and every other ERR are ignored. MSG text is ignored.
+asserted. Zero is cleared. An opening zero emits nothing. ArduPilot writes one
+record for each failsafe, and it does not always write the zero, so a non-zero
+record is a new failsafe even when the last one was not cleared. Subsys 5
+(radio) and 8 (gcs) are link edges only, not a second failsafe. Compass,
+flight-mode, crash-check, GPS, and every other ERR are ignored. MSG text is
+ignored.
 
 BAT instance 0 emits battery-threshold level low when RemPct crosses below 20.
 That threshold is producer policy, not an airworthiness limit. This script does
@@ -216,17 +219,11 @@ def err_edge(fields, err_active):
     else:
         return None
     active = code != 0
-    previous = err_active.get(subsys)
+    was_active = err_active.get(subsys, False)
     err_active[subsys] = active
-    if previous is None:
-        if not active:
-            return None
-        return True, name
-    if not previous and active:
-        return True, name
-    if previous and not active:
-        return False, name
-    return None
+    if not active and not was_active:
+        return None
+    return active, name
 
 
 def remaining_pct(fields):
