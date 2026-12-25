@@ -178,6 +178,8 @@ function applyVerifiedKeyRotation(keyring: KnowledgeAuthorityKeyringV1, record: 
   const previousKeyId = own(record, 'previousKeyId') as string | undefined;
   if (previousKeyId !== undefined) {
     const previous = keys.find((key) => key.principal === record.principal && key.keyId === previousKeyId);
+    // The predecessor stops at the new key's notBefore. A later scheduled
+    // revocation must not keep the rotated-away key usable past the rotation.
     if (previous && (previous.revokedAt === undefined || previous.revokedAt > record.notBefore)) previous.revokedAt = record.notBefore;
   }
   const notAfter = own(record, 'notAfter') as number | undefined;

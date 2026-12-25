@@ -35,6 +35,7 @@ export const TRANSCRIPT_CANDIDATES = [
 
 const AGENT_ID = /^(?!\.\.?$)[a-zA-Z0-9_.-]+$/u;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 
 export type InitRequest = {
   configPath: string;
@@ -175,8 +176,16 @@ async function readConfigFile(
 ): Promise<Record<string, unknown> | undefined> {
   let bytes: Buffer;
   try {
+    const info = await stat(configPath);
+    if (info.size > MAX_BOX_CONFIG_BYTES) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+      );
+    }
     bytes = await readFile(configPath);
   } catch (error) {
+    if (error instanceof BoxError) throw error;
     if (
       error &&
       typeof error === 'object' &&
@@ -218,15 +227,23 @@ function stringField(
   return typeof value === 'string' ? value : fallback;
 }
 
+function isDenseStringArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || typeof value[i] !== 'string') return false;
+  }
+  return true;
+}
+
 function agentsField(
   stored: BoxConfig | Record<string, unknown>,
   fallback: string[]
 ): string[] {
   const value = ownField(stored as Record<string, unknown>, 'agents');
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!isDenseStringArray(value)) {
     return fallback;
   }
-  return value as string[];
+  return value;
 }
 
 function scopesField(
@@ -242,9 +259,8 @@ function scopesField(
     const entry = ownField(record, name);
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const roots = ownField(entry as Record<string, unknown>, 'roots');
-    if (!Array.isArray(roots) || roots.some((item) => typeof item !== 'string'))
-      continue;
-    scopes[name] = { roots: roots as string[] };
+    if (!isDenseStringArray(roots)) continue;
+    scopes[name] = { roots };
   }
   return scopes;
 }
@@ -298,10 +314,7 @@ async function mergeConfig(
   if (typeof ownField(next, 'grokHome') !== 'string')
     next.grokHome = fresh.grokHome;
   const existingAgents = ownField(next, 'agents');
-  if (
-    !Array.isArray(existingAgents) ||
-    existingAgents.some((item) => typeof item !== 'string')
-  ) {
+  if (!isDenseStringArray(existingAgents)) {
     next.agents = fresh.agents;
   }
   if (fresh.agentId !== undefined) next.agentId = fresh.agentId;

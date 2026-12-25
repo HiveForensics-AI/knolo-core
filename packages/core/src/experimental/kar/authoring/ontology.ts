@@ -25,13 +25,23 @@ import {
 export function createOntologyCegProducer(options: { ontology: unknown; mapping: unknown; auto?: boolean }): {
   id: string;
   version: string;
-  produce(input: { image?: KarImageInput }): Promise<CegSourceV1>;
+  produce(input?: { image?: KarImageInput }): Promise<CegSourceV1>;
 } {
+  if (!isRecord(options)) {
+    throw new Error('Ontology producer options must be an object.');
+  }
+  const ontology = own(options, 'ontology');
+  const mapping = own(options, 'mapping');
+  const auto = own(options, 'auto') === true;
   return {
     id: ONTOLOGY_PRODUCER_ID,
     version: ONTOLOGY_PRODUCER_VERSION,
     async produce(input) {
-      const ran = runOntologyProducer({ ontology: options.ontology, mapping: options.mapping, image: input.image, auto: options.auto === true });
+      if (input !== undefined && !isRecord(input)) {
+        throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
+      }
+      const image = input ? (own(input, 'image') as KarImageInput | undefined) : undefined;
+      const ran = runOntologyProducer({ ontology, mapping, image, auto });
       if (!ran.ok) throw new Error(ran.diagnostics.map((item) => item.code).join(','));
       return ran.run.fragment;
     },
@@ -46,12 +56,36 @@ export function runOntologyProducer(input: {
   domainPack?: DomainPackV1;
   auto?: boolean;
 }): { ok: true; run: CegProducerRun } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const mapping = normalizeMapping(input.mapping);
+  if (!isRecord(input)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', '', 'Ontology producer input must be an object.')],
+    };
+  }
+  const inputOntology = own(input, 'ontology');
+  const inputMapping = own(input, 'mapping');
+  const inputImage = own(input, 'image') as KarImageInput | undefined;
+  const inputCatalog = own(input, 'catalog');
+  const inputDomainPack = own(input, 'domainPack') as DomainPackV1 | undefined;
+  const inputAuto = own(input, 'auto') === true;
+
+  const mapping = normalizeMapping(inputMapping);
   if (!mapping.ok) return mapping;
-  const imported = importJsonGraph(input.ontology, mapping.value);
+  const imported = importJsonGraph(inputOntology, mapping.value);
   if (!imported.ok) return imported;
-  const opened = input.catalog ? { ok: true as const, catalog: input.catalog } : input.image ? openEvidenceCatalog(input.image) : null;
-  if (input.image && opened && !opened.ok) return opened;
+  let opened: { ok: true; catalog: EvidenceCatalog } | { ok: false; diagnostics: CegDiagnostic[] } | null = null;
+  if (inputCatalog !== undefined) {
+    if (!isValidCatalog(inputCatalog)) {
+      return {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'catalog', 'Evidence catalog must have objects and root digests.')],
+      };
+    }
+    opened = { ok: true as const, catalog: inputCatalog };
+  } else if (inputImage !== undefined) {
+    opened = openEvidenceCatalog(inputImage);
+  }
+  if (inputImage !== undefined && opened && !opened.ok) return opened;
   const diagnostics = [...imported.diagnostics];
   const source = imported.source;
   if (opened && opened.ok) {
@@ -61,11 +95,11 @@ export function runOntologyProducer(input: {
     }
   }
   if (diagnostics.some((item) => item.severity === 'error')) return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
-  const state: ProposalState = input.auto === true ? 'ACCEPTED' : 'NEEDS_REVIEW';
+  const state: ProposalState = inputAuto ? 'ACCEPTED' : 'NEEDS_REVIEW';
   const observations: CegObservation[] = [];
   const proposals: CegProposal[] = [];
   for (const [alias, selector] of Object.entries(source.evidence).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
-    const evidenceId = 'objectId' in selector ? selector.objectId : alias;
+    const evidenceId = selectorObjectId(selector) ?? alias;
     const observation = baseObservation(evidenceId, `ontology.evidence.${alias}`, selector);
     observations.push(observation);
   }
@@ -76,24 +110,25 @@ export function runOntologyProducer(input: {
     proposals.push(proposalFor({ relations: [relation] }, state, `ontology.relation.${relation.from}.${relation.type}.${relation.to}`, undefined));
   }
   for (const binding of source.bindings) {
-    const selector = source.evidence[binding.evidence];
-    const evidenceId = selector && 'objectId' in selector ? selector.objectId : binding.evidence;
+    const selector = hasOwn(source.evidence, binding.evidence) ? source.evidence[binding.evidence] : undefined;
+    const concept = hasOwn(source.concepts, binding.concept) ? (source.concepts[binding.concept] ?? {}) : {};
+    const evidenceId = selectorObjectId(selector) ?? binding.evidence;
     const observation = observations.find((item) => item.evidenceId === evidenceId) ?? baseObservation(evidenceId, `ontology.binding.${binding.concept}`, { objectId: evidenceId });
     if (!observations.includes(observation)) observations.push(observation);
     proposals.push(proposalFor({
-      concepts: { [binding.concept]: source.concepts[binding.concept] ?? {} },
-      evidence: { [binding.evidence]: source.evidence[binding.evidence] ?? { objectId: evidenceId } },
+      concepts: { [binding.concept]: concept },
+      evidence: { [binding.evidence]: selector ?? { objectId: evidenceId } },
       bindings: [binding],
       requirements: [...binding.requirements],
     }, state, `ontology.binding.${binding.concept}`, observation.id, evidenceId));
   }
   diagnostics.push(...relationConflicts(source.relations));
   const accepted = state === 'ACCEPTED' ? source : emptySource();
-  const root = input.domainPack ? domainPackRoot(input.domainPack) : undefined;
+  const root = inputDomainPack ? domainPackRoot(inputDomainPack) : undefined;
   const configRoot = producerConfigRoot({
     producerId: ONTOLOGY_PRODUCER_ID,
     producerVersion: ONTOLOGY_PRODUCER_VERSION,
-    limits: { auto: input.auto === true },
+    limits: { auto: inputAuto },
   });
   const image = opened && opened.ok ? {
     stateRoot: opened.catalog.stateRoot,
@@ -111,7 +146,7 @@ export function runOntologyProducer(input: {
     provenance: {
       producerId: ONTOLOGY_PRODUCER_ID,
       producerVersion: ONTOLOGY_PRODUCER_VERSION,
-      ...packProvenance(input.domainPack, root),
+      ...packProvenance(inputDomainPack, root),
       ...(image ? { image } : {}),
       configRoot,
       inputRoot: producerInputRoot({ configRoot, domainPackRoot: root, image }),
@@ -150,13 +185,48 @@ function baseObservation(evidenceId: string, ruleId: string, selector: CegEviden
   return observation;
 }
 
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function own(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isValidCatalog(value: unknown): value is EvidenceCatalog {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(own(value, 'objects')) &&
+    typeof own(value, 'stateRoot') === 'string' &&
+    typeof own(value, 'objectRoot') === 'string' &&
+    typeof own(value, 'commitDigest') === 'string' &&
+    typeof own(value, 'knowledgeRoot') === 'string'
+  );
+}
+
+function selectorObjectId(selector: CegEvidenceSelector | undefined): string | undefined {
+  if (!isRecord(selector)) return undefined;
+  const id = own(selector, 'objectId');
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
+}
+
 function normalizeMapping(value: unknown): { ok: true; value: unknown } | { ok: false; diagnostics: CegDiagnostic[] } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'mapping', 'Ontology mapping must be an object.')] };
   }
   const record = value as Record<string, unknown>;
-  if (record.format !== CEG_ONTOLOGY_MAP_FORMAT && record.format !== CEG_IMPORT_MAP_FORMAT) {
+  const format = hasOwn(record, 'format') ? record.format : undefined;
+  if (format !== CEG_ONTOLOGY_MAP_FORMAT && format !== CEG_IMPORT_MAP_FORMAT) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'mapping.format', 'Mapping format must be ceg-ontology-map-1.')] };
   }
-  return { ok: true, value: { ...record, format: CEG_IMPORT_MAP_FORMAT } };
+  const normalized: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(record)) {
+    if (key !== 'format') normalized[key] = record[key];
+  }
+  normalized.format = CEG_IMPORT_MAP_FORMAT;
+  return { ok: true, value: normalized };
 }

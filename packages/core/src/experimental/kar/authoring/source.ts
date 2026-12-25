@@ -1,6 +1,6 @@
 import { canonicalize } from '../canonicalize.js';
 import { CEG_SOURCE_VERSION } from './constants.js';
-import { diagnostic, hasErrors, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import { diagnostic, hasErrors, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import {
   canonicalCegSource,
   compareText,
@@ -20,6 +20,22 @@ type Draft = {
   requirements: string[];
 };
 
+function cloneSelector(selector: CegEvidenceSelector): CegEvidenceSelector {
+  if (selector && typeof selector === 'object' && 'meta' in selector && selector.meta && typeof selector.meta === 'object') {
+    const meta: Record<string, string> = {};
+    for (const key of Object.keys(selector.meta)) {
+      Object.defineProperty(meta, key, {
+        value: selector.meta[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return { meta };
+  }
+  return { ...selector };
+}
+
 /** Immutable authoring builder. Method order does not affect canonical output. */
 export class CegSourceBuilder {
   private constructor(private readonly draft: Draft) {}
@@ -36,7 +52,10 @@ export class CegSourceBuilder {
   }
 
   evidence(alias: string, selector: CegEvidenceSelector): CegSourceBuilder {
-    return new CegSourceBuilder({ ...this.draft, evidence: [...this.draft.evidence, { alias, selector }] });
+    return new CegSourceBuilder({
+      ...this.draft,
+      evidence: [...this.draft.evidence, { alias, selector: cloneSelector(selector) }],
+    });
   }
 
   relation(from: string, type: string, to: string): CegSourceBuilder {
@@ -107,6 +126,12 @@ export class CegSourceBuilder {
     const diagnostics: CegDiagnostic[] = [];
     const concepts: CegSourceV1['concepts'] = {};
     for (const entry of this.draft.concepts) {
+      if (isReservedObjectKey(entry.name)) {
+        diagnostics.push(
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${entry.name}`, `Reserved concept identifier "${entry.name}".`),
+        );
+        continue;
+      }
       if (Object.prototype.hasOwnProperty.call(concepts, entry.name)) {
         diagnostics.push(diagnostic('error', 'CEG_DUPLICATE_CONCEPT', `concepts.${entry.name}`, `Duplicate concept "${entry.name}".`));
         continue;
@@ -115,6 +140,12 @@ export class CegSourceBuilder {
     }
     const evidence: CegSourceV1['evidence'] = {};
     for (const entry of this.draft.evidence) {
+      if (isReservedObjectKey(entry.alias)) {
+        diagnostics.push(
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', `evidence.${entry.alias}`, `Reserved evidence alias "${entry.alias}".`),
+        );
+        continue;
+      }
       if (Object.prototype.hasOwnProperty.call(evidence, entry.alias)) {
         diagnostics.push(diagnostic('error', 'CEG_DUPLICATE_EVIDENCE', `evidence.${entry.alias}`, `Duplicate evidence alias "${entry.alias}".`));
         continue;
@@ -142,6 +173,12 @@ export function addCegConcept(source: CegSourceV1, name: string, fields: CegConc
 }
 
 export function addCegEvidence(source: CegSourceV1, alias: string, selector: CegEvidenceSelector): { source: CegSourceV1; diagnostics: CegDiagnostic[] } {
+  if (isReservedObjectKey(alias)) {
+    return {
+      source,
+      diagnostics: [diagnostic('error', 'CEG_INVALID_IDENTIFIER', `evidence.${alias}`, `Reserved evidence alias "${alias}".`)],
+    };
+  }
   if (Object.prototype.hasOwnProperty.call(source.evidence, alias)) {
     return {
       source,
@@ -149,7 +186,7 @@ export function addCegEvidence(source: CegSourceV1, alias: string, selector: Ceg
     };
   }
   return {
-    source: canonicalCegSource({ ...source, evidence: { ...source.evidence, [alias]: selector } }),
+    source: canonicalCegSource({ ...source, evidence: { ...source.evidence, [alias]: cloneSelector(selector) } }),
     diagnostics: [],
   };
 }
@@ -178,9 +215,25 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
     requirements: [],
   };
   const diagnostics: CegDiagnostic[] = [];
+  if (!Array.isArray(parts)) {
+    return {
+      source: canonicalCegSource(source),
+      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'parts', 'CEG source parts must be an array.')],
+    };
+  }
   for (const part of parts) {
-    const concepts = part.concepts ?? {};
+    if (!part || typeof part !== 'object' || Array.isArray(part)) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'parts', 'Each CEG source part must be an object.'));
+      continue;
+    }
+    const concepts = part.concepts && typeof part.concepts === 'object' && !Array.isArray(part.concepts) ? part.concepts : {};
     for (const name of Object.keys(concepts).sort(compareText)) {
+      if (isReservedObjectKey(name)) {
+        diagnostics.push(
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${name}`, `Reserved concept identifier "${name}".`),
+        );
+        continue;
+      }
       if (Object.prototype.hasOwnProperty.call(source.concepts, name)) {
         diagnostics.push(diagnostic('error', 'CEG_DUPLICATE_CONCEPT', `concepts.${name}`, `Duplicate concept "${name}".`));
         continue;
@@ -188,8 +241,14 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
       const concept = concepts[name];
       if (concept) source = { ...source, concepts: { ...source.concepts, [name]: concept } };
     }
-    const evidence = part.evidence ?? {};
+    const evidence = part.evidence && typeof part.evidence === 'object' && !Array.isArray(part.evidence) ? part.evidence : {};
     for (const alias of Object.keys(evidence).sort(compareText)) {
+      if (isReservedObjectKey(alias)) {
+        diagnostics.push(
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', `evidence.${alias}`, `Reserved evidence alias "${alias}".`),
+        );
+        continue;
+      }
       if (Object.prototype.hasOwnProperty.call(source.evidence, alias)) {
         diagnostics.push(diagnostic('error', 'CEG_DUPLICATE_EVIDENCE', `evidence.${alias}`, `Duplicate evidence alias "${alias}".`));
         continue;
@@ -199,9 +258,9 @@ export function mergeCegSources(parts: Array<CegSourceV1 | CegSourceFragment>): 
     }
     source = {
       ...source,
-      relations: [...source.relations, ...(part.relations ?? [])],
-      bindings: [...source.bindings, ...(part.bindings ?? [])],
-      requirements: [...source.requirements, ...(part.requirements ?? [])],
+      relations: [...source.relations, ...(Array.isArray(part.relations) ? part.relations : [])],
+      bindings: [...source.bindings, ...(Array.isArray(part.bindings) ? part.bindings : [])],
+      requirements: [...source.requirements, ...(Array.isArray(part.requirements) ? part.requirements : [])],
     };
   }
   if (hasErrors(diagnostics)) {
@@ -274,6 +333,8 @@ function yamlKey(value: string): string {
 function yamlScalar(value: string): string {
   if (value.length === 0) return '""';
   if (/^(true|false|null|~)$/iu.test(value) || /^-?(0|[1-9][0-9]*)$/.test(value)) return JSON.stringify(value);
-  if (/[:#{}[\],&*!|>'"%@`]|^\s|\s$/u.test(value)) return JSON.stringify(value);
+  if (/[\u0000-\u001f\u007f\u2028\u2029]|[:#{}[\],&*!|>'"%@`]|^\s|\s$|^(?:-|-\s|\?(?:\s|$))/u.test(value)) {
+    return JSON.stringify(value);
+  }
   return value;
 }

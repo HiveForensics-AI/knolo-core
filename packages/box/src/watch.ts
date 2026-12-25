@@ -184,11 +184,28 @@ export async function watchBox(
     }
     const entry = { watcher, dev: info.dev, ino: info.ino };
     handles.set(root, entry);
-    watcher.on('change', (_event, name) => {
+    const detach = (): void => {
+      watcher.close();
+      if (handles.get(root) === entry) handles.delete(root);
+      schedule();
+    };
+    watcher.on('change', (event, name) => {
+      // On Windows, removing a watched directory does not emit 'error';
+      // libuv loops emitting 'rename' with the watched directory's own
+      // absolute path, starving debounce until the watcher is closed.
+      if (
+        process.platform === 'win32' &&
+        event === 'rename' &&
+        Boolean(name) &&
+        path.isAbsolute(String(name))
+      ) {
+        detach();
+        return;
+      }
       // A nonrecursive parent watch observes deletion and recreation of a
       // configured root, including a root absent for longer than the debounce.
       if (names) {
-        if (!name || names.has(String(name))) schedule();
+        if (!name || matchesWatchedName(names, String(name))) schedule();
         return;
       }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
@@ -199,9 +216,7 @@ export async function watchBox(
     watcher.on('error', () => {
       // The root was removed or became unreadable. Drop this watcher, let the
       // next check mark the scope stale, and attach again once it returns.
-      watcher.close();
-      if (handles.get(root) === entry) handles.delete(root);
-      schedule();
+      detach();
     });
   };
 
@@ -275,4 +290,16 @@ function checkedMs(value: number, label: string): number {
     );
   }
   return value;
+}
+
+function matchesWatchedName(names: ReadonlySet<string>, name: string): boolean {
+  if (names.has(name)) return true;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return false;
+  }
+  const lower = name.toLowerCase();
+  for (const candidate of names) {
+    if (candidate.toLowerCase() === lower) return true;
+  }
+  return false;
 }

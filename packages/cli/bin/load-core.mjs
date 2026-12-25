@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import { register } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const RETRIES = 2;
 
@@ -18,11 +19,30 @@ function ensureHook() {
 
 function specifierFor(candidate) {
   if (
-    candidate.startsWith('file:') ||
-    candidate.startsWith('node:') ||
-    candidate.startsWith('data:')
+    typeof candidate !== 'string' ||
+    !candidate.trim() ||
+    candidate !== candidate.trim() ||
+    candidate.includes('\0')
   ) {
-    return candidate;
+    throw new TypeError('Core module candidate must be a non-empty string.');
+  }
+  if (/^(?:file|node|data):/i.test(candidate)) {
+    const normalized = candidate.replace(
+      /^(file|node|data):/i,
+      (_, scheme) => `${scheme.toLowerCase()}:`
+    );
+    if (normalized.startsWith('file:')) {
+      let filePath;
+      try {
+        filePath = fileURLToPath(new URL(normalized));
+      } catch {
+        throw new TypeError('Core module candidate must be a valid file URL.');
+      }
+      if (filePath.includes('\0')) {
+        throw new TypeError('Core module candidate must not contain NUL bytes.');
+      }
+    }
+    return normalized;
   }
   if (
     candidate.startsWith('/') ||
@@ -31,18 +51,51 @@ function specifierFor(candidate) {
   ) {
     return pathToFileURL(candidate).href;
   }
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(candidate)) {
+    throw new TypeError('Unsupported core module candidate scheme.');
+  }
   return candidate;
 }
 
-function isNotFound(error) {
-  return error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED';
+function isEntryMissing(specifier, error) {
+  if (error?.code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
+    return /^node:/i.test(specifier);
+  }
+  if (error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
+    if (/^file:/i.test(specifier)) return false;
+    try {
+      import.meta.resolve(specifier);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND') return false;
+  if (/^(?:node|data):/i.test(specifier)) return true;
+  let href;
+  try {
+    href = /^file:/i.test(specifier)
+      ? specifier
+      : import.meta.resolve(specifier);
+  } catch {
+    return true;
+  }
+  try {
+    const url = new URL(href);
+    if (url.protocol !== 'file:') return true;
+    return !existsSync(fileURLToPath(url));
+  } catch {
+    return true;
+  }
 }
 
 async function withEpoch(specifier) {
-  if (specifier.startsWith('node:') || specifier.startsWith('data:')) {
+  if (/^(?:node|data):/i.test(specifier)) {
     return specifier;
   }
-  const href = specifier.startsWith('file:') ? specifier : import.meta.resolve(specifier);
+  const href = /^file:/i.test(specifier)
+    ? specifier
+    : import.meta.resolve(specifier);
   const url = new URL(href);
   if (url.protocol !== 'file:') {
     return href;
@@ -60,6 +113,18 @@ function delay(ms) {
 }
 
 export async function loadCoreModule(candidates, ready) {
+  if (
+    !candidates ||
+    typeof candidates === 'string' ||
+    candidates instanceof String ||
+    Object.prototype.toString.call(candidates) === '[object String]' ||
+    typeof candidates[Symbol.iterator] !== 'function'
+  ) {
+    throw new TypeError('Core module candidates must be an iterable.');
+  }
+  if (typeof ready !== 'function') {
+    throw new TypeError('Core module readiness predicate must be a function.');
+  }
   let lastError = null;
   for (const candidate of candidates) {
     const specifier = specifierFor(candidate);
@@ -72,7 +137,7 @@ export async function loadCoreModule(candidates, ready) {
         lastError = new Error('module did not export the expected API');
       } catch (error) {
         lastError = error;
-        if (isNotFound(error)) {
+        if (isEntryMissing(specifier, error)) {
           missing = true;
           break;
         }

@@ -431,3 +431,86 @@ test('parsePackV4 fails closed on malformed claims or semantic section schemas',
     /invalid v4 metadata section json/i
   );
 });
+
+test('parsePackV4 rejects duplicate lexicon terms/IDs, malformed chunk fields, non-string semantic modelId, and invalid UTF-8', async () => {
+  const base = await sampleV4Bytes();
+
+  // Duplicate lexicon term must fail closed.
+  const dupTermPack = rebuildV4Pack(base, {
+    sectionOverrides: new Map([
+      ['lexicon', encoder.encode(JSON.stringify([['refund', 1], ['refund', 2]]))],
+    ]),
+  });
+  assert.throws(
+    () => parsePackV4(toArrayBuffer(dupTermPack)),
+    /invalid v4 chunk or lexicon schema/i
+  );
+
+  // Duplicate lexicon term ID must fail closed.
+  const dupIdPack = rebuildV4Pack(base, {
+    sectionOverrides: new Map([
+      ['lexicon', encoder.encode(JSON.stringify([['refund', 1], ['policy', 1]]))],
+    ]),
+  });
+  assert.throws(
+    () => parsePackV4(toArrayBuffer(dupIdPack)),
+    /invalid v4 chunk or lexicon schema/i
+  );
+
+  // Invalid chunk.len (negative or non-integer string) and non-string heading must fail closed.
+  for (const badChunk of [
+    { id: 0, text: 'ok', len: -1 },
+    { id: 0, text: 'ok', len: 'bad' },
+    { id: 0, text: 'ok', len: 1, heading: 42 },
+  ]) {
+    const badChunkPack = rebuildV4Pack(base, {
+      sectionOverrides: new Map([
+        ['chunks', encoder.encode(JSON.stringify([badChunk]))],
+      ]),
+    });
+    assert.throws(
+      () => parsePackV4(toArrayBuffer(badChunkPack)),
+      /invalid v4 chunk or lexicon schema/i
+    );
+  }
+
+  // Non-string semantic modelId must fail closed instead of coercing to "[object Object]".
+  const badModelIdPack = rebuildV4Pack(base, {
+    extraSections: [
+      {
+        name: 'semantic',
+        encoding: 'json',
+        required: false,
+        body: encoder.encode(
+          JSON.stringify({
+            version: 1,
+            modelId: { bad: true },
+            dims: 2,
+            encoding: 'int8_l2norm',
+            perVectorScale: false,
+            vecs: [1, 2],
+          })
+        ),
+      },
+    ],
+  });
+  assert.throws(
+    () => parsePackV4(toArrayBuffer(badModelIdPack)),
+    /invalid v4 semantic section schema/i
+  );
+
+  // Invalid UTF-8 bytes inside a digest-valid JSON section must fail closed instead of decoding U+FFFD.
+  const invalidUtf8Chunks = Uint8Array.from([
+    ...encoder.encode('[{"id":0,"text":"'),
+    0xff,
+    0xfe,
+    ...encoder.encode('","len":1}]'),
+  ]);
+  const badUtf8Pack = rebuildV4Pack(base, {
+    sectionOverrides: new Map([['chunks', invalidUtf8Chunks]]),
+  });
+  assert.throws(
+    () => parsePackV4(toArrayBuffer(badUtf8Pack)),
+    /invalid v4 chunks section json/i
+  );
+});

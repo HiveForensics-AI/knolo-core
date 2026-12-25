@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -17,6 +17,7 @@ import {
 
 export const PACK_NAME = 'workspace.knolo';
 export const PIN_NAME = 'workspace.pin.json';
+const SHA256_DIGEST_PATTERN = /^sha256-[a-f0-9]{64}$/u;
 
 export type CodePin = {
   version: 1;
@@ -166,15 +167,20 @@ function parsePin(text: string): CodePin {
   if (
     version !== 1 ||
     typeof fileSha256 !== 'string' ||
+    !SHA256_DIGEST_PATTERN.test(fileSha256) ||
     typeof packDigest !== 'string' ||
+    !SHA256_DIGEST_PATTERN.test(packDigest) ||
     typeof docs !== 'number' ||
     !Number.isSafeInteger(docs) ||
     Object.is(docs, -0) ||
     docs < 0 ||
     !Array.isArray(chunkers) ||
+    chunkers.length === 0 ||
     !chunkers.every(
       (item, index) =>
-        Object.hasOwn(chunkers, index) && typeof item === 'string'
+        Object.hasOwn(chunkers, index) &&
+        typeof item === 'string' &&
+        item.trim().length > 0
     )
   ) {
     throw new CodeImageError(
@@ -192,9 +198,14 @@ function parsePin(text: string): CodePin {
 }
 
 async function writeAtomic(filePath: string, bytes: Uint8Array): Promise<void> {
-  const temporary = `${filePath}.tmp`;
-  await writeFile(temporary, bytes);
-  await rename(temporary, filePath);
+  const temporary = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx' });
+    await rename(temporary, filePath);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
 }
 
 function isNotFound(error: unknown): boolean {

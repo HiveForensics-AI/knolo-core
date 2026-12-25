@@ -603,3 +603,112 @@ test('research verify reports digest mode and fails closed', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('research package reports unknown options before value checks and enforces fatal UTF-8 and object JSON on --trace', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-flags-'));
+  try {
+    const unknown = run(['research', 'package', '--bogus'], dir);
+    assert.notEqual(unknown.status, 0);
+    assert.match(unknown.stderr, /Unknown option --bogus/);
+
+    writeFileSync(path.join(dir, 'notes.md'), 'Valve check passed.\n');
+    const cited = createKnowledgeImageV5({
+      actor: 'knolo-research',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('Valve check passed.\n'),
+          meta: { source: 'notes.md' },
+        },
+      ],
+    });
+    writeFileSync(path.join(dir, 'cite.knolo'), cited.bytes);
+
+    writeFileSync(
+      path.join(dir, 'bad-utf8.json'),
+      Buffer.from([0x7b, 0xff, 0x7d])
+    );
+    const badUtf8 = run(
+      [
+        'research',
+        'package',
+        '--question',
+        'Valve check?',
+        '--agent',
+        'reviewer',
+        '--source',
+        'notes.md',
+        '--cite',
+        'cite.knolo',
+        '--trace',
+        'bad-utf8.json',
+        '--out',
+        'out-utf8.knolo',
+      ],
+      dir
+    );
+    assert.notEqual(badUtf8.status, 0);
+    assert.match(badUtf8.stderr, /RESEARCH_PACK_INVALID: --trace is not valid UTF-8/);
+
+    writeFileSync(path.join(dir, 'null-trace.json'), 'null\n');
+    const nullTrace = run(
+      [
+        'research',
+        'package',
+        '--question',
+        'Valve check?',
+        '--agent',
+        'reviewer',
+        '--source',
+        'notes.md',
+        '--cite',
+        'cite.knolo',
+        '--trace',
+        'null-trace.json',
+        '--out',
+        'out-null.knolo',
+      ],
+      dir
+    );
+    assert.notEqual(nullTrace.status, 0);
+    assert.match(
+      nullTrace.stderr,
+      /RESEARCH_PACK_INVALID: --trace must be a JSON object/
+    );
+
+    const session = await createCortexSession({ image: cited.bytes });
+    const trace = await askCortex(session, {
+      question: 'valve check',
+      mode: 'find_relevant',
+    });
+    writeFileSync(
+      path.join(dir, 'bom-trace.json'),
+      `\uFEFF${JSON.stringify(trace)}\n`,
+      'utf8'
+    );
+    const bomOk = run(
+      [
+        'research',
+        'package',
+        '--question',
+        'Valve check?',
+        '--agent',
+        'reviewer',
+        '--source',
+        'notes.md',
+        '--cite',
+        'cite.knolo',
+        '--trace',
+        'bom-trace.json',
+        '--out',
+        'out-bom.knolo',
+        '--json',
+      ],
+      dir
+    );
+    assert.equal(bomOk.status, 0, bomOk.stderr || bomOk.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
