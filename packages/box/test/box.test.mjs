@@ -2594,7 +2594,7 @@ test('init refuses to overwrite unless --force, and --merge keeps existing field
           merge: true,
         }),
       (error) => {
-        assert.match(error.message, /Could not read/);
+        assert.match(error.message, /is not valid JSON/);
         return true;
       }
     );
@@ -3407,6 +3407,73 @@ test('relative paths in a box config resolve against the config file directory',
       await indexedText(path.join(project, 'out')),
       /RELATIVE_ROOT_PHRASE/
     );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('init names malformed JSON and invalid UTF-8 in an existing config instead of reporting a read failure', async () => {
+  const home = await tempHome();
+  try {
+    // The file was read; only parsing failed. Reporting "Could not read"
+    // sends the user checking permissions instead of fixing the JSON.
+    const malformed = path.join(home, 'malformed.json');
+    await writeFile(malformed, '{not json');
+    for (const extra of [{ merge: true }, {}]) {
+      await assert.rejects(
+        () =>
+          initBox({
+            configPath: malformed,
+            roots: [],
+            home,
+            env: {},
+            tolerant: true,
+            ...extra,
+          }),
+        (error) =>
+          error instanceof BoxError &&
+          error.code === 'BOX_CONFIG' &&
+          /is not valid JSON/u.test(error.message) &&
+          !/Could not read/u.test(error.message)
+      );
+    }
+
+    const badUtf8 = path.join(home, 'bad-utf8.json');
+    await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+    await assert.rejects(
+      () =>
+        initBox({
+          configPath: badUtf8,
+          roots: [],
+          home,
+          env: {},
+          tolerant: true,
+          merge: true,
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /is not valid UTF-8/u.test(error.message)
+    );
+
+    // A BOM-prefixed config still parses and merges.
+    const bom = path.join(home, 'bom.json');
+    await writeFile(
+      bom,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(JSON.stringify({ agents: ['box'], scopes: {} }), 'utf8'),
+      ])
+    );
+    const merged = await initBox({
+      configPath: bom,
+      roots: [],
+      home,
+      env: {},
+      tolerant: true,
+      merge: true,
+    });
+    assert.deepEqual(merged.agents, ['box']);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
