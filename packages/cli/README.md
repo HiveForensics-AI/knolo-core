@@ -336,6 +336,37 @@ do not count, `"quoted words"` are one phrase, and `OR` accepts any of the words
 Chunks with all the words are returned. When there are none, chunks with most of
 them are. Text that starts with `FROM` is EQL, and EQL sets its own `LIMIT`.
 
+### Measure Retrieval
+
+`knolo eval` asks a pack or a V5 image a list of questions, and shows for which
+ones it finds the right source. Write the questions in a JSON file:
+
+```json
+[
+  { "question": "How do refunds work?", "source": "docs/billing.md" },
+  {
+    "question": "rotate the signing keys",
+    "source": ["docs/keys.md", "docs/security.md"]
+  },
+  { "question": "opening hours of the office", "source": [] }
+]
+```
+
+`source` is the source that `knolo query` prints. With a list, any of them is
+right. With `[]`, the pack should find nothing.
+
+```bash
+knolo eval questions.json
+knolo eval questions.json --baseline old.knolo
+knolo eval questions.json --min-hit-rate 0.9 --json
+```
+
+The result has the questions that were not found, with what the pack found
+instead, and the expected sources that are not in the pack. MRR is the mean of 1
+divided by the rank of the first right hit. `--baseline` asks another pack the
+same questions and lists which ones got better or worse. `--min-hit-rate` makes
+the command fail in CI if the pack finds a smaller share of the questions.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -2830,6 +2831,163 @@ test('query answers a plain question from a V5 image', async (t) => {
   );
   assert.throws(() => query('how do I'), /no word to search for/);
   assert.throws(() => query('an "open phrase'), /missing its closing quote/);
+});
+
+function evalWorkspace(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-eval-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  const write = (name, value) =>
+    writeFileSync(
+      path.join(cwd, name),
+      typeof value === 'string' ? value : JSON.stringify(value)
+    );
+  write('docs/deploy.md', '# Deploy\n\nRoll back a release with one command.');
+  write('docs/keys.md', '# Keys\n\nRotate the signing keys each quarter.');
+  write('docs/billing.md', '# Billing\n\nAn invoice is due after 30 days.');
+  runCli(['build'], cwd);
+  return { cwd, write };
+}
+
+test('eval measures which questions a pack finds the expected source for', (t) => {
+  const { cwd, write } = evalWorkspace(t);
+  write('questions.json', [
+    { question: 'How do I roll back a release?', source: 'docs/deploy.md' },
+    { question: 'rotate keys', source: ['docs/security.md', 'docs/keys.md'] },
+    { question: 'quantum chromodynamics', source: [] },
+    { question: 'When is an invoice due?', source: 'docs/deploy.md' },
+  ]);
+
+  const report = JSON.parse(
+    runCli(['eval', 'questions.json', '--k', '2', '--json'], cwd)
+  );
+  assert.equal(report.topK, 2);
+  assert.equal(report.questions, 4);
+  assert.equal(report.found, 3);
+  assert.equal(report.hitRate, 0.75);
+  assert.equal(report.meanReciprocalRank, 0.6667);
+  assert.deepEqual(
+    report.results.map(({ rank, found }) => [rank, found]),
+    [
+      [1, true],
+      [1, true],
+      [null, true],
+      [null, false],
+    ]
+  );
+  assert.deepEqual(report.results[3].sources, ['docs/billing.md']);
+  assert.deepEqual(report.notInPack, ['docs/security.md']);
+
+  const text = runCli(['eval', 'questions.json'], cwd);
+  assert.match(text, /^Found 3 of 4 \(75%\) in the top 5\. MRR 0\.67$/m);
+  assert.match(
+    text,
+    /Not found:\n {2}When is an invoice due\?\n {4}expected docs\/deploy\.md\n {4}got docs\/billing\.md\n/
+  );
+  assert.match(text, /Not in the pack: docs\/security\.md/);
+
+  runCli(['eval', 'questions.json', '--min-hit-rate', '0.75'], cwd);
+  assert.throws(
+    () => runCli(['eval', 'questions.json', '--min-hit-rate', '0.8'], cwd),
+    /found 75% of the questions, less than --min-hit-rate 80%/
+  );
+});
+
+test('eval compares a pack with a baseline', (t) => {
+  const { cwd, write } = evalWorkspace(t);
+  write('questions.json', [
+    { question: 'roll back', source: 'docs/deploy.md' },
+    { question: 'signing', source: 'docs/keys.md' },
+    { question: 'refund', source: 'docs/billing.md' },
+  ]);
+  renameSync(
+    path.join(cwd, 'dist/knowledge.knolo'),
+    path.join(cwd, 'old.knolo')
+  );
+  write('docs/keys.md', '# Keys\n\nChange them each quarter.');
+  write('docs/billing.md', '# Billing\n\nA refund takes 5 days.');
+  runCli(['build'], cwd);
+
+  const args = ['eval', 'questions.json', '--baseline', 'old.knolo'];
+  const text = runCli(args, cwd);
+  assert.match(text, /^Found 2 of 3 \(67%\) in the top 5\. MRR 0\.67$/m);
+  assert.match(text, /^Baseline: 2 of 3 \(67%\)\. MRR 0\.67$/m);
+  assert.match(text, /^Better:\n {2}refund: not found -> 1$/m);
+  assert.match(text, /^Worse:\n {2}signing: 1 -> not found$/m);
+  const report = JSON.parse(runCli([...args, '--json'], cwd));
+  assert.equal(report.baseline.found, 2);
+  assert.deepEqual(
+    report.results.map((result) => result.baselineRank),
+    [1, 1, null]
+  );
+});
+
+test('eval searches a V5 image like query does', async (t) => {
+  const { cwd, write } = evalWorkspace(t);
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: ['docs/keys.md', 'docs/billing.md'].map((source) => ({
+      kind: 'chunk',
+      bytes: readFileSync(path.join(cwd, source)),
+      meta: { source },
+    })),
+  });
+  writeFileSync(path.join(cwd, 'image.knolo'), image.bytes);
+  write('questions.json', [
+    { question: 'How do I rotate the keys?', source: 'docs/keys.md' },
+    {
+      question: 'FROM chunk SEARCH "invoice" LIMIT 1',
+      source: 'docs/billing.md',
+    },
+  ]);
+  const report = JSON.parse(
+    runCli(['eval', 'questions.json', '--pack', 'image.knolo', '--json'], cwd)
+  );
+  assert.equal(report.found, 2, JSON.stringify(report));
+  write('questions.json', [{ question: 'how', source: 'docs/keys.md' }]);
+  assert.throws(
+    () => runCli(['eval', 'questions.json', '--pack', 'image.knolo'], cwd),
+    /Question 1 \(how\): The question has no word to search for/
+  );
+});
+
+test('eval names what is wrong with its input', (t) => {
+  const { cwd, write } = evalWorkspace(t);
+  const run =
+    (...args) =>
+    () =>
+      runCli(['eval', ...args], cwd);
+  assert.throws(run(), /Usage: knolo eval <questions\.json>/);
+  assert.throws(
+    run('missing.json'),
+    /Questions file not found at missing\.json/
+  );
+  for (const [value, message] of [
+    ['{', /questions\.json is not valid JSON/],
+    [{}, /questions\.json must be a list of questions/],
+    [[], /questions\.json has no questions/],
+    [[{ question: ' ' }], /Question 1 in questions\.json needs a "question"/],
+    [
+      [{ question: 'a', source: 'b' }, { question: 'c' }],
+      /Question 2 in questions\.json needs a "source"/,
+    ],
+    [[{ question: 'a', source: 'b', sorce: 1 }], /unknown field "sorce"/],
+  ]) {
+    write('questions.json', value);
+    assert.throws(run('questions.json'), message);
+  }
+  write('questions.json', [{ question: 'a', source: 'b' }]);
+  for (const [flags, message] of [
+    [['--min-hit-rate', '90'], /--min-hit-rate must be a number from 0 to 1/],
+    [['--k', '0'], /--k must be a positive integer/],
+    [['--pack', 'nope.knolo'], /Pack file not found at nope\.knolo/],
+    [['--limit', '3'], /Unknown flag for eval: --limit/],
+  ]) {
+    assert.throws(run('questions.json', ...flags), message);
+  }
 });
 
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
