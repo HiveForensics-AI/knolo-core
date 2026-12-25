@@ -427,3 +427,142 @@ test('compose and attest reject unknown, cross-subcommand, duplicate, and stray 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('compose create records digest-only host roots without --host and keeps --host digest bundles unbundled', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-digest-host-'));
+  try {
+    const host = createKnowledgeImageV5({
+      actor: 'cli-host',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Host sentence for digest-only composition.'), meta: { source: 'host.txt' } }],
+    });
+    const beta = createKnowledgeImageV5({
+      actor: 'cli-beta',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Beta sentence for digest-only composition.'), meta: { source: 'beta.txt' } }],
+    });
+    const betaSha = `sha256-${createHash('sha256').update(beta.bytes).digest('hex')}`;
+    const knowledgeRoot = `sha256-${'ab'.repeat(32)}`;
+    writeFileSync(path.join(dir, 'host.knolo'), host.bytes);
+    writeFileSync(path.join(dir, 'beta.knolo'), beta.bytes);
+    writeFileSync(path.join(dir, 'members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [{
+        alias: 'beta',
+        kind: 'v5-image',
+        stateRoot: beta.stateRoot,
+        objectRoot: beta.commit.objectRoot,
+        commitDigest: beta.commitDigest,
+        sha256: betaSha,
+      }],
+    }, null, 2)}\n`);
+
+    await t.test('records all three host digests and optional --host-knowledge-root without bundling host.knolo', () => {
+      const withKnowledgeRoot = run([
+        'compose', 'create',
+        '--members', 'members.json',
+        '--out', 'digest-comp-with-kr',
+        '--availability', 'digest',
+        '--host-state-root', host.stateRoot,
+        '--host-object-root', host.commit.objectRoot,
+        '--host-commit-digest', host.commitDigest,
+        '--host-knowledge-root', knowledgeRoot,
+      ], dir);
+      assert.equal(withKnowledgeRoot.status, 0, withKnowledgeRoot.stderr || withKnowledgeRoot.stdout);
+
+      const recordWithKr = JSON.parse(readFileSync(path.join(dir, 'digest-comp-with-kr/composition.json'), 'utf8'));
+      assert.deepEqual(recordWithKr.host, {
+        kind: 'v5-image',
+        stateRoot: host.stateRoot,
+        objectRoot: host.commit.objectRoot,
+        commitDigest: host.commitDigest,
+        knowledgeRoot,
+      });
+      assert.equal(existsSync(path.join(dir, 'digest-comp-with-kr/host.knolo')), false);
+      const bundleWithKr = JSON.parse(readFileSync(path.join(dir, 'digest-comp-with-kr/bundle.json'), 'utf8'));
+      assert.equal(bundleWithKr.host, undefined);
+
+      const digestVerified = run(['compose', 'verify', 'digest-comp-with-kr'], dir);
+      assert.equal(digestVerified.status, 0, digestVerified.stderr || digestVerified.stdout);
+      assert.equal(digestVerified.stdout.trim(), 'VERIFIED digest-bound');
+
+      const materialVerified = run([
+        'compose', 'verify', 'digest-comp-with-kr',
+        '--host', 'host.knolo',
+        '--member', 'beta=beta.knolo',
+        '--require-material',
+      ], dir);
+      assert.equal(materialVerified.status, 0, materialVerified.stderr || materialVerified.stdout);
+      assert.equal(materialVerified.stdout.trim(), 'VERIFIED digest-bound');
+
+      const wrongHost = run([
+        'compose', 'verify', 'digest-comp-with-kr',
+        '--host', 'beta.knolo',
+        '--member', 'beta=beta.knolo',
+        '--require-material',
+      ], dir);
+      assert.equal(wrongHost.status, 1);
+      assert.match(wrongHost.stdout, /COMPOSITION_DIGEST_MISMATCH/);
+    });
+
+    await t.test('records all three host digests without --host-knowledge-root and without bundling host.knolo', () => {
+      const withoutKnowledgeRoot = run([
+        'compose', 'create',
+        '--members', 'members.json',
+        '--out', 'digest-comp-no-kr',
+        '--availability', 'digest',
+        '--host-state-root', host.stateRoot,
+        '--host-object-root', host.commit.objectRoot,
+        '--host-commit-digest', host.commitDigest,
+      ], dir);
+      assert.equal(withoutKnowledgeRoot.status, 0, withoutKnowledgeRoot.stderr || withoutKnowledgeRoot.stdout);
+
+      const recordNoKr = JSON.parse(readFileSync(path.join(dir, 'digest-comp-no-kr/composition.json'), 'utf8'));
+      assert.deepEqual(recordNoKr.host, {
+        kind: 'v5-image',
+        stateRoot: host.stateRoot,
+        objectRoot: host.commit.objectRoot,
+        commitDigest: host.commitDigest,
+      });
+      assert.equal(existsSync(path.join(dir, 'digest-comp-no-kr/host.knolo')), false);
+      const bundleNoKr = JSON.parse(readFileSync(path.join(dir, 'digest-comp-no-kr/bundle.json'), 'utf8'));
+      assert.equal(bundleNoKr.host, undefined);
+
+      const noKrVerified = run(['compose', 'verify', 'digest-comp-no-kr'], dir);
+      assert.equal(noKrVerified.status, 0, noKrVerified.stderr || noKrVerified.stdout);
+      assert.equal(noKrVerified.stdout.trim(), 'VERIFIED digest-bound');
+    });
+
+    await t.test('keeps host.knolo unbundled when --host is combined with all three host digests', () => {
+      const withHostAndDigests = run([
+        'compose', 'create',
+        '--members', 'members.json',
+        '--out', 'digest-comp-with-host',
+        '--availability', 'digest',
+        '--host', 'host.knolo',
+        '--host-state-root', host.stateRoot,
+        '--host-object-root', host.commit.objectRoot,
+        '--host-commit-digest', host.commitDigest,
+      ], dir);
+      assert.equal(withHostAndDigests.status, 0, withHostAndDigests.stderr || withHostAndDigests.stdout);
+
+      const recordWithHost = JSON.parse(readFileSync(path.join(dir, 'digest-comp-with-host/composition.json'), 'utf8'));
+      assert.deepEqual(recordWithHost.host, {
+        kind: 'v5-image',
+        stateRoot: host.stateRoot,
+        objectRoot: host.commit.objectRoot,
+        commitDigest: host.commitDigest,
+      });
+      assert.equal(existsSync(path.join(dir, 'digest-comp-with-host/host.knolo')), false);
+      const bundleWithHost = JSON.parse(readFileSync(path.join(dir, 'digest-comp-with-host/bundle.json'), 'utf8'));
+      assert.equal(bundleWithHost.host, undefined);
+
+      const withHostVerified = run(['compose', 'verify', 'digest-comp-with-host'], dir);
+      assert.equal(withHostVerified.status, 0, withHostVerified.stderr || withHostVerified.stdout);
+      assert.equal(withHostVerified.stdout.trim(), 'VERIFIED digest-bound');
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

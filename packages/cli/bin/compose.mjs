@@ -27,6 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const COMPOSE_USAGE = `Usage:
   knolo compose create --members members.json --out composition/ [--host knowledge.knolo] [--host-knowledge-root <digest>] [--availability material|digest] [--policy policy.json]
+  knolo compose create --members members.json --out composition/ --availability digest --host-state-root <digest> --host-object-root <digest> --host-commit-digest <digest> [--host-knowledge-root <digest>] [--policy policy.json]
   knolo compose verify <composition/> [--require-material] [--member alias=path]... [--host knowledge.knolo]
   knolo compose excerpt --image knowledge.knolo --object <id> [--object <id>] --out excerpt.json
   knolo compose query --composition composition/ --eql "..." [--question "..."] [--json]
@@ -418,8 +419,15 @@ function bindSidecars(api, host, prepared) {
 }
 
 function readHost(flags, availability) {
-  if (!flags.host) return { input: { kind: 'none' } };
-  if (availability === 'digest' && flags['host-state-root']) {
+  const hasAllHostDigests = Boolean(
+    flags['host-state-root'] &&
+      flags['host-object-root'] &&
+      flags['host-commit-digest']
+  );
+  if (
+    availability === 'digest' &&
+    (flags.host ? Boolean(flags['host-state-root']) : hasAllHostDigests)
+  ) {
     return {
       input: {
         kind: 'v5-image',
@@ -430,6 +438,7 @@ function readHost(flags, availability) {
       },
     };
   }
+  if (!flags.host) return { input: { kind: 'none' } };
   const bytes = readBounded(flags.host, KAR_CLI_MAX_IMAGE_BYTES);
   return {
     bytes,
