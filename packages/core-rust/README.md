@@ -1,6 +1,6 @@
 # knolo-core-rust
 
-**Compatibility status:** legacy v1–v3 Rust reader/query profile plus the V5
+**Compatibility status:** V1–V4 pack reader and lexical query profile plus the V5
 read-only Knowledge Image verifier, deterministic migration foundation, and
 VQF-1 required object/event readers. The TypeScript runtime remains the V4
 retrieval reference and canonical VQF encoder; this crate is a read-only V5
@@ -73,6 +73,17 @@ The public vectors live in [`../../conformance/kar/v1/README.md`](../../conforma
   - `lexicon`
   - `postings`
   - `blocks` (legacy string array and v3 object array)
+  - the claim graph at the end of a V1–V3 pack
+- V4 containers. The header, the section directory, every SHA-256 digest and
+  the schema of each known section are checked before a pack mounts or
+  migrates. [`v4-containers.json`](../../conformance/packs/v4-containers.json)
+  lists what has to mount and what has to be refused, as decided by the
+  TypeScript runtime.
+
+A V4 pack returns the same hits and scores here as the V3 pack of the same
+documents. Analyzer profiles, field scores, query expansion, retrieval plans and
+receipts are features of the TypeScript runtime. `query` does not use the
+semantic section.
 
 ## Example
 

@@ -6,12 +6,14 @@ mod claim_graph;
 mod kar;
 mod kite;
 mod pack_json;
+mod pack_v4;
 pub use kite::{derive_kite_world, verify_kite_certificate, KiteDerivation, KiteVerification};
 pub use kar::{
     create_kar_dossier_v5, evaluate_kar_v5, render_kar_dossier, verify_kar_dossier_v5, verify_kar_v5,
     KarDossier, KarEvaluation, KarRunError, KarVerification,
 };
 use pack_json::PackJson;
+use pack_v4::{is_v4_pack, parse_v4_pack};
 
 #[derive(Debug, Clone)]
 pub enum KnoloError {
@@ -84,7 +86,11 @@ pub struct Hit {
     pub namespace: Option<String>,
 }
 
+/// Mounts a V1-V4 pack.
 pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
+    if is_v4_pack(bytes) {
+        return parse_v4_pack(bytes);
+    }
     let mut cursor = 0usize;
 
     let meta_len = read_u32(bytes, &mut cursor)? as usize;
@@ -1688,7 +1694,7 @@ fn query_scalar_key(value: &CborValue) -> String {
 }
 
 pub fn migrate_v4_to_v5(bytes: &[u8]) -> Result<MigrationResult, KnoloError> {
-    let pack = if bytes.starts_with(b"KNLOV4\0\0") {
+    let pack = if is_v4_pack(bytes) {
         parse_v4_pack(bytes)?
     } else {
         let mut pack = mount_pack_from_bytes(bytes)?;
@@ -1696,61 +1702,6 @@ pub fn migrate_v4_to_v5(bytes: &[u8]) -> Result<MigrationResult, KnoloError> {
         pack
     };
     build_migration_image(&pack, &digest_from_raw(&sha256(bytes)))
-}
-
-fn parse_v4_pack(bytes: &[u8]) -> Result<Pack, KnoloError> {
-    if bytes.len() < 192 || &bytes[0..8] != b"KNLOV4\0\0" { return Err(KnoloError::InvalidPack("invalid V4 pack".into())); }
-    let header_length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let manifest_length = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
-    let directory_length = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
-    if header_length > bytes.len() || 192usize.checked_add(manifest_length).and_then(|n| n.checked_add(directory_length)) != Some(header_length) { return Err(KnoloError::InvalidPack("invalid V4 directory bounds".into())); }
-    let manifest = bytes.get(192..192 + manifest_length).ok_or_else(|| KnoloError::InvalidPack("V4 manifest exceeds file".into()))?;
-    if read_ascii_digest(&bytes[32..112]) != digest_from_raw(&sha256(manifest)) || read_ascii_digest(&bytes[112..192]) != digest_from_raw(&sha256(&bytes[header_length..])) { return Err(KnoloError::InvalidPack("V4 pack or manifest digest mismatch".into())); }
-    let directory = std::str::from_utf8(&bytes[192 + manifest_length..header_length]).map_err(|_| KnoloError::InvalidPack("V4 directory is not UTF-8".into()))?;
-    let directory = PackJson::parse(directory)?;
-    let (metadata_offset, metadata_length, metadata_digest) = v4_section_bounds(&directory, "metadata")?;
-    let metadata_end = metadata_offset.checked_add(metadata_length).ok_or_else(|| KnoloError::InvalidPack("V4 metadata overflow".into()))?;
-    if metadata_end > bytes.len() || metadata_digest != digest_from_raw(&sha256(&bytes[metadata_offset..metadata_end])) { return Err(KnoloError::InvalidPack("V4 metadata digest mismatch".into())); }
-    let metadata_json = std::str::from_utf8(&bytes[metadata_offset..metadata_end]).map_err(|_| KnoloError::InvalidPack("V4 metadata is not UTF-8".into()))?.to_string();
-    let meta = parse_meta(&PackJson::parse(&metadata_json)?)?;
-    let claims_json = match v4_section(&directory, "claims") {
-        Some(section) => {
-            let (offset, length, digest) = section_bounds(section, "claims")?;
-            let end = offset.checked_add(length).ok_or_else(|| KnoloError::InvalidPack("V4 claims overflow".into()))?;
-            if end > bytes.len() || digest != digest_from_raw(&sha256(&bytes[offset..end])) { return Err(KnoloError::InvalidPack("V4 claims digest mismatch".into())); }
-            Some(std::str::from_utf8(&bytes[offset..end]).map_err(|_| KnoloError::InvalidPack("V4 claims are not UTF-8".into()))?.to_string())
-        }
-        None => None,
-    };
-    let (chunks_offset, chunks_length, chunks_digest) = v4_section_bounds(&directory, "chunks")?;
-    let chunks_end = chunks_offset.checked_add(chunks_length).ok_or_else(|| KnoloError::InvalidPack("V4 chunks overflow".into()))?;
-    if chunks_end > bytes.len() { return Err(KnoloError::InvalidPack("V4 chunks exceed file".into())); }
-    if chunks_digest != digest_from_raw(&sha256(&bytes[chunks_offset..chunks_end])) { return Err(KnoloError::InvalidPack("V4 chunks digest mismatch".into())); }
-    let parsed = parse_blocks(std::str::from_utf8(&bytes[chunks_offset..chunks_end]).map_err(|_| KnoloError::InvalidPack("V4 chunks are not UTF-8".into()))?)?;
-    let count = parsed.texts.len();
-    Ok(Pack { meta: PackMeta { stats: PackStats { docs: count, blocks: count, ..meta.stats }, ..meta }, lexicon: HashMap::new(), postings: Vec::new(), blocks: parsed.texts, headings: parsed.headings, doc_ids: parsed.doc_ids, namespaces: parsed.namespaces, block_token_lens: parsed.lens, metadata_json, claims_json })
-}
-
-fn v4_section<'a>(directory: &'a PackJson, name: &str) -> Option<&'a PackJson> {
-    directory.as_array()?.iter().find(|entry| entry.get("name").and_then(PackJson::as_string).as_deref() == Some(name))
-}
-
-fn v4_section_bounds(directory: &PackJson, name: &str) -> Result<(usize, usize, String), KnoloError> {
-    let section = v4_section(directory, name).ok_or_else(|| KnoloError::InvalidPack(format!("missing V4 section: {name}")))?;
-    section_bounds(section, name)
-}
-
-fn section_bounds(section: &PackJson, name: &str) -> Result<(usize, usize, String), KnoloError> {
-    let number = |key: &str| section.get(key).and_then(PackJson::as_u32).map(|value| value as usize);
-    match (number("offset"), number("length"), section.get("digest").and_then(PackJson::as_string)) {
-        (Some(offset), Some(length), Some(digest)) => Ok((offset, length, digest)),
-        _ => Err(KnoloError::InvalidPack(format!("invalid V4 section: {name}"))),
-    }
-}
-
-fn read_ascii_digest(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).to_string()
 }
 
 #[derive(Clone)]

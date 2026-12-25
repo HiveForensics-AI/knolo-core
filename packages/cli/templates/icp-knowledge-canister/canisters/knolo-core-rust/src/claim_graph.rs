@@ -56,6 +56,11 @@ pub(crate) fn trailing_claims(mut bytes: &[u8]) -> Result<Option<String>, KnoloE
     }
 }
 
+/// Whether TypeScript accepts the value as a claim graph.
+pub(crate) fn is_claim_graph(value: &PackJson) -> bool {
+    read_graph(value).is_some()
+}
+
 /// The text TypeScript writes for a stored claim graph.
 pub(crate) fn canonical_claims(text: &str) -> Result<String, KnoloError> {
     let stored = PackJson::parse(text)?;
