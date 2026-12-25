@@ -105,6 +105,33 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+for (const field of ['start', 'end']) {
+  test(`verifyReceipt rejects negative zero in evidence ${field}`, async (t) => {
+    const { root, service } = await fixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    assert.equal(receipt.returned[0].start, 0);
+    await service.verifyReceipt(receiptId);
+
+    // JSON.stringify normalizes -0 to 0, so write the signed literal last.
+    receipt.returned[0][field] = 0;
+    const json = JSON.stringify(redigest(receipt)).replace(
+      `"${field}":0`,
+      `"${field}":-0`
+    );
+    assert.ok(Object.is(JSON.parse(json).returned[0][field], -0));
+    await writeFile(receiptPath, json);
+    await assert.rejects(service.verifyReceipt(receiptId), {
+      code: 'IMAGE_INVALID',
+      message: 'Knolo receipt contains an invalid evidence range.',
+    });
+  });
+}
+
 test('verifyReceipt checks the exact UTF-8 range even beyond the page limit', async () => {
   for (const limit of [4, 64]) {
     const { root, service } = await fixture(limit);

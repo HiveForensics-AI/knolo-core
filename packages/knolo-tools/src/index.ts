@@ -708,6 +708,18 @@ export class KnoloOpenClawService {
         'The receipt byte digest does not match the mounted image.'
       );
     }
+    // Reject -0 before CBOR either normalizes it to zero or throws during digesting.
+    if (
+      Array.isArray(receipt.returned) &&
+      receipt.returned.some(
+        (entry) => Object.is(entry?.start, -0) || Object.is(entry?.end, -0)
+      )
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt contains an invalid evidence range.'
+      );
+    }
     const { recordDigest, ...body } = receipt;
     if (recordDigest !== receiptDigest(body)) {
       throw new KnoloPluginError(
