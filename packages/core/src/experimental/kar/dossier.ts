@@ -114,6 +114,7 @@ export function createKarDossier(input: {
     descriptors: 0,
     textChars: 0,
     cache: new Map(),
+    limits: DEFAULT_LIMITS,
   };
   const createKeys = ['image', 'graph', 'plan', 'proposition'] as const;
   const createErrorCode = (key: (typeof createKeys)[number]): string =>
@@ -298,6 +299,11 @@ const MAX_DOSSIER_NODES = 100_000;
 const MAX_DOSSIER_DESCRIPTORS = 100_000;
 const MAX_DOSSIER_IMAGE_BYTES = 64 * 1024 * 1024;
 const MAX_DOSSIER_TEXT_CHARS = 16 * 1024 * 1024;
+const DEFAULT_LIMITS: SnapshotLimits = {
+  nodes: MAX_DOSSIER_NODES,
+  descriptors: MAX_DOSSIER_DESCRIPTORS,
+  textChars: MAX_DOSSIER_TEXT_CHARS,
+};
 const MAX_ARRAY_LENGTH = 0xffffffff;
 
 const ALLOWED_KAR_FAILURE_CODES: ReadonlySet<string> = new Set([
@@ -397,6 +403,13 @@ function hasOwn(target: object, key: PropertyKey): boolean {
 
 function rejectDossierInput(message: string): never {
   throw new DossierInputError('KAR_RESULT_INVALID', message);
+}
+
+/** Input that is only too large, unlike input that could not be read. */
+class DossierLimitError extends DossierInputError {}
+
+function rejectDossierLimit(message: string): never {
+  throw new DossierLimitError('KAR_RESULT_INVALID', message);
 }
 
 function safeIsArray(value: unknown): value is unknown[] {
@@ -701,11 +714,18 @@ type CapturedRecord = {
 
 type CapturedObject = CapturedArray | CapturedRecord;
 
+type SnapshotLimits = {
+  nodes: number;
+  descriptors: number;
+  textChars: number;
+};
+
 type SnapshotBudget = {
   visited: number;
   descriptors: number;
   textChars: number;
   cache: Map<object, CapturedObject>;
+  limits: SnapshotLimits;
 };
 
 type StrictSnapshotState = {
@@ -719,8 +739,8 @@ function chargeText(
   budget: SnapshotBudget
 ): string {
   budget.textChars += value.length;
-  if (budget.textChars > MAX_DOSSIER_TEXT_CHARS) {
-    rejectDossierInput(path + ' exceeds maximum text size budget.');
+  if (budget.textChars > budget.limits.textChars) {
+    rejectDossierLimit(path + ' exceeds maximum text size budget.');
   }
   return value;
 }
@@ -737,8 +757,8 @@ function captureArrayOnce(
     return cached;
   }
   budget.descriptors += 1;
-  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
-    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  if (budget.descriptors > budget.limits.descriptors) {
+    rejectDossierLimit(path + ' exceeds maximum descriptor lookup budget.');
   }
   const length = readOwnDossierField(array, 'length').value;
   if (
@@ -750,8 +770,8 @@ function captureArrayOnce(
   ) {
     rejectDossierInput(path + ' has an invalid array length.');
   }
-  if (length > MAX_DOSSIER_NODES - budget.visited) {
-    rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
+  if (length > budget.limits.nodes - budget.visited) {
+    rejectDossierLimit(path + ' exceeds maximum snapshot node budget.');
   }
   let keys: (string | symbol)[];
   try {
@@ -763,11 +783,11 @@ function captureArrayOnce(
     ? keys.length - 1
     : keys.length;
   budget.descriptors += elementKeyCount;
-  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
-    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  if (budget.descriptors > budget.limits.descriptors) {
+    rejectDossierLimit(path + ' exceeds maximum descriptor lookup budget.');
   }
-  if (keys.length > MAX_DOSSIER_NODES - budget.visited + 1) {
-    rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
+  if (keys.length > budget.limits.nodes - budget.visited + 1) {
+    rejectDossierLimit(path + ' exceeds maximum snapshot node budget.');
   }
   // Capture every own property descriptor in one pass before invoking any getter,
   // rejecting symbol keys, out-of-range indices, extra properties, and sparse holes.
@@ -836,11 +856,11 @@ function captureRecordOnce(
     rejectDossierInput(path + ' could not be inspected.');
   }
   budget.descriptors += keys.length;
-  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
-    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  if (budget.descriptors > budget.limits.descriptors) {
+    rejectDossierLimit(path + ' exceeds maximum descriptor lookup budget.');
   }
-  if (keys.length > MAX_DOSSIER_NODES - budget.visited) {
-    rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
+  if (keys.length > budget.limits.nodes - budget.visited) {
+    rejectDossierLimit(path + ' exceeds maximum snapshot node budget.');
   }
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
@@ -896,8 +916,8 @@ function snapshotDossierJson(
   depth = 0
 ): unknown {
   state.budget.visited += 1;
-  if (state.budget.visited > MAX_DOSSIER_NODES)
-    rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
+  if (state.budget.visited > state.budget.limits.nodes)
+    rejectDossierLimit(path + ' exceeds maximum snapshot node budget.');
   if (allowedKeys !== null && (value === null || typeof value !== 'object')) {
     rejectDossierInput(path + ' must be a plain object.');
   }
@@ -984,8 +1004,8 @@ function snapshotDossierGraphValue(
   depth = 0
 ): unknown {
   state.budget.visited += 1;
-  if (state.budget.visited > MAX_DOSSIER_NODES)
-    rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
+  if (state.budget.visited > state.budget.limits.nodes)
+    rejectDossierLimit('graph/plan exceeds maximum snapshot node budget.');
   if (value === null || value === undefined) return value;
   const type = typeof value;
   if (type === 'string')
@@ -1057,8 +1077,8 @@ function snapshotDossierImage(
     >();
     if (budget) {
       budget.descriptors += mountedKeys.length;
-      if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
-        rejectDossierInput(
+      if (budget.descriptors > budget.limits.descriptors) {
+        rejectDossierLimit(
           'Mounted image exceeds maximum descriptor lookup budget.'
         );
       }
@@ -1129,12 +1149,13 @@ export function snapshotDossierInput(input: unknown): DossierVerificationInput {
     descriptors: 0,
     textChars: 0,
     cache: new Map(),
+    limits: DEFAULT_LIMITS,
   };
   // Inspect every known top-level key independently of Reflect.ownKeys before
   // invoking any getter, rejecting any Proxy that hides a present field.
   budget.descriptors += DOSSIER_INPUT_KEYS.size;
-  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
-    rejectDossierInput(
+  if (budget.descriptors > budget.limits.descriptors) {
+    rejectDossierLimit(
       'Dossier verification input exceeds maximum descriptor lookup budget.'
     );
   }
@@ -1194,22 +1215,47 @@ export function snapshotDossierInput(input: unknown): DossierVerificationInput {
       graph: snapshotDossierGraphValue(field('graph').value, state, 0),
       plan: snapshotDossierGraphValue(field('plan').value, state, 0),
       proposition,
-      manifest: snapshotDossierJson(
-        field('manifest').value,
-        'manifest',
-        state,
-        DOSSIER_MANIFEST_KEYS,
-        0
-      ),
-      certificate: snapshotDossierJson(
-        field('certificate').value,
-        'certificate',
-        state,
-        null,
-        0
-      ),
     }
   ) as DossierVerificationInput;
+  try {
+    snapshotRecordedFields(snapshot, field, state);
+  } catch (error) {
+    // Only a size limit is worth a second pass: it reads no getter twice.
+    const limits =
+      error instanceof DossierLimitError && recomputedDossierLimits(snapshot);
+    if (!limits) throw error;
+    budget.limits = limits;
+    snapshotRecordedFields(snapshot, field, state);
+  }
+  return snapshot;
+}
+
+/** Copy the manifest, certificate, evaluation, and rendering under a budget of their own. */
+function snapshotRecordedFields(
+  snapshot: DossierVerificationInput,
+  field: (key: string) => SnapshotField,
+  state: StrictSnapshotState
+): void {
+  const { budget } = state;
+  budget.visited = 0;
+  budget.descriptors = 0;
+  budget.textChars = 0;
+  defineDossierFields(snapshot, {
+    manifest: snapshotDossierJson(
+      field('manifest').value,
+      'manifest',
+      state,
+      DOSSIER_MANIFEST_KEYS,
+      0
+    ),
+    certificate: snapshotDossierJson(
+      field('certificate').value,
+      'certificate',
+      state,
+      null,
+      0
+    ),
+  });
   const evaluation = field('evaluation');
   // An absent or undefined evaluation was never compared; null is compared.
   if (evaluation.present && evaluation.value !== undefined) {
@@ -1233,7 +1279,44 @@ export function snapshotDossierInput(input: unknown): DossierVerificationInput {
       evidenceMarkdown.value
     );
   }
-  return snapshot;
+}
+
+/**
+ * A dossier repeats the path to every witness, so a valid one can be larger
+ * than the default limits although its graph is not. Returns limits that fit
+ * the recomputed dossier, or null when the default limits already do.
+ */
+function recomputedDossierLimits(
+  input: DossierVerificationInput
+): SnapshotLimits | null {
+  let dossier: KarDossier;
+  try {
+    dossier = createDossierFromSnapshot(input);
+  } catch {
+    return null;
+  }
+  const limits: SnapshotLimits = {
+    nodes: 0,
+    descriptors: 0,
+    textChars: renderKarDossier(dossier).length,
+  };
+  const measure = (value: unknown): void => {
+    limits.nodes += 1;
+    if (typeof value === 'string') limits.textChars += value.length;
+    if (value === null || typeof value !== 'object') return;
+    const items = Object.values(value);
+    limits.descriptors += items.length + (safeIsArray(value) ? 1 : 0);
+    for (const item of items) measure(item);
+  };
+  measure(dossier.manifest);
+  measure(dossier.certificate);
+  measure(dossier.evaluation);
+  let larger = false;
+  for (const key of ['nodes', 'descriptors', 'textChars'] as const) {
+    if (limits[key] > DEFAULT_LIMITS[key]) larger = true;
+    else limits[key] = DEFAULT_LIMITS[key];
+  }
+  return larger ? limits : null;
 }
 
 export function dossierFailure(
