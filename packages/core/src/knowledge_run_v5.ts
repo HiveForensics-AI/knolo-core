@@ -1,11 +1,11 @@
 import {
-  V5_MAX_CBOR_DEPTH,
   canonicalCbor,
   decodeCanonicalCbor,
   digestDomain,
   type CborValue,
   type Digest,
 } from './knowledge_image_v5.js';
+import { cborRecordProblem } from './utils/cbor_problem.js';
 
 export type KnowledgeRunStatusV1 = 'pending' | 'running' | 'paused' | 'completed' | 'failed';
 export type KnowledgeRunEventKindV1 = 'run.started' | 'run.checkpointed' | 'run.resumed' | 'run.completed' | 'run.failed';
@@ -50,7 +50,7 @@ export type CreateKnowledgeRunOptionsV1 = {
 };
 
 export function knowledgeRunInputRootV1(input: KnowledgeRunStateV1): Digest {
-  assertValidCborRecord(input, 'Malformed V5 run input.');
+  assertValidCborRecord(input, 'input', 'Malformed V5 run input.');
   return digestDomain('run-input', canonicalCbor(input));
 }
 
@@ -68,7 +68,7 @@ export function startKnowledgeRunV1(run: KnowledgeRunV1, at: number): KnowledgeR
 
 export function checkpointKnowledgeRunV1(run: KnowledgeRunV1, state: KnowledgeRunStateV1, at: number): KnowledgeRunV1 {
   validateAt(at);
-  assertValidCborRecord(state, 'Malformed V5 run checkpoint.');
+  assertValidCborRecord(state, 'state', 'Malformed V5 run checkpoint.');
   const clonedState = cloneCborRecord(state);
   const stateRoot = digestDomain('run-state', canonicalCbor(clonedState));
   const next = append(run, 'run.checkpointed', { stateRoot }, at, 'paused');
@@ -82,7 +82,7 @@ export function resumeKnowledgeRunV1(run: KnowledgeRunV1, at: number): Knowledge
 }
 
 export function completeKnowledgeRunV1(run: KnowledgeRunV1, result: KnowledgeRunStateV1 = {}, at: number): KnowledgeRunV1 {
-  assertValidCborRecord(result, 'Malformed V5 run completion result.');
+  assertValidCborRecord(result, 'result', 'Malformed V5 run completion result.');
   return append(run, 'run.completed', cloneCborRecord(result), at, 'completed');
 }
 
@@ -192,8 +192,6 @@ function runToCbor(run: KnowledgeRunV1): CborValue {
 }
 function eventToCbor(event: KnowledgeRunEventV1): CborValue { return { at: event.at, id: event.id, kind: event.kind, payload: event.payload, runId: event.runId, sequence: event.sequence, version: event.version }; }
 const DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
-const MAX_CBOR_UINT = (1n << 64n) - 1n;
-const MIN_CBOR_NINT = -(1n << 64n);
 const RUN_REQUIRED_KEYS = ['agentId', 'createdAt', 'events', 'imageStateRoot', 'inputRoot', 'runId', 'runRoot', 'sequence', 'status', 'updatedAt', 'version'];
 const RUN_OPTIONAL_KEYS = ['checkpoint'];
 const EVENT_KEYS = ['at', 'id', 'kind', 'payload', 'runId', 'sequence', 'version'];
@@ -208,9 +206,8 @@ function hasOwn(record: object, key: string): boolean { return Object.prototype.
 function hasAllowedKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[]): boolean { const allowed = new Set([...required, ...optional]); const keys = Object.keys(record); return required.every((key) => hasOwn(record, key)) && keys.every((key) => allowed.has(key)); }
 function hasExactKeys(record: Record<string, unknown>, required: readonly string[]): boolean { return hasAllowedKeys(record, required, []); }
 function isDigest(value: unknown): value is Digest { return typeof value === 'string' && DIGEST_RE.test(value); }
-function isValidCborRecord(value: unknown): value is Record<string, CborValue> { return isPlainRecord(value) && isValidCborValue(value, 1); }
-function assertValidCborRecord(value: unknown, message: string): asserts value is KnowledgeRunStateV1 { if (!isValidCborRecord(value)) throw new Error(message); }
-function isValidCborValue(value: unknown, depth: number): boolean { if (value === null || typeof value === 'boolean' || typeof value === 'string') return true; if (typeof value === 'number') return Number.isSafeInteger(value); if (typeof value === 'bigint') return value >= MIN_CBOR_NINT && value <= MAX_CBOR_UINT; if (value instanceof Uint8Array) return true; if (depth > V5_MAX_CBOR_DEPTH) return false; if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) { if (!hasOwn(value, String(i)) || !isValidCborValue(value[i], depth + 1)) return false; } return true; } if (isPlainRecord(value)) { for (const key of Object.keys(value)) { if (!isValidCborValue(value[key], depth + 1)) return false; } return true; } return false; }
+function isValidCborRecord(value: unknown): value is Record<string, CborValue> { return cborRecordProblem(value, '', isPlainRecord) === undefined; }
+function assertValidCborRecord(value: unknown, name: string, message: string): asserts value is KnowledgeRunStateV1 { const problem = cborRecordProblem(value, name, isPlainRecord); if (problem !== undefined) throw new Error(`${message} ${problem}`); }
 function cloneCborRecord(record: Record<string, CborValue>): Record<string, CborValue> { return cloneCborValue(record) as Record<string, CborValue>; }
 function cloneCborValue(value: CborValue): CborValue { if (value instanceof Uint8Array) return Uint8Array.from(value); if (Array.isArray(value)) return value.map((item) => cloneCborValue(item)); if (value && typeof value === 'object') { const out: Record<string, CborValue> = {}; for (const [key, item] of Object.entries(value)) { Object.defineProperty(out, key, { value: cloneCborValue(item), enumerable: true, writable: true, configurable: true }); } return out; } return value; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 run record.'); return value as Record<string, CborValue>; }
