@@ -156,32 +156,38 @@ export function selectNewestSessions<
   return sessions
     .map((session) => ({
       session,
-      time: sessionTimestamp(session.updatedAt),
+      ...sessionTimestamp(session.updatedAt),
       pathKey: Buffer.from(session.path),
-      labelKey: Buffer.from(session.updatedAt),
     }))
     .sort((left, right) => {
-      const leftValid = Number.isFinite(left.time);
-      const rightValid = Number.isFinite(right.time);
-      if (leftValid !== rightValid) return leftValid ? -1 : 1;
-      const byTime = leftValid
-        ? right.time - left.time
-        : Buffer.compare(right.labelKey, left.labelKey);
-      return byTime || Buffer.compare(left.pathKey, right.pathKey);
+      if (left.time !== right.time) {
+        if (left.time === null) return 1;
+        if (right.time === null) return -1;
+        return right.time - left.time;
+      }
+      return (
+        Buffer.compare(right.timeKey, left.timeKey) ||
+        Buffer.compare(left.pathKey, right.pathKey)
+      );
     })
     .slice(0, limit)
     .map(({ session }) => session);
 }
 
-function sessionTimestamp(value: string): number {
+function sessionTimestamp(value: string) {
   // Require a zone: a local datetime must not depend on the builder's TZ.
-  if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(
+  const match =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})$/iu.exec(
       value
-    )
-  )
-    return Number.NaN;
-  return Date.parse(value);
+    );
+  const time = match ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time))
+    return { time: null, timeKey: Buffer.from(value) };
+  // Date.parse truncates at milliseconds, and .1234 and .123400 are equal.
+  const fraction = match?.[1]?.slice(3) ?? '';
+  let end = fraction.length;
+  while (fraction[end - 1] === '0') end -= 1;
+  return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
 async function collectFiles(

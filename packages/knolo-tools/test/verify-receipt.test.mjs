@@ -174,3 +174,57 @@ test('verifyReceipt rejects a match the replayed result does not imply', async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('verifyReceipt rejects mismatched receiptId, forged version, non-string query, and invalid returned entries', async () => {
+  const { root, service } = await fixture();
+  try {
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+
+    // 1. Copying an unmodified valid receipt under a different receiptId must fail.
+    const copiedId = 'qr_ffffffffffffffffffffffff';
+    await writeFile(
+      path.join(root, 'audit', `${copiedId}.json`),
+      await readFile(receiptPath)
+    );
+    await assert.rejects(
+      service.verifyReceipt(copiedId),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+    );
+
+    // 2. Non-object JSON, forged version, blank createdAt, non-string query, non-array returned, and null spans must fail.
+    const invalidPayloads = [
+      null,
+      redigest({ ...receipt, version: 'forged-v2' }),
+      redigest({ ...receipt, createdAt: '   ' }),
+      redigest({ ...receipt, query: null }),
+      redigest({ ...receipt, query: 123 }),
+      redigest({ ...receipt, returned: '' }),
+      redigest({ ...receipt, returned: null }),
+      redigest({
+        ...receipt,
+        returned: [
+          {
+            objectId: receipt.returned[0].objectId,
+            start: null,
+            end: null,
+          },
+        ],
+      }),
+    ];
+    for (const payload of invalidPayloads) {
+      await writeFile(receiptPath, JSON.stringify(payload));
+      await assert.rejects(
+        service.verifyReceipt(receiptId),
+        (error) =>
+          error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

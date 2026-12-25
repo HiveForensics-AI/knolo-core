@@ -1,9 +1,18 @@
 /** Internal VQF-1 unsigned integer primitives; no container integration yet. */
 export const MAX_U64 = (1n << 64n) - 1n;
 
+function isUnsignedSafeInteger(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
 export function asU64(value: number | bigint): bigint {
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || value < 0) {
+    if (!isUnsignedSafeInteger(value)) {
       throw new RangeError('VQF integer must be an unsigned safe integer.');
     }
     value = BigInt(value);
@@ -16,6 +25,9 @@ export function asU64(value: number | bigint): bigint {
 
 /** Appends a shortest-form unsigned LEB128; invalid values leave output intact. */
 export function writeUVarint(value: number | bigint, output: number[]): void {
+  if (!Array.isArray(output)) {
+    throw new TypeError('VQF varint output must be an array.');
+  }
   let remaining = asU64(value);
   do {
     const byte = Number(remaining & 0x7fn);
@@ -29,7 +41,10 @@ export function readUVarint(
   bytes: Uint8Array,
   offset: number
 ): { value: bigint; nextOffset: number } {
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length) {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new TypeError('VQF varint buffer must be a Uint8Array.');
+  }
+  if (!isUnsignedSafeInteger(offset) || offset > bytes.length) {
     throw new RangeError('Invalid VQF varint offset.');
   }
   let value = 0n;
@@ -53,7 +68,10 @@ export function u64ToNumber(
   value: bigint,
   maximum = Number.MAX_SAFE_INTEGER
 ): number {
-  if (!Number.isSafeInteger(maximum) || maximum < 0) {
+  if (typeof value !== 'bigint') {
+    throw new RangeError('VQF integer must be a bigint.');
+  }
+  if (!isUnsignedSafeInteger(maximum)) {
     throw new RangeError('Invalid VQF numeric bound.');
   }
   if (value < 0n || value > BigInt(maximum)) {

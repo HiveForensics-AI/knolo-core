@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -45,7 +45,7 @@ export async function exportBox(input: {
   allowPrivate?: boolean;
   allowFindings?: boolean;
 }): Promise<BoxExportReport> {
-  if (!input.out) {
+  if (!input.out?.trim()) {
     throw new BoxError(
       'BOX_EXPORT',
       'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
@@ -67,7 +67,7 @@ export async function exportBox(input: {
   const copies: Array<{ destination: string; bytes: Uint8Array }> = [];
 
   for (const scope of selected) {
-    const pin = pins.scopes[scope];
+    const pin = readScopePin(pins, scope);
     if (!pin) {
       throw new BoxError('BOX_EXPORT', `Scope ${scope} is not pinned.`);
     }
@@ -124,26 +124,140 @@ export async function exportBox(input: {
     if (finding.code === 'private-scope') return input.allowPrivate !== true;
     return input.allowFindings !== true;
   });
+  const ok = !blocking && copies.length === selected.length;
   const report: BoxExportReport = {
-    ok: !blocking && copies.length === selected.length,
+    ok,
     license: input.license.trim(),
     overrides: [...overrides],
     confirmations,
-    images,
+    images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
   };
   if (!report.ok) return report;
 
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
-  }
-  await writeFile(
+  const destinations = [
+    ...copies.map((copy) => copy.destination),
     path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
-  );
+  ];
+  // Refuse an --out that is not an existing directory (or absent) before any
+  // write, so a symlinked/regular-file --out can never redirect the export.
+  await checkExportDirectory(out);
+  // Every destination is checked before the first byte is written: a rejected
+  // target leaves the export directory exactly as it was.
+  for (const destination of destinations) {
+    await checkExportDestination(destination);
+  }
+
+  const artifacts: Array<{ destination: string; bytes: Uint8Array }> = [
+    ...copies,
+    {
+      destination: path.join(out, 'export-report.json'),
+      bytes: new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`),
+    },
+  ];
+  // The report is published last, after every accepted image landed.
+  const temps: string[] = [];
+  try {
+    for (const artifact of artifacts) {
+      const temp = await writeExportTemp(out, artifact.bytes);
+      temps.push(temp);
+      await rename(temp, artifact.destination);
+      temps.pop();
+    }
+  } finally {
+    await Promise.all(temps.map((temp) => rm(temp, { force: true })));
+  }
   return report;
+}
+
+/**
+ * Refuse an `--out` that already exists as anything other than a real
+ * directory. Only `out` itself is inspected: OS-level symlinks in ancestor
+ * paths (for example /var -> /private/var on macOS) stay accepted.
+ */
+async function checkExportDirectory(out: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(out);
+  } catch (error) {
+    if (isEnoent(error)) {
+      await mkdir(out, { recursive: true, mode: 0o700 });
+      return;
+    }
+    throw error;
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `--out ${out} must be a directory or absent. It is a ${
+        info.isSymbolicLink() ? 'symlink' : 'non-directory entry'
+      }. No export image or report was written.`
+    );
+  }
+}
+
+/**
+ * Refuse any pre-existing destination that is not a regular file. `lstat`
+ * never follows the final component, so a symlink (including a dangling one)
+ * is caught here instead of being written through. FIFOs, sockets, devices,
+ * and directories are refused for the same reason.
+ */
+async function checkExportDestination(destination: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(destination);
+  } catch (error) {
+    if (isEnoent(error)) return;
+    throw error;
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `Export destination ${path.basename(destination)} must be a regular file or absent. It is a ${
+        info.isSymbolicLink() ? 'symlink' : 'non-regular entry'
+      }. No export image or report was written.`
+    );
+  }
+}
+
+/**
+ * Write one artifact to a unique sibling temp file created exclusively
+ * (`wx`, mode 0600) so a racing writer cannot share it, and return its path
+ * for the caller to rename into place.
+ *
+ * Windows note: `rename` over an existing file fails with EPERM/EACCES when
+ * the destination is open elsewhere, and unlike POSIX it will not replace a
+ * destination that appeared as a symlink between the check and the rename; on
+ * POSIX the rename replaces the link itself and never writes through it. Both
+ * outcomes leave the export refusing to follow a link.
+ */
+async function writeExportTemp(
+  out: string,
+  bytes: Uint8Array
+): Promise<string> {
+  const temp = path.join(
+    out,
+    `.${randomBytes(6).toString('hex')}.knolo-export.tmp`
+  );
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    await handle.writeFile(bytes);
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  await handle.close();
+  return temp;
+}
+
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as NodeJS.ErrnoException).code === 'ENOENT'
+  );
 }
 
 function selectScopes(
@@ -158,7 +272,11 @@ function selectScopes(
           }
           return name;
         })
-      : SHAREABLE_SCOPES.filter((name) => pins.scopes[name]);
+      : SHAREABLE_SCOPES.filter(
+          (name) =>
+            Object.prototype.hasOwnProperty.call(pins.scopes, name) &&
+            pins.scopes[name] !== undefined
+        );
   if (names.length === 0) {
     throw new BoxError(
       'BOX_EXPORT',
@@ -194,11 +312,38 @@ async function readPins(output: string): Promise<BoxPins> {
   if (
     record.version !== 1 ||
     !record.scopes ||
-    typeof record.scopes !== 'object'
+    typeof record.scopes !== 'object' ||
+    Array.isArray(record.scopes)
   ) {
     throw new BoxError('BOX_EXPORT', 'pins.json is not a box pin file.');
   }
   return parsed as BoxPins;
+}
+
+function readScopePin(
+  pins: BoxPins,
+  scope: BoxScopeName
+): { sha256: string; stateRoot: string } | undefined {
+  if (!Object.prototype.hasOwnProperty.call(pins.scopes, scope)) {
+    return undefined;
+  }
+  const raw = pins.scopes[scope] as unknown;
+  if (raw === undefined) return undefined;
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    typeof (raw as { sha256?: unknown }).sha256 !== 'string' ||
+    !(raw as { sha256: string }).sha256.trim() ||
+    typeof (raw as { stateRoot?: unknown }).stateRoot !== 'string' ||
+    !(raw as { stateRoot: string }).stateRoot.trim()
+  ) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `pins.json entry for scope ${scope} is malformed. Run knolo-box build.`
+    );
+  }
+  return raw as { sha256: string; stateRoot: string };
 }
 
 async function readScopeImage(

@@ -140,10 +140,48 @@ function readContentLength(response) {
 }
 
 async function safeResponseText(response) {
+  // A known HTTP failure must not wait indefinitely for optional diagnostics.
+  // Bound both the diagnostic prefix and the time spent waiting for it.
+  const maxBytes = 4096;
+  let text = '';
+  let reader;
+  let timer;
   try {
-    const text = await response.text();
-    return String(text || '').replace(/\s+/g, ' ').slice(0, 240);
+    reader = response.body?.getReader?.();
+    await Promise.race([
+      (async () => {
+        if (!reader) {
+          text = String((await response.text()) || '').slice(0, maxBytes);
+          return;
+        }
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        for (let reads = 0; bytes < maxBytes && reads < maxBytes; reads += 1) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const prefix = value.subarray(0, maxBytes - bytes);
+          bytes += prefix.byteLength;
+          text += decoder.decode(prefix, { stream: true });
+        }
+        text += decoder.decode();
+      })(),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 1000);
+      }),
+    ]);
+    return text.replace(/\s+/g, ' ').slice(0, 240);
   } catch {
     return '';
+  } finally {
+    clearTimeout(timer);
+    if (reader) {
+      try {
+        // Pending or failed cancellation cannot replace or delay HTTP status.
+        void Promise.resolve(reader.cancel()).catch(() => {});
+      } catch {}
+      try {
+        reader.releaseLock();
+      } catch {}
+    }
   }
 }

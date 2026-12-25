@@ -1,8 +1,14 @@
 import { evaluateCortexKar } from './kar.js';
 import { createCortexSession, type CortexSession } from './session.js';
+import {
+  createCortexSnapshotCache,
+  hasOwnSnapshotField,
+  MAX_TRACE_SNAPSHOT_NODES,
+  normalizeCortexError,
+  snapshotCortexJson,
+} from './snapshot.js';
 import type { CortexTraceV1, CortexVerification } from './types.js';
 import { validateCortexTrace } from './validate.js';
-import { CortexError } from './errors.js';
 import { retrieveHits } from './retrieve.js';
 
 /**
@@ -18,26 +24,49 @@ export async function verifyCortexAnswer(input: {
   queryEmbedding?: Float32Array;
 }): Promise<CortexVerification> {
   try {
-    const trace = validateCortexTrace(input.result);
-    if (input.question.trim().replace(/\s+/gu, ' ') !== trace.question) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Verification input must be an object.' };
+    }
+    // Read each input field once from own properties and isolate the untrusted
+    // trace in a single-read null-prototype snapshot before async awaits so
+    // getter traps, prototype pollution, or concurrent mutations cannot swap
+    // rounds, evidence, or receipts after validateCortexTrace runs.
+    const image = (hasOwnSnapshotField(input, 'image') ? input.image : undefined) as Uint8Array | ArrayBuffer;
+    const graph = hasOwnSnapshotField(input, 'graph') ? input.graph : undefined;
+    const question = hasOwnSnapshotField(input, 'question') ? input.question : undefined;
+    const rawResult = hasOwnSnapshotField(input, 'result') ? input.result : undefined;
+    const retriever = hasOwnSnapshotField(input, 'retriever')
+      ? (input.retriever as CortexSession['retriever'])
+      : undefined;
+    const queryEmbedding = hasOwnSnapshotField(input, 'queryEmbedding')
+      ? (input.queryEmbedding as Float32Array | undefined)
+      : undefined;
+    const traceSnapshot = snapshotCortexJson(
+      rawResult,
+      'trace',
+      createCortexSnapshotCache(),
+      MAX_TRACE_SNAPSHOT_NODES
+    ) as CortexTraceV1;
+    const trace = validateCortexTrace(traceSnapshot);
+    if (typeof question !== 'string' || question.trim().replace(/\s+/gu, ' ') !== trace.question) {
       return { ok: false, code: 'CORTEX_ROOT_MISMATCH', message: 'Question does not match the trace.' };
     }
     const session = await createCortexSession({
-      image: input.image,
-      graph: input.graph,
-      retriever: input.retriever,
+      image,
+      graph,
+      retriever,
       policy: trace.policy,
       ...(trace.karPlan !== undefined ? { plan: trace.karPlan } : {}),
     });
     if (!sameImage(session.image, trace.image)) {
       return { ok: false, code: 'CORTEX_IMAGE_INVALID', message: 'Mounted image identity does not match the trace.' };
     }
-    if ((trace.karEvaluations?.length ?? 0) > 0 && input.graph === undefined) {
+    if ((trace.karEvaluations?.length ?? 0) > 0 && graph === undefined) {
       return { ok: false, code: 'CORTEX_KAR_UNBOUND', message: 'KAR references require the graph.' };
     }
     const selected = new Map<string, { score: number; excerpt: string; sourceDigest: string; source?: string }>();
     for (const round of trace.rounds) {
-      const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, input.retriever, input.queryEmbedding);
+      const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding);
       const ids = retrieved.hits.map((hit) => hit.id);
       if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved.receipt, round.queryReceipt)) {
         return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
@@ -78,8 +107,8 @@ export async function verifyCortexAnswer(input: {
       evidenceRoot: trace.receipt.evidenceRoot,
     };
   } catch (error) {
-    if (error instanceof CortexError) return { ok: false, code: error.code, message: error.message };
-    return { ok: false, code: 'CORTEX_TRACE_INVALID', message: error instanceof Error ? error.message : 'Trace verification failed.' };
+    const normalized = normalizeCortexError(error, 'Trace verification failed.', 'trace');
+    return { ok: false, code: normalized.code, message: normalized.message };
   }
 }
 
@@ -90,6 +119,38 @@ function sameImage(actual: CortexTraceV1['image'], expected: CortexTraceV1['imag
     && actual.knowledgeRoot === expected.knowledgeRoot;
 }
 
-function sameReceipt(actual: CortexTraceV1['rounds'][number]['queryReceipt'], expected: CortexTraceV1['rounds'][number]['queryReceipt']): boolean {
-  return JSON.stringify(actual) === JSON.stringify(expected);
+function sameReceipt(
+  actual: CortexTraceV1['rounds'][number]['queryReceipt'],
+  expected: CortexTraceV1['rounds'][number]['queryReceipt']
+): boolean {
+  // Compare fields directly: JSON.stringify would honour a toJSON supplied by
+  // the trace and could serialize a different receipt than the one stored.
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)) {
+    return false;
+  }
+  if (
+    actual.kind !== expected.kind ||
+    actual.normalizedQuery !== expected.normalizedQuery
+  ) {
+    return false;
+  }
+  if (actual.kind === 'v4-receipt') {
+    return (
+      expected.kind === 'v4-receipt' &&
+      actual.replayHash === expected.replayHash &&
+      actual.packDigest === expected.packDigest
+    );
+  }
+  if (actual.kind === 'v5-result') {
+    return (
+      expected.kind === 'v5-result' &&
+      actual.planRoot === expected.planRoot &&
+      actual.resultRoot === expected.resultRoot &&
+      actual.stateRoot === expected.stateRoot
+    );
+  }
+  return (
+    expected.kind === 'host-retriever' &&
+    actual.retrieverRoot === expected.retrieverRoot
+  );
 }
