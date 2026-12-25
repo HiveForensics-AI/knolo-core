@@ -1,6 +1,11 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPack, createLivePack, mountPack } from '../dist/index.js';
+import {
+  buildPack,
+  createLivePack,
+  LivePack,
+  mountPack,
+} from '../dist/index.js';
 
 async function makeLive() {
   const bytes = await buildPack([{ id: 'doc-1', text: 'Knolo live pack search.' }]);
@@ -38,4 +43,36 @@ test('LivePack.query still accepts disabled semantic object and ignores inherite
   assert.equal(live.query('knolo', { semantic: {} }).length, 1);
   const inherited = Object.create({ semantic: { enabled: true } });
   assert.equal(live.query('knolo', inherited).length, 1);
+});
+
+test('createLivePack rejects semantic build options instead of dropping them', async () => {
+  const docs = [{ id: 'doc-1', text: 'Knolo live pack search.' }];
+  const semantic = {
+    enabled: true,
+    modelId: 'text-embedding-3-small',
+    embeddings: [new Float32Array([1, 0])],
+  };
+  const base = await mountPack({ src: await buildPack(docs, { semantic }) });
+
+  for (const rejected of [{ semantic }, { semantic: { modelId: 'model' } }]) {
+    await assert.rejects(
+      createLivePack(base, [], rejected),
+      /semantic build options are not supported/
+    );
+    assert.throws(
+      () => new LivePack(base, rejected),
+      /semantic build options are not supported/
+    );
+  }
+  for (const malformed of [null, true, 'on', [], { enabled: 'yes' }]) {
+    await assert.rejects(
+      createLivePack(base, [], { semantic: malformed }),
+      /LivePack: semantic/
+    );
+  }
+
+  for (const accepted of [undefined, {}, { enabled: false }]) {
+    const live = await createLivePack(base, docs, { semantic: accepted });
+    assert.equal(live.query('knolo').length, 1);
+  }
 });
