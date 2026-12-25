@@ -40,11 +40,17 @@ function normalizeEndpoint(value: unknown): string {
   }
   if (
     (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-    !parsed.hostname
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
   ) {
-    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+    throw new Error(
+      'Ollama endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
   }
-  return raw.replace(/\/+$/u, '');
+  return raw.trim().replace(/\/+$/u, '');
 }
 
 export function createOllamaReflexAdapterV1(
