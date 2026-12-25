@@ -18,6 +18,7 @@ import {
   CORTEX_VERIFY_STATEMENT,
   evaluateEvidence,
   KAR_SATISFIED_STATEMENT,
+  snapshotJsonObject,
   verifyCortexEvidence,
   verifyEvidence,
 } from './evidence.js';
@@ -59,13 +60,11 @@ async function run<T>(work: () => Promise<T> | T): Promise<T> {
 }
 
 function readRecord(input: unknown, label: string): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      `${label} must be a JSON object.`
-    );
-  }
-  return input as Record<string, unknown>;
+  return snapshotJsonObject(input, label);
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 function requireText(value: unknown, label: string): string {
@@ -170,24 +169,26 @@ const kiteVerifyParameters = {
 } as const;
 
 function kiteFrom(value: Record<string, unknown>) {
-  const question = omitted(value.question) ? undefined : value.question;
-  const asOf = omitted(value.asOf) ? undefined : value.asOf;
+  const rawQuestion = ownField(value, 'question');
+  const rawAsOf = ownField(value, 'asOf');
+  const rawCompleteness = ownField(value, 'completeness');
+  const rawChanges = ownField(value, 'changes');
+  const rawBounds = ownField(value, 'bounds');
+  const rawGraph = ownField(value, 'graph');
+  const question = omitted(rawQuestion) ? undefined : rawQuestion;
+  const asOf = omitted(rawAsOf) ? undefined : rawAsOf;
   return {
-    mountId: requireText(value.mountId, 'mountId'),
-    contract: readRecord(value.contract, 'contract'),
-    rules: readRecord(value.rules, 'rules'),
-    ...(omitted(value.completeness)
+    mountId: requireText(ownField(value, 'mountId'), 'mountId'),
+    contract: readRecord(ownField(value, 'contract'), 'contract'),
+    rules: readRecord(ownField(value, 'rules'), 'rules'),
+    ...(omitted(rawCompleteness)
       ? {}
-      : { completeness: readRecord(value.completeness, 'completeness') }),
-    ...(omitted(value.changes)
+      : { completeness: readRecord(rawCompleteness, 'completeness') }),
+    ...(omitted(rawChanges)
       ? {}
-      : { changes: readRecord(value.changes, 'changes') }),
-    ...(omitted(value.bounds)
-      ? {}
-      : { bounds: readRecord(value.bounds, 'bounds') }),
-    ...(omitted(value.graph)
-      ? {}
-      : { graph: readRecord(value.graph, 'graph') }),
+      : { changes: readRecord(rawChanges, 'changes') }),
+    ...(omitted(rawBounds) ? {} : { bounds: readRecord(rawBounds, 'bounds') }),
+    ...(omitted(rawGraph) ? {} : { graph: readRecord(rawGraph, 'graph') }),
     ...(question === undefined
       ? {}
       : { question: requireText(question, 'question') }),
@@ -311,7 +312,10 @@ function knoloToolSet(
           return service.verifyKite(
             {
               ...kiteFrom(value),
-              certificate: readRecord(value.certificate, 'certificate'),
+              certificate: readRecord(
+                ownField(value, 'certificate'),
+                'certificate'
+              ),
             },
             caller
           );
@@ -334,9 +338,12 @@ function knoloToolSet(
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
-          proposition: requireText(value.proposition, 'proposition'),
-          plan: value.plan,
+          mountId: requireText(ownField(value, 'mountId'), 'mountId'),
+          proposition: requireText(
+            ownField(value, 'proposition'),
+            'proposition'
+          ),
+          plan: ownField(value, 'plan'),
         });
       }),
   });
@@ -351,15 +358,20 @@ function knoloToolSet(
     execute: async (input) =>
       run(() => {
         const value = readRecord(input, 'knolo_kar_verify');
-        const result = omitted(value.result) ? undefined : value.result;
-        const dossier = omitted(value.dossier) ? undefined : value.dossier;
+        const rawResult = ownField(value, 'result');
+        const rawDossier = ownField(value, 'dossier');
+        const result = omitted(rawResult) ? undefined : rawResult;
+        const dossier = omitted(rawDossier) ? undefined : rawDossier;
         return verifyEvidence({
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
-          proposition: requireText(value.proposition, 'proposition'),
-          plan: value.plan,
+          mountId: requireText(ownField(value, 'mountId'), 'mountId'),
+          proposition: requireText(
+            ownField(value, 'proposition'),
+            'proposition'
+          ),
+          plan: ownField(value, 'plan'),
           ...(result === undefined
             ? {}
             : { result: readRecord(result, 'result') }),
@@ -386,16 +398,17 @@ function knoloToolSet(
     execute: async (input) =>
       run(() => {
         const value = readRecord(input, 'knolo_cortex_verify');
-        const question = omitted(value.question) ? undefined : value.question;
+        const rawQuestion = ownField(value, 'question');
+        const question = omitted(rawQuestion) ? undefined : rawQuestion;
         return verifyCortexEvidence({
           service,
           graphs,
           caller,
-          mountId: requireText(value.mountId, 'mountId'),
+          mountId: requireText(ownField(value, 'mountId'), 'mountId'),
           ...(question === undefined
             ? {}
             : { question: requireText(question, 'question') }),
-          answer: readRecord(value.answer, 'answer'),
+          answer: readRecord(ownField(value, 'answer'), 'answer'),
         });
       }),
   });
