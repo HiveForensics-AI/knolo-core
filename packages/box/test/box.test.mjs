@@ -470,6 +470,11 @@ test('indexes Grok files and keeps secrets out of every image', async () => {
       /source: memory-v2\/workspaces\/example\/topics\/release.md/
     );
     assert.match(found.hits[0].excerpt, /locator: lines \d+-\d+/);
+    assert.equal(
+      found.hits[0].source,
+      'memory-v2/workspaces/example/topics/release.md'
+    );
+    assert.match(found.hits[0].locator, /^lines \d+-\d+$/);
     assert.equal(found.hits[0].excerpt.includes('when:'), false);
     await service.verifyReceipt(found.receipts[0].receiptId);
     const receipt = JSON.parse(

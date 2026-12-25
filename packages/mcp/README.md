@@ -42,6 +42,11 @@ text, then object id. The stopword list is in the
 different matcher: every space-separated term is a substring, in object id
 order.
 
+A hit and a `knolo_get` result name the `source` file when the image records
+one. A box chunk also has its `locator` (`lines N-M` or `turn N`), and `when`
+and `agent` when they are known. These fields come from the image metadata,
+which the `stateRoot` covers.
+
 Every search writes an `openclaw-knolo-query-v1` receipt before it returns
 hits. The receipt records `match`, `hitCount`, `durationMs`, and the plan.
 `hitCount` is the number of allowed hits. `durationMs` times the query and
