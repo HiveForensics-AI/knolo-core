@@ -1,12 +1,9 @@
 import { sha256Hex } from './utils/sha256.js';
-import { getTextEncoder } from './utils/utf8.js';
+import { getStrictTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 const SHA256_PREFIX = 'sha256-';
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
-const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
-  fatal: true,
-  ignoreBOM: true,
-});
+const CBOR_UTF8_DECODER = getStrictTextDecoder(true);
 export const V5_MAX_CBOR_DEPTH = 32;
 
 export type Digest = string;

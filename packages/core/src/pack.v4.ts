@@ -1,7 +1,7 @@
 import { toOffsetLexicalPostings } from './compression/vqf1/lexical_postings.js';
 import type { Pack, PackChunk } from './pack.runtime.js';
 import type { BuildInputDoc } from './builder.js';
-import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { getStrictTextDecoder, getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
 import { validateClaimGraph } from './graph/claim_graph.js';
 import { analyzerProfileDigest, resolveAnalyzerProfile } from './analyzer.js';
@@ -342,15 +342,10 @@ function isOptionalNullableString(value: unknown): boolean {
   return value === undefined || value === null || typeof value === 'string';
 }
 
-const STRICT_UTF8_DECODER =
-  typeof TextDecoder !== 'undefined'
-    ? new TextDecoder('utf-8', { fatal: true })
-    : undefined;
+const STRICT_UTF8_DECODER = getStrictTextDecoder();
 
 function decodeStrictUtf8(bytes: Uint8Array): string {
-  return STRICT_UTF8_DECODER
-    ? STRICT_UTF8_DECODER.decode(bytes)
-    : getTextDecoder().decode(bytes);
+  return STRICT_UTF8_DECODER.decode(bytes);
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -362,8 +357,8 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 function u32Bytes(values: Uint32Array): Uint8Array { const out = new Uint8Array(values.length * 4); const dv = new DataView(out.buffer); for (let i=0;i<values.length;i++) dv.setUint32(i*4, values[i], true); return out; }
-function writeAscii(out: Uint8Array, offset: number, value: string, length: number): void { const bytes = new TextEncoder().encode(value); if (bytes.length > length) throw new Error('Digest exceeds v4 header field.'); out.set(bytes, offset); }
-function readAscii(out: Uint8Array, offset: number, length: number): string { return new TextDecoder('utf-8', { fatal: true }).decode(out.slice(offset, offset + length)).replace(/\0+$/, ''); }
+function writeAscii(out: Uint8Array, offset: number, value: string, length: number): void { const bytes = getTextEncoder().encode(value); if (bytes.length > length) throw new Error('Digest exceeds v4 header field.'); out.set(bytes, offset); }
+function readAscii(out: Uint8Array, offset: number, length: number): string { return decodeStrictUtf8(out.slice(offset, offset + length)).replace(/\0+$/, ''); }
 
 function analyzeChunk(text: string, id: number, pack: Pack): PackChunk {
   const lines = text.split(/\r?\n/);
