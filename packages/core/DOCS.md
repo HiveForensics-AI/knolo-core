@@ -44,16 +44,16 @@ KnoLo Core packages your corpus into a single `.knolo` file and performs **deter
 ### Install
 
 ```bash
-npm install knolo-core
+npm install @knolo/core
 ```
 
 ### Minimal example
 
 ```ts
-import { buildPack, mountPack, query, makeContextPatch } from "knolo-core";
+import { buildPack, mountPack, query, makeContextPatch } from "@knolo/core";
 
 const docs = [
-  { id: "guide", namespace: "mobile", heading: "React Native Bridge", text: "The bridge sends messages between JS and native. You can throttle events..." },
+  { id: "guide", namespace: "mobile", heading: "React Native Bridge", text: "The React Native bridge sends messages between JS and native. You can throttle events..." },
   { id: "throttle", namespace: "mobile", heading: "Throttling", text: "Throttling reduces frequency of events..." }
 ];
 
@@ -184,7 +184,7 @@ const hits: Hit[] = query(pack, '“react native bridge” throttling', {
 ### Semantic helper ergonomics
 
 ```ts
-import { hasSemantic, validateQueryOptions, validateSemanticQueryOptions } from "knolo-core";
+import { hasSemantic, validateQueryOptions, validateSemanticQueryOptions } from "@knolo/core";
 
 if (hasSemantic(pack)) {
   validateQueryOptions({

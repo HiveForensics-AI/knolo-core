@@ -383,7 +383,8 @@ Use it when you want stable-id document edits without rebuilding the immutable b
 - `serialize()` materializes the merged live state as a normal `.knolo` snapshot
 
 ```ts
-import { createLivePack, mountPack } from '@knolo/core';
+import { createLivePack } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
 const live = await createLivePack(base, [
@@ -408,10 +409,9 @@ Use patch packs to ship only stable-id document mutations instead of rebuilding 
 import { applyPatchPack, deserializePatchPack, mountPack } from '@knolo/core';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
+const response = await fetch('./updates.knolo.patch');
 const patch = deserializePatchPack(
-  new Uint8Array(
-    await fetch('./updates.knolo.patch').then((r) => r.arrayBuffer())
-  )
+  new Uint8Array(await response.arrayBuffer())
 );
 const live = await applyPatchPack(base, patch);
 const snapshot = await live.serialize();
@@ -438,11 +438,7 @@ For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/
 ```ts
 import { buildPack } from '@knolo/core';
 
-const bytes = await buildPack(docs, {
-  semantic: {
-    enabled: false,
-  },
-});
+const bytes = await buildPack(docs);
 ```
 
 `buildPack` produces a versioned `.knolo` binary artifact.
@@ -501,7 +497,7 @@ const hits = query(pack, 'debounce vs throttle', {
 
 for (const hit of hits) {
   console.log(hit.text);
-  console.log(hit.metadata); // { score, source, namespace, id }
+  console.log(hit.score, hit.source, hit.namespace);
 }
 ```
 
@@ -537,7 +533,8 @@ Live querying in v1 stays lexical/graph-only.
 Semantic build or query options are rejected until live embeddings are added.
 
 ```ts
-import { createLivePack, mountPack, query } from '@knolo/core';
+import { createLivePack, query } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
 const live = await createLivePack(base, [
