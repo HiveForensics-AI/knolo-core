@@ -561,6 +561,9 @@ function parseSkill(source) {
     if (!line.trim()) continue;
     const match = /^([a-z]+):[ ]*(.*)$/u.exec(line);
     if (!match) throw new Error(`SKILL_FRONTMATTER: cannot read "${line}".`);
+    if (Object.hasOwn(fields, match[1])) {
+      throw new Error(`SKILL_FRONTMATTER: duplicate field "${match[1]}".`);
+    }
     fields[match[1]] = match[2].trim();
   }
   const keys = Object.keys(fields).sort();
