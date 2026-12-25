@@ -52,7 +52,8 @@ Agent ID parameter, and the mount's agent list is that same id.
 
 Search takes a query and an optional limit. The query description is the
 shared Knolo search description from `@knolo/tools`. An empty limit, or `0`,
-is omitted. It is not sent as `null`. Get takes an object id and an optional
+is omitted. It is not sent as `null`, and the search returns up to 8 hits. A
+limit above 8 is lowered to 8. It is not an error. Get takes an object id and an optional
 image id. The configured state root is sent with that request. Verify takes
 an optional image id. An empty image id uses the Mount ID.
 

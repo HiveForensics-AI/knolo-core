@@ -27,8 +27,12 @@ const { NodeConnectionTypes, NodeOperationError } = nodeRequire(
 // named by its import export. require() of that file is on by default in
 // Node 22.12+ and 20.19+. Node 22.0 through 22.11 still throw ERR_REQUIRE_ESM.
 assertCanRequireKnoloModules();
-const { KNOLO_SEARCH_DESCRIPTION, KnoloOpenClawService, KnoloPluginError } =
-  nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
+const {
+  DEFAULT_MAX_HITS,
+  KNOLO_SEARCH_DESCRIPTION,
+  KnoloOpenClawService,
+  KnoloPluginError,
+} = nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
 const karApi = nodeRequire(packageEntry('@knolo/core', 'kar')) as KarApi;
 const cortexApi = nodeRequire(
   packageEntry('@knolo/core', 'cortex')
@@ -318,7 +322,7 @@ export class Knolo implements INodeType {
         typeOptions: { minValue: 0 },
         displayOptions: { show: { operation: ['search'] } },
         description:
-          'Maximum hits. Leave empty, or set 0, to use the service default.',
+          'Maximum hits. Leave empty, or set 0, to use the service default of 8. A larger value is lowered to 8.',
       },
       {
         displayName: 'Object ID',
@@ -558,10 +562,13 @@ async function runOperation(
   }
   if (operation === 'search') {
     const limit = tools.getNodeParameter('limit', index);
+    // The service rejects a limit above maxHits. Lower it, as @knolo/mcp and
+    // the other host adapters do, so a larger Limit still returns hits.
+    const maxHits = settings.plugin.maxHits ?? DEFAULT_MAX_HITS;
     const request = {
       query: required(tools, 'query', index),
       ...(typeof limit === 'number' && Number.isFinite(limit) && limit > 0
-        ? { limit }
+        ? { limit: Math.min(limit, maxHits) }
         : {}),
     };
     return (await service.search(request, caller)) as unknown as IDataObject;
