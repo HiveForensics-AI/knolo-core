@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -389,6 +390,43 @@ test('V5 EQL joins match identical string values that contain capitals', () => {
   assert.deepEqual(joined['docs/Guide.md'], [sourceFor('docs/Guide.md')]);
   assert.deepEqual(joined['notes.md'], [sourceFor('notes.md')]);
   verifyKnowledgeQueryResultV5(image, result);
+});
+
+test('V5 EQL finds an object kind with capital letters', () => {
+  const encode = (text) => new TextEncoder().encode(text);
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'Policy', bytes: encode('refund policy'), meta: { team: 'a' } },
+      { kind: 'policy', bytes: encode('travel policy'), meta: { team: 'b' } },
+      { kind: 'chunk', bytes: encode('refund note'), meta: { team: 'a' } },
+    ],
+  });
+  const index = createKnowledgeQueryIndexV5(image);
+  const idOf = (kind) => image.objects.find((item) => item.kind === kind).id;
+  const kindsFound = (query) => {
+    const scanned = queryKnowledgeImageV5(image, query);
+    const indexed = queryKnowledgeImageV5(image, query, index);
+    assert.deepEqual(indexed, scanned);
+    return scanned.hits.map((hit) => hit.kind).sort();
+  };
+  const plan = parseKnowledgeQueryV5('FROM policy');
+  for (const query of [
+    'FROM Policy',
+    'FROM policy',
+    'FROM * WHERE kind = "Policy"',
+    { ...plan, kind: 'Policy' },
+  ])
+    assert.deepEqual(kindsFound(query), ['Policy', 'policy']);
+  assert.deepEqual(kindsFound('FROM Policy SEARCH "refund"'), ['Policy']);
+  assert.deepEqual(kindsFound('FROM Chunk'), ['chunk']);
+  assert.deepEqual(kindsFound('FROM note'), []);
+  assert.deepEqual(
+    queryKnowledgeImageV5(
+      image,
+      'FROM chunk JOIN Policy ON meta.team = meta.team'
+    ).hits.map((hit) => hit.joinedObjectIds),
+    [[idOf('Policy')]]
+  );
 });
 
 function textPlan(terms, mode = 'all', rank = 'relevance') {

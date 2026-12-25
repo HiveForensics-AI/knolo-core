@@ -479,7 +479,7 @@ function matchesPlan(
   object: KnowledgeObjectV1,
   plan: KnowledgeQueryPlanV1
 ): boolean {
-  if (plan.kind !== null && object.kind !== plan.kind) return false;
+  if (plan.kind !== null && !sameKind(object.kind, plan.kind)) return false;
   for (const filter of plan.filters) {
     const actual =
       filter.field === 'id'
@@ -617,7 +617,7 @@ function resolveJoins(
     const matches = objects
       .filter(
         (candidate) =>
-          (join.kind === null || candidate.kind === join.kind) &&
+          (join.kind === null || sameKind(candidate.kind, join.kind)) &&
           isScalar(left) &&
           sameScalar(queryField(candidate, join.rightField), left)
       )
@@ -627,6 +627,11 @@ function resolveJoins(
     joined.push(...matches);
   }
   return [...new Set(joined)].sort(compareUtf8Text);
+}
+
+// The parser lowercases a kind, so the stored kind cannot be compared as is.
+function sameKind(actual: string, expected: string): boolean {
+  return actual === expected || actual.toLowerCase() === expected.toLowerCase();
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
