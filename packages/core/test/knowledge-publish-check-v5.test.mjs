@@ -97,6 +97,21 @@ test('each widened secret pattern is a finding and the matched text is not copie
   }
 });
 
+test('an exported PGP private key block is a finding and a public one is not', () => {
+  const block = (kind) =>
+    `Release signing key:\n\n-----BEGIN PGP ${kind} KEY BLOCK-----\n\nlQdGBGX\n-----END PGP ${kind} KEY BLOCK-----`;
+  const secret = block('PRIVATE');
+  assert.deepEqual(matchKnowledgePublishSecretsV5(secret), ['private-key']);
+  const report = check(image({ text: secret }));
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings.map((finding) => finding.detail),
+    ['matched private-key']
+  );
+  assert.deepEqual(matchKnowledgePublishSecretsV5(block('PUBLIC')), []);
+  assert.equal(check(image({ text: block('PUBLIC') })).ok, true);
+});
+
 test('ordinary key lines and secret words in prose are not findings', () => {
   const report = check(
     image({

@@ -41,7 +41,8 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
   [
     {
       id: 'private-key',
-      pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
+      // An OpenPGP export names its block "PGP PRIVATE KEY BLOCK".
+      pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/u,
     },
     // ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server,
     // ghr_ refresh.
