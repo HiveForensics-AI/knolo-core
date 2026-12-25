@@ -631,15 +631,21 @@ async function claimIsLive(claim: string): Promise<boolean> {
 async function readOfferIndex(
   homeDir: string
 ): Promise<Record<string, string>> {
+  let raw: unknown;
   try {
-    return JSON.parse(await readFile(indexPath(homeDir), 'utf8')) as Record<
-      string,
-      string
-    >;
+    raw = JSON.parse(await readFile(indexPath(homeDir), 'utf8'));
   } catch (error) {
-    if (isNotFound(error)) return {};
+    if (isNotFound(error)) return Object.create(null) as Record<string, string>;
     throw error;
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('V5 exchange offer index is malformed.');
+  }
+  const out: Record<string, string> = Object.create(null);
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string') out[key] = value;
+  }
+  return out;
 }
 
 function indexPath(homeDir: string): string {
@@ -673,7 +679,15 @@ function requireHttpsBase(value: string, message: string): string {
   } catch {
     throw new Error(message);
   }
-  if (parsed.protocol !== 'https:') throw new Error(message);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(message);
+  }
   return value.replace(/\/$/, '');
 }
 
@@ -704,10 +718,10 @@ function isAlreadyExists(error: unknown): boolean {
 }
 
 function isErrorCode(error: unknown, code: string): boolean {
-  return Boolean(
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    (error as { code?: string }).code === code
-  );
+  if (!error || typeof error !== 'object') return false;
+  try {
+    return 'code' in error && (error as { code?: unknown }).code === code;
+  } catch {
+    return false;
+  }
 }
