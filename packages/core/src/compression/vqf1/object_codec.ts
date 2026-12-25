@@ -13,6 +13,7 @@ import {
   compareBytes,
   encodeString,
   tableLimits,
+  varintSize,
   type VqfTableLimits,
 } from './table_utils.js';
 
@@ -169,10 +170,12 @@ function sourceBytesById(objects: ParsedObject[]): Map<string, Uint8Array> {
   );
 }
 
+type SourceSpan = { sourceId: string; offset: number; length: number };
+
 function chooseSpans(
   objects: ParsedObject[],
   enabled: boolean
-): Array<{ sourceId: string; offset: number; length: number } | undefined> {
+): Array<SourceSpan | undefined> {
   const sources = sourceBytesById(objects);
   return objects.map((object) => {
     if (!enabled || object.kind !== 'chunk') return undefined;
@@ -185,6 +188,75 @@ function chooseSpans(
       ? undefined
       : { sourceId, offset, length: object.bytes.length };
   });
+}
+
+/**
+ * Keeps an eligible span only when it makes the encoded body smaller. Chunks
+ * with equal bytes share one blob, so they switch together. Between two
+ * selections only the blob table, blob ordinals, and span fields change size,
+ * so those parts are measured instead of encoding the payload for each group.
+ */
+function selectSpans(
+  objects: ParsedObject[],
+  eligible: Array<SourceSpan | undefined>,
+  limits: ObjectLimits
+): Array<SourceSpan | undefined> {
+  if (!eligible.some((span) => span)) return eligible;
+  const blobs = VqfByteStore.build(
+    objects.map((object) => object.bytes),
+    { maxEntries: limits.maxBlobs, maxBytes: limits.maxLogicalBytes }
+  );
+  const blobOrdinals = blobs.ordinals;
+  const blobSizes = new Float64Array(blobs.count);
+  const stored = new Uint32Array(blobs.count);
+  const spanned = new Uint32Array(blobs.count);
+  const sourceBlobs = new Map<string, number>();
+  const groups = new Map<number, number[]>();
+  for (let i = 0; i < objects.length; i++) {
+    const { id, kind, bytes } = objects[i];
+    const blob = blobOrdinals[i];
+    blobSizes[blob] = varintSize(bytes.length) + bytes.length;
+    stored[blob]++;
+    if (kind === 'source') sourceBlobs.set(id, blob);
+    if (!eligible[i]) continue;
+    const group = groups.get(blob);
+    if (group) group.push(i);
+    else groups.set(blob, [i]);
+  }
+  let spanFieldBytes = 0;
+  const switchGroup = (blob: number, group: number[], step: 1 | -1): void => {
+    stored[blob] -= step * group.length;
+    for (const index of group) {
+      const span = eligible[index]!;
+      spanned[sourceBlobs.get(span.sourceId)!] += step;
+      spanFieldBytes +=
+        step * (varintSize(span.offset) + varintSize(span.length));
+    }
+  };
+  const measure = (): number => {
+    let count = 0;
+    let bytes = spanFieldBytes;
+    for (let blob = 0; blob < stored.length; blob++) {
+      if (stored[blob] === 0) continue;
+      bytes +=
+        blobSizes[blob] + varintSize(count) * (stored[blob] + spanned[blob]);
+      count++;
+    }
+    return bytes + varintSize(count);
+  };
+  const selected: Array<SourceSpan | undefined> = objects.map(() => undefined);
+  let best = measure();
+  for (const [blob, group] of groups) {
+    switchGroup(blob, group, 1);
+    const trial = measure();
+    if (trial < best) {
+      best = trial;
+      for (const index of group) selected[index] = eligible[index];
+    } else {
+      switchGroup(blob, group, -1);
+    }
+  }
+  return selected;
 }
 
 function writeLengthDelimited(writer: VqfByteWriter, bytes: Uint8Array): void {
@@ -203,37 +275,13 @@ function readLengthDelimited(
 function encodeObjects(
   logicalPayload: Uint8Array,
   useSourceSpans: boolean,
-  limits: ObjectLimits,
-  selectedSpans?: boolean[]
+  limits: ObjectLimits
 ): VqfEncodedObjectPayload {
   const objects = parseObjects(logicalPayload, limits);
-  const eligibleSpans = chooseSpans(objects, useSourceSpans);
-  if (useSourceSpans && selectedSpans === undefined) {
-    let selection = objects.map(() => false);
-    let best = encodeObjects(logicalPayload, true, limits, selection);
-    const groups: number[][] = [];
-    for (let i = 0; i < objects.length; i++) {
-      if (!eligibleSpans[i]) continue;
-      const group = groups.find(
-        (indices) =>
-          compareBytes(objects[indices[0]].bytes, objects[i].bytes) === 0
-      );
-      if (group) group.push(i);
-      else groups.push([i]);
-    }
-    for (const group of groups) {
-      const trialSelection = [...selection];
-      for (const index of group) trialSelection[index] = true;
-      const trial = encodeObjects(logicalPayload, true, limits, trialSelection);
-      if (trial.bytes.length < best.bytes.length) {
-        selection = trialSelection;
-        best = trial;
-      }
-    }
-    return best;
-  }
-  const spans = eligibleSpans.map((span, index) =>
-    selectedSpans?.[index] ? span : undefined
+  const spans = selectSpans(
+    objects,
+    chooseSpans(objects, useSourceSpans),
+    limits
   );
   const storedObjects: number[] = [];
   const storedInputIndex = new Map<number, number>();
