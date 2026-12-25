@@ -242,7 +242,7 @@ Commands:
   build                   Build a .knolo pack from configured sources
   query <question|EQL>    Query a V4 pack or a V5 image using its declared contract
   inspect <pack>          Inspect pack format, sections, and manifest
-  migrate <pack>          Migrate a legacy pack to v4
+  migrate <pack>          Migrate a pack to v4, or to a V5 Knowledge Image
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, or cite a portable receipt bundle
@@ -302,7 +302,7 @@ ${describeRegistryListPages('packs')}
       'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
     migrate:
-      'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
+      'Usage: knolo migrate <pack.knolo> --out <file> [--to 4|5] [--receipt <file>]\n\n--to 4 (the default) writes a V4 pack. --to 5 writes a V5 Knowledge Image. For that, --receipt writes the migration receipt, which has the digest of the pack, the state root of the image, and the objects that each block became.',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
@@ -1258,6 +1258,8 @@ function parsePackCommandArgs(args, command) {
     const arg = args[i];
     if (arg === '--out' || arg === '--to' || arg === '--pack')
       flags[arg.slice(2)] = args[++i];
+    else if (arg === '--receipt' && command === 'migrate')
+      flags.receipt = args[++i];
     else if (arg.startsWith('--'))
       throw createError(`Unknown flag for ${command}: ${arg}`);
     else positional.push(arg);
@@ -1355,21 +1357,46 @@ async function cmdVerify(core, args) {
   );
 }
 
+function writeOutput(filePath, contents) {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, contents);
+}
+
 async function cmdMigrate(core, args) {
   const { positional, flags } = parsePackCommandArgs(args, 'migrate');
   const input = positional[0];
   if (!input || !flags.out)
     throw createError(
-      'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> --to 4'
+      'Usage: knolo migrate <pack.knolo> --out <file> [--to 4|5] [--receipt <file>]'
     );
-  if (String(flags.to || '4') !== '4')
-    throw createError('Only migration to format 4 is currently supported.');
+  const format = flags.to || '4';
+  if (format !== '4' && format !== '5')
+    throw createError('--to must be 4 or 5.');
+  if (format === '4' && flags.receipt)
+    throw createError('--receipt needs --to 5.');
   const inputPath = path.resolve(process.cwd(), input);
   if (!existsSync(inputPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), inputPath)}.`
     );
   const bytes = Uint8Array.from(readFileSync(inputPath));
+  const outPath = path.resolve(process.cwd(), flags.out);
+  if (format === '5') {
+    if (core.isKnowledgeImageV5(bytes))
+      throw createError('Input is already a V5 image.');
+    const { image, receipt } = await core.migrateV4ToV5(bytes);
+    writeOutput(outPath, image);
+    if (flags.receipt)
+      writeOutput(
+        path.resolve(process.cwd(), flags.receipt),
+        `${JSON.stringify(receipt, null, 2)}\n`
+      );
+    console.log(
+      `✔ migrated ${path.relative(process.cwd(), inputPath)} to ${path.relative(process.cwd(), outPath)}`
+    );
+    console.log(`✔ state root ${receipt.stateRoot}`);
+    return;
+  }
   const pack = await mountPackFromBytes(core, bytes);
   if (core.isPackV4?.(bytes.buffer))
     throw createError('Input pack is already v4.');
@@ -1379,10 +1406,7 @@ async function cmdMigrate(core, args) {
     namespace: pack.namespaces?.[i] ?? undefined,
     text,
   }));
-  const migrated = core.serializePackV4(pack, docs);
-  const outPath = path.resolve(process.cwd(), flags.out);
-  mkdirSync(path.dirname(outPath), { recursive: true });
-  writeFileSync(outPath, Buffer.from(migrated));
+  writeOutput(outPath, core.serializePackV4(pack, docs));
   console.log(
     `✔ migrated ${path.relative(process.cwd(), inputPath)} to ${path.relative(process.cwd(), outPath)}`
   );

@@ -313,6 +313,7 @@ Artifact workflows:
 knolo inspect dist/knowledge.knolo
 knolo verify dist/knowledge.knolo
 knolo migrate old.knolo --to 4 --out new.knolo
+knolo migrate dist/knowledge.knolo --to 5 --out dist/knowledge.v5
 knolo query "billing policy" --receipt receipt.json --json
 knolo explain receipt.json --pack dist/knowledge.knolo
 knolo diff old.knolo new.knolo
@@ -333,6 +334,11 @@ knolo explain ./query-result.json --pack ./dist/knowledge.v5
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
+
+`knolo migrate --to 5` makes a V5 image from any older pack. The same pack always
+gives the same image. `--receipt <file>` writes the migration receipt: the digest
+of the pack, the state root of the image, and the objects that each block became.
+The policy in such an image allows no reader, so `knolo mount add` refuses it.
 
 V5 runtime diagnostics:
 
