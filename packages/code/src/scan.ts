@@ -1,12 +1,15 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import type { SourceItem } from './braces.js';
 import { CodeImageError } from './errors.js';
+import { scanRustItems } from './rust.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
+export const RUST_CHUNKER = 'rust-scan-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -16,6 +19,7 @@ const SOURCE_EXTENSIONS = new Set([
   '.mjs',
   '.cjs',
   '.py',
+  '.rs',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -68,7 +72,7 @@ export async function scanWorkspace(
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, or Python files were found.'
+      'No TypeScript, JavaScript, Python, or Rust files were found.'
     );
   }
   let firstSkip: CodeImageError | undefined;
@@ -104,10 +108,7 @@ export async function scanWorkspace(
       );
       continue;
     }
-    const extracted =
-      path.extname(file) === '.py'
-        ? scanPython(relative, text)
-        : scanTypeScript(relative, text);
+    const extracted = scanFile(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
       skip(
         relative,
@@ -182,6 +183,7 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
+      if (entry.name === 'target' && (await isCargoOutput(full))) continue;
       await walk(root, realRoot, full, found);
       continue;
     }
@@ -198,6 +200,15 @@ async function walk(
   }
 }
 
+/** Cargo tags its build directory. Any other `target` holds sources. */
+async function isCargoOutput(directory: string): Promise<boolean> {
+  try {
+    return (await stat(path.join(directory, 'CACHEDIR.TAG'))).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function escapesRoot(relative: string): boolean {
   return (
     relative === '..' ||
@@ -209,6 +220,51 @@ function escapesRoot(relative: string): boolean {
 function isSourceFile(name: string): boolean {
   if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
   return SOURCE_EXTENSIONS.has(path.extname(name));
+}
+
+function scanFile(filePath: string, text: string): CodeChunk[] {
+  switch (path.posix.extname(filePath)) {
+    case '.py':
+      return scanPython(filePath, text);
+    case '.rs':
+      return itemChunks(filePath, text, scanRustItems(text));
+    default:
+      return scanTypeScript(filePath, text);
+  }
+}
+
+function itemChunks(
+  filePath: string,
+  text: string,
+  items: SourceItem[]
+): CodeChunk[] {
+  const lineStarts = [0];
+  for (const match of text.matchAll(/\n/gu)) lineStarts.push(match.index + 1);
+  const lineOf = (offset: number) => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if ((lineStarts[middle] ?? 0) <= offset) low = middle;
+      else high = middle;
+    }
+    return low + 1;
+  };
+  return items.map((item) => {
+    const start = lineOf(item.start);
+    const end = lineOf(Math.max(item.start, item.end - 1));
+    const name = sanitizeName(item.name);
+    return {
+      id: chunkId(filePath, start, end, item.kind, name),
+      path: filePath,
+      start,
+      end,
+      kind: item.kind,
+      name,
+      text: text.slice(item.start, item.end).trim(),
+      signature: item.signature,
+    };
+  });
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {

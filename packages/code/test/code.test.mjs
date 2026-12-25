@@ -397,6 +397,154 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+async function rustChunks(lines) {
+  const root = await mkdirTemp();
+  await writeFile(path.join(root, 'lib.rs'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(root);
+  return {
+    items: chunks.filter((chunk) => chunk.kind !== 'structure'),
+    structure: chunks.find((chunk) => chunk.kind === 'structure').text,
+  };
+}
+
+const places = (items) =>
+  items
+    .map((item) => `${item.kind} ${item.name} ${item.start}-${item.end}`)
+    .sort();
+
+test('rust items keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await rustChunks([
+    '//! Crate docs.', // 1
+    'use std::fmt;',
+    '',
+    '/// A cached page.',
+    '#[derive(Debug, Clone)]', // 5
+    'pub struct Page<T> {',
+    '    pub body: T,',
+    '}',
+    '',
+    'impl<T: fmt::Debug> fmt::Display for Page<T> {', // 10
+    "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {",
+    '        write!(f, "{:?}", self.body)',
+    '    }',
+    '}',
+    '', // 15
+    'pub trait Store {',
+    '    /// Read one page.',
+    '    fn read(&self, key: &str) -> Option<Page<u8>>;',
+    '    fn has(&self, key: &str) -> bool { self.read(key).is_some() }',
+    '}', // 20
+    '',
+    'pub enum Mode { Fast, Slow }',
+    'pub(crate) const LIMIT: usize = { 4 * 2 };',
+    'const PRIVATE: u8 = 1;',
+    'pub type Pages = Vec<Page<u8>>;', // 25
+    'mod inner {',
+    '    pub async unsafe fn load() {}',
+    '}',
+    'macro_rules! page { ($n:ident) => { fn $n() {} fn not_an_item() {} }; }',
+    'extern "C" { fn c_read(len: usize) -> i32; }', // 30
+  ]);
+  assert.deepEqual(places(items), [
+    'class Mode 22-22',
+    'class Page 10-14',
+    'class Page 4-8',
+    'class Store 16-20',
+    'export LIMIT 23-23',
+    'export Pages 25-25',
+    'function c_read 30-30',
+    'function load 27-27',
+    'function page 29-29',
+    'method fmt 11-13',
+    'method has 19-19',
+    'method read 17-18',
+  ]);
+  const page = items.find((item) => item.start === 4);
+  assert.ok(page.text.startsWith('/// A cached page.\n#[derive('));
+  assert.ok(page.text.endsWith('pub body: T,\n}'));
+  assert.match(structure, /^pub struct Page<T> \{$/m);
+  assert.match(structure, /^impl<T: fmt::Debug> fmt::Display for Page<T> \{$/m);
+  assert.match(structure, /fn has\(&self, key: &str\) -> bool$/m);
+  assert.doesNotMatch(structure, /write!|is_some|Read one page|not_an_item/);
+});
+
+test('rust braces in strings, chars, comments, and const generics do not end an item', async () => {
+  const { items } = await rustChunks([
+    "pub fn tricky<'a, const N: usize>(x: &'a str) -> Wrap<{ N + 1 }>", // 1
+    'where',
+    '    [(); { N }]: Sized,',
+    '{',
+    '    let a = "} // \\" {"; // }', // 5
+    '    let b = r##"} "# fn fake() {} "##;',
+    "    let c = ['}', '\\'', '\\u{7d}', b'{' as char];",
+    "    /* } /* nested } */ } */ let r#type = 'x';",
+    '    fn nested() {}',
+    '    Wrap', // 10
+    '}',
+    'pub fn r#match() {}',
+  ]);
+  assert.deepEqual(places(items), [
+    'function match 12-12',
+    'function nested 9-9',
+    'function tricky 1-11',
+  ]);
+});
+
+test('rust names the type of an impl block', async () => {
+  const headers = {
+    'impl Page {}': 'Page',
+    "impl<'a, F> Run for &'a mut store::Page<F> where F: for<'b> Fn(&'b u8) -> u8 {}":
+      'Page',
+    'impl<T: Fn() -> u8> dyn Handler<T> {}': 'Handler',
+    'unsafe impl<T> Send for [T] {}': 'T',
+    'impl !Sync for Page {}': 'Page',
+  };
+  for (const [header, name] of Object.entries(headers)) {
+    const { items } = await rustChunks([header]);
+    assert.deepEqual(places(items), [`class ${name} 1-1`], header);
+  }
+});
+
+test('rust doc comments follow inner attributes, and a const block can hold items', async () => {
+  const { items } = await rustChunks([
+    '#![allow(dead_code)]', // 1
+    '/// Not the crate, but the type.',
+    'pub type Id = u64;',
+    'const _: () = {',
+    '    fn check<T: Send>() {}', // 5
+    '    impl Sealed for Id { fn seal() {} }',
+    '};',
+    'interface! {', // 8
+    '    fn first(),',
+    '}',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Id 6-6',
+    'export Id 2-3',
+    'function check 5-5',
+    'function first 9-9',
+    'method seal 6-6',
+  ]);
+});
+
+test('a cargo build directory is left out', async () => {
+  const root = await mkdirTemp();
+  const tag = 'Signature: 8a477f597d28d172789f06886806bc55\n';
+  for (const [directory, file] of [
+    ['target', 'generated.rs'],
+    ['src/target', 'aim.rs'],
+  ]) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(path.join(root, directory, file), 'pub fn found() {}\n');
+  }
+  await writeFile(path.join(root, 'target/CACHEDIR.TAG'), tag);
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    [...new Set(chunks.map((chunk) => chunk.path))],
+    ['src/target/aim.rs']
+  );
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
