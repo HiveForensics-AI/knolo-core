@@ -221,3 +221,36 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def test_tokenize_matches_typescript_normalization():
+    # Packs are built by the TypeScript core, whose normalize() applies NFKD,
+    # strips combining marks, and keeps hyphens inside tokens. The Python
+    # query side must produce the same terms or lexicon entries such as
+    # "well-known" and "cafe" (from "café") can never be found.
+    from knolo import normalize, tokenize
+
+    assert tokenize("well-known") == ["well-known"]
+    assert tokenize("café") == ["cafe"]
+    assert tokenize("ﬁle") == ["file"]
+    assert tokenize("İstanbul") == ["istanbul"]
+    assert tokenize("don't stop") == ["don", "t", "stop"]
+    assert normalize("Docs.Alpha") == "docs alpha"
+
+
+def test_query_finds_hyphenated_and_accented_lexicon_terms():
+    def section(payload) -> bytes:
+        raw = json.dumps(payload).encode("utf-8")
+        return struct.pack("<I", len(raw)) + raw
+
+    postings = [1, 1, 1, 0, 0, 2, 1, 2, 0, 0]
+    pack = mount_pack_from_bytes(
+        section({"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 2, "avgBlockLen": 2}})
+        + section([["well-known", 1], ["cafe", 2]])
+        + struct.pack("<I", len(postings))
+        + b"".join(struct.pack("<I", value) for value in postings)
+        + section([{"text": "well-known café", "len": 2}])
+    )
+
+    assert [hit.block_id for hit in query(pack, "well-known")] == [0]
+    assert [hit.block_id for hit in query(pack, "café")] == [0]
