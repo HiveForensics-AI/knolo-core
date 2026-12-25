@@ -20,6 +20,7 @@ import {
   verifyKnowledgeQueryResultV5,
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
+  type KnowledgeObjectV1,
   type KnowledgePolicyV1,
   type KnowledgeQueryPlanV1,
   type KnowledgeQueryResultV1,
@@ -466,10 +467,19 @@ export class KnoloOpenClawService {
       const durationMs = Math.max(0, Date.now() - started);
       const hitCount = authorization.allowedHits.length;
 
-      const returned = authorization.allowedHits.map((hit) => {
-        const object = mount.image.objects.find(
-          (candidate) => candidate.id === hit.objectId
+      const hitObjects = new Map<string, KnowledgeObjectV1>();
+      if (hitCount > 0) {
+        const pending = new Set(
+          authorization.allowedHits.map((hit) => hit.objectId)
         );
+        for (const object of mount.image.objects) {
+          if (!pending.delete(object.id)) continue;
+          hitObjects.set(object.id, object);
+          if (pending.size === 0) break;
+        }
+      }
+      const returned = authorization.allowedHits.map((hit) => {
+        const object = hitObjects.get(hit.objectId);
         if (!object) {
           throw new KnoloPluginError(
             'IMAGE_INVALID',
@@ -512,14 +522,9 @@ export class KnoloOpenClawService {
         resultRoot: queryResult.resultRoot,
         match,
       });
-      for (const returnedHit of returned) {
-        const hit = authorization.allowedHits.find(
-          (candidate) => candidate.objectId === returnedHit.objectId
-        );
-        const object = mount.image.objects.find(
-          (candidate) => candidate.id === returnedHit.objectId
-        );
-        if (!hit || !object) continue;
+      for (const [index, returnedHit] of returned.entries()) {
+        const hit = authorization.allowedHits[index];
+        const object = hitObjects.get(returnedHit.objectId)!;
         const excerpt = readExcerpt(
           object.bytes,
           returnedHit.start,

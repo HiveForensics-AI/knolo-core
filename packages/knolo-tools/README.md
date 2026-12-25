@@ -10,6 +10,10 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+To assemble search excerpts, the service scans each mount's objects at most
+once and keeps only the requested hits in memory for lookup. The response
+and receipt follow the authorized ranking, not the order of objects on disk.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
