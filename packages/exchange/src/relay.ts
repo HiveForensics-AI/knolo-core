@@ -437,7 +437,28 @@ export async function sweepRelay(
     } catch {
       continue;
     }
-    if (mtime <= now - config.retentionMs) await rm(file, { force: true });
+    // The pending map is in-memory only, so after a restart the mtime is
+    // the only upload time left. An offer-less blob is kept for at least
+    // the upload grace even when retentionMs is shorter.
+    const keepMs = Math.max(config.retentionMs, UPLOAD_GRACE_MS);
+    if (mtime <= now - keepMs) await rm(file, { force: true });
+  }
+  const decisionsDir = path.join(config.storePath, 'decisions');
+  for (const name of await readNames(decisionsDir)) {
+    if (!name.endsWith('.cbor')) continue;
+    const file = path.join(decisionsDir, name);
+    let decision: KnowledgeExchangeDecisionV1;
+    try {
+      decision = decodeKnowledgeExchangeDecisionV1(
+        new Uint8Array(await readFile(file))
+      );
+    } catch {
+      await rm(file, { force: true });
+      continue;
+    }
+    if (now >= decision.expiresAt + config.retentionMs) {
+      await rm(file, { force: true });
+    }
   }
 }
 
