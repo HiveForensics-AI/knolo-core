@@ -3498,3 +3498,4 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+import './knolo-sources-fatal-utf8.test.mjs';
