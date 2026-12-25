@@ -54,6 +54,9 @@ const SKIP_DIRS = new Set([
   '.dfx',
   '.cargo-target',
 ]);
+// A Python virtual environment holds the texts of installed packages, as
+// node_modules does. Its folder can have any name, but always has this file.
+const VIRTUAL_ENV_FILE = 'pyvenv.cfg';
 const SUBCOMMANDS = new Set([
   'init',
   'add',
@@ -753,6 +756,13 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
   }
 }
 
+function isSkippedDir(dir) {
+  return (
+    SKIP_DIRS.has(path.basename(dir)) ||
+    existsSync(path.join(dir, VIRTUAL_ENV_FILE))
+  );
+}
+
 async function walkDir(dir) {
   const out = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -761,7 +771,7 @@ async function walkDir(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
+      if (isSkippedDir(full)) continue;
       out.push(...(await walkDir(full)));
     } else if (
       entry.isFile() &&
@@ -1797,8 +1807,9 @@ function listDirectoriesRecursively(root) {
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      if (SKIP_DIRS.has(entry.name)) continue;
-      dirs.push(path.join(dirs[i], entry.name));
+      const full = path.join(dirs[i], entry.name);
+      if (isSkippedDir(full)) continue;
+      dirs.push(full);
     }
   }
   return dirs;
