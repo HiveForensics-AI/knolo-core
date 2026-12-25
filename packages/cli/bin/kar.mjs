@@ -48,6 +48,38 @@ coverage build exits 0 when the report is written, including gap and blocked row
 verify, dossier verify, coverage verify, and conformance return non-zero when a check fails.
 `;
 
+const SUBCOMMAND_FLAGS = new Map([
+  ['evaluate', new Set(['image', 'graph', 'plan', 'query', 'json'])],
+  ['verify', new Set(['image', 'graph', 'plan', 'query', 'result'])],
+  ['explain', new Set(['result', 'image', 'graph', 'plan', 'query', 'json'])],
+  ['inspect', new Set(['image', 'graph', 'plan', 'query', 'json'])],
+  ['demo', new Set()],
+  ['conformance', new Set()],
+  ['dossier build', new Set(['image', 'graph', 'plan', 'query', 'out', 'json'])],
+  ['dossier verify', new Set()],
+  [
+    'coverage build',
+    new Set(['image', 'graph', 'out', 'plan', 'query', 'domain', 'template', 'queries', 'json']),
+  ],
+  ['coverage verify', new Set(['domain'])],
+]);
+
+function assertSubcommandArgs(label, extraPositionals, flags) {
+  if (extraPositionals.length > 0) {
+    throw new Error(`Unexpected kar ${label} argument "${extraPositionals[0]}".\n${USAGE}`);
+  }
+  const allowed = SUBCOMMAND_FLAGS.get(label);
+  if (!allowed) return;
+  for (const key of Object.keys(flags)) {
+    if (key === 'planList' || key === 'queryList' || key === 'templateList' || key === 'help') {
+      continue;
+    }
+    if (!allowed.has(key)) {
+      throw new Error(`Unknown kar option "--${key}" for ${label}.\n${USAGE}`);
+    }
+  }
+}
+
 export async function runKarCli(argv) {
   const { command, positionals, flags } = parseArgs(argv);
   if (!command || command === 'help' || flags.help) {
@@ -66,15 +98,33 @@ export async function runKarCli(argv) {
     const { runKarBenchmark } = await import('./kar-benchmark.mjs');
     return runKarBenchmark(positionals.slice(1), flags);
   }
-  if (command === 'demo') return runRepoScript(path.join('examples', 'kar-v6', 'run.mjs'));
-  if (command === 'conformance') return runRepoScript(path.join('conformance', 'kar', 'v1', 'run.mjs'));
+  if (command === 'demo') {
+    assertSubcommandArgs('demo', positionals.slice(1), flags);
+    return runRepoScript(path.join('examples', 'kar-v6', 'run.mjs'));
+  }
+  if (command === 'conformance') {
+    assertSubcommandArgs('conformance', positionals.slice(1), flags);
+    return runRepoScript(path.join('conformance', 'kar', 'v1', 'run.mjs'));
+  }
   const kar = await loadKar();
   if (command === 'dossier') return dossierCommand(kar, positionals.slice(1), flags);
   if (command === 'coverage') return coverageCommand(kar, positionals.slice(1), flags);
-  if (command === 'evaluate') return evaluateCommand(kar, flags);
-  if (command === 'verify') return verifyCommand(kar, flags);
-  if (command === 'explain') return explainCommand(kar, flags);
-  if (command === 'inspect') return inspectCommand(kar, flags);
+  if (command === 'evaluate') {
+    assertSubcommandArgs('evaluate', positionals.slice(1), flags);
+    return evaluateCommand(kar, flags);
+  }
+  if (command === 'verify') {
+    assertSubcommandArgs('verify', positionals.slice(1), flags);
+    return verifyCommand(kar, flags);
+  }
+  if (command === 'explain') {
+    assertSubcommandArgs('explain', positionals.slice(1), flags);
+    return explainCommand(kar, flags);
+  }
+  if (command === 'inspect') {
+    assertSubcommandArgs('inspect', positionals.slice(1), flags);
+    return inspectCommand(kar, flags);
+  }
   throw new Error(`Unknown kar command "${command}".\n${USAGE}`);
 }
 
@@ -166,7 +216,7 @@ async function inspectCommand(kar, flags) {
     lines.push(`max cover visits     ${complexity.maxCoverVisits}`);
     lines.push(`combination bound    ${complexity.estimatedCombinationUpperBound}`);
   }
-  if (plan) {
+  if (plan && plan.bounds && typeof plan.bounds === 'object') {
     lines.push(`resource bounds      closureNodes ${plan.bounds.maxClosureNodes}, closureEdges ${plan.bounds.maxClosureEdges}, coverVisits ${plan.bounds.maxCoverVisits}`);
   }
   console.log(lines.join('\n'));
@@ -177,8 +227,14 @@ function dossierCommand(kar, args, flags) {
     throw new Error('Could not load the KAR dossier API. Build packages/core first.');
   }
   const sub = args[0];
-  if (sub === 'build') return buildDossier(kar, flags);
-  if (sub === 'verify') return verifyDossier(kar, args[1]);
+  if (sub === 'build') {
+    assertSubcommandArgs('dossier build', args.slice(1), flags);
+    return buildDossier(kar, flags);
+  }
+  if (sub === 'verify') {
+    assertSubcommandArgs('dossier verify', args.slice(2), flags);
+    return verifyDossier(kar, args[1]);
+  }
   throw new Error(`Unknown dossier command "${sub ?? ''}".\n${USAGE}`);
 }
 
@@ -248,8 +304,14 @@ async function coverageCommand(kar, args, flags) {
     throw new Error('Could not load the KAR coverage API. Build packages/core first.');
   }
   const sub = args[0];
-  if (sub === 'build') return buildCoverage(kar, flags);
-  if (sub === 'verify') return verifyCoverage(kar, args[1], flags);
+  if (sub === 'build') {
+    assertSubcommandArgs('coverage build', args.slice(1), flags);
+    return buildCoverage(kar, flags);
+  }
+  if (sub === 'verify') {
+    assertSubcommandArgs('coverage verify', args.slice(2), flags);
+    return verifyCoverage(kar, args[1], flags);
+  }
   throw new Error(`Unknown coverage command "${sub ?? ''}".\n${USAGE}`);
 }
 
@@ -492,6 +554,55 @@ async function loadKar() {
   throw new Error('Could not load @knolo/core/kar. Build packages/core first.');
 }
 
+const KAR_VALUE_FLAGS = new Set([
+  'a',
+  'b',
+  'block-map',
+  'build',
+  'claim',
+  'decisions',
+  'domain',
+  'gold',
+  'graph',
+  'image',
+  'input',
+  'kar',
+  'mapping',
+  'new',
+  'old',
+  'other',
+  'out',
+  'pack',
+  'packet',
+  'plan',
+  'previous',
+  'proposals',
+  'queries',
+  'query',
+  'result',
+  'reviewer-id',
+  'role',
+  'source',
+  'template',
+]);
+
+const KAR_TWO_WORD_COMMANDS = new Set([
+  'benchmark',
+  'coverage',
+  'domain',
+  'dossier',
+  'graph',
+  'package',
+  'produce',
+]);
+
+function karCommandLabel(positionals) {
+  const [command, sub] = positionals;
+  if (!command) return '';
+  if (sub && KAR_TWO_WORD_COMMANDS.has(command)) return `${command} ${sub}`;
+  return command;
+}
+
 function parseArgs(argv) {
   const flags = { planList: [], queryList: [], templateList: [] };
   const positionals = [];
@@ -502,6 +613,11 @@ function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!KAR_VALUE_FLAGS.has(key)) {
+        const label = karCommandLabel(positionals);
+        const where = label ? ` for ${label}` : '';
+        throw new Error(`Unknown kar option "${arg}"${where}.\n${USAGE}`);
+      }
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       if (key === 'plan') flags.planList.push(value);
