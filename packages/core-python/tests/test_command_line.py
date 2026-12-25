@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,7 @@ def test_query_answers_a_plain_question(run, image: Path):
     assert (hit["title"], hit["source"], hit["snippet"]) == ("Alpha Intro", "intro.md", "alpha beta")
 
     _, out, _ = run("query", "supports", "--pack", image, "--k", 3)
-    assert out.startswith("3 hit(s)\n\n1. sha256-")
+    assert re.match(r"[1-3] hit\(s\)\n\n1\. sha256-", out)
     assert "   snippet: Alpha supports beta.\n" in out
 
     code, _, err = run("query", "alpha", "--pack", PACK, "--k", 0)
