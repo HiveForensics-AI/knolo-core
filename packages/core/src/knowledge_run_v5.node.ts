@@ -1,3 +1,4 @@
+import { storeFileError } from './store_file.node.js';
 import {
   closeSync,
   constants as fsConstants,
@@ -57,7 +58,7 @@ export class DurableKnowledgeRunStoreV5 {
         initial === undefined
       ) {
         releaseLockQuietly(lockPath);
-        throw error;
+        throw storeFileError(error, 'V5 durable run store', filePath);
       }
       try {
         const verified = snapshotVerifiedRun(initial);

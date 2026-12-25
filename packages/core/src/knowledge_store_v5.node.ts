@@ -1,3 +1,4 @@
+import { storeFileError } from './store_file.node.js';
 import {
   closeSync,
   constants as fsConstants,
@@ -109,7 +110,7 @@ export class DurableKnowledgeImageStoreV5 {
         throw initialError;
       }
       releaseLock(lease, lockPath, useLease);
-      throw error;
+      throw storeFileError(error, 'V5 durable store', filePath);
     }
   }
 
