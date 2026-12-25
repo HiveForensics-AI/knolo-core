@@ -760,7 +760,7 @@ async function verifyCortexOperation(
       'Cortex trace must be a JSON object.'
     );
   }
-  const question = questionOf(trace, textInput(tools, index, 'question'));
+  const question = questionOf(tools, index, trace);
   const mount = service.readAuthorizedMount(settings.mountId, caller);
   const usedGraph = bindsGraph(trace) ? pinned : undefined;
   const verdict = await cortexApi.verifyCortexAnswer({
@@ -827,12 +827,18 @@ function bindsGraph(answer: unknown): boolean {
   );
 }
 
-function questionOf(answer: unknown, supplied: string): string {
+function questionOf(
+  tools: IExecuteFunctions,
+  index: number,
+  trace: Record<string, unknown>
+): string {
+  const supplied = optional(tools, 'question', index);
   if (supplied !== '') return supplied;
-  if (isRecord(answer) && typeof answer.question === 'string') {
-    return answer.question;
+  if (typeof trace.question === 'string' && trace.question.trim() !== '') {
+    return trace.question;
   }
-  return '';
+  const value = itemValue(tools, index, 'question');
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function requirePlan(plan: unknown): Record<string, unknown> {
