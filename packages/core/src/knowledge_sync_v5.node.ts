@@ -250,6 +250,27 @@ function parseMaxEntriesOption(options: unknown): number | undefined {
   return rawMaxEntries;
 }
 
+/**
+ * A full store refuses every new request until old ones expire, so a host must
+ * be able to raise the capacity of the store that it has. All entries stay, and
+ * the file gets the new capacity with the next change.
+ */
+function largerReplayCache(
+  state: KnowledgeSyncReplayStateV1,
+  maxEntries: number,
+  onChange: (next: KnowledgeSyncReplayStateV1) => void
+): KnowledgeSyncReplayCacheV1 {
+  if (maxEntries < state.maxEntries) {
+    throw new Error(
+      `V5 durable sync replay capacity mismatch. The store has the capacity ${state.maxEntries}: open it with this maxEntries or a larger one.`
+    );
+  }
+  return new KnowledgeSyncReplayCacheV1(
+    { maxEntries, onChange },
+    state.entries
+  );
+}
+
 function readRegularFileBounded(filePath: string): Uint8Array {
   const fd = openSync(filePath, 'r');
   try {
@@ -319,7 +340,11 @@ export class DurableKnowledgeSyncReplayStoreV5 {
         readRegularFileBounded(resolvedPath)
       );
       if (maxEntries !== undefined && maxEntries !== state.maxEntries)
-        throw new Error('V5 durable sync replay capacity mismatch.');
+        return new DurableKnowledgeSyncReplayStoreV5(
+          resolvedPath,
+          largerReplayCache(state, maxEntries, persist),
+          guard
+        );
       const cache = KnowledgeSyncReplayCacheV1.fromState(state, {
         onChange: persist,
       });
