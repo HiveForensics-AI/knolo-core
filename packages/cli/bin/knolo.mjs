@@ -32,6 +32,7 @@ import {
   runHubWhoami,
   runHubYank,
 } from './registry/commands.mjs';
+import { createExclude, excludeProblem } from './exclude.mjs';
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
@@ -546,6 +547,10 @@ function validateConfig(config) {
       throw createError(`sources[${i}].name must be a string.`);
     if (!s?.path || typeof s.path !== 'string')
       throw createError(`sources[${i}].path must be a string.`);
+    if (s.exclude !== undefined) {
+      const problem = excludeProblem(s.exclude, `sources[${i}].exclude`);
+      if (problem) throw createError(problem);
+    }
   }
   if (!config.output?.path || typeof config.output.path !== 'string') {
     throw createError(`${CONFIG_FILE} must include output.path.`);
@@ -753,16 +758,17 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
   }
 }
 
-async function walkDir(dir) {
+async function walkDir(dir, skip = () => false) {
   const out = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
 
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) continue;
+    if (skip(full, entry.isDirectory())) continue;
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name)) continue;
-      out.push(...(await walkDir(full)));
+      out.push(...(await walkDir(full, skip)));
     } else if (
       entry.isFile() &&
       SUPPORTED_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
@@ -773,8 +779,17 @@ async function walkDir(dir) {
   return out;
 }
 
+/** Reads the "exclude" patterns of a source for paths in its folder. */
+function sourceExclude(source, root) {
+  const { excludes, unused } = createExclude(source.exclude);
+  const skip = (full, isFolder) =>
+    excludes(path.relative(root, full).replace(/\\/g, '/'), isFolder);
+  return { skip, unused };
+}
+
 async function collectSourceFiles(sources) {
   const files = [];
+  const unusedPatterns = [];
   for (const source of sources) {
     const resolved = path.resolve(process.cwd(), source.path);
     if (!existsSync(resolved))
@@ -788,21 +803,24 @@ async function collectSourceFiles(sources) {
         files.push({ sourceName: source.name, absolutePath: resolved });
       }
     } else if (stats.isDirectory()) {
-      for (const file of await walkDir(resolved))
+      const { skip, unused } = sourceExclude(source, resolved);
+      for (const file of await walkDir(resolved, skip))
         files.push({ sourceName: source.name, absolutePath: file });
+      for (const pattern of unused())
+        unusedPatterns.push({ pattern, sourceName: source.name });
     } else {
       throw createError(
         `Configured source "${source.name}" must be a file or directory.`
       );
     }
   }
-  return files;
+  return { files, unusedPatterns };
 }
 
 async function buildFromConfig(core, { silent = false } = {}) {
   const start = Date.now();
   const config = readConfig();
-  const files = await collectSourceFiles(config.sources);
+  const { files, unusedPatterns } = await collectSourceFiles(config.sources);
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
@@ -814,6 +832,10 @@ async function buildFromConfig(core, { silent = false } = {}) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   if (!silent) {
+    for (const { pattern, sourceName } of unusedPatterns)
+      console.log(
+        `• exclude pattern "${pattern}" in source "${sourceName}" has no effect`
+      );
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
     console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
@@ -1785,7 +1807,7 @@ async function mountPackFromBytes(core, bytes) {
   }
 }
 
-function listDirectoriesRecursively(root) {
+function listDirectoriesRecursively(root, skip) {
   const dirs = [root];
   for (let i = 0; i < dirs.length; i++) {
     let entries = [];
@@ -1797,8 +1819,9 @@ function listDirectoriesRecursively(root) {
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      if (SKIP_DIRS.has(entry.name)) continue;
-      dirs.push(path.join(dirs[i], entry.name));
+      const full = path.join(dirs[i], entry.name);
+      if (SKIP_DIRS.has(entry.name) || skip(full, true)) continue;
+      dirs.push(full);
     }
   }
   return dirs;
@@ -1837,7 +1860,8 @@ async function cmdDev(core) {
       const w = watch(resolved, schedule);
       closers.push(() => w.close());
     } else if (stats.isDirectory()) {
-      for (const dir of listDirectoriesRecursively(resolved)) {
+      const { skip } = sourceExclude(source, resolved);
+      for (const dir of listDirectoriesRecursively(resolved, skip)) {
         const w = watch(dir, schedule);
         closers.push(() => w.close());
       }

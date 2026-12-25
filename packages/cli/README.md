@@ -307,6 +307,23 @@ Indexes your configured content and outputs:
 dist/knowledge.knolo
 ```
 
+A source in `knolo.config.json` can leave out files and folders:
+
+```json
+{
+  "name": "docs",
+  "path": "./docs",
+  "exclude": ["CHANGELOG.md", "drafts/", "/api/**/*.json"]
+}
+```
+
+The patterns follow the rules of `.gitignore` and are relative to `path`.
+`CHANGELOG.md` matches in every folder. `drafts/` matches only folders, with
+everything in them. `/api/**/*.json` starts at `path`, because it has a slash
+that is not at the end. `*` and `?` do not match a slash. `[` has no special
+meaning, and `!` cannot add a file back. `knolo build` names each pattern that
+has no effect.
+
 Artifact workflows:
 
 ```bash

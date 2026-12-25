@@ -468,6 +468,86 @@ test('build reports when every source file is empty', () => {
   assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
 });
 
+test('build leaves out the files that a source excludes', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-exclude-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const write = (name, text = `Text of ${name}`) => {
+    mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+    writeFileSync(path.join(cwd, name), text);
+  };
+  for (const name of [
+    'index.md',
+    'CHANGELOG.md',
+    'guides/CHANGELOG.md',
+    'guides/start.md',
+    'guides/drafts/next.md',
+    'drafts/idea.md',
+    'api/index.md',
+    'api/v1/openapi.json',
+    'api/v1/users.md',
+    'blog/drafts.md',
+  ])
+    write(`docs/${name}`);
+  write('notes/CHANGELOG.md');
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const build = async (exclude) => {
+    const docs = { name: 'docs', path: './docs', exclude };
+    write(
+      'knolo.config.json',
+      JSON.stringify({
+        version: 1,
+        sources: [docs, { name: 'notes', path: './notes' }],
+        output: { path: './out.knolo' },
+      })
+    );
+    const output = runCli(['build'], cwd);
+    const src = Uint8Array.from(readFileSync(path.join(cwd, 'out.knolo')));
+    return { output, ids: (await core.mountPack({ src })).docIds };
+  };
+
+  const { ids, output } = await build([
+    'CHANGELOG.md',
+    'drafts/',
+    '/api/**/**/*.json',
+    'guides/s?art.md',
+  ]);
+  assert.deepEqual(ids, [
+    'docs/api/index.md',
+    'docs/api/v1/users.md',
+    'docs/blog/drafts.md',
+    'docs/index.md',
+    'notes/CHANGELOG.md',
+  ]);
+  assert.doesNotMatch(output, /has no effect/);
+
+  const typo = await build(['draft/', 'api']);
+  assert.match(typo.output, /"draft\/" in source "docs" has no effect/);
+  assert.doesNotMatch(typo.output, /"api"/);
+  assert.equal(typo.ids.length, 8);
+
+  for (const [exclude, message] of [
+    ['drafts', /sources\[0\]\.exclude must be a list of patterns/],
+    [[1], /sources\[0\]\.exclude\[0\] must be a pattern/],
+    [['a', '/'], /sources\[0\]\.exclude\[1\] must be a pattern/],
+    [['!keep.md'], /"!keep\.md" .*cannot start with "!"/],
+    [['a\\b.md'], /"a\\b\.md" .*use "\/"/],
+  ]) {
+    await assert.rejects(() => build(exclude), message);
+  }
+});
+
+test('an exclude list that cannot be inspected is refused', async () => {
+  const { excludeProblem } = await import('../bin/exclude.mjs');
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  assert.equal(
+    excludeProblem(proxy, 'sources[0].exclude'),
+    'sources[0].exclude must be a list of patterns.'
+  );
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
