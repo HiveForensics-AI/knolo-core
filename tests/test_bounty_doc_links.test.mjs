@@ -65,3 +65,22 @@ test('preserves cross-document checks and ignores external URLs', () => {
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /missing anchor docs\/other\.md#no-such-heading/);
 });
+
+test('keeps underscores inside heading words like GitHub anchors', () => {
+  const result = audit(
+    '# Guide\n## knolo_search limits\nSee [limits](#knolo_search-limits).\n'
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const wrong = audit(
+    '# Guide\n## knolo_search limits\nSee [limits](#knolosearch-limits).\n'
+  );
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /missing anchor #knolosearch-limits/);
+});
+
+test('drops emphasis underscores from heading anchors', () => {
+  const result = audit(
+    '# Guide\n## _limits_ and `max_hits`\nSee [limits](#limits-and-max_hits).\n'
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
