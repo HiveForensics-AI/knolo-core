@@ -1769,6 +1769,54 @@ test('knolo_search uses whole words, stopwords, OR, phrases, and partial match',
   }
 });
 
+test('knolo_search separates a quoted phrase from an adjacent term or OR', async () => {
+  const { config, root } = await fixture({
+    objects: [
+      'annual report in ledger',
+      'annual report only',
+      'ledger only',
+    ].map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {},
+    })),
+  });
+  const { client, service } = await connected(config);
+  try {
+    const search = async (query) => {
+      const result = await call(client, 'knolo_search', { query });
+      assert.notEqual(result.isError, true, query);
+      const {
+        hits,
+        receipts: [receipt],
+      } = result.structuredContent;
+      await service.verifyReceipt(receipt.receiptId);
+      return {
+        match: receipt.match,
+        root: receipt.resultRoot,
+        excerpts: hits.map((hit) => hit.excerpt),
+      };
+    };
+    const spaced = await search('"annual report" ledger');
+    assert.equal(spaced.match, 'all');
+    assert.deepEqual(spaced.excerpts, ['annual report in ledger']);
+    for (const separator of [',', ';', ':']) {
+      assert.deepEqual(
+        await search(`"annual report"${separator}ledger`),
+        spaced
+      );
+    }
+    const either = await search('"annual report",OR ledger');
+    assert.equal(either.match, 'any');
+    assert.equal(either.excerpts.length, 3);
+    assert.equal((await search('"annual report,ledger"')).match, 'none');
+    assert.equal((await search('report,ledger')).match, 'none');
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('knolo_search ignores sentence punctuation around unquoted terms', async () => {
   const { config } = await fixture({
     objects: [
