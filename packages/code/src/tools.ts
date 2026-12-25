@@ -30,6 +30,8 @@ export type CodeToolChunk = {
   text: string;
   byteStart?: number;
   byteEnd?: number;
+  /** Set on a definition that is not among the hits of the query receipt. */
+  receipt?: BlockReceipt;
 };
 
 export type CodeToolResult = {
@@ -168,9 +170,10 @@ export async function codeImageQuery(
     } catch {
       throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
     }
-    const chunks = queried.hits.map((hit) =>
+    const found = queried.hits.map((hit) =>
       chunkFromBlock(loaded.pack, hit.blockId)
     );
+    const chunks = definitionsFirst(loaded.pack, input, found).slice(0, topK);
     const result = finish('code_image_query', chunks, {
       packDigest: loaded.pin.packDigest,
       receipt: queried.receipt,
@@ -180,6 +183,58 @@ export async function codeImageQuery(
   } catch (error) {
     return failure(error);
   }
+}
+
+/** Move the definitions of the names in the query to the front. */
+function definitionsFirst(
+  pack: Pack,
+  input: QueryInput,
+  found: CodeToolChunk[]
+): CodeToolChunk[] {
+  const names = namesInQuery(input.query);
+  if (names.length === 0) return found;
+  const ids = new Set(found.map((chunk) => chunk.id));
+  const candidates = [...found];
+  for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
+    const chunk = chunkFromBlock(pack, blockId);
+    if (
+      ids.has(chunk.id) ||
+      !names.includes(chunk.name) ||
+      (input.path && chunk.path !== input.path) ||
+      (input.type && chunk.kind !== input.type)
+    ) {
+      continue;
+    }
+    candidates.push({ ...chunk, receipt: blockReceipt(pack, chunk) });
+  }
+  const definitions = names.flatMap((name) => {
+    const same = candidates.filter(
+      (chunk) => chunk.name === name && chunk.kind !== 'structure'
+    );
+    // An export statement often only repeats the name of the declaration.
+    return [
+      ...same.filter((chunk) => chunk.kind !== 'export'),
+      ...same.filter((chunk) => chunk.kind === 'export'),
+    ];
+  });
+  return [...new Set([...definitions, ...found])];
+}
+
+/**
+ * Find the names a query asks for. A single word is a name. In a longer query,
+ * only text that looks like code is: `make_app`, `AppContext` or `App.render`.
+ */
+function namesInQuery(query: string): string[] {
+  const words = query.match(/[\p{L}\p{N}_$]+(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*/gu);
+  if (!words) return [];
+  const looksLikeCode = /[_$.]|\p{Ll}\p{Lu}|\p{Lu}{2}\p{Ll}/u;
+  const names = words
+    .filter((word) => words.length === 1 || looksLikeCode.test(word))
+    .flatMap((word) => word.split('.').reverse())
+    // The image stores a name without the underscores around it.
+    .flatMap((word) => [word, word.replace(/^_+/u, '')])
+    .filter((name) => name.length > 0);
+  return [...new Set(names)];
 }
 
 export async function codeImageStructure(

@@ -488,6 +488,93 @@ test('jsx files are scanned', async () => {
   assert.equal(structure.text.includes('function View'), true);
 });
 
+// `App` is common in the other names, so its class does not win a text search.
+async function namesWorkspace() {
+  const root = await mkdirTemp();
+  await writeFile(
+    path.join(root, 'app.py'),
+    [
+      'class App:',
+      '    """The application object. It holds config and serves requests."""',
+      '    def render(self, page, layout, theme, locale):',
+      '        return page',
+      '',
+    ].join('\n')
+  );
+  await writeFile(
+    path.join(root, 'cli.py'),
+    ['load_app', 'find_app', 'make_app', 'close_app', 'has_app', 'get_app']
+      .map(
+        (name) => `def ${name}(app):\n    app = app or App\n    return app\n`
+      )
+      .join('\n')
+  );
+  const built = await code.codeImageBuild(root);
+  assert.equal(built.ok, true, built.message);
+  return root;
+}
+
+const named = (result) => result.chunks.map((chunk) => chunk.name);
+
+test('a query for a name returns its definition first', async () => {
+  const root = await namesWorkspace();
+  const single = await code.codeImageQuery({ root, query: 'App', topK: 3 });
+  assert.equal(single.ok, true, single.message);
+  assert.equal(single.chunks[0].kind, 'class');
+  assert.equal(single.chunks[0].name, 'App');
+  assert.equal(single.chunks.length, 3);
+  assert.equal(new Set(single.chunks.map((chunk) => chunk.id)).size, 3);
+
+  const one = await code.codeImageQuery({ root, query: 'App', topK: 1 });
+  assert.deepEqual(named(one), ['App']);
+  const inText = await code.codeImageQuery({
+    root,
+    query: 'who calls make_app and close_app',
+    topK: 3,
+  });
+  assert.deepEqual(named(inText).slice(0, 2), ['make_app', 'close_app']);
+  const member = await code.codeImageQuery({ root, query: 'App.render' });
+  assert.deepEqual(named(member).slice(0, 2), ['render', 'App']);
+});
+
+test('a definition that text search missed carries its own receipt', async () => {
+  const root = await namesWorkspace();
+  const result = await code.codeImageQuery({ root, query: 'App', topK: 1 });
+  const [chunk] = result.chunks;
+  const expanded = await code.codeImageExpand({ root, chunkId: chunk.id });
+  assert.deepEqual(chunk.receipt, expanded.receipt);
+  assert.equal(chunk.text, expanded.chunks[0].text);
+  assert.equal(result.receipt.version, 'receipt-v1');
+
+  const found = await code.codeImageQuery({ root, query: 'load_app' });
+  assert.equal(found.chunks[0].name, 'load_app');
+  assert.equal('receipt' in found.chunks[0], false);
+});
+
+test('definitions respect the path and type filters', async () => {
+  const root = await namesWorkspace();
+  const other = await code.codeImageQuery({
+    root,
+    query: 'App',
+    path: 'cli.py',
+  });
+  assert.ok(other.chunks.every((chunk) => chunk.path === 'cli.py'));
+  const type = await code.codeImageQuery({
+    root,
+    query: 'App',
+    type: 'function',
+  });
+  assert.ok(type.chunks.every((chunk) => chunk.kind === 'function'));
+});
+
+test('an ordinary word in a sentence is not taken for a name', async () => {
+  const root = await namesWorkspace();
+  const query = 'how does it render the app';
+  const result = await code.codeImageQuery({ root, query, topK: 5 });
+  assert.ok(result.chunks.every((chunk) => !('receipt' in chunk)));
+  assert.equal(result.chunks.length, result.receipt.hits.length);
+});
+
 test('expand returns one verified range', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
