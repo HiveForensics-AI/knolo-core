@@ -651,7 +651,8 @@ function compareScalars(left: unknown, right: unknown): number {
     return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
-  return scalarKey(left as KnowledgeQueryScalarV1).localeCompare(
+  return compareUtf8Text(
+    scalarKey(left as KnowledgeQueryScalarV1),
     scalarKey(right as KnowledgeQueryScalarV1)
   );
 }
