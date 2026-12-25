@@ -145,6 +145,19 @@ test('adoptExchangeReceipt validates own receive policy senders, maxBytes, and i
           }),
           validInput
         ),
+      /principal must be a non-empty string/
+    );
+    class CustomIdentity {
+      principal = 'agent-b';
+    }
+    await assert.rejects(
+      () =>
+        adoptExchangeReceipt(
+          makeValidConfig({
+            identity: new CustomIdentity(),
+          }),
+          validInput
+        ),
       /identity config must be an object/
     );
     await assert.rejects(
