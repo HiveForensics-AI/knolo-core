@@ -5,6 +5,7 @@ import {
   KNOLO_SEARCH_DESCRIPTION,
   KnoloOpenClawService,
   KnoloPluginError,
+  type KnoloSearchResult,
 } from '@knolo/tools';
 import { tool, type ToolSet } from 'ai';
 import * as z from 'zod/v4';
@@ -75,6 +76,26 @@ async function run<T>(work: () => Promise<T> | T): Promise<T> {
   }
 }
 
+/**
+ * What the model reads of a search. The app keeps the full result. Each image
+ * has one receipt, so its state root and match are not repeated in every hit.
+ * Plan and result roots are for a verifier, not for the model.
+ */
+function searchModelOutput(result: KnoloSearchResult) {
+  return {
+    type: 'json' as const,
+    value: {
+      version: result.version,
+      hits: result.hits.map(
+        ({ stateRoot, planRoot, resultRoot, receiptId, match, ...hit }) => hit
+      ),
+      receipts: result.receipts.map(
+        ({ planRoot, resultRoot, ...receipt }) => receipt
+      ),
+    },
+  };
+}
+
 function knoloToolSet(
   config: KnoloAiSdkConfig,
   service: KnoloOpenClawService,
@@ -102,6 +123,7 @@ function knoloToolSet(
             caller
           )
         ),
+      toModelOutput: ({ output }) => searchModelOutput(output),
     }),
     knolo_get: tool({
       description:
