@@ -64,6 +64,28 @@ from knolo import mount_pack_from_bytes
 pack = mount_pack_from_bytes(Path("tests/fixtures/simple.knolo").read_bytes())
 ```
 
+## Command line
+
+`python -m knolo` checks and reads the same files without any code, and without
+Node.js. Its commands are named as in the npm CLI:
+
+```bash
+python -m knolo verify docs.v5
+python -m knolo inspect docs.v5
+python -m knolo query "how do refunds work" --pack docs.v5 --k 3
+python -m knolo query 'FROM chunk SEARCH "refund" LIMIT 5' --pack docs.v5 --json
+python -m knolo export docs.v5 --kind chunk > chunks.jsonl
+python -m knolo kar verify --image knowledge.knolo --graph knowledge.kar.json \
+  --plan plan.json --query "Can this customer cancel?" --result result.json
+python -m knolo kar dossier verify dossier/
+```
+
+`export` writes one JSON object per line, which pandas reads with
+`pandas.read_json("chunks.jsonl", lines=True)`. The `text` of an object that is
+not UTF-8 is `null`. The `queryResult` in the JSON of an EQL query is the result
+that `verifyKnowledgeQueryResultV5` checks in TypeScript. A failed check exits
+with 1. There is no `knolo` executable, because it would hide the npm one.
+
 ## V5 Knowledge Images
 
 The Python runtime mounts and verifies the shared V5 image contract without a
