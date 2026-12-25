@@ -1,4 +1,5 @@
 import { assertToolAllowed, type AgentDefinitionV1 } from './agent.js';
+import { toolCallProblem } from './utils/tool_problem.js';
 import { isToolCallV1, type ToolCallV1 } from './tools.js';
 
 const TO_STRING = Object.prototype.toString;
@@ -185,14 +186,16 @@ function hasOwn(obj: object, key: string): boolean {
 }
 
 function snapshotCallForGate(call: unknown): ToolCallV1 {
-  if (
-    !isPlainObject(call) ||
-    !hasOwn(call, 'type') ||
-    !hasOwn(call, 'callId') ||
-    !hasOwn(call, 'tool') ||
-    !hasOwn(call, 'args')
-  ) {
-    throw new Error('tool call must be a valid ToolCallV1 object.');
+  if (!isPlainObject(call)) {
+    throw new Error(
+      `tool call must be a valid ToolCallV1 object. ${toolCallProblem(null)}`
+    );
+  }
+  // A call with a missing field is refused before a getter of it runs.
+  if (!['type', 'callId', 'tool', 'args'].every((name) => hasOwn(call, name))) {
+    throw new Error(
+      'tool call must be a valid ToolCallV1 object. It must have type, callId, tool and args.'
+    );
   }
   const snapshot: Record<string, unknown> = {
     type: call.type,
@@ -201,7 +204,9 @@ function snapshotCallForGate(call: unknown): ToolCallV1 {
     args: call.args,
   };
   if (!isToolCallV1(snapshot)) {
-    throw new Error('tool call must be a valid ToolCallV1 object.');
+    throw new Error(
+      `tool call must be a valid ToolCallV1 object. ${toolCallProblem(snapshot)}`
+    );
   }
   return snapshot;
 }

@@ -11,6 +11,7 @@ import {
   type KnowledgeRunV1,
 } from './knowledge_run_v5.js';
 import type { CborValue } from './knowledge_image_v5.js';
+import { toolCallProblem, toolResultProblem } from './utils/tool_problem.js';
 import {
   isToolCallV1,
   isToolResultV1,
@@ -247,11 +248,15 @@ export async function executeKnowledgeAgentRunV1(
         ...(lastToolResult ? { lastToolResult } : {}),
       });
       if (!step || typeof step !== 'object' || Array.isArray(step))
-        throw new Error('V5 agent execution returned an invalid step.');
+        throw new Error(
+          'V5 agent execution returned an invalid step. It must be an object with a kind.'
+        );
       const stepRecord = step as unknown as Record<string, unknown>;
       const kind = ownValue(stepRecord, 'kind');
       if (kind !== 'tool' && kind !== 'checkpoint' && kind !== 'complete')
-        throw new Error('V5 agent execution returned an invalid step.');
+        throw new Error(
+          'V5 agent execution returned an invalid step. kind must be "tool", "checkpoint" or "complete".'
+        );
       if (kind === 'complete') {
         const rawResult = ownValue(stepRecord, 'result');
         const result =
@@ -277,7 +282,9 @@ export async function executeKnowledgeAgentRunV1(
         const rawCall = ownValue(stepRecord, 'call');
         const callSnapshot = snapshotOwnRecord(rawCall);
         if (!callSnapshot || !isToolCallV1(callSnapshot))
-          throw new Error('V5 agent execution returned an invalid tool call.');
+          throw new Error(
+            `V5 agent execution returned an invalid tool call. ${toolCallProblem(callSnapshot)}`
+          );
         if (callIds.has(callSnapshot.callId))
           throw new Error(
             `V5 agent execution repeated tool call: ${callSnapshot.callId}.`
@@ -298,7 +305,7 @@ export async function executeKnowledgeAgentRunV1(
           resultSnapshot.tool !== callSnapshot.tool
         )
           throw new Error(
-            'V5 agent execution received an invalid or mismatched tool result.'
+            `V5 agent execution received an invalid or mismatched tool result. ${toolResultProblem(resultSnapshot, callSnapshot)}`
           );
         toolCalls.push(callSnapshot);
         toolResults.push(resultSnapshot);
