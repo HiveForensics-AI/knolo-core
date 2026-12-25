@@ -12,6 +12,7 @@ from typing import Iterable
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
 _MAX_SAFE = 9007199254740991
+_MAX_JSON_DEPTH = 128
 
 
 class JsonError(ValueError):
@@ -116,6 +117,8 @@ def utf16_cmp(left: str, right: str) -> int:
 
 
 def parse_json(text: str) -> Json:
+    if not isinstance(text, str):
+        raise JsonError("JSON input must be a string")
     parser = _Parser(text)
     parser.skip()
     value = parser.value()
@@ -126,12 +129,16 @@ def parse_json(text: str) -> Json:
 
 
 def canonicalize(value: Json) -> str:
+    if not isinstance(value, Json):
+        raise JsonError("expected Json value")
     out: list[str] = []
     _write_canonical(value, out)
     return "".join(out)
 
 
 def stringify(value: Json) -> str:
+    if not isinstance(value, Json):
+        raise JsonError("expected Json value")
     out: list[str] = []
     _write_stringify(value, out)
     return "".join(out)
@@ -146,6 +153,7 @@ class _Parser:
     def __init__(self, text: str) -> None:
         self.text = text
         self.index = 0
+        self.depth = 0
 
     def skip(self) -> None:
         while self.index < len(self.text) and self.text[self.index] in " \n\r\t":
@@ -179,6 +187,15 @@ class _Parser:
         raise JsonError(f"invalid JSON literal {text}")
 
     def array(self) -> Json:
+        if self.depth >= _MAX_JSON_DEPTH:
+            raise JsonError("JSON nesting exceeds maximum depth")
+        self.depth += 1
+        try:
+            return self._array_body()
+        finally:
+            self.depth -= 1
+
+    def _array_body(self) -> Json:
         self.index += 1
         items: list[Json] = []
         self.skip()
@@ -193,6 +210,15 @@ class _Parser:
                 raise JsonError("invalid JSON array")
 
     def object(self) -> Json:
+        if self.depth >= _MAX_JSON_DEPTH:
+            raise JsonError("JSON nesting exceeds maximum depth")
+        self.depth += 1
+        try:
+            return self._object_body()
+        finally:
+            self.depth -= 1
+
+    def _object_body(self) -> Json:
         self.index += 1
         pairs: list[tuple[str, Json]] = []
         self.skip()
@@ -244,6 +270,8 @@ class _Parser:
             while self.index < len(self.text) and self.text[self.index] in "0123456789":
                 self.index += 1
         token = self.text[start : self.index]
+        if token == "-0" or (token.startswith("-") and float(token) == 0.0):
+            raise JsonError("negative zero is not a canonical JSON integer")
         if not fractional:
             try:
                 parsed = int(token)
@@ -296,8 +324,11 @@ class _Parser:
                     out.append(self.unicode_escape())
                     continue
                 raise JsonError("invalid JSON string escape")
-            if ord(char) < 0x20:
+            code = ord(char)
+            if code < 0x20:
                 raise JsonError("raw control character in JSON string")
+            if 0xD800 <= code <= 0xDFFF:
+                raise JsonError("lone JSON surrogate")
             out.append(char)
             self.index += 1
 
