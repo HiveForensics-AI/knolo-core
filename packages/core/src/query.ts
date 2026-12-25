@@ -87,7 +87,31 @@ function normalizeRequiredPhrases(q: string, opts: QueryOptions): string[][] {
   return [...quoted, ...extra].filter((arr) => arr.length > 0);
 }
 
+// Without this check, a pack that is not mounted yet fails deep inside the
+// ranking with "Cannot read properties of undefined (reading 'get')".
+function requireMountedPack(pack: unknown): asserts pack is Pack {
+  let mounted = false;
+  let isPromise = false;
+  try {
+    const value = pack as
+      | (Partial<Pack> & { then?: unknown })
+      | null
+      | undefined;
+    mounted = typeof value?.lexicon?.get === 'function';
+    isPromise = !mounted && typeof value?.then === 'function';
+  } catch {
+    // An object that cannot be read is not a mounted pack.
+  }
+  if (mounted) return;
+  throw new TypeError(
+    isPromise
+      ? 'query(...): the pack is a Promise. Use "await mountPack(...)" before you query it.'
+      : 'query(...): the first argument must be a pack from mountPack().'
+  );
+}
+
 export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): QueryWithPlanResult {
+  requireMountedPack(pack);
   validateQueryOptions(opts);
   const namespace = normalizeNamespaceFilter(opts.namespace);
   const source = normalizeSourceFilter(opts.source);
@@ -549,6 +573,7 @@ function harvestTermPostings(
 }
 
 export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
+  requireMountedPack(pack);
   validateQueryOptions(opts);
   const topK = opts.topK ?? 10;
   const planHash = (opts as QueryOptions & { __planHash?: string }).__planHash;
