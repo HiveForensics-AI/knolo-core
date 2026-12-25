@@ -11,6 +11,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { Readable } from 'node:stream';
+import util from 'node:util';
 
 const defaultLookup = dns.promises.lookup;
 
@@ -315,9 +316,14 @@ function makeFetchImplCheck(fetchImpl) {
 const NATIVE_FETCH = globalThis.fetch;
 
 // Detect whether the caller passed a custom (mock) fetch implementation,
-// including tests that temporarily monkey-patch globalThis.fetch.
+// including tests that temporarily monkey-patch globalThis.fetch. Node's test
+// runner wraps a mocked globalThis.fetch in a Proxy, and a module imported
+// after that patch would otherwise capture the mock as NATIVE_FETCH: a proxied
+// function is therefore always treated as a test double.
 function isCustomFetch(fetchImpl) {
-  return typeof fetchImpl === 'function' && fetchImpl !== NATIVE_FETCH;
+  if (typeof fetchImpl !== 'function') return false;
+  if (fetchImpl !== NATIVE_FETCH) return true;
+  return util.types.isProxy(fetchImpl);
 }
 
 function pinnedLookup(addresses) {
