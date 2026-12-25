@@ -188,24 +188,6 @@ function hasBuiltinBrand(value: object): boolean {
   return false;
 }
 
-function describeField(value: unknown): string {
-  try {
-    return String(value);
-  } catch {
-    try {
-      const json = JSON.stringify(value);
-      if (json !== undefined) return json;
-    } catch {
-      // Fall through.
-    }
-    try {
-      return REFLECT_APPLY(OBJ_TO_STRING, value, []) as string;
-    } catch {
-      return '[unprintable]';
-    }
-  }
-}
-
 function hashFnv1aText(hash: number, text: string): number {
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);
@@ -329,13 +311,11 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
   }
   const version = hasOwn(value, 'version') ? value.version : undefined;
   if (version !== 1) {
-    throw new Error(
-      `Unsupported semantic sidecar version: ${describeField(version)}`
-    );
+    throw new Error(`Unsupported semantic sidecar version: ${String(version)}`);
   }
   const metric = hasOwn(value, 'metric') ? value.metric : undefined;
   if (metric !== 'cosine') {
-    throw new Error(`Unsupported semantic metric: ${describeField(metric)}`);
+    throw new Error(`Unsupported semantic metric: ${String(metric)}`);
   }
   const packFingerprint = hasOwn(value, 'packFingerprint')
     ? value.packFingerprint

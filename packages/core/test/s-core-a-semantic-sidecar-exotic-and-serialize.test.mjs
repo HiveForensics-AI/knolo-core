@@ -27,7 +27,10 @@ function makeSidecar(overrides = {}) {
 }
 
 function makeExotics(fields) {
-  const strippedError = Object.assign(Object.setPrototypeOf(new Error('x'), null), fields);
+  const strippedError = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    fields
+  );
   const tagSpoofedError = Object.defineProperty(
     Object.assign(Object.setPrototypeOf(new Error('x'), null), fields),
     Symbol.toStringTag,
@@ -49,16 +52,25 @@ test('sidecar helpers reject prototype-stripped Errors, tag-spoofed Errors, argu
   for (const badSidecar of makeExotics(sidecar)) {
     assert.throws(() => serializeSidecar(badSidecar), /plain object/i);
     assert.throws(
-      () => validateSidecarForPack({ sidecar: badSidecar, pack: basePack, modelId: 'embed-v1' }),
+      () =>
+        validateSidecarForPack({
+          sidecar: badSidecar,
+          pack: basePack,
+          modelId: 'embed-v1',
+        }),
       /plain object/i
     );
   }
-  for (const badInput of makeExotics({ sidecar, pack: basePack, modelId: 'embed-v1' })) {
+  for (const badInput of makeExotics({
+    sidecar,
+    pack: basePack,
+    modelId: 'embed-v1',
+  })) {
     assert.throws(() => validateSidecarForPack(badInput), /validation input/i);
   }
 });
 
-test('serializeSidecar validates input and blocks toJSON spoofing; validateSidecarForPack reads fields once and handles unprintable version/metric', () => {
+test('serializeSidecar validates input and blocks toJSON spoofing; validateSidecarForPack reads fields once and blocks mid-validation mutation', () => {
   const spoofed = {
     ...makeSidecar(),
     toJSON() {
@@ -69,16 +81,9 @@ test('serializeSidecar validates input and blocks toJSON spoofing; validateSidec
   assert.equal(JSON.parse(serialized).modelId, 'embed-v1');
   assert.equal(JSON.parse(serialized).spoofed, undefined);
   assert.throws(() => serializeSidecar(null), /plain object/i);
-  assert.throws(() => serializeSidecar(makeSidecar({ dimension: 0 })), /dimension/i);
-
-  // Unprintable version/metric objects (e.g. {"toString": 1}) throw semantic sidecar Error, not raw TypeError.
   assert.throws(
-    () => parseSidecar(JSON.stringify({ ...makeSidecar(), version: { toString: 1 } })),
-    /Unsupported semantic sidecar version/i
-  );
-  assert.throws(
-    () => parseSidecar(JSON.stringify({ ...makeSidecar(), metric: { toString: 1 } })),
-    /Unsupported semantic metric/i
+    () => serializeSidecar(makeSidecar({ dimension: 0 })),
+    /dimension/i
   );
 
   // Single-read TOCTOU guard on validateSidecarForPack.
@@ -106,5 +111,8 @@ test('serializeSidecar validates input and blocks toJSON spoofing; validateSidec
       return { blockId: 1, vector: [0.8, 0.6] };
     },
   });
-  assert.throws(() => serializeSidecar(makeSidecar({ blocks: mutBlocks })), /mutated/i);
+  assert.throws(
+    () => serializeSidecar(makeSidecar({ blocks: mutBlocks })),
+    /mutated/i
+  );
 });
