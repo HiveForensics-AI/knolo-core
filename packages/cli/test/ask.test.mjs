@@ -145,6 +145,79 @@ test('--evidence prints the bundle and does not call the model', async () => {
   assert.match(printed.join('\n'), new RegExp(digest(excerpt)));
 });
 
+test('--evidence --json preserves multiline excerpts and emits only checked fields', async () => {
+  const { runHubAsk } = await loadAsk();
+  const excerpt = 'First line.\n\nSecond line with "quotes".';
+  const skill = {
+    publisher: 'hive',
+    name: 'returns',
+    description: 'Check the original order.',
+    excerpt,
+    excerptSha256: digest(excerpt),
+    skillSha256: 'ab'.repeat(32),
+  };
+  const printed = [];
+  const calls = [];
+  const result = await runHubAsk(['returns', '--all', '--json', '--evidence'], {
+    env: { KNOLO_HUB_URL: 'https://fixture.example', KNOLO_MODEL: 'unused' },
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      return jsonResponse({
+        skills: [{ ...skill, url: 'local-only' }, { ...skill, excerpt: 'changed' }],
+        hits: [hit(excerpt), hit('changed', { excerptSha256: digest(excerpt) })],
+      });
+    },
+    print: (value) => printed.push(value),
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(calls, ['https://fixture.example/api/v1/knowledge/query']);
+  assert.equal(printed.length, 1);
+  assert.deepEqual(JSON.parse(printed[0]), {
+    skills: [skill],
+    hits: [{
+      publisher: 'hive', slug: 'refunds', version: '1.0.0', objectId: 'chunk-1',
+      heading: 'Refunds', excerpt, excerptSha256: digest(excerpt),
+    }],
+  });
+});
+
+for (const [reason, response, diagnostic] of [
+  ['no valid excerpts', jsonResponse({ hits: [hit('bad', { excerptSha256: 'invalid' })] }), /no matching evidence/],
+  ['a 402 plan limit', jsonResponse({ code: 'plan_limit', error: 'Free plan searches 1 category.' }, 402), /1 category/],
+]) {
+  test(`--evidence --json keeps stdout empty on ${reason}`, async () => {
+    const { runHubAsk } = await loadAsk();
+    const printed = [];
+    const errors = [];
+    const calls = [];
+    const result = await runHubAsk(['returns', '--all', '--evidence', '--json'], {
+      env: { KNOLO_HUB_URL: 'https://fixture.example', KNOLO_MODEL: 'unused' },
+      fetchImpl: async (url) => {
+        calls.push(String(url));
+        return response;
+      },
+      print: (line) => printed.push(line),
+      printError: (line) => errors.push(line),
+    });
+    assert.equal(result.exitCode, 1);
+    assert.deepEqual(calls, ['https://fixture.example/api/v1/knowledge/query']);
+    assert.deepEqual(printed, []);
+    assert.match(errors[0], diagnostic);
+  });
+}
+
+test('ask rejects --json without --evidence before a Hub or model call', async () => {
+  const { runHubAsk } = await loadAsk();
+  let calls = 0;
+  await assert.rejects(
+    () => runHubAsk(['returns', '--all', '--json', '--model', 'unused'], {
+      fetchImpl: async () => { calls += 1; },
+    }),
+    /--json requires --evidence/
+  );
+  assert.equal(calls, 0);
+});
+
 test('a refused model connection prints the excerpts and exits 2', async () => {
   const { runHubAsk } = await loadAsk();
   const excerpt = 'Start a return from the order page.';
