@@ -233,3 +233,4 @@ test('validatePackManifest enforces plain own fields, safe options, clean identi
     /requestedVersion must be a string/
   );
 });
+import './cli-credentials-fatal-utf8.test.mjs';
