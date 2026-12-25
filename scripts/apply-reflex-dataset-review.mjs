@@ -56,8 +56,11 @@ const tasks = plan.tasks.map((task) => {
     throw new Error(`Task ${task.id} requires an approved expected intent.`);
   if (!['allow', 'abstain', 'reject'].includes(reviewed.policyDecision))
     throw new Error(`Task ${task.id} requires a policy decision.`);
+  // Splits are assigned from the task content. A saved split would become
+  // part of that content, so the dataset could not be checked again.
+  const { split: _split, ...datasetTask } = task;
   return {
-    ...task,
+    ...datasetTask,
     ...(taskType === 'intent-classification'
       ? { expectedIntent: reviewed.approvedExpectedIntent.trim() }
       : {}),
