@@ -676,15 +676,16 @@ These are optional — not required for standard retrieval usage.
 
 # 📁 `.knolo` Pack Format
 
-Binary layout:
+Layout of a version 4 pack, which `buildPack()` writes:
 
 ```
-[metaLen][meta]
-[lexLen][lexicon]
-[postCount][postings]
-[blocksLen][blocks]
-[semantic?]
+[header: 192 bytes, with the manifest and pack digests]
+[manifest JSON][section directory JSON]
+[metadata][lexicon][postings][chunks][manifest]
+[semantic?][claims?]
 ```
+
+Every section has its own digest in the directory. [`DOCS.md`](DOCS.md#pack-format-spec) describes each field, and the older layout of `{ format: 3 }`.
 
 Properties:
 
