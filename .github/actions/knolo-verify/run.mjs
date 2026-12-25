@@ -161,10 +161,11 @@ const passed = rows.every(
   (row) => row.status === 'pass' || row.status === 'changed'
 );
 const resultsPath = writeResults(rows);
+writeLog(rows);
 writeSummary(rows);
 setOutput('passed', passed ? 'true' : 'false');
 setOutput('results', resultsPath);
-process.exit(passed ? 0 : 1);
+process.exitCode = passed ? 0 : 1;
 
 function readInputs() {
   const raw = process.env.INPUTS_JSON;
@@ -651,17 +652,51 @@ function writeResults(items) {
   return file;
 }
 
+/**
+ * One line per row in the job log. A failed row is an error command, which
+ * GitHub also shows as an annotation of the file.
+ */
+function writeLog(items) {
+  for (const row of items) {
+    if (row.status !== 'fail') {
+      const artifact = commandData(row.artifact);
+      console.log(`${row.status.padEnd(7)} ${row.check}: ${artifact}`);
+      continue;
+    }
+    const title = `title=${commandProperty(`knolo ${row.check}`)}`;
+    const file = row.artifact.includes(' = ')
+      ? ''
+      : `file=${commandProperty(row.artifact)},`;
+    const reason = row.detail || 'The CLI gave no reason.';
+    const message = commandData(`${row.artifact}: ${reason}`);
+    console.log(`::error ${file}${title}::${message}`);
+  }
+}
+
+// The names and messages come from the checked files. Without these escapes
+// they could end the line or the command, and start another command.
+function commandData(value) {
+  return value
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A');
+}
+
+function commandProperty(value) {
+  return commandData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+}
+
 function writeSummary(items) {
   if (!wantSummary || !process.env.GITHUB_STEP_SUMMARY) return;
   const linesOut = [
     '### Knolo verify',
     '',
-    '| Artifact | Check | Result | stateRoot / root |',
-    '| --- | --- | --- | --- |',
+    '| Artifact | Check | Result | stateRoot / root | Reason |',
+    '| --- | --- | --- | --- | --- |',
   ];
   for (const row of items) {
     linesOut.push(
-      `| ${cell(row.artifact)} | ${cell(row.check)} | ${cell(row.status)} | ${cell(row.root)} |`
+      `| ${cell(row.artifact)} | ${cell(row.check)} | ${cell(row.status)} | ${cell(row.root)} | ${cell(row.detail)} |`
     );
   }
   linesOut.push('');
