@@ -33,6 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
+import { isMcpOutput, writeMcpImage } from './mcp-image.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
@@ -297,7 +298,10 @@ ${describeRegistryListPages('packs')}
     publish:
       'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--allow-private] [--allow-findings] [--json] [--registry <url>]\n\nA V5 image is checked locally before the account request. A finding stops the publish unless --allow-findings is set. Memory and transcripts need --allow-private. The override is printed. Uses the stored dashboard token as Authorization: Bearer kno_…. Hub issues a public Blob PUT grant; the CLI never needs PACKS_READ_WRITE_TOKEN.\nUploads go to the grant URL without the kno_ token. Complete sends the public Blob URL, then Hub verifies before release.\n--category is repeatable, from 1 to 3 of coding, math, science, news, business, security, writing, general. A new pack needs at least one. --private releases an owner-only pack on a Business or Enterprise plan. The success text omits the Blob URL.',
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
-    build: 'Usage: knolo build',
+    build: `Usage: knolo build [--mcp]
+
+Builds the pack of knolo.config.json.
+--mcp also writes a V5 image of the same files, its policy, and knolo-mcp.json next to the pack, so that an agent can search the files through @knolo/mcp.`,
     query:
       'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
@@ -799,31 +803,45 @@ async function collectSourceFiles(sources) {
   return files;
 }
 
-async function buildFromConfig(core, { silent = false } = {}) {
+async function buildFromConfig(core, { silent = false, mcp = false } = {}) {
   const start = Date.now();
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
+  const isDocument = ({ absolutePath }) =>
+    !isMcpOutput(absolutePath, path.resolve(config.output.path));
+  const { docs, skipped } = buildDocsFromFiles(
+    files.filter(isDocument),
+    process.cwd()
+  );
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
+  const server = mcp ? await writeMcpImage(core, docs, outPath) : undefined;
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
     console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
+    if (server) printMcpImage(server);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
   return { config, outPath };
 }
 
-async function cmdBuild(core) {
-  await buildFromConfig(core);
+async function cmdBuild(core, args = []) {
+  await buildFromConfig(core, { mcp: args.includes('--mcp') });
+}
+
+function printMcpImage({ imagePath, configPath, chunkCount }) {
+  const relative = (file) => path.relative(process.cwd(), file);
+  console.log(`✔ wrote ${relative(imagePath)} with ${chunkCount} passages`);
+  console.log(`✔ wrote ${relative(configPath)}. An agent starts the server with:`);
+  console.log(`    npx -y @knolo/mcp --config "${configPath}"`);
 }
 
 async function collectNamedFiles(sourceName, inputPath) {
@@ -2222,7 +2240,7 @@ async function main() {
       if (command === 'yank') return await runHubYank(commandArgs);
 
       const core = await loadCore();
-      if (command === 'build') return await cmdBuild(core);
+      if (command === 'build') return await cmdBuild(core, commandArgs);
       if (command === 'query') return await cmdQuery(core, commandArgs);
       if (command === 'inspect') return await cmdInspect(core, commandArgs);
       if (command === 'migrate') return await cmdMigrate(core, commandArgs);

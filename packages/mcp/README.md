@@ -147,8 +147,11 @@ configuration. Its policy root must equal the `policyRoot` committed in the
 image, so the policy is chosen when the image is built. To change it, build a
 new image and update the `sha256` and `stateRoot` pins.
 
-This script builds a one-chunk image, writes the matching policy file, and
-prints both pins. It requires `@knolo/core`.
+For a folder of Markdown, text, or JSON files, `knolo build --mcp` of
+[`@knolo/cli`](../cli/README.md#give-your-files-to-an-agent) writes the image,
+this policy file, and the config below with both pins.
+
+This script does the same by hand for one chunk. It requires `@knolo/core`.
 
 ```js
 import { createHash } from 'node:crypto';
