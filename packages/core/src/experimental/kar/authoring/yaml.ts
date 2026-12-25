@@ -145,14 +145,14 @@ function parseSequence(
         const next = lines[cursor + 1];
         if (next && next.indent > itemIndent - 1 && next.indent > indent) {
           const nested = parseNode(lines, cursor + 1, limits, depth + 1);
-          item[inline.key] = nested.value;
+          defineYamlProp(item, inline.key, nested.value);
           cursor = nested.index;
         } else {
-          item[inline.key] = null;
+          defineYamlProp(item, inline.key, null);
           cursor += 1;
         }
       } else {
-        item[inline.key] = parseScalar(inline.rest, line.number);
+        defineYamlProp(item, inline.key, parseScalar(inline.rest, line.number));
         cursor += 1;
       }
       while (cursor < lines.length) {
@@ -169,16 +169,16 @@ function parseSequence(
         if (field.rest === undefined) {
           const next = lines[cursor + 1];
           if (!next || next.indent <= follow.indent) {
-            item[field.key] = null;
+            defineYamlProp(item, field.key, null);
             cursor += 1;
             continue;
           }
           const nested = parseNode(lines, cursor + 1, limits, depth + 1);
-          item[field.key] = nested.value;
+          defineYamlProp(item, field.key, nested.value);
           cursor = nested.index;
           continue;
         }
-        item[field.key] = parseScalar(field.rest, follow.number);
+        defineYamlProp(item, field.key, parseScalar(field.rest, follow.number));
         cursor += 1;
       }
       items.push(item);
@@ -221,9 +221,35 @@ function splitKey(text: string, line: number): { key: string; rest: string | und
   throw new YamlError('CEG_PARSE', String(line), 'Expected a YAML key.');
 }
 
+function defineYamlProp(target: Record<string, unknown>, key: string, value: unknown): void {
+  const desc = Object.create(null) as PropertyDescriptor;
+  desc.value = value;
+  desc.enumerable = true;
+  desc.writable = true;
+  desc.configurable = true;
+  Object.defineProperty(target, key, desc);
+}
+
+function hasLoneSurrogateYaml(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function guardKey(key: string, line: number): string {
   if (key === '__proto__' || key === 'prototype' || key === 'constructor') {
     throw new YamlError('CEG_PARSE', String(line), `YAML key "${key}" is not allowed.`);
+  }
+  if (key.includes('\u0000') || hasLoneSurrogateYaml(key)) {
+    throw new YamlError('CEG_PARSE', String(line), 'YAML key must not contain NUL bytes or lone UTF-16 surrogates.');
   }
   return key;
 }
@@ -253,8 +279,23 @@ function parseScalar(text: string, line: number): unknown {
   if (text.startsWith('|') || text.startsWith('>')) {
     throw new YamlError('CEG_YAML_UNSUPPORTED', String(line), 'Multiline YAML scalars are not accepted.');
   }
-  if (text.startsWith('"')) return parseDouble(text, line);
-  if (text.startsWith("'")) return parseSingle(text, line);
+  if (text.startsWith('&') || text.startsWith('*') || text.startsWith('!')) {
+    throw new YamlError('CEG_YAML_UNSUPPORTED', String(line), 'YAML anchors, aliases, and tags are not accepted.');
+  }
+  if (text.startsWith('"')) {
+    const parsed = parseDouble(text, line);
+    if (parsed.includes('\u0000') || hasLoneSurrogateYaml(parsed)) {
+      throw new YamlError('CEG_PARSE', String(line), 'YAML string must not contain NUL bytes or lone UTF-16 surrogates.');
+    }
+    return parsed;
+  }
+  if (text.startsWith("'")) {
+    const parsed = parseSingle(text, line);
+    if (parsed.includes('\u0000') || hasLoneSurrogateYaml(parsed)) {
+      throw new YamlError('CEG_PARSE', String(line), 'YAML string must not contain NUL bytes or lone UTF-16 surrogates.');
+    }
+    return parsed;
+  }
   if (text === 'null' || text === '~' || text === 'Null' || text === 'NULL') return null;
   if (text === 'true' || text === 'True' || text === 'TRUE') return true;
   if (text === 'false' || text === 'False' || text === 'FALSE') return false;
@@ -264,6 +305,9 @@ function parseScalar(text: string, line: number): unknown {
       throw new YamlError('CEG_LIMIT_EXCEEDED', String(line), 'Integer is outside the safe integer range.');
     }
     return value;
+  }
+  if (text.includes('\u0000') || hasLoneSurrogateYaml(text)) {
+    throw new YamlError('CEG_PARSE', String(line), 'YAML scalar must not contain NUL bytes or lone UTF-16 surrogates.');
   }
   return text;
 }
