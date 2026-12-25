@@ -228,13 +228,16 @@ const session = await openReflexSessionV1(packBytes, {
 });
 ```
 
-The frontier stores only nondominated selections and is content-addressed by
-the full MRS problem digest. Runtime lookup validates the frontier, checks that
-the current candidate problem matches that digest, and rechecks dependencies,
-conflicts, scope, atom count, and input budgets. A frontier is therefore an
-offline artifact for a fixed candidate pool; changing model coefficients,
-tokenizer, token costs, or budgets requires rebuilding it. Its digest and the
-selected entry digest are included in the selection receipt.
+The frontier stores only selections that are nondominated on token cost, atom
+count, and predicted success, and is content-addressed by the full MRS problem
+digest. Lookup picks the fewest tokens, then the fewest atoms, then the highest
+predicted success, which is the same order the exhaustive optimizer uses.
+Runtime lookup validates the frontier, checks that the current candidate problem
+matches that digest, and rechecks dependencies, conflicts, scope, atom count,
+and input budgets. A frontier is therefore an offline artifact for a fixed
+candidate pool; changing model coefficients, tokenizer, token costs, or budgets
+requires rebuilding it. Its digest and the selected entry digest are included
+in the selection receipt.
 
 Capability calibration is available for frozen model ablation observations:
 
