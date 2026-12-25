@@ -37,54 +37,63 @@
       "react-native": "./dist/index.js",
       "browser": "./dist/index.js",
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./package.json": "./package.json",
     "./node": {
       "import": "./dist/node.js",
-      "types": "./dist/node.d.ts"
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
     },
     "./experimental/kar": {
       "browser": "./dist/experimental/kar/index.js",
       "react-native": "./dist/experimental/kar/index.js",
       "import": "./dist/experimental/kar/index.js",
-      "types": "./dist/experimental/kar/index.d.ts"
+      "types": "./dist/experimental/kar/index.d.ts",
+      "default": "./dist/experimental/kar/index.js"
     },
     "./experimental/kar/authoring": {
       "browser": "./dist/experimental/kar/authoring/index.js",
       "react-native": "./dist/experimental/kar/authoring/index.js",
       "import": "./dist/experimental/kar/authoring/index.js",
-      "types": "./dist/experimental/kar/authoring/index.d.ts"
+      "types": "./dist/experimental/kar/authoring/index.d.ts",
+      "default": "./dist/experimental/kar/authoring/index.js"
     },
     "./kar": {
       "browser": "./dist/kar/index.js",
       "react-native": "./dist/kar/index.js",
       "import": "./dist/kar/index.js",
-      "types": "./dist/kar/index.d.ts"
+      "types": "./dist/kar/index.d.ts",
+      "default": "./dist/kar/index.js"
     },
     "./kar/authoring": {
       "browser": "./dist/kar/authoring/index.js",
       "react-native": "./dist/kar/authoring/index.js",
       "import": "./dist/kar/authoring/index.js",
-      "types": "./dist/kar/authoring/index.d.ts"
+      "types": "./dist/kar/authoring/index.d.ts",
+      "default": "./dist/kar/authoring/index.js"
     },
     "./composition": {
       "browser": "./dist/composition/index.js",
       "react-native": "./dist/composition/index.js",
       "import": "./dist/composition/index.js",
-      "types": "./dist/composition/index.d.ts"
+      "types": "./dist/composition/index.d.ts",
+      "default": "./dist/composition/index.js"
     },
     "./cortex": {
       "browser": "./dist/cortex/index.js",
       "react-native": "./dist/cortex/index.js",
       "import": "./dist/cortex/index.js",
-      "types": "./dist/cortex/index.d.ts"
+      "types": "./dist/cortex/index.d.ts",
+      "default": "./dist/cortex/index.js"
     },
     "./kite": {
       "browser": "./dist/kite/index.js",
       "react-native": "./dist/kite/index.js",
       "import": "./dist/kite/index.js",
-      "types": "./dist/kite/index.d.ts"
+      "types": "./dist/kite/index.d.ts",
+      "default": "./dist/kite/index.js"
     }
   },
   "sideEffects": false,
