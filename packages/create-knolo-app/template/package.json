@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "knolo build && next dev",
+    "build": "knolo build && next build",
     "start": "next start",
     "knolo:build": "knolo build",
     "knolo:dev": "knolo dev"

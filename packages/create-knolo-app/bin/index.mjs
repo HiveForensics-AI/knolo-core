@@ -36,9 +36,7 @@ function scaffold(projectName) {
   console.log('\nNext steps:');
   console.log(`  cd ${projectName}`);
   console.log('  npm install');
-  console.log('  npm run dev');
-  console.log('\nIf this is your first run, build the knowledge pack once:');
-  console.log('  npm run knolo:build\n');
+  console.log('  npm run dev\n');
 }
 
 function main() {

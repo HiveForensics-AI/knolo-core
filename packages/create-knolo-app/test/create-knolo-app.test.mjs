@@ -147,6 +147,20 @@ test(
       /^(file:|workspace:|link:)/
     );
 
+    // Stands in for Next.js. It only starts when the app has a pack.
+    const nextDir = mkdtempSync(path.join(tmpdir(), 'knolo-next-stub-'));
+    writeFileSync(
+      path.join(nextDir, 'package.json'),
+      JSON.stringify({ name: 'next', version: '0.0.0', bin: './next.mjs' })
+    );
+    writeFileSync(
+      path.join(nextDir, 'next.mjs'),
+      `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+readFileSync('dist/knowledge.knolo');
+`
+    );
+
     const installPackageJson = {
       name: packageJson.name,
       private: true,
@@ -154,6 +168,7 @@ test(
       scripts: packageJson.scripts,
       dependencies: {
         '@knolo/core': coreTarball,
+        next: `file:${nextDir}`,
       },
       devDependencies: {
         '@knolo/cli': cliTarball,
@@ -177,16 +192,18 @@ test(
       })
     );
 
-    execFileSync(
-      'npm',
-      ['run', 'knolo:build'],
-      npmOptions({
-        cwd: target,
-        stdio: 'inherit',
-      })
-    );
-
-    assert.ok(existsSync(path.join(target, 'dist', 'knowledge.knolo')));
+    for (const script of ['knolo:build', 'dev', 'build']) {
+      rmSync(path.join(target, 'dist'), { recursive: true, force: true });
+      execFileSync(
+        'npm',
+        ['run', script],
+        npmOptions({
+          cwd: target,
+          stdio: 'inherit',
+        })
+      );
+      assert.ok(existsSync(path.join(target, 'dist', 'knowledge.knolo')));
+    }
   }
 );
 
