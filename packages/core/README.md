@@ -257,8 +257,10 @@ responsibilities.
 
 `inspectKnowledgeRuntimeV5` provides a deterministic, read-only health snapshot
 for the image and optional query index, query history, durable run, and sync
-replay state. Its diagnostics root is suitable for CLI, service, and Studio
-health views; inspection never mutates runtime state.
+replay state. The image summary takes the active superblock and counts from
+one verified mount, so reading the slot does not decompress the image again.
+Its diagnostics root is suitable for CLI, service, and Studio health views;
+inspection never mutates runtime state.
 
 `inspectKnowledgeStudioManagementV5` wraps those verified diagnostics in a
 deterministic, read-only management snapshot with explicit artifact-panel
