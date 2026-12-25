@@ -344,6 +344,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     provider: opts.semantic?.provider,
     minSemanticScore: opts.semantic?.minSemanticScore,
     force: opts.semantic?.force ?? false,
+    replay: (opts as ReplayOptions).__replay === true,
   };
 
   const graphQuery =
@@ -567,7 +568,14 @@ export function lexConfidence(hits: Array<{ score: number }>): number {
   return clamp01(0.65 * gapRatio + 0.35 * strength);
 }
 
+/**
+ * Set when a stored Cortex trace is verified. An older core made some traces
+ * with an embedding that did not fit, and these must still replay.
+ */
+export type ReplayOptions = QueryOptions & { __replay?: boolean };
+
 type ResolvedSemanticOpts = {
+  replay: boolean;
   enabled: boolean;
   mode: "rerank";
   topN: number;
@@ -586,7 +594,43 @@ function shouldRerankWithSemantic(pack: Pack, opts: ResolvedSemanticOpts, confid
   if (!opts.queryEmbedding) {
     throw new Error("query(...): semantic.queryEmbedding (Float32Array) is required when semantic.enabled=true.");
   }
+  if (!opts.replay) {
+    const problem = opts.sidecar
+      ? queryEmbeddingProblem(opts.queryEmbedding, sidecarVectors(opts.sidecar), "the sidecar")
+      : queryEmbeddingProblem(opts.queryEmbedding, pack.semantic!);
+    if (problem) throw new Error(`query(...): semantic.queryEmbedding ${problem}`);
+  }
   return opts.force || confidence < opts.minLexConfidence;
+}
+
+/** Why the vectors of the pack or the sidecar cannot be compared with this embedding. */
+export function queryEmbeddingProblem(
+  embedding: Float32Array,
+  semantic: { dims?: number; modelId: string },
+  owner = "this pack"
+): string | undefined {
+  if (semantic.dims !== undefined && embedding.length !== semantic.dims) {
+    // The id comes from a file, so it is shown only when it is plain.
+    const model = typeof semantic.modelId === "string" && /^[\w@.:/+ -]{1,100}$/.test(semantic.modelId) ? `: "${semantic.modelId}"` : "";
+    return `has ${embedding.length} values, but the vectors of ${owner} have ${semantic.dims}. Use the model that made them${model}.`;
+  }
+  for (let i = 0; i < embedding.length; i++) {
+    if (!Number.isFinite(embedding[i])) return "must contain only finite numbers.";
+  }
+  return undefined;
+}
+
+/** A sidecar that cannot be read is left to rerankCandidates, which refuses it. */
+function sidecarVectors(sidecar: SemanticSidecar): { dims?: number; modelId: string } {
+  try {
+    const { dimension, modelId } = sidecar as Partial<SemanticSidecar>;
+    return {
+      dims: typeof dimension === "number" ? dimension : undefined,
+      modelId: typeof modelId === "string" ? modelId : "",
+    };
+  } catch {
+    return { modelId: "" };
+  }
 }
 
 function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string): SemanticSidecar | undefined {
