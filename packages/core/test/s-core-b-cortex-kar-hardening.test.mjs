@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CortexError } from '../dist/cortex/errors.js';
 import { evaluateCortexKar, planDigestOf } from '../dist/cortex/kar.js';
+import { digest } from '../dist/experimental/kar/canonicalize.js';
 
 test('planDigestOf rejects prototype-stripped exotic built-ins, spoofed toStringTag, and arguments', () => {
   const strippedError = Object.setPrototypeOf(new Error('x'), null);
@@ -132,6 +133,18 @@ test('planDigestOf bounds DAG expansion, rejects -0, huge sparse arrays, mutatin
   });
   assert.throws(
     () => planDigestOf(throwing),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_KAR_UNBOUND'
+  );
+});
+
+test('planDigestOf accepts a plan that lists more than 25,000 evidence ids', () => {
+  const evidenceIds = Array.from({ length: 30_000 }, (_, i) => `e${i}`);
+  const plan = { version: 1, lexical: { frontier: 'F_S', evidenceIds } };
+  assert.equal(planDigestOf(plan), digest(plan));
+
+  // Every object needs the slow plain-object checks, so 25,000 is still the limit for them.
+  assert.throws(
+    () => planDigestOf({ witness: new Array(25_000).fill({ nodeId: 'n1' }) }),
     (err) => err instanceof CortexError && err.code === 'CORTEX_KAR_UNBOUND'
   );
 });
