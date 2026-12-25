@@ -5,10 +5,10 @@ Open WebUI can call Knolo tools through [mcpo](https://github.com/open-webui/mcp
 Open WebUI's own MCP client speaks Streamable HTTP. `@knolo/mcp` does not. mcpo starts the stdio server and exposes the tools as OpenAPI. The HTTP surface is mcpo. The Knolo process does not listen on a port.
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
-`@knolo/mcp@0.2.4` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
+`@knolo/mcp@0.2.6` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
 
 ## Bridge
 
@@ -18,7 +18,7 @@ Python 3.11 or newer and `mcpo` 0.0.22. mcpo 0.0.22 listens on `127.0.0.1` unles
 python -m pip install -r examples/open-webui/requirements.txt
 export MCPO_API_KEY=set-a-private-api-key
 mcpo --host 127.0.0.1 --port 8000 --api-key "$MCPO_API_KEY" --strict-auth -- \
-  npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+  npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
 In Open WebUI, open Settings, then Integrations, then External Tool Servers. Add a connection with type OpenAPI, URL `http://127.0.0.1:8000`, and bearer auth using that API key. Do not add this URL as MCP Streamable HTTP. A missing or relative Knolo config path fails closed.
@@ -46,7 +46,7 @@ config="$(node examples/google_adk_python/prepare-fixture.mjs)"
 export KNOLO_MCP_CONFIG="$config"
 ```
 
-Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.4`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
+Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.6`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
 
 This repository does not publish an Open WebUI tool. mcpo talks to the MCP server directly. Submitting a tool to the Open WebUI community hub is a separate step. PyPI `knolo` 5.5.1 has no KAR. This tree's `knolo` package is 5.6.0. It evaluates public KAR V5 and replays a KITE certificate.
 

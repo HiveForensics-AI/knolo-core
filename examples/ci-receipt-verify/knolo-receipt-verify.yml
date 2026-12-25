@@ -18,6 +18,6 @@ jobs:
         # Pin the action to a full commit SHA in production repositories.
         uses: HiveForensics-AI/knolo-core/.github/actions/knolo-verify@<commit>
         with:
-          cli-version: '6.2.11'
+          cli-version: '6.2.13'
           images: examples/glama/demo.v5
           receipt-bundles: examples/ci-receipt-verify/query.receipt.json=examples/glama/demo.v5

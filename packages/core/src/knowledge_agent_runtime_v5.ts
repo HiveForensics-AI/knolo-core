@@ -6,9 +6,11 @@ import {
   knowledgeRunInputRootV1,
   resumeKnowledgeRunV1,
   startKnowledgeRunV1,
+  verifyKnowledgeRunV1,
   type KnowledgeRunStateV1,
   type KnowledgeRunV1,
 } from './knowledge_run_v5.js';
+import type { CborValue } from './knowledge_image_v5.js';
 import { isToolCallV1, isToolResultV1, type ToolCallV1, type ToolResultV1 } from './tools.js';
 
 export type KnowledgeAgentStepV1 =
@@ -43,17 +45,39 @@ export type KnowledgeAgentExecutionResultV1 = {
 };
 
 export async function executeKnowledgeAgentRunV1(options: KnowledgeAgentExecutionOptionsV1): Promise<KnowledgeAgentExecutionResultV1> {
-  if (!options || typeof options.executeStep !== 'function') throw new Error('V5 agent execution requires an executeStep function.');
-  if (knowledgeRunInputRootV1(options.input) !== options.run.inputRoot) throw new Error('V5 agent input does not match the durable run input root.');
-  const maxSteps = options.maxSteps ?? 64;
-  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000) throw new Error('V5 agent execution maxSteps must be between 1 and 1000.');
-  const now = options.now ?? (() => Date.now());
-  let run = options.run;
-  if (run.status === 'pending') run = await save(options, startKnowledgeRunV1(run, timestamp(now)));
-  else if (run.status === 'paused') run = await save(options, resumeKnowledgeRunV1(run, timestamp(now)));
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('V5 agent execution requires an executeStep function.');
+  const optRecord = options as unknown as Record<string, unknown>;
+  const executeStep = ownValue(optRecord, 'executeStep');
+  if (typeof executeStep !== 'function') throw new Error('V5 agent execution requires an executeStep function.');
+  const rawNow = ownValue(optRecord, 'now');
+  if (rawNow !== undefined && typeof rawNow !== 'function') throw new Error('V5 agent execution clock must be a function.');
+  const rawExecuteTool = ownValue(optRecord, 'executeTool');
+  if (rawExecuteTool !== undefined && typeof rawExecuteTool !== 'function') throw new Error('V5 agent execution executeTool must be a function.');
+  const rawPersist = ownValue(optRecord, 'persist');
+  if (rawPersist !== undefined && typeof rawPersist !== 'function') throw new Error('V5 agent execution persist must be a function.');
+  const rawAgent = ownValue(optRecord, 'agent');
+  if (rawAgent !== undefined && (!rawAgent || typeof rawAgent !== 'object' || Array.isArray(rawAgent))) throw new Error('V5 agent execution agent must be an AgentDefinitionV1 object.');
+  if (!hasOwn(optRecord, 'run')) throw new Error('V5 agent execution requires an own run.');
+  const initialRun = optRecord.run as KnowledgeRunV1;
+  if (!hasOwn(optRecord, 'input')) throw new Error('V5 agent execution requires an own input.');
+  const rawInput = optRecord.input as KnowledgeRunStateV1;
+  verifyKnowledgeRunV1(initialRun);
+  if (knowledgeRunInputRootV1(rawInput) !== initialRun.inputRoot) throw new Error('V5 agent input does not match the durable run input root.');
+  const baseInput = cloneStateValue(rawInput as unknown as CborValue) as KnowledgeRunStateV1;
+  const rawMaxSteps = ownValue(optRecord, 'maxSteps');
+  const maxSteps = rawMaxSteps !== undefined ? rawMaxSteps : 64;
+  if (typeof maxSteps !== 'number' || !Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000) throw new Error('V5 agent execution maxSteps must be between 1 and 1000.');
+  const now = (rawNow as (() => number) | undefined) ?? (() => Date.now());
+  const executeTool = rawExecuteTool as ((call: ToolCallV1) => ToolResultV1 | Promise<ToolResultV1>) | undefined;
+  const persist = rawPersist as ((run: KnowledgeRunV1) => void | Promise<void>) | undefined;
+  const agentSnapshot = rawAgent !== undefined ? snapshotAgent(rawAgent as unknown as Record<string, unknown>) : undefined;
+  const runStep = executeStep as (context: KnowledgeAgentStepContextV1) => KnowledgeAgentStepV1 | Promise<KnowledgeAgentStepV1>;
+  let run = initialRun;
+  if (run.status === 'pending') run = await save(persist, startKnowledgeRunV1(run, timestamp(now)));
+  else if (run.status === 'paused') run = await save(persist, resumeKnowledgeRunV1(run, timestamp(now)));
   else if (run.status !== 'running') throw new Error(`V5 agent execution cannot resume a ${run.status} run.`);
 
-  let state = run.checkpoint?.state ?? {};
+  let state: KnowledgeRunStateV1 = run.checkpoint ? cloneStateValue(run.checkpoint.state) as KnowledgeRunStateV1 : {};
   let lastToolResult: ToolResultV1 | undefined;
   const toolCalls: ToolCallV1[] = [];
   const toolResults: ToolResultV1[] = [];
@@ -61,36 +85,90 @@ export async function executeKnowledgeAgentRunV1(options: KnowledgeAgentExecutio
   let steps = 0;
   while (steps < maxSteps) {
     steps++;
+    let terminal: { run: KnowledgeRunV1; status: 'paused' | 'completed' } | undefined;
     try {
-      const step = await options.executeStep({ run, input: options.input, state, ...(lastToolResult ? { lastToolResult } : {}) });
-      if (!step || (step.kind !== 'tool' && step.kind !== 'checkpoint' && step.kind !== 'complete')) throw new Error('V5 agent execution returned an invalid step.');
-      if (step.kind === 'complete') {
-        run = await save(options, completeKnowledgeRunV1(run, step.result ?? state, timestamp(now)));
-        return { run, status: 'completed', steps, toolCalls, toolResults };
+      const step = await runStep({ run, input: cloneStateValue(baseInput as unknown as CborValue) as KnowledgeRunStateV1, state, ...(lastToolResult ? { lastToolResult } : {}) });
+      if (!step || typeof step !== 'object' || Array.isArray(step)) throw new Error('V5 agent execution returned an invalid step.');
+      const stepRecord = step as unknown as Record<string, unknown>;
+      const kind = ownValue(stepRecord, 'kind');
+      if (kind !== 'tool' && kind !== 'checkpoint' && kind !== 'complete') throw new Error('V5 agent execution returned an invalid step.');
+      if (kind === 'complete') {
+        const rawResult = ownValue(stepRecord, 'result');
+        const result = rawResult !== undefined ? (rawResult as KnowledgeRunStateV1) : state;
+        terminal = { run: completeKnowledgeRunV1(run, result, timestamp(now)), status: 'completed' };
+      } else if (kind === 'checkpoint') {
+        if (!hasOwn(stepRecord, 'state')) throw new Error('V5 agent execution returned an invalid checkpoint step.');
+        terminal = { run: checkpointKnowledgeRunV1(run, stepRecord.state as KnowledgeRunStateV1, timestamp(now)), status: 'paused' };
+      } else {
+        const rawCall = ownValue(stepRecord, 'call');
+        const callSnapshot = snapshotOwnRecord(rawCall);
+        if (!callSnapshot || !isToolCallV1(callSnapshot)) throw new Error('V5 agent execution returned an invalid tool call.');
+        if (callIds.has(callSnapshot.callId)) throw new Error(`V5 agent execution repeated tool call: ${callSnapshot.callId}.`);
+        callIds.add(callSnapshot.callId);
+        if (agentSnapshot !== undefined) assertToolAllowed(agentSnapshot, callSnapshot.tool);
+        if (!executeTool) throw new Error(`V5 agent execution has no host executor for tool: ${callSnapshot.tool}.`);
+        const rawToolResult = await executeTool(callSnapshot);
+        const resultSnapshot = snapshotOwnRecord(rawToolResult);
+        if (!resultSnapshot || !isToolResultV1(resultSnapshot) || resultSnapshot.callId !== callSnapshot.callId || resultSnapshot.tool !== callSnapshot.tool) throw new Error('V5 agent execution received an invalid or mismatched tool result.');
+        toolCalls.push(callSnapshot);
+        toolResults.push(resultSnapshot);
+        lastToolResult = resultSnapshot;
       }
-      if (step.kind === 'checkpoint') {
-        run = await save(options, checkpointKnowledgeRunV1(run, step.state, timestamp(now)));
-        return { run, status: 'paused', steps, toolCalls, toolResults };
-      }
-      if (!isToolCallV1(step.call)) throw new Error('V5 agent execution returned an invalid tool call.');
-      if (callIds.has(step.call.callId)) throw new Error(`V5 agent execution repeated tool call: ${step.call.callId}.`);
-      callIds.add(step.call.callId);
-      if (options.agent) assertToolAllowed(options.agent, step.call.tool);
-      if (!options.executeTool) throw new Error(`V5 agent execution has no host executor for tool: ${step.call.tool}.`);
-      const result = await options.executeTool(step.call);
-      if (!isToolResultV1(result) || result.callId !== step.call.callId || result.tool !== step.call.tool) throw new Error('V5 agent execution received an invalid or mismatched tool result.');
-      toolCalls.push(step.call);
-      toolResults.push(result);
-      lastToolResult = result;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      run = await save(options, failKnowledgeRunV1(run, message || 'V5 agent execution failed.', timestamp(now)));
+      const message = formatErrorMessage(error);
+      run = await save(persist, failKnowledgeRunV1(run, message || 'V5 agent execution failed.', timestamp(now)));
       return { run, status: 'failed', steps, toolCalls, toolResults };
     }
+    if (terminal) {
+      run = await save(persist, terminal.run);
+      return { run, status: terminal.status, steps, toolCalls, toolResults };
+    }
   }
-  run = await save(options, failKnowledgeRunV1(run, `V5 agent execution exceeded maxSteps=${maxSteps}.`, timestamp(now)));
+  run = await save(persist, failKnowledgeRunV1(run, `V5 agent execution exceeded maxSteps=${maxSteps}.`, timestamp(now)));
   return { run, status: 'failed', steps, toolCalls, toolResults };
 }
 
-async function save(options: KnowledgeAgentExecutionOptionsV1, run: KnowledgeRunV1): Promise<KnowledgeRunV1> { if (options.persist) await options.persist(run); return run; }
-function timestamp(now: () => number): number { const value = now(); if (!Number.isSafeInteger(value) || value < 0) throw new Error('V5 agent execution clock must return a non-negative safe integer.'); return value; }
+function hasOwn(value: object, key: PropertyKey): boolean { return Object.prototype.hasOwnProperty.call(value, key); }
+function ownValue(value: Record<string, unknown>, key: string): unknown { return hasOwn(value, key) ? value[key] : undefined; }
+async function save(persist: ((run: KnowledgeRunV1) => void | Promise<void>) | undefined, run: KnowledgeRunV1): Promise<KnowledgeRunV1> { if (persist) await persist(run); return run; }
+function timestamp(now: () => number): number { const value = now(); if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) throw new Error('V5 agent execution clock must return a non-negative safe integer.'); return value; }
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    try { return typeof error.message === 'string' && error.message.trim() ? error.message : 'V5 agent execution failed.'; } catch { return 'V5 agent execution failed.'; }
+  }
+  if (typeof error === 'symbol') return Symbol.prototype.toString.call(error);
+  try {
+    const rendered = String(error);
+    return rendered.trim() ? rendered : 'V5 agent execution failed.';
+  } catch { return 'V5 agent execution failed.'; }
+}
+function snapshotOwnRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(source)) {
+    Object.defineProperty(out, key, { value: source[key], enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
+function snapshotAgent(raw: Record<string, unknown>): AgentDefinitionV1 {
+  const out = snapshotOwnRecord(raw) ?? {};
+  const policy = ownValue(out, 'toolPolicy');
+  if (policy !== undefined) {
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('V5 agent execution agent toolPolicy must be an object.');
+    const policySnap = snapshotOwnRecord(policy) ?? {};
+    const mode = ownValue(policySnap, 'mode');
+    if (mode !== 'allow' && mode !== 'deny') throw new Error('V5 agent execution agent toolPolicy.mode must be allow or deny.');
+    const tools = ownValue(policySnap, 'tools');
+    if (!Array.isArray(tools)) throw new Error('V5 agent execution agent toolPolicy.tools must be a string array.');
+    const copied: string[] = [];
+    for (let i = 0; i < tools.length; i += 1) {
+      if (!hasOwn(tools, i) || typeof tools[i] !== 'string' || !tools[i].trim()) throw new Error('V5 agent execution agent toolPolicy.tools must be a dense non-empty string array.');
+      copied.push(tools[i]);
+    }
+    policySnap.tools = copied;
+    out.toolPolicy = policySnap;
+  }
+  return out as unknown as AgentDefinitionV1;
+}
+function cloneStateValue(value: CborValue): CborValue { if (value instanceof Uint8Array) return Uint8Array.from(value); if (Array.isArray(value)) return value.map((item) => cloneStateValue(item)); if (value && typeof value === 'object') { const out: Record<string, CborValue> = {}; for (const [key, item] of Object.entries(value)) { Object.defineProperty(out, key, { value: cloneStateValue(item), enumerable: true, writable: true, configurable: true }); } return out; } return value; }

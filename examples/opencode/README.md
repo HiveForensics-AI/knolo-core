@@ -14,7 +14,7 @@ over stdio and does not need an API key.
         "command": [
           "npx",
           "-y",
-          "@knolo/mcp@0.2.4",
+          "@knolo/mcp@0.2.6",
           "--config",
           "/absolute/knolo-mcp.json"
         ],
@@ -35,7 +35,7 @@ Add the `mcp.servers.knolo` entry to your project `opencode.json`, or use
 the CLI:
 
 ```bash
-opencode mcp add knolo -- npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+opencode mcp add knolo -- npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
 Set `codemode` to `false` so the Knolo tools stay on the tool list.

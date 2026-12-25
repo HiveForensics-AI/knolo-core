@@ -12,6 +12,10 @@ const rmdir = fs.rmdir;
 let paused = false;
 let contended = false;
 let failed = false;
+let mkdirAttempts = 0;
+let rmdirAttempts = 0;
+const mkdirLockErrors = [...(spec.mkdirLockErrors ?? [])];
+const rmdirLockErrors = [...(spec.rmdirLockErrors ?? [])];
 let releasePause;
 const controller = new AbortController();
 process.on('message', (message) => {
@@ -19,14 +23,23 @@ process.on('message', (message) => {
   if (message === 'stop') controller.abort();
 });
 fs.rmdir = async (...args) => {
-  if (spec.cleanupFail && path.basename(String(args[0])) === '.build.lock') {
-    throw Object.assign(new Error('injected lock cleanup failure'), {
-      code: 'EBUSY',
-    });
+  const isLock = path.basename(String(args[0])) === '.build.lock';
+  if (isLock) {
+    rmdirAttempts += 1;
+    if (spec.cleanupFail) {
+      throw Object.assign(new Error('injected lock cleanup failure'), {
+        code: 'EBUSY',
+      });
+    }
+    const nextCode = rmdirLockErrors.shift() ?? spec.rmdirLockAlways;
+    if (nextCode) {
+      throw Object.assign(new Error(`injected lock rmdir ${nextCode}`), {
+        code: nextCode,
+      });
+    }
   }
   const result = await rmdir(...args);
-  if (spec.traceLock && path.basename(String(args[0])) === '.build.lock')
-    process.send({ event: 'released' });
+  if (spec.traceLock && isLock) process.send({ event: 'released' });
   return result;
 };
 async function pause() {
@@ -46,17 +59,22 @@ fs.writeFile = async (...args) => {
   return writeFile(...args);
 };
 fs.mkdir = async (...args) => {
+  const isLock = path.basename(String(args[0])) === '.build.lock';
   try {
+    if (isLock) {
+      mkdirAttempts += 1;
+      const injectedCode = mkdirLockErrors.shift() ?? spec.mkdirLockAlways;
+      if (injectedCode) {
+        throw Object.assign(new Error(`injected lock mkdir ${injectedCode}`), {
+          code: injectedCode,
+        });
+      }
+    }
     const result = await mkdir(...args);
-    if (spec.traceLock && path.basename(String(args[0])) === '.build.lock')
-      process.send({ event: 'acquired' });
+    if (spec.traceLock && isLock) process.send({ event: 'acquired' });
     return result;
   } catch (error) {
-    if (
-      path.basename(String(args[0])) === '.build.lock' &&
-      error.code === 'EEXIST' &&
-      !contended
-    ) {
+    if (isLock && error.code === 'EEXIST' && !contended) {
       contended = true;
       process.send({ event: 'contended' });
     }
@@ -87,10 +105,25 @@ fs.rename = async (...args) => {
 syncBuiltinESMExports();
 const { buildBox, ensureFresh, rebuildChanged } =
   await import('../../dist/build.js');
+const { withBuildLock } = await import('../../dist/build-lock.js');
 const { watchBox } = await import('../../dist/watch.js');
+const startedAt = performance.now();
 try {
   let result;
-  if (spec.operation === 'watch') {
+  if (spec.operation === 'lock') {
+    result = await withBuildLock(
+      spec.config.output,
+      async () => {
+        if (spec.lockActionFail) {
+          throw Object.assign(new Error('injected action failure'), {
+            code: spec.lockActionFail,
+          });
+        }
+        return 'locked';
+      },
+      spec.lockOptions
+    );
+  } else if (spec.operation === 'watch') {
     await watchBox(spec.config, {
       debounceMs: 20,
       intervalMs: spec.intervalMs ?? 0,
@@ -117,10 +150,19 @@ try {
       new Date(spec.now ?? '2026-11-04T04:00:05.000Z')
     );
   }
-  process.send({ event: 'result', result });
+  process.send({
+    event: 'result',
+    result,
+    mkdirAttempts,
+    rmdirAttempts,
+    elapsedMs: performance.now() - startedAt,
+  });
 } catch (error) {
   process.send({
     event: 'result',
+    mkdirAttempts,
+    rmdirAttempts,
+    elapsedMs: performance.now() - startedAt,
     error: {
       message: error.message,
       code: error.code,

@@ -18,6 +18,8 @@ jobs:
       - run: npm ci
       - name: Run V5 release gate
         run: npm run release:check
+      - name: Verify EU AI Act challenge pack receipts
+        run: node examples/eu-ai-act-engineering-readiness-pack/verify.mjs
       - name: Check V5 formatting policy
         run: npm run format:check:all
       - name: Check cross-runtime golden vectors
