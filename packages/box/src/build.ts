@@ -118,6 +118,7 @@ async function buildBoxUnlocked(
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
     const prior = previous.scopes[corpus.scope];
     if (
+      !corpus.excludedPrivate &&
       prior &&
       prior.sourceDigest === corpus.sourceDigest &&
       (await pinMatches(config.output, corpus.scope, prior))
