@@ -75,3 +75,35 @@ test('code image tools validate input shapes, string arguments, and byte range o
   assert.equal(validZeroStart.chunks[0].byteStart, 0);
   assert.equal(validZeroStart.chunks[0].byteEnd, 6);
 });
+
+test('expand rejects NaN, Infinity, and -0 offsets even after a valid expand is cached', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-code-expand-cache-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(dir, 'sample.ts'),
+    'export function greet(name: string): string {\n  return `hi ${name}`;\n}\n',
+    'utf8'
+  );
+  assert.equal((await codeImageBuild(dir)).ok, true);
+  const queried = await codeImageQuery({ root: dir, query: 'greet' });
+  assert.equal(queried.ok, true);
+  const chunkId = queried.chunks[0].id;
+
+  // Prime the cache with the exact results the invalid offsets used to
+  // collide with: no range (NaN/Infinity encode as null) and start 0 (-0).
+  assert.equal((await codeImageExpand({ root: dir, chunkId })).ok, true);
+  assert.equal(
+    (await codeImageExpand({ root: dir, chunkId, start: 0 })).ok,
+    true
+  );
+
+  for (const input of [
+    { start: Number.NaN },
+    { end: Number.POSITIVE_INFINITY },
+    { start: -0 },
+  ]) {
+    const result = await codeImageExpand({ root: dir, chunkId, ...input });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'CODE_RANGE');
+  }
+});
