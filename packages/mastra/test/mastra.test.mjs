@@ -606,6 +606,43 @@ test('config file errors use the adapter wording', async () => {
   assert.deepEqual(Object.keys(tools).sort(), readToolNames);
 });
 
+test('a knolo-mcp.json with sessionId and autoRebuild loads without using them', async () => {
+  const { config, root } = await fixture();
+  const marker = path.join(root, 'rebuilt');
+  const configPath = path.join(root, 'knolo-mcp.json');
+  const autoRebuild = {
+    command: process.execPath,
+    args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`],
+    timeoutMs: 60000,
+  };
+  await writeFile(
+    configPath,
+    JSON.stringify({ ...config, sessionId: 'team-chat', autoRebuild })
+  );
+  const tools = await knoloMastraTools(
+    await loadKnoloMastraConfigFile(configPath)
+  );
+  const search = await tools.knolo_search.execute(
+    { query: 'enterprise refunds' },
+    executeOptions
+  );
+  await tools.knolo_status.execute({}, executeOptions);
+  assert.match(search.hits[0].excerpt, /Annual enterprise refunds/);
+  const receipt = JSON.parse(
+    await readFile(
+      path.join(root, 'audit', `${search.receipts[0].receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.deepEqual(receipt.caller, { agentId: 'mcp' });
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+  await assert.rejects(
+    () => knoloMastraTools({ ...config, autoRebuild: { command: 'node' } }),
+    /^Error: IMAGE_INVALID: Knolo config is invalid: autoRebuild\.args/
+  );
+});
+
 test('KAR and Cortex tools match MCP', async () => {
   const workspace = await graphFixture();
   const mcpClient = await connected(workspace.config);

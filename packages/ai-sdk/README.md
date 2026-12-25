@@ -21,6 +21,9 @@ returned. `loadKnoloAiSdkConfigFile(path)` reads an absolute config file. A
 relative path throws `QUERY_INVALID: Knolo config path must be absolute.`
 Invalid JSON throws `IMAGE_INVALID: Knolo config is not valid JSON.`
 
+The MCP server's `sessionId` and `autoRebuild` fields are accepted and not
+used. Receipts have no session id, and no rebuild command runs.
+
 This function does not watch files. After a pin change, call `knoloTools`
 again. A server started from `@knolo/mcp` with a config path is the one that
 reloads changed files.
