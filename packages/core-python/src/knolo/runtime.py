@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import stat
 import struct
 from dataclasses import replace
 from pathlib import Path
@@ -17,6 +18,7 @@ _MISSING = object()
 _MAX_LEGACY_PACK_VERSION = 3
 _MAX_POSTINGS_COUNT = 128 * 1024 * 1024
 _MAX_BLOCKS_COUNT = 10_000_000
+_MAX_PACK_FILE_BYTES = 512 * 1024 * 1024
 
 
 def mount_pack(source: str | os.PathLike[str] | bytes | bytearray | memoryview) -> Pack:
@@ -24,7 +26,15 @@ def mount_pack(source: str | os.PathLike[str] | bytes | bytearray | memoryview) 
     if isinstance(source, (bytes, bytearray, memoryview)):
         return mount_pack_from_bytes(source)
 
-    path = Path(os.fspath(source))
+    raw_path = os.fspath(source)
+    if isinstance(raw_path, bytes) or "\x00" in str(raw_path):
+        raise InvalidPackError("invalid pack file path")
+    path = Path(raw_path)
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise InvalidPackError("pack path must be a regular file")
+    if st.st_size > _MAX_PACK_FILE_BYTES:
+        raise InvalidPackError("pack file exceeds safety size limit")
     return mount_pack_from_bytes(path.read_bytes())
 
 
@@ -83,6 +93,10 @@ def query(
         namespace=namespace,
         source=source,
     )
+    if not isinstance(pack, Pack):
+        raise TypeError("query(...): pack must be a Pack instance")
+    if not isinstance(q, str):
+        raise ValueError("query(...): q must be a string")
     _validate_query_options(resolved)
 
     if not q.strip():
