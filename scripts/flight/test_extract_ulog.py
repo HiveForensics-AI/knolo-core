@@ -82,6 +82,33 @@ class ExtractTests(unittest.TestCase):
             [("link-loss", 5), ("link-restored", 9), ("link-loss", 7)],
         )
 
+    def test_manual_control_loss_is_read_from_failsafe_flags(self):
+        # PX4 1.14 removed vehicle_status.rc_signal_lost. The state is now
+        # failsafe_flags.manual_control_signal_lost.
+        status = Dataset("vehicle_status", {"gcs_connection_lost": [(5, 0)]})
+        flags = Dataset(
+            "failsafe_flags",
+            {
+                "manual_control_signal_lost": [(10, 0), (30, 1), (50, 0)],
+                "offboard_control_signal_lost": [(10, 1)],
+                "gcs_connection_lost": [(10, 1)],
+            },
+        )
+        events = extract_ulog.collect(Log([status, flags]))
+        self.assertEqual(
+            [(event["kind"], event["timestampUs"]) for event in events],
+            [("link-loss", 30), ("link-restored", 50)],
+        )
+
+    def test_the_older_field_is_not_counted_twice(self):
+        status = Dataset("vehicle_status", {"rc_signal_lost": [(5, 0), (20, 1)]})
+        flags = Dataset("failsafe_flags", {"manual_control_signal_lost": [(5, 0), (21, 1)]})
+        for log in (Log([status, flags]), Log([flags, status])):
+            self.assertEqual(
+                [(event["kind"], event["timestampUs"]) for event in extract_ulog.collect(log)],
+                [("link-loss", 20)],
+            )
+
     def test_gcs_field_wins_over_the_old_data_link_name(self):
         names = {"gcs_connection_lost", "data_link_lost", "high_latency_data_link_lost"}
         self.assertEqual(

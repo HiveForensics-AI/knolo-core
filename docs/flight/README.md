@@ -35,7 +35,7 @@ None of those libraries is vendored, and none is imported by the published packa
 
 ### ULog fields
 
-A failsafe event is recorded only from `vehicle_status.failsafe`. `failsafe_defer_state` is not an asserted failsafe. Link loss is recorded from `gcs_connection_lost` (older logs: `data_link_lost`), `high_latency_data_link_lost`, and `rc_signal_lost`. `telemetry_status` heartbeat fields are not link state. Battery events use `battery_status.remaining` when it crosses below `0.2`. That threshold is producer policy, not an airworthiness limit.
+A failsafe event is recorded only from `vehicle_status.failsafe`. `failsafe_defer_state` is not an asserted failsafe. Link loss is recorded from `gcs_connection_lost` (older logs: `data_link_lost`), `high_latency_data_link_lost`, and `rc_signal_lost`. PX4 1.14 moved the last one to `failsafe_flags.manual_control_signal_lost`, which is read when `vehicle_status` does not have it. `telemetry_status` heartbeat fields are not link state. Battery events use `battery_status.remaining` when it crosses below `0.2`. That threshold is producer policy, not an airworthiness limit.
 
 `python3 scripts/flight/test_extract_ulog.py` checks that selection without installing pyulog.
 
@@ -56,6 +56,7 @@ The reader keeps `ARM`, `MODE`, `ERR`, and `BAT` only. Other DataFlash messages,
 Message types outside this list are ignored:
 
 - `px4_msgs/msg/VehicleStatus` uses the ULog edges above. Event time is the bag timestamp in microseconds, not a timestamp field inside the message. `failsafe_defer_state` is not read.
+- `px4_msgs/msg/FailsafeFlags` gives `manual_control_signal_lost` under the same rule as a ULog. Its other flags are not read.
 - `px4_msgs/msg/BatteryStatus` uses the same `remaining` fraction below `0.2`.
 - `mavros_msgs/msg/State` maps `armed` to `armed` or `disarmed`, maps `connected` false to link-loss and true to link-restored, and stores `mode` as a nav-mode token. A mode name is not a failsafe.
 

@@ -5,8 +5,8 @@ Optional producer. npm test does not run this file and does not install rosbags.
 rosbags is Apache-2.0 and is not vendored. --log is one .mcap or .db3 file,
 because knolo flight ingest hashes one file. A directory is refused.
 
-px4_msgs/msg/VehicleStatus and px4_msgs/msg/BatteryStatus reuse extract_ulog
-field rules. Event time is the bag timestamp in microseconds, not a timestamp
+px4_msgs/msg/VehicleStatus, px4_msgs/msg/FailsafeFlags and
+px4_msgs/msg/BatteryStatus reuse extract_ulog field rules. Event time is the bag timestamp in microseconds, not a timestamp
 inside the message. mavros_msgs/msg/State maps armed, inverts connected so a
 lost link is the active flag, and tokenizes mode. A mode name is not a failsafe.
 Each topic is read on its own, so two vehicles or two batteries in one bag do
@@ -34,9 +34,10 @@ PINNED_VERSION = "0.11.9"
 MAX_EVENTS = 10_000
 PARSER_ID = "rosbags"
 STATUS_TYPE = "px4_msgs/msg/VehicleStatus"
+FLAGS_TYPE = "px4_msgs/msg/FailsafeFlags"
 BATTERY_TYPE = "px4_msgs/msg/BatteryStatus"
 MAVROS_TYPE = "mavros_msgs/msg/State"
-ALLOWED_TYPES = frozenset({STATUS_TYPE, BATTERY_TYPE, MAVROS_TYPE})
+ALLOWED_TYPES = frozenset({STATUS_TYPE, FLAGS_TYPE, BATTERY_TYPE, MAVROS_TYPE})
 _MISSING = object()
 
 
@@ -77,7 +78,7 @@ def bag_path_error(path: Path) -> str | None:
 
 
 def allowlisted_connections(connections) -> list:
-    """Keep the three supported message types. Everything else is never deserialized."""
+    """Keep the four supported message types. Everything else is never deserialized."""
     return [connection for connection in connections if getattr(connection, "msgtype", None) in ALLOWED_TYPES]
 
 
@@ -158,9 +159,15 @@ def collect(records) -> list[dict]:
     # An event is a change on one topic. Two vehicles, or the batteries of one
     # vehicle, publish on different topics in the same bag.
     status_topics = {}
+    flags_topics = {}
     battery_topics = {}
     mavros_topics = {}
-    topics = {STATUS_TYPE: status_topics, BATTERY_TYPE: battery_topics, MAVROS_TYPE: mavros_topics}
+    topics = {
+        STATUS_TYPE: status_topics,
+        FLAGS_TYPE: flags_topics,
+        BATTERY_TYPE: battery_topics,
+        MAVROS_TYPE: mavros_topics,
+    }
     for record in records:
         found = topics.get(record.get("msgtype"))
         if found is None:
@@ -169,7 +176,12 @@ def collect(records) -> list[dict]:
         found.setdefault(record.get("topic"), []).append((timestamp, record_fields(record)))
     events = []
     for rows in status_topics.values():
-        events.extend(extract_ulog.collect(status_log(rows)))
+        events.extend(extract_ulog.collect(change_log("vehicle_status", rows)))
+    # The flags are read only when no vehicle_status in the bag has the old field.
+    status_rows = [fields for rows in status_topics.values() for _timestamp, fields in rows]
+    if not any("rc_signal_lost" in fields for fields in status_rows):
+        for rows in flags_topics.values():
+            events.extend(extract_ulog.collect(change_log("failsafe_flags", rows)))
     for rows in battery_topics.values():
         events.extend(extract_ulog.collect(battery_log(rows)))
     for rows in mavros_topics.values():
@@ -208,17 +220,17 @@ def bag_us(timestamp_ns) -> int:
     return value // 1000
 
 
-def status_log(rows):
+def change_log(name, rows):
     names = []
     seen = set()
     for _timestamp, fields in rows:
-        for name in fields:
-            if name not in seen:
-                seen.add(name)
-                names.append(name)
-    changes = {name: value_changes(rows, name) for name in names}
-    data = {name: [value for _timestamp, value in pairs] for name, pairs in changes.items()}
-    return Log([Dataset("vehicle_status", changes, data)])
+        for field in fields:
+            if field not in seen:
+                seen.add(field)
+                names.append(field)
+    changes = {field: value_changes(rows, field) for field in names}
+    data = {field: [value for _timestamp, value in pairs] for field, pairs in changes.items()}
+    return Log([Dataset(name, changes, data)])
 
 
 def battery_log(rows):

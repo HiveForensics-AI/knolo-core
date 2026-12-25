@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STATUS = "px4_msgs/msg/VehicleStatus"
 BATTERY = "px4_msgs/msg/BatteryStatus"
 MAVROS = "mavros_msgs/msg/State"
+FLAGS = "px4_msgs/msg/FailsafeFlags"
 
 
 def record(msgtype, timestamp_ns, topic="/fmu/out/status", **fields):
@@ -57,8 +58,9 @@ class RosbagTests(unittest.TestCase):
             Conn("my_robot/msg/Custom"),
             Conn(BATTERY),
             Conn(MAVROS),
+            Conn(FLAGS),
         ])
-        self.assertEqual([item.msgtype for item in chosen], [STATUS, BATTERY, MAVROS])
+        self.assertEqual([item.msgtype for item in chosen], [STATUS, BATTERY, MAVROS, FLAGS])
 
     def test_imu_and_empty_bag_emit_nothing(self):
         self.assertEqual(extract_rosbag2.collect([]), [])
@@ -218,6 +220,19 @@ class RosbagTests(unittest.TestCase):
             ("nav-mode", 2000, {"mode": "OFFBOARD"}),
             ("nav-mode", 3000, {"mode": "MANUAL"}),
         ])
+
+    def test_manual_control_loss_uses_the_ulog_rule(self):
+        flags = [
+            record(FLAGS, 10_000_000, manual_control_signal_lost=False, gcs_connection_lost=True),
+            record(FLAGS, 20_000_000, manual_control_signal_lost=True, gcs_connection_lost=True),
+            record(FLAGS, 40_000_000, manual_control_signal_lost=False, gcs_connection_lost=False),
+        ]
+        self.assertEqual(pairs(extract_rosbag2.collect(flags)), [
+            ("link-loss", 20000, {}),
+            ("link-restored", 40000, {}),
+        ])
+        older = [record(STATUS, 15_000_000, rc_signal_lost=0), record(STATUS, 21_000_000, rc_signal_lost=1)]
+        self.assertEqual(pairs(extract_rosbag2.collect(flags + older)), [("link-loss", 21000, {})])
 
     def test_schema_accepts_a_rosbag2_document(self):
         import jsonschema
