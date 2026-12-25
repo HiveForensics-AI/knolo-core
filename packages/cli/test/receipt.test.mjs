@@ -672,18 +672,27 @@ test('verify and cite each read the lockfile cache once', async (t) => {
     try {
       const reads = [];
       const ref = 'hiveforensicsai/refund-notes@1.0.0';
+      const tracked = {
+        ...core,
+        mountKnowledgeImageV5: t.mock.fn(core.mountKnowledgeImageV5),
+        verifyKnoloReceiptBundleV1: t.mock.fn(core.verifyKnoloReceiptBundleV1),
+      };
       for (const action of ['verify', 'cite']) {
         reader.mock.resetCalls();
         const report = await runReceiptCli(
           [action, 'refund.receipt.json', '--pack', ref],
-          { core, cwd, homeDir: home, print: () => {} }
+          { core: tracked, cwd, homeDir: home, print: () => {} }
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
+        assert.equal((report.pack ?? report).stateRoot, image.stateRoot);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
       assert.deepEqual(reads, [1, 1]);
+      assert.equal(tracked.verifyKnoloReceiptBundleV1.mock.callCount(), 2);
+      assert.equal(tracked.mountKnowledgeImageV5.mock.callCount(), 0);
     } finally {
       reader.mock.restore();
       syncBuiltinESMExports();
@@ -753,6 +762,48 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   await runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
   return image;
 }
+
+test('verify and cite reject a wrong cached state root before emitting output', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const digest = sha256(image.bytes);
+    const cached = cachePath(home, digest);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    const name = 'hiveforensicsai/refund-notes';
+    const entry = {
+      version: '1.0.0',
+      sha256: digest,
+      stateRoot: imageWith('other public note').stateRoot,
+    };
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      JSON.stringify({ packs: { [name]: entry } })
+    );
+    const printed = [];
+    for (const action of ['verify', 'cite']) {
+      const args = [action, 'refund.receipt.json', '--pack', `${name}@1.0.0`];
+      if (action === 'cite') args.push('--out', 'answer.json');
+      await assert.rejects(
+        runReceiptCli(args, {
+          core,
+          cwd,
+          homeDir: home,
+          print: (text) => printed.push(text),
+        }),
+        /Image stateRoot does not match the lockfile pin/
+      );
+    }
+    assert.deepEqual(printed, []);
+    await assert.rejects(access(path.join(cwd, 'answer.json')), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('verify and cite check the reference before opening the cached image', async () => {
   const { cwd, home } = await layout();
