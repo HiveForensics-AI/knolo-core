@@ -383,6 +383,40 @@ exit 0
   rmSync(root, { recursive: true, force: true });
 });
 
+for (const [name, config] of [
+  ['relative to box.config.json', { scopes: { skills: { roots: ['../skills'] } } }],
+  ['under relative grokHome with skills omitted', { grokHome: '..' }],
+]) {
+  test(`setup recognizes a hub root ${name}`, (t) => {
+    const root = tempDir();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const home = path.join(root, 'home');
+    const bin = path.join(root, 'bin');
+    const log = path.join(root, 'box.log');
+    const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+    mkdirSync(path.dirname(configPath), { recursive: true });
+    writeFileSync(configPath, JSON.stringify(config));
+    mkdirSync(bin);
+    writeBox(bin, `#!/bin/sh
+printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
+`);
+    const env = { PATH: bin, HOME: home, KNOLO_BOX_LOG: log };
+    const result = runSetup([], env, root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(log, 'utf8').trim(), `build --config ${configPath}`);
+  });
+}
+
+test('skillRootsFromConfig defaults to ~/.grok without an environment', async () => {
+  const { skillRootsFromConfig } = await import('../bin/setup.mjs');
+  const home = path.resolve('home');
+  const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+  assert.deepEqual(skillRootsFromConfig({}, undefined, home, configPath), [
+    path.join(home, '.grok', 'skills'),
+    path.join(home, '.grok', 'bundled', 'skills'),
+  ]);
+});
+
 test('setup merges flags into an existing config', () => {
   const root = tempDir();
   const home = path.join(root, 'home');

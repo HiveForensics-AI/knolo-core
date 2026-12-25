@@ -35,7 +35,7 @@ import {
   collectRegistryList,
   describeRegistryListPages,
 } from './registry/pages.mjs';
-import { findOnPath, spawnBox } from './setup.mjs';
+import { findOnPath, skillRootsFromConfig, spawnBox } from './setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -421,7 +421,7 @@ async function indexInstalledSkill(destRoot, flags) {
       }
     }
   }
-  const roots = skillRootsFromConfig(config, env, home);
+  const roots = skillRootsFromConfig(config, env, home, configPath);
   let indexed = false;
   for (const root of roots) {
     if (typeof root !== 'string' || root.length === 0) continue;
@@ -453,7 +453,7 @@ async function indexInstalledSkill(destRoot, flags) {
 // roots. `entry` is the path as the user's HOME spells it, and is what gets
 // written, so the config does not pin a symlink's current target.
 async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
-  const roots = skillRootsFromConfig(config, env, home);
+  const roots = skillRootsFromConfig(config, env, home, configPath);
   for (const root of roots) {
     if ((await canonicalDir(root)) === dest) return false;
   }
@@ -477,51 +477,6 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   await chmod(configPath, 0o600);
   return true;
-}
-
-function skillRootsFromConfig(config, env, home) {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
-  const fallbackGrok = path.resolve(
-    expandBoxPath(env.GROK_HOME?.trim() || path.join(home, '.grok'), home, '')
-  );
-  const grokHome = path.resolve(
-    expandBoxPath(
-      typeof config.grokHome === 'string' ? config.grokHome : fallbackGrok,
-      home,
-      fallbackGrok
-    )
-  );
-  const scopes = config.scopes;
-  if (scopes !== undefined) {
-    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
-      return [];
-    }
-  }
-  const skills =
-    scopes && typeof scopes === 'object' ? scopes.skills : undefined;
-  if (skills === undefined) {
-    return [
-      path.join(grokHome, 'skills'),
-      path.join(grokHome, 'bundled', 'skills'),
-    ];
-  }
-  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return [];
-  if (!Array.isArray(skills.roots)) return [];
-  const roots = [];
-  for (const item of skills.roots) {
-    if (typeof item !== 'string' || item.length === 0) continue;
-    roots.push(path.resolve(expandBoxPath(item, home, grokHome)));
-  }
-  return roots;
-}
-
-function expandBoxPath(input, home, grokHome) {
-  const withHome = input
-    .replaceAll('${GROK_HOME}', grokHome)
-    .replaceAll('$GROK_HOME', grokHome);
-  if (withHome === '~') return home;
-  if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
-  return withHome;
 }
 
 async function canonicalDir(candidate) {
