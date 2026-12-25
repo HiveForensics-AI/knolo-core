@@ -43,7 +43,12 @@ export async function exportExchangeDirectory(
     namespace?: string;
   }
 ): Promise<ExchangeExportResult> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('V5 exchange export input must be an object.');
+  }
   assertNonNegativeSafeInt(input.now, 'now');
+  assertNonEmptyPath(input.imagePath, 'imagePath');
+  assertNonEmptyPath(input.outDir, 'outDir');
   const ttl = input.ttlMs ?? 300_000;
   assertPositiveSafeInt(ttl, 'ttlMs');
   if (input.now > Number.MAX_SAFE_INTEGER - ttl) {
@@ -51,6 +56,13 @@ export async function exportExchangeDirectory(
   }
   const identity = await loadExchangeIdentity(config);
   const peer = peerByName(config, input.to);
+  const imageInfo = await stat(input.imagePath);
+  if (!imageInfo.isFile()) {
+    throw new Error('V5 exchange image path must be a regular file.');
+  }
+  if (imageInfo.size > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
+    throw new Error('V5 exchange image exceeds wire size limit.');
+  }
   const imageBytes = new Uint8Array(await readFile(input.imagePath));
   const described = describeKnowledgeExchangeArtifactV1(imageBytes);
   const offer = await signKnowledgeExchangeOfferWithEd25519(
@@ -95,12 +107,19 @@ export async function importExchangeDirectory(
   config: ExchangeConfig,
   input: { directory: string; now: number; homeDir?: string }
 ): Promise<ExchangePullResult> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('V5 exchange import input must be an object.');
+  }
   assertNonNegativeSafeInt(input.now, 'now');
+  assertNonEmptyPath(input.directory, 'directory');
   const identity = await loadExchangeIdentity(config);
   const homeDir = input.homeDir ?? knoloHome();
   const directory = path.resolve(input.directory);
   const offerPath = path.join(directory, 'offer.cbor');
   const offerInfo = await stat(offerPath);
+  if (!offerInfo.isFile()) {
+    throw new Error('V5 exchange offer must be a regular file.');
+  }
   if (offerInfo.size > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
     throw new Error('V5 exchange offer exceeds wire size limit.');
   }
@@ -122,9 +141,13 @@ export async function importExchangeDirectory(
       throw new Error('Malformed V5 exchange sha256.');
     const imagePath = path.join(directory, `${offer.sha256}.knolo`);
     const info = await stat(imagePath);
+    if (!info.isFile())
+      throw new Error('V5 exchange artifact must be a regular file.');
     if (info.size !== offer.sizeBytes)
       throw new Error('V5 exchange artifact size mismatch.');
     const imageBytes = new Uint8Array(await readFile(imagePath));
+    if (imageBytes.length !== offer.sizeBytes)
+      throw new Error('V5 exchange artifact size mismatch.');
     const image = await acceptKnowledgeExchangeTransferWithEd25519(
       offer,
       imageBytes,
@@ -159,6 +182,12 @@ function assertNonNegativeSafeInt(value: number, label: string): void {
     throw new Error(
       `V5 exchange ${label} must be a non-negative safe integer.`
     );
+  }
+}
+
+function assertNonEmptyPath(value: unknown, label: string): void {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+    throw new Error('V5 exchange ' + label + ' must be a non-empty path.');
   }
 }
 
