@@ -250,6 +250,8 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     normalizedBuf = copy.buffer;
   }
   if (isPackV4(normalizedBuf)) return parsePackV4(normalizedBuf);
+  const otherBytes = describeOtherBytes(normalizedBuf);
+  if (otherBytes) throw new Error(`Invalid or truncated pack: ${otherBytes}`);
   if (normalizedBuf.byteLength < 16)
     throw new Error('Invalid or truncated pack: missing legacy header.');
   const dv = new DataView(normalizedBuf);
@@ -457,6 +459,22 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     semantic,
     claimGraph,
   };
+}
+
+/** Name bytes of another kind, which would otherwise look like a cut-off pack. */
+function describeOtherBytes(buf: ArrayBuffer): string | undefined {
+  const start = String.fromCharCode(
+    ...new Uint8Array(buf, 0, Math.min(buf.byteLength, 32))
+  );
+  if (start.startsWith('KNLOV5\0\0')) {
+    return 'this is a V5 Knowledge Image. Open it with mountKnowledgeImageV5().';
+  }
+  // A legacy pack starts with a length, which is over 150 MB if its bytes are text.
+  // The text can hold a secret, so the message does not repeat it.
+  if (/^[\t\n\r -~]+$/.test(start)) {
+    return 'this is a text file, such as an HTML or JSON error from a server or a Git LFS pointer.';
+  }
+  return undefined;
 }
 
 function readLength(
