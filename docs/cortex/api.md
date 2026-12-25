@@ -158,6 +158,20 @@ Each digest is `sha256-` plus the lowercase hex SHA-256 of canonical JSON. Objec
 
 Verification does not call the model. It shows that the selected evidence came from replayed retrieval and that the answer body matches its roots. It does not show that the model chose well or that the answer is true.
 
+### Python
+
+The Python package makes the same checks in the same order, without Node.js. It returns the same codes.
+
+```python
+from knolo import mount_knowledge_image_v5, verify_cortex_answer
+
+image = mount_knowledge_image_v5("docs.v5")
+result = verify_cortex_answer(image, trace, question, graph=None)
+print(result.ok, result.code, result.message, result.trace_root)
+```
+
+`trace` and `graph` are JSON text or the parsed value. Python replays built-in retrieval on V5 images. A trace of a V4 pack returns `CORTEX_IMAGE_INVALID`, and a trace from a host retriever returns `CORTEX_RECEIPT_MISMATCH`.
+
 ## Dossier
 
 `createCortexDossier(trace)` returns a `knolo-cortex-dossier-1` object with the question, answer, selected evidence, citations, KAR references, gaps, the three trace roots, `verified: true`, and a `dossierRoot` over the rest. `verifyCortexDossier(dossier, trace)` builds the dossier again from the trace and compares. It does not mount the image. Use `verifyCortexAnswer` for the image check. `verified: true` means the roots matched. It is not a truth verdict.

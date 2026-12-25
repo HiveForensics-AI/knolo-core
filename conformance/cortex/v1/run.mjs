@@ -51,6 +51,16 @@ const storedReplay = await verifyCortexAnswer({
   result: stored.trace,
 });
 
+// The same trace is verified by the Python runtime.
+const karExample = new URL('../../../examples/kar/', import.meta.url);
+const karTrace = JSON.parse(readFileSync(path.join(here, 'trace-v5-kar.json'), 'utf8'));
+const karReplay = await verifyCortexAnswer({
+  image: new Uint8Array(readFileSync(new URL('knowledge.knolo', karExample))),
+  graph: readFileSync(new URL('knowledge.kar.json', karExample), 'utf8'),
+  question: karTrace.question,
+  result: karTrace,
+});
+
 const actual = {
   v4Find: {
     status: found.answer.status,
@@ -78,6 +88,7 @@ const actual = {
 assert.equal(replay.ok, true);
 assert.equal(v5Replay.ok, true);
 assert.equal(storedReplay.ok, true, storedReplay.message);
+assert.equal(karReplay.ok, true, karReplay.message);
 assert.notEqual(stored.trace.receipt.traceRoot, found.receipt.traceRoot);
 assert.equal(tamper.ok, false);
 assert.equal(abstained.answer.gaps.some((gap) => gap.reason === 'model-required'), true);

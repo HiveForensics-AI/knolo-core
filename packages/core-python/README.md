@@ -7,8 +7,8 @@ Python does not implement V5 mutation, coordination, Studio, network
 transport, or model execution. This package is `5.6.0`. It evaluates and
 verifies public KAR V5 results and replays a KITE certificate from a
 `knolo-kite-world-1` snapshot. It does not search an image while replaying
-that certificate. It does not implement a pack builder, coverage reports,
-Cortex, or composition. `SATISFIED` means the evidence requirements were met.
+that certificate. It verifies Cortex traces of V5 images. It does not implement
+a pack builder, coverage reports, the Cortex loop, or composition. `SATISFIED` means the evidence requirements were met.
 A receipt or a KITE certificate checks integrity. Neither means a claim is proven.
 
 The staged cross-runtime plan is [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
@@ -92,6 +92,29 @@ The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
 
+## Cortex answers
+
+An agent in Node.js can return its answer as a Cortex trace. A Python service
+that holds the same image checks that trace without a Node.js process:
+
+```python
+from knolo import mount_knowledge_image_v5, verify_cortex_answer
+
+image = mount_knowledge_image_v5("docs.v5")  # mount once, verify many traces
+
+result = verify_cortex_answer(image, trace, "Where are cookies set?")
+if not result.ok:
+    raise ValueError(f"{result.code}: {result.message}")
+```
+
+`trace` is the JSON text or the parsed value. Pass `graph=` when the run had a
+KAR graph. A passing check means that every search in the trace gives the same
+result on this image, the quoted evidence is in it, and the answer was not
+changed afterwards. It does not mean that the answer is true. The codes are
+listed in [Cortex error codes](../../docs/cortex/errors.md).
+
+Traces of V4 packs and of host retrievers can be verified in TypeScript only.
+
 ## Release Readiness
 
 The package publishes from GitHub release events via Trusted Publishing. No secret-based PyPI credentials are required in CI.
@@ -151,6 +174,8 @@ The public package exports:
 - `evaluate_kar_v5(image, sidecar_json, proposition, plan_json)`
 - `verify_kar_v5(image, sidecar_json, proposition, plan_json, claimed_json)`
 - `replay_kite_certificate(world_json, certificate_json)`
+- `verify_cortex_answer(image, trace, question, graph=None)`
+- `CortexVerification`
 - `__version__`
 
 `evaluate_kar_v5` returns `SATISFIED` when the declared evidence requirements
@@ -162,6 +187,7 @@ were met. `UNSATISFIED_EVIDENCE_REQUIREMENTS` is a completed evaluation.
 
 - Public KAR V5 evaluate and verify
 - KITE certificate replay from a declared world snapshot
+- Verification of Cortex traces of V5 images
 - No Python pack builder or V5 writer
 - No semantic reranking
 - No embeddings or vector database integration on the default path

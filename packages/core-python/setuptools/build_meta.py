@@ -176,6 +176,7 @@ def _wheel_files() -> list[Path]:
     return [
         Path("src/knolo/__init__.py"),
         Path("src/knolo/errors.py"),
+        Path("src/knolo/cortex.py"),
         Path("src/knolo/models.py"),
         Path("src/knolo/runtime.py"),
         Path("src/knolo/tokenize.py"),
