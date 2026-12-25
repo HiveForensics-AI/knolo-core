@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Knolo 知识镜像",
+    "description": "在 DeepSeek Harness 中查询、读取和校验本地固定的 Knolo Knowledge Image，并将便携回执包校验为绑定精确字节的引用。只读、本地、受策略约束；回执完整性不等于事实为真。"
+  }
+}

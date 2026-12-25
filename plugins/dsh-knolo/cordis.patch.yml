@@ -1,0 +1,9 @@
+# dsh-knolo: native, read-only Knolo tools for DeepSeek Harness.
+# Configuration is lazy: the plugin activates even before Knolo is configured.
+# Set configPath to an absolute Knolo MCP JSON file in this row, or leave the
+# row config empty and set KNOLO_MCP_CONFIG in the DSH process environment.
+# No credentials are read or stored by this bundle.
+- insert:
+    - id: dsh-knolo
+      name: dsh-knolo
+      config: {}

@@ -1,0 +1,51 @@
+{
+  "name": "dsh-knolo",
+  "version": "0.1.0",
+  "description": "Native read-only Knolo Knowledge Image tools for DeepSeek Harness, including exact-byte portable receipt citation.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "runtime.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/runtime.test.mjs",
+    "test:host": "node --test test/host.test.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "knolo",
+    "knowledge-image",
+    "receipts"
+  ],
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.3.0-rc.5 <0.4.0"
+  },
+  "dependencies": {
+    "@knolo/mcp": "^0.2.6",
+    "@knolo/tools": "^0.2.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.5 <0.4.0"
+  }
+}
