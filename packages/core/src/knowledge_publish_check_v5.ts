@@ -49,7 +49,11 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
     { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
     // AKIA long-lived keys and ASIA temporary STS keys.
     { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u },
-    { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
+    // A key can end in "-", where \b finds no word boundary.
+    {
+      id: 'google-api-key',
+      pattern: /\bAIza[0-9A-Za-z_-]{35}(?:\b|(?<=-))/u,
+    },
     { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
     { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
     {
