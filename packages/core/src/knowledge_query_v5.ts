@@ -68,8 +68,8 @@ export type KnowledgeQueryResultV1 = {
 
 /**
  * Parse bounded EQL v1:
- * FROM <kind|*> [WHERE <field> = <literal> AND ...]
- *      [JOIN <kind|*> ON <field> = <field> ...]
+ * FROM <kind|*> [JOIN <kind|*> ON <field> = <field> ...]
+ *      [WHERE <field> = <literal> AND ...]
  *      [SEARCH "text"] [ORDER BY <field> [ASC|DESC]] [LIMIT <positive integer>]
  *
  * Fields are `id`, `kind`, and scalar `meta.<key>` values. SEARCH matches
@@ -115,9 +115,7 @@ export function parseKnowledgeQueryV5(
       leftField.type !== 'word' ||
       !isSupportedField(leftField.value)
     )
-      throw new Error(
-        `Unsupported V5 EQL join field: ${leftField?.value ?? ''}.`
-      );
+      throw new Error(unsupportedField('join field', leftField));
     const operator = tokens[cursor++];
     if (!operator || operator.type !== 'equals')
       throw new Error('V5 EQL JOIN currently supports only equality (=).');
@@ -127,9 +125,7 @@ export function parseKnowledgeQueryV5(
       rightField.type !== 'word' ||
       !isSupportedField(rightField.value)
     )
-      throw new Error(
-        `Unsupported V5 EQL join field: ${rightField?.value ?? ''}.`
-      );
+      throw new Error(unsupportedField('join field', rightField));
     joins.push({
       kind: joinKind,
       leftField: normalizeField(leftField.value),
@@ -143,7 +139,7 @@ export function parseKnowledgeQueryV5(
     while (true) {
       const field = tokens[cursor++];
       if (!field || field.type !== 'word' || !isSupportedField(field.value))
-        throw new Error(`Unsupported V5 EQL field: ${field?.value ?? ''}.`);
+        throw new Error(unsupportedField('field', field));
       const operator = tokens[cursor++];
       if (!operator || operator.type !== 'equals')
         throw new Error('V5 EQL WHERE currently supports only equality (=).');
@@ -178,7 +174,7 @@ export function parseKnowledgeQueryV5(
     cursor++;
     const field = tokens[cursor++];
     if (!field || field.type !== 'word' || !isSupportedField(field.value))
-      throw new Error(`Unsupported V5 EQL order field: ${field?.value ?? ''}.`);
+      throw new Error(unsupportedField('order field', field));
     let direction: KnowledgeQueryOrderV1['direction'] = 'asc';
     if (isWord(tokens[cursor], 'ASC') || isWord(tokens[cursor], 'DESC'))
       direction = tokens[
@@ -198,7 +194,7 @@ export function parseKnowledgeQueryV5(
       throw new Error(`V5 EQL LIMIT must be between 1 and ${MAX_LIMIT}.`);
   }
   if (cursor !== tokens.length)
-    throw new Error(`Unexpected V5 EQL token: ${tokens[cursor]?.value ?? ''}.`);
+    throw new Error(unexpectedToken(tokens[cursor]));
 
   filters.sort(
     (left, right) =>
@@ -367,7 +363,7 @@ function lex(expression: string): Token[] {
       cursor++;
     const value = expression.slice(start, cursor);
     if (!/^[A-Za-z0-9_.*-]+$/u.test(value))
-      throw new Error(`Invalid V5 EQL token: ${value}.`);
+      throw new Error(invalidToken(value));
     tokens.push({ type: 'word', value });
   }
   return tokens;
@@ -385,7 +381,9 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
   if (!token) throw new Error('V5 EQL WHERE requires a literal.');
   if (token.type === 'string') return normalizeQueryText(token.value);
   if (token.type !== 'word')
-    throw new Error('V5 EQL WHERE requires a scalar literal.');
+    throw new Error(
+      'V5 EQL WHERE requires a scalar literal. Write one "=" and no "==".'
+    );
   if (token.value === 'true') return true;
   if (token.value === 'false') return false;
   if (token.value === 'null') return null;
@@ -393,7 +391,48 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
     const value = Number(token.value);
     if (Number.isSafeInteger(value)) return value;
   }
-  throw new Error(`Invalid V5 EQL literal: ${token.value}.`);
+  throw new Error(
+    `Invalid V5 EQL literal: ${token.value}. Use "text" in double quotes, a whole number, true, false or null.`
+  );
+}
+
+// The messages below start with what was found and add how to write it.
+
+function unsupportedField(name: string, token: Token | undefined): string {
+  const field = token?.value ?? '';
+  const message = `Unsupported V5 EQL ${name}: ${field}.`;
+  if (token?.type === 'string')
+    return `${message} Write the field without quotes.`;
+  // A misplaced word of the grammar is not a metadata name.
+  const inMeta = /^(meta|not|and|or|join|where|search|order|limit)$/iu.test(
+    field
+  )
+    ? ''
+    : `meta.${field}`;
+  return `${message} Use id, kind or ${isSupportedField(inMeta) ? inMeta : 'meta.<name>'}.`;
+}
+
+/** A valid word where the query should have ended. */
+function unexpectedToken(token: Token): string {
+  const message = `Unexpected V5 EQL token: ${token.value}.`;
+  if (
+    ['JOIN', 'WHERE', 'SEARCH', 'ORDER', 'LIMIT'].some((w) => isWord(token, w))
+  )
+    return `${message} Write the clauses in this order: FROM, JOIN, WHERE, SEARCH, ORDER BY, LIMIT.`;
+  if (isWord(token, 'OR'))
+    return `${message} V5 EQL has no OR: run one query for each alternative.`;
+  return message;
+}
+
+/** Characters that no V5 EQL word can have. */
+function invalidToken(value: string): string {
+  const message = `Invalid V5 EQL token: ${value}.`;
+  if (/['`\u2018-\u201f\u00ab\u00bb]/u.test(value))
+    return `${message} Write text in double quotes, for example "refund policy", and names without quotes.`;
+  if (/^[<>!~]/u.test(value))
+    return `${message} V5 EQL compares only with "=".`;
+  if (value.endsWith(';')) return `${message} Leave out the semicolon.`;
+  return message;
 }
 
 function isSupportedField(field: string): boolean {
