@@ -697,8 +697,12 @@ export class KnoloOpenClawService {
       !receipt ||
       typeof receipt !== 'object' ||
       Array.isArray(receipt) ||
+      hasOwnProtoKey(receipt) ||
+      !hasOwn(receipt, 'version') ||
       receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+      !hasOwn(receipt, 'receiptId') ||
       receipt.receiptId !== receiptId ||
+      !hasOwn(receipt, 'createdAt') ||
       typeof receipt.createdAt !== 'string' ||
       !receipt.createdAt.trim()
     ) {
@@ -707,7 +711,9 @@ export class KnoloOpenClawService {
         'Knolo receipt envelope is invalid.'
       );
     }
-    const configuredMount = this.#mounts.get(receipt.imageId);
+    const configuredMount = hasOwn(receipt, 'imageId')
+      ? this.#mounts.get(receipt.imageId)
+      : undefined;
     if (!configuredMount) {
       throw new KnoloPluginError(
         'IMAGE_UNAVAILABLE',
@@ -718,20 +724,29 @@ export class KnoloOpenClawService {
       configuredMount.config,
       this.#config.maxImageBytes
     );
-    if (mount.image.stateRoot !== receipt.stateRoot) {
+    if (
+      !hasOwn(receipt, 'stateRoot') ||
+      mount.image.stateRoot !== receipt.stateRoot
+    ) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         'The receipt image is not mounted at its recorded root.'
       );
     }
-    if (mount.byteSha256 !== receipt.byteSha256) {
+    if (
+      !hasOwn(receipt, 'byteSha256') ||
+      mount.byteSha256 !== receipt.byteSha256
+    ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'The receipt byte digest does not match the mounted image.'
       );
     }
     const { recordDigest, ...body } = receipt;
-    if (recordDigest !== receiptDigest(body)) {
+    if (
+      !hasOwn(receipt, 'recordDigest') ||
+      recordDigest !== receiptDigest(body)
+    ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt digest mismatch.'
@@ -753,7 +768,7 @@ export class KnoloOpenClawService {
         'Knolo receipt authorization mismatch.'
       );
     }
-    if (receipt.hitCount !== undefined) {
+    if (hasOwn(receipt, 'hitCount') && receipt.hitCount !== undefined) {
       if (
         !Number.isSafeInteger(receipt.hitCount) ||
         receipt.hitCount < 0 ||
@@ -778,6 +793,7 @@ export class KnoloOpenClawService {
       );
     }
     if (
+      hasOwn(receipt, 'durationMs') &&
       receipt.durationMs !== undefined &&
       (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
     ) {
@@ -786,7 +802,7 @@ export class KnoloOpenClawService {
         'Knolo receipt duration is invalid.'
       );
     }
-    if (!Array.isArray(receipt.returned)) {
+    if (!hasOwn(receipt, 'returned') || !Array.isArray(receipt.returned)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt returned entries are invalid.'
@@ -796,6 +812,10 @@ export class KnoloOpenClawService {
       if (
         !entry ||
         typeof entry !== 'object' ||
+        Array.isArray(entry) ||
+        !hasOwn(entry, 'objectId') ||
+        !hasOwn(entry, 'start') ||
+        !hasOwn(entry, 'end') ||
         typeof entry.objectId !== 'string' ||
         !Number.isSafeInteger(entry.start) ||
         !Number.isSafeInteger(entry.end)
@@ -914,14 +934,16 @@ export class KnoloOpenClawService {
     request: KnoloKiteRequest,
     caller: KnoloCaller
   ): Promise<KnoloKiteEvaluation> {
-    const prepared = await this.prepareKite(request, caller);
+    const safeCaller = snapshotCaller(caller);
+    const safeRequest = snapshotKiteRequest(request);
+    const prepared = await this.prepareKite(safeRequest, safeCaller);
     const api = await loadKite();
     let evaluation: Omit<KnoloKiteEvaluation, 'receiptId'>;
     let outcome: KnoloEvidenceOutcome;
     try {
       const result = await api.evaluateKiteSession(
-        api.createKiteSession(kiteSessionInput(prepared.bytes, request)),
-        kiteOptions(request)
+        api.createKiteSession(kiteSessionInput(prepared.bytes, safeRequest)),
+        kiteOptions(safeRequest)
       );
       const invarianceRoot = invarianceOf(result.certificate);
       evaluation = {
@@ -960,7 +982,7 @@ export class KnoloOpenClawService {
     }
     const receipt = await this.writeKiteReceipt(
       prepared,
-      caller,
+      safeCaller,
       'knolo_kite_evaluate',
       outcome
     );
@@ -971,16 +993,27 @@ export class KnoloOpenClawService {
     request: KnoloKiteVerifyRequest,
     caller: KnoloCaller
   ): Promise<KnoloKiteVerification> {
-    assertKiteJsonSize('certificate', request.certificate);
-    const prepared = await this.prepareKite(request, caller);
+    const safeCaller = snapshotCaller(caller);
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'KITE request must be an object.'
+      );
+    }
+    const certificate = snapshotKiteJson(
+      'certificate',
+      hasOwn(request, 'certificate') ? request.certificate : undefined
+    );
+    const safeRequest = snapshotKiteRequest(request);
+    const prepared = await this.prepareKite(safeRequest, safeCaller);
     const api = await loadKite();
     let verification: Omit<KnoloKiteVerification, 'receiptId'>;
     let outcome: KnoloEvidenceOutcome;
     try {
       const verified = await api.verifyKiteCertificate({
-        ...kiteSessionInput(prepared.bytes, request),
-        ...kiteOptions(request),
-        certificate: request.certificate,
+        ...kiteSessionInput(prepared.bytes, safeRequest),
+        ...kiteOptions(safeRequest),
+        certificate,
       });
       if (verified.ok) {
         verification = {
@@ -1013,7 +1046,7 @@ export class KnoloOpenClawService {
     }
     const receipt = await this.writeKiteReceipt(
       prepared,
-      caller,
+      safeCaller,
       'knolo_kite_verify',
       outcome
     );
@@ -1024,21 +1057,6 @@ export class KnoloOpenClawService {
     request: KnoloKiteRequest,
     caller: KnoloCaller
   ): Promise<PreparedKite> {
-    for (const name of [
-      'contract',
-      'rules',
-      'completeness',
-      'changes',
-      'bounds',
-      'graph',
-    ] as const) {
-      if (request[name] !== undefined) assertKiteJsonSize(name, request[name]);
-    }
-    if (request.question !== undefined) {
-      assertKiteTextSize('question', request.question);
-    }
-    if (typeof request.asOf === 'string')
-      assertKiteTextSize('asOf', request.asOf);
     const authorized = this.readAuthorizedMount(request.mountId, caller);
     const mount = this.requireMount(request.mountId, caller);
     if (mount.config.kite !== true) {
@@ -1081,7 +1099,7 @@ export class KnoloOpenClawService {
     },
     assertCurrent?: () => void
   ): Promise<KnoloEvidenceReceiptV1> {
-    assertCaller(input.caller);
+    const caller = snapshotCaller(input.caller);
     if (!EVIDENCE_TOOLS.has(input.tool)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Unknown evidence tool.');
     }
@@ -1101,8 +1119,20 @@ export class KnoloOpenClawService {
         'Evidence receipt graph hash is invalid.'
       );
     }
+    const outcome = snapshotEvidenceOutcome(input.outcome);
     return this.enqueueAudit(() =>
-      this.writeEvidenceReceiptUnlocked(input, assertCurrent)
+      this.writeEvidenceReceiptUnlocked(
+        {
+          imageId: input.imageId,
+          byteSha256: input.byteSha256,
+          stateRoot: input.stateRoot,
+          caller,
+          tool: input.tool,
+          graphSha256: input.graphSha256,
+          outcome,
+        },
+        assertCurrent
+      )
     );
   }
 
@@ -1122,8 +1152,12 @@ export class KnoloOpenClawService {
     >,
     assertCurrent?: () => void
   ): Promise<KnoloQueryReceiptV1> {
+    const safeInput = {
+      ...input,
+      caller: snapshotCaller(input.caller),
+    };
     return this.enqueueAudit(() =>
-      this.writeReceiptUnlocked(input, assertCurrent)
+      this.writeReceiptUnlocked(safeInput, assertCurrent)
     );
   }
 
@@ -1606,12 +1640,30 @@ function positiveInteger(
 }
 
 function assertCaller(caller: KnoloCaller): void {
-  if (!caller || typeof caller.agentId !== 'string' || !caller.agentId) {
+  snapshotCaller(caller);
+}
+
+function snapshotCaller(caller: KnoloCaller): KnoloCaller {
+  if (!caller || typeof caller !== 'object' || Array.isArray(caller)) {
     throw new KnoloPluginError(
       'ACCESS_DENIED',
       'Knolo requires a trusted OpenClaw agent identity.'
     );
   }
+  const agentId = hasOwn(caller, 'agentId') ? caller.agentId : undefined;
+  if (typeof agentId !== 'string' || !agentId) {
+    throw new KnoloPluginError(
+      'ACCESS_DENIED',
+      'Knolo requires a trusted OpenClaw agent identity.'
+    );
+  }
+  const runId = hasOwn(caller, 'runId') ? caller.runId : undefined;
+  const sessionId = hasOwn(caller, 'sessionId') ? caller.sessionId : undefined;
+  return {
+    agentId,
+    ...(typeof runId === 'string' ? { runId } : {}),
+    ...(typeof sessionId === 'string' ? { sessionId } : {}),
+  };
 }
 
 const BOX_SOURCE_SCOPES = new Set(['files', 'skills', 'memory', 'transcripts']);
@@ -1918,8 +1970,275 @@ function asList(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+const MAX_JSON_DEPTH = 64;
+const hasOwn = (value: object, key: PropertyKey): boolean =>
+  Object.prototype.hasOwnProperty.call(value, key);
+const objectToString = Object.prototype.toString;
+const errorConstructor = Error as unknown as {
+  isError?: (value: unknown) => boolean;
+};
+const errorIsError =
+  typeof errorConstructor.isError === 'function'
+    ? errorConstructor.isError
+    : undefined;
+
+function isExoticOrBuiltin(value: object): boolean {
+  if (errorIsError?.(value)) return true;
+  if (
+    value instanceof Error ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Promise ||
+    ArrayBuffer.isView(value) ||
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' &&
+      value instanceof SharedArrayBuffer)
+  ) {
+    return true;
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  const tag = objectToString.call(value);
+  return tag !== '[object Object]';
+}
+
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (hasOwn(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
+function cloneJsonValue(
+  value: unknown,
+  label: string,
+  seen: Set<object>,
+  depth = 0
+): unknown {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} exceeds maximum nesting depth.`
+    );
+  }
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must be a JSON value.`
+      );
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON value.`
+    );
+  }
+  if (seen.has(value)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON value.`
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (hasOwn(value, '__proto__')) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${label} must not contain an own __proto__ property.`
+        );
+      }
+      if (
+        hasOwn(value, 'toJSON') &&
+        typeof (value as { toJSON?: unknown }).toJSON === 'function'
+      ) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${label} must not define a custom toJSON method.`
+        );
+      }
+      if (value.length > KNOLO_KITE_ARGUMENT_BYTES) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${label} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`
+        );
+      }
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!hasOwn(value, i)) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `${label} must not contain sparse arrays.`
+          );
+        }
+        out[i] = cloneJsonValue(value[i], label, seen, depth + 1);
+      }
+      return out;
+    }
+    if (isExoticOrBuiltin(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must be a JSON value.`
+      );
+    }
+    const source = value as Record<string, unknown>;
+    if (hasOwn(source, '__proto__')) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must not contain an own __proto__ property.`
+      );
+    }
+    if (hasOwn(source, 'toJSON') && typeof source.toJSON === 'function') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must not define a custom toJSON method.`
+      );
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      if (key === '__proto__') {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${label} must not contain an own __proto__ property.`
+        );
+      }
+      const rawChild = source[key];
+      if (rawChild === undefined) continue;
+      const child = cloneJsonValue(rawChild, label, seen, depth + 1);
+      Object.defineProperty(out, key, {
+        value: child,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function snapshotKiteJson(name: string, value: unknown): unknown {
+  let snapshot: unknown;
+  let encoded: string;
+  try {
+    snapshot = cloneJsonValue(value, name, new Set());
+    const serialized = JSON.stringify(snapshot);
+    if (typeof serialized !== 'string') throw new Error('not json');
+    encoded = serialized;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${name} must be a JSON value.`
+    );
+  }
+  if (new TextEncoder().encode(encoded).length > KNOLO_KITE_ARGUMENT_BYTES) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${name} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`
+    );
+  }
+  return snapshot;
+}
+
+function snapshotKiteRequest(request: KnoloKiteRequest): KnoloKiteRequest {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KITE request must be an object.'
+    );
+  }
+  const record = request as Record<string, unknown>;
+  const mountId = hasOwn(record, 'mountId') ? record.mountId : undefined;
+  const contract = snapshotKiteJson(
+    'contract',
+    hasOwn(record, 'contract') ? record.contract : undefined
+  );
+  const rules = snapshotKiteJson(
+    'rules',
+    hasOwn(record, 'rules') ? record.rules : undefined
+  );
+  const out: KnoloKiteRequest = {
+    mountId: typeof mountId === 'string' ? mountId : '',
+    contract,
+    rules,
+  };
+  for (const name of ['completeness', 'changes', 'bounds', 'graph'] as const) {
+    const raw = hasOwn(record, name) ? record[name] : undefined;
+    if (raw !== undefined) {
+      out[name] = snapshotKiteJson(name, raw);
+    }
+  }
+  const question = hasOwn(record, 'question') ? record.question : undefined;
+  if (question !== undefined) {
+    if (typeof question === 'string') {
+      assertKiteTextSize('question', question);
+    }
+    out.question = question as string;
+  }
+  const asOf = hasOwn(record, 'asOf') ? record.asOf : undefined;
+  if (asOf !== undefined) {
+    if (typeof asOf === 'string') {
+      assertKiteTextSize('asOf', asOf);
+    }
+    out.asOf = asOf as string | null;
+  }
+  return out;
+}
+
+function snapshotEvidenceOutcome(
+  outcome: KnoloEvidenceOutcome
+): KnoloEvidenceOutcome {
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Evidence receipt outcome must be an object.'
+    );
+  }
+  return cloneJsonValue(
+    outcome,
+    'Evidence receipt outcome',
+    new Set()
+  ) as KnoloEvidenceOutcome;
+}
+
 function invarianceOf(certificate: unknown): string | null {
-  if (!certificate || typeof certificate !== 'object') return null;
+  if (
+    !certificate ||
+    typeof certificate !== 'object' ||
+    Array.isArray(certificate)
+  )
+    return null;
+  if (!hasOwn(certificate, 'invarianceRoot')) return null;
   const root = (certificate as { invarianceRoot?: unknown }).invarianceRoot;
   return typeof root === 'string' ? root : null;
 }
@@ -1937,23 +2256,7 @@ function kiteFailure(error: unknown): { code: string; message: string } | null {
 }
 
 function assertKiteJsonSize(name: string, value: unknown): void {
-  let encoded: string;
-  try {
-    const serialized = JSON.stringify(value);
-    if (typeof serialized !== 'string') throw new Error('not json');
-    encoded = serialized;
-  } catch {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      `${name} must be a JSON value.`
-    );
-  }
-  if (new TextEncoder().encode(encoded).length > KNOLO_KITE_ARGUMENT_BYTES) {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      `${name} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`
-    );
-  }
+  snapshotKiteJson(name, value);
 }
 
 function assertKiteTextSize(name: string, value: string): void {
@@ -2021,16 +2324,69 @@ function stableJson(value: unknown): string {
   return JSON.stringify(canonicalizeJson(value));
 }
 
-function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
-  if (value && typeof value === 'object') {
-    const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) {
-      if (source[key] !== undefined)
-        sorted[key] = canonicalizeJson(source[key]);
+function canonicalizeJson(
+  value: unknown,
+  seen: Set<object> = new Set(),
+  depth = 0
+): unknown {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'JSON value exceeds maximum nesting depth.'
+    );
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'JSON value must not contain circular references.'
+      );
     }
-    return sorted;
+    seen.add(value);
+    try {
+      return value.map((item) => canonicalizeJson(item, seen, depth + 1));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'JSON value must not contain circular references.'
+      );
+    }
+    seen.add(value);
+    try {
+      const source = value as Record<string, unknown>;
+      if (hasOwn(source, '__proto__')) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'JSON value must not contain an own __proto__ property.'
+        );
+      }
+      const sorted: Record<string, unknown> = {};
+      for (const key of Object.keys(source).sort()) {
+        if (key === '__proto__') {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'JSON value must not contain an own __proto__ property.'
+          );
+        }
+        const rawChild = source[key];
+        if (rawChild !== undefined) {
+          Object.defineProperty(sorted, key, {
+            value: canonicalizeJson(rawChild, seen, depth + 1),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+      }
+      return sorted;
+    } finally {
+      seen.delete(value);
+    }
   }
   return value;
 }
