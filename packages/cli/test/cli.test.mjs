@@ -3106,6 +3106,47 @@ test('build reads reStructuredText files', (t) => {
   assert.equal(found.hits[0].source, 'docs/signals.rst');
 });
 
+test('build refuses a notebook whose cells cannot be inspected', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-cells-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'docs'));
+  writeFileSync(path.join(cwd, 'docs', 'a.ipynb'), '"notebook"');
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: './docs' }],
+      output: { path: './out.knolo' },
+    })
+  );
+  // JSON cannot hold such values, so this gives them to the reader.
+  const setup = `
+    const { proxy, revoke } = Proxy.revocable([], {});
+    revoke();
+    const notebooks = {
+      throws: { nbformat: 4, get cells() { throw new Error('no cells'); } },
+      revoked: { nbformat: 4, cells: proxy },
+    };
+    const parse = JSON.parse;
+    JSON.parse = (text, ...rest) =>
+      text === '"notebook"' ? notebooks[process.env.CELLS] : parse(text, ...rest);
+  `;
+  for (const CELLS of ['throws', 'revoked']) {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        `data:text/javascript,${encodeURIComponent(setup)}`,
+        cliPath,
+        'build',
+      ],
+      { cwd, encoding: 'utf8', env: { ...process.env, CELLS } }
+    );
+    assert.equal(status, 1);
+    assert.match(stderr, /a\.ipynb is not a version 4 Jupyter notebook/);
+  }
+});
+
 test('build names a notebook it cannot read', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-bad-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

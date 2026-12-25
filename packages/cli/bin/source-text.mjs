@@ -19,11 +19,11 @@ function notebookText(content, name) {
   let notebook;
   try {
     notebook = JSON.parse(content.replace(/^\uFEFF/u, ''));
+    if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells))
+      throw unreadable();
   } catch {
     throw unreadable();
   }
-  if (notebook?.nbformat !== 4 || !Array.isArray(notebook.cells))
-    throw unreadable();
   const { language_info: info, kernelspec } = notebook.metadata ?? {};
   const named = info?.name ?? kernelspec?.language;
   const language = /^[\w+#.-]+$/u.test(named ?? '') ? named : '';
