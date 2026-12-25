@@ -10,9 +10,13 @@ import {
 import { CodeImageError } from './errors.js';
 import {
   PYTHON_CHUNKER,
+  GO_CHUNKER,
+  JAVA_CHUNKER,
+  RUST_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,
   type CodeChunk,
+  type SkippedFile,
 } from './scan.js';
 
 export const PACK_NAME = 'workspace.knolo';
@@ -25,6 +29,8 @@ export type CodePin = {
   packDigest: string;
   docs: number;
   chunkers: string[];
+  /** Source files that the image does not hold. Absent when there are none. */
+  skipped?: SkippedFile[];
 };
 
 export type LoadedCodeImage = {
@@ -36,7 +42,8 @@ export type LoadedCodeImage = {
 
 export async function buildCodeImage(root: string): Promise<CodePin> {
   const resolved = path.resolve(root);
-  const chunks = await scanWorkspace(resolved);
+  const skipped: SkippedFile[] = [];
+  const chunks = await scanWorkspace(resolved, (file) => skipped.push(file));
   const bytes = await buildPack(
     chunks.map((chunk) => ({
       id: chunk.path,
@@ -51,7 +58,14 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     fileSha256: sha256(bytes),
     packDigest: packDigest(mountBytes(bytes)),
     docs: chunks.length,
-    chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
+    chunkers: [
+      PYTHON_CHUNKER,
+      RUST_CHUNKER,
+      GO_CHUNKER,
+      JAVA_CHUNKER,
+      typescriptChunkerId(),
+    ].sort(),
+    ...(skipped.length > 0 ? { skipped } : {}),
   };
   const directory = path.join(resolved, '.knolo');
   await mkdir(directory, { recursive: true });
@@ -164,8 +178,11 @@ function parsePin(text: string): CodePin {
   const chunkers = Object.hasOwn(record, 'chunkers')
     ? record.chunkers
     : undefined;
+  const skipped = Object.hasOwn(record, 'skipped') ? record.skipped : [];
   if (
     version !== 1 ||
+    !Array.isArray(skipped) ||
+    !skipped.every(isSkippedFile) ||
     typeof fileSha256 !== 'string' ||
     !SHA256_DIGEST_PATTERN.test(fileSha256) ||
     typeof packDigest !== 'string' ||
@@ -194,7 +211,21 @@ function parsePin(text: string): CodePin {
     packDigest,
     docs,
     chunkers: [...chunkers],
+    ...(skipped.length > 0
+      ? { skipped: skipped.map(({ path, error }) => ({ path, error })) }
+      : {}),
   };
+}
+
+function isSkippedFile(value: unknown): value is SkippedFile {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.hasOwn(value, 'path') &&
+    Object.hasOwn(value, 'error') &&
+    typeof (value as SkippedFile).path === 'string' &&
+    typeof (value as SkippedFile).error === 'string'
+  );
 }
 
 async function writeAtomic(filePath: string, bytes: Uint8Array): Promise<void> {
