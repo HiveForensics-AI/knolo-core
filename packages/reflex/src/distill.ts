@@ -584,15 +584,51 @@ function compareBytes(left: string, right: string): number {
 }
 
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
 }
 
 function ownValue(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+function isErrorBrand(value: object): boolean {
+  const errorIsError = (Error as { isError?: (v: unknown) => boolean }).isError;
+  if (typeof errorIsError === 'function') {
+    try {
+      return errorIsError(value);
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (hasOwn(value, Symbol.toStringTag)) {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    if (isErrorBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function snapshotDenseArray(
@@ -600,8 +636,15 @@ function snapshotDenseArray(
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
-  const length = value.length;
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error(nonArrayError);
+  }
+  if (!isArr) throw new Error(nonArrayError);
+  const arr = value as unknown[];
+  const length = arr.length;
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
@@ -612,10 +655,10 @@ function snapshotDenseArray(
   }
   const out: unknown[] = [];
   for (let index = 0; index < length; index++) {
-    if (!hasOwn(value, index)) throw new Error(sparseError);
-    out.push(value[index]);
+    if (!hasOwn(arr, index)) throw new Error(sparseError);
+    out.push(arr[index]);
   }
-  if (value.length !== length) throw new Error(sparseError);
+  if (arr.length !== length) throw new Error(sparseError);
   return out;
 }
 

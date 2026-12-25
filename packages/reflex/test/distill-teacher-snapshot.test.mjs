@@ -202,6 +202,24 @@ test('validateReflexTeacherRecordV1 and distillReflexBehaviorV1 ignore inherited
     /Invalid Reflex teacher record schema/
   );
 
+  const strippedError = Object.assign(new Error('boom'), valid);
+  Object.setPrototypeOf(strippedError, null);
+  assert.throws(
+    () => validateReflexTeacherRecordV1(strippedError),
+    /Invalid Reflex teacher record\./
+  );
+
+  const taggedStrippedError = Object.assign(new Error('boom'), valid);
+  Object.defineProperty(taggedStrippedError, Symbol.toStringTag, {
+    value: 'Object',
+    enumerable: false,
+  });
+  Object.setPrototypeOf(taggedStrippedError, null);
+  assert.throws(
+    () => validateReflexTeacherRecordV1(taggedStrippedError),
+    /Invalid Reflex teacher record\./
+  );
+
   const inheritedProvenance = makeRecord({
     provenance: Object.create(provenance),
   });
