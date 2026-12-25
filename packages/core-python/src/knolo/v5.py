@@ -590,6 +590,16 @@ def _read_segment(data: bytes, offset: int) -> dict[str, Any]:
 
 _VQF_CODEC_VERSION = 1
 _VQF_OBJECT_SOURCE_SPANS_FLAG = 1
+# "sha256-" + 64 hex digits is a 71-byte CBOR text string with a 2-byte head.
+_VQF_LOGICAL_DIGEST_SIZE = 73
+
+
+def _vqf_logical_length(payload: bytes) -> int:
+    # Core rejects a declared logical payload over the segment limit before decoding.
+    logical_length = int.from_bytes(payload[8:16], "little")
+    if logical_length > _MAX_SEGMENT_SIZE:
+        raise InvalidKnowledgeImageError("VQF logical payload exceeds the segment limit")
+    return logical_length
 
 
 def _vuf_read(data: bytes, offset: int) -> tuple[int, int]:
@@ -623,7 +633,7 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
         raise InvalidKnowledgeImageError("unsupported VQF object envelope")
     if payload[6:8] != b"\x00\x00":
         raise InvalidKnowledgeImageError("unsupported VQF envelope flags")
-    logical_length = int.from_bytes(payload[8:16], "little")
+    logical_length = _vqf_logical_length(payload)
     body_length = int.from_bytes(payload[16:24], "little")
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
@@ -649,6 +659,7 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
             raise InvalidKnowledgeImageError("VQF blob table is not sorted")
     object_count, offset = _vuf_read(body, offset)
     records = []
+    minimum_logical = 0
     for _ in range(object_count):
         ordinal, offset = _vuf_read(body, offset)
         if ordinal >= len(digests):
@@ -671,6 +682,12 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
             raise InvalidKnowledgeImageError("invalid VQF object byte mode")
         meta_raw, offset = _vuf_field(body, offset)
         extra_raw, offset = _vuf_field(body, offset)
+        # Records can reuse one blob, so the logical payload can dwarf the body.
+        # Each record carries its bytes and canonical meta verbatim, so this
+        # undercounts it: stop as soon as the declared length is exceeded.
+        minimum_logical += len(raw) + len(meta_raw)
+        if minimum_logical > logical_length:
+            raise InvalidKnowledgeImageError("VQF object records exceed the declared logical length")
         meta = _decode_canonical_cbor(meta_raw)
         extra = _decode_canonical_cbor(extra_raw)
         if not isinstance(meta, dict) or not isinstance(extra, dict) or any(key in {"id", "kind", "bytes", "meta"} for key in extra):
@@ -729,7 +746,7 @@ def _decode_vqf_event_envelope(payload: bytes) -> bytes:
         raise InvalidKnowledgeImageError("unsupported VQF event envelope")
     if payload[6:8] != b"\x00\x00":
         raise InvalidKnowledgeImageError("unsupported VQF envelope flags")
-    logical_length = int.from_bytes(payload[8:16], "little")
+    logical_length = _vqf_logical_length(payload)
     body_length = int.from_bytes(payload[16:24], "little")
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
@@ -745,11 +762,17 @@ def _decode_vqf_event_envelope(payload: bytes) -> bytes:
     strings = _decode_vqf_strings(string_table)
     event_count, offset = _vuf_read(body, offset)
     records = []
+    minimum_logical = 0
     for _ in range(event_count):
         version, offset = _vuf_read(body, offset)
         ordinal, offset = _vuf_read(body, offset)
         transaction_ordinal, offset = _vuf_read(body, offset)
         parent_count, offset = _vuf_read(body, offset)
+        # A one-byte digest ordinal becomes a 73-byte CBOR digest string. Count
+        # id, transactionId, target, payload, and parents before expanding them.
+        minimum_logical += _VQF_LOGICAL_DIGEST_SIZE * (4 + parent_count)
+        if minimum_logical > logical_length:
+            raise InvalidKnowledgeImageError("VQF event records exceed the declared logical length")
         parents = []
         for _ in range(parent_count):
             parent_ordinal, offset = _vuf_read(body, offset)
@@ -766,6 +789,9 @@ def _decode_vqf_event_envelope(payload: bytes) -> bytes:
                 raise InvalidKnowledgeImageError("invalid VQF digest ordinal")
         provenance_raw, offset = _vuf_field(body, offset)
         extra_raw, offset = _vuf_field(body, offset)
+        minimum_logical += len(provenance_raw)
+        if minimum_logical > logical_length:
+            raise InvalidKnowledgeImageError("VQF event records exceed the declared logical length")
         provenance = _decode_canonical_cbor(provenance_raw)
         extra = _decode_canonical_cbor(extra_raw)
         if not isinstance(provenance, dict) or not isinstance(extra, dict):
