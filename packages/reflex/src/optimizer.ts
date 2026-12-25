@@ -210,67 +210,127 @@ function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
 export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
-  if (
-    !problem ||
-    typeof problem !== 'object' ||
-    Array.isArray(problem) ||
-    !own(problem, 'atoms') ||
-    !Array.isArray(problem.atoms)
-  )
+  const rawAtoms = isRecordObject(problem)
+    ? ownField(problem, 'atoms')
+    : undefined;
+  if (!isRecordObject(problem) || !Array.isArray(rawAtoms))
     throw new Error('MRS atoms are required.');
-  if (
-    !own(problem, 'intercept') ||
-    typeof problem.intercept !== 'number' ||
-    !Number.isFinite(problem.intercept)
-  )
+  const intercept = ownField(problem, 'intercept');
+  if (typeof intercept !== 'number' || !Number.isFinite(intercept))
     throw new Error('MRS intercept must be finite.');
+  const successThreshold = ownField(problem, 'successThreshold');
   if (
-    !own(problem, 'successThreshold') ||
-    typeof problem.successThreshold !== 'number' ||
-    !Number.isFinite(problem.successThreshold) ||
-    !(problem.successThreshold > 0 && problem.successThreshold < 1)
+    typeof successThreshold !== 'number' ||
+    !Number.isFinite(successThreshold) ||
+    !(successThreshold > 0 && successThreshold < 1)
   )
     throw new Error('MRS success threshold must be between 0 and 1.');
+  const maxSearchAtoms = ownField(problem, 'maxSearchAtoms');
   if (
-    own(problem, 'maxSearchAtoms') &&
-    problem.maxSearchAtoms !== undefined &&
-    (typeof problem.maxSearchAtoms !== 'number' ||
-      !Number.isInteger(problem.maxSearchAtoms) ||
-      Object.is(problem.maxSearchAtoms, -0) ||
-      problem.maxSearchAtoms < 0 ||
-      problem.maxSearchAtoms > 30)
+    maxSearchAtoms !== undefined &&
+    (typeof maxSearchAtoms !== 'number' ||
+      !Number.isInteger(maxSearchAtoms) ||
+      Object.is(maxSearchAtoms, -0) ||
+      maxSearchAtoms < 0 ||
+      maxSearchAtoms > 30)
   )
     throw new Error('MRS maxSearchAtoms must be an integer between 0 and 30.');
   const ids = new Set<string>();
-  for (let i = 0; i < problem.atoms.length; i += 1) {
-    if (!own(problem.atoms, i))
-      throw new Error('MRS atoms must not be sparse.');
-    const atom = problem.atoms[i];
-    if (!atom || typeof atom !== 'object' || Array.isArray(atom))
-      throw new Error('MRS atom must be an object.');
-    if (
-      !own(atom, 'id') ||
-      typeof atom.id !== 'string' ||
-      !atom.id.trim() ||
-      ids.has(atom.id)
-    )
+  const atomsLen = rawAtoms.length;
+  for (let i = 0; i < atomsLen; i += 1) {
+    if (!own(rawAtoms, i)) throw new Error('MRS atoms must not be sparse.');
+    const atom = rawAtoms[i];
+    if (!isRecordObject(atom)) throw new Error('MRS atom must be an object.');
+    const atomId = ownField(atom, 'id');
+    if (typeof atomId !== 'string' || !atomId.trim() || ids.has(atomId))
       throw new Error('MRS atom IDs must be unique.');
+    const tokenCost = ownField(atom, 'tokenCost');
     if (
-      !own(atom, 'tokenCost') ||
-      typeof atom.tokenCost !== 'number' ||
-      !Number.isFinite(atom.tokenCost) ||
-      atom.tokenCost < 0 ||
-      Object.is(atom.tokenCost, -0)
+      typeof tokenCost !== 'number' ||
+      !Number.isFinite(tokenCost) ||
+      tokenCost < 0 ||
+      Object.is(tokenCost, -0)
     )
-      throw new Error(`Invalid token cost for MRS atom: ${atom.id}`);
-    if (
-      !own(atom, 'contribution') ||
-      typeof atom.contribution !== 'number' ||
-      !Number.isFinite(atom.contribution)
-    )
-      throw new Error(`Invalid contribution for MRS atom: ${atom.id}`);
-    ids.add(atom.id);
+      throw new Error(`Invalid token cost for MRS atom: ${atomId}`);
+    const contribution = ownField(atom, 'contribution');
+    if (typeof contribution !== 'number' || !Number.isFinite(contribution))
+      throw new Error(`Invalid contribution for MRS atom: ${atomId}`);
+    ids.add(atomId);
   }
   const requiredAtomIds = own(problem, 'requiredAtomIds')
     ? problem.requiredAtomIds
