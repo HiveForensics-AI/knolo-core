@@ -792,6 +792,15 @@ export class KnoloOpenClawService {
         'Knolo receipt returned entries are invalid.'
       );
     }
+    if (!receipt.returned.length) return;
+    const allowedIds = new Set<string>(
+      authorization.allowedHits.map((hit) => hit.objectId)
+    );
+    const evidence = new Map<string, Uint8Array>();
+    for (const object of mount.image.objects) {
+      if (allowedIds.has(object.id)) evidence.set(object.id, object.bytes);
+      if (evidence.size === allowedIds.size) break;
+    }
     for (const entry of receipt.returned) {
       if (
         !entry ||
@@ -805,36 +814,25 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      if (
-        !authorization.allowedHits.some(
-          (hit) => hit.objectId === entry.objectId
-        )
-      ) {
+      if (!allowedIds.has(entry.objectId)) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
           'Knolo receipt returned an unauthorized object.'
         );
       }
-      const object = mount.image.objects.find(
-        (candidate) => candidate.id === entry.objectId
-      );
+      const bytes = evidence.get(entry.objectId);
       if (
-        !object ||
+        !bytes ||
         entry.start < 0 ||
         entry.end < entry.start ||
-        entry.end > object.bytes.length
+        entry.end > bytes.length
       ) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      readExcerpt(
-        object.bytes,
-        entry.start,
-        entry.end,
-        this.#config.maxExcerptBytes
-      );
+      readExcerpt(bytes, entry.start, entry.end, this.#config.maxExcerptBytes);
     }
   }
 

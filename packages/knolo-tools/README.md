@@ -37,6 +37,11 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`verifyReceipt` resolves the allowed objects in one pass over the freshly
+mounted image, then checks each recorded byte range against its object.
+The lookup is local to that verification and does not cache evidence across
+calls.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
