@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   mkdirSync,
   existsSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -286,4 +287,58 @@ test('scaffolded chat route keeps surrogate pairs intact when truncating snippet
     process.chdir(previousCwd);
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('the README describes the generated app', async () => {
+  const packageDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+  );
+  const templateDir = path.join(packageDir, 'template');
+  const readme = readFileSync(path.join(packageDir, 'README.md'), 'utf8');
+
+  const tree = readme.match(/```\r?\nmy-app\/\r?\n([\s\S]*?)```/);
+  assert.ok(tree, 'the README has no file tree');
+  const folders = [];
+  const listed = [];
+  for (const line of tree[1].split(/\r?\n/).filter(Boolean)) {
+    const name = line.trim();
+    const depth = (line.length - name.length) / 2 - 1;
+    folders.length = depth;
+    if (name.endsWith('/')) folders.push(name.slice(0, -1));
+    else listed.push([...folders, name].join('/'));
+  }
+  const files = readdirSync(templateDir, {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path
+        .relative(templateDir, path.join(entry.parentPath, entry.name))
+        .replaceAll('\\', '/')
+        .replace(/^gitignore$/, '.gitignore')
+    );
+  assert.deepEqual(listed.sort(), files.sort());
+
+  const scripts = readme.match(/```json\r?\n([\s\S]*?)```/);
+  assert.deepEqual(
+    JSON.parse(scripts[1]).scripts,
+    JSON.parse(readFileSync(path.join(templateDir, 'package.json'), 'utf8'))
+      .scripts
+  );
+
+  const example = readme.match(
+    /query\(pack, '([^']+)', \{ namespace: 'docs', topK: 4 \}\)/
+  );
+  assert.ok(example, 'the README has no example query');
+  const { buildPack, mountPack, query } = await import('@knolo/core');
+  const docs = readdirSync(path.join(templateDir, 'docs')).map((name) => ({
+    id: name,
+    namespace: 'docs',
+    text: readFileSync(path.join(templateDir, 'docs', name), 'utf8'),
+  }));
+  const pack = await mountPack({ src: await buildPack(docs) });
+  const hits = query(pack, example[1], { namespace: 'docs', topK: 4 });
+  assert.equal(hits[0]?.source, 'citations.md');
 });
