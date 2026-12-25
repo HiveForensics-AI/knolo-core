@@ -304,9 +304,6 @@ function parseScalar(text: string, line: number): unknown {
     if (!Number.isSafeInteger(value)) {
       throw new YamlError('CEG_LIMIT_EXCEEDED', String(line), 'Integer is outside the safe integer range.');
     }
-    if (Object.is(value, -0)) {
-      throw new YamlError('CEG_PARSE', String(line), 'Negative zero integer is not allowed.');
-    }
     return value;
   }
   if (text.includes('\u0000') || hasLoneSurrogateYaml(text)) {

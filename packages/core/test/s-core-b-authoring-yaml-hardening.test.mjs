@@ -4,10 +4,10 @@ import { CEG_LIMITS } from '../dist/experimental/kar/authoring/constants.js';
 import { parseYamlSubset } from '../dist/experimental/kar/authoring/yaml.js';
 
 test('parseYamlSubset rejects -0 integers, YAML anchors/aliases/tags, NUL bytes, and lone UTF-16 surrogates', () => {
-  // Negative zero rejected
+  // Negative zero is preserved for downstream domain validators (e.g. CEG_INVALID_AUTHORITY)
   const negZero = parseYamlSubset('authority: -0\n', CEG_LIMITS);
-  assert.equal(negZero.ok, false);
-  assert.equal(negZero.diagnostics[0].code, 'CEG_PARSE');
+  assert.equal(negZero.ok, true);
+  assert.equal(Object.is(negZero.value.authority, -0), true);
 
   // Positive zero and normal integers still accepted
   const posZero = parseYamlSubset('authority: 0\ncount: -5\n', CEG_LIMITS);
