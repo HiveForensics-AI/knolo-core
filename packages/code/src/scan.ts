@@ -46,11 +46,22 @@ export type CodeChunk = {
   signature: string;
 };
 
+/** A source file that breaks a per-file limit, and the code of that limit. */
+export type SkippedFile = { path: string; error: string };
+
 export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
 
-export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
+/**
+ * Read every source file below `root`. A file that is too large, is not UTF-8,
+ * or has too many chunks stops the scan, unless `onSkip` is given: then that
+ * file is reported and left out. A scan that would leave out every file fails.
+ */
+export async function scanWorkspace(
+  root: string,
+  onSkip?: (file: SkippedFile) => void
+): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
   const realRoot = await realpath(resolved);
   const files = await collectFiles(resolved, realRoot);
@@ -60,46 +71,57 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       'No TypeScript, JavaScript, or Python files were found.'
     );
   }
+  let firstSkip: CodeImageError | undefined;
+  const skip = (file: string, error: CodeImageError) => {
+    if (!onSkip) throw error;
+    firstSkip ??= error;
+    onSkip({ path: file, error: error.code });
+  };
   const chunks: CodeChunk[] = [];
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
     const info = await stat(file);
     if (info.size > MAX_FILE_BYTES) {
-      throw new CodeImageError(
-        'CODE_FILE_TOO_LARGE',
-        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
-      );
+      skip(relative, fileTooLarge(relative));
+      continue;
     }
     const bytes = await readFile(file);
     if (bytes.byteLength > MAX_FILE_BYTES) {
-      throw new CodeImageError(
-        'CODE_FILE_TOO_LARGE',
-        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
-      );
+      skip(relative, fileTooLarge(relative));
+      continue;
     }
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      throw new CodeImageError(
-        'CODE_INVALID_UTF8',
-        `${relative} is not valid UTF-8.`
+      skip(
+        relative,
+        new CodeImageError(
+          'CODE_INVALID_UTF8',
+          `${relative} is not valid UTF-8.`
+        )
       );
+      continue;
     }
     const extracted =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
-      throw new CodeImageError(
-        'CODE_TOO_MANY_CHUNKS',
-        `${relative} has more than ${MAX_CHUNKS_PER_FILE} chunks.`
+      skip(
+        relative,
+        new CodeImageError(
+          'CODE_TOO_MANY_CHUNKS',
+          `${relative} has more than ${MAX_CHUNKS_PER_FILE} chunks.`
+        )
       );
+      continue;
     }
     chunks.push(...extracted);
     chunks.push(structureChunk(relative, text, extracted));
   }
+  if (chunks.length === 0 && firstSkip) throw firstSkip;
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
   if (chunks.length > MAX_DOCS) {
@@ -109,6 +131,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
     );
   }
   return chunks;
+}
+
+function fileTooLarge(relative: string): CodeImageError {
+  return new CodeImageError(
+    'CODE_FILE_TOO_LARGE',
+    `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
+  );
 }
 
 async function collectFiles(root: string, realRoot: string): Promise<string[]> {
