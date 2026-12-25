@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -371,4 +372,61 @@ test('collectRegistryList and describeRegistryListPages reject path traversal se
   const ok = await collectRegistryList(base);
   assert.deepEqual(ok.items, []);
   assert.equal(fetchCalls, 1);
+});
+
+function runFailing(command, args, cwd) {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      { cwd, encoding: 'utf8', timeout: 20_000, env: { ...process.env, HOME: cwd, USERPROFILE: cwd } },
+      (error, stdout, stderr) => resolve({ status: error?.code ?? 0, signal: error?.signal ?? null, stdout, stderr })
+    );
+  });
+}
+
+test('a registry error after an earlier response exits 1 with its message', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-registry-error-'));
+  const server = createServer((request, response) => {
+    const found = request.url.endsWith('/refund-policy');
+    response.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(found ? infoBody('1.0.0', PIN) : { error: 'Pack not found' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  writeLock(
+    cwd,
+    {
+      'acme/refund-policy': { version: '1.0.0', sha256: PIN },
+      'acme/removed-pack': { version: '1.0.0', sha256: PIN },
+    },
+    `http://127.0.0.1:${server.address().port}`
+  );
+
+  const result = await runFailing(process.execPath, [cliPath, 'outdated'], cwd);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr, 'knolo: Pack not found\n');
+});
+
+test('a failed command flushes its message and does not wait for open handles', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-open-handle-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = `
+    setInterval(() => {}, 1000);
+    process.stderr.cork();
+    await import(${JSON.stringify(pathToFileURL(cliPath).href)});
+    process.stderr.uncork();
+  `;
+  const result = await runFailing(
+    process.execPath,
+    ['--input-type=module', '-e', script, cliPath, 'outdated'],
+    cwd
+  );
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /knolo\.lock\.json is missing/);
 });

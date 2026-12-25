@@ -2251,7 +2251,11 @@ async function main() {
     );
     if (global.debug && error instanceof Error && error.stack)
       console.error(error.stack);
-    process.exit(error?.exitCode ?? 1);
+    // Let pending output and closing sockets finish. Calling process.exit() here
+    // aborts Node 24 on Windows when a request has just completed. The timer
+    // only fires when the failed command left something open, such as a watcher.
+    process.exitCode = error?.exitCode ?? 1;
+    setTimeout(() => process.exit(), 1000).unref();
   }
 }
 
