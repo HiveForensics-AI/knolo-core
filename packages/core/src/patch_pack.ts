@@ -1,3 +1,4 @@
+import { withPatchOpReason } from './patch_op_problem.js';
 import { createPackFingerprint } from './semantic/sidecar.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import type { BuildInputDoc } from './builder.js';
@@ -141,7 +142,7 @@ export function createPatchPack(
 
 export function appendPatch(pack: PatchPack, op: PatchOpV1): PatchPack {
   const current = normalizePatchPack(pack);
-  const nextOp = normalizePatchOp(op);
+  const nextOp = withPatchOpReason(op, 'op', () => normalizePatchOp(op));
   return {
     version: 1,
     baseFingerprint: current.baseFingerprint,
@@ -211,7 +212,9 @@ function normalizePatchPack(input: unknown): PatchPack {
     );
   }
   const ops = snapshotDenseArray(rawOps, 'Invalid patch pack ops')
-    .map(normalizePatchOp)
+    .map((op, index) =>
+      withPatchOpReason(op, `ops[${index}]`, () => normalizePatchOp(op))
+    )
     .sort(comparePatchOps);
   return { version: 1, baseFingerprint, ops };
 }
