@@ -330,6 +330,10 @@ knolo v5 query ./dist/knowledge.v5 \
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
 
+When a V5 query has no hits, both commands skip loading objects for display.
+`--json` still includes the empty hit list and `--receipt` still writes the
+verified query result for `knolo explain`.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.

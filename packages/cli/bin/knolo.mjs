@@ -1191,15 +1191,20 @@ async function cmdQuery(core, args) {
 }
 
 async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
-  const image = core.mountKnowledgeImageV5(bytes);
-  const result = core.queryKnowledgeImageV5(image, expression);
+  const result = core.queryKnowledgeImageV5(bytes, expression);
   if (opts.receipt) {
     writeFileSync(
       path.resolve(process.cwd(), opts.receipt),
       `${JSON.stringify(result, null, 2)}\n`
     );
   }
-  const objects = new Map(image.objects.map((object) => [object.id, object]));
+  const objects = new Map(result.hits.map((hit) => [hit.objectId, null]));
+  if (objects.size) {
+    const image = core.mountKnowledgeImageV5(bytes);
+    for (const object of image.objects) {
+      if (objects.has(object.id)) objects.set(object.id, object);
+    }
+  }
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
     const text = object
