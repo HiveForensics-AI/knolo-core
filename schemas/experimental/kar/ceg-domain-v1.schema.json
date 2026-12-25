@@ -9,7 +9,12 @@
   "properties": {
     "format": { "const": "ceg-domain-1" },
     "id": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "version": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "version": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 200 },
+        { "type": "integer", "minimum": 0 }
+      ]
+    },
     "description": { "type": "string", "maxLength": 2000 },
     "conceptKinds": {
       "type": "array",
@@ -86,7 +91,7 @@
     "rule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "autoAccept", "kind"],
+      "required": ["id", "kind"],
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 200 },
         "autoAccept": { "type": "boolean" },
