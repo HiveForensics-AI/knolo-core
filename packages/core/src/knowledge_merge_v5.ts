@@ -127,7 +127,12 @@ export function verifyKnowledgeMergePlanV5(plan: KnowledgeMergePlanV1): void {
   validateIds(plan.localOnlyEventIds);
   validateIds(plan.remoteOnlyEventIds);
   for (const conflict of plan.conflicts) {
-    if (!['event-target', 'commit-field', 'view'].includes(conflict.kind) || !conflict.key || !conflict.local.length || !conflict.remote.length || (conflict.ancestor !== null && !isDigest(conflict.ancestor))) throw new Error('Malformed V5 merge conflict.');
+    const validSides =
+      conflict.kind === 'view'
+        ? (conflict.local.length > 0 && conflict.remote.length > 0) ||
+          (conflict.ancestor !== null && (conflict.local.length > 0) !== (conflict.remote.length > 0))
+        : conflict.local.length > 0 && conflict.remote.length > 0;
+    if (!['event-target', 'commit-field', 'view'].includes(conflict.kind) || !conflict.key || !validSides || (conflict.ancestor !== null && !isDigest(conflict.ancestor))) throw new Error('Malformed V5 merge conflict.');
     validateIds(conflict.local);
     validateIds(conflict.remote);
   }
@@ -223,14 +228,18 @@ function commitFieldConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5,
   });
 }
 
+function ownView(views: Record<string, Digest>, key: string): Digest | undefined {
+  return Object.prototype.hasOwnProperty.call(views, key) ? views[key] : undefined;
+}
+
 function viewConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5): KnowledgeMergeConflictV1[] {
   const keys = [...new Set([...Object.keys(ancestor.commit.views), ...Object.keys(local.commit.views), ...Object.keys(remote.commit.views)])].sort(compareUtf8);
   return keys.flatMap((key) => {
     const base = ownView(ancestor.commit.views, key);
     const left = ownView(local.commit.views, key);
     const right = ownView(remote.commit.views, key);
-    if (left === undefined || right === undefined || left === base || right === base || left === right) return [];
-    return [{ kind: 'view' as const, key, ancestor: base ?? null, local: [left], remote: [right] }];
+    if (left === base || right === base || left === right) return [];
+    return [{ kind: 'view' as const, key, ancestor: base ?? null, local: left === undefined ? [] : [left], remote: right === undefined ? [] : [right] }];
   });
 }
 
@@ -276,12 +285,11 @@ function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancesto
     const localValue = ownView(local.commit.views, key);
     const remoteValue = ownView(remote.commit.views, key);
     const ancestorValue = ownView(ancestor.commit.views, key);
-    let selected = localValue;
-    if (localValue === undefined) selected = remoteValue;
-    else if (remoteValue === undefined) selected = localValue;
+    let selected: Digest | undefined;
+    if (localValue === remoteValue) selected = localValue;
     else if (localValue === ancestorValue) selected = remoteValue;
-    else if (remoteValue === ancestorValue || localValue === remoteValue) selected = localValue;
-    else if (decisions.get(`view\0${key}`) === 'remote') selected = remoteValue;
+    else if (remoteValue === ancestorValue) selected = localValue;
+    else selected = decisions.get(`view\0${key}`) === 'remote' ? remoteValue : localValue;
     if (selected !== undefined) {
       Object.defineProperty(views, key, {
         configurable: true,
@@ -292,10 +300,6 @@ function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancesto
     }
   }
   return views;
-}
-
-function ownView(views: Record<string, Digest>, key: string): Digest | undefined {
-  return Object.prototype.hasOwnProperty.call(views, key) ? views[key] : undefined;
 }
 
 function onlyIds(ids: Digest[], excluded: Set<Digest>): Digest[] { return [...new Set(ids.filter((id) => !excluded.has(id)))].sort(compareUtf8); }

@@ -1,5 +1,11 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createKnowledgeImageV5 } from '../dist/index.js';
+import {
+  createKiteSession,
+  evaluateKiteSession,
+  verifyKiteCertificate,
+} from '../dist/kite/index.js';
 import { KiteError } from '../dist/kite/errors.js';
 import {
   certificateFromResult,
@@ -109,5 +115,55 @@ test('parseKiteCertificate enforces plain records, calendar dates, sha256 roots,
       { verdict: 'BOUND_EXCEEDED', baseWorld: 'SUPPORTED_CLOSED', invarianceRoot: 'sha256-' + 'b'.repeat(64) }
     ),
     null
+  );
+});
+
+test('a certificate issued with an asOf in years 0000-0099 verifies', async () => {
+  const image = createKnowledgeImageV5({
+    actor: 'kite-test',
+    sequence: 1,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('The security policy forbids contractor access.\n'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+  const contract = {
+    format: 'knolo-kite-contract-1',
+    question: 'Can contractor A access production?',
+    obligations: [{ id: 'policy', kind: 'authority', term: 'security policy' }],
+  };
+  const rules = {
+    format: 'knolo-kite-rules-1',
+    proposition: 'contractor access',
+    support: [],
+    oppose: ['policy'],
+    require: [],
+    conflicts: [],
+    completeness: [],
+  };
+  for (const asOf of ['0050-06-15', '0099-12-31']) {
+    const session = createKiteSession({ image: image.bytes, contract, rules });
+    const result = await evaluateKiteSession(session, { asOf });
+    assert.equal(result.certificate.asOf, asOf);
+    const verified = await verifyKiteCertificate({
+      image: image.bytes,
+      contract,
+      rules,
+      asOf,
+      certificate: result.certificate,
+    });
+    assert.equal(verified.ok, true, JSON.stringify(verified));
+  }
+  assert.equal(
+    parseKiteCertificate({ ...makeValidCert(), asOf: '0000-02-29' }).asOf,
+    '0000-02-29'
+  );
+  assert.throws(
+    () => parseKiteCertificate({ ...makeValidCert(), asOf: '0050-02-29' }),
+    (err) =>
+      err instanceof KiteError && err.code === 'KITE_CERTIFICATE_MISMATCH'
   );
 });

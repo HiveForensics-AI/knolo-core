@@ -176,6 +176,9 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
+  not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
@@ -187,6 +190,10 @@ operational guides for Knolo.
   process does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. Bind mcpo to localhost and set an API key. A missing config fails
   closed.
+- [Kimi Code](integrations/kimi-code.md) — a `mcpServers.knolo` entry in
+  `~/.kimi-code/mcp.json` or `.kimi-code/mcp.json` for Kimi Code CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  command. A missing config fails closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. The config and the pinned image must be readable inside the sandbox.
@@ -195,6 +202,9 @@ operational guides for Knolo.
   port. `@knolo/mcp@0.2.6` is the published command. A missing config fails
   closed.
 - [Zed](integrations/zed.md) — a local stdio server for Zed. The server does
+  not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  config fails closed.
+- [Warp](integrations/warp.md) — a local stdio server for Warp. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
 - [Vercel AI SDK](integrations/ai-sdk.md) — `@knolo/ai-sdk` tools over
@@ -209,6 +219,10 @@ operational guides for Knolo.
   status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
   is not a search result. `n8n-nodes-knolo@0.1.2` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
+- [Mistral Vibe](integrations/mistral-vibe.md) — a `[[mcp_servers]]` entry in
+  `~/.vibe/config.toml` or `.vibe/config.toml` for the Mistral Vibe CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  command. A missing config fails closed.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
   the existing read-only MCP server in one process. npm `latest` is `0.1.4`

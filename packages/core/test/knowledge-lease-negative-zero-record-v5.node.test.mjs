@@ -22,8 +22,13 @@ test('V5 writer lease rejects a stored record whose issuedAt is negative zero', 
       ttlMs: 60_000,
       now: () => 0,
     });
-    rewriteField(leasePath, 'issuedAt', '-0');
-    assert.throws(() => lease.assertActive(), /Malformed V5 writer lease/);
+    try {
+      rewriteField(leasePath, 'issuedAt', '-0');
+      assert.throws(() => lease.assertActive(), /Malformed V5 writer lease/);
+    } finally {
+      // Even a failed release closes the record handle before Windows removes the directory.
+      assert.throws(() => lease.release(), /Malformed V5 writer lease/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -37,8 +42,12 @@ test('V5 writer lease still accepts a stored record whose issuedAt is a real zer
       ttlMs: 60_000,
       now: () => 0,
     });
-    rewriteField(leasePath, 'issuedAt', '0');
-    assert.doesNotThrow(() => lease.assertActive());
+    try {
+      rewriteField(leasePath, 'issuedAt', '0');
+      assert.doesNotThrow(() => lease.assertActive());
+    } finally {
+      lease.release();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

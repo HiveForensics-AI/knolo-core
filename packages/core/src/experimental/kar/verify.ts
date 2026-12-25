@@ -45,11 +45,13 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
   'source'
@@ -71,7 +73,18 @@ const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
   DataView.prototype,
   'buffer'
 )?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
 const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
 
 type ReadFieldResult =
   | { ok: true; present: boolean; value: unknown }
@@ -93,6 +106,22 @@ function readOwnField(record: object, key: string): ReadFieldResult {
 }
 
 function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
   try {
     REFLECT_APPLY(DATE_GET_TIME, value, []);
     return true;
@@ -122,6 +151,12 @@ function hasBuiltinBrand(value: object): boolean {
     return true;
   } catch {
     // not WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not Promise
   }
   if (REGEXP_SOURCE) {
     try {
@@ -164,12 +199,28 @@ function hasBuiltinBrand(value: object): boolean {
       // not DataView
     }
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not FinalizationRegistry
+    }
+  }
   for (const fn of [
     STRING_VALUE_OF,
     NUMBER_VALUE_OF,
     BOOLEAN_VALUE_OF,
     SYMBOL_VALUE_OF,
-    BIGINT_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
     try {
       REFLECT_APPLY(fn, value, []);
@@ -178,7 +229,6 @@ function hasBuiltinBrand(value: object): boolean {
       // not boxed primitive
     }
   }
-  if (value instanceof Error) return true;
   return false;
 }
 
@@ -190,9 +240,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (proto !== Object.prototype && proto !== null) {
       const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
       if (grandProto !== null) return false;
-      if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-        return false;
-      }
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (hasBuiltinBrand(value)) return false;
     return true;
@@ -273,6 +321,14 @@ export function verifyKarProjection(
   result: unknown
 ): KarVerification {
   const actual = evaluateKarProjection(image, graph, proposition, plan);
+  if (!isPlainRecord(result)) {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_INVALID',
+      reason: 'The claimed result is not a KAR certificate.',
+      status: actual.status,
+    };
+  }
   let claimed: KarResult | null;
   try {
     claimed = certificateOf(result);
@@ -497,21 +553,25 @@ function compareClaim(
 
 function mismatchReason(actual: KarResult, claimed: KarResult): string {
   for (const field of RESULT_FIELDS) {
+    const claimedFieldRead = readOwnField(claimed, field);
+    if (!claimedFieldRead.ok) {
+      return `field mismatch ${field}`;
+    }
     const actualField = safeCanonicalize(actual[field]);
-    const claimedField = safeCanonicalize(claimed[field]);
+    const claimedField = safeCanonicalize(claimedFieldRead.value);
     if (actualField.ok && claimedField.ok && actualField.value === claimedField.value) {
       continue;
     }
-    if (field === 'roots' && isPlainRecord(claimed.roots)) {
+    if (field === 'roots' && isPlainRecord(claimedFieldRead.value)) {
       for (const root of ROOT_FIELDS) {
-        const claimedRoot = readOwnField(claimed.roots, root);
+        const claimedRoot = readOwnField(claimedFieldRead.value, root);
         if (!claimedRoot.ok || actual.roots[root] !== claimedRoot.value) {
           return `root mismatch ${root}`;
         }
       }
     }
     if (field === 'status') {
-      return `status ${actual.status} did not match ${claimed.status}`;
+      return `status ${actual.status} did not match ${String(claimedFieldRead.value)}`;
     }
     return `field mismatch ${field}`;
   }

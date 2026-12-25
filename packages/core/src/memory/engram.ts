@@ -55,6 +55,14 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -76,6 +84,11 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [SET_HAS, [undefined]],
   [WEAK_MAP_HAS, [WEAK_PROBE]],
   [WEAK_SET_HAS, [WEAK_PROBE]],
+  ...(WEAK_REF_DEREF ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>) : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<[Function, unknown[]]>)
+    : []),
+  [PROMISE_THEN, [NOOP, NOOP]],
   [STRING_VALUE_OF, []],
   [NUMBER_VALUE_OF, []],
   [BOOLEAN_VALUE_OF, []],

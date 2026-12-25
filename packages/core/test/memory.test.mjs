@@ -122,6 +122,42 @@ test('memory logs merge deterministically and replay idempotently', () => {
   assert.deepEqual(mergedA, mergedB);
 });
 
+test('replaying merged logs keeps labels and links made on a slower clock', () => {
+  // Alice's clock runs ahead, so Bob's edits sort before her remember op.
+  const alice = remember(createCortex({ actor: 'alice', now: () => 12_000 }), {
+    kind: 'note',
+    text: 'Deploy on Friday',
+    labels: ['ops'],
+  });
+  const id = alice.memory.id;
+  const labeled = labelMemory(
+    createCortex({ actor: 'bob', now: () => 10_000, log: alice.cortex.log }),
+    id,
+    'urgent'
+  );
+  const bob = linkMemories(labeled.cortex, id, 'incident-7', 'mentions');
+  const expected = bob.cortex.memories;
+  assert.deepEqual(expected[0].labels, ['ops', 'urgent']);
+  assert.equal(expected[0].links.length, 1);
+
+  // Both logs hold Alice's remember op, so the merged log can repeat it.
+  for (const merged of [
+    mergeMemoryLogs(bob.cortex.log, alice.cortex.log),
+    mergeMemoryLogs(alice.cortex.log, bob.cortex.log),
+    appendMemoryOp(bob.cortex.log, alice.op),
+  ]) {
+    const received = deserializeMemoryLog(serializeMemoryLog(merged));
+    assert.deepEqual(applyMemoryLog(received), expected);
+  }
+
+  // A forget op still removes the memory together with those edits.
+  const forgotten = forget(bob.cortex, id, { ts: 13_000 });
+  assert.deepEqual(
+    applyMemoryLog(mergeMemoryLogs(forgotten.cortex.log, bob.cortex.log)),
+    []
+  );
+});
+
 test('cortex writes are immutable and append-only', () => {
   const cortex = createCortex({ actor: 'alice', now: makeClock() });
   const remembered = remember(cortex, {

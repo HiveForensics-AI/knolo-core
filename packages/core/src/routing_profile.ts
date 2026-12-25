@@ -46,6 +46,13 @@ const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_REGISTRY_PROBE: object = {};
 const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
@@ -132,6 +139,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return false;
   } catch {
     /* not a Promise */
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_REGISTRY_PROBE);
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   if (hasErrorBrand(value)) return false;
   if (OBJECT_TO_STRING.call(value) === '[object Arguments]') return false;
