@@ -31,7 +31,7 @@ class DataFlashTests(unittest.TestCase):
             yield msg("MSG", TimeUS=3, Message="Failsafe")
 
         kept = list(extract_dataflash.iter_relevant(source()))
-        self.assertEqual([item["type"] for item in kept], ["ARM"])
+        self.assertEqual([item["type"] for item in kept], ["ARM", "MSG"])
         events = extract_dataflash.collect(extract_dataflash.iter_relevant(source()))
         self.assertEqual(pairs(events), [("arming", 1000, {"state": "armed"})])
 
@@ -145,6 +145,25 @@ class DataFlashTests(unittest.TestCase):
             ("arming", 8000, {"state": "disarmed"}),
         ])
         self.assertEqual(events[2]["text"], "NAV_STATE mode-4 at 5000 us.")
+
+    def test_mode_has_the_name_of_the_vehicle_in_the_log(self):
+        modes = {"Copter": {2: "ALT_HOLD", 11: "DRIFT"}, "Plane": {11: "RTL"}}
+
+        def names(*firmware):
+            events = extract_dataflash.collect([
+                *(msg("MSG", TimeUS=1000, Message=text) for text in firmware),
+                msg("MODE", TimeUS=2000, Mode=2),
+                msg("MODE", TimeUS=3000, Mode=11),
+                msg("MSG", TimeUS=4000, Message="Plane V1 ahead"),
+                msg("MODE", TimeUS=5000, Mode=11),
+                msg("MODE", TimeUS=6000, Mode=99),
+            ], modes)
+            return [event["fields"]["mode"] for event in events]
+
+        self.assertEqual(names("ArduCopter V4.6.3 (3fc7011a)"), ["alt-hold", "drift", "mode-99"])
+        self.assertEqual(names("APM:Copter V3.6.9 (6e4d8b8a)"), ["alt-hold", "drift", "mode-99"])
+        self.assertEqual(names("ArduPlane V4.6.3 (3fc7011a)"), ["mode-2", "rtl", "mode-99"])
+        self.assertEqual(names("Throttle armed", "Follow the Copter V4"), ["mode-2", "mode-11", "mode-99"])
 
     def test_schema_accepts_a_dataflash_document(self):
         import jsonschema

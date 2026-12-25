@@ -41,13 +41,13 @@ A failsafe event is recorded only from `vehicle_status.failsafe`. `failsafe_defe
 
 ### DataFlash fields
 
-`ARM.ArmState` emits `armed` when non-zero and `disarmed` when zero, including the first sample. `MODE` emits `mode-<Mode>`, or `mode-<ModeNum>` when `Mode` is absent. The number is not translated into a copter or plane name.
+`ARM.ArmState` emits `armed` when non-zero and `disarmed` when zero, including the first sample. `MODE` emits the name of the flight mode in lowercase, such as `rtl` or `alt-hold`. Each kind of vehicle has its own numbers: 11 is `rtl` for a plane and `drift` for a copter. The first line that ArduPilot writes into a log, such as `ArduCopter V4.6.3`, says which vehicle it is, and pymavlink has the names. A log without that line, or a number without a name, gives `mode-<number>`.
 
-`ERR` failsafe events use only these subsystems: 6 battery, 9 fence, 17 ekfinav, 20 adsb, 23 terrain, 26 sensors, 27 leak, 29 vibe, 31 deadreckon. A non-zero `ECode` asserts, also when the last failsafe of that subsystem was not cleared, because ArduPilot writes one record for each. Zero clears. An opening zero emits nothing. The name token is the lowercase enum name, such as `failsafe-fence`. Subsystems 5 (radio) and 8 (gcs) are link-loss and link-restored only, not a second failsafe. Compass, flight-mode, crash-check, GPS, and every other `ERR` are ignored. `MSG` text is ignored, including the word failsafe.
+`ERR` failsafe events use only these subsystems: 6 battery, 9 fence, 17 ekfinav, 20 adsb, 23 terrain, 26 sensors, 27 leak, 29 vibe, 31 deadreckon. A non-zero `ECode` asserts, also when the last failsafe of that subsystem was not cleared, because ArduPilot writes one record for each. Zero clears. An opening zero emits nothing. The name token is the lowercase enum name, such as `failsafe-fence`. Subsystems 5 (radio) and 8 (gcs) are link-loss and link-restored only, not a second failsafe. Compass, flight-mode, crash-check, GPS, and every other `ERR` are ignored. All other `MSG` text is ignored, including the word failsafe.
 
 `BAT` instance 0 emits `battery-threshold` level `low` when `RemPct` crosses below 20. Instance 1 is ignored. That threshold is producer policy, not an airworthiness limit.
 
-The reader keeps `ARM`, `MODE`, `ERR`, and `BAT` only. Other DataFlash messages, including IMU and actuator samples, are discarded while the file is scanned.
+The reader keeps `ARM`, `MODE`, `ERR`, `BAT`, and `MSG` only. Other DataFlash messages, including IMU and actuator samples, are discarded while the file is scanned.
 
 `python3 scripts/flight/test_extract_dataflash.py` checks that selection without installing pymavlink.
 
