@@ -373,3 +373,51 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+#[test]
+fn query_matches_typescript_tokenize_normalization() {
+    // Packs are built by the TypeScript core, whose normalize() applies
+    // NFKD, strips combining marks, and keeps hyphens inside tokens. The
+    // Rust query side must produce the same terms or lexicon entries such
+    // as "well-known" and "cafe" (from "café") can never be found.
+    let meta = br#"{"version":3,"stats":{"docs":2,"blocks":2,"terms":4,"avgBlockLen":2}}"#;
+    let lexicon = br#"[["well-known",1],["cafe",2],["file",3],["istanbul",4]]"#;
+    let postings: Vec<u32> = vec![
+        1, 1, 1, 0, 0,
+        2, 1, 2, 0, 0,
+        3, 1, 3, 0, 0,
+        4, 1, 4, 0, 0,
+    ];
+    let blocks = "[{\"text\":\"well-known café ﬁle İstanbul\",\"namespace\":\"docs alpha\"},{\"text\":\"other\",\"namespace\":\"guides\"}]";
+
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for p in &postings {
+        bytes.extend_from_slice(&p.to_le_bytes());
+    }
+    push_section(&mut bytes, blocks.as_bytes());
+
+    let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
+    for q in ["well-known", "Well-Known", "café", "CAFÉ", "cafe\u{301}", "ﬁle", "İstanbul"] {
+        let hits = query(&pack, q, QueryOptions::default());
+        assert_eq!(
+            hits.iter().map(|hit| hit.block_id).collect::<Vec<_>>(),
+            vec![0],
+            "query {q:?} must find block 0"
+        );
+    }
+
+    // Namespace/source filters use the same normalize() in TypeScript:
+    // "Docs.Alpha" normalizes to "docs alpha".
+    let hits = query(
+        &pack,
+        "café",
+        QueryOptions {
+            namespace: Some(vec!["Docs.Alpha".to_string()]),
+            ..Default::default()
+        },
+    );
+    assert_eq!(hits.iter().map(|hit| hit.block_id).collect::<Vec<_>>(), vec![0]);
+}
