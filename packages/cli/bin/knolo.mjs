@@ -35,6 +35,7 @@ import {
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
+import { searchKnowledgeImageV5 } from './v5-search.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -299,7 +300,7 @@ ${describeRegistryListPages('packs')}
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
     build: 'Usage: knolo build',
     query:
-      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
+      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs and V5 images accept plain questions. V5 images also accept bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
@@ -1129,11 +1130,15 @@ async function cmdQuery(core, args) {
   const packBuffer = readFileSync(packPath);
   const bytes = Uint8Array.from(packBuffer);
   if (core.isKnowledgeImageV5?.(bytes)) {
-    if (opts.k !== undefined)
+    const isEql = /^from\s/iu.test(question);
+    if (isEql && opts.k !== undefined)
       throw createError(
         'V5 queries use EQL LIMIT. Put LIMIT in the query instead of --k.'
       );
-    return await cmdQueryV5(core, bytes, packPath, question, opts);
+    const search = isEql
+      ? undefined
+      : (image) => searchKnowledgeImageV5(core, image, question, topK);
+    return await cmdQueryV5(core, bytes, packPath, question, opts, search);
   }
   const kb = await mountPackFromBytes(core, bytes);
   const receiptResult =
@@ -1194,9 +1199,11 @@ async function cmdQuery(core, args) {
   });
 }
 
-async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
+async function cmdQueryV5(core, bytes, imagePath, expression, opts, search) {
   const image = core.mountKnowledgeImageV5(bytes);
-  const result = core.queryKnowledgeImageV5(image, expression);
+  const result = search
+    ? search(image)
+    : core.queryKnowledgeImageV5(image, expression);
   if (opts.receipt) {
     writeFileSync(
       path.resolve(process.cwd(), opts.receipt),

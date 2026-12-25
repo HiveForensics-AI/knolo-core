@@ -319,16 +319,22 @@ knolo diff old.knolo new.knolo
 ```
 
 `knolo build` produces a V4 pack, so its natural-language query and receipt
-contract applies to that artifact. V5 images are verified Knowledge Images and
-use bounded EQL with roots-bound query results:
+contract applies to that artifact. V5 images are verified Knowledge Images with
+roots-bound query results. Ask them a plain question or use bounded EQL:
 
 ```bash
+knolo query "How do refunds work?" --pack ./dist/knowledge.v5 --k 5
 knolo query 'FROM chunk SEARCH "billing" LIMIT 5' \
   --pack ./dist/knowledge.v5 --json --receipt ./query-result.json
 knolo v5 query ./dist/knowledge.v5 \
   'FROM chunk SEARCH "billing" LIMIT 5' --json
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
+
+A plain question follows the rules of the `knolo_search` MCP tool: common words
+do not count, `"quoted words"` are one phrase, and `OR` accepts any of the words.
+Chunks with all the words are returned. When there are none, chunks with most of
+them are. Text that starts with `FROM` is EQL, and EQL sets its own `LIMIT`.
 
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
