@@ -108,7 +108,9 @@ export async function verifyCortexAnswer(input: {
       if (!hit) {
         return { ok: false, code: 'CORTEX_EVIDENCE_UNBOUND', message: `Evidence ${evidence.id} was not selected by a replayed round.` };
       }
-      if (hit.sourceDigest !== evidence.sourceDigest || hit.excerpt !== evidence.excerpt || (hit.source ?? '') !== (evidence.source ?? '')) {
+      // Core 6.2.7 and earlier quoted the start of the text. `byId` keeps that form.
+      const sameExcerpt = hit.excerpt === evidence.excerpt || session.mounted.byId.get(evidence.id)?.excerpt === evidence.excerpt;
+      if (hit.sourceDigest !== evidence.sourceDigest || !sameExcerpt || (hit.source ?? '') !== (evidence.source ?? '')) {
         return { ok: false, code: 'CORTEX_EVIDENCE_UNBOUND', message: `Evidence ${evidence.id} does not match the replayed hit.` };
       }
       if (!Number.isFinite(hit.score) || !Object.is(hit.score, evidence.score)) {
