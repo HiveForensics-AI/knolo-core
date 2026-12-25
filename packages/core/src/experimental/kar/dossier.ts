@@ -296,7 +296,8 @@ class DossierInputError extends Error {
 const MAX_DOSSIER_DEPTH = 64;
 const MAX_DOSSIER_NODES = 100_000;
 const MAX_DOSSIER_DESCRIPTORS = 100_000;
-const MAX_DOSSIER_IMAGE_BYTES = 64 * 1024 * 1024;
+// The size limit of a V5 image segment, and of the image files `knolo kar` reads.
+const MAX_DOSSIER_IMAGE_BYTES = 512 * 1024 * 1024;
 const MAX_DOSSIER_TEXT_CHARS = 16 * 1024 * 1024;
 const MAX_ARRAY_LENGTH = 0xffffffff;
 
