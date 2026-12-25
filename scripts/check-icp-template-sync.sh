@@ -5,6 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_CANISTER="$ROOT/packages/icp-canister/src/lib.rs"
 TPL_CANISTER="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/src/lib.rs"
+PKG_V4_FIXTURE="$ROOT/packages/icp-canister/tests/fixtures/v4.knolo"
+TPL_V4_FIXTURE="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/tests/fixtures/v4.knolo"
 PKG_DID="$ROOT/packages/icp-canister/knolo_icp.did"
 TPL_DID="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/knolo_icp.did"
 PKG_CORE="$ROOT/packages/core-rust/src/lib.rs"
@@ -31,6 +33,7 @@ check_pair() {
 }
 
 check_pair "$PKG_CANISTER" "$TPL_CANISTER"
+check_pair "$PKG_V4_FIXTURE" "$TPL_V4_FIXTURE"
 check_pair "$PKG_DID" "$TPL_DID"
 check_pair "$PKG_CORE" "$TPL_CORE"
 check_pair "$PKG_CLAIMS" "$TPL_CLAIMS"

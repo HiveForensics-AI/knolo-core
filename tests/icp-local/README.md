@@ -1,8 +1,8 @@
 # ICP local manual harness
 
-This harness intentionally exercises the legacy ICP v3 capability profile.
-The main TypeScript build emits v4 packs; use the ICP CLI builder, which opts
-into v3 for the current canister reader.
+This harness seeds the canister with a V3 pack, the default of
+`knolo icp build-pack`. The canister also loads V4 packs, such as those from
+`knolo build` or `knolo icp build-pack --format 4`.
 
 It does not exercise the V5 Knowledge Image runtime. The canister stays `5.5.1`
 and does not implement KAR or composition. V5 release checks and read-only

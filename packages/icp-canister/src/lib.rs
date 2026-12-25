@@ -589,6 +589,67 @@ mod tests {
         );
     }
 
+    /// Written by `knolo icp build-pack --format 4`. The CLI tests check that it
+    /// still writes these bytes.
+    const V4_PACK: &[u8] = include_bytes!("../tests/fixtures/v4.knolo");
+
+    #[test]
+    fn a_v4_pack_loads_and_answers_a_search() {
+        let mut state = CanisterState::default();
+
+        let result = set_pack_in_state(&mut state, V4_PACK, "docs-v4".to_string());
+
+        assert!(result.ok, "{}", result.message);
+        let info = pack_info_from_state(&state);
+        assert_eq!(info.version, Some(4));
+        assert_eq!(info.docs, Some(2));
+        assert_eq!(info.blocks, Some(2));
+
+        let hits = search_in_state(&state, "refunds", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source.as_deref(), Some("billing.md"));
+        assert!(hits[0].text.contains("Refunds take 30 days."));
+    }
+
+    #[test]
+    fn a_v4_pack_survives_an_upgrade() {
+        let mut state = CanisterState::default();
+        set_pack_in_state(&mut state, V4_PACK, "docs-v4".to_string());
+
+        let encoded = encode_args((snapshot_from_state(&state),)).expect("snapshot should encode");
+        let (decoded,): (StableSnapshot,) = decode_args(&encoded).expect("snapshot should decode");
+        let restored = restore_state_from_snapshot(decoded).expect("snapshot should restore");
+
+        assert_eq!(pack_info_from_state(&restored).version, Some(4));
+        assert_eq!(
+            search_in_state(&restored, "support", 5),
+            search_in_state(&state, "support", 5)
+        );
+        assert!(!search_in_state(&restored, "support", 5).is_empty());
+    }
+
+    #[test]
+    fn a_changed_v4_pack_is_refused_and_the_loaded_pack_stays() {
+        let mut state = CanisterState::default();
+        set_pack_in_state(&mut state, V4_PACK, "kept-pack".to_string());
+
+        // One changed byte in the text of a document.
+        let at = V4_PACK
+            .windows(7)
+            .position(|bytes| bytes == b"30 days")
+            .expect("the pack holds the text");
+        let mut changed = V4_PACK.to_vec();
+        changed[at] = b'9';
+        let result = set_pack_in_state(&mut state, &changed, "changed-pack".to_string());
+
+        assert!(!result.ok);
+        assert!(result.message.contains("digest"), "{}", result.message);
+        assert_eq!(
+            pack_info_from_state(&state).label.as_deref(),
+            Some("kept-pack")
+        );
+    }
+
     #[test]
     fn restore_state_from_snapshot_rejects_invalid_pack_bytes() {
         let err = restore_state_from_snapshot(StableSnapshot {

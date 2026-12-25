@@ -5,7 +5,9 @@ Internet Computer adapter for the Knolo retrieval runtime.
 ## Compatibility status
 
 This crate is the V5 release-line ICP adapter, but its canister API currently
-serves the legacy `.knolo` retrieval profile. It provides controller-protected
+serves the `.knolo` retrieval profile for V1–V4 packs. For a V4 pack, `set_pack`
+and every upgrade check the header, the section directory and all SHA-256
+digests before the pack is used. The adapter provides controller-protected
 pack upload and clearing, stable-memory persistence across upgrades, health and
 pack information queries, and lexical search over the mounted pack.
 
@@ -25,7 +27,9 @@ The package exposes:
 - `health()` — canister health status.
 
 Pack bytes and their label survive canister upgrades through stable memory. A
-single upload is limited to 2 MiB by the current adapter contract.
+single upload is limited to 2 MiB by the current adapter contract. A V4 pack is
+larger than the V3 pack of the same documents, so V3 fits more text in that
+limit. Search is lexical and ignores a semantic section.
 
 ## Local validation
 
