@@ -803,8 +803,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const start = Date.now();
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
-  if (files.length === 0)
-    throw createError('No supported files found (.md, .txt, .json).');
+  const leftOut = await describeLeftOut(config.sources.map((s) => s.path));
+  if (files.length === 0) throw noSupportedFilesError(leftOut);
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
@@ -815,6 +815,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+    printLeftOut(leftOut);
     console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
@@ -824,6 +825,50 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
 async function cmdBuild(core) {
   await buildFromConfig(core);
+}
+
+/** Files that walkDir() passes over, as a map of path to kind. */
+async function findLeftOut(dir, leftOut) {
+  if (!(await fs.lstat(dir)).isDirectory()) return;
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const extension = path.extname(entry.name).toLowerCase();
+    if (entry.isSymbolicLink()) leftOut.set(full, 'symbolic link');
+    else if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) await findLeftOut(full, leftOut);
+    } else if (
+      !SUPPORTED_EXTENSIONS.has(extension) &&
+      !entry.name.startsWith('.')
+    ) {
+      leftOut.set(full, extension || 'without extension');
+    }
+  }
+}
+
+/** "4 left out: 3 .mdx, 1 .html", or an empty text when there are none. */
+async function describeLeftOut(paths) {
+  const leftOut = new Map();
+  for (const item of paths)
+    await findLeftOut(path.resolve(process.cwd(), item), leftOut);
+  if (leftOut.size === 0) return '';
+  const counts = new Map();
+  for (const kind of leftOut.values())
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  const kinds = [...counts]
+    .sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1))
+    .map(([kind, count]) => `${count} ${kind}`);
+  const shown = kinds.length > 5 ? [...kinds.slice(0, 5), '…'] : kinds;
+  return `${leftOut.size} left out: ${shown.join(', ')}`;
+}
+
+function noSupportedFilesError(leftOut) {
+  return createError(
+    `No supported files found (.md, .txt, .json).${leftOut && ` ${leftOut}.`}`
+  );
+}
+
+function printLeftOut(leftOut) {
+  if (leftOut) console.log(`• ${leftOut} (Knolo reads .md, .txt, and .json)`);
 }
 
 async function collectNamedFiles(sourceName, inputPath) {
@@ -917,8 +962,8 @@ async function cmdIcpBuildPack(core, args) {
 
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
-  if (!files.length)
-    throw createError('No supported files found (.md, .txt, .json).');
+  const leftOut = await describeLeftOut([docsDir]);
+  if (!files.length) throw noSupportedFilesError(leftOut);
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
@@ -931,6 +976,7 @@ async function cmdIcpBuildPack(core, args) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+  printLeftOut(leftOut);
   console.log(`✔ indexed ${docs.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');

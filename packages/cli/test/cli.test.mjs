@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -3002,6 +3003,48 @@ test('icp build-pack produces a pack from a docs directory', () => {
 
   assert.match(output, /indexed 2 files/);
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+});
+
+test('builds name the kinds of files that they leave out', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-left-out-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  mkdirSync(path.join(cwd, 'docs', 'api'));
+  const packArgs = ['icp', 'build-pack', './docs', '--out', './dist/icp.knolo'];
+  for (const args of [['build'], packArgs]) {
+    assert.doesNotMatch(runCli(args, cwd), /left out/);
+  }
+
+  for (const name of ['a.mdx', 'api/b.MDX', 'c.html', 'LICENSE', '.hidden']) {
+    writeFileSync(path.join(cwd, 'docs', name), 'refund', 'utf8');
+  }
+  for (const args of [['build'], packArgs]) {
+    const output = runCli(args, cwd);
+    assert.match(output, /4 left out: 2 \.mdx, 1 \.html, 1 without extension/);
+    assert.match(output, /indexed 1 files/);
+  }
+
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  for (const args of [['build'], packArgs]) {
+    assert.throws(
+      () => runCli(args, cwd),
+      /No supported files found \(\.md, \.txt, \.json\)\. 4 left out: 2 \.mdx/
+    );
+  }
+});
+
+test('build counts symbolic links, which it does not follow', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-left-out-link-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  try {
+    symlinkSync('hello.md', path.join(cwd, 'docs', 'linked.md'));
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    t.skip('this Windows account cannot create symbolic links');
+    return;
+  }
+  assert.match(runCli(['build'], cwd), /1 left out: 1 symbolic link/);
 });
 
 test('icp upload shells out through dfx with an argument file', { skip: dfxShimSkip }, () => {
