@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .jsoncanon import Json, JsonError, parse_json, stringify
+from .jsoncanon import Json, JsonError, parse_json, stringify, utf16_units
 from .v5 import _cbor_encode, _digest_domain
 
 _KITE_WORLD_FORMAT = "knolo-kite-world-1"
@@ -140,11 +140,15 @@ def replay_kite_certificate(world_json: str, certificate_json: str) -> KiteVerif
 
 
 def _derive_world(world: _World) -> KiteDerivation:
-    obligation_ids = sorted(item.id for item in world.obligations)
+    # Core sorts with JavaScript's default order, UTF-16 code units, not code points.
+    obligation_ids = sorted((item.id for item in world.obligations), key=utf16_units)
     source_partitions = sorted(
-        {source for item in world.obligations if item.met for source in item.sources}
+        {source for item in world.obligations if item.met for source in item.sources},
+        key=utf16_units,
     )
-    negative_collections = sorted({rule.collection for rule in world.rules.completeness})
+    negative_collections = sorted(
+        {rule.collection for rule in world.rules.completeness}, key=utf16_units
+    )
     met = [item.id for item in world.obligations if item.met]
     unmet = [item.id for item in world.obligations if not item.met]
     try:
@@ -312,7 +316,7 @@ def _invariance_root(world: _World) -> str:
 
 
 def _invariance_value(world: _World) -> dict:
-    obligations = sorted(world.obligations, key=lambda item: item.id)
+    obligations = sorted(world.obligations, key=lambda item: utf16_units(item.id))
     return {
         "asOf": world.as_of,
         "bounds": {
@@ -336,7 +340,7 @@ def _invariance_value(world: _World) -> dict:
                 "id": item.id,
                 "kind": item.kind,
                 "met": item.met,
-                "sources": sorted(item.sources),
+                "sources": sorted(item.sources, key=utf16_units),
             }
             for item in obligations
         ],
