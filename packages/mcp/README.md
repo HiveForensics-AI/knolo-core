@@ -305,6 +305,12 @@ an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
+On a `knolo_search` hit, `nextStart: null` means the excerpt reached the end
+of the object. A number means more bytes follow: use it as `start` for
+`knolo_get` with the same `imageId`, `objectId` and `stateRoot`. A short
+excerpt alone is not a stop signal because a UTF-8 character may not fit.
+Older servers may omit `nextStart`.
+
 `knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
 is where the excerpt stopped. It can be less than the requested `end`, and
 it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
