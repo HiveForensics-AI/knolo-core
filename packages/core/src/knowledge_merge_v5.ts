@@ -15,6 +15,7 @@ import {
   syncSummaryRootV1,
   type KnowledgeSyncSummaryV1,
 } from './knowledge_sync_v5.js';
+import { getTextEncoder } from './utils/utf8.js';
 
 export type KnowledgeMergeConflictV1 = {
   kind: 'event-target' | 'commit-field' | 'view';
@@ -76,6 +77,24 @@ export function planKnowledgeSyncMergeV5(
   const localImage = normalizeImage(localInput);
   const remoteImage = normalizeImage(remoteInput);
   const ancestorImage = normalizeImage(ancestorInput);
+  return planNormalizedKnowledgeSyncMergeV5(
+    localImage,
+    remoteImage,
+    ancestorImage,
+    localKeyringRoot,
+    remoteKeyringRoot,
+    ancestorKeyringRoot,
+  );
+}
+
+function planNormalizedKnowledgeSyncMergeV5(
+  localImage: KnowledgeImageV5,
+  remoteImage: KnowledgeImageV5,
+  ancestorImage: KnowledgeImageV5,
+  localKeyringRoot?: Digest,
+  remoteKeyringRoot?: Digest,
+  ancestorKeyringRoot?: Digest,
+): KnowledgeMergePlanV1 {
   const local = createKnowledgeSyncSummaryV1(localImage, localKeyringRoot);
   const remote = createKnowledgeSyncSummaryV1(remoteImage, remoteKeyringRoot);
   const ancestor = createKnowledgeSyncSummaryV1(ancestorImage, ancestorKeyringRoot);
@@ -156,7 +175,7 @@ export function applyKnowledgeSyncMergeV5(
   const remoteImage = normalizeImage(remoteInput);
   const ancestorImage = normalizeImage(ancestorInput);
   verifyKnowledgeMergePlanV5(options.plan);
-  const expectedPlan = planKnowledgeSyncMergeV5(localImage, remoteImage, ancestorImage, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
+  const expectedPlan = planNormalizedKnowledgeSyncMergeV5(localImage, remoteImage, ancestorImage, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
   if (expectedPlan.planRoot !== options.plan.planRoot) throw new Error(`V5 merge plan does not match the supplied images. ${planMismatch(options, expectedPlan)}`);
   const resolution = normalizeResolution(options.plan, options.resolution);
   if (!options.authorize(options.plan, resolution)) throw new Error('V5 merge authorization rejected.');
@@ -349,4 +368,4 @@ function validateSummary(summary: KnowledgeSyncSummaryV1): void {
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function normalizeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 { return isImage(input) ? mountKnowledgeImageV5(input.bytes) : mountKnowledgeImageV5(input); }
 function isImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'bytes' in input && 'commit' in input; }
-function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
+function compareUtf8(left: string, right: string): number { const encoder = getTextEncoder(); const a = encoder.encode(left); const b = encoder.encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
