@@ -26,6 +26,7 @@ import {
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
+import { findExcerptStart } from './excerpt.js';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
@@ -166,7 +167,15 @@ export type KnoloSearchRequest = {
   limit?: number;
 };
 
-export type KnoloSearchHit = {
+/** Where an object comes from, as its image records it. */
+export type KnoloObjectSource = {
+  source?: string;
+  locator?: string;
+  when?: string;
+  agent?: string;
+};
+
+export type KnoloSearchHit = KnoloObjectSource & {
   imageId: string;
   objectId: string;
   kind: string;
@@ -201,7 +210,7 @@ export type KnoloGetRequest = {
   end?: number;
 };
 
-export type KnoloGetResult = {
+export type KnoloGetResult = KnoloObjectSource & {
   imageId: string;
   objectId: string;
   kind: string;
@@ -360,6 +369,8 @@ export const DEFAULT_MAX_EXCERPT_BYTES = 1600;
 export const DEFAULT_MAX_QUERY_BYTES = 4096;
 export const DEFAULT_MAX_AUDIT_RECORDS = 10_000;
 export const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024 * 1024;
+/** Longer metadata is left out: a cut path would name the wrong file. */
+const MAX_SOURCE_LENGTH = 1024;
 const RECEIPT_FILE_PATTERN = /^(?:qr|er)_[a-f0-9]{24}\.json$/u;
 const EVIDENCE_TOOLS = new Set<KnoloEvidenceTool>([
   'knolo_kar_evaluate',
@@ -478,7 +489,11 @@ export class KnoloOpenClawService {
         }
         const excerpt = readExcerpt(
           object.bytes,
-          0,
+          findExcerptStart(
+            object.bytes,
+            plan.textQuery?.terms ?? [],
+            this.#config.maxExcerptBytes
+          ),
           undefined,
           this.#config.maxExcerptBytes
         );
@@ -530,6 +545,7 @@ export class KnoloOpenClawService {
           imageId: mount.config.id,
           objectId: hit.objectId,
           kind: hit.kind,
+          ...objectSource(object.meta),
           excerpt: excerpt.text,
           start: excerpt.start,
           end: excerpt.end,
@@ -615,6 +631,7 @@ export class KnoloOpenClawService {
       imageId: mount.config.id,
       objectId: object.id,
       kind: object.kind,
+      ...objectSource(object.meta),
       content: excerpt.text,
       start: excerpt.start,
       end: excerpt.end,
@@ -1521,6 +1538,32 @@ function readExcerpt(
       );
     }
   }
+}
+
+/**
+ * Migrated V4 blocks record `docId`, skill and persona objects record `source`,
+ * and box chunks record `path`.
+ */
+function objectSource(meta: Record<string, unknown>): KnoloObjectSource {
+  const text = (...keys: string[]) =>
+    keys
+      .map((key) => meta[key])
+      .find(
+        (value): value is string =>
+          typeof value === 'string' &&
+          value.length > 0 &&
+          value.length <= MAX_SOURCE_LENGTH
+      );
+  const source = text('docId', 'source', 'path');
+  const locator = text('locator');
+  const when = text('when');
+  const agent = text('agent');
+  return {
+    ...(source === undefined ? {} : { source }),
+    ...(locator === undefined ? {} : { locator }),
+    ...(when === undefined ? {} : { when }),
+    ...(agent === undefined ? {} : { agent }),
+  };
 }
 
 function incompleteUtf8SuffixLength(bytes: Uint8Array): number {
