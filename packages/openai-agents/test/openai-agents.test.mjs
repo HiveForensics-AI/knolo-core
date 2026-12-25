@@ -28,6 +28,7 @@ https.get = rejectNetwork;
 
 const { knoloTools, loadKnoloOpenAIAgentsConfigFile } =
   await import('../dist/index.js');
+const { Agent, RunContext } = await import('@openai/agents');
 
 const encoder = new TextEncoder();
 const readToolNames = [
@@ -317,6 +318,30 @@ test('read tools search a fixture and fail closed', async () => {
     }
   );
   assert.equal(networkCalls, 0);
+});
+
+test('the documented agent setup gives an agent every read tool', async () => {
+  const { config } = await fixture();
+  const AsyncFunction = (async () => {}).constructor;
+  for (const doc of [
+    '../README.md',
+    '../../../docs/integrations/openai-agents.md',
+  ]) {
+    const text = await readFile(new URL(doc, import.meta.url), 'utf8');
+    const sample = [...text.matchAll(/^```js\n(.*?)^```$/gms)]
+      .map((match) => match[1])
+      .find((code) => code.includes("from '@knolo/openai-agents'"));
+    assert.ok(sample, doc);
+    const body = sample.replace(/^import .*\n/gm, '');
+    const agent = await new AsyncFunction(
+      'Agent',
+      'knoloTools',
+      'config',
+      `${body}\nreturn agent;`
+    )(Agent, knoloTools, config);
+    const offered = await agent.getAllTools(new RunContext());
+    assert.deepEqual(offered.map((tool) => tool.name).sort(), readToolNames);
+  }
 });
 
 test('config file errors use the adapter wording', async () => {
