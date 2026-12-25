@@ -45,16 +45,6 @@ export interface LexicalPostingsReader {
   resetQueryStats(): void;
 }
 
-type LegacyDocument = {
-  blockId: number;
-  positions: number[];
-};
-
-type LegacyTerm = {
-  order: number;
-  documents: LegacyDocument[];
-};
-
 const readerCache = new WeakMap<
   Uint32Array,
   { offsetBlockIds: boolean; reader: LexicalPostingsReader }
@@ -166,7 +156,12 @@ export function toOffsetLexicalPostings(
 }
 
 class LegacyLexicalPostingsReader implements LexicalPostingsReader {
-  private readonly terms = new Map<number, LegacyTerm>();
+  private readonly postings: Uint32Array;
+  private readonly rawBlockIds: boolean;
+  private readonly rawPositions: boolean;
+  private readonly termOrderMap = new Map<number, number>();
+  private readonly termStarts: Uint32Array;
+  private readonly termDocFreqs: Uint32Array;
   private readonly construction: {
     termCount: number;
     documentPostingCount: number;
@@ -178,7 +173,12 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   private query = emptyQueryStats();
 
   constructor(postings: Uint32Array, offsetBlockIds: boolean) {
+    this.postings = postings;
     const form = legacyPostingsForm(postings, offsetBlockIds);
+    this.rawBlockIds = form.rawBlockIds;
+    this.rawPositions = form.rawPositions;
+    const starts: number[] = [];
+    const docFreqs: number[] = [];
     let i = 0;
     let constructionIntegers = 0;
     let documentPostingCount = 0;
@@ -187,37 +187,40 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
       const termId = postings[i++];
       constructionIntegers++;
       if (termId === 0) continue;
-      if (this.terms.has(termId)) throw new Error('Duplicate V4 posting term.');
-      const documents: LegacyDocument[] = [];
+      if (this.termOrderMap.has(termId)) {
+        throw new Error('Duplicate V4 posting term.');
+      }
+      const termStart = i;
+      let docCount = 0;
       while (true) {
         if (i >= postings.length) throw new Error('Truncated V4 postings.');
         const encodedBid = postings[i++];
         constructionIntegers++;
-        if (encodedBid === 0 && !(form.rawBlockIds && documents.length === 0)) {
+        if (encodedBid === 0 && !(form.rawBlockIds && docCount === 0)) {
           break;
         }
-        const blockId = form.rawBlockIds ? encodedBid : encodedBid - 1;
-        const positions: number[] = [];
+        let posCount = 0;
         while (true) {
           if (i >= postings.length) throw new Error('Truncated V4 postings.');
           const encodedPos = postings[i++];
           constructionIntegers++;
-          if (
-            encodedPos === 0 &&
-            !(form.rawPositions && positions.length === 0)
-          ) {
+          if (encodedPos === 0 && !(form.rawPositions && posCount === 0)) {
             break;
           }
-          positions.push(form.rawPositions ? encodedPos : encodedPos - 1);
+          posCount++;
         }
-        documents.push({ blockId, positions });
+        docCount++;
         documentPostingCount++;
-        positionCount += positions.length;
+        positionCount += posCount;
       }
-      this.terms.set(termId, { order: this.terms.size, documents });
+      this.termOrderMap.set(termId, starts.length);
+      starts.push(termStart);
+      docFreqs.push(docCount);
     }
+    this.termStarts = Uint32Array.from(starts);
+    this.termDocFreqs = Uint32Array.from(docFreqs);
     this.construction = {
-      termCount: this.terms.size,
+      termCount: this.termOrderMap.size,
       documentPostingCount,
       positionCount,
       constructionIntegers,
@@ -228,45 +231,70 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
 
   hasTerm(termId: number): boolean {
     this.query.termsLookedUp++;
-    const found = this.terms.has(termId);
+    const found = this.termOrderMap.has(termId);
     if (!found) this.query.missingTermLookups++;
     return found;
   }
 
   documentFrequency(termId: number): number {
-    const term = this.terms.get(termId);
-    if (!term) throw new Error('Absent V4 posting term.');
-    return term.documents.length;
+    const order = this.termOrderMap.get(termId);
+    if (order === undefined) throw new Error('Absent V4 posting term.');
+    return this.termDocFreqs[order];
   }
 
   termIds(): Iterable<number> {
-    return this.terms.keys();
+    return this.termOrderMap.keys();
   }
 
   termOrder(termId: number): number {
-    const term = this.terms.get(termId);
-    if (!term) throw new Error('Absent V4 posting term.');
-    return term.order;
+    const order = this.termOrderMap.get(termId);
+    if (order === undefined) throw new Error('Absent V4 posting term.');
+    return order;
   }
 
   read(
     termId: number,
     options: LexicalPostingsReadOptions = {}
   ): Iterable<LexicalPosting> {
-    const term = this.terms.get(termId);
-    if (!term) throw new Error('Absent V4 posting term.');
+    const order = this.termOrderMap.get(termId);
+    if (order === undefined) throw new Error('Absent V4 posting term.');
     this.query.postingListsRead++;
     const copyPositions = options.positions !== false;
-    const out: LexicalPosting[] = [];
-    for (const document of term.documents) {
+    const postings = this.postings;
+    const rawBlockIds = this.rawBlockIds;
+    const rawPositions = this.rawPositions;
+    const docCount = this.termDocFreqs[order];
+    const out: LexicalPosting[] = new Array(docCount);
+    let i = this.termStarts[order];
+    for (let d = 0; d < docCount; d++) {
+      if (i >= postings.length) throw new Error('Truncated V4 postings.');
+      const encodedBid = postings[i++];
+      const blockId = rawBlockIds ? encodedBid : encodedBid - 1;
       this.query.documentsVisited++;
-      const positions = copyPositions ? document.positions.slice() : [];
-      if (copyPositions) this.query.positionsCopied += positions.length;
-      out.push({
-        blockId: document.blockId,
-        positions,
-        termFrequency: document.positions.length,
-      });
+      if (copyPositions) {
+        const positions: number[] = [];
+        while (true) {
+          if (i >= postings.length) throw new Error('Truncated V4 postings.');
+          const encodedPos = postings[i++];
+          if (encodedPos === 0 && !(rawPositions && positions.length === 0)) {
+            break;
+          }
+          positions.push(rawPositions ? encodedPos : encodedPos - 1);
+        }
+        this.query.positionsCopied += positions.length;
+        out[d] = { blockId, positions, termFrequency: positions.length };
+      } else {
+        let termFrequency = 0;
+        while (true) {
+          if (i >= postings.length) throw new Error('Truncated V4 postings.');
+          const encodedPos = postings[i++];
+          if (encodedPos === 0 && !(rawPositions && termFrequency === 0)) {
+            break;
+          }
+          termFrequency++;
+        }
+        out[d] = { blockId, positions: [], termFrequency };
+      }
     }
     return out;
   }
