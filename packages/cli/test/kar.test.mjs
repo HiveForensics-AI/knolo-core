@@ -458,8 +458,8 @@ test('kar benchmark rejects prototype domains, malformed JSON, and invalid dates
 test('version, demo, and conformance', () => {
   const version = run(['--version']);
   assert.equal(version.status, 0, version.stderr);
-  assert.match(version.stdout, /@knolo\/cli 6\.2\.12(?!-)/);
-  assert.match(version.stdout, /@knolo\/core 6\.2\.6(?!-)/);
+  assert.match(version.stdout, /@knolo\/cli 6\.2\.13(?!-)/);
+  assert.match(version.stdout, /@knolo\/core 6\.2\.7(?!-)/);
   const conformance = run(['kar', 'conformance']);
   assert.equal(conformance.status, 0, conformance.stderr || conformance.stdout);
   assert.match(conformance.stdout, /support SATISFIED/);
