@@ -345,6 +345,9 @@ export function decodeVqfEventPayload(
   if (eventCount > reader.remaining)
     throw new Error('Truncated VQF event records.');
   const records: Record<string, CborValue>[] = [];
+  // Table strings and digests are shared by ordinal, so a small body can name
+  // far more logical bytes than it stores. Charge each event before hashing it.
+  let logicalLength = cborHeadLength(eventCount);
   let parentReferenceCount = 0;
   for (let i = 0; i < eventCount; i++) {
     const version = reader.readUVarintNumber();
@@ -387,14 +390,15 @@ export function decodeVqfEventPayload(
       payload,
       provenance,
     };
+    const record = { ...extra, id, ...identity } as Record<string, CborValue>;
+    logicalLength += cborLength(record, limits.maxLogicalBytes - logicalLength);
+    if (logicalLength > limits.maxLogicalBytes)
+      throw new RangeError('VQF logical event payload exceeds its limit.');
     if (digestDomain('event', canonicalCbor(identity)) !== id)
       throw new Error('VQF event identity mismatch.');
-    records.push({ ...extra, id, ...identity } as Record<string, CborValue>);
+    records.push(record);
   }
   reader.assertFinished();
-  const logicalLength = cborLength(records, limits.maxLogicalBytes);
-  if (logicalLength > limits.maxLogicalBytes)
-    throw new RangeError('VQF logical event payload exceeds its limit.');
   const logicalPayload = canonicalCbor(records);
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF event payload length accounting mismatch.');
