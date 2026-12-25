@@ -42,7 +42,7 @@ async function build(args) {
     JSON.parse(await fs.readFile(inputPath, 'utf8'))
   );
   const result = api.buildReflexImageV1(input);
-  await fs.writeFile(outputPath, result.image.bytes);
+  await writeOutput(outputPath, result.image.bytes);
   print({
     outputPath,
     bytes: result.image.bytes.length,
@@ -165,8 +165,19 @@ async function calibrate(args) {
   const config = JSON.parse(await fs.readFile(paths[1], 'utf8'));
   const result = api.calibrateReflexCapabilityV1(observations, config);
   if (paths[2])
-    await fs.writeFile(paths[2], JSON.stringify(result, null, 2) + '\n');
+    await writeOutput(paths[2], JSON.stringify(result, null, 2) + '\n');
   print(result);
+}
+
+// Creates the folder of the output file when it does not exist yet.
+async function writeOutput(outputPath, data) {
+  try {
+    await fs.writeFile(outputPath, data);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    await fs.writeFile(outputPath, data);
+  }
 }
 
 function normalizeInput(input) {
