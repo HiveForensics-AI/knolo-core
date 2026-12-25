@@ -21,18 +21,57 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
-    this.endpoint = (opts.endpoint ?? 'http://localhost:11434').replace(
-      /\/$/u,
-      ''
-    );
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
-    this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
+    if (
+      opts === null ||
+      typeof opts !== 'object' ||
+      Array.isArray(opts) ||
+      Object.prototype.toString.call(opts) !== '[object Object]'
+    ) {
+      throw new Error('Ollama options must be a plain object.');
+    }
+    const modelId = Object.prototype.hasOwnProperty.call(opts, 'modelId') ? opts.modelId : undefined;
+    if (modelId !== undefined && (typeof modelId !== 'string' || !modelId.trim())) {
+      throw new Error('Ollama modelId must be a non-empty string.');
+    }
+    this.modelId = (modelId ?? 'qwen3-embedding:4b').trim();
+
+    const rawEndpoint = Object.prototype.hasOwnProperty.call(opts, 'endpoint') ? opts.endpoint : undefined;
+    if (rawEndpoint !== undefined && (typeof rawEndpoint !== 'string' || !rawEndpoint.trim())) {
+      throw new Error('Ollama endpoint must be a non-empty http(s) URL.');
+    }
+    const endpointStr = (rawEndpoint ?? 'http://localhost:11434').trim();
+    let parsedEndpoint: URL;
+    try {
+      parsedEndpoint = new URL(endpointStr);
+    } catch {
+      throw new Error('Ollama endpoint must be a valid http(s) URL.');
+    }
+    if (
+      (parsedEndpoint.protocol !== 'http:' && parsedEndpoint.protocol !== 'https:') ||
+      parsedEndpoint.username !== '' ||
+      parsedEndpoint.password !== ''
+    ) {
+      throw new Error('Ollama endpoint must use http(s) without embedded credentials.');
+    }
+    this.endpoint = endpointStr.replace(/\/+$/u, '');
+
+    const rawTimeout = Object.prototype.hasOwnProperty.call(opts, 'timeoutMs') ? opts.timeoutMs : undefined;
+    this.timeoutMs =
+      rawTimeout === undefined
+        ? 30_000
+        : validatePositiveInteger(rawTimeout, 'timeoutMs');
+
+    const rawBatchSize = Object.prototype.hasOwnProperty.call(opts, 'batchSize') ? opts.batchSize : undefined;
+    this.batchSize = validatePositiveInteger(rawBatchSize ?? 32, 'batchSize');
+
+    const rawDimensions = Object.prototype.hasOwnProperty.call(opts, 'dimensions') ? opts.dimensions : undefined;
     this.dimensions =
-      opts.dimensions === undefined
+      rawDimensions === undefined
         ? undefined
-        : validatePositiveInteger(opts.dimensions, 'dimensions');
-    const api = opts.api ?? 'auto';
+        : validatePositiveInteger(rawDimensions, 'dimensions');
+
+    const rawApi = Object.prototype.hasOwnProperty.call(opts, 'api') ? opts.api : undefined;
+    const api = rawApi ?? 'auto';
     if (api !== 'embed' && api !== 'embeddings' && api !== 'auto') {
       throw new Error(`Ollama api must be embed, embeddings, or auto.`);
     }
