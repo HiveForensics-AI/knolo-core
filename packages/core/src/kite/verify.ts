@@ -1,4 +1,4 @@
-import { parseKiteCertificate, sameCertificate } from './certificate.js';
+import { certificateDifferences, parseKiteCertificate } from './certificate.js';
 import { KiteError } from './errors.js';
 import {
   createKiteSession,
@@ -252,11 +252,12 @@ export async function verifyKiteCertificate(input: {
         message: 'An unfinished search is not a certificate.',
       };
     }
-    if (!sameCertificate(fresh.certificate, claimed)) {
+    const different = certificateDifferences(fresh.certificate, claimed);
+    if (different.length > 0) {
       return {
         ok: false,
         code: 'KITE_CERTIFICATE_MISMATCH',
-        message: 'Certificate does not match a fresh derivation.',
+        message: `Certificate does not match a fresh derivation. Different: ${different.join(', ')}.`,
       };
     }
     return {
