@@ -1,3 +1,4 @@
+import { signatureError } from './utils/signature_error.js';
 import {
   canonicalCbor,
   digestBytes,
@@ -63,8 +64,8 @@ export function verifyKnowledgeRunAuthorityV5(run: KnowledgeRunV1, envelope: Kno
   if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 run authority signature verification failed.');
   const payload = runAuthorityPayloadV1(snapshot);
   const verifiedResult = result(snapshot);
-  const verified = verifiedOptions.verifySignature(snapshot.algorithm, new Uint8Array(key), payload, new Uint8Array(snapshot.signature));
-  if (verified !== true) throw new Error('V5 run authority signature verification failed.');
+  const verified: unknown = verifiedOptions.verifySignature(snapshot.algorithm, new Uint8Array(key), payload, new Uint8Array(snapshot.signature));
+  if (verified !== true) throw signatureError('V5 run authority signature verification failed.', verified);
   return verifiedResult;
 }
 

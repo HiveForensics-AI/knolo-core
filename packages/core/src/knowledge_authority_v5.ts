@@ -1,3 +1,4 @@
+import { signatureError } from './utils/signature_error.js';
 import {
   canonicalCbor,
   digestBytes,
@@ -664,9 +665,10 @@ function verifyPrincipalSignature(
 ): void {
   const rawKey = options.resolveKey(principal, algorithm, keyId);
   const key = trySnapshotNonEmptyUint8Array(rawKey);
-  if (!key || options.verifySignature(algorithm, key, message.slice(), signature.slice()) !== true) {
-    throw new Error(`V5 authority signature verification failed for ${principal}.`);
-  }
+  const failed = `V5 authority signature verification failed for ${principal}.`;
+  if (!key) throw new Error(failed);
+  const verified: unknown = options.verifySignature(algorithm, key, message.slice(), signature.slice());
+  if (verified !== true) throw signatureError(failed, verified);
 }
 
 async function verifyPrincipalSignatureAsync(
