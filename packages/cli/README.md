@@ -348,6 +348,26 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Search by Meaning
+
+`knolo query` compares words. With an embedding model it can also compare the
+meaning. That helps when the question and the right document share only a few
+words. It needs [Ollama](https://ollama.com) and `@knolo/semantic-ollama`:
+
+```bash
+npm install --global @knolo/cli @knolo/semantic-ollama
+ollama pull qwen3-embedding:4b
+knolo semantic:index --pack dist/knowledge.knolo
+knolo query "real-time chat between browser and server" --semantic
+```
+
+`semantic:index` writes `dist/knowledge.knolo.semantic.json`, and `--semantic`
+reads it. For a file in another place, use `--sidecar <path>`. `semantic:index`
+takes another model with `--model <id>`, and both commands take another server
+with `--endpoint <url>`. Run `semantic:index` again after each build that
+changes the pack, or `--semantic` stops with an error. The model only sorts
+what the words find, so a document without any word of the question stays out.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
