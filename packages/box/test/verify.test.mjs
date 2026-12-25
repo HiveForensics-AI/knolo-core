@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
+const { boxStatus, buildBox, rebuildChanged, verifyBox } =
+  await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
@@ -195,6 +196,48 @@ test('verify never triggers an auto-rebuild', async () => {
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+async function firstSkill(t) {
+  const { home, config } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const skills = path.join(config.grokHome, 'skills');
+  config.scopes.skills.roots = [
+    skills,
+    path.join(config.grokHome, 'bundled', 'skills'),
+  ];
+  const pins = await buildBox(config);
+  assert.equal(pins.scopes.skills, undefined);
+  assert.equal(pins.emptyDigests?.skills, undefined);
+  assert.equal(await rebuildChanged(config), null);
+
+  const folder = path.join(skills, 'first');
+  await mkdir(folder, { recursive: true });
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+  assert.equal(await rebuildChanged(config), null);
+  await writeFile(path.join(folder, 'SKILL.md'), '# First\n\nFirst skill.\n');
+  return config;
+}
+
+test('strict verify sees the first skill when both roots were missing', async (t) => {
+  const config = await firstSkill(t);
+  assert.equal((await verifyBox(config)).ok, true);
+  const strict = await verifyBox(config, { strict: true });
+  assert.equal(strict.ok, false);
+  assert.match(strict.reason, /skills/);
+});
+
+test('rebuild picks up the first skill once when both roots were missing', async (t) => {
+  const config = await firstSkill(t);
+  const result = await rebuildChanged(config);
+  assert.deepEqual(result?.scopes, ['skills']);
+  assert.equal(result.ok, true);
+  const verified = await verifyBox(config, { strict: true });
+  assert.equal(verified.ok, true);
+  assert.ok(
+    verified.scopes.some((scope) => scope.id === 'skills' && scope.pinMatches)
+  );
+  assert.equal(await rebuildChanged(config), null);
 });
 
 test('--strict fails when a scope with no image gains text after the build', async () => {
