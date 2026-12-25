@@ -169,6 +169,8 @@ operational guides for Knolo.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Zencoder](integrations/zencoder.md) — a local stdio settings example for
+  VS Code and JetBrains, with a byte-pin preflight and published-server smoke.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
