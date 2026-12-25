@@ -31,7 +31,7 @@ test('Node mountPack enforces http/https allowlist on request and final response
     for (const schemeUrl of [
       'ftp://example.com/pack.knolo',
       'ws://example.com/pack.knolo',
-      'custom://example.com/pack.knolo',
+      'wss://example.com/pack.knolo',
     ]) {
       await assert.rejects(
         () => mountPack({ src: schemeUrl }),

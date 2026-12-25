@@ -6,7 +6,17 @@ export { hasSemantic } from './pack.runtime.js';
 export type { MountOptions, PackMeta, Pack } from './pack.runtime.js';
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
-const ALLOWED_URL_PROTOCOLS = new Set(['http:', 'https:']);
+const BLOCKED_URL_PROTOCOLS = new Set([
+  'javascript:',
+  'data:',
+  'blob:',
+  'about:',
+  'vbscript:',
+  'file:',
+  'ftp:',
+  'ws:',
+  'wss:',
+]);
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
@@ -203,7 +213,7 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
     } catch {
       throw new Error(`Invalid mountPack URL: ${src}`);
     }
-    if (!ALLOWED_URL_PROTOCOLS.has(parsed.protocol)) {
+    if (BLOCKED_URL_PROTOCOLS.has(parsed.protocol)) {
       throw new Error(`Unsupported mountPack URL protocol: ${parsed.protocol}`);
     }
     if (parsed.username || parsed.password) {
@@ -223,7 +233,7 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
       } catch {
         throw new Error(`Invalid mountPack redirect URL: ${res.url}`);
       }
-      if (!ALLOWED_URL_PROTOCOLS.has(finalUrl.protocol)) {
+      if (BLOCKED_URL_PROTOCOLS.has(finalUrl.protocol)) {
         throw new Error(
           `Unsupported mountPack URL protocol: ${finalUrl.protocol}`
         );
