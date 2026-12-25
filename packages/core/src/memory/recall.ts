@@ -113,7 +113,9 @@ export function recall(
     rawTopK > 0
       ? rawTopK
       : 10;
-  const visibleHits = hasQuery ? hits.filter((hit) => hit.score > 0) : hits;
+  const visibleHits = hasQuery
+    ? hits.filter((hit) => matchesQuery(hit, queryTerms))
+    : hits;
   return visibleHits.slice(0, topK);
 }
 
@@ -218,6 +220,20 @@ function scoreMemory(
     namespaceScore,
     sourceScore,
   };
+}
+
+// A filter gives every memory that passes it a score for that field. So with a
+// filter, a score above 0 does not show that the query matches: score the
+// memory again without the filters.
+function matchesQuery(hit: MemoryRecallHitV1, queryTerms: string[]): boolean {
+  if (hit.lexicalScore > 0) return true;
+  const unfiltered = scoreMemory(hit, queryTerms, {
+    kindFilters: [],
+    labelFilters: [],
+    namespaceFilters: [],
+    sourceFilters: [],
+  });
+  return unfiltered.score > 0;
 }
 
 function scoreKind(
