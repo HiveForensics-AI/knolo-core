@@ -37,6 +37,12 @@ KAR word. A matching certificate is an integrity check.
 Caller identity is `agentId` in the config, default `mcp`. Tool arguments
 cannot set it. This adapter does not add a session id.
 
+The adapter checks the AI SDK's [abort signal](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling#abort-signals)
+before each tool call and before returning its result. A call cancelled before
+dispatch rejects with the host's reason and writes no receipt. Search also
+checks for cancellation when its queued receipt write starts and before
+publishing the receipt. Cancellation cannot undo a completed audit write.
+
 `knolo_search` lowercases the query, keeps a quoted phrase as one whole
 phrase, and treats unquoted `OR` as any remaining term. Unquoted stopwords and
 terms shorter than 3 characters are dropped. Each kept term must appear as a
