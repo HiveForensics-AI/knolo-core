@@ -145,6 +145,65 @@ function hasIntrinsicExoticBrand(value: object): boolean {
   return false;
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isUint8ArrayValue(value: object): boolean {
+  if (!ArrayBuffer.isView(value)) return false;
+  if (!EXOTIC_TYPED_ARRAY_TAG) return value instanceof Uint8Array;
+  try {
+    return (
+      EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) === 'Uint8Array'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function cloneUint8Array(value: object, label: string): Uint8Array {
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (EXOTIC_REFLECT_APPLY(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (EXOTIC_REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buffer, []) === true) {
+          throw new Error(
+            `Trace event ${label} contains a detached Uint8Array.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('detached')) throw err;
+        // SharedArrayBuffer does not expose detached.
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (EXOTIC_REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, value, []) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (EXOTIC_REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, value, []) as number)
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
+  } catch {
+    throw new Error(`Trace event ${label} contains a detached Uint8Array.`);
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
@@ -240,8 +299,8 @@ function snapshotNestedValue(
       seen.delete(arr);
     }
   }
-  if (value instanceof Uint8Array) {
-    return Uint8Array.from(value);
+  if (isUint8ArrayValue(value)) {
+    return cloneUint8Array(value, label);
   }
   if (!isPlainObject(value)) {
     return value;
@@ -395,18 +454,48 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
       const rawPatchKeys = ownField(e, 'patchKeys');
       let patchKeys: string[] | undefined;
       if (rawPatchKeys !== undefined) {
-        if (!Array.isArray(rawPatchKeys)) {
-          throw new Error('Trace event patchKeys must be an array of strings.');
-        }
-        const len = rawPatchKeys.length;
-        patchKeys = [];
-        for (let i = 0; i < len; i += 1) {
-          if (!Object.prototype.hasOwnProperty.call(rawPatchKeys, i)) {
+        let len: number;
+        try {
+          if (!Array.isArray(rawPatchKeys)) {
             throw new Error(
               'Trace event patchKeys must be an array of strings.'
             );
           }
-          const item = rawPatchKeys[i];
+          len = rawPatchKeys.length;
+        } catch {
+          throw new Error('Trace event patchKeys must be an array of strings.');
+        }
+        if (
+          typeof len !== 'number' ||
+          !Number.isSafeInteger(len) ||
+          len < 0 ||
+          Object.is(len, -0)
+        ) {
+          throw new Error('Trace event patchKeys must be an array of strings.');
+        }
+        patchKeys = [];
+        for (let i = 0; i < len; i += 1) {
+          let item: unknown;
+          try {
+            if (
+              rawPatchKeys.length !== len ||
+              !Object.prototype.hasOwnProperty.call(rawPatchKeys, i)
+            ) {
+              throw new Error(
+                'Trace event patchKeys must be an array of strings.'
+              );
+            }
+            item = rawPatchKeys[i];
+            if (rawPatchKeys.length !== len) {
+              throw new Error(
+                'Trace event patchKeys must be an array of strings.'
+              );
+            }
+          } catch {
+            throw new Error(
+              'Trace event patchKeys must be an array of strings.'
+            );
+          }
           if (typeof item !== 'string') {
             throw new Error(
               'Trace event patchKeys must be an array of strings.'
@@ -414,7 +503,13 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
           }
           patchKeys.push(item);
         }
-        if (rawPatchKeys.length !== len) {
+        try {
+          if (rawPatchKeys.length !== len) {
+            throw new Error(
+              'Trace event patchKeys must be an array of strings.'
+            );
+          }
+        } catch {
           throw new Error('Trace event patchKeys must be an array of strings.');
         }
       }
