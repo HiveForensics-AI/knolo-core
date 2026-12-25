@@ -6,15 +6,14 @@ export function readQuestions(text, name) {
   } catch {
     throw new Error(`${name} is not valid JSON.`);
   }
-  if (!Array.isArray(list))
-    throw new Error(`${name} must be a list of questions.`);
+  if (!isList(list)) throw new Error(`${name} must be a list of questions.`);
   if (!list.length) throw new Error(`${name} has no questions.`);
   return list.map((entry, index) => {
     const where = `Question ${index + 1} in ${name}`;
     const { question, source, ...others } = entry ?? {};
     if (typeof question !== 'string' || !question.trim())
       throw new Error(`${where} needs a "question" with text.`);
-    const expected = Array.isArray(source) ? source : [source];
+    const expected = isList(source) ? source : [source];
     if (!expected.every((item) => typeof item === 'string' && item))
       throw new Error(
         `${where} needs a "source": the source to find, a list of sources that all are right, or [] if nothing should be found.`
@@ -24,6 +23,15 @@ export function readQuestions(text, name) {
       throw new Error(`${where} has the unknown field "${unknown}".`);
     return { question, expected };
   });
+}
+
+// A value that cannot be inspected, such as a revoked Proxy, is not a list.
+function isList(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 /**

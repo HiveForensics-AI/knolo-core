@@ -2990,6 +2990,25 @@ test('eval names what is wrong with its input', (t) => {
   }
 });
 
+test('eval refuses questions that cannot be inspected', async (t) => {
+  const { readQuestions } = await import('../bin/eval.mjs');
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  const read = (value) => {
+    const parse = t.mock.method(JSON, 'parse', () => value);
+    try {
+      return readQuestions('[]', 'questions.json');
+    } finally {
+      parse.mock.restore();
+    }
+  };
+  assert.throws(() => read(proxy), /questions\.json must be a list/);
+  assert.throws(
+    () => read([{ question: 'Where?', source: proxy }]),
+    /Question 1 in questions\.json needs a "source"/
+  );
+});
+
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
   const core = await import(
