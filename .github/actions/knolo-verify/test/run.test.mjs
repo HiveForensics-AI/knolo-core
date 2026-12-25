@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   cpSync,
   mkdtempSync,
   mkdirSync,
@@ -14,6 +15,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { resolveNpmInvocation } from '../install-cli.mjs';
+import {
+  escapesWorkspace,
+  resolveKnoloInvocation,
+  splitRootAndSegments,
+} from '../run.mjs';
 import {
   buildPack,
   canonicalCbor,
@@ -905,6 +912,261 @@ test('an empty selection fails closed', () => {
     assert.equal(result.results[0].check, 'selection');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('glob patterns expand across drive/UNC roots and dotdot-prefixed workspace folders', async () => {
+  assert.deepEqual(
+    splitRootAndSegments('D:\\work\\conformance\\packs\\*.knolo', path.win32),
+    {
+      root: 'D:\\',
+      segments: ['work', 'conformance', 'packs', '*.knolo'],
+    }
+  );
+  assert.deepEqual(
+    splitRootAndSegments('\\\\server\\share\\packs\\**\\*.knolo', path.win32),
+    {
+      root: '\\\\server\\share\\',
+      segments: ['packs', '**', '*.knolo'],
+    }
+  );
+  assert.deepEqual(
+    splitRootAndSegments('/workspace/conformance/packs/*.knolo', path.posix),
+    {
+      root: '/',
+      segments: ['workspace', 'conformance', 'packs', '*.knolo'],
+    }
+  );
+  assert.equal(escapesWorkspace('..packs\\notes.knolo', path.win32), false);
+  assert.equal(escapesWorkspace('..\\outside.knolo', path.win32), true);
+  assert.equal(escapesWorkspace('..packs/notes.knolo', path.posix), false);
+  assert.equal(escapesWorkspace('../outside.knolo', path.posix), true);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-globs-'));
+  try {
+    const pack = await buildPack([
+      { id: 'glob-doc', text: 'glob expansion works across platforms' },
+    ]);
+    mkdirSync(path.join(dir, 'nested', 'sub'), { recursive: true });
+    mkdirSync(path.join(dir, '..packs'), { recursive: true });
+    writeFileSync(path.join(dir, 'nested', 'sub', 'alpha.knolo'), pack);
+    writeFileSync(path.join(dir, '..packs', 'beta.knolo'), pack);
+
+    git(dir, ['init']);
+    git(dir, ['add', '.']);
+    git(dir, [
+      '-c',
+      'user.email=knolo-verify@example.com',
+      '-c',
+      'user.name=Knolo Verify',
+      'commit',
+      '-m',
+      'initial',
+    ]);
+
+    const result = runRunner(dir, {
+      packs: 'nested/**/*.knolo\n..packs/*.knolo',
+      'diff-base': 'HEAD',
+      'fail-on-diff': true,
+    });
+    assert.equal(
+      result.status,
+      0,
+      result.stderr || JSON.stringify(result.results)
+    );
+    const verifiedArtifacts = result.results
+      .filter((row) => row.check === 'pack verify')
+      .map((row) => row.artifact);
+    assert.deepEqual(verifiedArtifacts, [
+      'nested/sub/alpha.knolo',
+      '..packs/beta.knolo',
+    ]);
+    const diffRows = result.results.filter((row) => row.check === 'pack diff');
+    assert.equal(diffRows.length, 2);
+    assert.ok(diffRows.every((row) => row.status === 'pass'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('install-cli resolves npm without a shell across Windows npm-cli.js and POSIX npm', () => {
+  const winNode = 'C:\\hostedtoolcache\\windows\\node\\20.18.0\\x64\\node.exe';
+  const winBundledNpm =
+    'C:\\hostedtoolcache\\windows\\node\\20.18.0\\x64\\node_modules\\npm\\bin\\npm-cli.js';
+  assert.deepEqual(
+    resolveNpmInvocation({
+      execPath: winNode,
+      env: { Path: 'C:\\Windows\\System32' },
+      platform: 'win32',
+      exists: (candidate) => candidate === winBundledNpm,
+    }),
+    { command: winNode, prefixArgs: [winBundledNpm] }
+  );
+  assert.deepEqual(
+    resolveNpmInvocation({
+      execPath: '/usr/local/bin/node',
+      env: { PATH: '/usr/local/bin:/usr/bin' },
+      platform: 'linux',
+      exists: () => false,
+    }),
+    { command: 'npm', prefixArgs: [] }
+  );
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-npm-'));
+  const recorded = path.join(dir, 'npm-args.json');
+  try {
+    const npmCliDir = path.join(dir, 'node_modules', 'npm', 'bin');
+    mkdirSync(npmCliDir, { recursive: true });
+    const fakeBody = `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(recorded)}, JSON.stringify(process.argv.slice(2)));\n`;
+    writeFileSync(path.join(npmCliDir, 'npm-cli.js'), fakeBody);
+    const posixNpm = path.join(dir, 'npm');
+    writeFileSync(posixNpm, `#!${process.execPath}\n${fakeBody}`);
+    try {
+      chmodSync(posixNpm, 0o755);
+    } catch {
+      // Windows ignores POSIX mode bits and uses npm-cli.js directly.
+    }
+
+    const existingPath = process.env.PATH ?? process.env.Path ?? '';
+    const run = spawnSync(process.execPath, [installer], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        KNOLO_CLI_VERSION: '6.2.13',
+        PATH: `${dir}${path.delimiter}${existingPath}`,
+        Path: `${dir}${path.delimiter}${existingPath}`,
+      },
+    });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    assert.deepEqual(JSON.parse(readFileSync(recorded, 'utf8')), [
+      'install',
+      '--global',
+      '@knolo/cli@6.2.13',
+      '--ignore-scripts',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runner resolves globally installed @knolo/cli on Windows without a shell and surfaces spawn errors', async () => {
+  const winNode = 'C:\\Program Files\\nodejs\\node.exe';
+  const winPrefixMjs =
+    'C:\\npm\\prefix\\node_modules\\@knolo\\cli\\bin\\knolo.mjs';
+  assert.deepEqual(
+    resolveKnoloInvocation({
+      execPath: winNode,
+      env: { Path: 'C:\\npm\\prefix;C:\\Windows\\System32' },
+      platform: 'win32',
+      exists: (candidate) => candidate === winPrefixMjs,
+    }),
+    { command: winNode, prefixArgs: [winPrefixMjs] }
+  );
+
+  // Reject a tampered .cmd shim attempting path traversal outside the prefix parent.
+  assert.deepEqual(
+    resolveKnoloInvocation({
+      execPath: winNode,
+      env: { Path: 'C:\\npm\\prefix' },
+      platform: 'win32',
+      exists: (candidate) =>
+        candidate === 'C:\\npm\\prefix\\knolo.cmd' ||
+        candidate === 'C:\\evil\\pwn.mjs',
+      readText: () => '"%dp0%\\..\\..\\evil\\pwn.mjs" %*\r\n',
+    }),
+    { command: 'knolo', prefixArgs: [] }
+  );
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-global-'));
+  const prefix = mkdtempSync(path.join(tmpdir(), 'knolo-verify-prefix-'));
+  const scratch = mkdtempSync(path.join(tmpdir(), 'knolo-verify-scratch-'));
+  try {
+    const pack = await buildPack([
+      {
+        id: 'win-global',
+        text: 'installed global CLI executes without a shell',
+      },
+    ]);
+    writeFileSync(path.join(dir, 'verified.knolo'), pack);
+
+    const installedBinDir = path.join(
+      prefix,
+      'node_modules',
+      '@knolo',
+      'cli',
+      'bin'
+    );
+    mkdirSync(installedBinDir, { recursive: true });
+    const wrapperBody = `import { spawnSync } from 'node:child_process';\nconst r = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(cli)}, ...process.argv.slice(2)], { stdio: 'inherit' });\nprocess.exit(r.status ?? 1);\n`;
+    writeFileSync(path.join(installedBinDir, 'knolo.mjs'), wrapperBody);
+    const posixKnolo = path.join(prefix, 'knolo');
+    writeFileSync(posixKnolo, `#!${process.execPath}\n${wrapperBody}`);
+    try {
+      chmodSync(posixKnolo, 0o755);
+    } catch {
+      // Windows resolves node_modules/@knolo/cli/bin/knolo.mjs directly.
+    }
+
+    const summary = path.join(scratch, 'summary.md');
+    const output = path.join(scratch, 'output.txt');
+    writeFileSync(summary, '');
+    writeFileSync(output, '');
+    const env = {
+      ...process.env,
+      INPUTS_JSON: JSON.stringify({ packs: '*.knolo' }),
+      GITHUB_WORKSPACE: dir,
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_OUTPUT: output,
+      NPM_CONFIG_PREFIX: prefix,
+      PATH: prefix,
+      Path: prefix,
+      APPDATA: scratch,
+      RUNNER_TEMP: scratch,
+    };
+    delete env.KNOLO_VERIFY_TEST_BIN;
+    delete env.KNOLO_BIN;
+
+    const okRun = spawnSync(process.execPath, [runner], {
+      cwd: dir,
+      encoding: 'utf8',
+      env,
+    });
+    assert.equal(okRun.status, 0, okRun.stderr || okRun.stdout);
+
+    // When knolo is missing altogether, check() surfaces the spawn error in detail.
+    const emptyDir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-nobin-'));
+    try {
+      const missOut = path.join(scratch, 'miss-out.txt');
+      writeFileSync(missOut, '');
+      const missEnv = {
+        ...env,
+        GITHUB_OUTPUT: missOut,
+        NPM_CONFIG_PREFIX: emptyDir,
+        PATH: emptyDir,
+        Path: emptyDir,
+      };
+      const missRun = spawnSync(process.execPath, [runner], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: missEnv,
+      });
+      assert.equal(missRun.status, 1);
+      const resultsFile = readFileSync(missOut, 'utf8')
+        .split(/\r?\n/)
+        .find((line) => line.startsWith('results='))
+        ?.slice('results='.length);
+      assert.ok(resultsFile);
+      const rows = JSON.parse(readFileSync(resultsFile, 'utf8'));
+      assert.equal(rows[0].status, 'fail');
+      assert.match(rows[0].detail, /ENOENT/);
+    } finally {
+      rmSync(emptyDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(prefix, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 
