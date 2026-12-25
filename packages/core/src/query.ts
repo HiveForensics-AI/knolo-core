@@ -657,11 +657,11 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       }
       candidates.set(chunk.id, entry);
     }
-    applyHardConstraints(pack, candidates, { namespace: namespaceFilter, source: sourceFilter, requiredPhrases });
   }
+  applyHardConstraints(pack, candidates, { namespace: namespaceFilter, source: sourceFilter, requiredPhrases });
 
   // 2) Phrase-first rescue:
-  // If nothing matched the free tokens, but we do have required phrases,
+  // If no free-token match passes the hard constraints, but we do have required phrases,
   // build a fallback term set from ALL tokens that appear in those phrases and scan again.
   if (candidates.size === 0 && requiredPhrases.length > 0) {
     const phraseTokenIds = new Set<number>();

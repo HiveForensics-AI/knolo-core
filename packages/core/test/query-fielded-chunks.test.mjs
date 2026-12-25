@@ -43,6 +43,33 @@ test('V4 keeps body frequency and proximity when headings repeat body terms', as
   assert.equal(hit.score, body.score * 1.2 + 0.2);
 });
 
+test('required phrases rescue the same blocks in legacy and V4 packs', async () => {
+  const docs = [
+    { id: 'notes', text: 'alpha release notes' },
+    { id: 'checklist', text: 'beta gamma rollout checklist' },
+  ];
+  for (const format of [3, 4]) {
+    const pack = await mount(docs, format);
+    const required = { ...options, requirePhrases: ['beta gamma'] };
+    // No block matches "zzz", so the required phrase finds the checklist.
+    assert.deepEqual(
+      query(pack, 'zzz', required).map((hit) => hit.source),
+      ['checklist']
+    );
+    // "alpha" only matches a block without the phrase. That block must not
+    // stop the rescue, just as it does not for a quoted phrase.
+    assert.deepEqual(
+      query(pack, 'alpha', required).map((hit) => hit.source),
+      ['checklist'],
+      `format ${format}`
+    );
+    assert.deepEqual(
+      query(pack, 'alpha "beta gamma"', options).map((hit) => hit.source),
+      ['checklist']
+    );
+  }
+});
+
 test('V4 uses all field positions for terms indexed in another block', async () => {
   const pack = await mount([
     { id: 'vocabulary', text: 'alpha beta' },
