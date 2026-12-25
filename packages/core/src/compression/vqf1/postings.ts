@@ -992,6 +992,10 @@ function parseLexicalIndex(
     if (!usePhrases && documents.length !== entry.documentFrequency) {
       throw new Error('VQF posting document frequency mismatch.');
     }
+    documentPostingCount += documents.length;
+    for (const document of documents) {
+      positionCount += document.positions.length;
+    }
     streamsById.set(entry.termId, {
       termId: entry.termId,
       term: entry.term,
@@ -1010,10 +1014,22 @@ function parseLexicalIndex(
     if (!stream)
       throw new Error('VQF stream order references an unknown term.');
     if (!usePhrases) return stream;
+    const references = termReferences.get(termId) ?? [];
+    // Each phrase occurrence expands into one position per referencing
+    // offset. Canonical phrases never overlap, so charge that expansion to the
+    // position limit before materializing it.
+    for (const reference of references) {
+      for (const document of phrases[reference.phraseIndex].documents) {
+        positionCount += document.positions.length * reference.offsets.length;
+        if (positionCount > limits.maxPositions) {
+          throw new RangeError('VQF lexical index exceeds the position limit.');
+        }
+      }
+    }
     const reconstructed = mergePhrasePositions(
       stream.documents,
       phrases,
-      termReferences.get(termId) ?? []
+      references
     );
     if (
       reconstructed.length !==
