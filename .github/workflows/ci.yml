@@ -242,7 +242,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run Dyad config unit tests
-        run: node --test --test-isolation=none examples/dyad/server.test.mjs
+        run: node --test examples/dyad/server.test.mjs
       - name: Build the local MCP server
         run: |
           npm run build --workspace @knolo/core

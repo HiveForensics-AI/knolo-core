@@ -56,7 +56,7 @@ In Docker or remote Dyad setups, `--config` and the image files must exist insid
 Node.js built-ins only, no install needed:
 
 ```bash
-node --test --test-isolation=none examples/dyad/server.test.mjs
+node --test examples/dyad/server.test.mjs
 ```
 
 ## Run the offline stdio smoke
