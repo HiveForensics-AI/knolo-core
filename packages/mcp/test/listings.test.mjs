@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -208,6 +208,32 @@ test('install docs name every tool the server registers', () => {
   }
   assert.match(installDoc, /"graphSha256": /);
   assert.match(installDoc, /kar graph validate --image /);
+});
+
+test('example smoke commands name the server in this repository', () => {
+  const repoRoot = path.resolve(packageRoot, '../..');
+  const examples = path.join(repoRoot, 'examples');
+  let commands = 0;
+  for (const name of readdirSync(examples)) {
+    const file = path.join(examples, name, 'README.md');
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    // Not "$(pwd)/...": Git Bash prints /c/..., and Node reads that as C:\c\...
+    const line = /^export KNOLO_MCP_ARGS="\$\(node -p '([^']+)'\)"$/gm;
+    for (const [, script] of text.matchAll(line)) {
+      const printed = spawnSync(process.execPath, ['-p', script], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      });
+      assert.deepEqual(
+        JSON.parse(printed.stdout),
+        [path.join(packageRoot, 'bin', 'knolo-mcp.mjs')],
+        name
+      );
+      commands += 1;
+    }
+  }
+  assert.ok(commands >= 14, `${commands} commands`);
 });
 
 test('opencode config starts the published stdio server', async () => {
