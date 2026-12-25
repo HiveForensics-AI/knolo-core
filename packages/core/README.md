@@ -251,6 +251,13 @@ the Node-only `DurableKnowledgeRunStoreV5`. Runs are bound to an image state
 root, checkpointable, resumable, and journal-verified; model and tool
 execution remain host-controlled.
 
+The input, the checkpoint state and the result of a run take strings, safe
+integers, `bigint` values of up to 64 bits, booleans, `null`, `Uint8Array`
+values, arrays and plain objects. Anything else is refused, and the error names
+it: `state.score is 0.7. Numbers must be whole`. When a step of
+`executeKnowledgeAgentRunV1` returns such a state or result, the run ends as
+`failed` with this error in its journal.
+
 The host-controlled `executeKnowledgeAgentRunV1` helper connects that run state
 to any model or agent framework through injected step and tool functions. It
 enforces input binding, tool policy, unique call IDs, bounded steps, and
