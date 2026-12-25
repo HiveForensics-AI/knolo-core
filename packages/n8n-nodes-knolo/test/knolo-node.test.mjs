@@ -577,6 +577,49 @@ test('KAR evaluate and verify write receipts and read item fields', async () => 
   assert.equal(dossierOutput[0].json.receipt.tool, 'knolo_kar_verify');
 });
 
+test('evaluate preserves the exact KAR proposition from an item or parameter', async () => {
+  const { image, graph, plan, proposition, parameters } = await karFixture();
+  const session = createKarSession({ image, graph });
+  const text = `${proposition}\n`;
+  const expected = evaluateKar(session, { proposition: text, plan }).certificate
+    .roots;
+  const trimmed = evaluateKar(session, { proposition, plan }).certificate.roots;
+  parameters.operation = 'karEvaluate';
+  const [fromItem] = await execute(parameters, [
+    { json: { proposition: text, plan } },
+  ]);
+  parameters.proposition = text;
+  const [fromParameter] = await execute(parameters, [
+    { json: { proposition, plan } },
+  ]);
+
+  for (const output of [fromItem, fromParameter]) {
+    const { roots } = output[0].json;
+    assert.equal(roots.queryRoot, expected.queryRoot);
+    assert.equal(roots.karRoot, expected.karRoot);
+    assert.notEqual(roots.karRoot, trimmed.karRoot);
+  }
+});
+
+test('verify preserves the exact KAR proposition from an item or parameter', async () => {
+  const { image, graph, plan, proposition, parameters } = await karFixture();
+  const session = createKarSession({ image, graph });
+  const text = `${proposition}\n`;
+  const result = evaluateKar(session, { proposition: text, plan });
+  assert.equal(result.status, 'SATISFIED');
+  parameters.operation = 'karVerify';
+  const [fromItem] = await execute(parameters, [
+    { json: { proposition: text, plan, result } },
+  ]);
+  assert.equal(fromItem[0].json.code, 'VERIFIED');
+
+  parameters.proposition = text;
+  const [fromParameter] = await execute(parameters, [
+    { json: { proposition, plan, result } },
+  ]);
+  assert.equal(fromParameter[0].json.code, 'VERIFIED');
+});
+
 test('a mount without a KAR graph rejects evaluate and writes no receipt', async () => {
   const loaded = await karFixture();
   loaded.parameters.karGraphPath = '';

@@ -634,7 +634,7 @@ async function evaluateKarOperation(
   pinned: PinnedKar | undefined,
   index: number
 ): Promise<IDataObject> {
-  const proposition = requiredText(tools, index, 'proposition');
+  const proposition = requiredExactText(tools, index, 'proposition');
   const plan = requirePlan(jsonInput(tools, index, 'plan'));
   const graph = requirePinned(pinned, settings.mountId);
   const mount = service.readAuthorizedMount(settings.mountId, caller);
@@ -677,7 +677,7 @@ async function verifyKarOperation(
   pinned: PinnedKar | undefined,
   index: number
 ): Promise<IDataObject> {
-  const proposition = requiredText(tools, index, 'proposition');
+  const proposition = requiredExactText(tools, index, 'proposition');
   const plan = requirePlan(jsonInput(tools, index, 'plan'));
   const result = jsonInput(tools, index, 'result');
   const dossier = dossierInput(jsonInput(tools, index, 'dossier'));
@@ -916,12 +916,12 @@ function asKarQuery(error: unknown): unknown {
   return error;
 }
 
-function requiredText(
+function requiredExactText(
   tools: IExecuteFunctions,
   index: number,
   name: string
 ): string {
-  const value = textInput(tools, index, name);
+  const value = textInput(tools, index, name, exactText);
   if (value === '') {
     throw new KnoloPluginError('QUERY_INVALID', `${name} is required.`);
   }
@@ -931,11 +931,20 @@ function requiredText(
 function textInput(
   tools: IExecuteFunctions,
   index: number,
-  name: string
+  name: string,
+  read = trimmedText
 ): string {
-  const raw = tools.getNodeParameter(name, index);
-  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
-  const value = itemValue(tools, index, name);
+  return (
+    read(tools.getNodeParameter(name, index)) ||
+    read(itemValue(tools, index, name))
+  );
+}
+
+function exactText(value: unknown): string {
+  return typeof value === 'string' && value.trim() !== '' ? value : '';
+}
+
+function trimmedText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
@@ -1005,8 +1014,7 @@ function optional(
   name: string,
   index: number
 ): string {
-  const value = tools.getNodeParameter(name, index);
-  return typeof value === 'string' ? value.trim() : '';
+  return trimmedText(tools.getNodeParameter(name, index));
 }
 
 function loadErrors(
