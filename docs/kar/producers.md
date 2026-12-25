@@ -96,7 +96,7 @@ knolo kar produce apply --proposals proposals.json --decisions decisions.json --
 
 `renderProducerReview` prints each proposal with its relation, evidence excerpt, producer, and rule id. `explainCegProposal(run, id)` answers what was proposed, which producer and Domain Pack, which rule, which evidence and span, and which review state. A rule explanation does not call a model.
 
-Decisions are format `ceg-decisions-1`. Schema: [`producer-decisions-v1.schema.json`](../../schemas/experimental/kar/producer-decisions-v1.schema.json). An empty decision list keeps proposals that are already `ACCEPTED` and drops `PROPOSED`, `NEEDS_REVIEW`, and `REJECTED`. An explicit decision overrides that default. Unknown ids and duplicate ids are errors.
+Decisions are format `ceg-decisions-1`. Schema: [`producer-decisions-v1.schema.json`](../../schemas/experimental/kar/producer-decisions-v1.schema.json). An empty decision list keeps proposals that are already `ACCEPTED` and drops `PROPOSED`, `NEEDS_REVIEW`, and `REJECTED`. An explicit decision overrides that default. Unknown ids, duplicate ids, and any other spelling of a state, such as `accepted`, are errors.
 
 `mergeProducerFragments` sorts fragments by their canonical text, deduplicates identical concepts, relations, and bindings, and keeps the UTF-16-least label when labels diverge (`CEG_PRODUCER_CONCEPT_DIVERGENCE`). A different selector for the same alias is `CEG_DUPLICATE_EVIDENCE`. Support and opposition on the same ordered endpoints are both kept. The rule producer adds `CEG_PRODUCER_RELATION_CONFLICT` as a warning. The merge does not delete either side.
 
