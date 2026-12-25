@@ -1,4 +1,5 @@
 import { tokenize, normalize } from '../tokenize.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
@@ -77,8 +78,8 @@ export function recall(
 
   const memories: MemoryEngramV1[] = [];
   rawMemories.forEach((entry) => {
-    if (isPlainObject(entry)) {
-      memories.push({ ...(entry as unknown as MemoryEngramV1) });
+    if (isMemoryRecord(entry)) {
+      memories.push({ ...entry });
     }
   });
 
@@ -457,6 +458,54 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
       return false;
     }
     return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+const NOOP = (): void => {};
+
+/** These three stay hidden from hasBuiltinBrand() behind another prototype. */
+function hasHiddenBrand(value: object): boolean {
+  for (const method of [
+    PROMISE_THEN,
+    WEAK_REF_DEREF,
+    FINALIZATION_REGISTRY_UNREGISTER,
+  ]) {
+    if (!method) continue;
+    try {
+      REFLECT_APPLY(method, value, [NOOP, NOOP]);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
+/**
+ * A stored memory may be a class instance, such as an ORM row, or an object
+ * from another realm. Its own fields are the record, as in
+ * consolidateMemories(). Only primitives, arrays and built-ins are skipped.
+ */
+function isMemoryRecord(value: unknown): value is MemoryEngramV1 {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return (
+      !Array.isArray(value) &&
+      !ArrayBuffer.isView(value) &&
+      !(Symbol.toStringTag in value) &&
+      REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]' &&
+      !hasBuiltinBrand(value) &&
+      !hasHiddenBrand(value)
+    );
   } catch {
     return false;
   }
