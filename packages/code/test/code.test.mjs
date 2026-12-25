@@ -729,3 +729,4 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+import './code-tools-fatal-utf8.test.mjs';
