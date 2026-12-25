@@ -32,6 +32,7 @@ import type {
   KnowledgeAuthorityVerificationV1,
   KnowledgeDelegationV1,
 } from './knowledge_authority_v5.js';
+import type { SubtleCrypto } from './utils/webcrypto_types.js';
 
 export type KnowledgeAuthorityKeyringProviderV1 = (root: Digest | undefined) => Ed25519AuthorityKeyringV1 | undefined | Promise<Ed25519AuthorityKeyringV1 | undefined>;
 
