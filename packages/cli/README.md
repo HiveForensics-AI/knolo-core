@@ -201,6 +201,16 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
+Commit `knolo.lock.json`. On another computer or in CI, `knolo install`
+downloads the pinned packs into the local cache there. It refuses bytes that
+do not match a pin, it does not change the lockfile, and it does not contact
+the registry for packs that are in the cache already. A yanked version needs
+`--force`.
+
+```bash
+knolo install
+```
+
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
 bytes or change the lockfile.

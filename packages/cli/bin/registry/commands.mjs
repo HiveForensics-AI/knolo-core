@@ -114,6 +114,9 @@ export async function runHubAdd(
     core,
     cwd = process.cwd(),
     homeDir,
+    // An entry of knolo.lock.json. The registry has to serve the same bytes,
+    // and the lockfile stays as it is.
+    pin,
     print = console.log,
     warn = console.error,
   } = {}
@@ -193,7 +196,16 @@ export async function runHubAdd(
     throw new Error('manifest sha256 is invalid');
 
   const artifactHome = homeDir || homedir();
-  await validateLockfileUpdate({ cwd, registry, manifest, force: flags.force });
+  if (!pin) {
+    await validateLockfileUpdate({
+      cwd,
+      registry,
+      manifest,
+      force: flags.force,
+    });
+  } else if (manifest.sha256 !== pin.sha256) {
+    throw new Error('the registry has other bytes than knolo.lock.json pins');
+  }
   const finalCachePath = cachePath(artifactHome, manifest.sha256);
   const tempDir = path.dirname(finalCachePath);
   const download = await downloadBlobToTemp(manifest.url, {
@@ -244,19 +256,22 @@ export async function runHubAdd(
       stagedFiles.push(stagedOutput);
       outputPath = stagedOutput.targetPath;
     }
-    const stagedLock = await stageLockfileUpdate({
-      cwd,
-      registry,
-      manifest,
-      force: flags.force,
-    });
-    stagedFiles.push({
-      targetPath: stagedLock.path,
-      tempPath: stagedLock.tempPath,
-    });
+    let lockfile;
+    if (!pin) {
+      const stagedLock = await stageLockfileUpdate({
+        cwd,
+        registry,
+        manifest,
+        force: flags.force,
+      });
+      stagedFiles.push({
+        targetPath: stagedLock.path,
+        tempPath: stagedLock.tempPath,
+      });
+      lockfile = stagedLock.path;
+    }
     await commitStagedFiles(stagedFiles);
-    const lock = { path: stagedLock.path, entry: stagedLock.entry };
-    const result = { ...manifest, path: outputPath, lockfile: lock.path };
+    const result = { ...manifest, path: outputPath, lockfile };
     if (result.visibility === 'private') delete result.url;
     if (flags.json) print(JSON.stringify(result, null, 2));
     else if (manifest.visibility === 'private') {
