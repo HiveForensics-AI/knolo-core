@@ -362,6 +362,16 @@ export function isKnowledgeImageV5(
   );
 }
 
+// new Uint8Array() turns text, undefined and plain objects into no bytes at
+// all, so the image would verify although the content is gone.
+export function copyObjectBytes(value: unknown, label: string): Uint8Array {
+  const copy = copyNonDetachedUint8Array(value);
+  if (copy) return copy;
+  throw new TypeError(
+    `${label} must be a Uint8Array. Use new TextEncoder().encode(text) for text.`
+  );
+}
+
 export function createKnowledgeImageV5(
   options: CreateKnowledgeImageOptions
 ): KnowledgeImageV5 {
@@ -373,8 +383,8 @@ export function createKnowledgeImageV5(
     : base
       ? [base.commitDigest, ...(options.additionalParents ?? [])]
       : [];
-  const newObjects = options.objects.map((input) => {
-    const bytes = new Uint8Array(input.bytes);
+  const newObjects = options.objects.map((input, index) => {
+    const bytes = copyObjectBytes(input.bytes, `objects[${index}].bytes`);
     const body = {
       kind: input.kind,
       bytes,
