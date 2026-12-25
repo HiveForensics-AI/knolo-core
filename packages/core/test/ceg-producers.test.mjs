@@ -250,6 +250,40 @@ test('merge keeps both sides of a conflict and ignores fragment order', () => {
   assert.equal(forward.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RELATION_CONFLICT'), false);
 });
 
+test('ignoreCase matches exact, heading and section patterns in any letter case', () => {
+  const excerpts = (rule, text) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'ignore-case',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'record', kind: 'record' }],
+      relations: [],
+      rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', ...rule }],
+      planTemplates: {},
+    });
+    assert.equal(interpreted.ok, true);
+    const result = runRuleProducer({
+      pack: interpreted.pack,
+      image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    for (const { span, excerpt } of result.run.observations) assert.equal(text.slice(span.start, span.end), excerpt);
+    return result.run.observations.map((item) => item.excerpt);
+  };
+  // The upper case of \u00df is "SS", so it must not move the span.
+  const refunds = 'Stra\u00dfe store. Gift cards (used) must not be refunded.\nDraft: gift cards (used) stay out.';
+  const phrase = { kind: 'phrase', pattern: 'gift cards (used)', excludePattern: 'draft' };
+  assert.deepEqual(excerpts({ ...phrase, ignoreCase: true }, refunds), ['Gift cards (used)']);
+  assert.deepEqual(excerpts(phrase, refunds), ['gift cards (used)']);
+
+  const sop = '# PROCEDURE\n# Step';
+  const section = { kind: 'section', pattern: 'step', targetPattern: 'Procedure' };
+  assert.deepEqual(excerpts({ ...section, ignoreCase: true }, sop), ['# Step']);
+  assert.deepEqual(excerpts(section, sop), []);
+  assert.deepEqual(excerpts({ kind: 'heading', pattern: 'STEP', ignoreCase: true }, sop), ['# Step']);
+});
+
 test('regex packs reject catastrophic patterns and do not execute them', () => {
   assert.equal(regexIsSafe('(a+)+'), false);
   assert.equal(regexIsSafe('(.*)+'), false);
