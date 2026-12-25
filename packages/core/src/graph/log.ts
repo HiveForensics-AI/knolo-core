@@ -155,6 +155,14 @@ export function applyClaimGraphLog(
 
   const nodeStamp = new Map<string, [number, string]>();
   const addStamp = new Map<string, [number, string]>();
+  for (const [edgeId, edge] of edgeById) {
+    if (typeof edge.ts === 'number' && Number.isFinite(edge.ts)) {
+      addStamp.set(edgeId, [
+        edge.ts,
+        typeof edge.actor === 'string' ? edge.actor : '',
+      ]);
+    }
+  }
   const tombstoneStamp = new Map<string, [number, string]>();
 
   for (const op of [...log.ops].sort(compareOps)) {
@@ -173,20 +181,25 @@ export function applyClaimGraphLog(
       const evidence = canonicalEvidence(op.evidence);
       const edgeId = computeEdgeId(op.from, op.p, op.to, evidence);
       const prevAdd = addStamp.get(edgeId);
-      if (!prevAdd || compareStamp([op.ts, op.actor], prevAdd) >= 0) {
-        addStamp.set(edgeId, [op.ts, op.actor]);
-      }
       const existing = edgeById.get(edgeId);
       const mergedEvidence = canonicalEvidence([...(existing?.evidence ?? []), ...evidence]);
-      edgeById.set(edgeId, {
-        id: edgeId,
-        from: op.from,
-        p: op.p,
-        to: op.to,
-        evidence: mergedEvidence,
-        actor: op.actor,
-        ts: op.ts,
-      });
+      if (!prevAdd || compareStamp([op.ts, op.actor], prevAdd) >= 0) {
+        addStamp.set(edgeId, [op.ts, op.actor]);
+        edgeById.set(edgeId, {
+          id: edgeId,
+          from: op.from,
+          p: op.p,
+          to: op.to,
+          evidence: mergedEvidence,
+          actor: op.actor,
+          ts: op.ts,
+        });
+      } else if (existing) {
+        edgeById.set(edgeId, {
+          ...existing,
+          evidence: mergedEvidence,
+        });
+      }
       continue;
     }
 
