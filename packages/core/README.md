@@ -230,7 +230,9 @@ import {
 } from '@knolo/core';
 import { InMemoryKnowledgeSyncHostAdapterV5 } from '@knolo/core/node';
 
-const adapter = new InMemoryKnowledgeSyncHostAdapterV5();
+const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+  { peerId: 'peer-a', handler: answerRequest },
+]);
 const result = await executeKnowledgeSyncHostDeploymentV5({
   request,
   discovery: adapter,
@@ -245,6 +247,10 @@ const result = await executeKnowledgeSyncHostDeploymentV5({
 });
 console.log(result.peer.peerId, result.checkpoint.offset);
 ```
+
+`answerRequest(requestBytes, checkpoint)` stands for the other peer. It returns
+`{ responseBytes, imageBytes }`: the encoded signed response and the image. A
+peer that is not registered is not discovered, and the deployment fails.
 
 Durable agent run state is available through the pure lifecycle functions and
 the Node-only `DurableKnowledgeRunStoreV5`. Runs are bound to an image state
