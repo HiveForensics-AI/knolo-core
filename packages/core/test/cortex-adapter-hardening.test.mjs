@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import { buildPack } from '../dist/index.js';
 import {
   askCortex,
   CortexError,
   createCortexSession,
+  verifyCortexAnswer,
 } from '../dist/cortex/index.js';
 
 async function makePack() {
@@ -216,6 +218,95 @@ test('Cortex adapter validators reject sparse arrays, non-array optional lists, 
         question: 'valve pressure test',
         mode: 'evidence_answer',
       }),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
+  );
+});
+
+test('Cortex accepts model outputs that are class instances or come from another realm', async () => {
+  const image = await makePack();
+  const question = 'valve pump test';
+
+  class ModelOutput {
+    constructor(fields) {
+      Object.assign(this, fields);
+    }
+  }
+  const toInstances = (value) => {
+    if (Array.isArray(value)) return value.map(toInstances);
+    if (value === null || typeof value !== 'object') return value;
+    return new ModelOutput(
+      Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, toInstances(item)])
+      )
+    );
+  };
+  // Test runners such as Jest load the library in another realm than fetch().
+  const toOtherRealm = (value) =>
+    vm.runInNewContext('JSON.parse(raw)', { raw: JSON.stringify(value) });
+
+  const ask = async (convert) => {
+    const session = await createCortexSession({
+      image,
+      model: {
+        planQuestion: () => convert({ subquestions: [question, 'pump seal'] }),
+        selectEvidence: ({ hits }) =>
+          convert({
+            selectedIds: [hits[0].id],
+            reason: 'best match',
+            rejected: hits
+              .slice(1)
+              .map(({ id }) => ({ id, reason: 'less relevant' })),
+          }),
+        synthesizeAnswer: ({ evidence }) =>
+          convert({
+            text: 'The valve passed.',
+            claims: [
+              { text: 'The valve passed.', evidenceIds: [evidence[0].id] },
+            ],
+            citations: [{ evidenceId: evidence[0].id }],
+            gaps: [{ subquestion: 'pump seal', reason: 'not selected' }],
+          }),
+      },
+    });
+    return askCortex(session, { question, mode: 'evidence_answer' });
+  };
+
+  const plain = await ask((value) => value);
+  assert.equal(plain.answer.text, 'The valve passed.');
+  assert.ok(plain.rounds[0].rejected.length > 0);
+  for (const convert of [toInstances, toOtherRealm]) {
+    const trace = await ask(convert);
+    assert.deepEqual(trace, plain);
+    const { ok } = await verifyCortexAnswer({
+      image,
+      question,
+      result: trace,
+    });
+    assert.equal(ok, true);
+  }
+
+  // Built-ins stay rejected, also through a subclass, without a prototype, or
+  // behind the prototype of a class.
+  class MapOutput extends Map {}
+  for (const builtin of [
+    new MapOutput(),
+    new Error('boom'),
+    ...[null, Object.prototype, ModelOutput.prototype].flatMap((prototype) =>
+      [new Map(), new WeakRef({}), new FinalizationRegistry(() => {})].map(
+        (value) => Object.setPrototypeOf(value, prototype)
+      )
+    ),
+  ]) {
+    await assert.rejects(
+      () => ask((value) => Object.assign(builtin, value)),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
+    );
+  }
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  await assert.rejects(
+    () =>
+      ask((value) => (value.claims ? { ...value, claims: [proxy] } : value)),
     (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
   );
 });

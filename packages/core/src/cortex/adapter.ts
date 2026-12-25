@@ -96,7 +96,12 @@ function hasInternalSlot(
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false; // a revoked Proxy
+  }
   if (ArrayBuffer.isView(value)) return false;
   if (TYPED_ARRAY_TAG) {
     try {
@@ -152,10 +157,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     }
   }
   if (hasErrorBrand(value)) return false;
-  const tag = OBJECT_TO_STRING.call(value);
-  if (tag === '[object Arguments]') return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  // Only own fields are read, so class instances and records of another realm are fine,
+  // as they are for refineQuery.
+  return OBJECT_TO_STRING.call(value) === '[object Object]';
 }
 
 function readDenseArray(
