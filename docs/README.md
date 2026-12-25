@@ -240,3 +240,8 @@ composition.
 Bundled Domain Packs are `review-required`. Networking,
 credentials, model execution, external side effects, and UI presentation
 remain host responsibilities.
+
+- [Trae](integrations/trae.md) — a local stdio server for Trae,
+  configured through `.trae/mcp.json`. The server does not listen on
+  a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  config fails closed.
