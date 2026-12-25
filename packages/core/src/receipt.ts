@@ -1,6 +1,11 @@
 import type { Pack } from './pack.runtime.js';
 import type { QueryOptions, QueryWithPlanResult } from './query.js';
 import { queryWithPlan } from './query.js';
+import {
+  findEvidencePassage,
+  queryTermWeights,
+  type TextRange,
+} from './evidence_passage.js';
 import { createPackFingerprint } from './semantic/sidecar.js';
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
@@ -49,6 +54,35 @@ export function queryWithReceipt(
   query: string,
   options: ReceiptOptions = {}
 ): { hits: QueryWithPlanResult['hits']; receipt: QueryReceipt } {
+  return createReceipt(pack, query, options, () => {
+    const weights = queryTermWeights(pack, query);
+    return (text) => findEvidencePassage(text, weights);
+  });
+}
+
+/**
+ * Cite the first query word, as every release up to 6.2.7 does. Cortex traces
+ * store the replay hash of this receipt, so its spans must not change.
+ */
+export function queryWithFirstWordReceipt(
+  pack: Pack,
+  query: string,
+  options: ReceiptOptions = {}
+): { hits: QueryWithPlanResult['hits']; receipt: QueryReceipt } {
+  return createReceipt(
+    pack,
+    query,
+    options,
+    () => (text) => findFirstWord(text, query)
+  );
+}
+
+function createReceipt(
+  pack: Pack,
+  query: string,
+  options: ReceiptOptions,
+  createFinder: () => (text: string) => TextRange | undefined
+): { hits: QueryWithPlanResult['hits']; receipt: QueryReceipt } {
   const { policy, ...queryOptions } = options;
   const result = queryWithPlan(pack, query, queryOptions);
   const answerability = calculateAnswerability(result.hits);
@@ -65,6 +99,7 @@ export function queryWithReceipt(
       : decision === 'clarify'
         ? ['low-answerability']
         : [];
+  const findRange = createFinder();
   const hits = result.hits.map((hit) => ({
     blockId: hit.blockId,
     score: hit.score,
@@ -74,7 +109,7 @@ export function queryWithReceipt(
     semanticScore: hit.evidence?.semanticScore,
     blendedScore: hit.evidence?.blendedScore,
     sourceDigest: sourceDigest(pack, hit.blockId),
-    spans: [makeEvidenceSpan(pack, hit.blockId, query)],
+    spans: [makeEvidenceSpan(pack, hit.blockId, findRange)],
   }));
   const partial = {
     version: 'receipt-v1' as const,
@@ -250,9 +285,20 @@ function calculateAnswerability(hits: Array<{ score: number }>): number {
 function makeEvidenceSpan(
   pack: Pack,
   blockId: number,
-  query: string
+  findRange: (text: string) => TextRange | undefined
 ): EvidenceSpan {
   const text = pack.blocks[blockId] ?? '';
+  const { start, end } = findRange(text) ?? { start: 0, end: text.length };
+  return {
+    blockId,
+    source: pack.docIds?.[blockId] ?? undefined,
+    start,
+    end,
+    text: text.slice(start, end),
+  };
+}
+
+function findFirstWord(text: string, query: string): TextRange | undefined {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   const needle = terms[0] ?? '';
   // Match case-insensitively on the block itself so offsets index `text`. Lowercasing first
@@ -261,13 +307,7 @@ function makeEvidenceSpan(
   const match = needle
     ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text)
     : null;
-  const start = match ? match.index : 0;
-  const end = match ? start + match[0].length : text.length;
-  return {
-    blockId,
-    source: pack.docIds?.[blockId] ?? undefined,
-    start,
-    end,
-    text: text.slice(start, end),
-  };
+  return match
+    ? { start: match.index, end: match.index + match[0].length }
+    : undefined;
 }
