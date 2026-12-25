@@ -9,6 +9,11 @@ The opt-in VQF-1 required-segment fixtures live under [`vqf1/`](vqf1/README.md)
 and cover cross-runtime object and event decoder parity. VQF-1 remains draft
 and is not the default V5 serialization path.
 
+[`packs/v4-containers.json`](packs/v4-containers.json) holds small V4 packs that
+a reader has to mount, with the content it has to find, and packs it has to
+refuse. `node conformance/packs/emit-v4-containers.mjs` writes the file from the
+TypeScript runtime, and `--check` compares it. TypeScript and Rust run it.
+
 Exchange offer vectors live under [`exchange/v1`](exchange/v1/README.md).
 They do not change the V5 image fixtures.
 
