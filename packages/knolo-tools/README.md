@@ -20,6 +20,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+`search` rejects unpaired UTF-16 surrogates with `QUERY_INVALID` before
+planning a query or writing a receipt. When truncating a query, keep both
+halves of each surrogate pair together.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
