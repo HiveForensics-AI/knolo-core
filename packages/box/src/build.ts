@@ -660,7 +660,8 @@ function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const check = new Date(Date.UTC(year, month - 1, day));
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
   if (
     check.getUTCFullYear() !== year ||
     check.getUTCMonth() + 1 !== month ||
