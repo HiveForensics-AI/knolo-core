@@ -404,10 +404,17 @@ export function requireToken(
   path: string,
   reserved?: string
 ): string {
-  if (!validToken(value) || (reserved !== undefined && value === reserved)) {
+  if (reserved !== undefined && value === reserved) {
     throw new CompositionError(
       'COMPOSITION_INVALID',
-      `${path} must be a token of 1–${COMPOSITION_MAX_ALIAS_LENGTH} characters.`,
+      `${path} cannot be "${reserved}". That name is reserved for the composition host.`,
+      path
+    );
+  }
+  if (!validToken(value)) {
+    throw new CompositionError(
+      'COMPOSITION_INVALID',
+      `${path} must be a token of 1–${COMPOSITION_MAX_ALIAS_LENGTH} characters without whitespace or control characters.`,
       path
     );
   }
