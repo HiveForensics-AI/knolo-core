@@ -36,8 +36,8 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--expect-query <text>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--expect-query <text>] [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -347,8 +347,17 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
+// Check the recorded query only after core has verified the bundle.
+function checkExpectedQuery(bundle, flags) {
+  if (flags.expectedQuery === undefined) return;
+  if (bundle.type !== QUERY_VERSION)
+    throw new Error('--expect-query requires a query receipt.');
+  if (bundle.receipt.query !== flags.expectedQuery)
+    throw new Error('Recorded query does not match --expect-query.');
+}
+
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, true);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -368,12 +377,13 @@ async function verifyBundle(args, options) {
     core,
   });
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  checkExpectedQuery(bundle, flags);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
 
 async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, true);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -409,6 +419,7 @@ async function citeBundle(args, options) {
   });
   try {
     core.verifyKnoloReceiptBundleV1(bundle, bytes);
+    checkExpectedQuery(bundle, flags);
   } catch (error) {
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -709,11 +720,20 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, allowExpectedQuery = false) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (allowExpectedQuery && arg === '--expect-query') {
+      if (flags.expectedQuery !== undefined)
+        throw new Error('--expect-query may only be supplied once.');
+      const value = args[++index];
+      if (!value || value.startsWith('--'))
+        throw new Error('--expect-query requires a value.');
+      flags.expectedQuery = value;
+      continue;
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
