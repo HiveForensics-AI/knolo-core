@@ -453,6 +453,22 @@ This ensures:
 
 ---
 
+## 📤 Get the Documents Back
+
+`knolo export` writes the documents of a pack to files. Use it to read a pack
+that somebody else built, or when the original files are gone:
+
+```bash
+knolo export dist/knowledge.knolo --list
+knolo export dist/knowledge.knolo --source docs/billing.md
+knolo export dist/knowledge.knolo --out ./docs-from-pack
+```
+
+It takes V4 packs and V5 images. `--out` needs a new or empty folder, and no
+file is written outside of it, whatever the names in the pack are.
+
+---
+
 ## 🗺 Roadmap
 
 The active roadmap is maintained in [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
