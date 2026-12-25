@@ -466,6 +466,13 @@ test('V5 key rotation avoids NUL key collisions, tightens future predecessor rev
     issuer.pair.privateKey,
     webcrypto
   );
+  const revokedOptions = Proxy.revocable({}, {});
+  revokedOptions.revoke();
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(futureRevokedKeyring, rotation, revokedOptions.proxy),
+    { message: 'Malformed V5 key rotation verification options.' }
+  );
+
   const tightened = applyKnowledgeKeyRotationV5(futureRevokedKeyring, rotation, {
     now: 150,
     resolveKey: () => issuer.publicKey,
@@ -554,4 +561,40 @@ test('V5 key rotation avoids NUL key collisions, tightens future predecessor rev
       ),
     /sequence/i
   );
+});
+
+test('V5 keyring validation rejects built-ins even with valid own fields', () => {
+  const fields = { version: 1, sequence: 0, keys: [], rotations: [] };
+  const plain = Object.assign(Object.create(null), fields);
+  assert.equal(authorityKeyringRootV1(plain), authorityKeyringRootV1(fields));
+
+  for (const value of [
+    Object.setPrototypeOf(new Error(), null),
+    new Date(),
+    new Map(),
+    new Uint8Array(),
+  ]) {
+    const keyring = Object.assign(value, fields);
+    assert.throws(() => authorityKeyringRootV1(keyring), {
+      message: 'Malformed V5 authority keyring.',
+    });
+  }
+});
+
+test('V5 record validation keeps domain errors for revoked proxies', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const keyring = { version: 1, sequence: 0, keys: [], rotations: [] };
+  assert.throws(() => authorityKeyringRootV1(proxy), {
+    message: 'Malformed V5 authority keyring.',
+  });
+  assert.throws(() => authorityKeyringRootV1({ ...keyring, keys: proxy }), {
+    message: 'Malformed V5 authority keyring.',
+  });
+  assert.throws(() => authorityKeyringRootV1({ ...keyring, keys: [proxy] }), {
+    message: 'Malformed V5 authority key.',
+  });
+  assert.throws(() => keyRotationRootV1(proxy), {
+    message: 'Malformed V5 key rotation.',
+  });
 });

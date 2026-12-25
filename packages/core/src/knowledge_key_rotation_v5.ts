@@ -269,7 +269,20 @@ function validateVerificationOptions<T extends KnowledgeKeyRotationVerificationO
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Uint8Array);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) return false;
+    // A stripped Error retains its built-in brand. Do not let a custom tag mask it.
+    return (
+      !(Symbol.toStringTag in value) &&
+      Object.prototype.toString.call(value) === '[object Object]'
+    );
+  } catch {
+    // Even Array.isArray throws on a revoked proxy.
+    return false;
+  }
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -281,9 +294,13 @@ function own(value: object, key: string): unknown {
 }
 
 function isDenseArray(value: unknown): value is unknown[] {
-  if (!Array.isArray(value)) return false;
-  for (let i = 0; i < value.length; i++) if (!hasOwn(value, String(i))) return false;
-  return true;
+  try {
+    if (!Array.isArray(value)) return false;
+    for (let i = 0; i < value.length; i++) if (!hasOwn(value, String(i))) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
