@@ -264,6 +264,10 @@ test('freshness functions read intrinsic TypedArray slots, guard array mutation,
     Object.setPrototypeOf(new Map(), null),
     Object.setPrototypeOf(new Date('2026-01-01T00:00:00Z'), null),
     Object.setPrototypeOf(new Error('forged'), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(Promise.resolve(), Object.prototype),
+    Object.setPrototypeOf(new WeakRef({}), Object.prototype),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
     { [Symbol.toStringTag]: 'Map', asOf: '2026-12-20' },
   ];
   for (const bad of exotics) {

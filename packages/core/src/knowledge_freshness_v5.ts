@@ -62,6 +62,18 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const OBJECT_TO_STRING = Object.prototype.toString;
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const WEAK_REF_DEREF = (
+  globalThis as unknown as { WeakRef?: { prototype: { deref: () => unknown } } }
+).WeakRef?.prototype.deref;
+const FINALIZATION_UNREGISTER = (
+  globalThis as unknown as {
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  }
+).FinalizationRegistry?.prototype.unregister;
 
 export type KnowledgeFreshnessStatusV1 =
   'fresh' | 'expiring' | 'expired' | 'invalid-review-by' | 'missing-review-by';
@@ -1451,6 +1463,24 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
       return false;
     } catch {
       /* not String */
+    }
+    try {
+      PROMISE_THEN.call(value, NOOP, NOOP);
+      return false;
+    } catch {
+      /* not Promise */
+    }
+    try {
+      WEAK_REF_DEREF!.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+    try {
+      FINALIZATION_UNREGISTER!.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
     }
     return true;
   } catch {
