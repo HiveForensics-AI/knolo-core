@@ -46,7 +46,13 @@ const DEFAULT_CONFIG = {
   output: { path: './dist/knowledge.knolo' },
   query: { topK: 5 },
 };
-const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
+const SUPPORTED_EXTENSIONS = new Set([
+  '.md',
+  '.mdx',
+  '.markdown',
+  '.txt',
+  '.json',
+]);
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -804,7 +810,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .txt, .json).');
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
@@ -836,7 +842,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (stats.isFile()) {
     if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
       throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .txt, or .json.`
+        `Unsupported file type for ${inputPath}. Expected .md, .mdx, .markdown, .txt, or .json.`
       );
     }
     return [{ sourceName, absolutePath: resolved }];
@@ -877,7 +883,7 @@ function buildDocsFromFiles(files, rootDir) {
   }
   if (docs.length === 0) {
     throw createError(
-      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .mdx, .markdown, .txt, or .json file.`
     );
   }
   return { docs, skipped };
@@ -918,7 +924,7 @@ async function cmdIcpBuildPack(core, args) {
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
   if (!files.length)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .txt, .json).');
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput

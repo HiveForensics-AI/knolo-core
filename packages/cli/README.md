@@ -415,6 +415,10 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
+`knolo build` and `knolo icp build-pack` read `.md`, `.mdx`, `.markdown`,
+`.txt`, and `.json` files. MDX is indexed as text, so imports and component
+tags stay searchable. Other files are left out.
+
 `knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
 IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
 IDs and the order of tied search hits independent of the build machine's
