@@ -18,8 +18,8 @@ export type KnoLoNodeMetadata =
       id: KnowledgeQueryHitV1['objectId'];
       kind: KnowledgeQueryHitV1['kind'];
       score: 1;
-      source: null;
-      namespace: null;
+      source: string | null;
+      namespace: string | null;
       compatibility: 'knowledge-image-v5';
       v5Query: Pick<
         KnowledgeQueryResultV1,

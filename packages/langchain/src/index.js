@@ -93,8 +93,8 @@ export class KnoLoRetriever {
           id: hit.objectId,
           kind: hit.kind,
           score: 1,
-          source: null,
-          namespace: null,
+          source: v5Source(object),
+          namespace: metaText(object, 'namespace'),
           compatibility: 'knowledge-image-v5',
           v5Query: {
             version: result.version,
@@ -106,6 +106,21 @@ export class KnoLoRetriever {
       });
     });
   }
+}
+
+// Migrated V4 chunks record docId, skill and persona packs record source, and
+// box images record path.
+function v5Source(object) {
+  return (
+    metaText(object, 'docId') ??
+    metaText(object, 'source') ??
+    metaText(object, 'path')
+  );
+}
+
+function metaText(object, key) {
+  const value = object?.meta[key];
+  return typeof value === 'string' ? value : null;
 }
 
 function validateTopK(topK) {
