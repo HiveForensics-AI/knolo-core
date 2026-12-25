@@ -1,7 +1,7 @@
 # @knolo/ai-sdk
 
 `@knolo/ai-sdk` builds Vercel AI SDK tools for read-only Knolo search, verify,
-KAR, and Cortex. `@knolo/ai-sdk@0.1.3` is published. It depends on
+KAR, and Cortex, and a middleware for models that do not call tools. `@knolo/ai-sdk@0.1.3` is published. It depends on
 `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/ai-sdk@0.1.0` does not include the KITE host tools. The license is Apache-2.0.
 
 The peer dependency is `ai` `^7.0.0`. Engines ask for Node.js 22 or newer,
@@ -56,6 +56,45 @@ A policy denial throws `ACCESS_DENIED`. An unwritable audit directory throws
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`. Each thrown message is `CODE: text`, the same text the
 MCP tool returns for that input and image.
+
+## Without tool calls
+
+A model that cannot call tools, such as many small local ones, can still
+answer from an image. `knoloMiddleware` searches the last user message before
+each model call and puts the passages it finds in front of it:
+
+```js
+import {
+  createUIMessageStreamResponse,
+  streamText,
+  toUIMessageStream,
+  wrapLanguageModel,
+} from 'ai';
+import { knoloMiddleware } from '@knolo/ai-sdk';
+
+const model = wrapLanguageModel({
+  model: localModel,
+  middleware: await knoloMiddleware(config, { limit: 4 }),
+});
+const result = streamText({ model, messages });
+return createUIMessageStreamResponse({
+  stream: toUIMessageStream({ stream: result.stream, sendSources: true }),
+});
+```
+
+`config` is the same object as for `knoloTools`. `limit` is the number of
+passages per image, default 4 and at most `maxHits`. `imageIds` selects images.
+Only the first 512 bytes of a message are searched.
+
+The passages are numbered, and the model is asked to cite them like `[1]`. They
+come back in order in `result.sources`, and as `source-document` parts of a chat
+message when `sendSources` is set. `providerMetadata.knolo` of a source has the
+passage number, image id, object id, state root, and receipt id. A source is a
+passage the model was given. It does not mean the answer uses it.
+
+Every model call with a search writes a receipt. A message without a match
+reaches the model unchanged. A failed search throws the same errors as the
+tools, and the model is not called.
 
 ## MCP alternative
 
