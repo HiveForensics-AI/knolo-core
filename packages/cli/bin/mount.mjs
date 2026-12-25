@@ -185,7 +185,9 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       : cachePath(homeDir, sha256);
     await assertPresent(
       filePath,
-      'Digest is not in the local cache. Pass --path to the image file. Nothing was written.'
+      flags.path
+        ? `Image not found: ${filePath}. Check --path. Nothing was written.`
+        : 'Digest is not in the local cache. Pass --path to the image file. Nothing was written.'
     );
     return {
       filePath,
