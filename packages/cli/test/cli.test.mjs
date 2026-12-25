@@ -2952,6 +2952,46 @@ test('query receipts can be explained and verified', () => {
   assert.match(explained, /"verified": true/);
 });
 
+test('diff names a V5 image instead of calling it a truncated pack', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-diff-v5-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  for (const name of ['first', 'second']) {
+    const image = core.createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode(`${name} text`),
+          meta: { source: `${name}.md` },
+        },
+      ],
+    });
+    writeFileSync(path.join(cwd, `${name}.v5`), image.bytes);
+  }
+  const pack = await core.buildPack([{ id: 'note', text: 'A V4 pack.' }]);
+  writeFileSync(path.join(cwd, 'pack.knolo'), pack);
+
+  for (const [before, after, named] of [
+    ['first.v5', 'second.v5', 'first.v5'],
+    ['pack.knolo', 'second.v5', 'second.v5'],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [cliPath, 'diff', before, after],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr.includes(`${named} is a V5 image`), result.stderr);
+    assert.match(result.stderr, /knolo v5 info/);
+  }
+
+  const same = JSON.parse(runCli(['diff', 'pack.knolo', 'pack.knolo'], cwd));
+  assert.equal(same.equal, true);
+});
+
 test('add updates existing source path', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-'));
   runCli(['init'], cwd);
