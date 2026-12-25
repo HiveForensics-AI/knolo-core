@@ -195,6 +195,19 @@ def test_kite_public_worlds_match_expected_roots() -> None:
         assert derived.invariance_root == row["invarianceRoot"], case_id
 
 
+def test_kite_sorts_text_like_typescript() -> None:
+    """JavaScript compares UTF-16 units, so an emoji comes before U+FF01."""
+    cases = json.loads(KITE_CASES.read_text(encoding="utf-8"))["cases"]
+    world = next(case["world"] for case in cases if case["id"] == "reordered-rule-lists")
+    world["obligations"][0]["sources"] = ["\uff01.md", "\U0001f600.md"]
+    derived = derive_kite_world(json.dumps(world))
+    assert derived.source_partitions == ["exception.md", "\U0001f600.md", "\uff01.md"]
+    # deriveKiteWorld() in @knolo/core gives this root for the same world.
+    assert derived.invariance_root == (
+        "sha256-cc5b87e30efe23ccab2535759f4a79d3b2e337a3f16dd35242d343ea23e15ec3"
+    )
+
+
 def _base_kite_world() -> dict:
     worlds = json.loads(KITE_PUBLIC_WORLDS.read_text(encoding="utf-8"))
     for case in worlds["cases"]:
