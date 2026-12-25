@@ -71,6 +71,7 @@ const SUBCOMMANDS = new Set([
   'search',
   'ask',
   'info',
+  'cache',
   'outdated',
   'login',
   'whoami',
@@ -231,6 +232,7 @@ Commands:
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
+  cache check             Check locked pack bytes offline
   outdated                Compare lockfile pins with the registry
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
@@ -284,6 +286,8 @@ ${describeRegistryListPages('packs')}
 --json prints the combined packs and omits nextCursor.`,
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
+    cache:
+      'Usage: knolo cache check [--json]\n\nChecks the SHA-256 of each locked pack in the local cache without contacting the registry or writing files. Exits nonzero if any file is missing, unreadable, oversized, not a regular file, or mismatched. This does not verify image structure.',
     outdated:
       'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
     login:
@@ -2199,6 +2203,11 @@ async function main() {
         return;
       }
       if (command === 'info') return await runHubInfo(commandArgs);
+      if (command === 'cache') {
+        const { runCacheCheck } = await import('./registry/cache.mjs');
+        process.exitCode = await runCacheCheck(commandArgs);
+        return;
+      }
       if (command === 'outdated') {
         const result = await runHubOutdated(commandArgs);
         if (result.exitCode) process.exit(result.exitCode);
