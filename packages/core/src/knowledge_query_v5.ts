@@ -476,13 +476,17 @@ function matchesPlan(
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
-    const actual =
-      filter.field === 'id'
-        ? object.id
-        : filter.field === 'kind'
-          ? object.kind
-          : object.meta[filter.field.slice(5)];
-    if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
+    if (filter.field === 'id' || filter.field === 'kind') {
+      const actual = filter.field === 'id' ? object.id : object.kind;
+      if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
+      continue;
+    }
+    if (
+      !metaFieldValues(object.meta, filter.field).some(
+        (actual) => isScalar(actual) && sameScalar(actual, filter.value)
+      )
+    )
+      return false;
   }
   if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
   if (plan.search !== null) {
@@ -630,7 +634,37 @@ function queryField(object: KnowledgeObjectV1, field: string): unknown {
     ? object.id
     : field === 'kind'
       ? object.kind
-      : object.meta[field.slice(5)];
+      : metaFieldValues(object.meta, field)[0];
+}
+function metaFieldValues(
+  meta: KnowledgeObjectV1['meta'],
+  field: string
+): unknown[] {
+  if (!field.startsWith('meta.') || meta === null || typeof meta !== 'object')
+    return [];
+  const target = field.slice(5).toLowerCase();
+  if (!target) return [];
+  const values: unknown[] = [];
+  try {
+    const keys = Object.keys(meta);
+    let hasExact = false;
+    const matchedKeys: string[] = [];
+    for (const key of keys) {
+      if (key === target) {
+        hasExact = true;
+      } else if (key.toLowerCase() === target) {
+        matchedKeys.push(key);
+      }
+    }
+    if (hasExact) values.push(meta[target]);
+    matchedKeys.sort(compareUtf8Text);
+    for (const key of matchedKeys) {
+      values.push(meta[key]);
+    }
+  } catch {
+    return [];
+  }
+  return values;
 }
 function compareScalars(left: unknown, right: unknown): number {
   const leftMissing = !isScalar(left);
