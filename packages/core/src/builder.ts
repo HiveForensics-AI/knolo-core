@@ -11,7 +11,7 @@ import { tokenize } from './tokenize.js';
 import { getTextEncoder } from './utils/utf8.js';
 import { encodeScaleF16, quantizeEmbeddingInt8L2Norm } from './semantic.js';
 import type { AgentDefinitionV1, AgentRegistry } from './agent.js';
-import { validateAgentRegistry } from './agent.js';
+import { validateAgentRegistry, validateStoredAgentRegistry } from './agent.js';
 import { buildClaimGraph } from './graph/build_claim_graph.js';
 import { mountPackFromBuffer } from './pack.runtime.js';
 import { serializePackV4 } from './pack.v4.js';
@@ -411,6 +411,22 @@ export async function buildPack(
   docs: BuildInputDoc[],
   opts: BuildPackOptions = {}
 ): Promise<Uint8Array> {
+  return buildPackWith(docs, opts, validateAgentRegistry);
+}
+
+/** Internal, for LivePack: the agents come from a pack that exists already. */
+export async function rebuildPack(
+  docs: BuildInputDoc[],
+  opts: BuildPackOptions
+): Promise<Uint8Array> {
+  return buildPackWith(docs, opts, validateStoredAgentRegistry);
+}
+
+async function buildPackWith(
+  docs: BuildInputDoc[],
+  opts: BuildPackOptions,
+  validateAgents: (registry: AgentRegistry) => void
+): Promise<Uint8Array> {
   if (!isPlainRecord(opts)) {
     throw new Error('buildPack options must be an object.');
   }
@@ -471,7 +487,8 @@ export async function buildPack(
   const avgBlockLen = blocks.length ? totalTokens / blocks.length : 1;
 
   const agents = normalizeAgents(
-    ownOption(opts, 'agents') as BuildPackOptions['agents']
+    ownOption(opts, 'agents') as BuildPackOptions['agents'],
+    validateAgents
   );
   const graphEnabled = (graphEnabledOpt as boolean | undefined) ?? true;
   const maxEdgesPerDoc = maxEdgesPerDocOpt as number | undefined;
@@ -604,14 +621,15 @@ export async function buildPack(
 }
 
 function normalizeAgents(
-  input?: BuildPackOptions['agents']
+  input: BuildPackOptions['agents'],
+  validateAgents: (registry: AgentRegistry) => void
 ): AgentRegistry | undefined {
   if (input === undefined) return undefined;
   const rawRegistry = Array.isArray(input)
     ? { version: 1 as const, agents: input }
     : input;
   const snapshot = snapshotAgentValue(rawRegistry, 1) as AgentRegistry;
-  validateAgentRegistry(snapshot);
+  validateAgents(snapshot);
   return snapshot;
 }
 
