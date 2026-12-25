@@ -831,6 +831,102 @@ test('peer response bodies stop at the wire limit while streaming', async () => 
   }
 });
 
+test('a silent peer fails the pull, and a stalled download can be resumed', async () => {
+  const started = await boot('silent-peer');
+  const home = path.join(started.dir, 'recipient');
+  let stall = 'offer';
+  const peer = createServer(
+    { cert: readFileSync(fixture.cert), key: readFileSync(fixture.key) },
+    (request, response) => {
+      if (stall === 'offer') return;
+      const name = request.url.split('/').at(-1);
+      if (request.method === 'POST') {
+        request.resume();
+        response.end('{}');
+      } else if (request.url.startsWith('/v1/offers/')) {
+        response.end(
+          readFileSync(path.join(started.store, 'offers', `${name}.cbor`))
+        );
+      } else {
+        const blob = readFileSync(
+          path.join(started.store, 'blobs', `${name}.knolo`)
+        );
+        response.writeHead(200, { 'content-length': blob.length });
+        response.write(blob.subarray(0, 20));
+      }
+    }
+  );
+  await new Promise((resolve) => peer.listen(0, '127.0.0.1', resolve));
+  try {
+    const offered = await publish(started, imageBytes('silent'), 'silent');
+    const pullFromPeer = () =>
+      settles(
+        pullExchangeOffer(started.recipientConfig, {
+          offerId: offered.offerId,
+          from: `https://127.0.0.1:${peer.address().port}`,
+          now: NOW,
+          homeDir: home,
+          idleTimeoutMs: 1000,
+        })
+      );
+
+    // The peer accepts the connection and never answers.
+    await assert.rejects(pullFromPeer, /peer stopped responding/);
+    assert.equal(existsSync(path.join(home, 'exchange', 'claims')), false);
+
+    // The peer goes quiet in the middle of the image.
+    stall = 'blob';
+    await assert.rejects(pullFromPeer, /transfer interrupted/);
+    const partial = path.join(
+      home,
+      'exchange',
+      'partial',
+      `${offered.offerId}.part`
+    );
+    assert.equal(readFileSync(partial).length, 20);
+
+    const pulled = await pull(started, offered, { home: 'recipient' });
+    assert.deepEqual(
+      readFileSync(pulled.cachePath),
+      Buffer.from(offered.bytes)
+    );
+  } finally {
+    peer.closeAllConnections();
+    await new Promise((resolve) => peer.close(resolve));
+    await started.close();
+  }
+});
+
+test('a slow peer that keeps sending is not cut off', async () => {
+  const server = createServer(
+    { cert: readFileSync(fixture.cert), key: readFileSync(fixture.key) },
+    (_request, response) => {
+      let left = 6;
+      const drip = () => {
+        response.write('x');
+        left -= 1;
+        if (left === 0) response.end();
+        else setTimeout(drip, 200);
+      };
+      drip();
+    }
+  );
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const result = await settles(
+      httpsJson(`https://127.0.0.1:${server.address().port}/v1/offers/drip`, {
+        method: 'GET',
+        caPath: fixture.cert,
+        idleTimeoutMs: 800,
+      })
+    );
+    assert.equal(result.body.length, 6);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('an ipv6 listen host is bracketed in the endpoint url', async () => {
   const dir = path.join(fixture.root, 'ipv6');
   mkdirSync(dir, { recursive: true });
@@ -1608,6 +1704,19 @@ async function recipientFor(started, options) {
   body.identity.keyringPath = keyringPath;
   writeFileSync(file, JSON.stringify(body));
   return loadExchangeConfig(file);
+}
+
+// Rejects instead of hanging the suite when a request never settles.
+async function settles(promise) {
+  let timer;
+  const hung = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Request never settled.')), 5000);
+  });
+  try {
+    return await Promise.race([promise, hung]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function decisionCount(started) {
