@@ -52,9 +52,12 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
     { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
     { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
     { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
+    // HTTP ignores case in the scheme name. In lower case the word is also
+    // common in prose, so the text after it must contain a digit there.
     {
       id: 'bearer-token',
-      pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
+      pattern:
+        /\b(?:Bearer[ \t]+|[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+(?=[A-Za-z\-._~+/]*[0-9]))[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
     },
     { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
     { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
