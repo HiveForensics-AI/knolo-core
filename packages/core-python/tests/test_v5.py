@@ -84,6 +84,29 @@ def test_required_vqf_event_fixture_mounts_with_python_decoder():
     ] == manifest["segments"]
 
 
+def test_eql_hits_lead_to_the_objects_and_their_text(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    (hit,) = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello"').hits
+
+    assert image.get_object(hit.object_id) is image.objects[0]
+    assert image.get_object(hit.object_id).text == "hello"
+    with pytest.raises(KeyError):
+        image.get_object("sha256-" + "0" * 64)
+    assert KnowledgeObjectV5("a", "source", b"caf\xc3\xa9 \xff", {}).text == "café \ufffd"
+
+
+def test_repr_of_an_image_leaves_out_its_content(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    assert repr(image) == (
+        f"KnowledgeImageV5(state_root='{EXPECTED_STATE_ROOT}', "
+        f"commit_digest='{EXPECTED_COMMIT_DIGEST}', active_superblock='A')"
+    )
+    assert repr(image.objects[0]) == (
+        f"KnowledgeObjectV5(id='{image.objects[0].id}', kind='metadata', meta={{'version': 1}})"
+    )
+    assert image == mount_knowledge_image_v5(image_bytes)
+
+
 def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     image = mount_knowledge_image_v5(image_bytes)
     result = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello" LIMIT 10')
