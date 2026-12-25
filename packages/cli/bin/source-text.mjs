@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fenced } from './fenced-code.mjs';
 import { decodeHtml, htmlText } from './html-text.mjs';
+import { wordText } from './word-text.mjs';
 
 /** Read the text to index from one source file. `name` is used in errors. */
 export function readSourceText(filePath, name) {
@@ -10,10 +11,27 @@ export function readSourceText(filePath, name) {
     case '.html':
     case '.htm':
       return htmlText(decodeHtml(content));
+    case '.docx':
+      return readWord(content, name);
     case '.ipynb':
       return notebookText(content.toString('utf8'), name);
     default:
       return content.toString('utf8');
+  }
+}
+
+function readWord(content, name) {
+  // Old Office files start like this, and so do files with a password.
+  if (content.subarray(0, 4).toString('hex') === 'd0cf11e0')
+    throw new Error(
+      `${name} has a password or is an old .doc file. Save it as .docx without a password, or remove it.`
+    );
+  try {
+    return wordText(content);
+  } catch {
+    throw new Error(
+      `${name} is not a readable Word document. Save it again in Word, or remove it.`
+    );
   }
 }
 

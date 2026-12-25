@@ -416,7 +416,7 @@ export default {
 - Generates compact `.knolo` bundle
 
 `knolo build` and `knolo icp build-pack` read `.md`, `.mdx`, `.markdown`,
-`.rst`, `.ipynb`, `.html`, `.htm`, `.txt`, and `.json` files. MDX and
+`.rst`, `.ipynb`, `.html`, `.htm`, `.docx`, `.txt`, and `.json` files. MDX and
 reStructuredText are indexed as text, so imports, component tags, and directives
 stay searchable. Other files are left out.
 
@@ -428,6 +428,12 @@ An HTML page is indexed as its text, with Markdown marks for headings, lists,
 and code blocks. If the page has a `<main>` element or `role="main"`, only that
 part is indexed. Navigation, footers, buttons, scripts, and hidden elements are
 always left out. A page without an `<h1>` starts with its title.
+
+A Word document is indexed as the text that a reader sees, with Markdown marks
+for headings and bullet lists. Clause numbers that Word counts, such as `2.1` or
+`(iv)`, are part of the text. Footnotes go to the end. Tracked changes count as
+accepted. Comments, headers, footers, hidden text, and the table of contents are
+left out.
 
 Folders named `node_modules`, `dist`, and `_build` inside a source are left out.
 To index a built site, use its folder as the source path.

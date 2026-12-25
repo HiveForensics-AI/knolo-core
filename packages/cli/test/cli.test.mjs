@@ -16,7 +16,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
 import { htmlText } from '../bin/html-text.mjs';
+import { wordText } from '../bin/word-text.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 
@@ -3209,6 +3211,213 @@ app deploy \\
       'java.util.Hyphenated',
     ].join('\n\n')
   );
+});
+
+/** Writes a ZIP file. Text is compressed, except when `store` is true. */
+function zipFile(entries, { store = false } = {}) {
+  const files = [];
+  const directory = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const content = Buffer.from(text);
+    const data = store ? content : deflateRawSync(content);
+    // Both headers share these fields, from the version to the extra length.
+    const fields = Buffer.alloc(26);
+    fields.writeUInt16LE(20, 0);
+    fields.writeUInt16LE(store ? 0 : 8, 4);
+    fields.writeUInt32LE(data.length, 14);
+    fields.writeUInt32LE(content.length, 18);
+    fields.writeUInt16LE(Buffer.byteLength(name), 22);
+    const local = Buffer.concat([
+      Buffer.from('PK\x03\x04'),
+      fields,
+      Buffer.from(name),
+      data,
+    ]);
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(offset, 10);
+    directory.push(
+      Buffer.from('PK\x01\x02\x14\x00', 'latin1'),
+      fields,
+      place,
+      Buffer.from(name)
+    );
+    files.push(local);
+    offset += local.length;
+  }
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06', 'latin1');
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...files, ...directory, end]);
+}
+
+/** Makes a Word document from the content of its parts. */
+function wordFile({ body, styles = '', numbering = '', notes = '' }, options) {
+  const office = 'http://schemas.openxmlformats.org/officeDocument/2006';
+  const xml = (name, content) =>
+    `<?xml version="1.0"?><w:${name} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${content}</w:${name}>`;
+  const relations = (targets) =>
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Object.entries(
+      targets
+    )
+      .map(
+        ([type, target], index) =>
+          `<Relationship Id="r${index}" Type="${office}/relationships/${type}" Target="${target}"/>`
+      )
+      .join('')}</Relationships>`;
+  return zipFile(
+    {
+      '_rels/.rels': relations({ officeDocument: '/word/main.xml' }),
+      'word/main.xml': xml('document', `<w:body>${body}</w:body>`),
+      'word/_rels/main.xml.rels': relations({
+        styles: 'styles.xml',
+        numbering: 'numbering.xml',
+        footnotes: 'footnotes.xml',
+      }),
+      'word/styles.xml': xml('styles', styles),
+      'word/numbering.xml': xml('numbering', numbering),
+      'word/footnotes.xml': xml('footnotes', notes),
+    },
+    options
+  );
+}
+
+test('source text of a Word document has headings, clause numbers, and tables', () => {
+  const run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const p = (content, properties = '') =>
+    `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
+  const style = (id) => `<w:pStyle w:val="${id}"/>`;
+  const list = (id, level) =>
+    `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${id}"/></w:numPr>`;
+  const level = (index, format, text) =>
+    `<w:lvl w:ilvl="${index}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${text}"/></w:lvl>`;
+  const cell = (...content) => `<w:tc>${content.join('')}</w:tc>`;
+
+  const document = wordFile({
+    styles: `
+      <w:style w:styleId="berschrift1"><w:name w:val="heading 1"/><w:pPr>${list(1, 0)}</w:pPr></w:style>
+      <w:style w:styleId="Clause"><w:name w:val="Clause"/><w:basedOn w:val="berschrift1"/><w:pPr><w:outlineLvl w:val="9"/>${list(1, 1)}</w:pPr></w:style>
+      <w:style w:styleId="Verzeichnis1"><w:name w:val="toc 1"/></w:style>`,
+    numbering: `
+      <w:abstractNum w:abstractNumId="7">${level(0, 'decimal', '%1.')}${level(1, 'decimal', '%1.%2')}${level(2, 'lowerRoman', '(%3)')}</w:abstractNum>
+      <w:abstractNum w:abstractNumId="8">${level(0, 'bullet', '\uf0b7')}${level(1, 'bullet', 'o')}</w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>
+      <w:num w:numId="3"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>`,
+    notes: `
+      <w:footnote w:type="separator" w:id="-1">${p('<w:r><w:separator/></w:r>')}</w:footnote>
+      <w:footnote w:id="2">${p(`<w:r><w:footnoteRef/></w:r>${run(' Days are calendar days.')}<w:r><w:footnoteReference w:id="2"/></w:r>`)}</w:footnote>`,
+    body: [
+      p(run('Payment\t3'), style('Verzeichnis1')),
+      p(run('Payment'), style('berschrift1')),
+      p(
+        `${run('Pay in ')}<w:del><w:r><w:delText>60</w:delText></w:r></w:del><w:ins>${run('30')}</w:ins>${run(' days &amp; keep&#160;the receipt.')}<w:r><w:footnoteReference w:id="2"/></w:r>`,
+        style('Clause')
+      ),
+      p(run('by card'), list(1, 2)),
+      p(run('by transfer'), list(1, 2)),
+      p(run('Late payment has a fee.'), style('Clause')),
+      p(run('Refunds'), style('berschrift1')),
+      p(run('Within a year.'), style('Clause')),
+      p(run('No label'), `${style('Clause')}${list(0, 0)}`),
+      p(run('Keep the box'), list(2, 0)),
+      p(run('and the label'), list(2, 1)),
+      p(run('New count'), list(3, 0)),
+      `<w:tbl><w:tr>${cell(p(run('Plan')))}${cell(p(run('Price')))}</w:tr><w:tr>${cell(p(run('Pro')))}${cell(p(run('$20')), p(run('per month')))}</w:tr></w:tbl>`,
+      p(
+        `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r><w:hyperlink>${run('one')}</w:hyperlink><w:r><w:br/><w:t>two</w:t><w:tab/><w:t>three</w:t><w:noBreakHyphen/><w:t>four</w:t></w:r>`
+      ),
+      p(
+        `<w:r><mc:AlternateContent><mc:Choice><w:txbxContent>${p(run('In a box'))}</w:txbxContent></mc:Choice><mc:Fallback><w:txbxContent>${p(run('In a box'))}</w:txbxContent></mc:Fallback></mc:AlternateContent></w:r>${run('Around it')}`
+      ),
+      p(run('O'), '<w:framePr w:dropCap="drop" w:lines="3"/>'),
+      p(
+        `${run('nce the area is ')}<m:oMath><m:r><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r></m:oMath><w:r><w:t> or</w:t></w:r><w:r><w:t> more</w:t></w:r>`
+      ),
+      '<w:sectPr/>',
+    ].join(''),
+  });
+  assert.equal(
+    wordText(document),
+    `# 1. Payment
+
+  1.1 Pay in 30 days & keep the receipt.[1]
+    (i) by card
+    (ii) by transfer
+  1.2 Late payment has a fee.
+
+# 2. Refunds
+
+  2.1 Within a year.
+
+No label
+
+- Keep the box
+  - and the label
+5. New count
+
+Plan | Price
+Pro | $20
+per month
+
+one
+two three-four
+
+Around it
+
+In a box
+
+Once the area is a b or more
+
+[1] Days are calendar days.[1]`
+  );
+});
+
+test('build reads Word documents and names one that it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-docx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const paragraph = (text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const write = (name, bytes) =>
+    writeFileSync(path.join(cwd, 'docs', name), bytes);
+  write('leave.docx', wordFile({ body: paragraph('Parental leave is paid.') }));
+  write(
+    'Travel.DOCX',
+    wordFile({ body: paragraph('Hotels need approval.') }, { store: true })
+  );
+  // Word makes this file while a document is open.
+  write('~$leave.docx', 'someone');
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files/);
+  for (const [question, source, snippet] of [
+    ['parental leave', 'docs/leave.docx', 'Parental leave is paid.'],
+    ['hotels', 'docs/Travel.DOCX', 'Hotels need approval.'],
+  ]) {
+    const { hits } = JSON.parse(runCli(['query', question, '--json'], cwd));
+    assert.deepEqual([hits[0].source, hits[0].snippet], [source, snippet]);
+  }
+
+  const good = wordFile({ body: paragraph('Text') });
+  for (const [bytes, message] of [
+    [
+      Buffer.from('d0cf11e0a1b11ae1', 'hex'),
+      /docs\/leave\.docx has a password or is an old \.doc file\./,
+    ],
+    [
+      good.subarray(0, 300),
+      /docs\/leave\.docx is not a readable Word document/,
+    ],
+    [zipFile({ 'a.txt': 'a' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p>' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p>'.repeat(1e5) }), /is not a readable/],
+  ]) {
+    write('leave.docx', bytes);
+    assert.throws(() => runCli(['build'], cwd), message);
+  }
 });
 
 test('HTML that is not well formed keeps its text', () => {
