@@ -2645,6 +2645,69 @@ function jsonResponse(value, status) {
   };
 }
 
+async function diffPacks(t, before, after) {
+  const { buildPack } = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-diff-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'old.knolo'), await buildPack(before));
+  writeFileSync(path.join(dir, 'new.knolo'), await buildPack(after));
+  const result = spawnSync(
+    process.execPath,
+    [cliPath, 'diff', 'old.knolo', 'new.knolo'],
+    { cwd: dir, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+const diffGuide = { id: 'guide', text: 'Restart the pump after an alarm.' };
+const diffPolicy = { id: 'policy', text: 'Refunds take 30 days.' };
+
+test('diff lists documents whose text changed', async (t) => {
+  const edited = { ...diffPolicy, text: 'Refunds take 14 days.' };
+  const added = { id: 'terms', text: 'Terms apply.' };
+  const report = await diffPacks(
+    t,
+    [diffGuide, diffPolicy],
+    [added, edited, diffGuide]
+  );
+  assert.equal(report.equal, false);
+  assert.deepEqual(report.addedSources, ['terms']);
+  assert.deepEqual(report.removedSources, []);
+  assert.deepEqual(report.changedSources, ['policy']);
+});
+
+test('diff lists a document whose heading or namespace changed', async (t) => {
+  const report = await diffPacks(
+    t,
+    [diffGuide, diffPolicy],
+    [
+      { ...diffGuide, heading: 'Pump alarms' },
+      { ...diffPolicy, namespace: 'billing' },
+    ]
+  );
+  assert.deepEqual(report.changedSources, ['guide', 'policy']);
+});
+
+test('diff lists nothing when only the order of documents changed', async (t) => {
+  const moved = await diffPacks(
+    t,
+    [diffGuide, diffPolicy],
+    [diffPolicy, diffGuide]
+  );
+  assert.deepEqual(moved.changedSources, []);
+
+  const same = await diffPacks(
+    t,
+    [diffGuide, diffPolicy],
+    [diffGuide, diffPolicy]
+  );
+  assert.equal(same.equal, true);
+  assert.deepEqual(same.changedSources, []);
+});
+
 test('v5 info and health expose verified runtime diagnostics', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-diagnostics-'));
   const core = await import(
