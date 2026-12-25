@@ -287,3 +287,4 @@ test('scaffolded chat route keeps surrogate pairs intact when truncating snippet
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+import './create-knolo-app-fatal-utf8.test.mjs';
