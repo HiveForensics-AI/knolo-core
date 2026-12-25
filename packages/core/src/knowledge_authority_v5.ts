@@ -7,6 +7,7 @@ import {
   type Digest,
   type KnowledgeImageV5,
 } from './knowledge_image_v5.js';
+import { withPolicyReason } from './policy_problem.js';
 import { verifyKnowledgeAuthorizationResultV5, type KnowledgeAuthorizationResultV1, type KnowledgePolicyActionV1 } from './knowledge_policy_v5.js';
 import type { KnowledgePolicyRuleV1, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
@@ -141,7 +142,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
   const querySnapshot = snapshotQueryResult(queryResult);
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   const authSnapshot = snapshotAuthorizationResult(authorization);
   verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
@@ -175,7 +176,7 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
   const querySnapshot = snapshotQueryResult(queryResult);
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   const authSnapshot = snapshotAuthorizationResult(authorization);
   verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
