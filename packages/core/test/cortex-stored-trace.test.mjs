@@ -10,7 +10,12 @@ import {
   verifyCortexAnswer,
 } from '../dist/cortex/index.js';
 import { replayHashBeforeSortedPlans } from '../dist/cortex/replay_compat.js';
-import { mountPack, queryWithReceipt } from '../dist/index.js';
+import {
+  buildPack,
+  mountPack,
+  query,
+  queryWithReceipt,
+} from '../dist/index.js';
 
 const vectors = new URL('../../../conformance/cortex/v1/', import.meta.url);
 const stored = JSON.parse(
@@ -39,6 +44,47 @@ test('a V4 trace written by core 6.2.6 still verifies', async () => {
     result: trace,
   });
   assert.deepEqual(verified, { ok: true, ...trace.receipt });
+});
+
+test('a V4 trace written by core 6.2.7 still verifies', async () => {
+  const { image, trace } = JSON.parse(
+    readFileSync(
+      new URL('fixtures/cortex-trace-core-6.2.7.json', import.meta.url),
+      'utf8'
+    )
+  );
+  const verified = await verifyCortexAnswer({
+    image: new Uint8Array(Buffer.from(image, 'base64')),
+    question: trace.question,
+    result: trace,
+  });
+  assert.deepEqual(verified, { ok: true, ...trace.receipt });
+});
+
+test('sentences with a final period rank as in core 6.2.7', async () => {
+  const pack = await mountPack({
+    src: await buildPack([
+      { id: 'a', text: 'Legal starts the refund request by email.' },
+      {
+        id: 'b',
+        text: 'The on-call engineer reviews the refund review for each order.',
+      },
+      { id: 'c', text: 'The team lead checks the refund before noon.' },
+      {
+        id: 'd',
+        text: 'The on-call engineer checks the refund request on Monday.',
+      },
+    ]),
+  });
+  // Cortex asks without expansion.
+  const hits = query(pack, 'refund review', {
+    topK: 2,
+    queryExpansion: { enabled: false },
+  });
+  assert.deepEqual(
+    hits.map((hit) => hit.source),
+    ['b', 'a']
+  );
 });
 
 test('a V4 replay hash passes only in the two released forms', async () => {
