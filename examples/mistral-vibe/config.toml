@@ -1,0 +1,7 @@
+# Append this block to ~/.vibe/config.toml (user) or .vibe/config.toml
+# (project root).
+[[mcp_servers]]
+name = "knolo"
+transport = "stdio"
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]

@@ -604,9 +604,14 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
     if (comma <= 0) return undefined;
     const meta = raw.slice(5, comma).toLowerCase();
     const payload = raw.slice(comma + 1);
-    const decoded = meta.includes(";base64")
-      ? decodeBase64(payload)
-      : decodeURIComponent(payload);
+    let decoded: string;
+    try {
+      decoded = meta.includes(";base64")
+        ? decodeBase64(payload)
+        : decodeURIComponent(payload);
+    } catch {
+      return undefined;
+    }
     if (!decoded.trim()) return undefined;
     return parseSidecar(decoded);
   }

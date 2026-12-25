@@ -18,88 +18,144 @@ export interface RouteDecisionV1 {
 
 const RISK_LEVELS = new Set(['low', 'med', 'high']);
 
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  );
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (isExoticBuiltinObject(value)) return false;
+  return true;
 }
 
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
 export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
   if (!isPlainRecord(x)) return false;
 
-  if (!own(x, 'type') || x.type !== 'route_decision') return false;
-  if (
-    !own(x, 'selected') ||
-    typeof x.selected !== 'string' ||
-    !x.selected.trim()
-  ) {
+  const typeVal = ownField(x, 'type');
+  if (typeVal !== 'route_decision') return false;
+  const selected = ownField(x, 'selected');
+  if (typeof selected !== 'string' || !selected.trim()) {
     return false;
   }
-  if (
-    own(x, 'intent') &&
-    x.intent !== undefined &&
-    typeof x.intent !== 'string'
-  ) {
+  const intent = ownField(x, 'intent');
+  if (intent !== undefined && typeof intent !== 'string') {
     return false;
   }
-  if (
-    own(x, 'entities') &&
-    x.entities !== undefined &&
-    !isPlainRecord(x.entities)
-  ) {
+  const entities = ownField(x, 'entities');
+  if (entities !== undefined && !isPlainRecord(entities)) {
     return false;
   }
-  if (
-    own(x, 'risk') &&
-    x.risk !== undefined &&
-    (typeof x.risk !== 'string' || !RISK_LEVELS.has(x.risk))
-  ) {
+  const risk = ownField(x, 'risk');
+  if (risk !== undefined && (typeof risk !== 'string' || !RISK_LEVELS.has(risk))) {
     return false;
   }
-  if (
-    !own(x, 'candidates') ||
-    !Array.isArray(x.candidates) ||
-    x.candidates.length < 1
-  ) {
+  const candidates = ownField(x, 'candidates');
+  if (!Array.isArray(candidates) || candidates.length < 1) {
     return false;
   }
-  if (own(x, 'needsTools') && x.needsTools !== undefined) {
-    if (!Array.isArray(x.needsTools)) return false;
-    for (let i = 0; i < x.needsTools.length; i += 1) {
-      if (!own(x.needsTools, i) || typeof x.needsTools[i] !== 'string') {
+  const needsTools = ownField(x, 'needsTools');
+  if (needsTools !== undefined) {
+    if (!Array.isArray(needsTools)) return false;
+    const toolsLen = needsTools.length;
+    for (let i = 0; i < toolsLen; i += 1) {
+      if (!own(needsTools, i) || typeof needsTools[i] !== 'string') {
         return false;
       }
     }
   }
 
-  for (let i = 0; i < x.candidates.length; i += 1) {
-    if (!own(x.candidates, i)) return false;
-    const candidate = x.candidates[i];
+  const candLen = candidates.length;
+  for (let i = 0; i < candLen; i += 1) {
+    if (!own(candidates, i)) return false;
+    const candidate = candidates[i];
     if (!isPlainRecord(candidate)) return false;
 
+    const agentId = ownField(candidate, 'agentId');
+    if (typeof agentId !== 'string' || !agentId.trim()) {
+      return false;
+    }
+    const score = ownField(candidate, 'score');
     if (
-      !own(candidate, 'agentId') ||
-      typeof candidate.agentId !== 'string' ||
-      !candidate.agentId.trim()
+      typeof score !== 'number' ||
+      !Number.isFinite(score) ||
+      Object.is(score, -0) ||
+      score < 0 ||
+      score > 1
     ) {
       return false;
     }
-    if (
-      !own(candidate, 'score') ||
-      typeof candidate.score !== 'number' ||
-      !Number.isFinite(candidate.score) ||
-      Object.is(candidate.score, -0)
-    ) {
-      return false;
-    }
-    if (candidate.score < 0 || candidate.score > 1) return false;
-    if (
-      own(candidate, 'why') &&
-      candidate.why !== undefined &&
-      typeof candidate.why !== 'string'
-    ) {
+    const why = ownField(candidate, 'why');
+    if (why !== undefined && typeof why !== 'string') {
       return false;
     }
   }

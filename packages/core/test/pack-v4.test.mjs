@@ -514,3 +514,18 @@ test('parsePackV4 rejects duplicate lexicon terms/IDs, malformed chunk fields, n
     /invalid v4 chunks section json/i
   );
 });
+
+test('buildPack output mounts when its source manifest is larger than 16 MiB', async () => {
+  // The header holds one manifest entry per source. About 51,000 short ids
+  // pass 16 MiB; long ids reach the same header size in a few seconds.
+  const docs = Array.from({ length: 17 }, (_, i) => ({
+    id: `doc-${i}-${'x'.repeat(1024 * 1024)}`,
+    text: `clause ${i}`,
+  }));
+  const bytes = await buildPack(docs);
+  const buffer = toArrayBuffer(bytes);
+  assert.ok(new DataView(buffer).getUint32(12, true) > 16 * 1024 * 1024);
+  const pack = mountPackFromBuffer(buffer);
+  assert.equal(pack.blocks.length, 17);
+  assert.equal(pack.docIds[16], docs[16].id);
+});
