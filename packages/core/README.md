@@ -210,7 +210,10 @@ framing, peer discovery, and deployment remain host-owned. The
 `exchangeKnowledgeSyncImageOverTransportV5` variant additionally verifies a
 complete transferred image before replay admission, and
 `DurableKnowledgeSyncReplayStoreV5` persists replay state atomically through
-the Node entry point.
+the Node entry point. A full store refuses new requests until old ones expire;
+open it with a larger `maxEntries` to raise its capacity. A smaller value than
+the stored one is refused. Its file can have up to 16 MiB, which is about
+160,000 requests.
 
 For host-owned deployment orchestration, `executeKnowledgeSyncHostDeploymentV5`
 combines explicit peer discovery, bounded retries, resumable transfer
