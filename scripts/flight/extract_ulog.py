@@ -36,6 +36,9 @@ ARMING_NAMES = {
     5: "in-air-restore",
 }
 
+# NAVIGATION_STATE_* in PX4 msg/VehicleStatus.msg. These numbers have one meaning
+# from v1.13 on. 6 to 9 changed theirs between releases, and 23 to 30 are modes
+# that a companion computer registers, so those stay mode-<number>.
 NAV_NAMES = {
     0: "manual",
     1: "altctl",
@@ -43,9 +46,17 @@ NAV_NAMES = {
     3: "auto-mission",
     4: "auto-loiter",
     5: "auto-rtl",
-    14: "descend",
+    10: "acro",
+    12: "descend",
+    13: "termination",
+    14: "offboard",
+    15: "stab",
     17: "auto-takeoff",
     18: "auto-land",
+    19: "auto-follow-target",
+    20: "auto-precland",
+    21: "orbit",
+    22: "auto-vtol-takeoff",
 }
 
 # vehicle_status.failsafe is the active failsafe boolean on PX4 1.13 through
