@@ -22,14 +22,58 @@ composition.
 
 ## Build and verify a pack
 
-The CLI accepts a JSON build description and writes a `.knolo` image:
+The CLI accepts a JSON build description and writes a `.knolo` image. Save this
+as `reflex-input.json`:
+
+```json
+{
+  "namespace": "support",
+  "sources": [
+    {
+      "text": "Support policy: identify the account provider and never request a plaintext password."
+    }
+  ],
+  "atoms": [
+    {
+      "schema": "knolo.reflex.atom/v1",
+      "type": "procedure",
+      "key": "support.account-recovery",
+      "scope": { "namespace": "support", "locale": "en" },
+      "requires": [],
+      "conflicts": [],
+      "sourceIds": [],
+      "body": {
+        "steps": [
+          "Identify the account provider.",
+          "Use the approved recovery path."
+        ],
+        "mustNot": ["Request a plaintext password."]
+      }
+    }
+  ],
+  "bundles": [
+    {
+      "schema": "knolo.reflex.bundle/v1",
+      "key": "support.account-recovery.default",
+      "namespace": "support",
+      "atomKeys": ["support.account-recovery"],
+      "outputSchema": { "type": "object" },
+      "renderer": "reflex-renderer-v1"
+    }
+  ]
+}
+```
 
 ```bash
 reflex build ./reflex-input.json ./dist/support.knolo
 reflex inspect ./dist/support.knolo
 reflex verify ./dist/support.knolo
-reflex query ./dist/support.knolo support "account recovery provider"
+reflex query ./dist/support.knolo support "account recovery provider" --locale en
 ```
+
+An atom whose `scope` names a `locale` or a `productVersion` is selected only
+when the request has the same value. `query`, `compare`, and `evaluate` take
+them as `--locale` and `--product-version`.
 
 The compiler is deterministic: the same input produces the same state root and
 behavior root. `verify` validates the underlying V5 image, Reflex manifest,
