@@ -41,6 +41,15 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
   return null;
 }
 
+type JsonObjectScans = {
+  /** Every `{` that a scan has read outside a string. */
+  seen: Set<number>;
+  /** Start of the first brace group that is not valid JSON, or -1. */
+  invalidOuterStart: number;
+  /** Offset at which the latest scan stopped. */
+  end: number;
+};
+
 // Try each top-level `{...}` group in order, so an unrelated brace group such
 // as `{query}` or `{"note":"hi"}` before the call does not end the search.
 // String state is only tracked while inside a brace group, so a stray `"` in
@@ -49,17 +58,22 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
 // text that is not valid JSON — fall back to balanced inner `{...}` groups
 // discovered in the same O(N) pass, while still refusing to extract nested
 // tool calls embedded inside a valid outer JSON object.
-function parseFromJsonObjects(
+//
+// A `{` in `scans.seen` was already tried, or refused because a valid object
+// wraps it. A later scan does not try it again, and stops at the first one that
+// starts a group: from there on it would read the same groups once more.
+function scanJsonObjects(
   text: string,
-  startOffset = 0,
-  maxResumes = 8
+  startOffset: number,
+  scans: JsonObjectScans
 ): ToolCallV1 | null {
+  const { seen } = scans;
   const stack: number[] = [];
   const invalidOuterInnerCandidates: Array<{ start: number; end: number }> = [];
   const currentGroupInner: Array<{ start: number; end: number }> = [];
-  const invalidOuterStarts: number[] = [];
   let inString = false;
   let escaped = false;
+  scans.end = text.length;
 
   for (let i = startOffset; i < text.length; i++) {
     const char = text[i];
@@ -81,6 +95,11 @@ function parseFromJsonObjects(
 
     if (stack.length === 0) {
       if (char === '{') {
+        if (seen.has(i)) {
+          scans.end = i;
+          break;
+        }
+        seen.add(i);
         stack.push(i);
       }
       continue;
@@ -92,7 +111,8 @@ function parseFromJsonObjects(
     }
 
     if (char === '{') {
-      stack.push(i);
+      stack.push(seen.has(i) ? -1 : i);
+      seen.add(i);
       continue;
     }
 
@@ -107,7 +127,7 @@ function parseFromJsonObjects(
           // leak inner tool calls.
           currentGroupInner.length = 0;
         } else {
-          invalidOuterStarts.push(start);
+          if (scans.invalidOuterStart === -1) scans.invalidOuterStart = start;
           if (currentGroupInner.length > 0) {
             for (const inner of currentGroupInner) {
               invalidOuterInnerCandidates.push(inner);
@@ -115,14 +135,14 @@ function parseFromJsonObjects(
             currentGroupInner.length = 0;
           }
         }
-      } else {
+      } else if (start !== -1) {
         currentGroupInner.push({ start, end });
       }
     }
   }
 
   if (stack.length > 0) {
-    invalidOuterStarts.push(stack[0]);
+    if (scans.invalidOuterStart === -1) scans.invalidOuterStart = stack[0];
     if (currentGroupInner.length > 0) {
       for (const inner of currentGroupInner) {
         invalidOuterInnerCandidates.push(inner);
@@ -142,17 +162,32 @@ function parseFromJsonObjects(
     }
   }
 
-  if (maxResumes > 0 && invalidOuterStarts.length > 0) {
-    for (const badStart of invalidOuterStarts) {
-      const quotePos = text.indexOf('"', badStart + 1);
-      if (quotePos === -1) continue;
-      const nextBrace = text.indexOf('{', quotePos + 1);
-      if (nextBrace === -1) continue;
-      const recovered = parseFromJsonObjects(text, nextBrace, maxResumes - 1);
-      if (recovered) return recovered;
-    }
-  }
+  return null;
+}
 
+// A stray `"` in a brace group that is not JSON (`{ 12" pipe`) swaps what is
+// inside and outside a string for the text after it, and can hide the call.
+// After such a group, scan again from each `{` that was only ever read inside a
+// string. All scans together read at most about nine times the text.
+function parseFromJsonObjects(text: string): ToolCallV1 | null {
+  const scans: JsonObjectScans = {
+    seen: new Set(),
+    invalidOuterStart: -1,
+    end: 0,
+  };
+  const direct = scanJsonObjects(text, 0, scans);
+  if (direct || scans.invalidOuterStart === -1) return direct;
+
+  let budget = text.length * 8;
+  let brace = text.indexOf('{', scans.invalidOuterStart + 1);
+  while (brace !== -1 && budget > 0) {
+    if (!scans.seen.has(brace)) {
+      const recovered = scanJsonObjects(text, brace, scans);
+      if (recovered) return recovered;
+      budget -= scans.end - brace;
+    }
+    brace = text.indexOf('{', brace + 1);
+  }
   return null;
 }
 
