@@ -51,7 +51,9 @@ const RESERVED_KEYS = new Set<string>([
   'prototype',
 ]);
 const MAX_ARRAY_LEN = 500_000;
-const MAX_DEPTH = 1_024;
+const DEEP_PATH = 1_024;
+/** Every witness keeps its whole path, so a long chain with evidence at each node grows with its square. */
+const MAX_DEEP_PATH_STEPS = 2_000_000;
 const MAX_CLOSURE_NODES_CAP = 500_000;
 const MAX_CLOSURE_EDGES_CAP = 500_000;
 const MAX_FRONTIER_EVIDENCE_CAP = 500_000;
@@ -574,11 +576,6 @@ export function closeFrontiers(
     readOwn(plan, 'depth', 'plan.depth'),
     'plan.depth'
   );
-  if (depth > MAX_DEPTH) {
-    throw new RangeError(
-      `plan.depth exceeds maximum allowed depth of ${MAX_DEPTH}.`
-    );
-  }
   const asOf = readOwn(plan, 'asOf', 'plan.asOf');
   if (typeof asOf !== 'string') {
     throw new TypeError('plan.asOf must be a string.');
@@ -718,6 +715,7 @@ export function closeFrontiers(
   for (const frontier of FRONTIERS) members.set(frontier, new Set());
   const witnesses: Witness[] = [];
   const witnessKeys = new Set<string>();
+  let deepPathSteps = 0;
   const admissions: Admission[] = [];
 
   const seenStates = new Set<string>();
@@ -758,6 +756,12 @@ export function closeFrontiers(
       const key = JSON.stringify([frontier, binding.evidenceId]);
       if (!witnessKeys.has(key)) {
         witnessKeys.add(key);
+        if (state.depth > DEEP_PATH) deepPathSteps += state.depth;
+        if (deepPathSteps > MAX_DEEP_PATH_STEPS) {
+          throw new RangeError(
+            `Witness paths deeper than ${DEEP_PATH} exceed ${MAX_DEEP_PATH_STEPS} steps in total.`
+          );
+        }
         const path = materializePath(state);
         witnesses.push({
           evidenceId: binding.evidenceId,
@@ -923,7 +927,7 @@ export function frontierWitnessRoot(witnesses: readonly Witness[]): string {
     const pathLen = readArrayLength(
       rawPath,
       `witnesses[${i}].path`,
-      MAX_DEPTH + 1
+      MAX_CLOSURE_EDGES_CAP + 1
     );
     const pathArr = rawPath as readonly unknown[];
     const path: PathStep[] = [];

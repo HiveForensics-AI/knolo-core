@@ -53,6 +53,44 @@ function makePlan(overrides = {}) {
   };
 }
 
+test('closeFrontiers limits the total length of paths deeper than 1,024', () => {
+  const close = (steps, evidence) => {
+    const ids = Array.from({ length: steps }, (_, index) => index + 1);
+    const plan = makePlan({ depth: steps, minAuthority: null });
+    for (const bound of Object.keys(plan.bounds)) plan.bounds[bound] = 10_000;
+    return closeFrontiers(
+      makeGraph({
+        nodes: ['n0', ...ids.map((id) => `n${id}`)].map((id) => ({ id })),
+        relations: ids.map((id) => ({
+          id: `r${id}`,
+          from: `n${id - 1}`,
+          relation: 'supports',
+          to: `n${id}`,
+        })),
+        bindings: ids.slice(-evidence).map((id) => ({
+          id: `b${id}`,
+          nodeId: `n${id}`,
+          evidenceId: `e${id}`,
+          requirements: ['req1'],
+        })),
+      }),
+      plan,
+      ['n0']
+    );
+  };
+  const long = close(9_000, 2);
+  assert.equal(long.ok, true);
+  assert.deepEqual(
+    long.witnesses.map((witness) => witness.path.length),
+    [9_000, 9_001]
+  );
+  // Evidence at every step would store about 40 million path entries.
+  assert.throws(() => close(9_000, 9_000), {
+    name: 'RangeError',
+    message: /Witness paths deeper than 1024 exceed 2000000 steps/,
+  });
+});
+
 test('closeFrontiers ignores Object.prototype keys in frontierMap and rejects invalid frontierMap entries', () => {
   const graph = makeGraph({
     relations: [

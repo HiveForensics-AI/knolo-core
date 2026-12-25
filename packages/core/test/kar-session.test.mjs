@@ -118,6 +118,44 @@ test('session creation rejects an unbound sidecar and a corrupt image', () => {
   assert.equal(sidecar.errors[0].code, 'KAR_SIDECAR_INVALID');
 });
 
+test('a plan deeper than 1,024 follows a long chain and verifies', () => {
+  const built = buildEnterpriseExample();
+  const steps = 1_100;
+  const { graph } = built.sidecar;
+  // lodging -> s1 -> ... -> s1099 -> policy, and the prohibits edge stays at depth 1.
+  const chain = Array.from({ length: steps - 1 }, (_, index) => `s${index + 1}`);
+  const stops = ['lodging', ...chain, 'policy'];
+  graph.nodes.push(...chain.map((id) => ({ id })));
+  graph.relations = [
+    graph.relations[1],
+    ...stops.slice(1).map((to, index) => ({ id: `r-${to}`, from: stops[index], relation: 'supports', to })),
+  ];
+  const bounds = { ...built.plan.bounds, maxClosureNodes: 2_000, maxClosureEdges: 2_000 };
+  for (const depth of [steps, 1_000_000]) {
+    const plan = { ...built.plan, depth, bounds };
+    assert.equal(validateKarPlan(plan).ok, true);
+    const session = createKarSession({ image: built.image.bytes, graph: built.sidecar });
+    const result = evaluateKar(session, { proposition: built.query, plan });
+    assert.equal(result.status, 'SATISFIED');
+    assert.equal(result.witnesses.find((row) => row.frontier === 'F_S').path.length, steps + 1);
+    const research = researchEvaluate(built.projection, graph, built.query, plan);
+    assert.equal(canonicalize(result.certificate), canonicalize(research));
+    const verdict = verifyKar({
+      image: built.image.bytes,
+      graph: built.sidecar,
+      proposition: built.query,
+      plan,
+      result: JSON.parse(JSON.stringify(result)),
+    });
+    assert.equal(verdict.ok, true, verdict.reason);
+  }
+  const shallow = evaluateKar(createKarSession({ image: built.image.bytes, graph: built.sidecar }), {
+    proposition: built.query,
+    plan: { ...built.plan, depth: steps - 1, bounds },
+  });
+  assert.equal(shallow.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
+});
+
 function buildEnterpriseExample() {
   const documents = [
     {
