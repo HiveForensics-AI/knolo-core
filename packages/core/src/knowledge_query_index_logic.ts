@@ -633,7 +633,7 @@ function snapshotIndex(
   index: unknown,
   expectedStateRoot?: Digest
 ): KnowledgeQueryIndexV1 {
-  if (!isPlainObject(index)) throw new Error('Malformed V5 query index.');
+  if (!isPlainObject(index)) throw refusedIndex(undefined, expectedStateRoot);
   const version = ownField(index, 'version');
   const stateRoot = ownField(index, 'stateRoot');
   const rawObjectIds = ownField(index, 'objectIds');
@@ -647,7 +647,7 @@ function snapshotIndex(
     !Array.isArray(rawObjectIds) ||
     !isDigest(indexRoot)
   ) {
-    throw new Error('Malformed V5 query index.');
+    throw refusedIndex(stateRoot, expectedStateRoot);
   }
   const objectIds = snapshotSortedIds(
     rawObjectIds,
@@ -671,6 +671,19 @@ function snapshotIndex(
     fieldPostings,
     indexRoot,
   };
+}
+// The usual case is an image that changed after its index was written.
+function refusedIndex(
+  stateRoot: unknown,
+  expectedStateRoot: Digest | undefined
+): Error {
+  const reason =
+    expectedStateRoot !== undefined &&
+    isDigest(stateRoot) &&
+    stateRoot !== expectedStateRoot
+      ? `It was built for the image ${stateRoot}, and this image is ${expectedStateRoot}. Build it again with createKnowledgeQueryIndexV5().`
+      : 'It must come from createKnowledgeQueryIndexV5() or deserializeKnowledgeQueryIndexV1().';
+  return new Error(`Malformed V5 query index. ${reason}`);
 }
 function snapshotSortedIds(ids: unknown, label: string): Digest[] {
   if (!Array.isArray(ids)) throw new Error(`${label} are malformed.`);
