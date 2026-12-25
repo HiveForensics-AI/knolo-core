@@ -15,7 +15,7 @@ import {
   type Status,
   type Witness,
 } from './types.js';
-import { certificateOf } from './validate.js';
+import { snapshotCertificate } from './validate.js';
 
 export type KarExplanationEvidence = {
   evidenceId: string;
@@ -138,7 +138,7 @@ function buildExplanation(
   session: KarSession | null,
   result: KarEvaluation | KarResult
 ): KarExplanation {
-  const certificate = certificateOf(result);
+  const certificate = snapshotCertificate(result);
   if (!certificate) {
     throw new Error(
       'explainKarResult requires a KAR evaluation or certificate.'
