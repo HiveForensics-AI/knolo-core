@@ -4,7 +4,6 @@ import { VqfByteReader, checkBufferLimit } from './byte_reader.js';
 import { VqfByteWriter } from './byte_writer.js';
 import {
   createLegacyLexicalPostingsReader,
-  encodeLegacyLexicalPostings,
   type LexicalPosting,
   type LexicalPostingsReadOptions,
   type LexicalPostingsReader,
@@ -543,16 +542,11 @@ function serializeLexicalIndex(
     ? writePhraseSection(writer, ordered, factored, limits)
     : 0;
   const bytes = writer.finish();
-  const v4Postings = encodeLegacyLexicalPostings(
-    canonical.map((stream) => ({
-      termId: stream.termId,
-      documents: stream.documents,
-    }))
-  );
-  const v4LexiconBytes = encodeString(
-    JSON.stringify(canonical.map((stream) => [stream.term, stream.termId])),
+  const v4PostingsBytes = measureLegacyLexicalPostingsBytes(canonical);
+  const v4LexiconBytes = measureLegacyLexiconJsonBytes(
+    canonical,
     limits.maxBytes
-  ).length;
+  );
   return {
     bytes,
     streams: canonical,
@@ -567,7 +561,7 @@ function serializeLexicalIndex(
       lexiconBytes: lexicon.pages.length,
       postingStreamBytes: postingStream.length,
       physicalBytes: bytes.length,
-      v4PostingsBytes: v4Postings.byteLength,
+      v4PostingsBytes,
       v4LexiconBytes,
       profile,
       phraseCount: factored ? factored.phrases.length : 0,
@@ -575,6 +569,113 @@ function serializeLexicalIndex(
       phraseBytesSaved,
     },
   };
+}
+
+function measureLegacyLexicalPostingsBytes(
+  streams: VqfLexicalStream[]
+): number {
+  let u32Count = 0;
+  for (const stream of streams) {
+    const termId = stream.termId;
+    if (!Number.isSafeInteger(termId) || termId < 1 || termId > 0xffffffff) {
+      throw new RangeError('Invalid V4 posting term id.');
+    }
+    u32Count += 2;
+    for (const document of stream.documents) {
+      const encodedBid = document.blockId + 1;
+      if (
+        !Number.isSafeInteger(encodedBid) ||
+        encodedBid < 1 ||
+        encodedBid > 0xffffffff
+      ) {
+        throw new RangeError('Invalid V4 posting block id.');
+      }
+      const positions = document.positions;
+      u32Count += 2 + positions.length;
+      for (let i = 0; i < positions.length; i++) {
+        const position = positions[i];
+        if (
+          !Number.isSafeInteger(position) ||
+          position < 0 ||
+          position >= 0xffffffff
+        ) {
+          throw new RangeError('Invalid V4 posting position.');
+        }
+      }
+    }
+  }
+  return u32Count * 4;
+}
+
+function jsonStringUtf8ByteLength(value: string): number {
+  // Opening and closing double quotes.
+  let length = 2;
+  for (let i = 0; i < value.length; i++) {
+    const cp = value.charCodeAt(i);
+    if (cp < 0x80) {
+      if (
+        cp === 0x22 ||
+        cp === 0x5c ||
+        cp === 0x08 ||
+        cp === 0x09 ||
+        cp === 0x0a ||
+        cp === 0x0c ||
+        cp === 0x0d
+      ) {
+        length += 2;
+      } else if (cp < 0x20) {
+        length += 6;
+      } else {
+        length += 1;
+      }
+    } else if (cp < 0x800) {
+      length += 2;
+    } else if (cp >= 0xd800 && cp <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i++;
+        length += 4;
+      } else {
+        length += 6;
+      }
+    } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+      length += 6;
+    } else {
+      length += 3;
+    }
+  }
+  return length;
+}
+
+function decimalDigits(value: number): number {
+  if (value < 10) return 1;
+  if (value < 100) return 2;
+  if (value < 1000) return 3;
+  if (value < 10000) return 4;
+  if (value < 100000) return 5;
+  if (value < 1000000) return 6;
+  return String(value).length;
+}
+
+function measureLegacyLexiconJsonBytes(
+  streams: VqfLexicalStream[],
+  maxBytes: number
+): number {
+  // Matches encodeString(JSON.stringify(streams.map((s) => [s.term, s.termId])), maxBytes).length
+  let length = 2; // outer "[]"
+  if (streams.length > 0) length += streams.length - 1; // commas between entries
+  if (length > maxBytes) {
+    throw new RangeError('VQF strings exceed the byte limit.');
+  }
+  for (const stream of streams) {
+    // "[", term JSON, ",", termId digits, "]"
+    length +=
+      3 + jsonStringUtf8ByteLength(stream.term) + decimalDigits(stream.termId);
+    if (length > maxBytes) {
+      throw new RangeError('VQF strings exceed the byte limit.');
+    }
+  }
+  return length;
 }
 
 function encodeBody(
@@ -1041,16 +1142,11 @@ function parseLexicalIndex(
     directory: directoryEntries,
     pages,
   };
-  const v4Postings = encodeLegacyLexicalPostings(
-    streams.map((stream) => ({
-      termId: stream.termId,
-      documents: stream.documents,
-    }))
-  );
-  const v4LexiconBytes = encodeString(
-    JSON.stringify(streams.map((stream) => [stream.term, stream.termId])),
+  const v4PostingsBytes = measureLegacyLexicalPostingsBytes(streams);
+  const v4LexiconBytes = measureLegacyLexiconJsonBytes(
+    streams,
     limits.maxBytes
-  ).length;
+  );
   return {
     pageSize,
     microblockTargetBytes,
@@ -1071,7 +1167,7 @@ function parseLexicalIndex(
       lexiconBytes: pages.length,
       postingStreamBytes: postingStream.length,
       physicalBytes: bytes.length,
-      v4PostingsBytes: v4Postings.byteLength,
+      v4PostingsBytes,
       v4LexiconBytes,
       profile: 'fast',
       phraseCount: phrases.length,
@@ -1247,23 +1343,31 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
       16_000_000
     );
     reader.assertFinished();
-    const references = this.termReferences.get(termId) ?? [];
-    for (const reference of references) {
-      const entry = this.phraseDirectory[reference.phraseIndex];
-      if (!entry) throw new Error('VQF phrase reference is out of range.');
-      this.query.phraseStreamsRead++;
-      this.query.phraseBytesRead += entry.length;
+    const references = this.termReferences.get(termId);
+    let merged: VqfLexicalDocument[];
+    if (references && references.length > 0) {
+      for (const reference of references) {
+        const entry = this.phraseDirectory[reference.phraseIndex];
+        if (!entry) throw new Error('VQF phrase reference is out of range.');
+        this.query.phraseStreamsRead++;
+        this.query.phraseBytesRead += entry.length;
+      }
+      merged = mergePhrasePositions(documents, this.phrases, references);
+    } else {
+      merged = documents;
     }
-    const merged = mergePhrasePositions(documents, this.phrases, references);
     const out: LexicalPosting[] = [];
     for (const document of merged) {
+      const termFrequency = document.positions.length;
+      // mergePhrasePositions omits documents with zero positions.
+      if (termFrequency === 0) continue;
       this.query.documentsVisited++;
-      const positions = copyPositions ? document.positions.slice() : [];
-      if (copyPositions) this.query.positionsCopied += positions.length;
+      const positions = copyPositions ? document.positions : [];
+      if (copyPositions) this.query.positionsCopied += termFrequency;
       out.push({
         blockId: document.blockId,
         positions,
-        termFrequency: document.positions.length,
+        termFrequency,
       });
     }
     return out;
