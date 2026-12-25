@@ -621,6 +621,9 @@ function isValidExchangeKeyTimestamp(value: unknown): value is number | undefine
 function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { expectedKeyringRoot: Digest | undefined; resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
+  // No reason here: the server of @knolo/exchange sends the error to the peer
+  // and picks the HTTP status from its words. A name from the record could change
+  // the status, and the peer could find out which keys this keyring has.
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
     if (algorithm !== 'Ed25519' || !keyId || !snapped.keys) return undefined;
     const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
@@ -639,6 +642,39 @@ function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number
   return { expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };
 }
 
+/** There is no key to check the signature with. The words after it say why. */
+function noKeyError(label: string, reason: string): Error {
+  return new Error(`${label} signature verification failed. ${reason}`);
+}
+
+/** A name from a signed record, when it can be shown in one line of text. */
+function shownName(name: string, other: string): string {
+  return /^[\w@.:/+-]{1,100}$/.test(name) ? name : other;
+}
+
+/** The keys of a signer. With a keyId there is exactly one. */
+function signerKeys(
+  keyring: SnappedAuthorityKeyring,
+  principal: string,
+  algorithm: string,
+  keyId: string | undefined,
+  label: string,
+): SnappedAuthorityKey[] {
+  const signer = shownName(principal, 'this signer');
+  if (algorithm !== 'Ed25519') throw noKeyError(label, `The algorithm of ${signer} must be "Ed25519".`);
+  if (!keyring.keys) throw noKeyError(label, 'The keyring must be an object with a keys array without holes.');
+  const found = keyring.keys.filter((key) => key.principal === principal && (keyId === undefined || key.keyId === keyId));
+  const which = keyId === undefined ? signer : `${signer} with keyId ${shownName(keyId, 'of the signed record')}`;
+  if (found.length === 0) throw noKeyError(label, `The keyring has no key of ${which}.`);
+  if (keyId !== undefined && found.length > 1) throw noKeyError(label, `The keyring has more than one key of ${which}.`);
+  return found;
+}
+
+function publicKeyBytes(key: SnappedAuthorityKey, signer: string, label: string): Uint8Array {
+  if (!key.publicKey) throw noKeyError(label, `The publicKey of ${signer} in the keyring must be a Uint8Array with 32 bytes.`);
+  return new Uint8Array(key.publicKey);
+}
+
 function assertValidAuthorityKeyTimestamps(
   key: { revokedAt?: unknown; notBefore?: unknown; notAfter?: unknown },
   label: string,
@@ -653,35 +689,36 @@ function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: numbe
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519' || !snapped.keys) return undefined;
+    const principalKeys = signerKeys(snapped, principal, algorithm, keyId, label);
+    const signer = shownName(principal, 'this signer');
     if (keyId !== undefined) {
-      const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
-      if (matches.length !== 1) return undefined;
-      const key = matches[0];
-      if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
+      const key = principalKeys[0];
+      const publicKey = publicKeyBytes(key, signer, label);
       assertValidAuthorityKeyTimestamps(key, label);
       const revokedAt = key.revokedAt as number | undefined;
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
-      if (revokedAt !== undefined && now >= revokedAt) return undefined;
-      if ((notBefore !== undefined && now < notBefore) || (notAfter !== undefined && now >= notAfter)) return undefined;
-      return new Uint8Array(key.publicKey);
+      if (revokedAt !== undefined && now >= revokedAt) throw noKeyError(label, `The key of ${signer} was revoked at ${revokedAt}, and now is ${now}.`);
+      if (notBefore !== undefined && now < notBefore) throw noKeyError(label, `The key of ${signer} is valid from ${notBefore}, and now is ${now}.`);
+      if (notAfter !== undefined && now >= notAfter) throw noKeyError(label, `The key of ${signer} expired at ${notAfter}, and now is ${now}.`);
+      return publicKey;
     }
-    const principalKeys = snapped.keys.filter((key) => key.principal === principal);
     const seenKeyIds = new Set<string>();
     const active: Uint8Array[] = [];
     for (const key of principalKeys) {
-      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) return undefined;
+      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) throw noKeyError(label, `Every key of ${signer} in the keyring needs its own keyId.`);
       seenKeyIds.add(key.keyId);
       assertValidAuthorityKeyTimestamps(key, label);
-      if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
+      const publicKey = publicKeyBytes(key, signer, label);
       const revokedAt = key.revokedAt as number | undefined;
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
       const isActive = (revokedAt === undefined || now < revokedAt) && (notBefore === undefined || notBefore <= now) && (notAfter === undefined || now < notAfter);
-      if (isActive) active.push(new Uint8Array(key.publicKey));
+      if (isActive) active.push(publicKey);
     }
-    return active.length === 1 ? active[0] : undefined;
+    if (active.length === 0) throw noKeyError(label, `No key of ${signer} in the keyring is valid at ${now}.`);
+    if (active.length > 1) throw noKeyError(label, `The keyring has ${active.length} valid keys of ${signer}, so the signed record needs a keyId.`);
+    return active[0];
   };
   const verifySignature = makeEd25519VerifySignature(subtle);
   return { subtle, expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };
