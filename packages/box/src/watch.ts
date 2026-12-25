@@ -8,6 +8,7 @@ import { BoxError } from './errors.js';
 export const DEFAULT_WATCH_DEBOUNCE_MS = 1_000;
 export const DEFAULT_WATCH_INTERVAL_MS = 30_000;
 export const MAX_WATCH_MS = 24 * 60 * 60 * 1000;
+const WATCH_LIMIT_RETRY_MS = 5_000;
 
 export type BoxWatchOptions = {
   /** Quiet period after the last file event before the scopes are checked. */
@@ -71,6 +72,8 @@ export async function watchBox(
   let recursiveUnsupported = false;
   let debounce: NodeJS.Timeout | undefined;
   let interval: NodeJS.Timeout | undefined;
+  const limited = new Set<string>();
+  let retry: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
   let pending = false;
   let closed = false;
@@ -84,6 +87,8 @@ export async function watchBox(
 
   const onAbort = (): void => {
     closed = true;
+    if (retry) clearTimeout(retry);
+    limited.clear();
     if (debounce) {
       clearTimeout(debounce);
       debounce = undefined;
@@ -141,9 +146,30 @@ export async function watchBox(
     }, debounceMs);
   };
 
+  // A watch limit can throw from watch() or arrive as an asynchronous
+  // error on every new handle. Treating the latter as a file change would
+  // rescan every scope at the debounce rate, even with polling disabled.
+  const retryOnLimit = (key: string, error: unknown): boolean => {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code !== 'EMFILE' && code !== 'ENFILE' && code !== 'ENOSPC')
+      return false;
+    limited.add(key);
+    if (!retry) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        limited.clear();
+        // Reattach and reconcile edits missed while the watches were down.
+        check();
+      }, WATCH_LIMIT_RETRY_MS);
+      log(`watch limit (${code}); retrying in ${WATCH_LIMIT_RETRY_MS} ms`);
+    }
+    return true;
+  };
+
   const attach = async (root: string, names?: Set<string>): Promise<void> => {
     const handles = names ? parentWatchers : watchers;
-    if (closed || (!names && recursiveUnsupported)) return;
+    const key = names ? `parent:${root}` : `root:${root}`;
+    if (closed || limited.has(key) || (!names && recursiveUnsupported)) return;
     const previous = handles.get(root);
     let info;
     try {
@@ -164,6 +190,7 @@ export async function watchBox(
     try {
       watcher = watch(root, { recursive: !names, persistent: true });
     } catch (error) {
+      if (retryOnLimit(key, error)) return;
       if (
         !names &&
         error &&
@@ -184,10 +211,11 @@ export async function watchBox(
     }
     const entry = { watcher, dev: info.dev, ino: info.ino };
     handles.set(root, entry);
-    const detach = (): void => {
+    const detach = (error?: unknown): void => {
+      if (closed || handles.get(root) !== entry) return;
       watcher.close();
-      if (handles.get(root) === entry) handles.delete(root);
-      schedule();
+      handles.delete(root);
+      if (!retryOnLimit(key, error)) schedule();
     };
     watcher.on('change', (event, name) => {
       // On Windows, removing a watched directory does not emit 'error';
@@ -213,11 +241,7 @@ export async function watchBox(
       }
       schedule();
     });
-    watcher.on('error', () => {
-      // The root was removed or became unreadable. Drop this watcher, let the
-      // next check mark the scope stale, and attach again once it returns.
-      detach();
-    });
+    watcher.on('error', detach);
   };
 
   const attachMissing = async (): Promise<void> => {
@@ -232,7 +256,11 @@ export async function watchBox(
   };
 
   try {
-    await attachMissing();
+    // A retry or file event can fire while a later root is still in stat().
+    // The first check below covers anything queued during this initial pass.
+    running = attachMissing();
+    await running;
+    running = undefined;
     if (closed) {
       closeWatchers();
       return;
