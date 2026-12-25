@@ -17,6 +17,7 @@ import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
+import { csvParts } from '../bin/csv-text.mjs';
 import { htmlText } from '../bin/html-text.mjs';
 import { wordText } from '../bin/word-text.mjs';
 
@@ -3500,6 +3501,94 @@ test('build reads the chapters of an EPUB book', (t) => {
     () => runCli(['build'], cwd),
     /docs\/book\.epub is not a readable EPUB book/
   );
+});
+
+test('build splits a long table and repeats the names of its columns', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-csv-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const write = (name, content) =>
+    writeFileSync(path.join(cwd, 'docs', name), content);
+  const rows = Array.from(
+    { length: 300 },
+    (_, index) => `part-${index},"Bolt, size ${index}",${index}.50`
+  );
+  write('parts.csv', ['Prices in EUR', 'Part,Name,Price', ...rows].join('\n'));
+  write('regions.TSV', 'Region\tManager\nNorth\tIngrid Berg\n');
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files as 5 documents/);
+  const search = (question) =>
+    JSON.parse(runCli(['query', question, '--json'], cwd)).hits[0];
+  const manager = search('manager north');
+  assert.equal(manager.source, 'docs/regions.TSV');
+  assert.equal(manager.snippet, 'Region | Manager North | Ingrid Berg');
+  const last = search('part-299');
+  assert.equal(last.title, 'parts.csv');
+  assert.match(last.source, /^docs\/parts\.csv#row=\d+-302$/);
+  assert.match(last.snippet, /^Prices in EUR Part \| Name \| Price part-/);
+
+  // No row is lost, and the parts say which rows they have.
+  const parts = csvParts(readFileSync(path.join(cwd, 'docs', 'parts.csv')));
+  let next = 1;
+  for (const { name, text } of parts) {
+    const [, first, end] = /^row=(\d+)-(\d+)$/.exec(name).map(Number);
+    assert.equal(first, next);
+    const own = text.split('\n').slice(first === 1 ? 0 : 2);
+    assert.equal(own.length, end - first + 1);
+    assert.equal(
+      own.at(-1),
+      `part-${end - 3} | Bolt, size ${end - 3} | ${end - 3}.50`
+    );
+    assert.ok(text.length < 4500);
+    next = end + 1;
+  }
+  assert.equal(next, 303);
+});
+
+test('tables are read with the delimiter, quotes and encoding that they have', () => {
+  const read = (content) => csvParts(Buffer.from(content))[0]?.text;
+  for (const [content, text] of [
+    ['a,b\r\n1,"x ""y"", z"\r\n', 'a | b\n1 | x "y", z'],
+    [
+      'Name;Betrag\nMiete;1.200,50\nStrom;80,10',
+      'Name | Betrag\nMiete | 1.200,50\nStrom | 80,10',
+    ],
+    ['id|note\n1|a, b, c\n2|d', 'id | note\n1 | a, b, c\n2 | d'],
+    ['a,b\n"two\nlines",2\r3,', 'a | b\ntwo lines | 2\n3'],
+    // Spaces before a quote, and a quote that is never closed.
+    ['a, "b, c"\n5" pipe,"6', 'a | b, c\n5" pipe | "6'],
+    // Columns and rows without text are left out. Other gaps stay.
+    [',,\n,name,,city,\n,Ann,,\n,,,Oslo,', 'name | city\nAnn\n | Oslo'],
+    ['only one column\nstays text', 'only one column\nstays text'],
+    ['', undefined],
+  ])
+    assert.equal(read(content), text);
+  assert.equal(
+    read(Buffer.from('Größe,1\nMüller,2', 'latin1')),
+    'Größe | 1\nMüller | 2'
+  );
+  assert.equal(
+    read(Buffer.from('\ufeffa\tб\n1\t2', 'utf16le')),
+    'a | б\n1 | 2'
+  );
+  assert.equal(read('\ufeffa,б\n1,2'), 'a | б\n1 | 2');
+
+  // Numbers alone are not the names of columns.
+  const numbers = Array.from({ length: 2000 }, (_, index) => `${index},7`);
+  const [, second] = csvParts(Buffer.from(numbers.join('\n')));
+  assert.match(second.text, /^(\d+) \| 7\n/);
+  assert.equal(
+    `row=${Number(second.text.split(' ')[0]) + 1}`,
+    second.name.split('-')[0]
+  );
+  // A long text above the table is not in each part, but the names are.
+  const notes = [
+    `${'Read this first. '.repeat(200)},`,
+    'Year,Total',
+    ...numbers,
+  ];
+  const [, afterNotes] = csvParts(Buffer.from(notes.join('\n')));
+  assert.match(afterNotes.text, /^Year \| Total\n\d+ \| 7\n/);
 });
 
 test('HTML that is not well formed keeps its text', () => {

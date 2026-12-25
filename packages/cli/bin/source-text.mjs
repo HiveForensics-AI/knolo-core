@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { bookChapters, CopyProtectionError } from './book-text.mjs';
+import { csvParts } from './csv-text.mjs';
 import { fenced } from './fenced-code.mjs';
 import { decodeHtml, htmlText } from './html-text.mjs';
 import { wordText } from './word-text.mjs';
@@ -10,15 +11,25 @@ import { wordText } from './word-text.mjs';
  * `heading`, and its `text`. `name` is the id of the file.
  */
 export function readSourceDocuments(filePath, name) {
-  if (path.extname(filePath).toLowerCase() === '.epub')
-    return readBook(readFileSync(filePath), name);
+  const content = readFileSync(filePath);
   const heading = path.basename(name);
-  return [{ id: name, heading, text: readSourceText(filePath, name) }];
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.epub':
+      return readBook(content, name);
+    case '.csv':
+    case '.tsv':
+      return csvParts(content).map((part) => ({
+        id: part.name ? `${name}#${part.name}` : name,
+        heading,
+        text: part.text,
+      }));
+    default:
+      return [{ id: name, heading, text: readSourceText(content, name) }];
+  }
 }
 
-function readSourceText(filePath, name) {
-  const content = readFileSync(filePath);
-  switch (path.extname(filePath).toLowerCase()) {
+function readSourceText(content, name) {
+  switch (path.extname(name).toLowerCase()) {
     case '.html':
     case '.htm':
       return htmlText(decodeHtml(content));
