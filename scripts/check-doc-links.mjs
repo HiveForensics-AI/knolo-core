@@ -47,9 +47,13 @@ function headingSlugs(markdown) {
     const heading = match[1]
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[`*_~]/g, '')
+      .replace(/[`*~]/g, '')
+      // GitHub keeps underscores inside a word ('knolo_search' anchors as
+      // '#knolo_search') and drops emphasis underscores ('_limits_' anchors
+      // as '#limits'), so only boundary underscore runs are markup here.
+      .replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .replace(/[^\p{L}\p{N}\s_-]/gu, '')
       .trim()
       // GitHub keeps adjacent spaces as separate hyphens after removing punctuation:
       // 'Querying & Results' becomes 'querying--results'.
