@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import {
   checkpointKnowledgeRunV1,
@@ -131,5 +132,59 @@ test('the same values are stored as before, and a deep one gets a short path', (
   assert.equal(
     errorOf(() => knowledgeRunInputRootV1({ [`\n${'k'.repeat(500)}`]: 1.5 })),
     `Malformed V5 run input. input["\\n${'k'.repeat(39)}"] is 1.5. Numbers must be whole: store it as a string or in smaller units.`
+  );
+});
+
+test('bytes are stored from the array itself, not from its prototype', () => {
+  const run = startKnowledgeRunV1(pending(), 2);
+  const save = (bytes) => checkpointKnowledgeRunV1(run, { bytes }, 3);
+  const expected = save(new Uint8Array([1, 2]));
+  for (const bytes of [
+    runInNewContext('new Uint8Array([1, 2])'),
+    Object.setPrototypeOf(new Uint8Array([1, 2]), null),
+  ]) {
+    const saved = save(bytes);
+    assert.deepEqual(saved, expected);
+    assert.notEqual(saved.checkpoint.state.bytes, bytes);
+    verifyKnowledgeRunV1(saved);
+  }
+
+  const detached = new Uint8Array([1]);
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
+  assert.equal(
+    errorOf(() => save(detached)),
+    'Malformed V5 run checkpoint. state.bytes is a Uint8Array. Its buffer was transferred away.'
+  );
+});
+
+test('a value that cannot be read is refused with its path', () => {
+  const run = startKnowledgeRunV1(pending(), 2);
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+  const fail = () => {
+    throw new Error('trap');
+  };
+  const reason = 'cannot be read. A getter or a Proxy in it threw an error.';
+  for (const [state, path] of [
+    [{ a: { b: revoked({}) } }, 'state.a.b'],
+    [{ list: [1, revoked([])] }, 'state.list[1]'],
+    [{ a: new Proxy([1], { getOwnPropertyDescriptor: fail }) }, 'state.a'],
+    [{ a: new Proxy({}, { ownKeys: fail }) }, 'state.a'],
+    [
+      { a: Object.defineProperty({}, 'b', { enumerable: true, get: fail }) },
+      'state.a',
+    ],
+  ]) {
+    assert.equal(
+      errorOf(() => checkpointKnowledgeRunV1(run, state, 3)),
+      `Malformed V5 run checkpoint. ${path} ${reason}`
+    );
+  }
+  assert.equal(
+    errorOf(() => checkpointKnowledgeRunV1(run, revoked({}), 3)),
+    'Malformed V5 run checkpoint. state is an object that cannot be read, not a plain object.'
   );
 });

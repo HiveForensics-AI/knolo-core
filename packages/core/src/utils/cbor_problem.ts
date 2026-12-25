@@ -1,4 +1,5 @@
 import { V5_MAX_CBOR_DEPTH } from '../cbor.js';
+import { copyNonDetachedUint8Array } from './uint8_array.js';
 
 const MAX_CBOR_UINT = (1n << 64n) - 1n;
 const MIN_CBOR_NINT = -(1n << 64n);
@@ -47,36 +48,40 @@ function findProblem(
     return value >= MIN_CBOR_NINT && value <= MAX_CBOR_UINT
       ? undefined
       : bad('is a bigint that needs more than 64 bits. Store it as a string.');
-  if (value instanceof Uint8Array) return undefined;
+  if (copyNonDetachedUint8Array(value)) return undefined;
   // undefined, a function and a symbol are refused at every level.
   if (typeof value === 'object' && depth > V5_MAX_CBOR_DEPTH)
     return bad(
       `is more than ${V5_MAX_CBOR_DEPTH} levels deep, or it contains itself.`
     );
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i += 1) {
-      const problem = Object.prototype.hasOwnProperty.call(value, i)
-        ? findProblem(value[i], depth + 1, isPlainRecord)
-        : bad('is a hole in the array. Use null.');
-      if (problem) return at(problem, `[${i}]`);
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        const problem = Object.prototype.hasOwnProperty.call(value, i)
+          ? findProblem(value[i], depth + 1, isPlainRecord)
+          : bad('is a hole in the array. Use null.');
+        if (problem) return at(problem, `[${i}]`);
+      }
+      return undefined;
+    }
+    if (!isPlainRecord(value)) {
+      const { kind, hint } = describe(value);
+      return bad(`is ${kind}. ${hint}`);
+    }
+    for (const key of Object.keys(value)) {
+      const problem = findProblem(value[key], depth + 1, isPlainRecord);
+      if (problem)
+        return at(
+          problem,
+          PLAIN_KEY.test(key)
+            ? `.${key}`
+            : `[${JSON.stringify(key.slice(0, 40))}]`
+        );
     }
     return undefined;
+  } catch {
+    return bad('cannot be read. A getter or a Proxy in it threw an error.');
   }
-  if (!isPlainRecord(value)) {
-    const { kind, hint } = describe(value);
-    return bad(`is ${kind}. ${hint}`);
-  }
-  for (const key of Object.keys(value)) {
-    const problem = findProblem(value[key], depth + 1, isPlainRecord);
-    if (problem)
-      return at(
-        problem,
-        PLAIN_KEY.test(key)
-          ? `.${key}`
-          : `[${JSON.stringify(key.slice(0, 40))}]`
-      );
-  }
-  return undefined;
 }
 
 function numberProblem(value: number): CborProblem | undefined {
@@ -113,7 +118,9 @@ function describe(value: unknown): { kind: string; hint: string } {
     };
   try {
     if (Array.isArray(value)) return { kind: 'an array', hint: '' };
-    if (value instanceof Uint8Array) return { kind: 'a Uint8Array', hint: '' };
+    // A value with bytes is stored, so this one is detached.
+    if (value instanceof Uint8Array)
+      return { kind: 'a Uint8Array', hint: 'Its buffer was transferred away.' };
     if (value instanceof Date)
       return { kind: 'a Date', hint: 'Store its toISOString().' };
     if (value instanceof Map)
@@ -127,7 +134,7 @@ function describe(value: unknown): { kind: string; hint: string } {
         hint: 'Use a Uint8Array.',
       };
   } catch {
-    // The prototype trap of a Proxy can throw.
+    return { kind: 'an object that cannot be read', hint: '' };
   }
   return { kind: 'an object of a class', hint: 'Use a plain object.' };
 }

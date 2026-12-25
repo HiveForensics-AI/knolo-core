@@ -6,6 +6,7 @@ import {
   type Digest,
 } from './knowledge_image_v5.js';
 import { cborRecordProblem } from './utils/cbor_problem.js';
+import { copyNonDetachedUint8Array } from './utils/uint8_array.js';
 
 export type KnowledgeRunStatusV1 = 'pending' | 'running' | 'paused' | 'completed' | 'failed';
 export type KnowledgeRunEventKindV1 = 'run.started' | 'run.checkpointed' | 'run.resumed' | 'run.completed' | 'run.failed';
@@ -201,7 +202,7 @@ function validEvent(event: KnowledgeRunEventV1, runId: Digest, sequence: number)
 function validateBase(agentId: string, imageStateRoot: Digest, at: number): void { if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('V5 run agent ID must be non-empty.'); if (!isDigest(imageStateRoot)) throw new Error('V5 run image state root is invalid.'); validateAt(at); }
 function validateAt(at: number): void { if (!isNonNegativeSafeInteger(at)) throw new Error('V5 run time must be a non-negative safe integer.'); }
 function isNonNegativeSafeInteger(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0); }
-function isPlainRecord(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; }
+function isPlainRecord(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object') return false; try { if (Array.isArray(value) || ArrayBuffer.isView(value)) return false; const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; } }
 function hasOwn(record: object, key: string): boolean { return Object.prototype.hasOwnProperty.call(record, key); }
 function hasAllowedKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[]): boolean { const allowed = new Set([...required, ...optional]); const keys = Object.keys(record); return required.every((key) => hasOwn(record, key)) && keys.every((key) => allowed.has(key)); }
 function hasExactKeys(record: Record<string, unknown>, required: readonly string[]): boolean { return hasAllowedKeys(record, required, []); }
@@ -209,7 +210,7 @@ function isDigest(value: unknown): value is Digest { return typeof value === 'st
 function isValidCborRecord(value: unknown): value is Record<string, CborValue> { return cborRecordProblem(value, '', isPlainRecord) === undefined; }
 function assertValidCborRecord(value: unknown, name: string, message: string): asserts value is KnowledgeRunStateV1 { const problem = cborRecordProblem(value, name, isPlainRecord); if (problem !== undefined) throw new Error(`${message} ${problem}`); }
 function cloneCborRecord(record: Record<string, CborValue>): Record<string, CborValue> { return cloneCborValue(record) as Record<string, CborValue>; }
-function cloneCborValue(value: CborValue): CborValue { if (value instanceof Uint8Array) return Uint8Array.from(value); if (Array.isArray(value)) return value.map((item) => cloneCborValue(item)); if (value && typeof value === 'object') { const out: Record<string, CborValue> = {}; for (const [key, item] of Object.entries(value)) { Object.defineProperty(out, key, { value: cloneCborValue(item), enumerable: true, writable: true, configurable: true }); } return out; } return value; }
+function cloneCborValue(value: CborValue): CborValue { const bytes = copyNonDetachedUint8Array(value); if (bytes) return bytes; if (Array.isArray(value)) return value.map((item) => cloneCborValue(item)); if (value && typeof value === 'object') { const out: Record<string, CborValue> = {}; for (const [key, item] of Object.entries(value)) { Object.defineProperty(out, key, { value: cloneCborValue(item), enumerable: true, writable: true, configurable: true }); } return out; } return value; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 run record.'); return value as Record<string, CborValue>; }
 function assertKeys(record: Record<string, CborValue>, required: readonly string[], optional: readonly string[]): void { if (!hasAllowedKeys(record, required, optional)) throw new Error('Malformed V5 run fields.'); }
 function asString(value: CborValue | undefined): string { if (typeof value !== 'string') throw new Error('Malformed V5 run text.'); return value; }
