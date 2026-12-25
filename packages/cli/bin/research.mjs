@@ -19,6 +19,16 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ACTOR = 'knolo-research';
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const PACKAGE_VALUE_FLAGS = new Set([
+  'source',
+  'question',
+  'agent',
+  'out',
+  'cite',
+  'trace',
+  'graph',
+]);
 
 const PACKAGE_USAGE = `Usage: knolo research package --question <text> --agent <id> --out <image.knolo> --source <file> [--source <file>] [--cite <image.knolo> --trace <answer.cortex.json> [--graph <file>]] [--json]
 
@@ -129,17 +139,22 @@ async function packageResearch(flags) {
     const citeBytes = readBounded(cite, KAR_CLI_MAX_IMAGE_BYTES);
     const cited = apis.core.mountKnowledgeImageV5(citeBytes);
     const traceBytes = readBounded(tracePath, KAR_CLI_MAX_TEXT_BYTES);
-    const parsed = JSON.parse(new TextDecoder().decode(traceBytes));
+    const parsed = parseJsonObjectUtf8(traceBytes, '--trace');
     const graphBytes = flags.graph
       ? readBounded(flags.graph, KAR_CLI_MAX_TEXT_BYTES)
       : undefined;
     const graph =
       graphBytes === undefined
         ? undefined
-        : JSON.parse(new TextDecoder().decode(graphBytes));
+        : parseJsonObjectUtf8(graphBytes, '--graph');
+    const questionFromTrace =
+      Object.prototype.hasOwnProperty.call(parsed, 'question') &&
+      typeof parsed.question === 'string'
+        ? parsed.question
+        : '';
     const verified = await apis.cortex.verifyCortexAnswer({
       image: new Uint8Array(citeBytes),
-      question: typeof parsed.question === 'string' ? parsed.question : '',
+      question: questionFromTrace,
       result: parsed,
       ...(graph === undefined ? {} : { graph }),
     });
@@ -555,6 +570,25 @@ function parseVerifyFlags(argv) {
   return flags;
 }
 
+function parseJsonObjectUtf8(bytes, label) {
+  let text;
+  try {
+    text = UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`RESEARCH_PACK_INVALID: ${label} is not valid UTF-8.`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error(`RESEARCH_PACK_INVALID: ${label} is not valid JSON.`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`RESEARCH_PACK_INVALID: ${label} must be a JSON object.`);
+  }
+  return parsed;
+}
+
 function parseFlags(argv) {
   const flags = { sources: [], help: false, json: false };
   for (let index = 0; index < argv.length; index += 1) {
@@ -570,6 +604,9 @@ function parseFlags(argv) {
     if (!arg.startsWith('--'))
       throw new Error(`Unexpected argument "${arg}".\n${USAGE}`);
     const key = arg.slice(2);
+    if (!PACKAGE_VALUE_FLAGS.has(key)) {
+      throw new Error(`Unknown option --${key}.\n${USAGE}`);
+    }
     const value = argv[index + 1];
     if (value === undefined || value.startsWith('--')) {
       throw new Error(`Missing value for --${key}`);
@@ -582,7 +619,6 @@ function parseFlags(argv) {
     else if (key === 'cite') flags.cite = value;
     else if (key === 'trace') flags.trace = value;
     else if (key === 'graph') flags.graph = value;
-    else throw new Error(`Unknown option --${key}.\n${USAGE}`);
   }
   return flags;
 }

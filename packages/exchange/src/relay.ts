@@ -8,7 +8,9 @@ import * as path from 'node:path';
 import {
   decodeKnowledgeExchangeDecisionV1,
   decodeKnowledgeExchangeOfferV1,
+  exchangeOfferRootV1,
   KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
+  type KnowledgeExchangeDecisionV1,
   type KnowledgeExchangeOfferV1,
 } from '@knolo/core';
 import {
@@ -40,7 +42,10 @@ export type RelayServer = {
 
 export function loadRelayConfig(configPath: string): RelayConfig {
   const absolute = path.resolve(configPath);
-  const raw = JSON.parse(readFileSync(absolute, 'utf8')) as unknown;
+  const text = new TextDecoder('utf-8', { fatal: true })
+    .decode(readFileSync(absolute))
+    .replace(/^\uFEFF/, '');
+  const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('V5 exchange relay config must be a JSON object.');
   }
@@ -126,7 +131,8 @@ async function handle(
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
-  await sweepRelay(config, now(), pending);
+  const currentNow = now();
+  await sweepRelay(config, currentNow, pending);
   const url = new URL(request.url ?? '/', 'https://relay.local');
   const offerMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})$/.exec(url.pathname);
   const decisionMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})\/decision$/.exec(
@@ -134,24 +140,41 @@ async function handle(
   );
   const blobMatch = /^\/v1\/blobs\/([0-9a-f]{64})$/.exec(url.pathname);
   if (request.method === 'PUT' && blobMatch) {
-    await storeBlob(config, now(), blobMatch[1], pending, request, response);
+    await storeBlob(
+      config,
+      currentNow,
+      blobMatch[1],
+      pending,
+      request,
+      response
+    );
     return;
   }
   if (request.method === 'POST' && url.pathname === '/v1/offers') {
-    await storeOffer(config, now(), pending, request, response);
+    await storeOffer(config, currentNow, pending, request, response);
     return;
   }
   if (request.method === 'GET' && offerMatch) {
-    const bytes = await readOfferFile(config.storePath, offerMatch[1]);
+    const { bytes } = await loadActiveRelayOffer(
+      config,
+      offerMatch[1],
+      currentNow
+    );
     sendBytes(response, 200, 'application/cbor', bytes);
     return;
   }
   if (request.method === 'POST' && decisionMatch) {
-    await storeDecision(config, now(), decisionMatch[1], request, response);
+    await storeDecision(
+      config,
+      currentNow,
+      decisionMatch[1],
+      request,
+      response
+    );
     return;
   }
   if (request.method === 'GET' && blobMatch) {
-    await sendBlob(config, now(), blobMatch[1], request, response);
+    await sendBlob(config, currentNow, blobMatch[1], request, response);
     return;
   }
   throw new RelayFailure(404, 'V5 exchange route was not found.', 'not_found');
@@ -225,7 +248,7 @@ async function acceptOffer(
       'oversized'
     );
   }
-  if (now >= offer.expiresAt) {
+  if (now < offer.issuedAt || now >= offer.expiresAt) {
     throw new RelayFailure(
       410,
       'V5 exchange offer is outside its validity window.',
@@ -251,7 +274,19 @@ async function acceptOffer(
       'digest-mismatch'
     );
   }
-  await writeBytesAtomic(offerPath(config.storePath, offer.offerId), bytes);
+  const file = offerPath(config.storePath, offer.offerId);
+  if (existsSync(file)) {
+    const current = await readFile(file);
+    if (!current.equals(Buffer.from(bytes))) {
+      throw new RelayFailure(
+        409,
+        'V5 exchange relay already holds different bytes for this offer.',
+        'offer-mismatch'
+      );
+    }
+  } else {
+    await writeBytesAtomic(file, bytes);
+  }
   pending.delete(offer.sha256);
   sendJson(response, 201, { offerId: offer.offerId });
 }
@@ -283,21 +318,8 @@ async function storeDecision(
       'binding'
     );
   }
-  const offer = decodeOffer(await readOfferFile(config.storePath, offerId));
-  if (now >= offer.expiresAt) {
-    throw new RelayFailure(
-      410,
-      'V5 exchange offer is outside its validity window.',
-      'expired'
-    );
-  }
-  if (now >= decision.expiresAt) {
-    throw new RelayFailure(
-      410,
-      'V5 exchange decision is outside its validity window.',
-      'expired'
-    );
-  }
+  const { offer } = await loadActiveRelayOffer(config, offerId, now);
+  validateRelayDecisionForOffer(offer, decision, now);
   await writeBytesAtomic(
     decisionPath(config.storePath, decision.decisionId),
     bytes
@@ -341,24 +363,9 @@ async function sendBlob(
       'rejected'
     );
   }
-  const offer = decodeOffer(
-    await readOfferFile(config.storePath, decision.offerId)
-  );
-  if (now >= offer.expiresAt) {
-    throw new RelayFailure(
-      410,
-      'V5 exchange offer is outside its validity window.',
-      'expired'
-    );
-  }
-  if (now >= decision.expiresAt) {
-    throw new RelayFailure(
-      410,
-      'V5 exchange decision is outside its validity window.',
-      'expired'
-    );
-  }
-  if (offer.sha256 !== sha256 || offer.offerId !== decision.offerId) {
+  const { offer } = await loadActiveRelayOffer(config, decision.offerId, now);
+  validateRelayDecisionForOffer(offer, decision, now);
+  if (offer.sha256 !== sha256) {
     throw new RelayFailure(
       400,
       'V5 exchange artifact digest mismatch.',
@@ -431,6 +438,59 @@ export async function sweepRelay(
       continue;
     }
     if (mtime <= now - config.retentionMs) await rm(file, { force: true });
+  }
+}
+
+async function loadActiveRelayOffer(
+  config: RelayConfig,
+  expectedOfferId: string,
+  now: number
+): Promise<{ offer: KnowledgeExchangeOfferV1; bytes: Uint8Array }> {
+  const bytes = await readOfferFile(config.storePath, expectedOfferId);
+  const offer = decodeOffer(bytes);
+  if (offer.offerId !== expectedOfferId) {
+    throw new RelayFailure(400, 'V5 exchange offer ID mismatch.', 'binding');
+  }
+  if (now < offer.issuedAt || now >= offer.expiresAt) {
+    throw new RelayFailure(
+      410,
+      'V5 exchange offer is outside its validity window.',
+      'expired'
+    );
+  }
+  return { offer, bytes };
+}
+
+function validateRelayDecisionForOffer(
+  offer: KnowledgeExchangeOfferV1,
+  decision: KnowledgeExchangeDecisionV1,
+  now: number
+): void {
+  if (
+    decision.offerId !== offer.offerId ||
+    decision.sender !== offer.sender ||
+    decision.recipient !== offer.recipient ||
+    decision.offerRoot !== exchangeOfferRootV1(offer)
+  ) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision offer binding mismatch.',
+      'binding'
+    );
+  }
+  if (now < decision.issuedAt || now >= decision.expiresAt) {
+    throw new RelayFailure(
+      410,
+      'V5 exchange decision is outside its validity window.',
+      'expired'
+    );
+  }
+  if (decision.expiresAt > offer.expiresAt) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision expires after the offer.',
+      'binding'
+    );
   }
 }
 
@@ -596,8 +656,18 @@ function asString(value: unknown, label: string): string {
 }
 
 function asStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new Error(`V5 exchange relay ${label} must be an array of strings.`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, i) ||
+      typeof value[i] !== 'string'
+    ) {
+      throw new Error(
+        `V5 exchange relay ${label} must be an array of strings.`
+      );
+    }
   }
   return value as string[];
 }
@@ -606,6 +676,7 @@ function asNonNegative(value: unknown, label: string, minimum: number): number {
   if (
     typeof value !== 'number' ||
     !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
     value < minimum
   ) {
     throw new Error(

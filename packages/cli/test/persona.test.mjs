@@ -107,6 +107,23 @@ test('two builds of one directory share a state root', (t) => {
   assert.match(run(['persona', 'verify', path.join(dir, 'dist', 'one.knolo')], parent).stdout, /integrity check/);
 });
 
+test('build without --out reports the path it wrote', (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const created = run(['persona', 'init', 'ada-voice'], parent);
+  assert.equal(created.status, 0, created.stderr);
+  const written = path.join('ada-voice', 'dist', 'ada-voice.knolo');
+  const built = run(['persona', 'build', 'ada-voice', '--json'], parent);
+  assert.equal(built.status, 0, built.stderr);
+  assert.equal(existsSync(path.join(parent, written)), true);
+  assert.equal(JSON.parse(built.stdout).out, written);
+  const text = run(['persona', 'build', 'ada-voice'], parent);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.includes(`wrote ${written}\n`), text.stdout);
+  const verified = run(['persona', 'verify', JSON.parse(built.stdout).out], parent);
+  assert.equal(verified.status, 0, verified.stderr);
+});
+
 test('build refuses a missing or swapped creator signature', (t) => {
   const parent = tempDir();
   t.after(() => rmSync(parent, { recursive: true, force: true }));
@@ -713,7 +730,12 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
   );
   const nonCanonicalSigRes = run(['persona', 'verify', nonCanonicalSigPath], parent);
   assert.notEqual(nonCanonicalSigRes.status, 0);
-  assert.match(nonCanonicalSigRes.stderr, /invalid creator signature/);
+  // A trailing space is not canonical base64, so the signature is rejected
+  // before it is ever checked cryptographically.
+  assert.match(
+    nonCanonicalSigRes.stderr,
+    /PERSONA_SIGNATURE_INVALID: malformed base64 signature/
+  );
 
   const badProfilePath = path.join(dir, 'dist', 'bad-profile.knolo');
   writeFileSync(
@@ -1052,4 +1074,37 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   const badEval = run(['persona', 'eval', baseImage, '--fixtures', badFixturesPath], parent);
   assert.notEqual(badEval.status, 0);
   assert.match(badEval.stderr, /PERSONA_EVAL/);
+});
+
+test('persona subcommands and adapter reject cross-subcommand flags and extra positional arguments', async (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const { dir } = prepare(parent);
+  const baseImage = path.join(dir, 'dist', 'one.knolo');
+
+  for (const [args, pattern] of [
+    [['persona', 'init', 'extra-flag', '--out', 'bad.knolo'], /Unknown persona option "--out" for init/],
+    [['persona', 'init', 'extra-pos', 'stray'], /Unexpected persona argument "stray"/],
+    [['persona', 'build', dir, '--dir', parent], /Unknown persona option "--dir" for build/],
+    [['persona', 'build', dir, 'stray'], /Unexpected persona argument "stray"/],
+    [['persona', 'verify', baseImage, '--out', 'bad.knolo'], /Unknown persona option "--out" for verify/],
+    [['persona', 'verify', baseImage, 'stray'], /Unexpected persona argument "stray"/],
+    [
+      ['persona', 'eval', baseImage, '--fixtures', path.join(dir, 'fixtures.json'), '--withdrawn', 'a.md'],
+      /Unknown persona option "--withdrawn" for eval/,
+    ],
+    [
+      ['persona', 'eval', baseImage, 'stray', '--fixtures', path.join(dir, 'fixtures.json')],
+      /Unexpected persona argument "stray"/,
+    ],
+  ]) {
+    const res = run(args, parent);
+    assert.notEqual(res.status, 0, `${args.join(' ')} should fail`);
+    assert.match(res.stderr, pattern);
+  }
+
+  await assert.rejects(
+    () => answerPersona([baseImage, 'stray', '--evidence']),
+    /Unexpected persona argument "stray"/
+  );
 });
