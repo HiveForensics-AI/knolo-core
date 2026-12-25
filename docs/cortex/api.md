@@ -75,7 +75,7 @@ Every hook is optional. A hook may return a value or a promise. Cortex validates
 | `refineQuery` | In the same three modes, after a round that added new hit ids, while rounds remain. | `{ question, gaps, previousQueries }` | `{ query, reason }`. An empty or repeated query is skipped. A new query runs next. |
 | `synthesizeAnswer` | Once, in the same three modes. `compare_sources` calls it only when the evidence has at least two sources. | `{ question, mode, evidence }`. Each item has `id`, `excerpt`, and `source` when known. | `{ text, claims?, citations?, gaps? }`. Claims and citations may name only selected evidence. |
 
-The model sees excerpts of at most 500 characters. A `reason` longer than 500 characters is cut to 500.
+The model sees excerpts of at most 500 characters. For a longer text, the excerpt is the part that holds the most words of the round's query, or the start when no part holds more. A `reason` longer than 500 characters is cut to 500.
 
 Without `selectEvidence`, a round keeps the top `maxEvidenceInAnswer` hits by score, then by id, and records the rest as `over-cap`. Without `synthesizeAnswer`, `evidence_answer` and `prove_or_abstain` return `INSUFFICIENT_EVIDENCE` with a `model-required` gap. `compare_sources` does the same once it has two sources. When `allowAbstain` is false, those three modes fail with `CORTEX_MODEL_REQUIRED` instead.
 
@@ -153,7 +153,7 @@ Each digest is `sha256-` plus the lowercase hex SHA-256 of canonical JSON. Objec
 3. The mounted image identity matches the trace: `kind`, `stateRoot`, `commitDigest`, and `knowledgeRoot`.
 4. A trace with KAR references has a graph.
 5. Each round replays with the trace policy: the same hit ids in the same order and the same receipt. A V4 `replayHash` also passes in the form that core 6.2.6 and earlier wrote. Each selected id is in that replayed round.
-6. Each selected evidence item matches its replayed hit: excerpt, source, `sourceDigest`, and score.
+6. Each selected evidence item matches its replayed hit: excerpt, source, `sourceDigest`, and score. The excerpt may also be the start of the text, which core 6.2.7 and earlier recorded.
 7. Each KAR reference matches a fresh evaluation: status, `karRoot`, `evidenceSetRoot`, and plan digest.
 
 Verification does not call the model. It shows that the selected evidence came from replayed retrieval and that the answer body matches its roots. It does not show that the model chose well or that the answer is true.
