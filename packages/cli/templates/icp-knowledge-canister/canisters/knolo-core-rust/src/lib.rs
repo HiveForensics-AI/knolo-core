@@ -303,22 +303,55 @@ fn parse_lexicon(json: &str) -> Result<HashMap<String, u32>, KnoloError> {
 }
 
 fn parse_blocks(json: &str) -> Result<ParsedBlocks, KnoloError> {
-    let s = compact(json);
-    if s.starts_with("[\"") {
-        let mut texts = Vec::new();
-        let mut i = 2usize;
-        while i < s.len() {
-            if let Some(end) = s[i..].find('"') {
-                let piece = &s[i..i + end];
-                texts.push(unescape(piece));
-                i += end + 1;
-                if let Some(next) = s[i..].find('"') {
-                    i += next + 1;
-                } else {
-                    break;
+    use crate::kar::json::{parse_json, Json};
+
+    // The shared JSON parser recurses per nesting level; bound the depth of
+    // this untrusted section before handing it over.
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in json.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' | '{' => {
+                depth += 1;
+                if depth > 128 {
+                    return Err(KnoloError::InvalidPack("blocks JSON nesting is too deep".into()));
                 }
-            } else {
-                break;
+            }
+            ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+
+    let parsed = parse_json(json)
+        .map_err(|e| KnoloError::InvalidPack(format!("blocks JSON: {e}")))?;
+    let entries = match parsed {
+        Json::Array(entries) => entries,
+        _ => return Err(KnoloError::InvalidPack("blocks must be a JSON array".into())),
+    };
+
+    // Legacy string form: every entry must be a string.
+    if matches!(entries.first(), Some(Json::String(_))) {
+        let mut texts = Vec::new();
+        for entry in entries {
+            match entry {
+                Json::String(text) => texts.push(text),
+                _ => {
+                    return Err(KnoloError::InvalidPack(
+                        "blocks entries must be strings or objects".into(),
+                    ))
+                }
             }
         }
         let lens = texts.iter().map(|t| tokenize(t).len()).collect::<Vec<_>>();
@@ -331,66 +364,63 @@ fn parse_blocks(json: &str) -> Result<ParsedBlocks, KnoloError> {
         });
     }
 
-    let objects = split_top_level_objects(&s)?;
     let mut texts = Vec::new();
     let mut headings = Vec::new();
     let mut doc_ids = Vec::new();
     let mut namespaces = Vec::new();
     let mut lens = Vec::new();
 
-    for obj in objects {
-        let text = parse_string_or_null(&obj, "text").unwrap_or_default();
-        let len = parse_u32_field_optional(&obj, "len").map(|v| v as usize).unwrap_or_else(|| tokenize(&text).len());
+    for entry in entries {
+        let fields = match entry {
+            Json::Object(fields) => fields,
+            _ => {
+                return Err(KnoloError::InvalidPack(
+                    "block entries must be objects".into(),
+                ))
+            }
+        };
+        let field = |key: &str| {
+            fields
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value)
+        };
+        let text = match field("text") {
+            Some(Json::String(text)) => text.clone(),
+            _ => {
+                return Err(KnoloError::InvalidPack(
+                    "block text must be a string".into(),
+                ))
+            }
+        };
+        let optional_string = |key: &str| -> Result<Option<String>, KnoloError> {
+            match field(key) {
+                None | Some(Json::Null) => Ok(None),
+                Some(Json::String(value)) => Ok(Some(value.clone())),
+                _ => Err(KnoloError::InvalidPack(format!(
+                    "block {key} must be a string or null"
+                ))),
+            }
+        };
+        let len = match field("len") {
+            None => tokenize(&text).len(),
+            Some(Json::Int(len)) if *len >= 0 => usize::try_from(*len).map_err(|_| {
+                KnoloError::InvalidPack("block len must be a non-negative integer".into())
+            })?,
+            _ => {
+                return Err(KnoloError::InvalidPack(
+                    "block len must be a non-negative integer".into(),
+                ))
+            }
+        };
+        headings.push(optional_string("heading")?);
+        doc_ids.push(optional_string("docId")?);
+        namespaces.push(optional_string("namespace")?);
         texts.push(text);
-        headings.push(parse_string_or_null(&obj, "heading"));
-        doc_ids.push(parse_string_or_null(&obj, "docId"));
-        namespaces.push(parse_string_or_null(&obj, "namespace"));
         lens.push(len);
     }
 
     Ok(ParsedBlocks { texts, headings, doc_ids, namespaces, lens })
-}
-
-fn split_top_level_objects(s: &str) -> Result<Vec<String>, KnoloError> {
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut start = None;
-    let chars: Vec<char> = s.chars().collect();
-    for (i, ch) in chars.iter().enumerate() {
-        if *ch == '{' {
-            if depth == 0 {
-                start = Some(i);
-            }
-            depth += 1;
-        } else if *ch == '}' {
-            depth -= 1;
-            if depth == 0 {
-                if let Some(st) = start {
-                    out.push(chars[st..=i].iter().collect());
-                }
-                start = None;
-            }
-        }
-    }
-    if out.is_empty() {
-        return Err(KnoloError::InvalidPack("blocks objects".into()));
-    }
-    Ok(out)
-}
-
-fn parse_string_or_null(obj: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\":", key);
-    let idx = obj.find(&needle)? + needle.len();
-    let tail = &obj[idx..];
-    if tail.starts_with("null") {
-        return None;
-    }
-    if !tail.starts_with('"') {
-        return None;
-    }
-    let rest = &tail[1..];
-    let end = rest.find('"')?;
-    Some(unescape(&rest[..end]))
 }
 
 fn parse_u32_field(json: &str, key: &str) -> Result<u32, KnoloError> {
@@ -482,10 +512,6 @@ fn compact(s: &str) -> String {
     }
 
     out
-}
-
-fn unescape(s: &str) -> String {
-    s.replace("\\\"", "\"")
 }
 
 fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, KnoloError> {
