@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import stat
 import struct
 from collections import Counter
 from functools import cmp_to_key
@@ -67,6 +68,10 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
+    if not isinstance(query, str):
+        raise ValueError("query_knowledge_image_v5(...): query must be a string")
+    if kind is not None and not isinstance(kind, str):
+        raise ValueError("query_knowledge_image_v5(...): kind must be a string or None")
     if query.lstrip().upper().startswith("FROM "):
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
@@ -117,6 +122,8 @@ def query_knowledge_image_v5(
 
 def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     """Parse the bounded V5 EQL subset used by the shared query fixture."""
+    if not isinstance(expression, str):
+        raise ValueError("parse_knowledge_query_v5(...): expression must be a string")
     tokens = _lex_query(expression)
     cursor = 0
     _expect_word(tokens, cursor, "FROM")
@@ -981,8 +988,20 @@ def _cbor_length(major: int, length: int) -> bytes:
 
 def _source_bytes(source: str | os.PathLike[str] | bytes | bytearray | memoryview) -> bytes:
     if isinstance(source, (bytes, bytearray, memoryview)):
-        return bytes(source)
-    return Path(os.fspath(source)).read_bytes()
+        raw = bytes(source)
+        if len(raw) > _MAX_SEGMENT_SIZE:
+            raise InvalidKnowledgeImageError("V5 Knowledge Image exceeds maximum size limit")
+        return raw
+    raw_path = os.fspath(source)
+    if isinstance(raw_path, bytes) or "\x00" in str(raw_path):
+        raise InvalidKnowledgeImageError("V5 Knowledge Image path is invalid")
+    file_path = Path(raw_path)
+    st = os.stat(file_path)
+    if not stat.S_ISREG(st.st_mode):
+        raise InvalidKnowledgeImageError("V5 Knowledge Image path must be a regular file")
+    if st.st_size > _MAX_SEGMENT_SIZE:
+        raise InvalidKnowledgeImageError("V5 Knowledge Image exceeds maximum size limit")
+    return file_path.read_bytes()
 
 
 def _digest_domain(domain: str, payload: bytes) -> str:
