@@ -318,9 +318,24 @@ export function reviewCegSource(
       conceptLabels.set(name, label);
       continue;
     }
+    let nodeId: string;
+    try {
+      nodeId = cegNodeId(name);
+    } catch {
+      extraDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_INVALID_IDENTIFIER',
+          `concepts.${name}`,
+          'Concept name must be a valid UTF-16 string without NUL bytes.'
+        )
+      );
+      conceptLabels.set(name, label);
+      continue;
+    }
     conceptLabels.set(name, label);
     defineOwn(conceptsSnapshot, name, label !== null ? { label } : {});
-    nodeIds.set(name, cegNodeId(name));
+    nodeIds.set(name, nodeId);
   }
 
   const evidenceSnapshot = Object.create(null) as Record<
@@ -592,6 +607,39 @@ export function reviewCegSource(
     sanitizedSource,
     validCatalog ? { catalog: validCatalog } : {}
   );
+
+  const relations: CegReview['relations'] = [];
+  for (let index = 0; index < relationsSnapshot.length; index += 1) {
+    const relation = relationsSnapshot[index];
+    if (!isPlainRecord(relation)) continue;
+    const from = typeof relation.from === 'string' ? relation.from : '';
+    const type = typeof relation.type === 'string' ? relation.type : '';
+    const to = typeof relation.to === 'string' ? relation.to : '';
+    let relationId = '';
+    try {
+      relationId = cegRelationId(
+        nodeIds.get(from) ?? '',
+        type,
+        nodeIds.get(to) ?? ''
+      );
+    } catch {
+      extraDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_INVALID_RELATION',
+          `relations[${index}].type`,
+          'Relation type must be a valid UTF-16 string without NUL bytes.'
+        )
+      );
+    }
+    relations.push({
+      from,
+      type,
+      to,
+      relationId,
+    });
+  }
+
   const diagnostics = sortDiagnostics([
     ...extraDiagnostics,
     ...lintDiagnostics,
@@ -618,25 +666,7 @@ export function reviewCegSource(
       label: conceptLabels.get(name) ?? null,
       nodeId: nodeIds.get(name) ?? '',
     })),
-    relations: relationsSnapshot
-      .filter((relation): relation is Record<string, unknown> =>
-        isPlainRecord(relation)
-      )
-      .map((relation) => {
-        const from = typeof relation.from === 'string' ? relation.from : '';
-        const type = typeof relation.type === 'string' ? relation.type : '';
-        const to = typeof relation.to === 'string' ? relation.to : '';
-        return {
-          from,
-          type,
-          to,
-          relationId: cegRelationId(
-            nodeIds.get(from) ?? '',
-            type,
-            nodeIds.get(to) ?? ''
-          ),
-        };
-      }),
+    relations,
     bindings: bindingsSnapshot
       .filter((binding): binding is Record<string, unknown> =>
         isPlainRecord(binding)
