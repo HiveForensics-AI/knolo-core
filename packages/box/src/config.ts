@@ -249,31 +249,41 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
 export function rejectUnknownConfigFields(
   record: Record<string, unknown>
 ): void {
-  // `loadBoxConfig` returns `configPath`, so a saved BoxConfig has it.
-  const { configPath: _path, ...fields } = record;
-  rejectUnknownFields(fields, CONFIG_FIELDS, 'Box config');
-  const scopes = fields.scopes;
-  if (!scopes || typeof scopes !== 'object') return;
-  for (const [name, scope] of Object.entries(scopes)) {
-    if (scope && typeof scope === 'object' && !Array.isArray(scope)) {
-      rejectUnknownFields(scope, ['roots'], `scope "${name}"`);
-    }
+  let problem: string | undefined;
+  try {
+    problem = unknownConfigField(record);
+  } catch {
+    problem = 'Box config has a field that cannot be read.';
   }
+  if (problem) throw new BoxError('BOX_CONFIG', problem);
 }
 
-function rejectUnknownFields(
+function unknownConfigField(
+  record: Record<string, unknown>
+): string | undefined {
+  // `loadBoxConfig` returns `configPath`, so a saved BoxConfig has it.
+  const { configPath: _path, ...fields } = record;
+  const problem = unknownField(fields, CONFIG_FIELDS, 'Box config');
+  const scopes = fields.scopes;
+  if (problem || !scopes || typeof scopes !== 'object') return problem;
+  for (const [name, scope] of Object.entries(scopes)) {
+    if (scope && typeof scope === 'object' && !Array.isArray(scope)) {
+      const inScope = unknownField(scope, ['roots'], `scope "${name}"`);
+      if (inScope) return inScope;
+    }
+  }
+  return undefined;
+}
+
+function unknownField(
   record: object,
   known: readonly string[],
   label: string
-): void {
-  for (const key of Object.keys(record)) {
-    if (!known.includes(key)) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `Unknown field "${key}" in ${label}. Known fields: ${known.join(', ')}.`
-      );
-    }
-  }
+): string | undefined {
+  const key = Object.keys(record).find((name) => !known.includes(name));
+  return key === undefined
+    ? undefined
+    : `Unknown field "${key}" in ${label}. Known fields: ${known.join(', ')}.`;
 }
 
 function checkedPathString(value: unknown, label: string): string {

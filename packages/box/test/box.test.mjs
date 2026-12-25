@@ -37,6 +37,7 @@ https.get = rejectNetwork;
 
 const box = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
+const { rejectUnknownConfigFields } = await import('../dist/config.js');
 const { KnoloOpenClawService, KnoloPluginError } = await import('@knolo/tools');
 const core = await import('@knolo/core');
 const cortex = await import('@knolo/core/cortex');
@@ -3581,4 +3582,30 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('config fields that cannot be read are a BOX_CONFIG error', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const unlistable = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new TypeError('trap');
+      },
+    }
+  );
+  for (const unreadable of [proxy, unlistable]) {
+    for (const record of [
+      unreadable,
+      { scopes: unreadable },
+      { scopes: { files: unreadable } },
+    ]) {
+      assert.throws(() => rejectUnknownConfigFields(record), {
+        code: 'BOX_CONFIG',
+        message: 'Box config has a field that cannot be read.',
+      });
+    }
+  }
+  rejectUnknownConfigFields({ scopes: { files: { roots: [] } } });
 });
