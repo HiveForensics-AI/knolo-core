@@ -153,7 +153,10 @@ function asPostings(
   const keys = Object.keys(record).sort(compareUtf8);
   if (keys.length > limits.maxKeys)
     throw new RangeError(`VQF ${label} exceed their key limit.`);
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null) as Record<
+    string,
+    string[]
+  >;
   for (const key of keys) {
     encodeString(key, limits.maxLogicalBytes);
     const ids = asSortedDigests(
@@ -282,7 +285,10 @@ function readPostings(
   postingCount: { value: number }
 ): Record<string, string[]> {
   const keyCount = reader.readUVarintNumber(limits.maxKeys);
-  const out: Record<string, string[]> = {};
+  const out: Record<string, string[]> = Object.create(null) as Record<
+    string,
+    string[]
+  >;
   let previousKey: string | undefined;
   for (let i = 0; i < keyCount; i++) {
     const key = stringTable.readValue(reader);
