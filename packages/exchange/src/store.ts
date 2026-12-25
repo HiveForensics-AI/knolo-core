@@ -133,11 +133,13 @@ function assertValidEndpointUrl(url: unknown): string {
     parsedUrl.protocol !== 'https:' ||
     !parsedUrl.hostname ||
     parsedUrl.username ||
-    parsedUrl.password
+    parsedUrl.password ||
+    url.includes('?') ||
+    url.includes('#')
   ) {
     throw new Error('V5 exchange endpoint url must be https.');
   }
-  return url.replace(/\/$/, '');
+  return url.replace(/\/+$/, '');
 }
 
 async function readBoundedRegularFile(
