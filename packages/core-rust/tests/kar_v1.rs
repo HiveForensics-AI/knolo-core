@@ -192,6 +192,48 @@ fn decode_hex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|index| u8::from_str_radix(&text[index..index + 2], 16).expect("image hex")).collect()
 }
 
+/// `createKarSession` rejects such a sidecar before it evaluates the plan.
+#[test]
+fn sidecar_naming_evidence_outside_the_image_is_rejected() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kar-v1/cases.json");
+    let manifest = parse_json(&fs::read_to_string(path).expect("KAR v1 fixtures"));
+    let case = json_array(manifest.get("cases").unwrap())
+        .iter()
+        .find(|case| case.get("id").and_then(Json::as_str) == Some("support"))
+        .expect("support fixture");
+    let image = decode_hex(case.get("imageHex").and_then(Json::as_str).unwrap());
+    let sidecar = stringify(case.get("sidecar").unwrap());
+    let plan = stringify(case.get("plan").unwrap());
+    let proposition = case.get("proposition").and_then(Json::as_str).unwrap();
+    let honest = create_kar_dossier_v5(&image, &sidecar, proposition, &plan).unwrap();
+
+    let bindings = case.get("sidecar").and_then(|item| item.get("graph")).and_then(|item| item.get("bindings"));
+    let evidence_id = json_array(bindings.unwrap())[0].get("evidenceId").and_then(Json::as_str).unwrap();
+    let forged = sidecar.replace(evidence_id, &format!("sha256-{}", "f".repeat(64)));
+    let message = "The committed evidence graph names evidence that is not in this image.";
+
+    let evaluated = evaluate_kar_v5(&image, &forged, proposition, &plan).err().expect("evaluation");
+    assert_eq!((evaluated.code.as_str(), evaluated.message.as_str()), ("KAR_GRAPH_NOT_BOUND", message));
+    let dossier = create_kar_dossier_v5(&image, &forged, proposition, &plan).err().expect("dossier");
+    assert_eq!((dossier.code.as_str(), dossier.message.as_str()), ("KAR_GRAPH_NOT_BOUND", message));
+    for verdict in [
+        verify_kar_v5(&image, &forged, proposition, &plan, &honest.evaluation_json),
+        verify_kar_dossier_v5(
+            &image,
+            &forged,
+            proposition,
+            &plan,
+            &honest.manifest_json,
+            &honest.certificate_json,
+            &honest.evaluation_json,
+            Some(&honest.markdown),
+        ),
+    ] {
+        assert!(!verdict.ok);
+        assert_eq!((verdict.code.as_str(), verdict.reason.as_str()), ("KAR_GRAPH_NOT_BOUND", message));
+    }
+}
+
 fn tamper_kar_root(evaluation_json: &str) -> String {
     let mut value = parse_json(evaluation_json);
     let root = value
