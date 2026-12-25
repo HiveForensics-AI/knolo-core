@@ -188,10 +188,15 @@ export class DurableKnowledgeImageStoreV5 {
 
   close(): void {
     if (this.closed) return;
-    if (this.activeTransaction && !this.activeTransaction.closed) {
-      throw new Error(
-        'Cannot close V5 durable store with an active transaction.'
-      );
+    const open = this.activeTransaction;
+    if (open && !open.closed) {
+      if (!open.failed)
+        throw new Error(
+          'Cannot close V5 durable store with an active transaction. Call commit() or rollback() on it first.'
+        );
+      // The caller already has the error of that call. Throwing again from a
+      // `finally` block would hide it and leave the lock file behind.
+      open.rollback();
     }
     this.closed = true;
     if (this.lease) this.lease.release();
@@ -440,6 +445,9 @@ export class DurableKnowledgeTransactionV5 {
     return this.inner.closed;
   }
 
+  /** @internal The last addObject(), addObjects() or commit() threw. */
+  failed = false;
+
   constructor(
     private readonly store: DurableKnowledgeImageStoreV5,
     private readonly inner: KnowledgeTransactionV5
@@ -451,23 +459,34 @@ export class DurableKnowledgeTransactionV5 {
   }
 
   addObject(object: Parameters<KnowledgeTransactionV5['addObject']>[0]): this {
-    this.inner.addObject(object);
+    this.track(() => this.inner.addObject(object));
     return this;
   }
 
   addObjects(
     objects: Parameters<KnowledgeTransactionV5['addObjects']>[0]
   ): this {
-    this.inner.addObjects(objects);
+    this.track(() => this.inner.addObjects(objects));
     return this;
   }
 
   commit(): KnowledgeSnapshotV5 {
-    return this.store.commit(this.inner);
+    return this.track(() => this.store.commit(this.inner));
   }
 
   rollback(): void {
     this.inner.rollback();
     this.store.release(this);
+  }
+
+  /** Sets `failed` only after the call threw: close() must refuse a running commit. */
+  private track<T>(call: () => T): T {
+    this.failed = false;
+    try {
+      return call();
+    } catch (error) {
+      this.failed = true;
+      throw error;
+    }
   }
 }
