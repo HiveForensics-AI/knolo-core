@@ -1,8 +1,8 @@
 import { KnoloOpenClawService } from '@knolo/tools';
 import { McpServer } from '@modelcontextprotocol/server';
 import {
+  createConfigLoader,
   knoloPluginConfig,
-  loadKnoloMcpConfigFile,
   type KnoloMcpConfig,
   parseKnoloMcpConfig,
 } from './config.js';
@@ -66,14 +66,16 @@ export async function openKnoloMcp(configPath: string): Promise<{
   createServer: () => McpServer;
   server: McpServer;
 }> {
-  const config = await loadKnoloMcpConfigFile(configPath);
+  const loadConfig = createConfigLoader(configPath);
+  // The caller can mutate the returned config, not the loader's snapshot.
+  const config = structuredClone(await loadConfig());
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
   const refresh = await createImageRefresh({
     configPath,
     agentId: config.agentId,
-    loadConfig: () => loadKnoloMcpConfigFile(configPath),
+    loadConfig,
     service,
     graphs,
     pluginConfig,
@@ -86,7 +88,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
     try {
-      const current = await loadKnoloMcpConfigFile(configPath);
+      const current = await loadConfig();
       if (current.autoRebuild) {
         await rebuild(current.autoRebuild);
       }

@@ -260,13 +260,27 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
+  return parseConfigBytes(await readConfigBytes(filePath));
+}
+
+export function createConfigLoader(filePath: string) {
+  let previous: { bytes: Buffer; config: KnoloMcpConfig } | undefined;
+  return async (): Promise<KnoloMcpConfig> => {
+    const bytes = await readConfigBytes(filePath);
+    if (previous && bytes.equals(previous.bytes)) return previous.config;
+    const config = parseConfigBytes(bytes);
+    previous = { bytes, config };
+    return config;
+  };
+}
+
+async function readConfigBytes(filePath: string): Promise<Buffer> {
   if (!path.isAbsolute(filePath)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
     );
   }
-  let bytes: Uint8Array;
   try {
     const info = await stat(filePath);
     if (info.size > MAX_MCP_CONFIG_BYTES) {
@@ -275,7 +289,7 @@ export async function loadKnoloMcpConfigFile(
         `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
       );
     }
-    bytes = new Uint8Array(await readFile(filePath));
+    return await readFile(filePath);
   } catch (error) {
     if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
@@ -285,6 +299,9 @@ export async function loadKnoloMcpConfigFile(
       }`
     );
   }
+}
+
+function parseConfigBytes(bytes: Uint8Array): KnoloMcpConfig {
   let text: string;
   try {
     text = FATAL_UTF8_DECODER.decode(bytes);
