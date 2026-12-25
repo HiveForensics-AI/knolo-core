@@ -29,7 +29,7 @@ import {
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
-  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
+  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords, terms shorter than 2 characters, and terms of 2 characters without a letter are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
 export const KNOLO_KITE_EVALUATE_DESCRIPTION =
   'Evaluate a KITE contract against a pinned Knowledge Image. A verdict describes that contract. It does not describe real-world truth. SATISFIED is a KAR word and is not a KITE verdict. BOUND_EXCEEDED means the search did not finish and is not a certificate.';
 export const KNOLO_KITE_VERIFY_DESCRIPTION =
@@ -119,7 +119,7 @@ export const KNOLO_SEARCH_STOPWORDS = [
   'your',
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
-const MIN_SEARCH_TERM_LENGTH = 3;
+const MIN_SEARCH_TERM_LENGTH = 2;
 const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
 const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
 
@@ -1736,8 +1736,7 @@ function parseKnoloSearch(query: string): {
     }
     if (
       !token.phrase &&
-      (token.text.length < MIN_SEARCH_TERM_LENGTH ||
-        SEARCH_STOPWORDS.has(token.text))
+      (isShortTerm(token.text) || SEARCH_STOPWORDS.has(token.text))
     ) {
       continue;
     }
@@ -1747,6 +1746,14 @@ function parseKnoloSearch(query: string): {
     terms.push(token);
   }
   return { mode, terms };
+}
+
+/** Two characters are a word when one is a letter: `hr`, `s3`, `c#`. Not `30`, `--`, or an emoji. */
+function isShortTerm(text: string): boolean {
+  return (
+    text.length < MIN_SEARCH_TERM_LENGTH ||
+    (text.length === MIN_SEARCH_TERM_LENGTH && !/\p{L}/u.test(text))
+  );
 }
 
 function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {

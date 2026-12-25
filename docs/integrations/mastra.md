@@ -44,7 +44,7 @@ does not add a session id.
 
 `knolo_search` lowercases the query, keeps a quoted phrase as one whole
 phrase, and treats unquoted `OR` as any remaining term. Unquoted stopwords and
-terms shorter than 3 characters are dropped. Each kept term must appear as a
+terms shorter than 2 characters are dropped. Each kept term must appear as a
 whole word. `match` is `all`, `any`, `partial`, or `none`. EQL `SEARCH` still
 matches every space-separated term as a substring. `knolo_search` writes an
 `openclaw-knolo-query-v1` receipt before it returns hits. A receipt is an
