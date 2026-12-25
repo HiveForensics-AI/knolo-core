@@ -5,12 +5,11 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { types } from 'node:util';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { removeFileSync, writeFileDurablySync } from './durable_write.node.js';
 import {
   V5_MAX_CBOR_DEPTH,
   canonicalCbor,
@@ -121,7 +120,7 @@ export class DurableKnowledgeRunStoreV5 {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    rmSync(this.lockPath, { force: true });
+    removeFileSync(this.lockPath);
   }
 
   private persist(run: KnowledgeRunV1): void {
@@ -176,7 +175,7 @@ function acquireLock(lockPath: string, filePath: string, label: string): void {
 
 function releaseLockQuietly(lockPath: string): void {
   try {
-    rmSync(lockPath, { force: true });
+    removeFileSync(lockPath);
   } catch {
     // Preserve the original failure.
   }

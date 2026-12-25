@@ -5,11 +5,10 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { removeFileSync, writeFileDurablySync } from './durable_write.node.js';
 import {
   mountKnowledgeImageV5,
   type KnowledgeImageV5,
@@ -97,7 +96,7 @@ export class DurableKnowledgeQueryIndexStoreV5 {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    rmSync(`${this.filePath}.lock`, { force: true });
+    removeFileSync(`${this.filePath}.lock`);
   }
 
   private persist(index: KnowledgeQueryIndexV1): void {
@@ -170,7 +169,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    rmSync(`${this.filePath}.lock`, { force: true });
+    removeFileSync(`${this.filePath}.lock`);
   }
 
   private persist(history: KnowledgeQueryHistoryV1): void {
@@ -231,7 +230,7 @@ function acquireLock(filePath: string): string {
 
 function releaseLockQuietly(lockPath: string): void {
   try {
-    rmSync(lockPath, { force: true });
+    removeFileSync(lockPath);
   } catch {
     // Preserve the original failure.
   }

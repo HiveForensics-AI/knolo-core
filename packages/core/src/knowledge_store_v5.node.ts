@@ -5,11 +5,10 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { removeFileSync, writeFileDurablySync } from './durable_write.node.js';
 import {
   KnowledgeImageStoreV5,
   KnowledgeTransactionV5,
@@ -195,7 +194,7 @@ export class DurableKnowledgeImageStoreV5 {
     }
     this.closed = true;
     if (this.lease) this.lease.release();
-    else rmSync(this.lockPath!, { force: true });
+    else removeFileSync(this.lockPath!);
   }
 
   commit(transaction: KnowledgeTransactionV5): KnowledgeSnapshotV5 {
@@ -396,7 +395,7 @@ function acquireLegacyLock(lockPath: string, filePath: string): undefined {
     }
     if (created) {
       try {
-        rmSync(lockPath, { force: true });
+        removeFileSync(lockPath);
       } catch {
         // Preserve original lock write error.
       }
@@ -412,7 +411,7 @@ function releaseLock(
 ): void {
   try {
     if (leased) lease?.release();
-    else rmSync(lockPath, { force: true });
+    else removeFileSync(lockPath);
   } catch {
     // Preserve the original failure.
   }
