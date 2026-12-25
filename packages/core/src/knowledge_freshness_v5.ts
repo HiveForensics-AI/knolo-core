@@ -223,7 +223,9 @@ export function checkKnowledgeImageFreshnessV5(
     bytes: bytes.byteLength,
   };
 
-  const candidates: NormalizedEntryInput[] = [];
+  const sourceMetaById = new Map<string, ExtractedFreshnessMetadataV1>();
+  const docMetaByKey = new Map<string, ExtractedFreshnessMetadataV1>();
+  const relevantObjects: KnowledgeObjectV1[] = [];
   for (const object of image.objects) {
     if (
       object.kind !== 'chunk' &&
@@ -232,7 +234,36 @@ export function checkKnowledgeImageFreshnessV5(
     ) {
       continue;
     }
-    candidates.push(...entriesFromV5Object(object));
+    relevantObjects.push(object);
+    if (object.kind === 'source' || object.kind === 'chunk') {
+      const own = extractV5ObjectDirectMetadata(object);
+      if (object.kind === 'source') {
+        sourceMetaById.set(object.id, own);
+      }
+      if (hasFreshnessMetadata(own)) {
+        const docKey = v5ObjectDocumentKey(object);
+        if (docKey !== undefined) {
+          const existing = docMetaByKey.get(docKey);
+          // Prefer source-object metadata over chunk metadata; otherwise keep
+          // deterministic first-seen metadata merged with any missing fields.
+          docMetaByKey.set(
+            docKey,
+            object.kind === 'source'
+              ? mergeExtracted(own, existing ?? {})
+              : mergeExtracted(existing ?? {}, own)
+          );
+        }
+      }
+    }
+  }
+
+  const candidates: NormalizedEntryInput[] = [];
+  for (const object of relevantObjects) {
+    const inherited =
+      object.kind === 'chunk'
+        ? inheritedMetadataForChunk(object, sourceMetaById, docMetaByKey)
+        : undefined;
+    candidates.push(...entriesFromV5Object(object, inherited));
   }
   candidates.sort(compareEntryInputs);
 
@@ -455,12 +486,66 @@ function snapshotEntryInput(raw: unknown, index: number): NormalizedEntryInput {
   };
 }
 
-function entriesFromV5Object(
+function v5ObjectDocumentKey(object: KnowledgeObjectV1): string | undefined {
+  if (!isPlainObject(object.meta)) return undefined;
+  const pathVal = nonEmptyString(ownField(object.meta, 'path'));
+  if (pathVal !== undefined) return `path:${pathVal}`;
+  const docIdVal = nonEmptyString(ownField(object.meta, 'docId'));
+  if (docIdVal !== undefined) return `docId:${docIdVal}`;
+  return undefined;
+}
+
+function hasFreshnessMetadata(meta: ExtractedFreshnessMetadataV1): boolean {
+  return (
+    meta.reviewBy !== undefined ||
+    meta.invalidReviewByDetail !== undefined ||
+    meta.owner !== undefined ||
+    meta.source !== undefined
+  );
+}
+
+function extractV5ObjectDirectMetadata(
   object: KnowledgeObjectV1
+): ExtractedFreshnessMetadataV1 {
+  const fromMeta = isPlainObject(object.meta)
+    ? extractFromRecord(object.meta)
+    : {};
+  const text = decodeUtf8BestEffort(object.bytes);
+  const fromPayload =
+    text !== undefined ? extractFreshnessMetadataFromText(text) : {};
+  return mergeExtracted(fromMeta, fromPayload);
+}
+
+function inheritedMetadataForChunk(
+  object: KnowledgeObjectV1,
+  sourceMetaById: Map<string, ExtractedFreshnessMetadataV1>,
+  docMetaByKey: Map<string, ExtractedFreshnessMetadataV1>
+): ExtractedFreshnessMetadataV1 | undefined {
+  const sourceObjectId = isPlainObject(object.meta)
+    ? nonEmptyString(ownField(object.meta, 'sourceObject'))
+    : undefined;
+  const fromSource =
+    sourceObjectId !== undefined
+      ? sourceMetaById.get(sourceObjectId)
+      : undefined;
+  const docKey = v5ObjectDocumentKey(object);
+  const fromDoc = docKey !== undefined ? docMetaByKey.get(docKey) : undefined;
+  if (!fromSource && !fromDoc) return undefined;
+  // Strip claimId from inherited document-level metadata so sibling passages
+  // do not spuriously inherit another passage's claim_id.
+  const merged = mergeExtracted(fromSource ?? {}, fromDoc ?? {});
+  const { claimId: _ignoredClaimId, ...docLevel } = merged;
+  return hasFreshnessMetadata(docLevel) ? docLevel : undefined;
+}
+
+function entriesFromV5Object(
+  object: KnowledgeObjectV1,
+  inherited?: ExtractedFreshnessMetadataV1
 ): NormalizedEntryInput[] {
   const fromMeta = isPlainObject(object.meta)
     ? extractFromRecord(object.meta)
     : {};
+  const baseMeta = inherited ? mergeExtracted(fromMeta, inherited) : fromMeta;
   const pathMeta = isPlainObject(object.meta)
     ? nonEmptyString(ownField(object.meta, 'path'))
     : undefined;
@@ -474,8 +559,8 @@ function entriesFromV5Object(
         const claims = extractClaimArrayFromJson(parsed);
         if (claims !== null) {
           const parentMeta = isPlainObject(parsed)
-            ? mergeExtracted(fromMeta, extractFromRecord(parsed))
-            : fromMeta;
+            ? mergeExtracted(baseMeta, extractFromRecord(parsed))
+            : baseMeta;
           return claims.map((claim, idx) => {
             const claimMeta = mergeExtracted(
               extractFromRecord(claim),
@@ -498,7 +583,10 @@ function entriesFromV5Object(
           });
         }
         if (isPlainObject(parsed)) {
-          const merged = mergeExtracted(fromMeta, extractFromRecord(parsed));
+          const merged = mergeExtracted(
+            fromMeta,
+            mergeExtracted(extractFromRecord(parsed), inherited ?? {})
+          );
           return [
             {
               subjectId: object.id,
@@ -520,7 +608,10 @@ function entriesFromV5Object(
 
   const fromPayload =
     text !== undefined ? extractFreshnessMetadataFromText(text) : {};
-  const merged = mergeExtracted(fromMeta, fromPayload);
+  const merged = mergeExtracted(
+    fromMeta,
+    mergeExtracted(fromPayload, inherited ?? {})
+  );
   return [
     {
       subjectId: object.id,
