@@ -859,16 +859,13 @@ function parseSpan(span: unknown): { start: number; end: number } | null {
     const start = ownProp(span, 'start');
     const end = ownProp(span, 'end');
     if (typeof start !== 'number' || typeof end !== 'number') return null;
-    if (
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      Object.is(start, -0) ||
-      Object.is(end, -0)
-    ) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
       return null;
     }
-    if (start < 0 || end < start) return null;
-    return { start, end };
+    const normStart = Object.is(start, -0) ? 0 : start;
+    const normEnd = Object.is(end, -0) ? 0 : end;
+    if (normStart < 0 || normEnd < normStart) return null;
+    return { start: normStart, end: normEnd };
   } catch {
     return null;
   }

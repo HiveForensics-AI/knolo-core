@@ -127,7 +127,7 @@ test('validateModelProposals rejects exotic built-ins, sparse arrays, -0 spans, 
     false
   );
 
-  // Reject -0 span bounds.
+  // Normalize -0 span bounds to +0.
   const negZeroSpan = validateModelProposals({
     catalog,
     output: {
@@ -145,7 +145,8 @@ test('validateModelProposals rejects exotic built-ins, sparse arrays, -0 spans, 
       bindings: [],
     },
   });
-  assert.equal(negZeroSpan.ok, false);
+  assert.equal(negZeroSpan.ok, true);
+  assert.equal(Object.is(negZeroSpan.run.observations[0].span?.start, -0), false);
 
   // Inherited validFrom via local prototype must be ignored/rejected.
   const inheritedBinding = Object.assign(
