@@ -9,159 +9,14 @@ export type TextDecoderLike = { decode: (u8: Uint8Array) => string };
 export type TextEncoderLike = { encode: (s: string) => Uint8Array };
 
 const REPLACEMENT = '\uFFFD';
-const REFLECT_APPLY = Reflect.apply;
-const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
-
-const TYPED_ARRAY_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  TYPED_ARRAY_PROTO,
-  'buffer'
-)?.get;
-const TYPED_ARRAY_BYTE_OFFSET = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  TYPED_ARRAY_PROTO,
-  'byteOffset'
-)?.get;
-const TYPED_ARRAY_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  TYPED_ARRAY_PROTO,
-  'byteLength'
-)?.get;
-const DATA_VIEW_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  DataView.prototype,
-  'buffer'
-)?.get;
-const DATA_VIEW_BYTE_OFFSET = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  DataView.prototype,
-  'byteOffset'
-)?.get;
-const DATA_VIEW_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const ARRAY_BUFFER_DETACHED = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  ArrayBuffer.prototype,
-  'detached'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
-    : undefined;
-
-function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
-  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH) return false;
-  try {
-    REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value as object, []);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
-  if (ARRAY_BUFFER_DETACHED) {
-    try {
-      return Boolean(REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buffer, []));
-    } catch {
-      // SharedArrayBuffer or non-ArrayBuffer
-    }
-  }
-  try {
-    new Uint8Array(buffer as ArrayBuffer, 0, 0);
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-function readViewBytes(
-  input: unknown,
-  bufferGetter: (() => unknown) | undefined,
-  byteOffsetGetter: (() => unknown) | undefined,
-  byteLengthGetter: (() => unknown) | undefined
-): Uint8Array | undefined {
-  if (!input || typeof input !== 'object' || !bufferGetter || !byteOffsetGetter || !byteLengthGetter) {
-    return undefined;
-  }
-  let buffer: ArrayBufferLike;
-  try {
-    buffer = REFLECT_APPLY(bufferGetter, input, []) as ArrayBufferLike;
-  } catch {
-    return undefined;
-  }
-  if (isDetachedArrayBuffer(buffer)) {
-    return new Uint8Array(0);
-  }
-  try {
-    const byteOffset = REFLECT_APPLY(byteOffsetGetter, input, []) as number;
-    const byteLength = REFLECT_APPLY(byteLengthGetter, input, []) as number;
-    if (byteLength === 0) return new Uint8Array(0);
-    const view = new Uint8Array(buffer, byteOffset, byteLength);
-    return isSharedArrayBuffer(buffer) ? view.slice() : view;
-  } catch {
-    return new Uint8Array(0);
-  }
-}
-
-function toUtf8ByteView(input: unknown): Uint8Array {
-  if (input === undefined) return new Uint8Array(0);
-  const fromView =
-    readViewBytes(
-      input,
-      TYPED_ARRAY_BUFFER,
-      TYPED_ARRAY_BYTE_OFFSET,
-      TYPED_ARRAY_BYTE_LENGTH
-    ) ??
-    readViewBytes(
-      input,
-      DATA_VIEW_BUFFER,
-      DATA_VIEW_BYTE_OFFSET,
-      DATA_VIEW_BYTE_LENGTH
-    );
-  if (fromView) return fromView;
-  if (input && typeof input === 'object' && ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      const byteLength = REFLECT_APPLY(
-        ARRAY_BUFFER_BYTE_LENGTH,
-        input,
-        []
-      ) as number;
-      if (isDetachedArrayBuffer(input as ArrayBuffer) || byteLength === 0) {
-        return new Uint8Array(0);
-      }
-      return new Uint8Array(input as ArrayBuffer, 0, byteLength);
-    } catch {
-      // Not an ArrayBuffer instance.
-    }
-  }
-  if (input && typeof input === 'object' && SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      const byteLength = REFLECT_APPLY(
-        SHARED_ARRAY_BUFFER_BYTE_LENGTH,
-        input,
-        []
-      ) as number;
-      return byteLength === 0
-        ? new Uint8Array(0)
-        : new Uint8Array(input as SharedArrayBuffer, 0, byteLength).slice();
-    } catch {
-      // Not a SharedArrayBuffer instance.
-    }
-  }
-  throw new TypeError(
-    'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.'
-  );
-}
 
 function fromCodePoint(cp: number): string {
   if (cp < 0x10000) return String.fromCharCode(cp);
   const offset = cp - 0x10000;
-  return String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+  return String.fromCharCode(
+    0xd800 + (offset >> 10),
+    0xdc00 + (offset & 0x3ff)
+  );
 }
 
 export function getTextDecoder(): TextDecoderLike {
@@ -172,11 +27,10 @@ export function getTextDecoder(): TextDecoderLike {
   } catch {
     return {
       decode: (u8: Uint8Array) => {
-        const bytes = toUtf8ByteView(u8);
         let out = '';
         let i = 0;
-        while (i < bytes.length) {
-          const a = bytes[i];
+        while (i < u8.length) {
+          const a = u8[i];
           if (a < 0x80) {
             out += String.fromCharCode(a);
             i++;
@@ -208,8 +62,8 @@ export function getTextDecoder(): TextDecoderLike {
           // one U+FFFD for that prefix and read the bad byte again.
           let j = i + 1;
           let seen = 0;
-          while (seen < needed && j < bytes.length) {
-            const b = bytes[j];
+          while (seen < needed && j < u8.length) {
+            const b = u8[j];
             if (b < lower || b > upper) break;
             cp = (cp << 6) | (b & 0x3f);
             lower = 0x80;
@@ -234,7 +88,7 @@ export function getTextEncoder(): TextEncoderLike {
   } catch {
     return {
       encode: (s?: string) => {
-        const text = s === undefined ? '' : String(s);
+        const text = s === undefined ? '' : `${s}`;
         const out: number[] = [];
         for (let i = 0; i < text.length; i++) {
           let cp = text.charCodeAt(i);
@@ -251,7 +105,11 @@ export function getTextEncoder(): TextEncoderLike {
           if (cp < 0x80) out.push(cp);
           else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
           else if (cp < 0x10000)
-            out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+            out.push(
+              0xe0 | (cp >> 12),
+              0x80 | ((cp >> 6) & 0x3f),
+              0x80 | (cp & 0x3f)
+            );
           else
             out.push(
               0xf0 | (cp >> 18),
