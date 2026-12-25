@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import {
   applyKnowledgeKeyRotationV5,
   authorityKeyringRootV1,
@@ -215,5 +216,49 @@ test('a rotation that does not fit the keyring says why', async () => {
     await assert.rejects(verifyKnowledgeKeyRotationV5Async(...args), {
       message,
     });
+  }
+});
+
+test('key and signature bytes are taken from the array itself, not from its prototype', async () => {
+  const expected = applyKnowledgeKeyRotationV5(keyring, record, {
+    now: 150,
+    resolveKey: () => bytes,
+    verifySignature: () => true,
+  });
+  const foreign = (byte) => runInNewContext(`new Uint8Array([${byte}])`);
+  const stripped = (byte) =>
+    Object.setPrototypeOf(new Uint8Array([byte]), null);
+  for (const make of [foreign, stripped]) {
+    const seen = [];
+    const args = [
+      { ...keyring, keys: [{ ...key, publicKey: make(1) }] },
+      { ...record, publicKey: make(2), signature: make(1) },
+      {
+        now: 150,
+        resolveKey: () => make(1),
+        verifySignature: (_algorithm, issuerKey, _payload, signature) =>
+          seen.push(issuerKey, signature) > 0,
+      },
+    ];
+    assert.deepEqual(applyKnowledgeKeyRotationV5(...args), expected);
+    await verifyKnowledgeKeyRotationV5Async(...args);
+    assert.deepEqual(seen, [bytes, bytes, bytes, bytes]);
+  }
+
+  const detached = new Uint8Array([1]);
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
+  const lookalike = Object.create(Uint8Array.prototype);
+  for (const publicKey of [detached, lookalike, new Uint16Array([1])]) {
+    assert.throws(
+      () =>
+        authorityKeyringRootV1({ ...keyring, keys: [{ ...key, publicKey }] }),
+      {
+        message: `Malformed V5 authority key. keys[0].publicKey ${BYTES}`,
+      }
+    );
+    assert.throws(
+      () => keyRotationPayloadV1({ ...record, signature: publicKey }),
+      { message: `Malformed V5 key rotation. signature ${BYTES}` }
+    );
   }
 });
