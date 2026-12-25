@@ -6,7 +6,7 @@ import {
   KnoloOpenClawService,
   KnoloPluginError,
 } from '@knolo/tools';
-import { tool, type ToolSet } from 'ai';
+import { tool, type LanguageModelMiddleware, type ToolSet } from 'ai';
 import * as z from 'zod/v4';
 import {
   knoloPluginConfig,
@@ -22,8 +22,12 @@ import {
   verifyEvidence,
 } from './evidence.js';
 import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
+import {
+  retrievalMiddleware,
+  type KnoloMiddlewareOptions,
+} from './middleware.js';
 
-export type { KnoloAiSdkConfig };
+export type { KnoloAiSdkConfig, KnoloMiddlewareOptions };
 
 const planSchema = z.record(z.string(), z.unknown());
 
@@ -296,4 +300,32 @@ export async function knoloTools(input: unknown): Promise<ToolSet> {
   } catch (error) {
     throw toolFailure(error);
   }
+}
+
+// The time of a search grows with its words, and a pasted log is not a question.
+const MAX_MESSAGE_BYTES = 512;
+
+/** Language model middleware that answers from passages, without a tool call. */
+export async function knoloMiddleware(
+  input: unknown,
+  { limit = 4, imageIds }: KnoloMiddlewareOptions = {}
+): Promise<LanguageModelMiddleware> {
+  return run(async () => {
+    const config = parseKnoloAiSdkConfig(input);
+    const service = await KnoloOpenClawService.create(
+      knoloPluginConfig(config)
+    );
+    const caller = callerFrom(config);
+    return retrievalMiddleware(
+      async (query) => {
+        const request = {
+          query,
+          limit: Math.min(limit, config.maxHits),
+          ...(imageIds === undefined ? {} : { imageIds }),
+        };
+        return (await run(() => service.search(request, caller))).hits;
+      },
+      Math.min(config.maxQueryBytes, MAX_MESSAGE_BYTES)
+    );
+  });
 }
