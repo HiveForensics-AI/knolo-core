@@ -82,6 +82,20 @@ test('V5 verifier fails closed on truncation, digest tampering, and missing supe
   assert.throws(() => verifyKnowledgeImageV5(noSuperblock), /superblock/i);
 });
 
+test('V5 verifier rejects header flags and reserved bytes that no digest covers', () => {
+  const image = sharedFixture();
+  for (const offset of [10, 11, 14, 15]) {
+    for (const value of [0x01, 0x80]) {
+      const changed = image.slice();
+      changed[offset] = value;
+      for (const read of [verifyKnowledgeImageV5, mountKnowledgeImageV5, inspectKnowledgeImageV5]) {
+        assert.throws(() => read(changed), /Unsupported V5 image header/, `${read.name}: byte ${offset} = ${value}`);
+      }
+    }
+  }
+  assert.equal(verifyKnowledgeImageV5(image).segments.length, 3);
+});
+
 test('V5 verifier rejects malformed digest-typed commit fields', () => {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('hello'), meta: { version: 1 } }] });
   const malformed = image.bytes.slice();
