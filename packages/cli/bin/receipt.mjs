@@ -385,23 +385,11 @@ async function citeBundle(args, options) {
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
   const absolute = path.resolve(cwd, bundlePath);
-  let raw;
-  try {
-    raw = await readFile(absolute);
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(`Receipt bundle was not found: ${absolute}`);
-    }
-    throw error;
-  }
-  let bundle;
-  try {
-    // Windows editors often save JSON with a UTF-8 byte order mark.
-    // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
-    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
-  }
+  // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
+  const { bytes: raw, value: bundle } = await readJsonWithBytes(
+    absolute,
+    'Receipt bundle'
+  );
   const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
     cwd,
     homeDir,
@@ -608,6 +596,11 @@ async function readImage(filePath) {
 }
 
 async function readJson(filePath, label) {
+  const { value } = await readJsonWithBytes(filePath, label);
+  return value;
+}
+
+async function readJsonWithBytes(filePath, label) {
   let bytes;
   try {
     const metadata = await stat(filePath);
@@ -615,9 +608,16 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
+    if (bytes.byteLength > MAX_JSON_BYTES) {
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
+    }
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
@@ -626,7 +626,7 @@ async function readJson(filePath, label) {
   const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
-    return JSON.parse(text.replace(/^\uFEFF/, ''));
+    return { bytes, value: JSON.parse(text.replace(/^\uFEFF/, '')) };
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
@@ -638,7 +638,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
