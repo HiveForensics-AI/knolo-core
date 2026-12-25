@@ -62,6 +62,48 @@ download the image and does not run the research. Point `mounts[].path` at
 the image. Set `stateRoot` from `knolo verify`. Set `sha256` to the SHA-256
 of the file bytes. `commitDigest` is not that pin.
 
+The mount also needs the policy file and its principal. Every research pack
+commits the same policy: query and read of `chunk` objects for principal
+`research:reader`. Save it as `research.policy.json`:
+
+```json
+{
+  "version": 1,
+  "default": "deny",
+  "rules": [
+    {
+      "effect": "allow",
+      "action": "query",
+      "principal": "research:reader",
+      "kind": "chunk"
+    },
+    {
+      "effect": "allow",
+      "action": "read",
+      "principal": "research:reader",
+      "kind": "chunk"
+    }
+  ]
+}
+```
+
+`knolo mount add` checks that file against the image and writes the mount with
+the pins and the principal. Pass the file SHA-256 that `knolo research verify`
+prints, with `sha256:` in front of the hex.
+
+```bash
+knolo mount add "sha256:<64 hex>" \
+  --path dist/research.knolo \
+  --policy research.policy.json \
+  --config knolo-mcp.json \
+  --audit-dir audit \
+  --id research \
+  --agent reviewer
+```
+
+A pack from `@knolo/cli@6.2.13` or older commits a policy that denies every
+search. Package its sources again to mount it.
+
 ```bash
 npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
