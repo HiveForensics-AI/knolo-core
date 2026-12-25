@@ -889,11 +889,29 @@ function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
   return extractFromRecord(raw);
 }
 
+function findClosingYamlQuote(raw: string, quote: '"' | "'"): number {
+  for (let i = 1; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote === '"' && ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === quote) {
+      if (quote === "'" && raw[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+  }
+  return -1;
+}
+
 function stripYamlScalar(raw: string): string | undefined {
   if (!raw || raw === 'null' || raw === '~') return undefined;
   if (raw.startsWith('"') || raw.startsWith("'")) {
-    const quote = raw[0];
-    const closingIdx = raw.indexOf(quote, 1);
+    const quote = raw[0] as '"' | "'";
+    const closingIdx = findClosingYamlQuote(raw, quote);
     if (closingIdx > 0) {
       const trailing = raw.slice(closingIdx + 1).trim();
       if (trailing.length === 0 || trailing.startsWith('#')) {

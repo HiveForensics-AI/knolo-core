@@ -38,4 +38,15 @@ test('extractFreshnessMetadataFromText accepts quoted YAML frontmatter values fo
   const meta = extractFreshnessMetadataFromText(md);
   assert.equal(meta.reviewBy, '2026-12-20');
   assert.equal(meta.owner, 'secops');
+
+  const escapedMd = [
+    '---',
+    'owner: "sec \\"core\\" ops" # with escaped quotes',
+    "source: 'team ''alpha'' doc' # with doubled single quotes",
+    '---',
+    '# Policy',
+  ].join('\n');
+  const escapedMeta = extractFreshnessMetadataFromText(escapedMd);
+  assert.equal(escapedMeta.owner, 'sec \\"core\\" ops');
+  assert.equal(escapedMeta.source, "team ''alpha'' doc");
 });
