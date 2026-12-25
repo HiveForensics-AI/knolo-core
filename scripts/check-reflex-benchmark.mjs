@@ -27,10 +27,16 @@ if (
   throw new Error(
     'Production-candidate benchmark must use a dataset wrapper with kind "production".'
   );
+// The report cannot lower its own production floor: benchmark-local stamps
+// 500, and the field is not covered by runPlanDigest, so a tampered value
+// (1, "1", ...) must not turn a small run into production evidence.
+const minimumProductionTasks =
+  report.benchmark.minimumProductionTasks ?? 500;
 if (
   report.benchmark.datasetClass === 'production-candidate' &&
-  report.benchmark.splitPlan.tasks.length <
-    (report.benchmark.minimumProductionTasks ?? 500)
+  (!Number.isSafeInteger(minimumProductionTasks) ||
+    minimumProductionTasks < 500 ||
+    report.benchmark.splitPlan.tasks.length < minimumProductionTasks)
 )
   throw new Error('Production-candidate benchmark is below the minimum task count.');
 const expectedTasks = assignReflexBenchmarkSplitsV1(
