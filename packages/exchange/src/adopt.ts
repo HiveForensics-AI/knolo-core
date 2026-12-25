@@ -21,6 +21,159 @@ export type ExchangeAdoptResult = {
   stateRoot: string;
 };
 
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)!.get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)!.get!;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)!.get!;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)!.get!;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)!.get!;
+const IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
+  'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : null;
+
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+  } catch {
+    return true;
+  }
+  if (IS_ERROR) {
+    try {
+      if (IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (WEAKREF_DEREF) {
+    try {
+      WEAKREF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_SENTINEL);
+      return true;
+    } catch {}
+  }
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {}
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  try {
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
+    let proto: unknown = Object.getPrototypeOf(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (
+        HAS_OWN(proto, Symbol.toStringTag) ||
+        HAS_OWN(proto, 'constructor')
+      ) {
+        const parent = Object.getPrototypeOf(proto);
+        if (
+          parent !== null ||
+          HAS_OWN(proto, Symbol.toStringTag) ||
+          typeof (proto as { constructor?: unknown }).constructor !==
+            'function' ||
+          (proto as { constructor: Function }).constructor.name !== 'Object'
+        ) {
+          return false;
+        }
+        break;
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
+}
+
 export async function adoptExchangeReceipt(
   config: ExchangeConfig,
   input: {
@@ -30,23 +183,15 @@ export async function adoptExchangeReceipt(
     now?: number;
   }
 ): Promise<ExchangeAdoptResult> {
-  if (!config || typeof config !== 'object' || Array.isArray(config))
+  if (!isPlainRecord(config))
     throw new Error('V5 exchange adopt config must be an object.');
-  const policy = ownProp(
-    config as unknown as Record<string, unknown>,
-    'policy'
-  );
-  if (
-    !policy ||
-    typeof policy !== 'object' ||
-    Array.isArray(policy) ||
-    ownProp(policy as Record<string, unknown>, 'adopt') !== 'allow'
-  ) {
+  const policy = ownProp(config, 'policy');
+  if (!isPlainRecord(policy) || ownProp(policy, 'adopt') !== 'allow') {
     throw new Error('V5 exchange adopt is deny.');
   }
-  if (!input || typeof input !== 'object' || Array.isArray(input))
+  if (!isPlainRecord(input))
     throw new Error('V5 exchange adopt input must be an object.');
-  const rec = input as Record<string, unknown>;
+  const rec = input;
   const rawStorePath = ownProp(rec, 'storePath');
   if (
     typeof rawStorePath !== 'string' ||
@@ -90,6 +235,45 @@ export async function adoptExchangeReceipt(
     'V5 exchange receipt',
     'V5 exchange receipt exceeds wire size limit.'
   );
+  const receivePolicy = ownProp(policy, 'receive');
+  if (!isPlainRecord(receivePolicy)) {
+    throw new Error('V5 exchange adopt receive policy must be an object.');
+  }
+  const rawSenders = ownProp(receivePolicy, 'senders');
+  if (!safeIsArray(rawSenders)) {
+    throw new Error('V5 exchange adopt receive senders must be an array.');
+  }
+  const allowedSenders = new Set<string>();
+  for (let i = 0; i < rawSenders.length; i += 1) {
+    const sender = HAS_OWN(rawSenders, i) ? rawSenders[i] : undefined;
+    if (typeof sender !== 'string') {
+      throw new Error(
+        'V5 exchange adopt receive senders must contain strings.'
+      );
+    }
+    allowedSenders.add(sender);
+  }
+  const maxBytes = ownProp(receivePolicy, 'maxBytes');
+  if (
+    typeof maxBytes !== 'number' ||
+    !Number.isSafeInteger(maxBytes) ||
+    Object.is(maxBytes, -0) ||
+    maxBytes < 1
+  ) {
+    throw new Error(
+      'V5 exchange adopt receive maxBytes must be a positive safe integer.'
+    );
+  }
+  const identityCfg = ownProp(config, 'identity');
+  if (!isPlainRecord(identityCfg)) {
+    throw new Error('V5 exchange adopt identity config must be an object.');
+  }
+  const principal = ownProp(identityCfg, 'principal');
+  if (typeof principal !== 'string' || !principal.trim()) {
+    throw new Error(
+      'V5 exchange adopt identity principal must be a non-empty string.'
+    );
+  }
   const receipt = decodeKnowledgeExchangeReceiptV1(receiptBytes);
   if (receipt.receiptId !== receiptId)
     throw new Error('V5 exchange receipt id mismatch.');
@@ -99,11 +283,11 @@ export async function adoptExchangeReceipt(
     throw new Error('V5 exchange adopt requires an accepted receipt.');
   if (receipt.verification !== 'verified')
     throw new Error('V5 exchange adopt requires a verified receipt.');
-  if (receipt.recipient !== config.identity.principal)
+  if (receipt.recipient !== principal)
     throw new Error('V5 exchange adopt receipt recipient mismatch.');
-  if (!config.policy.receive.senders.includes(receipt.sender))
+  if (!allowedSenders.has(receipt.sender))
     throw new Error('V5 exchange adopt sender is not allowed by policy.');
-  if (receipt.sizeBytes > config.policy.receive.maxBytes)
+  if (receipt.sizeBytes > maxBytes)
     throw new Error('V5 exchange adopt artifact exceeds receive maxBytes.');
   const identity = await loadExchangeIdentity(config);
   await verifyExchangeReceiptSignature(
@@ -112,10 +296,7 @@ export async function adoptExchangeReceipt(
     rawNow ?? Date.now()
   );
   const cachedImagePath = contentCachePath(homeDir, receipt.sha256);
-  const maxImageBytes = Math.min(
-    config.policy.receive.maxBytes,
-    receipt.sizeBytes
-  );
+  const maxImageBytes = Math.min(maxBytes, receipt.sizeBytes);
   const imageBytes = await readBoundedRegularFile(
     cachedImagePath,
     maxImageBytes,
@@ -151,7 +332,7 @@ export async function adoptExchangeReceipt(
   }
   const localBytes = await readBoundedRegularFile(
     storePath,
-    config.policy.receive.maxBytes,
+    maxBytes,
     'V5 exchange target store',
     'V5 exchange target store exceeds receive maxBytes.'
   );
@@ -163,6 +344,21 @@ export async function adoptExchangeReceipt(
     throw new Error(`V5 exchange adopt refused a ${plan.relation} store.`);
   const store = DurableKnowledgeImageStoreV5.open(storePath);
   try {
+    // Re-check sync relation under the store lock to close TOCTOU between the
+    // pre-flight read above and fastForward().
+    const lockedPlan = store.syncPlan(imageBytes);
+    if (lockedPlan.relation === 'equal') {
+      return {
+        storePath,
+        relation: 'equal',
+        stateRoot: lockedPlan.local.stateRoot,
+      };
+    }
+    if (lockedPlan.relation !== 'remote-ahead') {
+      throw new Error(
+        `V5 exchange adopt refused a ${lockedPlan.relation} store.`
+      );
+    }
     const snapshot = store.fastForward(imageBytes);
     return {
       storePath,
@@ -192,7 +388,7 @@ async function readBoundedRegularFile(
     const chunks: Uint8Array[] = [];
     let total = 0;
     const chunkSize = Math.min(Math.max(maxBytes + 1, 1), 64 * 1024);
-    const buffer = Buffer.allocUnsafe(chunkSize);
+    const buffer = Buffer.alloc(chunkSize);
     while (true) {
       const remaining = maxBytes - total + 1;
       const toRead = Math.min(chunkSize, remaining);
