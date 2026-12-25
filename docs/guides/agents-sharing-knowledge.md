@@ -62,7 +62,7 @@ How Hub, Box, and MCP fit together is in
 Publish the skill pack to the hub:
 
 ```bash
-knolo skill publish dist/refund-policy.knolo-skill
+knolo skill publish dist/refund-policy.knolo-skill --category business
 ```
 
 That send goes to `https://hub.knolo.dev` and needs a stored publish token.

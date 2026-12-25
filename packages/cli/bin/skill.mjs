@@ -50,7 +50,7 @@ const USAGE = `Usage: knolo skill <init|check|pack|publish|install|search|info|l
   knolo skill init <name> [--dir <parent>]
   knolo skill check [<dir>] [--query <text>] [--json]
   knolo skill pack [<dir>] [--out <dir>] [--json]
-  knolo skill publish <pack> [--category <id>] [--registry <url>] [--json]
+  knolo skill publish <pack> --category <id> [--registry <url>] [--json]
   knolo skill publish <pack> --hub <dir> [--json]
   knolo skill install <publisher>/<name> [--dir <path>] [--registry <url>] [--json]
   knolo skill install <name> --hub <dir> [--dir <path>] [--json]

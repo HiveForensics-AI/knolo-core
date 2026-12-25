@@ -94,7 +94,7 @@ These are the commands that exist in this tree. `knolo setup` runs when `knolo-b
 2. Build a local index: `knolo setup --root <dir> --agent <id> --auto-rebuild`. `--root` and `--agent` and `--auto-rebuild` are optional. Setup scans `~/.grok` when it exists and does not require it. The printed connector command is `knolo-box mcp --config <path>`. The host then calls `knolo_search`. For a `.knolo` file already on disk, `knolo query` or `knolo verify` is the local check.
 3. Browse skills at `https://hub.knolo.dev/skills`, or run `knolo skill list` or `knolo skill search "refund"`. Knowledge packs: `knolo search "refund policy"`. None of these require login.
 4. Install one skill: `knolo skill install <publisher>/<name>`. That writes `~/.knolo/skills/<name>` unless `--dir` is set, then rebuilds the local index when that folder is configured. This does not require `knolo login`.
-5. Publish: create a token at `https://hub.knolo.dev/dashboard/tokens`, run `knolo login --token kno_…`, then `knolo skill publish <pack>` or `knolo publish <pack.knolo>`.
+5. Publish: create a token at `https://hub.knolo.dev/dashboard/tokens`, run `knolo login --token kno_…`, then `knolo skill publish <pack> --category <id>` or `knolo publish <pack.knolo>`.
 6. Verify a skill you are authoring with `knolo skill check <dir>`. That command reads a `knowledge/` directory. An installed pack already passed its pin check and contains `knowledge.v5`. `knolo verify <pack.knolo>` checks a knowledge pack.
 
 ## Follow-up checklist

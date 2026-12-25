@@ -221,7 +221,7 @@ directory for an offline catalog.
 knolo skill init refund-policy
 knolo skill check refund-policy
 knolo skill pack refund-policy --out dist/refund-policy.knolo-skill
-knolo skill publish dist/refund-policy.knolo-skill
+knolo skill publish dist/refund-policy.knolo-skill --category business
 knolo skill install acme/refund-policy
 knolo skill publish dist/refund-policy.knolo-skill --hub ./catalog
 knolo skill install refund-policy --hub ./catalog --dir ./skills
