@@ -292,8 +292,10 @@ production-boundary details.
 
 Divergent branches can be compared with `planKnowledgeSyncMergeV5`, which
 returns a deterministic, read-only conflict plan covering branch-only objects,
-events, event targets, views, and commit metadata. It never chooses a winner or
-mutates either image; application requires an explicit authorized resolution.
+events, event targets, views, and commit metadata. Only targets with new events
+on both branches need their event IDs sorted and compared. One-sided events
+still appear in the branch lists. The planner never chooses a winner or mutates
+either image; application requires an explicit authorized resolution.
 
 An authorized caller can apply a complete resolution with
 `applyKnowledgeSyncMergeV5` or the store-level `merge()` method. The result is
