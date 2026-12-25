@@ -43,7 +43,19 @@ A failsafe event is recorded only from `vehicle_status.failsafe`. `failsafe_defe
 
 `ARM.ArmState` emits `armed` when non-zero and `disarmed` when zero, including the first sample. `MODE` emits the name of the flight mode in lowercase, such as `rtl` or `alt-hold`. Each kind of vehicle has its own numbers: 11 is `rtl` for a plane and `drift` for a copter. The first line that ArduPilot writes into a log, such as `ArduCopter V4.6.3`, says which vehicle it is, and pymavlink has the names. A log without that line, or a number without a name, gives `mode-<number>`.
 
-`ERR` failsafe events use only these subsystems: 6 battery, 9 fence, 17 ekfinav, 20 adsb, 23 terrain, 26 sensors, 27 leak, 29 vibe, 31 deadreckon. A non-zero `ECode` asserts, also when the last failsafe of that subsystem was not cleared, because ArduPilot writes one record for each. Zero clears. An opening zero emits nothing. The name token is the lowercase enum name, such as `failsafe-fence`. Subsystems 5 (radio) and 8 (gcs) are link-loss and link-restored only, not a second failsafe. Compass, flight-mode, crash-check, GPS, and every other `ERR` are ignored. All other `MSG` text is ignored, including the word failsafe.
+`ERR` failsafe events use only these subsystems: 6 battery, 9 fence, 17 ekfinav, 20 adsb, 23 terrain, 26 sensors, 27 leak, 29 vibe, 31 deadreckon. A non-zero `ECode` asserts, also when the last failsafe of that subsystem was not cleared, because ArduPilot writes one record for each. Zero clears. An opening zero emits nothing. The name token is the lowercase enum name, such as `failsafe-fence`. Subsystems 5 (radio) and 8 (gcs) are link-loss and link-restored only, not a second failsafe. Compass, flight-mode, crash-check, GPS, and every other `ERR` are ignored.
+
+A plane or a rover does not write an `ERR` for its radio, its ground station, or its battery. For these vehicles, the status lines that ArduPilot writes to `MSG` at that moment are the edges:
+
+| `MSG` | Event |
+| --- | --- |
+| `Throttle failsafe on`, `GCS Failsafe On…` (plane) | link-loss |
+| `Throttle failsafe off`, `GCS Failsafe Off` or `Cleared` (plane) | link-restored |
+| `Radio Failsafe`, `GCS Failsafe` (rover) | link-loss |
+| `Radio Failsafe Cleared`, `GCS Failsafe Cleared` (rover) | link-restored |
+| `Battery 1 is low …`, `Battery 1 is critical …` | failsafe-assert `failsafe-batt` |
+
+A line that restores a link emits nothing when no loss was recorded. All other `MSG` text is ignored, including the word failsafe, and so are these lines in the log of any other vehicle, which has the `ERR`.
 
 `BAT` instance 0 emits `battery-threshold` level `low` when `RemPct` crosses below 20. Instance 1 is ignored. That threshold is producer policy, not an airworthiness limit.
 

@@ -165,6 +165,42 @@ class DataFlashTests(unittest.TestCase):
         self.assertEqual(names("ArduPlane V4.6.3 (3fc7011a)"), ["mode-2", "rtl", "mode-99"])
         self.assertEqual(names("Throttle armed", "Follow the Copter V4"), ["mode-2", "mode-11", "mode-99"])
 
+    def test_planes_and_rovers_report_link_and_battery_failsafes_in_status_lines(self):
+        def edges(firmware, *lines):
+            messages = [msg("MSG", TimeUS=0, Message=firmware)]
+            messages += [msg("MSG", TimeUS=time, Message=line) for time, line in enumerate(lines, 1)]
+            return [
+                (event["timestampUs"], event["kind"], *event["fields"].values())
+                for event in extract_dataflash.collect(messages)
+            ]
+
+        flight = [
+            "Throttle failsafe off",
+            "Throttle failsafe on",
+            "RC Short Failsafe: switched to Circle",
+            "GCS Failsafe On: switched to RTL",
+            "Throttle failsafe off",
+            "RC Long Failsafe Cleared",
+            "GCS Failsafe Off",
+            "Battery 1 is low 10.91V used 579 mAh",
+            "Battery 1 is critical 9.71V used 676 mAh",
+            "Battery 1 is powering off",
+            "Test: Throttle failsafe on",
+        ]
+        self.assertEqual(edges("ArduPlane V4.7.3 (d9c5097c)", *flight), [
+            (2, "link-loss"),
+            (4, "link-loss"),
+            (5, "link-restored"),
+            (7, "link-restored"),
+            (8, "failsafe-assert", "failsafe-batt"),
+            (9, "failsafe-assert", "failsafe-batt"),
+        ])
+        drive = ["GCS Failsafe Cleared", "Radio Failsafe", "GCS Failsafe Cleared", "Radio Failsafe Cleared"]
+        self.assertEqual(edges("ArduRover V4.7.3 (d9c5097c)", *drive), [(2, "link-loss"), (3, "link-restored")])
+        # A copter writes these to ERR as well.
+        self.assertEqual(edges("ArduCopter V4.7.3 (d9c5097c)", *flight, *drive), [])
+        self.assertEqual(edges("Frame: QUAD", *flight, *drive), [])
+
     def test_schema_accepts_a_dataflash_document(self):
         import jsonschema
 

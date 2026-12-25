@@ -17,8 +17,12 @@ asserted. Zero is cleared. An opening zero emits nothing. ArduPilot writes one
 record for each failsafe, and it does not always write the zero, so a non-zero
 record is a new failsafe even when the last one was not cleared. Subsys 5
 (radio) and 8 (gcs) are link edges only, not a second failsafe. Compass,
-flight-mode, crash-check, GPS, and every other ERR are ignored. All
-other MSG text is ignored.
+flight-mode, crash-check, GPS, and every other ERR are ignored.
+
+A plane or a rover writes no ERR for its radio, ground station, or battery. The
+status line that ArduPilot sends at that moment, such as "Throttle failsafe on",
+is the edge there. Only the lines in LINK_TEXT and BATTERY_TEXT count, and only
+when the firmware line says Plane or Rover. All other MSG text is ignored.
 
 BAT instance 0 emits battery-threshold level low when RemPct crosses below 20.
 That threshold is producer policy, not an airworthiness limit. This script does
@@ -58,6 +62,11 @@ LINK_SUBSYS = {5, 8}
 
 # "ArduCopter V4.6.3 (3fc7011a)", or "APM:Copter V3.6.9 (..." in older logs.
 FIRMWARE = re.compile(r"(?:Ardu|APM:)?(Copter|Plane|Rover|Sub|Blimp) V\d")
+
+# The vehicles that report these failsafes in a status line and not in ERR.
+TEXT_VEHICLES = {"Plane", "Rover"}
+LINK_TEXT = re.compile(r"(Throttle|Radio|GCS) failsafe(?: on\b.*| (off|cleared))?", re.IGNORECASE)
+BATTERY_TEXT = re.compile(r"Battery \d+ is (?:low|critical) \d.*")
 
 # High-rate messages are dropped while scanning. They are not retained.
 RELEVANT_TYPES = frozenset({"ARM", "MODE", "ERR", "BAT", "MSG"})
@@ -125,18 +134,17 @@ def vehicle_modes(mavutil) -> dict:
 def collect(messages, modes=None) -> list[dict]:
     """Select events from DataFlash messages. pymavlink objects or plain dicts."""
     events = []
-    names = {}
+    vehicle = None
     previous_arm = None
     previous_mode = None
     err_active = {}
     battery_below = False
     for message in messages:
         kind, fields = as_record(message)
-        if kind == "MSG":
-            firmware = FIRMWARE.match(str(fields.get("Message")))
-            if firmware:
-                names = (modes or {}).get(firmware[1], {})
-            continue
+        text = str(fields.get("Message")) if kind == "MSG" else ""
+        firmware = FIRMWARE.match(text)
+        if firmware:
+            vehicle = firmware[1]
         timestamp = time_us(fields)
         if timestamp is None:
             continue
@@ -150,11 +158,12 @@ def collect(messages, modes=None) -> list[dict]:
             number = mode_number(fields)
             if number is None or number == previous_mode:
                 continue
+            names = (modes or {}).get(vehicle, {})
             mode = names.get(number, f"mode-{number}").lower().replace("_", "-")
             events.append(extract_ulog.make_event("nav-mode", timestamp, {"mode": mode}))
             previous_mode = number
-        elif kind == "ERR":
-            edge = err_edge(fields, err_active)
+        elif kind in ("ERR", "MSG"):
+            edge = err_edge(fields, err_active) if kind == "ERR" else text_edge(text, vehicle, err_active)
             if edge is None:
                 continue
             rising, name = edge
@@ -246,6 +255,25 @@ def err_edge(fields, err_active):
     if not active and not was_active:
         return None
     return active, name
+
+
+def text_edge(text, vehicle, active):
+    """Like err_edge, for a status line of a plane or rover."""
+    if vehicle not in TEXT_VEHICLES:
+        return None
+    if BATTERY_TEXT.fullmatch(text):
+        return True, FAILSAFE_NAMES[6]
+    link = LINK_TEXT.fullmatch(text)
+    if link is None:
+        return None
+    # A rover has one state for both links, and the line that clears it can name the other one.
+    source = "Rover" if vehicle == "Rover" else link[1].lower()
+    rising = link[2] is None
+    was_active = active.get(source, False)
+    active[source] = rising
+    if not rising and not was_active:
+        return None
+    return rising, None
 
 
 def remaining_pct(fields):
