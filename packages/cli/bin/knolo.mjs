@@ -1928,7 +1928,8 @@ function parseSimpleYaml(content) {
       }
 
       const body = line.slice(2).trim();
-      const pair = body.match(/^([^:]+):(.*)$/);
+      // In a plain list item, a colon inside a URL or time is scalar text.
+      const pair = body.match(/^(.+?):(?= |$)(.*)$/);
       if (!pair) {
         parent.push(parseScalar(body));
         continue;
