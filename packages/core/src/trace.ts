@@ -1,5 +1,6 @@
 import type { ToolCallV1, ToolResultV1 } from './tools.js';
 import type { RouteDecisionV1 } from './router.js';
+import { hasBuiltInSlot } from './utils/builtin_slots.js';
 
 export type TraceEventV1 =
   | {
@@ -56,93 +57,21 @@ const ISO_TIMESTAMP_RE =
 
 const MAX_TRACE_PAYLOAD_DEPTH = 32;
 
-const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
-const EXOTIC_TO_STRING = Object.prototype.toString;
-const EXOTIC_REFLECT_APPLY = Reflect.apply;
-const EXOTIC_NOOP = (): void => {};
-const EXOTIC_WEAK_PROBE: object = {};
-const EXOTIC_ERROR_IS_ERROR = (
-  Error as { isError?: (value: unknown) => boolean }
-).isError;
-const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
-  [Date.prototype.getTime, []],
-  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
-  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
-  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
-  [String.prototype.valueOf, []],
-  [Number.prototype.valueOf, []],
-  [Boolean.prototype.valueOf, []],
-  [Symbol.prototype.valueOf, []],
-  ...(typeof BigInt === 'function'
-    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
-    : []),
-  ...(typeof WeakRef === 'function'
-    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
-    : []),
-  ...(typeof FinalizationRegistry === 'function'
-    ? ([
-        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
-      ] as Array<[Function, unknown[]]>)
-    : []),
-];
-const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
-  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
-  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
-  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
-  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined,
-  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
-];
-const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
 
-function hasIntrinsicExoticBrand(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (EXOTIC_ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  try {
-    if (EXOTIC_HAS_OWN.call(value, Symbol.toStringTag)) return true;
-    if (
-      EXOTIC_REFLECT_APPLY(EXOTIC_TO_STRING, value, []) !== '[object Object]'
-    ) {
-      return true;
-    }
-  } catch {
-    return true;
-  }
-  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
-    try {
-      EXOTIC_REFLECT_APPLY(fn, value, args);
-      return true;
-    } catch {
-      /* not this built-in slot */
-    }
-  }
-  for (const getter of EXOTIC_BRAND_GETTERS) {
-    if (!getter) continue;
-    try {
-      EXOTIC_REFLECT_APPLY(getter, value, []);
-      return true;
-    } catch {
-      /* not this built-in slot */
-    }
-  }
-  if (EXOTIC_TYPED_ARRAY_TAG) {
-    try {
-      if (
-        EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined
-      ) {
-        return true;
-      }
-    } catch {
-      /* not a TypedArray */
-    }
-  }
-  return false;
+function hasBuiltinBrand(value: object): boolean {
+  // hasBuiltInSlot does not cover errors, and a tag can hide one.
+  return (
+    ERROR_IS_ERROR?.(value) ||
+    value instanceof Error ||
+    REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag]) ||
+    REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]' ||
+    hasBuiltInSlot(value)
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -151,7 +80,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) return false;
-    return !hasIntrinsicExoticBrand(value);
+    return !hasBuiltinBrand(value);
   } catch {
     return false;
   }
