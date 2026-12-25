@@ -33,7 +33,7 @@ still use the startup identity.
 
 `knolo_search` lowercases the query. A quoted phrase is one contiguous whole
 phrase. Unquoted `OR` selects any remaining term. Unquoted stopwords and terms
-shorter than 3 characters are dropped. A query that drops every term matches
+shorter than 2 characters are dropped. A query that drops every term matches
 nothing. Each kept term must appear as a whole word. `match` is `all`, `any`,
 `partial`, or `none`. Hits with more matched terms come first, then matches in
 the path's final segment and the first line, then matches in the rest of the

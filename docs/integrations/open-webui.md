@@ -27,7 +27,7 @@ When Open WebUI runs in another container, `127.0.0.1` is that container, not th
 
 ## What a search returns
 
-`knolo_search` writes an `openclaw-knolo-query-v1` receipt before it returns hits. Each hit carries an object id and the image state root. The offline smoke calls `knolo_status` and one search for `enterprise refunds` through the bridge, then reads the receipt file. Each kept term is a whole word. Unquoted stopwords and terms shorter than 3 characters are dropped. The smoke does not call a model. A request without the API key gets HTTP 401.
+`knolo_search` writes an `openclaw-knolo-query-v1` receipt before it returns hits. Each hit carries an object id and the image state root. The offline smoke calls `knolo_status` and one search for `enterprise refunds` through the bridge, then reads the receipt file. Each kept term is a whole word. Unquoted stopwords and terms shorter than 2 characters are dropped. The smoke does not call a model. A request without the API key gets HTTP 401.
 
 A receipt is an integrity check. It does not mean a claim is proven. Verification checks the image bytes, the state root, and the policy root.
 
