@@ -78,6 +78,11 @@ function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
+/** A model that answers in JSON writes `null` for a list it leaves out. */
+function optionalField(record: Record<string, unknown>, key: string): unknown {
+  return ownField(record, key) ?? undefined;
+}
+
 function ownField(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
@@ -230,7 +235,7 @@ export function validateSelection(
   }
   const rawSelectedIds = ownField(output, 'selectedIds');
   const rawReason = ownField(output, 'reason');
-  const rawRejected = ownField(output, 'rejected');
+  const rawRejected = optionalField(output, 'rejected');
   if (!Array.isArray(rawSelectedIds) || typeof rawReason !== 'string') {
     throw new CortexError(
       'CORTEX_MODEL_UNBOUND',
@@ -322,9 +327,9 @@ export function validateSynthesis(
     );
   }
   const text = ownField(output, 'text');
-  const rawClaims = ownField(output, 'claims');
-  const rawCitations = ownField(output, 'citations');
-  const rawGaps = ownField(output, 'gaps');
+  const rawClaims = optionalField(output, 'claims');
+  const rawCitations = optionalField(output, 'citations');
+  const rawGaps = optionalField(output, 'gaps');
   if (typeof text !== 'string') {
     throw new CortexError(
       'CORTEX_MODEL_UNBOUND',
