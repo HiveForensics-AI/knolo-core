@@ -172,6 +172,9 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Letta](integrations/letta.md) — an `mcpServers` block for Letta Agent SDK
+  sessions. The server does not listen on a port. `@knolo/mcp@0.2.6` is the
+  published command. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
