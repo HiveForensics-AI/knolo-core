@@ -66,7 +66,11 @@ def query_knowledge_image_v5(
     min_score: float = 0.0,
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
-    """Run V5 EQL, or the compact lexical helper for a plain text query."""
+    """Run V5 EQL, or the compact lexical helper for a plain text query.
+
+    A plain query searches the `chunk` objects, or every object when the image has no
+    chunks. Pass `kind` to search another kind, or `"*"` to search them all.
+    """
     if query.lstrip().upper().startswith("FROM "):
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
@@ -78,9 +82,12 @@ def query_knowledge_image_v5(
     if not terms:
         return []
 
+    if kind is None:
+        # A migrated image holds every passage twice, as a source and as a chunk of it.
+        kind = "chunk" if any(obj.kind == "chunk" for obj in mounted.objects) else "*"
     documents: list[tuple[KnowledgeObjectV5, str, Counter[str]]] = []
     for obj in mounted.objects:
-        if kind is not None and obj.kind != kind:
+        if kind != "*" and obj.kind != kind:
             continue
         text = obj.bytes.decode("utf-8", errors="replace")
         counts = Counter(tokenize(text))

@@ -88,6 +88,10 @@ event identity mismatches, and root mismatches. `query_knowledge_image_v5()`
 is a deterministic lexical query over UTF-8 object payloads; policy, authority,
 receipts, synchronization, and writes remain host/runtime responsibilities.
 
+A plain question searches the `chunk` objects, like the MCP tool `knolo_search`,
+so a passage is listed once. An image without chunks is searched whole. Pass
+`kind="source"` for another kind, or `kind="*"` for every object.
+
 The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
