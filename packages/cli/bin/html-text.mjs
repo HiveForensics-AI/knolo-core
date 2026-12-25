@@ -43,8 +43,11 @@ const IMPLIED = [
 // Browsers stop nesting here too. Broken pages can open far more elements.
 const MAX_DEPTH = 512;
 
-/** Read an HTML page as text, with Markdown for headings, lists, and code. */
-export function htmlText(html) {
+/**
+ * Read an HTML page as text, with Markdown for headings, lists, and code. The
+ * pages of a book are XHTML, and they do not start with their title.
+ */
+export function htmlText(html, { isBook = false } = {}) {
   const page = new PageText();
   const open = [];
   let title = '';
@@ -57,7 +60,7 @@ export function htmlText(html) {
     while (open.length > depth) page.leave(open.pop());
   };
 
-  for (const token of tokens(html.replace(/\r\n?/gu, '\n'))) {
+  for (const token of tokens(html.replace(/\r\n?/gu, '\n'), isBook)) {
     const { type, name, text, attributes } = token;
     if (type === 'text') {
       if (!isLeftOut()) page.write(decodeReferences(text));
@@ -80,7 +83,7 @@ export function htmlText(html) {
         VOID.has(name) ||
         RAW_TEXT.has(name) ||
         // `<path />` in `<svg>` has no closing tag.
-        (leftOut && token.selfClosing) ||
+        ((leftOut || isBook) && token.selfClosing) ||
         open.length === MAX_DEPTH;
       if (isEmpty) page.leave(element);
       else open.push(element);
@@ -88,7 +91,7 @@ export function htmlText(html) {
     if (page.isComplete) break;
   }
   while (open.length > 0) page.leave(open.pop());
-  return page.toString(title);
+  return page.toString(isBook ? '' : title);
 }
 
 /** Decode the bytes of a page with the encoding that it declares. */
@@ -264,7 +267,7 @@ function matchAt(pattern, text, index) {
   return pattern.exec(text);
 }
 
-function* tokens(html) {
+function* tokens(html, isXhtml) {
   let index = 0;
   let written = 0;
   while (index < html.length) {
@@ -302,7 +305,10 @@ function* tokens(html) {
     token.selfClosing = end.endsWith('/>');
     if (token.type === 'open' && RAW_TEXT.has(name)) {
       const closing = new RegExp(`</${name}(?=[\\s/>])`, 'giu');
-      const stop = matchAt(closing, html, index)?.index ?? html.length;
+      const isEmpty = isXhtml && token.selfClosing;
+      const stop = isEmpty
+        ? index
+        : (matchAt(closing, html, index)?.index ?? html.length);
       token.text = html.slice(index, stop);
       index = stop;
     }

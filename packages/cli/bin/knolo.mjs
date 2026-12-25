@@ -20,7 +20,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
-import { readSourceText } from './source-text.mjs';
+import { readSourceDocuments } from './source-text.mjs';
 import { createRequire } from 'node:module';
 import {
   isHubAddInvocation,
@@ -56,6 +56,7 @@ const SUPPORTED_EXTENSIONS = new Set([
   '.html',
   '.htm',
   '.docx',
+  '.epub',
   '.txt',
   '.json',
 ]);
@@ -815,9 +816,9 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
-    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .epub, .txt, .json).');
 
-  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
+  const { docs, skipped, indexed } = buildDocsFromFiles(files, process.cwd());
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
@@ -826,7 +827,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
-    console.log(`✔ indexed ${docs.length} files`);
+    console.log(`✔ indexed ${indexed}`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -847,7 +848,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (stats.isFile()) {
     if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
       throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .txt, or .json.`
+        `Unsupported file type for ${inputPath}. Expected .md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .epub, .txt, or .json.`
       );
     }
     return [{ sourceName, absolutePath: resolved }];
@@ -874,24 +875,22 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readSourceText(file.absolutePath, rel);
-    if (!text.trim()) {
-      skipped.push(rel);
-      continue;
-    }
-    docs.push({
-      id: rel,
-      heading: path.basename(rel),
-      namespace: file.sourceName,
-      text,
-    });
+    const documents = readSourceDocuments(file.absolutePath, rel).filter(
+      ({ text }) => text.trim()
+    );
+    if (documents.length === 0) skipped.push(rel);
+    for (const { id, heading, text } of documents)
+      docs.push({ id, heading, namespace: file.sourceName, text });
   }
   if (docs.length === 0) {
     throw createError(
-      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .txt, or .json file.`
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .epub, .txt, or .json file.`
     );
   }
-  return { docs, skipped };
+  const fileCount = files.length - skipped.length;
+  // Each chapter of a book is a document.
+  const parts = docs.length > fileCount ? ` as ${docs.length} documents` : '';
+  return { docs, skipped, indexed: `${fileCount} files${parts}` };
 }
 
 async function cmdIcpInit(args) {
@@ -929,12 +928,12 @@ async function cmdIcpBuildPack(core, args) {
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
   if (!files.length)
-    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .html, .docx, .epub, .txt, .json).');
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
     : path.dirname(resolvedInput);
-  const { docs, skipped } = buildDocsFromFiles(files, rootDir);
+  const { docs, skipped, indexed } = buildDocsFromFiles(files, rootDir);
   const bytes = await core.buildPack(docs, { format: 3 });
   const outPath = path.resolve(process.cwd(), flags.out);
 
@@ -942,7 +941,7 @@ async function cmdIcpBuildPack(core, args) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
-  console.log(`✔ indexed ${docs.length} files`);
+  console.log(`✔ indexed ${indexed}`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');
 }

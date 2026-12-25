@@ -3420,6 +3420,88 @@ test('build reads Word documents and names one that it cannot read', (t) => {
   }
 });
 
+test('build reads the chapters of an EPUB book', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-epub-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const book = path.join(cwd, 'docs', 'book.epub');
+  const page = (content, title = '<title>Page</title>') =>
+    `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>${title}</head><body>${content}</body></html>`;
+  const files = {
+    mimetype: 'application/epub+zip',
+    'META-INF/container.xml':
+      '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'OPS/book.opf': `<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <metadata><dc:title>Knots &amp; Ropes</dc:title><dc:title>Subtitle</dc:title></metadata>
+      <manifest>
+        <item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
+        <item id="one" href="text/one%20a.xhtml#start" media-type="application/xhtml+xml"/>
+        <item id="part" href="text/part.xhtml" media-type="application/xhtml+xml"/>
+        <item id="contents" href="contents.xhtml" media-type="application/xhtml+xml"/>
+        <item id="cover" href="cover.svg" media-type="image/svg+xml"/>
+        <item id="unused" href="unused.xhtml" media-type="application/xhtml+xml"/>
+      </manifest>
+      <spine><itemref idref="cover"/><itemref idref="contents"/><itemref idref="part"/><itemref idref="one"/><itemref idref="two"/></spine>
+    </package>`,
+    'OPS/cover.svg': '<svg><text>Cover</text></svg>',
+    'OPS/contents.xhtml': page('<nav><ol><li>Bowline</li></ol></nav>'),
+    // In XHTML, `<title/>`, `<a/>` and `<script/>` have no content.
+    'OPS/text/one a.xhtml': page(
+      '<h2><a id="start"/>Bowline</h2><script src="a.js"/><p>Makes a fixed loop.</p>',
+      '<title/>'
+    ),
+    // A page with only a heading has nothing to find.
+    'OPS/text/part.xhtml': page('<h1>Part One</h1>'),
+    'OPS/text/two.xhtml': page('<h2>Sheet bend</h2><p>Joins two ropes.</p>'),
+    'OPS/unused.xhtml': page('<p>Not in the book.</p>'),
+  };
+  writeFileSync(book, zipFile(files));
+  assert.match(runCli(['build'], cwd), /indexed 2 files as 3 documents/);
+  for (const [question, title, source, snippet] of [
+    [
+      'fixed loop',
+      'Knots & Ropes: Bowline',
+      'docs/book.epub#text/one a.xhtml',
+      '## Bowline Makes a fixed loop.',
+    ],
+    [
+      'joins ropes',
+      'Knots & Ropes: Sheet bend',
+      'docs/book.epub#text/two.xhtml',
+      '## Sheet bend Joins two ropes.',
+    ],
+  ]) {
+    const { hits } = JSON.parse(runCli(['query', question, '--json'], cwd));
+    assert.deepEqual(
+      [hits[0].title, hits[0].source, hits[0].snippet],
+      [title, source, snippet]
+    );
+  }
+
+  const encryption = (algorithm, uri) => ({
+    ...files,
+    'META-INF/encryption.xml': `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData></encryption>`,
+  });
+  // Publishers obfuscate fonts. That does not lock the text.
+  const font = encryption('http://www.idpf.org/2008/embedding', 'OPS/a.otf');
+  writeFileSync(book, zipFile(font));
+  assert.match(runCli(['build'], cwd), /as 3 documents/);
+  const locked = encryption(
+    'http://www.w3.org/2001/04/xmlenc#aes256-cbc',
+    'OPS/text/one%20a.xhtml'
+  );
+  writeFileSync(book, zipFile(locked));
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /docs\/book\.epub has copy protection, so its text cannot be read\. Remove it\./
+  );
+  writeFileSync(book, zipFile({ 'a.txt': 'a' }));
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /docs\/book\.epub is not a readable EPUB book/
+  );
+});
+
 test('HTML that is not well formed keeps its text', () => {
   for (const [html, text] of [
     ['a < b && c<d>e</d> &lt', 'a < b && ce <'],

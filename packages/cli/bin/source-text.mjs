@@ -1,11 +1,22 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { bookChapters, CopyProtectionError } from './book-text.mjs';
 import { fenced } from './fenced-code.mjs';
 import { decodeHtml, htmlText } from './html-text.mjs';
 import { wordText } from './word-text.mjs';
 
-/** Read the text to index from one source file. `name` is used in errors. */
-export function readSourceText(filePath, name) {
+/**
+ * Read the documents to index from one source file, each with an `id`, a
+ * `heading`, and its `text`. `name` is the id of the file.
+ */
+export function readSourceDocuments(filePath, name) {
+  if (path.extname(filePath).toLowerCase() === '.epub')
+    return readBook(readFileSync(filePath), name);
+  const heading = path.basename(name);
+  return [{ id: name, heading, text: readSourceText(filePath, name) }];
+}
+
+function readSourceText(filePath, name) {
   const content = readFileSync(filePath);
   switch (path.extname(filePath).toLowerCase()) {
     case '.html':
@@ -31,6 +42,22 @@ function readWord(content, name) {
   } catch {
     throw new Error(
       `${name} is not a readable Word document. Save it again in Word, or remove it.`
+    );
+  }
+}
+
+function readBook(content, name) {
+  try {
+    return bookChapters(content).map((chapter) => ({
+      id: `${name}#${chapter.name}`,
+      heading: chapter.heading,
+      text: chapter.text,
+    }));
+  } catch (error) {
+    throw new Error(
+      error instanceof CopyProtectionError
+        ? `${name} has copy protection, so its text cannot be read. Remove it.`
+        : `${name} is not a readable EPUB book. Replace or remove it.`
     );
   }
 }
