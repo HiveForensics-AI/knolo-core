@@ -1,0 +1,174 @@
+{
+  "recordedWith": {
+    "@modelcontextprotocol/client": "2.3.1",
+    "@modelcontextprotocol/server": "2.3.1",
+    "@knolo/mcp": "0.2.6"
+  },
+  "observations": {
+    "launch-command-missing": {
+      "error": "Error",
+      "code": "ENOENT",
+      "message": "spawn mcp-lab-no-such-command ENOENT"
+    },
+    "launch-script-missing": {
+      "error": "SdkError",
+      "code": "CONNECTION_CLOSED",
+      "message": "Connection closed",
+      "serverStderr": "Cannot find module"
+    },
+    "launch-exits-early": {
+      "error": "SdkError",
+      "code": "CONNECTION_CLOSED",
+      "message": "Connection closed",
+      "serverStderr": "fixture: missing required setting DATABASE_FILE"
+    },
+    "launch-env-not-inherited": {
+      "setInParentOnly": "not set",
+      "setInServerConfig": "set"
+    },
+    "stdio-healthy": {
+      "connected": "2025-11-25"
+    },
+    "stdio-stdout-line": {
+      "connected": "2025-11-25"
+    },
+    "stdio-stdout-fragment": {
+      "error": "SdkError",
+      "code": "REQUEST_TIMEOUT",
+      "message": "Request timed out"
+    },
+    "stdio-pretty-json": {
+      "error": "SdkError",
+      "code": "REQUEST_TIMEOUT",
+      "message": "Request timed out"
+    },
+    "stdio-silent": {
+      "error": "SdkError",
+      "code": "REQUEST_TIMEOUT",
+      "message": "Request timed out"
+    },
+    "era-default-client-modern-server": {
+      "error": "UnsupportedProtocolVersionError",
+      "code": -32022,
+      "message": "Unsupported protocol version: 2025-11-25"
+    },
+    "era-auto-client-modern-server": {
+      "connected": "2026-07-28"
+    },
+    "era-auto-client-legacy-server": {
+      "connected": "2025-11-25"
+    },
+    "era-pinned-client-legacy-server": {
+      "error": "SdkError",
+      "code": "ERA_NEGOTIATION_FAILED",
+      "message": "Version negotiation failed: the server did not offer pinned protocol version 2026-07-28 via server/discover (no fallback in pin mode)"
+    },
+    "http-healthy": {
+      "status": 200
+    },
+    "http-refused": {
+      "error": "TypeError",
+      "message": "fetch failed",
+      "cause": "ECONNREFUSED"
+    },
+    "http-wrong-path": {
+      "status": 404
+    },
+    "http-get-endpoint": {
+      "status": 405,
+      "code": -32000,
+      "message": "Method not allowed."
+    },
+    "http-legacy-accept-missing": {
+      "status": 406,
+      "code": -32000,
+      "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+    },
+    "http-content-type-wrong": {
+      "status": 415,
+      "code": -32000,
+      "message": "Unsupported Media Type: Content-Type must be application/json"
+    },
+    "http-method-header-missing": {
+      "status": 400,
+      "code": -32020,
+      "message": "Bad Request: the request headers and body disagree: the body names method tools/list but the required Mcp-Method header is absent"
+    },
+    "http-version-header-mismatch": {
+      "status": 400,
+      "code": -32020,
+      "message": "Bad Request: the request headers and body disagree: the body envelope names protocol version 2026-07-28 but the MCP-Protocol-Version header names 2025-11-25"
+    },
+    "http-version-unsupported": {
+      "status": 400,
+      "code": -32022,
+      "message": "Unsupported protocol version: 2099-01-01"
+    },
+    "http-origin-rejected": {
+      "status": 403,
+      "code": -32000,
+      "message": "Invalid Origin: untrusted.example"
+    },
+    "http-default-client-modern-server": {
+      "error": "SdkHttpError",
+      "code": "CLIENT_HTTP_NOT_IMPLEMENTED",
+      "message": "Error POSTing to endpoint: {\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2025-11-25\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2025-11-25\"}},\"id\":0}"
+    },
+    "http-auto-client-modern-server": {
+      "connected": "2026-07-28"
+    },
+    "tool-unknown": {
+      "error": "ProtocolError",
+      "code": -32602,
+      "message": "Tool no_such_tool not found"
+    },
+    "tool-invalid-arguments": {
+      "isError": true,
+      "text": "Input validation error: Invalid arguments for tool echo: text: Invalid input: expected string, received number"
+    },
+    "tool-handler-throws": {
+      "isError": true,
+      "text": "backend unavailable"
+    },
+    "tool-timeout": {
+      "error": "SdkError",
+      "code": "REQUEST_TIMEOUT",
+      "message": "Request timed out"
+    },
+    "knolo-config-relative": {
+      "error": "SdkError",
+      "code": "CONNECTION_CLOSED",
+      "message": "Connection closed",
+      "serverStderr": "knolo-mcp: QUERY_INVALID: --config requires an absolute path."
+    },
+    "knolo-pin-mismatch": {
+      "error": "SdkError",
+      "code": "CONNECTION_CLOSED",
+      "message": "Connection closed",
+      "serverStderr": "knolo-mcp: IMAGE_INVALID:"
+    },
+    "knolo-agent-not-listed": {
+      "error": "SdkError",
+      "code": "CONNECTION_CLOSED",
+      "message": "Connection closed",
+      "serverStderr": "is not listed in any mount's agents array."
+    },
+    "knolo-tool-unknown": {
+      "error": "ProtocolError",
+      "code": -32602,
+      "message": "Tool knolo_query not found"
+    },
+    "knolo-arguments-invalid": {
+      "isError": true,
+      "text": "Input validation error: Invalid arguments for tool knolo_search: query: Invalid input: expected string, received undefined"
+    },
+    "knolo-principal-denied": {
+      "isError": true,
+      "text": "ACCESS_DENIED: Knolo policy denies query access to image mcp-transport-diagnostics."
+    },
+    "knolo-audit-unavailable": {
+      "isError": true,
+      "text": "AUDIT_UNAVAILABLE: Could not persist the Knolo query record"
+    }
+  }
+}

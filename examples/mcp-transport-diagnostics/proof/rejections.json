@@ -1,0 +1,22 @@
+{
+  "verify with one bit of the image changed": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "knolo: Receipt bundle pack byte digest mismatch."
+  },
+  "cite with one bit of the image changed": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "knolo: Receipt bundle pack byte digest mismatch. Nothing was written."
+  },
+  "verify a receipt that names another digest": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "knolo: Receipt bundle pack byte digest mismatch."
+  },
+  "verify a receipt whose query was edited": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "knolo: Receipt bundle query text does not match its plan."
+  }
+}
