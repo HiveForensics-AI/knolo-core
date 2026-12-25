@@ -1770,6 +1770,23 @@ async function cmdSemanticValidate(core, args) {
     );
   if (sidecar.dimension <= 0)
     throw createError('Semantic sidecar dimension must be > 0.');
+  // Reranking looks up vectors by blockId, independent of their file order.
+  // parseSidecar/validateSidecarForPack already reject duplicate ids,
+  // mismatched vector lengths, and non-numeric values, so only the two
+  // checks core does not cover are done here.
+  for (const [index, block] of sidecar.blocks.entries()) {
+    const id = block.blockId;
+    if (id >= pack.blocks.length)
+      throw createError(
+        `Semantic sidecar has an invalid blockId ${id} at index ${index}; the pack has ${pack.blocks.length} blocks.`
+      );
+    for (const value of block.vector) {
+      if (!Number.isFinite(Math.fround(value)))
+        throw createError(
+          `Semantic vector for block ${id} contains a value outside the Float32 range.`
+        );
+    }
+  }
   console.log('✔ semantic sidecar validation passed');
 }
 
