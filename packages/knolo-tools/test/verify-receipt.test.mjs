@@ -25,7 +25,9 @@ const policy = {
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
 
-async function fixture() {
+const payroll = encoder.encode('Payroll exports are restricted to René');
+
+async function fixture(maxExcerptBytes) {
   const image = createKnowledgeImageV5({
     policy,
     objects: [
@@ -38,9 +40,7 @@ async function fixture() {
       },
       {
         kind: 'chunk',
-        bytes: encoder.encode(
-          'Payroll exports are restricted to finance admins.'
-        ),
+        bytes: payroll,
         meta: {},
       },
     ],
@@ -51,6 +51,7 @@ async function fixture() {
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
   const service = await KnoloOpenClawService.create({
+    maxExcerptBytes,
     mounts: [
       {
         id: 'support',
@@ -101,6 +102,63 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+for (const field of ['start', 'end']) {
+  test(`verifyReceipt rejects negative zero in evidence ${field}`, async (t) => {
+    const { root, service } = await fixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    assert.equal(receipt.returned[0].start, 0);
+    await service.verifyReceipt(receiptId);
+
+    // JSON.stringify normalizes -0 to 0, so write the signed literal last.
+    receipt.returned[0][field] = 0;
+    const json = JSON.stringify(redigest(receipt)).replace(
+      `"${field}":0`,
+      `"${field}":-0`
+    );
+    assert.ok(Object.is(JSON.parse(json).returned[0][field], -0));
+    await writeFile(receiptPath, json);
+    await assert.rejects(service.verifyReceipt(receiptId), {
+      code: 'IMAGE_INVALID',
+      message: 'Knolo receipt contains an invalid evidence range.',
+    });
+  });
+}
+
+test('verifyReceipt checks the exact UTF-8 range even beyond the page limit', async () => {
+  for (const limit of [4, 64]) {
+    const { root, service } = await fixture(limit);
+    try {
+      const { receiptId, receiptPath, receipt } = await searchAndRead(
+        root,
+        service,
+        'payroll'
+      );
+      receipt.returned[0].end = payroll.length;
+      await writeFile(receiptPath, JSON.stringify(redigest(receipt)));
+      await service.verifyReceipt(receiptId);
+      receipt.returned[0].end -= 1;
+      await writeFile(receiptPath, JSON.stringify(redigest(receipt)));
+      await assert.rejects(service.verifyReceipt(receiptId), /not valid UTF-8/);
+      for (const end of [undefined, null, 0, '4']) {
+        if (end === undefined) delete receipt.returned[0].end;
+        else receipt.returned[0].end = end;
+        await writeFile(receiptPath, JSON.stringify(redigest(receipt)));
+        await assert.rejects(
+          service.verifyReceipt(receiptId),
+          /invalid evidence range/
+        );
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });
 
