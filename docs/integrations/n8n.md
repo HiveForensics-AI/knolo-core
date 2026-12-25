@@ -62,6 +62,9 @@ an `er_` receipt and attaches that receipt as `receipt`. `ok` on evaluate is
 true only for `SATISFIED`. `SATISFIED` means evidence requirements were met.
 It does not mean a claim is proven. An IF node can branch on `{{ $json.ok }}`.
 The example is [kar-branch.json](../../examples/n8n/kar-branch.json).
+It uses the npm node type. A node from `N8N_CUSTOM_EXTENSIONS` has the type
+`CUSTOM.knolo`, so first follow the
+[example README](../../examples/n8n/README.md).
 
 Cortex Verify checks a trace from the Trace parameter or the item fields
 `trace` or `answer`. `ok` true and `status` `verified` mean the trace matches

@@ -214,6 +214,25 @@ test('the node describes a read-only Knolo tool', () => {
   }
 });
 
+test('the example workflow names the npm type and the README the checkout type', async () => {
+  const root = new URL('../../../', import.meta.url);
+  const read = (file) => readFile(new URL(file, root), 'utf8');
+  const { name } = new Knolo().description;
+  const pkg = JSON.parse(await read('packages/n8n-nodes-knolo/package.json'));
+  const workflow = await read('examples/n8n/kar-branch.json');
+  const types = (text) => JSON.parse(text).nodes.map((node) => node.type);
+  assert.ok(types(workflow).includes(`${pkg.name}.${name}`));
+
+  // n8n registers a node from N8N_CUSTOM_EXTENSIONS in the CUSTOM package.
+  const readme = await read('examples/n8n/README.md');
+  const command = /^sed 's\/(.+)\/(.+)\/' examples\/n8n\/kar-branch\.json/m;
+  const [, from, to] = readme.match(command) ?? [];
+  assert.ok(from, 'the README changes the node type for a checkout');
+  const custom = types(workflow.replace(new RegExp(from), to));
+  assert.ok(custom.includes(`CUSTOM.${name}`));
+  assert.equal(custom.includes(`${pkg.name}.${name}`), false);
+});
+
 test('require of the tools module needs Node 22.12, or Node 20.19 in CI', () => {
   assert.equal(canRequireKnoloModules('20.18.0'), false);
   assert.equal(canRequireKnoloModules('20.19.0'), true);
