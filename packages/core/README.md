@@ -111,6 +111,10 @@ tx.addObject({
 const next = tx.commit();
 ```
 
+When building a V5 image with `createKnowledgeImageV5`, omit each object's
+`id` to let the builder derive it from the kind, bytes and metadata. Supplying
+an ID does not skip that calculation: the builder rejects mismatches.
+
 Concurrent writers, stale-lock recovery, and model/tool execution remain
 intentionally deferred. Durable run journals, checkpointing, query indexes,
 query history, synchronization, and conflict merging are bounded V5 foundation

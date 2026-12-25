@@ -269,20 +269,12 @@ export function createKnowledgeImageV5(
       : [];
   const newObjects = options.objects.map((input) => {
     const bytes = new Uint8Array(input.bytes);
-    const body = {
-      kind: input.kind,
-      bytes,
-      meta: input.meta as unknown as CborValue,
-    } as CborValue;
-    const id = input.id ?? digestDomain('object', canonicalCbor(body));
-    if (id !== digestDomain('object', canonicalCbor(body)))
+    const body = { kind: input.kind, bytes, meta: input.meta };
+    const suppliedId = input.id;
+    const id = knowledgeObjectIdV1(body);
+    if (suppliedId != null && suppliedId !== id)
       throw new Error('Object id does not match canonical payload.');
-    return {
-      id,
-      kind: input.kind,
-      bytes,
-      meta: input.meta,
-    } satisfies KnowledgeObjectV1;
+    return { id, ...body } satisfies KnowledgeObjectV1;
   });
   const objectById = new Map<string, KnowledgeObjectV1>();
   for (const object of base?.objects ?? [])

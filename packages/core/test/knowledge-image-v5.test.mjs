@@ -10,6 +10,7 @@ import {
   V5_MAX_CBOR_DEPTH,
   digestDomain,
   inspectKnowledgeImageV5,
+  knowledgeObjectIdV1,
   migrateV4ToV5,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
@@ -47,6 +48,31 @@ test('V4 claims and agents migrate as traceable JSON objects', async () => {
   const image = mountKnowledgeImageV5(migration.image);
   assert.deepEqual(image.objects.map((object) => object.kind).sort(), ['agents', 'chunk', 'chunk', 'claims', 'metadata', 'source', 'source']);
   assert.equal(migration.receipt.stateRoot, 'sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059');
+});
+
+test('V5 creation does not encode an extra object payload when an ID is omitted', (t) => {
+  const objects = ['north', 'south'].map((route) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(`public timetable: ${route}`),
+    meta: { route: `route-${route}` },
+  }));
+  const supplied = objects.map((object) => ({ ...object, id: knowledgeObjectIdV1(object) }));
+  const encode = t.mock.method(TextEncoder.prototype, 'encode');
+  const payloadReads = () => encode.mock.calls.filter(
+    (call) => call.arguments[0] === 'route-north'
+  ).length;
+  const explicit = createKnowledgeImageV5({ objects: supplied });
+  const reads = payloadReads();
+  assert.ok(reads > 0);
+  encode.mock.resetCalls();
+  const implicit = createKnowledgeImageV5({ objects });
+  assert.equal(payloadReads(), reads);
+  assert.deepEqual(implicit.bytes, explicit.bytes);
+  assert.equal(implicit.stateRoot, explicit.stateRoot);
+  assert.throws(
+    () => createKnowledgeImageV5({ objects: [{ ...objects[0], id: supplied[1].id }] }),
+    /Object id does not match canonical payload/
+  );
 });
 
 test('V5 canonical CBOR and state roots are deterministic', () => {
