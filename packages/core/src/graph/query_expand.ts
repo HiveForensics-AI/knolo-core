@@ -52,9 +52,19 @@ export function expandQueryWithGraph(
   for (const [labelNorm, nodeId] of labelEntries) {
     if (qSet.has(labelNorm)) candidateNodeIds.add(nodeId);
   }
-  for (const token of [...qTokens].sort(compareCodeUnits)) {
+  // One or two letters ("a", "is", "v5") start too many unrelated labels, so
+  // such a word has to match together with the word next to it.
+  const prefixes = qTokens.map((term, i) => {
+    if (qTokens.length === 1 || !/^[a-z0-9-]{1,2}$/.test(term)) return term;
+    return i + 1 < qTokens.length
+      ? `${term} ${qTokens[i + 1]}`
+      : `${qTokens[i - 1]} ${term}`;
+  });
+  // The longest prefix is the most specific one, so it is looked up first.
+  prefixes.sort((a, b) => b.length - a.length || compareCodeUnits(a, b));
+  for (const prefix of prefixes) {
     for (const [labelNorm, nodeId] of labelEntries) {
-      if (labelNorm.startsWith(token)) candidateNodeIds.add(nodeId);
+      if (labelNorm.startsWith(prefix)) candidateNodeIds.add(nodeId);
       if (candidateNodeIds.size >= maxExtraTerms * 4) break;
     }
     if (candidateNodeIds.size >= maxExtraTerms * 4) break;
@@ -65,8 +75,8 @@ export function expandQueryWithGraph(
   const outIdx = rawOutIdx && typeof rawOutIdx === 'object' ? rawOutIdx : null;
   const extraTerms = new Set<string>();
 
-  const sortedNodeIds = [...candidateNodeIds].sort(compareCodeUnits);
-  for (const nodeId of sortedNodeIds) {
+  // In the order found: the best matches use the term limit first.
+  for (const nodeId of candidateNodeIds) {
     const rawEdgeIds =
       outIdx !== null && hasOwn(outIdx, nodeId) ? outIdx[nodeId] : undefined;
     const edgeIds: string[] = [];
