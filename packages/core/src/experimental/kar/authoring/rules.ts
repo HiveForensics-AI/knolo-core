@@ -361,7 +361,9 @@ function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number, di
   const template = rule.pattern ?? '';
   const hits: Hit[] = [];
   const headingAt = rule.headingContext ? headingCursor(evidence.text) : null;
-  for (const sentence of boundedSentences(evidence.text)) {
+  for (const sentence of clauseSentences(evidence.text, rule.excludePattern)) {
+    // A line that matches on its own stays the match, also when its sentence goes on.
+    if ((hits[hits.length - 1]?.start ?? -1) >= sentence.start) continue;
     const parsed = parseClause(template, sentence.text);
     if (!parsed) continue;
     if (rule.modal && parsed.modal !== rule.modal) continue;
@@ -376,6 +378,39 @@ function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number, di
     hits.length = cap;
   }
   return hits;
+}
+
+/** The sentences of each line, and after them the sentence that they are a part of when it goes over a line break. */
+function clauseSentences(text: string, excludePattern?: string): Array<{ start: number; end: number; text: string }> {
+  const sentences = boundedSentences(text);
+  // Both readings stop at the same place, also when the sentence limit ends the first one.
+  const last = sentences[sentences.length - 1]?.end ?? 0;
+  for (const joined of boundedSentences(joinWrappedLines(text))) {
+    if (joined.start >= last) break;
+    const original = text.slice(joined.start, joined.end);
+    if (!original.includes('\n')) continue;
+    if (excludePattern && joined.text.replace(/\s+/g, ' ').includes(excludePattern)) continue;
+    sentences.push({ ...joined, text: original });
+  }
+  return sentences.sort((left, right) => left.end - right.end);
+}
+
+// Headings, table rows, quotes, code fences, and rules. A list item can go on in the next line.
+const BLOCK_LINE = /^\s*(?:#{1,6}\s|>|```|~~~|[-=*_]{3,}\s*$)|\|/;
+const LIST_ITEM = /^\s*(?:[-*+]|(?:\d{1,9}|[A-Za-z])[.)]|\([A-Za-z0-9]{1,4}\))\s/;
+
+/** Turns the line breaks inside a paragraph into spaces. The offsets stay the same. */
+function joinWrappedLines(text: string): string {
+  let fenced = false;
+  let paragraph = false;
+  const joined = text.split('\n').map((line) => {
+    const block = line.trim().length === 0 || BLOCK_LINE.test(line);
+    const gap = paragraph && !block && !LIST_ITEM.test(line) ? ' ' : '\n';
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
+    paragraph = !fenced && !block;
+    return gap + line;
+  });
+  return joined.join('').slice(1);
 }
 
 function boundedSentences(text: string): Array<{ start: number; end: number; text: string }> {
