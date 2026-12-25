@@ -429,28 +429,68 @@ fn parse_f64_field(json: &str, key: &str) -> Option<f64> {
 
 fn normalize_filter(values: Option<&Vec<String>>) -> HashSet<String> {
     values
-        .map(|arr| arr.iter().map(|s| normalize(s)).collect::<HashSet<_>>())
+        .map(|arr| {
+            arr.iter()
+                .map(|s| normalize(s))
+                .filter(|s| !s.is_empty())
+                .collect::<HashSet<_>>()
+        })
         .unwrap_or_default()
 }
 
-fn normalize(s: &str) -> String {
-    s.to_lowercase().trim().to_string()
+/// JavaScript `\s`, which the TypeScript `normalize()` preserves.
+fn is_js_whitespace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t' | '\n'
+            | '\u{b}'
+            | '\u{c}'
+            | '\r'
+            | ' '
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
 }
 
+/// Match the TypeScript core `normalize()` in packages/core/src/tokenize.ts:
+/// NFKD decomposition, combining-mark stripping, lowercasing, then every
+/// character that is not a letter, number, whitespace, or hyphen becomes a
+/// space. Packs are built by the TypeScript core, so the Rust query side
+/// must derive the same terms (e.g. "café" -> "cafe", "well-known" stays
+/// one token) or those lexicon entries can never match.
+fn normalize(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let folded: String = s
+        .nfkd()
+        .filter(|ch| !unicode_normalization::char::is_combining_mark(*ch))
+        .collect();
+    folded
+        .to_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || is_js_whitespace(ch) {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
+/// Split normalized text on whitespace, like the TypeScript `tokenize()`.
 fn tokenize(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            cur.push(ch.to_ascii_lowercase());
-        } else if !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+    normalize(text)
+        .split(is_js_whitespace)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn compact(s: &str) -> String {
