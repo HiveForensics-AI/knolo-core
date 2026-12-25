@@ -21,12 +21,13 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
-    this.endpoint = (opts.endpoint ?? 'http://localhost:11434').replace(
-      /\/$/u,
-      ''
-    );
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
+    const modelId = opts.modelId ?? 'qwen3-embedding:4b';
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('Ollama modelId must be a non-empty string.');
+    }
+    this.modelId = modelId;
+    this.endpoint = validateEndpoint(opts.endpoint ?? 'http://localhost:11434');
+    this.timeoutMs = validateTimeoutMs(opts.timeoutMs ?? 30_000);
     this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
     this.dimensions =
       opts.dimensions === undefined
@@ -206,6 +207,50 @@ export type { OllamaCegProposalRequest } from './ceg-producer.js';
 function validatePositiveInteger(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Ollama ${name} must be a positive safe integer.`);
+  }
+  return value;
+}
+
+// Same endpoint rules as the CEG producer in this package: an http(s) base
+// URL with no credentials, query, or hash, so appending '/api/embed' cannot
+// produce a malformed or credential-bearing request URL.
+function validateEndpoint(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      'Ollama endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
+  }
+  return raw.replace(/\/+$/u, '');
+}
+
+function validateTimeoutMs(value: number): number {
+  // setTimeout silently clamps NaN, non-positive, and >2^31-1 delays to
+  // ~1ms, which would abort every request instead of timing out as asked.
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > 2_147_483_647
+  ) {
+    throw new Error(
+      'Ollama timeoutMs must be a positive finite number no greater than 2147483647.'
+    );
   }
   return value;
 }
