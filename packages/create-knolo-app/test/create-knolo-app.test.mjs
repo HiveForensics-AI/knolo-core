@@ -190,6 +190,18 @@ test(
   }
 );
 
+test('the template asks for a supported Next.js release', () => {
+  const template = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../template/package.json'
+  );
+  const { dependencies, engines } = JSON.parse(readFileSync(template, 'utf8'));
+  // Next.js 14 has been out of support since October 2025.
+  assert.ok(Number(/^\^(\d+)\./.exec(dependencies.next)[1]) >= 16);
+  assert.equal(dependencies['react-dom'], dependencies.react);
+  assert.equal(engines.node, '>=20.9.0');
+});
+
 test('scaffolded chat route answers from a pack on disk', async () => {
   const { buildPack } = await import('@knolo/core');
   const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-route-'));
