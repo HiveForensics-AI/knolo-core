@@ -160,6 +160,11 @@ operational guides for Knolo.
 - [Langflow](integrations/langflow.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.6` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
+- [Pipecat](integrations/pipecat.md) — a voice pipeline that searches through
+  published `@knolo/mcp@0.2.6` over stdio. The model reads the excerpt. The
+  client receives the receipt id, object id, and state root just before the
+  answer. A Python smoke runs the pipeline offline. Knolo does not call a
+  model. A receipt is an integrity check.
 - [Dify](integrations/dify.md) — Dify 1.19.0 registers an MCP server by
   an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.6`
   over stdio. Knolo does not call a model. A search returns a query
