@@ -412,6 +412,10 @@ export function importClaimGraph(
   const relations: CegSourceV1['relations'] = [];
   const evidence: CegSourceV1['evidence'] = {};
   const bindings: CegSourceV1['bindings'] = [];
+  // A ClaimGraph has one edge per document, so the same claim in two documents
+  // is two edges. CEG Source rejects repeated relations and bindings.
+  const relationKeys = new Set<string>();
+  const bindingKeys = new Set<string>();
   let unmappedEvidence = 0;
   for (const edge of edges) {
     if (!isRecord(edge)) {
@@ -449,7 +453,11 @@ export function importClaimGraph(
       );
       continue;
     }
-    relations.push({ from, type: p, to });
+    const relationKey = JSON.stringify([from, p, to]);
+    if (!relationKeys.has(relationKey)) {
+      relationKeys.add(relationKey);
+      relations.push({ from, type: p, to });
+    }
     if (Array.isArray(rawEdgeEvidence)) {
       const snappedEdgeEvidence = snapshotDenseArray(rawEdgeEvidence);
       if (snappedEdgeEvidence === null) {
@@ -497,6 +505,9 @@ export function importClaimGraph(
           }
           const alias = `block-${key}`;
           evidence[alias] = selector;
+          const bindingKey = JSON.stringify([to, alias]);
+          if (bindingKeys.has(bindingKey)) continue;
+          bindingKeys.add(bindingKey);
           bindings.push({
             concept: to,
             evidence: alias,

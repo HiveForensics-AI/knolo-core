@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createKnowledgeImageV5 } from '../dist/index.js';
+import { buildClaimGraph, createKnowledgeImageV5 } from '../dist/index.js';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
 import { createKarSession, evaluateKar } from '../dist/experimental/kar/index.js';
 import {
@@ -251,6 +251,33 @@ test('claim graph import does not invent KAR relations', () => {
   assert.deepEqual(imported.source.relations, [{ from: 'contract', type: 'related', to: 'cancel' }]);
   assert.equal(imported.source.bindings.length, 0);
   assert.equal(JSON.stringify(imported.source).includes('prohibits'), false);
+});
+
+test('claim graph import compiles when documents repeat a claim', () => {
+  const documents = [
+    { text: 'Paris is a city. See the [Refund policy](https://example.com/refunds).', meta: { source: 'a.md' } },
+    { text: 'Read the [Refund policy](https://example.com/refunds) first.', meta: { source: 'b.md' } },
+    { text: 'Cairo is a city. Rome is a city.', meta: { source: 'c.md' } },
+  ];
+  const claim = buildClaimGraph(documents.map(({ text }) => ({ text })));
+  const idOf = (label) => claim.nodes.find((node) => node.label === label).id;
+  const link = { from: idOf('refund policy'), type: 'ref', to: idOf('https example com refunds') };
+  const city = idOf('a city');
+  // Two documents contain the link, so the claim graph has two edges for it.
+  assert.equal(claim.edges.filter((edge) => edge.from === link.from).length, 2);
+
+  const imported = importClaimGraph(claim, {
+    blockEvidence: { 0: { source: 'a.md' }, 1: { source: 'b.md' }, 2: { source: 'c.md' } },
+  });
+  assert.equal(imported.ok, true);
+  assert.deepEqual(imported.source.relations.filter((relation) => relation.from === link.from), [link]);
+  // Every document that states a claim still gives one binding for its concept.
+  assert.deepEqual(
+    imported.source.bindings.map((binding) => [binding.concept, binding.evidence]).sort(),
+    [[city, 'block-0'], [city, 'block-2'], [link.to, 'block-0'], [link.to, 'block-1']].sort(),
+  );
+  const compiled = compileCegSource({ source: imported.source, image: imageFrom(documents).bytes });
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
 });
 
 test('json import requires an explicit mapping', () => {
