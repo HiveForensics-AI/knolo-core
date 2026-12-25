@@ -152,6 +152,10 @@ EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
+For `ORDER BY` on text fields, V5 compares normalized UTF-8 bytes, not the
+host locale's sort order. Each row reuses its encoded key for the duration
+of the sort. Missing values stay last in both directions.
+
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
