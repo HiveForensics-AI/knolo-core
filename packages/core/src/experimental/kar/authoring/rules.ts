@@ -339,10 +339,18 @@ function matchRegex(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
   return hits;
 }
 
-/** Extends a date cue to its first date, in or after the cue. False when there is none. */
+/**
+ * A stop before a word that starts with a capital or has no case. The stop in
+ * "Jan. 1", "Sec. 4", or "a.m. Eastern" does not end a sentence.
+ */
+const SENTENCE_END = /[。！？]|(?<![^\p{L}]\p{L})[.!?]["')\]”’]*\s+(?=[^\p{L}\d]{0,8}[\p{Lu}\p{Lo}])/u;
+
+/** Extends a date cue to the first date in or after it, in the same sentence. False when there is none. */
 function captureDate(hit: Hit, limits: ProducerLimits): boolean {
   if (hit.rule.kind !== 'date' && !hit.rule.dateField) return true;
-  const found = findDate(hit.evidence.text, hit.start, hit.end - hit.start + limits.maxSpanLength);
+  const rest = hit.evidence.text.slice(hit.end, hit.end + limits.maxSpanLength);
+  const stop = rest.search(SENTENCE_END);
+  const found = findDate(hit.evidence.text, hit.start, hit.end - hit.start + (stop < 0 ? rest.length : stop));
   if (!found) return false;
   hit.date = found.date;
   hit.end = Math.max(hit.end, found.end);

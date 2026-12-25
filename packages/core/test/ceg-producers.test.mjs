@@ -314,6 +314,27 @@ test('a regex date rule captures its date like an exact one', () => {
   });
 });
 
+test('a date cue does not take a date from another sentence', () => {
+  const window = (text) => {
+    const result = runRuleProducer({
+      pack: domain('contracts').pack,
+      image: imageFrom('ceg-producers', [{ source: 'lease.md', text: `The tenant may terminate this lease. ${text}` }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const [binding] = result.run.fragment.bindings;
+    return [binding.validFrom, binding.validUntil, ...result.run.diagnostics.map((item) => item.code)];
+  };
+  const missing = 'CEG_PRODUCER_INCOMPLETE_REFERENCE';
+  assert.deepEqual(window('It stays in force until either party ends it. Last reviewed on 2024-01-05.'), [undefined, undefined, missing]);
+  assert.deepEqual(window('It needs effective notice.\n\n## Signatures\n\nSigned on 2024-01-05.'), [undefined, undefined, missing]);
+  assert.deepEqual(window('It is effective 2026-01-01 until further notice. Next review: 2027-03-01.'), ['2026-01-01', undefined, missing]);
+
+  const stated = ['2026-01-01', '2026-12-31'];
+  assert.deepEqual(window('It is effective 2026-01-01 and runs until 2026-12-31. Signed on 2025-11-20.'), stated);
+  assert.deepEqual(window('It is effective Jan. 1 (2026-01-01), 9 a.m. Eastern time,\r\nuntil the end of\r\n2026-12-31.'), stated);
+  assert.deepEqual(window('Date effective\n\n2026-01-01\n\nIn force until\n\n2026-12-31'), stated);
+});
+
 test('frozen domain pack roots stay put when policyClass is optional', () => {
   const frozen = {
     contracts: 'sha256-f691628a70e0a28b6ddec59b7803c5326f7a17deddeb3c67af39516c382e4d07',
