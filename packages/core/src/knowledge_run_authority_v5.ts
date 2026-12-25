@@ -266,3 +266,12 @@ function result(envelope: KnowledgeRunAuthorityEnvelopeV1): KnowledgeRunAuthorit
   return { valid: true, envelopeRoot: runAuthorityRootV1(envelope), issuer: envelope.issuer, subject: envelope.subject, runId: envelope.runId, runRoot: envelope.runRoot, imageStateRoot: envelope.imageStateRoot, ...(keyringRoot === undefined ? {} : { keyringRoot }) };
 }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
+
+/**
+ * The verifier refuses an envelope with such a field forever, so the signer
+ * must not sign it. The time of the check is the start of the validity.
+ */
+export function assertRunAuthorityEnvelopeFields(envelope: KnowledgeRunAuthorityEnvelopeV1): void {
+  const issuedAt = ownField(envelope, 'issuedAt');
+  validateAndSnapshotEnvelope({ ...envelope, signature: new Uint8Array(1) }, isNonNegativeSafeInt(issuedAt) ? issuedAt : 0);
+}

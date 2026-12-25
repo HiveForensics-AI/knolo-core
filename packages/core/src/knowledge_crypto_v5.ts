@@ -34,6 +34,7 @@ import type { KnowledgeImageV5, KnowledgePolicyV1 } from './knowledge_image_v5.j
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
 import {
+  assertRunAuthorityEnvelopeFields,
   runAuthorityPayloadV1,
   verifyKnowledgeRunAuthorityV5Async,
   type KnowledgeRunAuthorityEnvelopeV1,
@@ -504,6 +505,7 @@ export async function signKnowledgeRunAuthorityWithEd25519(envelope: KnowledgeRu
   const subtle = resolveSubtle(cryptoLike, 'signing');
   const snapped = snapshotOwnFields<KnowledgeRunAuthorityEnvelopeV1>(envelope, 'V5 run authority envelope');
   if (snapped.algorithm !== 'Ed25519') throw new Error('V5 run authority algorithm must be Ed25519 for this adapter.');
+  assertRunAuthorityEnvelopeFields(snapped);
   const payload = runAuthorityPayloadV1(snapped);
   const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
   return { ...snapped, signature: new Uint8Array(signature) };
