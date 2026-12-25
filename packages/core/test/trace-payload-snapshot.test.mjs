@@ -95,7 +95,7 @@ test('createTrace().push preserves own __proto__ keys safely and rejects circula
   );
 
   let deep = { leaf: 1 };
-  for (let i = 0; i < 40; i += 1) deep = { next: deep };
+  for (let i = 0; i < 1100; i += 1) deep = { next: deep };
   assert.throws(
     () => trace.push({ type: 'tool.executed', ts, agentId: 'support', result: deep }),
     /nesting depth/i
@@ -108,4 +108,58 @@ test('createTrace().push preserves own __proto__ keys safely and rejects circula
   });
   assert.throws(() => trace.push(throwingProxy), TypeError);
   assert.equal(trace.events.length, 1);
+});
+
+test('createTrace().push keeps a tool result with a long comment thread or syntax tree', () => {
+  const trace = createTrace();
+  const push = (output) =>
+    trace.push({
+      type: 'tool.executed',
+      ts: nowIso(),
+      agentId: 'support',
+      result: {
+        type: 'tool_result',
+        callId: 'c1',
+        tool: 'read',
+        ok: true,
+        output,
+      },
+    });
+
+  // Every reply adds two levels, the comment and its list of replies.
+  let thread = { author: 'ada', text: 'Fixed in 2.1.', replies: [] };
+  for (let i = 0; i < 40; i += 1) {
+    thread = { author: `user-${i}`, text: 'Any news?', replies: [thread] };
+  }
+  push(thread);
+  assert.deepEqual(trace.events[0].result.output, thread);
+
+  // The syntax tree of `a0 + a1 + ... + a300` is as deep as the sum is long.
+  let sum = { type: 'Identifier', name: 'a0' };
+  for (let i = 1; i <= 300; i += 1) {
+    const right = { type: 'Identifier', name: `a${i}` };
+    sum = { type: 'BinaryExpression', operator: '+', left: sum, right };
+  }
+  push(sum);
+  assert.deepEqual(trace.events[1].result.output, sum);
+
+  // The trace has its own copy at every level.
+  sum.left.left.right.name = 'changed';
+  assert.equal(trace.events[1].result.output.left.left.right.name, 'a298');
+
+  // A shared part is copied once, or this result would need 2^40 copies.
+  let shared = { name: 'root commit' };
+  for (let i = 0; i < 40; i += 1) shared = { parents: [shared, shared] };
+  push(shared);
+  const { parents } = trace.events[2].result.output;
+  assert.notEqual(parents[0], shared.parents[0]);
+  assert.equal(parents[0], parents[1]);
+
+  // The depth limit still counts every level below a shared part.
+  const chain = (end) => {
+    for (let i = 0; i < 600; i += 1) end = { next: end };
+    return end;
+  };
+  const tail = chain('end');
+  assert.throws(() => push([tail, chain(tail)]), /nesting depth/i);
 });
