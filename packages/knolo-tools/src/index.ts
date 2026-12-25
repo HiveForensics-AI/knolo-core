@@ -956,7 +956,12 @@ export class KnoloOpenClawService {
         code: failure.code,
         message: failure.message,
       };
-      outcome = { ok: false, code: failure.code };
+      // Core throws when a bound is hit before the search starts and returns
+      // the verdict when the search itself runs out. Record both the same way.
+      outcome =
+        failure.code === 'BOUND_EXCEEDED'
+          ? { status: 'BOUND_EXCEEDED', code: 'BOUND_EXCEEDED' }
+          : { ok: false, code: failure.code };
     }
     const receipt = await this.writeKiteReceipt(
       prepared,
