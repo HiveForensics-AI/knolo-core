@@ -1,0 +1,96 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "1872c6053501c91038ebb1162c2993c2c439328cab5b5d3889b31a2e7aae8452",
+    "stateRoot": "sha256-99b6e3b62090958570f93d9b77f2812cf3c62ccc4ef81e59c2a47696674de957"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_de2cb2304a8344d7a04218e1",
+    "createdAt": "2026-12-11T05:02:01.980Z",
+    "imageId": "skills",
+    "byteSha256": "1872c6053501c91038ebb1162c2993c2c439328cab5b5d3889b31a2e7aae8452",
+    "stateRoot": "sha256-99b6e3b62090958570f93d9b77f2812cf3c62ccc4ef81e59c2a47696674de957",
+    "query": "箱とばら個数の換算",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 7,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-99b6e3b62090958570f93d9b77f2812cf3c62ccc4ef81e59c2a47696674de957",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "箱とばら個数の換算",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-6de2b7f6889eb8f301a58d6be492137ce7fb8804708c8d0f94bf4ba2904bb5ea",
+      "hits": [
+        {
+          "objectId": "sha256-89714021f3837576cdbe596dfca046f719e1d3975b5f294bc0245554c524e5d1",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-99b63d652b80704a477764d616264c370c59284cce4ad93b5b15c1ecd7743fb7"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-99b6e3b62090958570f93d9b77f2812cf3c62ccc4ef81e59c2a47696674de957",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-6de2b7f6889eb8f301a58d6be492137ce7fb8804708c8d0f94bf4ba2904bb5ea",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-89714021f3837576cdbe596dfca046f719e1d3975b5f294bc0245554c524e5d1",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-96b617222904e4ad71c8455b81d2ec96f2a9455fb7ce28fca79881d41014e5f8"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-89714021f3837576cdbe596dfca046f719e1d3975b5f294bc0245554c524e5d1",
+        "start": 0,
+        "end": 795
+      }
+    ]
+  }
+}
