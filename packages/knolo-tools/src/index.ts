@@ -11,6 +11,7 @@ import {
 import * as path from 'node:path';
 import {
   canonicalCbor,
+  createKnowledgeImageV5,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   knowledgePolicyRootV5,
@@ -20,6 +21,7 @@ import {
   verifyKnowledgeQueryResultV5,
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
+  type KnowledgeObjectV1,
   type KnowledgePolicyV1,
   type KnowledgeQueryPlanV1,
   type KnowledgeQueryResultV1,
@@ -541,7 +543,11 @@ export class KnoloOpenClawService {
         });
       }
     }
-    return { version: 1, hits, receipts };
+    return {
+      version: 1,
+      hits: rankAcrossImages(hits, mounts, query),
+      receipts,
+    };
   }
 
   async get(
@@ -1680,6 +1686,43 @@ function textQueryPlan(
       rank: 'relevance',
     },
   };
+}
+
+/**
+ * Each image ranks its own hits. To put the hits of several images into the
+ * same order, this runs the same ranking once more over only these hits. An
+ * object that is in two images keeps the order of the mounts.
+ */
+function rankAcrossImages(
+  hits: KnoloSearchHit[],
+  mounts: MountSnapshot[],
+  query: string
+): KnoloSearchHit[] {
+  if (new Set(hits.map((hit) => hit.imageId)).size < 2) return hits;
+  const found = new Set(hits.map((hit) => hit.objectId));
+  const objects = new Map<string, KnowledgeObjectV1>();
+  for (const mount of mounts)
+    for (const object of mount.image.objects)
+      if (found.has(object.id)) objects.set(object.id, object);
+  const image = createKnowledgeImageV5({
+    objects: Array.from(objects.values(), ({ kind, bytes, meta }) => ({
+      kind,
+      bytes,
+      meta,
+    })),
+  });
+  // Core refuses a plan with a limit over 1000. Hits after the first 1000 stay
+  // at the end, in the order of their own image.
+  const plan = textQueryPlan(query, Math.min(objects.size, 1000), 'any');
+  const rank = new Map(
+    queryKnowledgeImageV5(image, plan).hits.map((hit, index) => [
+      hit.objectId,
+      index,
+    ])
+  );
+  const rankOf = (hit: KnoloSearchHit): number =>
+    rank.get(hit.objectId) ?? rank.size;
+  return [...hits].sort((left, right) => rankOf(left) - rankOf(right));
 }
 
 function searchMatch(
