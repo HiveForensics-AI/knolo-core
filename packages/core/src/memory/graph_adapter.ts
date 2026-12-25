@@ -80,6 +80,15 @@ function memoryNodeLabel(id: string): string {
   return normalizeClaimLabel(`memory ${normalizedId}`);
 }
 
+function isNewerProvenance(
+  ts: number,
+  actor: string,
+  prev: { ts: number; actor: string }
+): boolean {
+  if (ts !== prev.ts) return ts > prev.ts;
+  return compareCodeUnits(actor, prev.actor) > 0;
+}
+
 function upsertNode(
   nodeOps: Map<string, ClaimNodeOp>,
   label: string,
@@ -88,7 +97,8 @@ function upsertNode(
 ): void {
   if (!label) return;
   const id = computeNodeId(label);
-  if (nodeOps.has(id)) return;
+  const prev = nodeOps.get(id);
+  if (prev && !isNewerProvenance(ts, actor, prev)) return;
   nodeOps.set(id, {
     op: 'upsert_node',
     id,
@@ -111,7 +121,8 @@ function upsertEdge(
   const from = computeNodeId(fromLabel);
   const to = computeNodeId(toLabel);
   const id = computeEdgeId(from, relation, to);
-  if (edgeOps.has(id)) return;
+  const prev = edgeOps.get(id);
+  if (prev && !isNewerProvenance(ts, actor, prev)) return;
 
   edgeOps.set(id, {
     op: 'add_edge',
