@@ -385,3 +385,29 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+def test_v5_eql_bool_and_int_scalars_are_distinct(image_bytes: bytes):
+    # Python True == 1 and False == 0, but the TypeScript reader compares
+    # scalars strictly: WHERE meta.count = true must not match count 1.
+    metas = [
+        {"name": "int-one", "count": 1, "flag": False},
+        {"name": "bool-true", "count": True, "flag": True},
+        {"name": "int-zero", "count": 0, "flag": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM note WHERE meta.count = true") == ["bool-true"]
+    assert run("FROM note WHERE meta.count = 1") == ["int-one"]
+    assert run("FROM note WHERE meta.flag = 0") == ["int-zero"]
+    assert run("FROM note WHERE meta.flag = false") == ["int-one"]
