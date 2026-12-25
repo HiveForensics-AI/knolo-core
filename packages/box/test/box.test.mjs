@@ -2162,6 +2162,42 @@ test('autoRebuild is off unless the config asks, and then status rebuilds once',
   }
 });
 
+test('missing-root checks scan skipped paths at most once per scope', async () => {
+  const { scopeMissingRoot, scopeRootsAllMissing } =
+    await import('../dist/sources.js');
+  const roots = Array.from({ length: 64 }, (_, i) => `docs/project-${i}`);
+  let reads = 0;
+  const skipped = roots.map((root) => ({
+    reason: 'missing-root',
+    get path() {
+      reads++;
+      return root;
+    },
+  }));
+  const corpus = { skipped };
+  assert.equal(scopeRootsAllMissing(roots, corpus), true);
+  assert.ok(
+    reads <= skipped.length,
+    `${reads} path reads for ${roots.length} roots`
+  );
+
+  reads = 0;
+  const present = roots.map((root) => `${root}/present`);
+  assert.equal(scopeMissingRoot(present, corpus), false);
+  assert.ok(
+    reads <= skipped.length,
+    `${reads} path reads for ${roots.length} roots`
+  );
+
+  skipped.push({ path: 'empty', reason: 'too-large' });
+  assert.equal(scopeMissingRoot(['empty'], corpus), false);
+  assert.equal(scopeMissingRoot(['empty', roots[0]], corpus), true);
+  assert.equal(scopeRootsAllMissing(['empty', roots[0]], corpus), false);
+  assert.equal(scopeRootsAllMissing([roots[0], roots[0]], corpus), true);
+  assert.equal(scopeMissingRoot([], corpus), true);
+  assert.equal(scopeRootsAllMissing([], corpus), true);
+});
+
 test('an unchanged empty scope is rebuilt once', async () => {
   const home = await tempHome();
   try {
