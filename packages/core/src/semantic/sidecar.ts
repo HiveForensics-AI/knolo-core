@@ -288,38 +288,47 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
   for (let i = 0; i < rawBlocksLen; i += 1) {
     if (!hasOwn(rawBlocks, i)) {
       throw new Error(
-        'Invalid semantic sidecar: blocks must not contain sparse holes.'
+        `Invalid semantic sidecar: blocks must not contain sparse holes. blocks[${i}] is missing.`
       );
     }
     const entry = rawBlocks[i];
     if (!isPlainObject(entry)) {
       throw new Error(
-        'Invalid semantic sidecar: each block entry must be a plain object.'
+        `Invalid semantic sidecar: each block entry must be a plain object. blocks[${i}] is not one.`
       );
     }
     const blockId = hasOwn(entry, 'blockId') ? entry.blockId : undefined;
     if (!isNonNegativeSafeInt(blockId) || seenIds.has(blockId)) {
       throw new Error(
-        'Invalid semantic sidecar: blockId must be a unique non-negative safe integer.'
+        `Invalid semantic sidecar: blockId must be a unique non-negative safe integer. ${
+          isNonNegativeSafeInt(blockId)
+            ? `blocks[${i}] uses ${blockId} again.`
+            : `blocks[${i}].blockId is not one.`
+        }`
       );
     }
     const rawVector = hasOwn(entry, 'vector') ? entry.vector : undefined;
-    if (!isArray(rawVector) || rawVector.length !== dimension) {
+    const vectorLength = isArray(rawVector) ? rawVector.length : undefined;
+    if (!isArray(rawVector) || vectorLength !== dimension) {
       throw new Error(
-        'Invalid semantic sidecar: vector must be an array matching dimension.'
+        `Invalid semantic sidecar: vector must be an array matching dimension. blocks[${i}].vector ${vectorProblem(rawVector, vectorLength, dimension)}`
       );
     }
     const vector: number[] = new Array(dimension);
     for (let j = 0; j < dimension; j += 1) {
       if (!hasOwn(rawVector, j)) {
         throw new Error(
-          'Invalid semantic sidecar: vector must not contain sparse holes.'
+          `Invalid semantic sidecar: vector must not contain sparse holes. blocks[${i}].vector[${j}] is missing.`
         );
       }
       const coord = rawVector[j];
       if (typeof coord !== 'number' || !Number.isFinite(coord)) {
         throw new Error(
-          'Invalid semantic sidecar: vector entries must be finite numbers.'
+          `Invalid semantic sidecar: vector entries must be finite numbers. blocks[${i}].vector[${j}] is ${
+            typeof coord === 'number' || coord === null
+              ? String(coord)
+              : `a value of type ${typeof coord}`
+          }.`
         );
       }
       vector[j] = coord === 0 ? 0 : coord;
@@ -336,6 +345,27 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
     createdAt,
     blocks,
   };
+}
+
+function vectorProblem(
+  vector: unknown,
+  length: unknown,
+  dimension: number
+): string {
+  // A Proxy of an array may give any value as its length.
+  if (typeof length === 'number')
+    return `has ${length} entries, and dimension is ${dimension}.`;
+  if (vector === undefined) return 'is missing.';
+  // An embedding provider returns a Float32Array, and JSON has no such type.
+  let isTypedArray = false;
+  try {
+    isTypedArray = ArrayBuffer.isView(vector);
+  } catch {
+    // A value that cannot be inspected is not an array.
+  }
+  return isTypedArray
+    ? 'is a typed array. Use Array.from(vector).'
+    : 'is not an array.';
 }
 
 export function parseSidecar(raw: string): SemanticSidecar {
