@@ -373,3 +373,78 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+fn build_pack_with_meta(meta: &str) -> Vec<u8> {
+    let lexicon = b"[[\"alpha\",1]]";
+    let blocks = b"[{\"text\":\"alpha\",\"len\":1},{\"text\":\"beta\",\"len\":1}]";
+    let mut out = Vec::new();
+    push_section(&mut out, meta.as_bytes());
+    push_section(&mut out, lexicon);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    push_section(&mut out, blocks);
+    out
+}
+
+#[test]
+fn rejects_malformed_or_inconsistent_legacy_stats() {
+    // The old digit-scanning parsers dropped signs/quotes/fractions:
+    // docs:-1 mounted as 1, avgBlockLen:-2.5 as 2.5, docs:null borrowed
+    // stats.blocks, and stats.blocks was never checked against the
+    // actual block count (2 in this pack), which TS and Python both do.
+    let bad_stats = [
+        "{\"docs\":-1,\"blocks\":2,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":\"2\",\"blocks\":2,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":1.5,\"blocks\":2,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":null,\"blocks\":2,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":-2,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":\"2\",\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":2.5,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":3,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":1,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":0,\"terms\":4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":-4,\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":\"4\",\"avgBlockLen\":1.0}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":-2.5}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":\"2.5\"}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":true}",
+        "{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":1e999}",
+    ];
+    for stats in bad_stats {
+        let meta = format!("{{\"version\":3,\"stats\":{stats}}}");
+        assert!(
+            mount_pack_from_bytes(&build_pack_with_meta(&meta)).is_err(),
+            "stats {stats} must be rejected"
+        );
+    }
+    // stats must be an object holding the counts; top-level lookalikes
+    // must not be borrowed.
+    for meta in [
+        "{\"version\":3,\"stats\":7,\"docs\":2,\"blocks\":2,\"terms\":4}",
+        "{\"version\":3,\"docs\":2,\"blocks\":2,\"terms\":4}",
+    ] {
+        assert!(
+            mount_pack_from_bytes(&build_pack_with_meta(meta)).is_err(),
+            "meta {meta} must be rejected"
+        );
+    }
+
+    let meta = "{\"version\":3,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":2.5}}";
+    let pack = mount_pack_from_bytes(&build_pack_with_meta(meta)).expect("valid stats");
+    assert_eq!(pack.meta.stats.docs, 2);
+    assert_eq!(pack.meta.stats.avg_block_len, Some(2.5));
+
+    // avgBlockLen is optional; absent or null means None (Python parity).
+    for stats in [
+        "{\"docs\":0,\"blocks\":2,\"terms\":4}",
+        "{\"docs\":0,\"blocks\":2,\"terms\":4,\"avgBlockLen\":null}",
+    ] {
+        let meta = format!("{{\"version\":3,\"stats\":{stats}}}");
+        let pack = mount_pack_from_bytes(&build_pack_with_meta(&meta)).expect("avg optional");
+        assert_eq!(pack.meta.stats.avg_block_len, None);
+    }
+    // Integral-valued numbers and JSON whitespace are valid.
+    let meta = "{\"version\":3,\"stats\": {\"docs\": 2.0, \"blocks\": 2, \"terms\": 4, \"avgBlockLen\": 2}}";
+    let pack = mount_pack_from_bytes(&build_pack_with_meta(meta)).expect("spaced stats");
+    assert_eq!(pack.meta.stats.docs, 2);
+    assert_eq!(pack.meta.stats.avg_block_len, Some(2.0));
+}
