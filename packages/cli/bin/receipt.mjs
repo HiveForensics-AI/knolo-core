@@ -362,12 +362,11 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+  const report = await verifyBundleImage(bundle, flags.pack, 'verify', {
     cwd,
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -402,16 +401,7 @@ async function citeBundle(args, options) {
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
-  const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
-    cwd,
-    homeDir,
-    core,
-  });
-  try {
-    core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  } catch (error) {
-    throw new Error(`${messageOf(error)} Nothing was written.`);
-  }
+  await verifyBundleImage(bundle, flags.pack, 'cite', { cwd, homeDir, core });
   const reference = bundle?.pack?.reference;
   const answer = {
     version: ANSWER_VERSION,
@@ -430,7 +420,7 @@ async function citeBundle(args, options) {
   return answer;
 }
 
-async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+async function verifyBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   const resolved = await resolvePack(spec, cwd, homeDir, action);
   if (
     bundle?.pack?.reference &&
@@ -450,22 +440,22 @@ async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
     }
     throw error;
   }
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
+  if (resolved.sha256 && resolved.sha256 !== digest(bytes)) {
     throw new Error('Image bytes do not match the lockfile pin.');
   }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
+  let report;
+  try {
+    report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  } catch (error) {
+    if (action === 'cite') {
+      throw new Error(`${messageOf(error)} Nothing was written.`);
     }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
+    throw error;
   }
-  return bytes;
+  if (resolved.stateRoot && report.stateRoot !== resolved.stateRoot) {
+    throw new Error('Image stateRoot does not match the lockfile pin.');
+  }
+  return report;
 }
 
 async function resolvePack(spec, cwd, homeDir, action) {
@@ -572,10 +562,7 @@ function redactReceipt(receipt) {
 }
 
 function requiredCore(core) {
-  if (
-    typeof core?.verifyKnoloReceiptBundleV1 !== 'function' ||
-    typeof core?.mountKnowledgeImageV5 !== 'function'
-  ) {
+  if (typeof core?.verifyKnoloReceiptBundleV1 !== 'function') {
     throw new Error('Could not load @knolo/core for the receipt check.');
   }
   return core;
