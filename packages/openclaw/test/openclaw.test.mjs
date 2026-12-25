@@ -248,11 +248,11 @@ test('invalid UTF-8 evidence and a byte range starting inside a code point fail 
 
 test('an excerpt limit trims only a final incomplete UTF-8 code point', async () => {
   const { image, service } = await fixture({
-    maxExcerptBytes: 3,
+    maxExcerptBytes: 5,
     objects: [
       {
         kind: 'chunk',
-        bytes: encoder.encode('éé'),
+        bytes: encoder.encode('ééé'),
         meta: { namespace: 'support' },
       },
     ],
@@ -265,9 +265,9 @@ test('an excerpt limit trims only a final incomplete UTF-8 code point', async ()
     },
     caller()
   );
-  assert.equal(result.content, 'é');
+  assert.equal(result.content, 'éé');
   assert.equal(result.start, 0);
-  assert.equal(result.end, 2);
+  assert.equal(result.end, 4);
 });
 
 test('tool factories use the host memory audience and recheck its authority', async () => {
