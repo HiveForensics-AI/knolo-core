@@ -21,6 +21,8 @@ export type KnoLoDocumentMetadata =
       source: null;
       namespace: null;
       compatibility: 'knowledge-image-v5';
+      /** `partial` when no passage has every topic word of the query. */
+      match: 'all' | 'partial';
       v5Query: Pick<
         KnowledgeQueryResultV1,
         'version' | 'stateRoot' | 'planRoot' | 'resultRoot'
