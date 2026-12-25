@@ -195,7 +195,7 @@ export function computeReflexTeacherRecordRootV1(
       teacherOutput: record.teacherOutput,
       sourceIds: [...(record.sourceIds ?? [])].sort(compareBytes),
       accepted: record.accepted ?? true,
-      provenance: record.provenance,
+      provenance: { ...record.provenance },
     } as never)
   );
 }
@@ -224,71 +224,7 @@ export function computeReflexExtractionRootV1(
 export function validateReflexTeacherRecordV1(
   record: unknown
 ): asserts record is ReflexTeacherRecordV1 {
-  if (!record || typeof record !== 'object' || Array.isArray(record))
-    throw new Error('Invalid Reflex teacher record.');
-  const value = record as Record<string, unknown>;
-  if (value.schema !== 'knolo.reflex.teacher-record/v1')
-    throw new Error('Invalid Reflex teacher record schema.');
-  for (const field of ['id', 'family', 'query', 'teacherOutput']) {
-    if (typeof value[field] !== 'string' || !value[field].trim())
-      throw new Error(`Teacher record ${field} is required.`);
-  }
-  if (value.accepted !== undefined && typeof value.accepted !== 'boolean')
-    throw new Error('Teacher record accepted must be boolean.');
-  if (
-    value.sourceIds !== undefined &&
-    (!Array.isArray(value.sourceIds) ||
-      value.sourceIds.some(
-        (id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id)
-      ))
-  )
-    throw new Error('Teacher record sourceIds are invalid.');
-  const provenance = value.provenance;
-  if (
-    !provenance ||
-    typeof provenance !== 'object' ||
-    Array.isArray(provenance)
-  )
-    throw new Error('Teacher record provenance is required.');
-  const provenanceValue = provenance as Record<string, unknown>;
-  for (const field of [
-    'teacherModelId',
-    'teacherRevision',
-    'promptContractDigest',
-    'extractorId',
-    'extractorRevision',
-    'extractionContractDigest',
-    'judgeId',
-    'judgeRevision',
-  ]) {
-    if (
-      typeof provenanceValue[field] !== 'string' ||
-      !provenanceValue[field].trim()
-    )
-      throw new Error(`Teacher provenance ${field} is required.`);
-  }
-  if (
-    !['train', 'calibration', 'development', 'test'].includes(
-      provenanceValue.datasetSplit as string
-    )
-  )
-    throw new Error('Teacher provenance datasetSplit is invalid.');
-  for (const field of ['promptContractDigest', 'extractionContractDigest']) {
-    if (!DIGEST_PATTERN.test(provenanceValue[field] as string))
-      throw new Error(`Teacher provenance ${field} must be a digest.`);
-  }
-  if (value.recordRoot !== undefined) {
-    if (
-      typeof value.recordRoot !== 'string' ||
-      !DIGEST_PATTERN.test(value.recordRoot)
-    )
-      throw new Error('Teacher record root is invalid.');
-    const expected = computeReflexTeacherRecordRootV1(
-      value as unknown as Omit<ReflexTeacherRecordV1, 'recordRoot'>
-    );
-    if (value.recordRoot !== expected)
-      throw new Error('Teacher record root mismatch.');
-  }
+  snapshotReflexTeacherRecordV1(record);
 }
 
 /**
@@ -300,48 +236,47 @@ export async function distillReflexBehaviorV1(
   records: ReflexTeacherRecordV1[],
   config: ReflexDistillationConfigV1
 ): Promise<ReflexDistillationResultV1> {
-  if (
-    !config ||
-    typeof config.namespace !== 'string' ||
-    !config.namespace.trim()
-  )
+  if (!isObjectRecord(config))
     throw new Error('Reflex distillation namespace is required.');
-  if (typeof config.extractor !== 'function')
+  const namespace = ownValue(config, 'namespace');
+  if (typeof namespace !== 'string' || !namespace.trim())
+    throw new Error('Reflex distillation namespace is required.');
+  const extractor = ownValue(config, 'extractor');
+  if (typeof extractor !== 'function')
     throw new Error('Reflex distillation extractor is required.');
-  if (!Array.isArray(records))
-    throw new Error('Reflex teacher records are required.');
+  const rawRecords = snapshotDenseArray(
+    records,
+    'Reflex teacher records are required.',
+    'Reflex teacher records must not be sparse.'
+  );
+  const rawMaxClusterAtoms = ownValue(config, 'maxClusterAtoms');
+  const maxClusterAtoms =
+    rawMaxClusterAtoms === undefined ? 32 : rawMaxClusterAtoms;
+  if (
+    typeof maxClusterAtoms !== 'number' ||
+    !Number.isInteger(maxClusterAtoms) ||
+    maxClusterAtoms <= 0
+  )
+    throw new Error('Reflex distillation maxClusterAtoms must be positive.');
+  const outputSchema = ownValue(config, 'outputSchema') as
+    Record<string, unknown> | undefined;
+  const renderer = ownValue(config, 'renderer') as
+    typeof REFLEX_RENDERER_V1 | undefined;
 
-  const sortedRecords = records
-    .slice()
-    .sort((left, right) => compareBytes(left.id, right.id));
+  const snappedRecords: ReflexTeacherRecordV1[] = [];
   const recordIds = new Set<string>();
-  for (const record of sortedRecords) {
-    validateReflexTeacherRecordV1(record);
-    if (
-      !record ||
-      typeof record.id !== 'string' ||
-      !record.id.trim() ||
-      recordIds.has(record.id)
-    )
-      throw new Error(
-        `Invalid or duplicate teacher record ID: ${record?.id ?? ''}`
-      );
-    if (typeof record.family !== 'string' || !record.family.trim())
-      throw new Error(`Teacher record family is required: ${record.id}`);
-    if (typeof record.query !== 'string' || !record.query.trim())
-      throw new Error(`Teacher record query is required: ${record.id}`);
-    if (
-      typeof record.teacherOutput !== 'string' ||
-      !record.teacherOutput.trim()
-    )
-      throw new Error(`Teacher record output is required: ${record.id}`);
-    recordIds.add(record.id);
+  for (const rawRecord of rawRecords) {
+    const snapped = snapshotReflexTeacherRecordV1(rawRecord);
+    if (recordIds.has(snapped.id))
+      throw new Error(`Invalid or duplicate teacher record ID: ${snapped.id}`);
+    recordIds.add(snapped.id);
+    snappedRecords.push(snapped);
   }
+  const sortedRecords = snappedRecords.sort((left, right) =>
+    compareBytes(left.id, right.id)
+  );
 
   const atomsByKey = new Map<string, ReflexAtomV1>();
-  const maxClusterAtoms = config.maxClusterAtoms ?? 32;
-  if (!Number.isInteger(maxClusterAtoms) || maxClusterAtoms <= 0)
-    throw new Error('Reflex distillation maxClusterAtoms must be positive.');
   const clusters = new Map<
     string,
     {
@@ -366,7 +301,7 @@ export async function distillReflexBehaviorV1(
       });
       continue;
     }
-    const extracted = await config.extractor(record);
+    const extracted = await extractor(cloneTeacherRecord(record));
     if (!extracted || !Array.isArray(extracted.atoms)) {
       rejectedRecords.push({
         id: record.id,
@@ -377,11 +312,7 @@ export async function distillReflexBehaviorV1(
     const recordAtomKeys = new Set<string>();
     const normalizedAtoms: ReflexAtomV1[] = [];
     for (const atom of extracted.atoms) {
-      const normalized = normalizeAtom(
-        atom,
-        config.namespace,
-        record.sourceIds ?? []
-      );
+      const normalized = normalizeAtom(atom, namespace, record.sourceIds ?? []);
       const existing = atomsByKey.get(normalized.key);
       if (existing) {
         if (atomSignature(existing) !== atomSignature(normalized)) {
@@ -451,7 +382,7 @@ export async function distillReflexBehaviorV1(
       sourceIds: [...(record.sourceIds ?? [])].sort(compareBytes),
       accepted: true,
       clusterId,
-      provenance: record.provenance,
+      provenance: { ...record.provenance },
       teacherRecordRoot,
       extraction: normalizedExtraction,
       extractionRoot: computeReflexExtractionRootV1(
@@ -483,22 +414,22 @@ export async function distillReflexBehaviorV1(
       .sort(compareBytes);
     bundles.push({
       schema: REFLEX_SCHEMA_VERSIONS.bundle,
-      key: `${config.namespace}.${cluster.family}.cluster-${cluster.id.slice(7, 23)}`,
-      namespace: config.namespace,
+      key: `${namespace}.${cluster.family}.cluster-${cluster.id.slice(7, 23)}`,
+      namespace,
       requiredAtomKeys,
       triggerAtomKeys: triggerAtomKeys.length
         ? triggerAtomKeys
         : requiredAtomKeys.slice(),
       triggerMode: 'any',
-      outputSchema: config.outputSchema ?? { type: 'object' },
-      renderer: config.renderer ?? REFLEX_RENDERER_V1,
+      outputSchema: outputSchema ?? { type: 'object' },
+      renderer: renderer ?? REFLEX_RENDERER_V1,
     });
   }
   const distillationDigest = digestDomain(
     'reflex-distillation',
     canonicalCbor({
       version: 1,
-      namespace: config.namespace,
+      namespace,
       maxClusterAtoms,
       acceptedRecordIds,
       rejectedRecords,
@@ -562,7 +493,7 @@ export async function distillReflexFrozenExtractionsV1(
       teacherOutput: record.teacherOutput,
       sourceIds: record.sourceIds,
       accepted: true,
-      provenance: record.provenance,
+      provenance: { ...record.provenance },
       recordRoot: record.teacherRecordRoot,
     })),
     {
@@ -650,4 +581,161 @@ function compareBytes(left: string, right: string): number {
       return leftBytes[index] - rightBytes[index];
   }
   return leftBytes.length - rightBytes.length;
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownValue(value: Record<string, unknown>, key: string): unknown {
+  return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function snapshotDenseArray(
+  value: unknown,
+  nonArrayError: string,
+  sparseError: string
+): unknown[] {
+  if (!Array.isArray(value)) throw new Error(nonArrayError);
+  const length = value.length;
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0)
+  ) {
+    throw new Error(nonArrayError);
+  }
+  const out: unknown[] = [];
+  for (let index = 0; index < length; index++) {
+    if (!hasOwn(value, index)) throw new Error(sparseError);
+    out.push(value[index]);
+  }
+  if (value.length !== length) throw new Error(sparseError);
+  return out;
+}
+
+function snapshotReflexTeacherRecordV1(record: unknown): ReflexTeacherRecordV1 {
+  if (!isObjectRecord(record))
+    throw new Error('Invalid Reflex teacher record.');
+  const schema = ownValue(record, 'schema');
+  if (schema !== 'knolo.reflex.teacher-record/v1')
+    throw new Error('Invalid Reflex teacher record schema.');
+  const id = ownValue(record, 'id');
+  if (typeof id !== 'string' || !id.trim())
+    throw new Error('Teacher record id is required.');
+  const family = ownValue(record, 'family');
+  if (typeof family !== 'string' || !family.trim())
+    throw new Error('Teacher record family is required.');
+  const query = ownValue(record, 'query');
+  if (typeof query !== 'string' || !query.trim())
+    throw new Error('Teacher record query is required.');
+  const teacherOutput = ownValue(record, 'teacherOutput');
+  if (typeof teacherOutput !== 'string' || !teacherOutput.trim())
+    throw new Error('Teacher record teacherOutput is required.');
+  const accepted = ownValue(record, 'accepted');
+  if (accepted !== undefined && typeof accepted !== 'boolean')
+    throw new Error('Teacher record accepted must be boolean.');
+  const rawSourceIds = ownValue(record, 'sourceIds');
+  let sourceIds: string[] | undefined;
+  if (rawSourceIds !== undefined) {
+    const entries = snapshotDenseArray(
+      rawSourceIds,
+      'Teacher record sourceIds are invalid.',
+      'Teacher record sourceIds are invalid.'
+    );
+    sourceIds = entries.map((entry) => {
+      if (typeof entry !== 'string' || !DIGEST_PATTERN.test(entry))
+        throw new Error('Teacher record sourceIds are invalid.');
+      return entry;
+    });
+  }
+  const rawProvenance = ownValue(record, 'provenance');
+  if (!isObjectRecord(rawProvenance))
+    throw new Error('Teacher record provenance is required.');
+  const teacherModelId = ownValue(rawProvenance, 'teacherModelId');
+  const teacherRevision = ownValue(rawProvenance, 'teacherRevision');
+  const promptContractDigest = ownValue(rawProvenance, 'promptContractDigest');
+  const extractorId = ownValue(rawProvenance, 'extractorId');
+  const extractorRevision = ownValue(rawProvenance, 'extractorRevision');
+  const extractionContractDigest = ownValue(
+    rawProvenance,
+    'extractionContractDigest'
+  );
+  const judgeId = ownValue(rawProvenance, 'judgeId');
+  const judgeRevision = ownValue(rawProvenance, 'judgeRevision');
+  const datasetSplit = ownValue(rawProvenance, 'datasetSplit');
+  const provenanceFields: Array<[string, unknown]> = [
+    ['teacherModelId', teacherModelId],
+    ['teacherRevision', teacherRevision],
+    ['promptContractDigest', promptContractDigest],
+    ['extractorId', extractorId],
+    ['extractorRevision', extractorRevision],
+    ['extractionContractDigest', extractionContractDigest],
+    ['judgeId', judgeId],
+    ['judgeRevision', judgeRevision],
+  ];
+  for (const [field, fieldValue] of provenanceFields) {
+    if (typeof fieldValue !== 'string' || !fieldValue.trim())
+      throw new Error(`Teacher provenance ${field} is required.`);
+  }
+  if (
+    typeof datasetSplit !== 'string' ||
+    !['train', 'calibration', 'development', 'test'].includes(datasetSplit)
+  )
+    throw new Error('Teacher provenance datasetSplit is invalid.');
+  for (const [field, fieldValue] of [
+    ['promptContractDigest', promptContractDigest],
+    ['extractionContractDigest', extractionContractDigest],
+  ] as const) {
+    if (!DIGEST_PATTERN.test(fieldValue as string))
+      throw new Error(`Teacher provenance ${field} must be a digest.`);
+  }
+  const provenance: ReflexTeacherProvenanceV1 = {
+    teacherModelId: teacherModelId as string,
+    teacherRevision: teacherRevision as string,
+    promptContractDigest: promptContractDigest as string,
+    extractorId: extractorId as string,
+    extractorRevision: extractorRevision as string,
+    extractionContractDigest: extractionContractDigest as string,
+    judgeId: judgeId as string,
+    judgeRevision: judgeRevision as string,
+    datasetSplit: datasetSplit as ReflexTeacherProvenanceV1['datasetSplit'],
+  };
+  const snapshotBase: Omit<ReflexTeacherRecordV1, 'recordRoot'> = {
+    schema: 'knolo.reflex.teacher-record/v1',
+    id,
+    family,
+    query,
+    teacherOutput,
+    ...(sourceIds !== undefined ? { sourceIds } : {}),
+    ...(accepted !== undefined ? { accepted } : {}),
+    provenance,
+  };
+  const recordRoot = ownValue(record, 'recordRoot');
+  if (recordRoot !== undefined) {
+    if (typeof recordRoot !== 'string' || !DIGEST_PATTERN.test(recordRoot))
+      throw new Error('Teacher record root is invalid.');
+    const expected = computeReflexTeacherRecordRootV1(snapshotBase);
+    if (recordRoot !== expected)
+      throw new Error('Teacher record root mismatch.');
+    return { ...snapshotBase, recordRoot };
+  }
+  return snapshotBase;
+}
+
+function cloneTeacherRecord(
+  record: ReflexTeacherRecordV1
+): ReflexTeacherRecordV1 {
+  return {
+    ...record,
+    ...(record.sourceIds !== undefined
+      ? { sourceIds: record.sourceIds.slice() }
+      : {}),
+    provenance: { ...record.provenance },
+  };
 }
