@@ -41,7 +41,7 @@ const hostConfig = JSON.parse(
 assert.ok(Array.isArray(hostConfig.servers) && hostConfig.servers.length === 1);
 assert.equal(hostConfig.servers[0].key, 'knolo');
 assert.equal(hostConfig.servers[0].command, 'npx');
-assert.ok(hostConfig.servers[0].args.includes('@knolo/mcp@0.2.5'));
+assert.ok(hostConfig.servers[0].args.includes('@knolo/mcp@0.2.6'));
 
 // 2. Build a real V5 image, launch @knolo/mcp over stdio, search, export & verify receipt.
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'knolo-5ire-smoke-'));
