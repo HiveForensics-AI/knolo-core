@@ -268,7 +268,12 @@ function isImage(
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    // Array.isArray() throws for a revoked Proxy.
+    return false;
+  }
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -303,6 +308,14 @@ function normalizeLimits(
   return limits;
 }
 
+function policyFieldNames(policy: object): string[] {
+  try {
+    return Object.keys(policy);
+  } catch {
+    throw new Error('Evidence Gate policy fields cannot be read.');
+  }
+}
+
 function validateRequest(
   request: EvidenceGateRequestV1,
   image: KnowledgeImageV5,
@@ -319,12 +332,13 @@ function validateRequest(
       `Evidence Gate claims must contain between 1 and ${limits.maxClaims} entries.`
     );
   // A misspelled `asOf` or `minAuthority` would silently switch that check off.
-  for (const key of Object.keys(request.policy)) {
-    if (!POLICY_FIELDS.includes(key))
-      throw new Error(
-        `Unknown Evidence Gate policy field: ${key}. Known fields: ${POLICY_FIELDS.join(', ')}.`
-      );
-  }
+  const unknownField = policyFieldNames(request.policy).find(
+    (key) => !POLICY_FIELDS.includes(key)
+  );
+  if (unknownField !== undefined)
+    throw new Error(
+      `Unknown Evidence Gate policy field: ${unknownField}. Known fields: ${POLICY_FIELDS.join(', ')}.`
+    );
   if (
     request.policy.onConflict !== 'contested' &&
     request.policy.onConflict !== 'abstain'

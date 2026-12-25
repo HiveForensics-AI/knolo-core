@@ -171,6 +171,26 @@ test('a misspelled policy field is an error, not a check that is switched off', 
       message: `Unknown Evidence Gate policy field: ${name}. Known fields: knowledge, asOf, minAuthority, onConflict, requireEvidenceFor.`,
     });
   }
+
+  // Fields that cannot be listed are an error of the gate as well.
+  const revoked = Proxy.revocable({ ...base.policy }, {});
+  revoked.revoke();
+  const unlistable = new Proxy(
+    { ...base.policy },
+    {
+      ownKeys() {
+        throw new TypeError('trap');
+      },
+    }
+  );
+  for (const [policy, message] of [
+    [revoked.proxy, 'Evidence Gate policy must be an object.'],
+    [unlistable, 'Evidence Gate policy fields cannot be read.'],
+  ]) {
+    assert.throws(() => evaluateEvidenceGateV1({ ...base, policy }), {
+      message,
+    });
+  }
 });
 
 test('authority thresholds fail closed for missing and nonnumeric metadata', () => {
