@@ -370,17 +370,59 @@ async function readDiscoverJson(response) {
   }
 }
 
-function parse(argv) {
-  if (!Array.isArray(argv)) {
+function snapshotArgv(argv) {
+  let isArray;
+  try {
+    isArray = Array.isArray(argv);
+  } catch {
     throw new Error('Exchange arguments must be an array of strings.');
   }
-  const positional = [];
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+  if (!isArray) {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  const args = [];
+  for (let i = 0; i < len; i += 1) {
+    let hasOwn;
+    let item;
+    let currentLen;
+    try {
+      hasOwn = Object.hasOwn(argv, i);
+      if (!hasOwn) {
+        throw new Error('Exchange arguments must be strings.');
+      }
+      item = argv[i];
+      currentLen = argv.length;
+    } catch {
       throw new Error('Exchange arguments must be strings.');
     }
-    const arg = argv[i];
+    if (currentLen !== len || typeof item !== 'string') {
+      throw new Error('Exchange arguments must be strings.');
+    }
+    args.push(item);
+  }
+  return args;
+}
+
+function parse(argv) {
+  const args = snapshotArgv(argv);
+  const positional = [];
+  const flags = Object.create(null);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
     if (arg.includes('\0')) {
       throw new Error('Exchange arguments must not contain NUL bytes.');
     }
@@ -400,8 +442,8 @@ function parse(argv) {
       const key = arg.slice(2);
       if (Object.hasOwn(flags, key))
         throw new Error(`Duplicate flag for exchange: ${arg}`);
-      const hasValue = Object.hasOwn(argv, i + 1);
-      const value = hasValue ? argv[i + 1] : undefined;
+      const hasValue = i + 1 < args.length;
+      const value = hasValue ? args[i + 1] : undefined;
       const numericFlag = arg === '--now' || arg === '--ttl';
       if (
         !hasValue ||
