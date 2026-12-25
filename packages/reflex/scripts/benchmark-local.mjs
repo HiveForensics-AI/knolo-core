@@ -63,7 +63,11 @@ const datasetKind = Array.isArray(rawDataset)
 const taskType = Array.isArray(rawDataset)
   ? 'support-response'
   : (rawDataset?.taskType ?? 'support-response');
-const intentLabels = [...new Set(rawTasks.map((task) => task.family))].sort();
+// A review can approve an intent that differs from the task family, so the
+// labels must come from the intents that the judge expects.
+const intentLabels = [
+  ...new Set(rawTasks.map((task) => task.expectedIntent ?? task.family)),
+].sort();
 const taskLimit = parseInteger(process.env.REFLEX_TASK_LIMIT, 0);
 const splitPlan = assignReflexBenchmarkSplitsV1(
   taskLimit ? rawTasks.slice(0, taskLimit) : rawTasks
