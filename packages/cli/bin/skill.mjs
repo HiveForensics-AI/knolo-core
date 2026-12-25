@@ -398,7 +398,7 @@ async function indexInstalledSkill(destRoot, flags) {
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
   let config;
   try {
-    config = JSON.parse(await readFile(configPath, 'utf8'));
+    config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath)));
   } catch {
     config = null;
   }
@@ -415,7 +415,7 @@ async function indexInstalledSkill(destRoot, flags) {
     );
     if (added) {
       try {
-        config = JSON.parse(await readFile(configPath, 'utf8'));
+        config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath)));
       } catch {
         config = null;
       }
@@ -727,7 +727,7 @@ async function listKnowledge(dir) {
 }
 
 async function defaultQuery(files) {
-  const text = (await readFile(files[0].full)).toString('utf8');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(files[0].full));
   const words = text
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
