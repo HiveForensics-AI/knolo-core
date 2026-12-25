@@ -76,3 +76,30 @@ test('a list that is left out as false is still not compared', () => {
       'pass'
     );
 });
+
+test('a fixture field that cannot be read fails its fixture, not the report', () => {
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  const fields = [
+    (f) => (f.expect = proxy),
+    (f) => (f.expect.concepts = proxy),
+    (f) => (f.expect.relations = proxy),
+    (f) => (f.expect.relations[0] = proxy),
+    (f) => (f.expect.bindings = proxy),
+    (f) => (f.expect.bindings[0].requirements = proxy),
+    (f) => (f.expect.diagnosticCodes = proxy),
+    (f) => (f.expect.kar = proxy),
+  ];
+  for (const change of fields)
+    assert.equal(run(change), 'a field cannot be read');
+
+  const broken = { ...JSON.parse(example), id: 'broken', expect: proxy };
+  const report = authoring.testDomainFixtures(pack, [
+    broken,
+    JSON.parse(example),
+  ]);
+  assert.deepEqual(
+    report.fixtures.map((fixture) => fixture.ok),
+    [false, true]
+  );
+});

@@ -56,10 +56,8 @@ export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly Domain
     for (const observation of ran.run.observations) {
       if (observation.ruleId) matched.add(observation.ruleId);
     }
-    const problems = [
-      ...unknownFixtureFields(fixture).slice(0, 20).map((field) => `unknown field ${field}`),
-      ...checkFixture(pack, fixture, ran.run, image.bytes),
-    ];
+    const { problems, readable } = inspectFixture(fixture);
+    if (readable) problems.push(...checkFixture(pack, fixture, ran.run, image.bytes));
     results.push({ id: fixture.id, ok: problems.length === 0, message: problems.join('; ') || 'pass' });
   }
   const unmatchedRules = pack.rules.map((rule) => rule.id).filter((id) => !matched.has(id)).sort(compareText);
@@ -153,9 +151,23 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
   return problems;
 }
 
+/** A fixture with a getter or a Proxy that throws cannot be compared, so it fails. */
+function inspectFixture(fixture: DomainFixture): { problems: string[]; readable: boolean } {
+  try {
+    const unknown = unknownFixtureFields(fixture).slice(0, 20);
+    return { problems: unknown.map((field) => `unknown field ${field}`), readable: true };
+  } catch {
+    return { problems: ['a field cannot be read'], readable: false };
+  }
+}
+
 /** A misspelled expectation is never compared, so the fixture would pass without it. */
 function unknownFixtureFields(fixture: DomainFixture): string[] {
   const { documents, expect } = fixture;
+  // These lists have no field names. Reading them here finds one that throws.
+  listOf(expect?.concepts);
+  listOf(expect?.diagnosticCodes);
+  for (const binding of listOf(expect?.bindings)) listOf(binding?.requirements);
   return [
     ...unknownFields(fixture, ['id', 'documents', 'expect'], ''),
     ...listOf(documents).flatMap((document, index) => unknownFields(document, ['source', 'text', 'meta'], `documents[${index}].`)),
@@ -172,7 +184,7 @@ function unknownFixtureFields(fixture: DomainFixture): string[] {
 
 /** checkFixture skips `false` and `""`, so they must not fail here. */
 function listOf<T>(value: readonly T[] | undefined): readonly T[] {
-  return Array.isArray(value) ? value : [];
+  return Array.isArray(value) ? [...value] : [];
 }
 
 function unknownFields(value: unknown, allowed: readonly string[], path: string): string[] {
