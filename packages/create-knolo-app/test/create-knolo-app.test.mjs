@@ -235,6 +235,59 @@ test('scaffolded chat route answers from a pack on disk', async () => {
   }
 });
 
+test('scaffolded chat route answers with the part of a file that matches', async () => {
+  const { buildPack } = await import('@knolo/core');
+  const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-part-'));
+  mkdirSync(path.join(cwd, 'dist'));
+  const filler = 'This section has general notes about the shop.\n'.repeat(20);
+  const bytes = await buildPack([
+    {
+      id: 'returns.md',
+      text: `# Returns\n\n${filler}\nA refund takes 30 days after the café gets the parcel.\n\n${filler}`,
+    },
+    {
+      id: 'warranty.md',
+      text: `# Warranty\n\n${filler}\nThe warranty covers two years. Keep the invoice.\n`,
+    },
+  ]);
+  writeFileSync(path.join(cwd, 'dist', 'knowledge.knolo'), bytes);
+
+  const routeUrl = `${
+    pathToFileURL(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '../template/app/api/chat/route.js'
+      )
+    ).href
+  }?part-test=1`;
+  const previousCwd = process.cwd();
+  process.chdir(cwd);
+  try {
+    const { POST } = await import(routeUrl);
+    for (const [message, start] of [
+      ['How long does a refund take?', 'A refund takes 30 days after'],
+      ['CAFE parcel', 'A refund takes 30 days after'],
+      ['warranty years', 'The warranty covers two years.'],
+      ['invoice', 'Keep the invoice.'],
+      ['keep the invoice', 'Keep the invoice.'],
+    ]) {
+      const response = await POST(
+        new Request('http://localhost/api/chat', {
+          method: 'POST',
+          body: JSON.stringify({ message }),
+        })
+      );
+      const { answer, hits } = await response.json();
+      assert.equal(hits[0].snippet.slice(0, start.length), start, message);
+      assert.ok(hits[0].snippet.length <= 220);
+      assert.ok(answer.includes(`1. ${start}`), message);
+    }
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('scaffolded chat route keeps surrogate pairs intact when truncating snippets', async () => {
   const { buildPack } = await import('@knolo/core');
   const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-surrogate-'));
