@@ -4,6 +4,35 @@ import {
   registryErrorMessage,
 } from './errors.mjs';
 
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+
+function isRealMap(value) {
+  if (!value || typeof value !== 'object' || !MAP_SIZE_GETTER) return false;
+  try {
+    MAP_SIZE_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSet(value) {
+  if (!value || typeof value !== 'object' || !SET_SIZE_GETTER) return false;
+  try {
+    SET_SIZE_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function safeUrlString(url) {
   if (typeof url === 'string') return url;
   if (url instanceof URL) return url.href;
@@ -28,7 +57,7 @@ function isHeadersLike(value) {
     typeof value.entries === 'function' &&
     typeof value.get === 'function' &&
     typeof value.append === 'function' &&
-    !(value instanceof Map)
+    !isRealMap(value)
   );
 }
 
@@ -43,8 +72,8 @@ function headerEntries(incoming) {
     return incoming.entries();
   }
   if (
-    incoming instanceof Set ||
-    incoming instanceof Map ||
+    isRealSet(incoming) ||
+    isRealMap(incoming) ||
     ArrayBuffer.isView(incoming)
   ) {
     return [];
