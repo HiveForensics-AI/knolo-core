@@ -30,8 +30,12 @@ function initialImage() {
 test('V5 durable writer leases exclude live writers and require explicit stale recovery', () => {
   const { directory, path } = temporaryStorePath();
   let now = 100;
+  let first;
+  let renewed;
+  let staleOwner;
+  let successor;
   try {
-    const first = DurableKnowledgeImageStoreV5.open(path, initialImage(), {
+    first = DurableKnowledgeImageStoreV5.open(path, initialImage(), {
       lease: {
         ownerId: 'writer-a',
         token: 'lease-a',
@@ -54,7 +58,7 @@ test('V5 durable writer leases exclude live writers and require explicit stale r
     );
 
     now = 105;
-    const renewed = DurableKnowledgeWriterLeaseV5.acquire(
+    renewed = DurableKnowledgeWriterLeaseV5.acquire(
       join(directory, 'independent.lease'),
       {
         ownerId: 'renew-owner',
@@ -99,7 +103,7 @@ test('V5 durable writer leases exclude live writers and require explicit stale r
 
     const fencedPath = join(directory, 'fenced.lease');
     let fenceNow = 0;
-    const staleOwner = DurableKnowledgeWriterLeaseV5.acquire(fencedPath, {
+    staleOwner = DurableKnowledgeWriterLeaseV5.acquire(fencedPath, {
       ownerId: 'stale-owner',
       token: 'stale-token',
       ttlMs: 10,
@@ -110,7 +114,7 @@ test('V5 durable writer leases exclude live writers and require explicit stale r
       recoverStaleWriterLeaseV5(fencedPath, () => fenceNow),
       true
     );
-    const successor = DurableKnowledgeWriterLeaseV5.acquire(fencedPath, {
+    successor = DurableKnowledgeWriterLeaseV5.acquire(fencedPath, {
       ownerId: 'successor-owner',
       token: 'successor-token',
       ttlMs: 100,
@@ -124,7 +128,27 @@ test('V5 durable writer leases exclude live writers and require explicit stale r
     assert.throws(() => staleOwner.release(), /ownership was lost/i);
     successor.release();
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    // Leases keep their record file open. Windows cannot delete an open
+    // file, and a lease that lost ownership only closes its handle when
+    // release() runs (which then throws). Release everything first.
+    for (const lease of [renewed, staleOwner, successor]) {
+      try {
+        lease?.release();
+      } catch {
+        // Ownership was lost; release() still closes the record handle.
+      }
+    }
+    try {
+      first?.close();
+    } catch {
+      // A lost lease makes close() throw after it closes the handle.
+    }
+    rmSync(directory, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   }
 });
 

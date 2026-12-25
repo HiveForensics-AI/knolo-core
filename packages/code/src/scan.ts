@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
@@ -52,7 +52,8 @@ export function typescriptChunkerId(): string {
 
 export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
-  const files = await collectFiles(resolved);
+  const realRoot = await realpath(resolved);
+  const files = await collectFiles(resolved, realRoot);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
@@ -63,6 +64,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
+    const info = await stat(file);
+    if (info.size > MAX_FILE_BYTES) {
+      throw new CodeImageError(
+        'CODE_FILE_TOO_LARGE',
+        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
+      );
+    }
     const bytes = await readFile(file);
     if (bytes.byteLength > MAX_FILE_BYTES) {
       throw new CodeImageError(
@@ -70,7 +78,15 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
       );
     }
-    const text = bytes.toString('utf8');
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new CodeImageError(
+        'CODE_INVALID_UTF8',
+        `${relative} is not valid UTF-8.`
+      );
+    }
     const extracted =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
@@ -95,15 +111,16 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   return chunks;
 }
 
-async function collectFiles(root: string): Promise<string[]> {
+async function collectFiles(root: string, realRoot: string): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, root, found);
+  await walk(root, realRoot, root, found);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
 
 async function walk(
   root: string,
+  realRoot: string,
   directory: string,
   found: string[]
 ): Promise<void> {
@@ -114,9 +131,17 @@ async function walk(
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) {
-      const target = await realpath(full);
-      const relative = path.relative(root, target);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      let target: string;
+      try {
+        target = await realpath(full);
+      } catch {
+        throw new CodeImageError(
+          'CODE_PATH_ESCAPE',
+          `${toPosix(path.relative(root, full))} is a broken symlink.`
+        );
+      }
+      const relative = path.relative(realRoot, target);
+      if (escapesRoot(relative)) {
         throw new CodeImageError(
           'CODE_PATH_ESCAPE',
           `${toPosix(path.relative(root, full))} points outside the root.`
@@ -128,13 +153,13 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, full, found);
+      await walk(root, realRoot, full, found);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!isSourceFile(entry.name)) continue;
     const relative = path.relative(root, full);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (escapesRoot(relative)) {
       throw new CodeImageError(
         'CODE_PATH_ESCAPE',
         `${entry.name} points outside the root.`
@@ -142,6 +167,14 @@ async function walk(
     }
     found.push(full);
   }
+}
+
+function escapesRoot(relative: string): boolean {
+  return (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  );
 }
 
 function isSourceFile(name: string): boolean {
@@ -158,10 +191,20 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const handledClasses = new Set<ts.Node>();
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
       chunks.push(nodeChunk(source, filePath, node, 'class', name));
+      ts.forEachChild(node, (child) => visit(child, true));
+      return;
+    }
+    if (ts.isClassExpression(node)) {
+      if (!handledClasses.has(node)) {
+        chunks.push(
+          nodeChunk(source, filePath, node, 'class', classExpressionName(node))
+        );
+      }
       ts.forEachChild(node, (child) => visit(child, true));
       return;
     }
@@ -203,24 +246,105 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         );
       }
     } else if (ts.isVariableStatement(node) && hasExport(node)) {
-      for (const declaration of node.declarationList.declarations) {
+      const { declarations } = node.declarationList;
+      // A sibling initializer can exceed the response limit on its own.
+      // Cite each declaration separately and keep the prefix in its signature.
+      const prefix =
+        declarations.length > 1
+          ? source.text.slice(node.getStart(source), declarations.pos)
+          : undefined;
+      for (const declaration of declarations) {
         const name = nodeName(declaration.name, 'default');
-        const initializer = declaration.initializer;
-        const kind: CodeKind =
-          initializer &&
-          (ts.isArrowFunction(initializer) ||
-            ts.isFunctionExpression(initializer))
-            ? 'function'
-            : 'export';
-        chunks.push(nodeChunk(source, filePath, node, kind, name));
+        const initializer = unwrapExpression(declaration.initializer);
+        if (initializer && ts.isClassExpression(initializer)) {
+          handledClasses.add(initializer);
+        }
+        const chunk = nodeChunk(
+          source,
+          filePath,
+          prefix === undefined ? node : declaration,
+          exportKind(initializer),
+          name
+        );
+        if (prefix !== undefined) {
+          chunk.signature = `${prefix} ${chunk.signature}`;
+        }
+        chunks.push(chunk);
       }
+    } else if (ts.isExportAssignment(node)) {
+      const name = node.isExportEquals ? 'exports' : 'default';
+      const expression = unwrapExpression(node.expression);
+      if (expression && ts.isClassExpression(expression)) {
+        handledClasses.add(expression);
+      }
+      chunks.push(
+        nodeChunk(source, filePath, node, exportKind(expression), name)
+      );
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
-    ts.forEachChild(node, (child) => visit(child, insideClass));
+    ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
   return chunks;
+}
+
+function isExpressionWrapper(
+  node: ts.Node
+): node is
+  | ts.ParenthesizedExpression
+  | ts.AsExpression
+  | ts.SatisfiesExpression
+  | ts.TypeAssertion
+  | ts.NonNullExpression {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+function unwrapExpression(
+  value: ts.Expression | undefined
+): ts.Expression | undefined {
+  let current = value;
+  while (current && isExpressionWrapper(current)) current = current.expression;
+  return current;
+}
+
+function classExpressionName(node: ts.ClassExpression): string {
+  if (node.name) return nodeName(node.name, 'anon');
+  let current: ts.Node = node;
+  let parent: ts.Node | undefined = node.parent;
+  while (
+    parent &&
+    isExpressionWrapper(parent) &&
+    parent.expression === current
+  ) {
+    current = parent;
+    parent = parent.parent;
+  }
+  if (
+    parent &&
+    (ts.isVariableDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isPropertyAssignment(parent)) &&
+    parent.initializer === current
+  ) {
+    return nodeName(parent.name, 'anon');
+  }
+  return 'anon';
+}
+
+function exportKind(value: ts.Expression | undefined): CodeKind {
+  const unwrapped = unwrapExpression(value);
+  if (!unwrapped) return 'export';
+  if (ts.isClassExpression(unwrapped)) return 'class';
+  return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)
+    ? 'function'
+    : 'export';
 }
 
 function nodeChunk(
@@ -317,8 +441,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^( *)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^( *)class\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
     const found = classMatched ?? matched;
     if (!found) {
       index += 1;
@@ -370,6 +494,7 @@ function pythonBlockEnd(
   indent: number
 ): number {
   let cursor = header + 1;
+  let last = header + 1;
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (line.trim() === '') {
@@ -378,8 +503,9 @@ function pythonBlockEnd(
     }
     if (leadingSpaces(line) <= indent) break;
     cursor += 1;
+    last = cursor;
   }
-  return cursor;
+  return last;
 }
 
 function structureChunk(
@@ -486,7 +612,12 @@ function assertPortablePath(filePath: string): void {
 }
 
 function leadingSpaces(line: string): number {
-  return /^ */u.exec(line)?.[0].length ?? 0;
+  // Python expands a tab to the next multiple of 8 columns.
+  let width = 0;
+  for (const char of /^[ \t]*/u.exec(line)?.[0] ?? '') {
+    width = char === '\t' ? width + 8 - (width % 8) : width + 1;
+  }
+  return width;
 }
 
 function trimTrailing(text: string): string {

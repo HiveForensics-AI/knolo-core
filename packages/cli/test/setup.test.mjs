@@ -6,7 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { binCandidates } from '../bin/setup.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -28,16 +29,57 @@ function tempDir() {
   return mkdtempSync(path.join(tmpdir(), 'knolo-setup-'));
 }
 
+// The fake knolo-box is a POSIX script. On Windows the CLI resolves the
+// npm-style .cmd shim, so write one that forwards to the same script. The
+// tests set PATH to the shim directory only, so the wrapper embeds an
+// absolute bash path instead of relying on PATH.
+function bashPath() {
+  if (process.platform !== 'win32') return 'bash';
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    const candidate = path.join(dir, 'bash.exe');
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'bash';
+}
+
 function writeBox(binDir, script) {
   const file = path.join(binDir, 'knolo-box');
   writeFileSync(file, script);
   chmodSync(file, 0o755);
+  if (process.platform === 'win32') {
+    writeFileSync(
+      path.join(binDir, 'knolo-box.cmd'),
+      `@"${bashPath()}" "%~dp0knolo-box" %*\r\n`
+    );
+  }
   return file;
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+test('windows lookup tries PATHEXT shims before the bare name', () => {
+  assert.deepEqual(binCandidates('knolo-box', 'win32', '.COM;.EXE;.BAT;.CMD'), [
+    'knolo-box.COM',
+    'knolo-box.EXE',
+    'knolo-box.BAT',
+    'knolo-box.CMD',
+    'knolo-box',
+  ]);
+  assert.deepEqual(binCandidates('knolo-box', 'linux'), ['knolo-box']);
+  assert.equal(binCandidates('knolo-box', 'win32', '').at(-1), 'knolo-box');
+});
+
 function runSetup(args, env, cwd) {
+  // setup resolves the home directory with os.homedir(). On Windows that
+  // reads USERPROFILE, not HOME, so mirror the test home there.
+  const childEnv =
+    process.platform === 'win32' && env?.HOME
+      ? { ...env, USERPROFILE: env.HOME }
+      : env;
   return spawnSync(process.execPath, [cliPath, 'setup', ...args], {
-    env,
+    env: childEnv,
     cwd,
     encoding: 'utf8',
   });
@@ -98,14 +140,14 @@ exit 0
   assert.match(lines[1], /^build --config /);
   assert.doesNotMatch(result.stdout, /box-status/);
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
-  assert.match(result.stdout, new RegExp(`Config: ${configPath}`));
+  assert.match(result.stdout, new RegExp(`Config: ${escapeRegExp(configPath)}`));
   assert.match(
     result.stdout,
     /First install: knolo skill install <publisher>\/<name>/
   );
   assert.match(
     result.stdout,
-    new RegExp(`Connector: knolo-box mcp --config ${configPath}`)
+    new RegExp(`Connector: knolo-box mcp --config ${escapeRegExp(configPath)}`)
   );
   assert.match(
     result.stdout,
@@ -175,7 +217,7 @@ test('setup uses GROK_HOME and fails when build exits non-zero', () => {
   assert.equal(built.stderr.trim().split('\n').length, 1);
   const lines = readFileSync(log, 'utf8').trim().split('\n');
   assert.match(lines[0], /^init /);
-  assert.match(lines[0], new RegExp(`--root ${grok}`));
+  assert.match(lines[0], new RegExp(`--root ${escapeRegExp(grok)}`));
   assert.match(lines[1], /^build --config /);
   assert.doesNotMatch(built.stdout, /First install:/);
 });
@@ -207,7 +249,10 @@ exit 0
     root
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.match(readFileSync(log, 'utf8'), /--root .*\/work\/grok/);
+  assert.match(
+    readFileSync(log, 'utf8'),
+    new RegExp('--root .*[\\\\/]work[\\\\/]grok')
+  );
   assert.doesNotMatch(result.stderr, /No Grok home/);
 });
 
@@ -270,8 +315,24 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(config.agentId, 'grok-bot');
   assert.equal(config.autoRebuild, true);
-  const hub = realpathSync(path.join(home, '.knolo', 'skills'));
-  assert.equal(config.scopes.skills.roots.includes(hub), true);
+  const hubStats = statSync(path.join(home, '.knolo', 'skills'));
+  assert.ok(hubStats.isDirectory(), 'The hub skills root must be a directory.');
+  assert.notEqual(hubStats.ino, 0, 'File identity must be available for the hub root.');
+  assert.ok(
+    config.scopes.skills.roots.some((rootPath) => {
+      try {
+        const candidate = statSync(rootPath);
+        return (
+          candidate.isDirectory() &&
+          candidate.dev === hubStats.dev &&
+          candidate.ino === hubStats.ino
+        );
+      } catch {
+        return false;
+      }
+    }),
+    'Configured hub root must identify the same directory (including Windows 8.3 aliases).'
+  );
   assert.equal(
     config.scopes.skills.roots.some((rootPath) =>
       rootPath.includes(`${path.sep}managed-skills${path.sep}`)
@@ -280,7 +341,7 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   );
   assert.match(
     result.stdout,
-    new RegExp(`Connector: knolo-box mcp --config ${configPath}`)
+    new RegExp(`Connector: knolo-box mcp --config ${escapeRegExp(configPath)}`)
   );
   assert.doesNotMatch(result.stderr, /No Grok skill folder was found/);
   rmSync(root, { recursive: true, force: true });
@@ -378,7 +439,7 @@ exit 0
   const result = runSetup(['--root', agentData], { PATH: bin, HOME: home });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /No Grok skill folder was found/);
-  assert.match(result.stderr, new RegExp(`Scanned ${agentData}`));
+  assert.match(result.stderr, new RegExp(`Scanned ${escapeRegExp(agentData)}`));
   assert.match(
     result.stderr,
     /A root needs to contain agent-data or sand-data, or be the skill folder itself/

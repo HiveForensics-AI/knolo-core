@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BoxError } from './errors.js';
@@ -24,6 +24,20 @@ export type BoxConfig = {
 };
 
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
+const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function ownEnvString(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (!env || typeof env !== 'object' || !Object.hasOwn(env, key)) {
+    return undefined;
+  }
+  const value = env[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new BoxError('BOX_CONFIG', `${key} must be a string.`);
+  }
+  return value;
+}
 
 function defaultScopes(
   grokHome: string
@@ -45,8 +59,12 @@ export function defaultBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): BoxConfig {
+  const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
+  if (envGrokHome && envGrokHome.includes('\0')) {
+    throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
+  }
   const grokHome = path.resolve(
-    expandPath(env.GROK_HOME?.trim() || path.join(home, '.grok'), home, '')
+    expandPath(envGrokHome || path.join(home, '.grok'), home, '')
   );
   const identity = resolveIdentity({}, env);
   return {
@@ -66,10 +84,52 @@ export async function loadBoxConfig(
   home: string = os.homedir()
 ): Promise<BoxConfig> {
   const base = defaultBoxConfig(env, home);
-  if (!configPath) return base;
+  if (configPath === undefined || configPath === '') return base;
+  if (
+    typeof configPath !== 'string' ||
+    !configPath.trim() ||
+    configPath.includes('\0')
+  ) {
+    throw new BoxError('BOX_CONFIG', 'Box config path must be a valid path.');
+  }
+  let bytes: Uint8Array;
+  try {
+    const info = await stat(configPath);
+    if (!info.isFile()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config ${configPath} must be a regular file.`
+      );
+    }
+    if (info.size > MAX_BOX_CONFIG_BYTES) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+      );
+    }
+    bytes = new Uint8Array(await readFile(configPath));
+    if (bytes.byteLength > MAX_BOX_CONFIG_BYTES) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+      );
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+  }
+  let text: string;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes).replace(/^\uFEFF/, '');
+  } catch {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config ${configPath} is not valid UTF-8.`
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(configPath, 'utf8'));
+    parsed = JSON.parse(text);
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
@@ -77,18 +137,23 @@ export async function loadBoxConfig(
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
+  // Relative paths in the file are relative to the file, not to the shell
+  // that runs the command. The MCP autoRebuild hook and a background watch
+  // start from another working directory with the same --config path.
+  const configDir = path.dirname(path.resolve(configPath));
+  const rawGrokHome = Object.hasOwn(record, 'grokHome')
+    ? checkedPathString(record.grokHome, 'grokHome')
+    : base.grokHome;
   const grokHome = path.resolve(
-    expandPath(
-      typeof record.grokHome === 'string' ? record.grokHome : base.grokHome,
-      home,
-      base.grokHome
-    )
+    configDir,
+    expandPath(rawGrokHome, home, base.grokHome)
   );
   const identity = resolveIdentity(record, env);
-  const agents =
-    record.agents === undefined ? base.agents : agentList(record.agents);
+  const agents = Object.hasOwn(record, 'agents')
+    ? agentList(record.agents)
+    : base.agents;
   const scopes = defaultScopes(grokHome);
-  if (record.scopes !== undefined) {
+  if (Object.hasOwn(record, 'scopes') && record.scopes !== undefined) {
     if (
       !record.scopes ||
       typeof record.scopes !== 'object' ||
@@ -97,19 +162,25 @@ export async function loadBoxConfig(
       throw new BoxError('BOX_CONFIG', 'scopes must be an object.');
     }
     const incoming = record.scopes as Record<string, unknown>;
+    const allowedScopes = new Set<string>(SCOPE_NAMES);
+    for (const key of Object.keys(incoming)) {
+      if (!allowedScopes.has(key)) {
+        throw new BoxError('BOX_CONFIG', `Unknown scope "${key}".`);
+      }
+    }
     for (const name of SCOPE_NAMES) {
-      if (incoming[name] === undefined) continue;
-      scopes[name] = { roots: rootList(incoming[name], home, grokHome) };
+      if (!Object.hasOwn(incoming, name) || incoming[name] === undefined)
+        continue;
+      scopes[name] = {
+        roots: rootList(incoming[name], home, grokHome, configDir),
+      };
     }
   }
+  const rawOutput = Object.hasOwn(record, 'output')
+    ? checkedPathString(record.output, 'output')
+    : base.output;
   return {
-    output: path.resolve(
-      expandPath(
-        typeof record.output === 'string' ? record.output : base.output,
-        home,
-        grokHome
-      )
-    ),
+    output: path.resolve(configDir, expandPath(rawOutput, home, grokHome)),
     grokHome,
     agents,
     agentId: identity.agentId,
@@ -140,17 +211,17 @@ function resolveIdentity(
 }
 
 function envAgentId(env: NodeJS.ProcessEnv): string {
-  const value = env.KNOLO_BOX_AGENT_ID?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_AGENT_ID')?.trim();
   return value ? checkedAgentId(value, 'KNOLO_BOX_AGENT_ID') : 'box';
 }
 
 function envSessionId(env: NodeJS.ProcessEnv): string | undefined {
-  const value = env.KNOLO_BOX_SESSION_ID?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_SESSION_ID')?.trim();
   return value ? checkedSessionId(value, 'KNOLO_BOX_SESSION_ID') : undefined;
 }
 
 function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
-  const value = env.KNOLO_BOX_AUTO_REBUILD?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_AUTO_REBUILD')?.trim();
   if (!value) return false;
   if (value === '1' || value === 'true') return true;
   if (value === '0' || value === 'false') return false;
@@ -160,11 +231,23 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
+function checkedPathString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+    throw new BoxError('BOX_CONFIG', `${label} must be a non-empty path.`);
+  }
+  return value;
+}
+
 function checkedAgentId(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !AGENT_ID.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    !AGENT_ID.test(value) ||
+    value === '.' ||
+    value === '..'
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
-      `${label} must be letters, digits, dot, underscore, or hyphen.`
+      `${label} must be letters, digits, dot, underscore, or hyphen, and not "." or "..".`
     );
   }
   return value;
@@ -175,7 +258,7 @@ function checkedSessionId(value: unknown, label: string): string {
     throw new BoxError('BOX_CONFIG', `${label} must be a string.`);
   }
   const trimmed = value.trim();
-  if (trimmed.length < 1 || trimmed.length > 256) {
+  if (trimmed.length < 1 || trimmed.length > 256 || trimmed.includes('\0')) {
     throw new BoxError('BOX_CONFIG', `${label} must be 1 to 256 characters.`);
   }
   return trimmed;
@@ -192,39 +275,70 @@ function agentList(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new BoxError('BOX_CONFIG', 'agents must be a non-empty list.');
   }
-  const agents = value.map((item) => {
-    if (typeof item !== 'string' || !AGENT_ID.test(item)) {
+  const agents: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i)) {
       throw new BoxError(
         'BOX_CONFIG',
-        'Each agent id must be letters, digits, dot, underscore, or hyphen.'
+        'Each agent id must be letters, digits, dot, underscore, or hyphen, and not "." or "..".'
       );
     }
-    return item;
-  });
+    const item = value[i];
+    if (
+      typeof item !== 'string' ||
+      !AGENT_ID.test(item) ||
+      item === '.' ||
+      item === '..'
+    ) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Each agent id must be letters, digits, dot, underscore, or hyphen, and not "." or "..".'
+      );
+    }
+    agents.push(item);
+  }
   return [...new Set(agents)];
 }
 
-function rootList(value: unknown, home: string, grokHome: string): string[] {
+function rootList(
+  value: unknown,
+  home: string,
+  grokHome: string,
+  configDir: string
+): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
   }
-  const roots = (value as { roots?: unknown }).roots;
+  const roots = Object.hasOwn(value, 'roots')
+    ? (value as { roots?: unknown }).roots
+    : undefined;
   if (!Array.isArray(roots)) {
     throw new BoxError('BOX_CONFIG', 'Each scope needs a roots list.');
   }
-  return roots.map((item) => {
-    if (typeof item !== 'string' || item.length === 0) {
+  const resolved: string[] = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    if (!Object.hasOwn(roots, i)) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    return path.resolve(expandPath(item, home, grokHome));
-  });
+    const item = roots[i];
+    if (typeof item !== 'string' || !item.trim() || item.includes('\0')) {
+      throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
+    }
+    resolved.push(path.resolve(configDir, expandPath(item, home, grokHome)));
+  }
+  return resolved;
 }
 
-function expandPath(input: string, home: string, grokHome: string): string {
+export function expandPath(
+  input: string,
+  home: string,
+  grokHome: string
+): string {
   const withHome = input
     .replaceAll('${GROK_HOME}', grokHome)
     .replaceAll('$GROK_HOME', grokHome);
   if (withHome === '~') return home;
-  if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
+  if (withHome.startsWith('~/') || withHome.startsWith('~\\'))
+    return path.join(home, withHome.slice(2));
   return withHome;
 }

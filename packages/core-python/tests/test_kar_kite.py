@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
+
+import pytest
 
 from knolo import (
     create_kar_dossier_v5,
@@ -190,6 +193,81 @@ def test_kite_public_worlds_match_expected_roots() -> None:
         assert derived.verdict == row["verdict"], case_id
         assert derived.unmet == row["unmet"], case_id
         assert derived.invariance_root == row["invarianceRoot"], case_id
+
+
+def _base_kite_world() -> dict:
+    worlds = json.loads(KITE_PUBLIC_WORLDS.read_text(encoding="utf-8"))
+    for case in worlds["cases"]:
+        world = case["world"]
+        if world["completeness"]["declarations"]:
+            return copy.deepcopy(world)
+    raise AssertionError("expected at least one public KITE world with a completeness declaration")
+
+
+def test_kite_rejects_unsigned_and_invalid_completeness_declarations() -> None:
+    base = _base_kite_world()
+    valid_derived = derive_kite_world(json.dumps(base))
+    valid_cert = certificate_json(valid_derived)
+
+    unsigned = copy.deepcopy(base)
+    unsigned["completeness"]["declarations"][0]["signed"] = False
+    with pytest.raises(ValueError, match="signed"):
+        derive_kite_world(json.dumps(unsigned))
+    replayed = replay_kite_certificate(json.dumps(unsigned), valid_cert)
+    assert not replayed.ok
+    assert replayed.code == "KITE_CERTIFICATE_MISMATCH"
+
+    wrong_collection = copy.deepcopy(base)
+    wrong_collection["completeness"]["declarations"][0]["collection"] = "wrong-collection"
+    with pytest.raises(ValueError, match="collection"):
+        derive_kite_world(json.dumps(wrong_collection))
+
+    unknown_rule = copy.deepcopy(base)
+    unknown_rule["completeness"]["declarations"][0]["id"] = "nonexistent-rule"
+    with pytest.raises(ValueError, match="completeness rule"):
+        derive_kite_world(json.dumps(unknown_rule))
+
+    duplicate_decl = copy.deepcopy(base)
+    duplicate_decl["completeness"]["declarations"].append(
+        copy.deepcopy(duplicate_decl["completeness"]["declarations"][0])
+    )
+    with pytest.raises(ValueError, match="completeness rule once"):
+        derive_kite_world(json.dumps(duplicate_decl))
+
+
+def test_kite_rejects_invalid_changes_and_nested_formats() -> None:
+    base = _base_kite_world()
+    obligation_id = base["obligations"][0]["id"]
+
+    bad_kind = copy.deepcopy(base)
+    bad_kind["changes"] = [{"id": "chg-bad", "kind": "noop", "obligationId": obligation_id}]
+    with pytest.raises(ValueError, match="change kind"):
+        derive_kite_world(json.dumps(bad_kind))
+
+    dup_change = copy.deepcopy(base)
+    dup_change["changes"] = [
+        {"id": "chg-1", "kind": "retract", "obligationId": obligation_id},
+        {"id": "chg-1", "kind": "amend", "obligationId": obligation_id},
+    ]
+    with pytest.raises(ValueError, match="change id"):
+        derive_kite_world(json.dumps(dup_change))
+
+    unknown_obligation = copy.deepcopy(base)
+    unknown_obligation["changes"] = [
+        {"id": "chg-unknown", "kind": "retract", "obligationId": "no-such-obligation"}
+    ]
+    with pytest.raises(ValueError, match="obligation"):
+        derive_kite_world(json.dumps(unknown_obligation))
+
+    bad_rules_format = copy.deepcopy(base)
+    bad_rules_format["rules"]["format"] = "knolo-kite-rules-999"
+    with pytest.raises(ValueError, match="rules format"):
+        derive_kite_world(json.dumps(bad_rules_format))
+
+    bad_completeness_format = copy.deepcopy(base)
+    bad_completeness_format["completeness"]["format"] = "knolo-kite-completeness-999"
+    with pytest.raises(ValueError, match="completeness format"):
+        derive_kite_world(json.dumps(bad_completeness_format))
 
 
 def _strings(value, key: str) -> list[str]:

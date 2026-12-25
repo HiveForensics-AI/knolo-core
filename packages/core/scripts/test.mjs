@@ -1304,6 +1304,38 @@ async function testParseToolCallV1FromTextInvalidInputs() {
   );
 }
 
+async function testParseToolCallV1FromTextSkipsUnrelatedProse() {
+  const call =
+    '{"type":"tool_call","callId":"call-4","tool":"search_docs","args":{"q":"pipe"}}';
+  const expected = {
+    type: 'tool_call',
+    callId: 'call-4',
+    tool: 'search_docs',
+    args: { q: 'pipe' },
+  };
+
+  assert.deepEqual(
+    parseToolCallV1FromText(`Fill in the {query} placeholder first. ${call}`),
+    expected,
+    'expected a brace group in prose not to hide a later tool call'
+  );
+  assert.deepEqual(
+    parseToolCallV1FromText(`Context: {"note":"cached"}\nNow calling: ${call}`),
+    expected,
+    'expected an unrelated JSON object not to hide a later tool call'
+  );
+  assert.deepEqual(
+    parseToolCallV1FromText(`The user needs a 12" pipe. ${call}`),
+    expected,
+    'expected a stray double quote in prose not to hide a later tool call'
+  );
+  assert.equal(
+    parseToolCallV1FromText('Fill in {query} and {"note":"cached"}.'),
+    null,
+    'expected text without a tool call to still return null'
+  );
+}
+
 async function testToolTypeGuards() {
   assert.equal(
     isToolCallV1({
@@ -2030,6 +2062,7 @@ await testResolveAgentDefaultsAndOverrides();
 await testToolPolicyHelpers();
 await testParseToolCallV1FromText();
 await testParseToolCallV1FromTextInvalidInputs();
+await testParseToolCallV1FromTextSkipsUnrelatedProse();
 await testToolTypeGuards();
 await testAssertToolCallAllowed();
 await testMountTimeAgentValidationAndNoRevalidationOnResolve();

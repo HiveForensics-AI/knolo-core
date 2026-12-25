@@ -30,8 +30,10 @@ export type BoxWatchOptions = {
 /**
  * Watch every scope root and rebuild the changed scopes after a quiet period.
  *
- * The watcher only decides when to check. `rebuildChanged` still decides
- * whether to build, by comparing each scope's source fingerprint with its pin.
+ * Nonrecursive parent watches detect a removed or replaced scope root without
+ * watching sibling trees. The watcher only decides when to check.
+ * `rebuildChanged` still decides whether to build, by comparing each scope's
+ * source fingerprint with its pin.
  * A rebuild therefore uses the same staging and atomic swap as `build` and
  * `ensure-fresh`, and a failed rebuild keeps the previous images and pins.
  * Checks never overlap: a change seen during a rebuild schedules one more
@@ -49,18 +51,50 @@ export async function watchBox(
     options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS,
     'interval'
   );
+  const signal = options.signal;
+  if (signal?.aborted) return;
+
   const log = options.onLog ?? (() => undefined);
   const now = options.now ?? (() => new Date());
-  const signal = options.signal;
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
-  const watchers = new Map<string, FSWatcher>();
+  type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
+  const watchers = new Map<string, WatchedDirectory>();
+  const parentWatchers = new Map<string, WatchedDirectory>();
+  const parentNames = new Map<string, Set<string>>();
+  for (const root of roots) {
+    const parent = path.dirname(root);
+    const names = parentNames.get(parent) ?? new Set<string>();
+    names.add(path.basename(root));
+    parentNames.set(parent, names);
+  }
   let recursiveUnsupported = false;
   let debounce: NodeJS.Timeout | undefined;
   let interval: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
   let pending = false;
   let closed = false;
+
+  const closeWatchers = (): void => {
+    for (const { watcher } of watchers.values()) watcher.close();
+    watchers.clear();
+    for (const { watcher } of parentWatchers.values()) watcher.close();
+    parentWatchers.clear();
+  };
+
+  const onAbort = (): void => {
+    closed = true;
+    if (debounce) {
+      clearTimeout(debounce);
+      debounce = undefined;
+    }
+    if (interval) {
+      clearInterval(interval);
+      interval = undefined;
+    }
+    closeWatchers();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 
   const check = (): void => {
     if (closed) return;
@@ -72,6 +106,7 @@ export async function watchBox(
       do {
         pending = false;
         await attachMissing();
+        if (closed) break;
         try {
           const result = await rebuildChanged(config, now());
           if (result) {
@@ -106,18 +141,31 @@ export async function watchBox(
     }, debounceMs);
   };
 
-  const attach = async (root: string): Promise<void> => {
-    if (closed || recursiveUnsupported || watchers.has(root)) return;
+  const attach = async (root: string, names?: Set<string>): Promise<void> => {
+    const handles = names ? parentWatchers : watchers;
+    if (closed || (!names && recursiveUnsupported)) return;
+    const previous = handles.get(root);
+    let info;
     try {
-      if (!(await stat(root)).isDirectory()) return;
+      info = await stat(root);
+      if (!info.isDirectory()) throw new Error('not a directory');
     } catch {
+      previous?.watcher.close();
+      if (handles.get(root) === previous) handles.delete(root);
       return;
     }
+    if (closed || (!names && recursiveUnsupported)) return;
+    // fs.watch follows the old directory after a rename on inode-based hosts.
+    // Reattach when the configured path now identifies a different directory.
+    if (previous?.dev === info.dev && previous.ino === info.ino) return;
+    previous?.watcher.close();
+    handles.delete(root);
     let watcher: FSWatcher;
     try {
-      watcher = watch(root, { recursive: true, persistent: true });
+      watcher = watch(root, { recursive: !names, persistent: true });
     } catch (error) {
       if (
+        !names &&
         error &&
         typeof error === 'object' &&
         'code' in error &&
@@ -130,8 +178,36 @@ export async function watchBox(
       log(`cannot watch ${root}`);
       return;
     }
-    watchers.set(root, watcher);
-    watcher.on('change', (_event, name) => {
+    if (closed) {
+      watcher.close();
+      return;
+    }
+    const entry = { watcher, dev: info.dev, ino: info.ino };
+    handles.set(root, entry);
+    const detach = (): void => {
+      watcher.close();
+      if (handles.get(root) === entry) handles.delete(root);
+      schedule();
+    };
+    watcher.on('change', (event, name) => {
+      // On Windows, removing a watched directory does not emit 'error';
+      // libuv loops emitting 'rename' with the watched directory's own
+      // absolute path, starving debounce until the watcher is closed.
+      if (
+        process.platform === 'win32' &&
+        event === 'rename' &&
+        Boolean(name) &&
+        path.isAbsolute(String(name))
+      ) {
+        detach();
+        return;
+      }
+      // A nonrecursive parent watch observes deletion and recreation of a
+      // configured root, including a root absent for longer than the debounce.
+      if (names) {
+        if (!name || matchesWatchedName(names, String(name))) schedule();
+        return;
+      }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
         return;
       }
@@ -140,41 +216,50 @@ export async function watchBox(
     watcher.on('error', () => {
       // The root was removed or became unreadable. Drop this watcher, let the
       // next check mark the scope stale, and attach again once it returns.
-      watcher.close();
-      if (watchers.get(root) === watcher) watchers.delete(root);
-      schedule();
+      detach();
     });
   };
 
   const attachMissing = async (): Promise<void> => {
-    for (const root of roots) await attach(root);
+    for (const [parent, names] of parentNames) {
+      if (closed) return;
+      await attach(parent, names);
+    }
+    for (const root of roots) {
+      if (closed) return;
+      await attach(root);
+    }
   };
 
-  await attachMissing();
-  log(
-    `watching ${watchers.size} of ${roots.length} root${roots.length === 1 ? '' : 's'}` +
-      (intervalMs > 0 ? `, checking every ${intervalMs} ms` : '')
-  );
-  if (roots.length === 0) {
-    log('no scope has a root; add roots to the box config');
+  try {
+    await attachMissing();
+    if (closed) {
+      closeWatchers();
+      return;
+    }
+    log(
+      `watching ${watchers.size} of ${roots.length} root${roots.length === 1 ? '' : 's'}` +
+        (intervalMs > 0 ? `, checking every ${intervalMs} ms` : '')
+    );
+    if (roots.length === 0) {
+      log('no scope has a root; add roots to the box config');
+    }
+
+    // The first check catches changes made while nothing was watching.
+    check();
+    if (intervalMs > 0 && !closed) interval = setInterval(check, intervalMs);
+
+    await new Promise<void>((resolve) => {
+      if (!signal) return;
+      if (closed || signal.aborted) return resolve();
+      signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    onAbort();
+    await running;
+    closeWatchers();
   }
-
-  // The first check catches changes made while nothing was watching.
-  check();
-  if (intervalMs > 0) interval = setInterval(check, intervalMs);
-
-  await new Promise<void>((resolve) => {
-    if (!signal) return;
-    if (signal.aborted) return resolve();
-    signal.addEventListener('abort', () => resolve(), { once: true });
-  });
-
-  closed = true;
-  if (debounce) clearTimeout(debounce);
-  if (interval) clearInterval(interval);
-  for (const watcher of watchers.values()) watcher.close();
-  watchers.clear();
-  await running;
 }
 
 export function watchRoots(config: BoxConfig): string[] {
@@ -205,4 +290,16 @@ function checkedMs(value: number, label: string): number {
     );
   }
   return value;
+}
+
+function matchesWatchedName(names: ReadonlySet<string>, name: string): boolean {
+  if (names.has(name)) return true;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return false;
+  }
+  const lower = name.toLowerCase();
+  for (const candidate of names) {
+    if (candidate.toLowerCase() === lower) return true;
+  }
+  return false;
 }

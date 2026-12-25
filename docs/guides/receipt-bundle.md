@@ -35,7 +35,29 @@ knolo receipt export qr_0123456789abcdef01234567 \
 `--config`. `--policy` names the policy file when the config mount does not.
 A query receipt uses `authorization.principal`. An evidence receipt has no
 authorization principal, so export requires `--principal`. A failed export
-writes nothing.
+writes nothing. `--out` refuses to overwrite an existing file, like the other
+`knolo` commands; choose a new path or remove the old bundle first.
+
+Output files are published without replacement from complete temporary files.
+The output filesystem must support hard links; publication fails if it does
+not. A concurrent export's file is preserved, including when a batch rolls
+back its own outputs after a conflict.
+
+To batch-export every qualifying `openclaw-knolo-query-v1` receipt from an
+`auditDir` into portable bundles plus a `manifest.json` index before retention
+removes them:
+
+```bash
+knolo receipt export --all \
+  --config knolo-mcp.json \
+  --out ./exported-receipts \
+  --redact
+```
+
+Batch export skips non-query records (such as evidence receipts, non-JSON files,
+and subdirectories) and lists them under `skipped` in `manifest.json`. If any
+qualifying query receipt fails validation or replay verification, the batch
+fails closed and writes nothing.
 
 ## Verify
 

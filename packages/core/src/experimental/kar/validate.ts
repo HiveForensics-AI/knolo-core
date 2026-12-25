@@ -89,8 +89,14 @@ export function validateKarResult(input: unknown): Validation<KarResult> {
 }
 
 export function certificateOf(input: unknown): KarResult | null {
+  return certificateOfRecord(input, new Set());
+}
+
+function certificateOfRecord(input: unknown, seen: Set<object>): KarResult | null {
   if (!isRecord(input)) return null;
-  if (isRecord(input.certificate)) return certificateOf(input.certificate);
+  if (seen.has(input)) return null;
+  seen.add(input);
+  if (isRecord(input.certificate)) return certificateOfRecord(input.certificate, seen);
   if (input.version !== KAR_VERSION) return null;
   if (typeof input.status !== 'string' || !STATUSES.includes(input.status as Status)) return null;
   if (!stringArray(input.evidenceIds)) return null;

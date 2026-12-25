@@ -19,35 +19,92 @@ export interface AgentRoutingProfileV1 {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp<T extends object, K extends string>(obj: T, key: K): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+    ? (obj as Record<string, unknown>)[key]
+    : undefined;
+}
+
 export function getAgentRoutingProfileV1(
   agent: AgentDefinitionV1
 ): AgentRoutingProfileV1 {
-  const metadata = agent.metadata ?? {};
+  if (!isRecord(agent)) {
+    throw new TypeError('Agent definition must be an object.');
+  }
+  const rawId = ownProp(agent, 'id');
+  if (typeof rawId !== 'string' || !rawId.trim()) {
+    throw new TypeError(
+      'Agent definition must have an own non-empty string id.'
+    );
+  }
+  const rawMetadata = ownProp(agent, 'metadata');
+  const metadata = isRecord(rawMetadata)
+    ? (rawMetadata as Record<string, string | number | boolean | null>)
+    : {};
+  const rawDescription = ownProp(agent, 'description');
+  const description =
+    typeof rawDescription === 'string' ? rawDescription : undefined;
+  const rawToolPolicy = ownProp(agent, 'toolPolicy');
   const heading = getStringMetadata(metadata, 'heading');
   const namespace = getPrimaryNamespace(agent);
 
   return {
-    agentId: agent.id,
+    agentId: rawId,
     namespace,
     heading,
-    description: agent.description,
-    tags: parseDiscoverabilityList(metadata.tags),
-    examples: parseDiscoverabilityList(metadata.examples),
-    capabilities: parseDiscoverabilityList(metadata.capabilities),
-    toolPolicy: agent.toolPolicy,
-    toolPolicySummary: summarizeToolPolicy(agent.toolPolicy),
+    description,
+    tags: parseDiscoverabilityList(ownProp(metadata, 'tags')),
+    examples: parseDiscoverabilityList(ownProp(metadata, 'examples')),
+    capabilities: parseDiscoverabilityList(ownProp(metadata, 'capabilities')),
+    toolPolicy: rawToolPolicy,
+    toolPolicySummary: summarizeToolPolicy(
+      rawToolPolicy as AgentToolPolicy | undefined
+    ),
   };
 }
 
 export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
-  const agents = pack.meta.agents?.agents ?? [];
-  return agents.map((agent) => getAgentRoutingProfileV1(agent));
+  if (!isRecord(pack)) {
+    throw new TypeError('Pack must be an object.');
+  }
+  const meta = ownProp(pack, 'meta');
+  if (!isRecord(meta)) {
+    return [];
+  }
+  const registry = ownProp(meta, 'agents');
+  if (!isRecord(registry)) {
+    return [];
+  }
+  const rawAgents = ownProp(registry, 'agents');
+  if (!Array.isArray(rawAgents)) {
+    return [];
+  }
+  const profiles: AgentRoutingProfileV1[] = [];
+  for (let i = 0; i < rawAgents.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawAgents, i)) {
+      throw new TypeError(`Pack agents[${i}] must not be a sparse hole.`);
+    }
+    profiles.push(getAgentRoutingProfileV1(rawAgents[i] as AgentDefinitionV1));
+  }
+  return profiles;
 }
 
-function getPrimaryNamespace(agent: AgentDefinitionV1): string | undefined {
-  const first = agent.retrievalDefaults.namespace[0];
-  if (typeof first === 'string' && first.trim()) {
-    return first;
+function getPrimaryNamespace(
+  agent: Record<string, unknown>
+): string | undefined {
+  const retrievalDefaults = ownProp(agent, 'retrievalDefaults');
+  if (!isRecord(retrievalDefaults)) return undefined;
+  const namespaces = ownProp(retrievalDefaults, 'namespace');
+  if (!Array.isArray(namespaces) || namespaces.length === 0) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(namespaces, 0)) return undefined;
+  const first = namespaces[0];
+  if (typeof first === 'string') {
+    const normalized = first.trim();
+    if (normalized) return normalized;
   }
   return undefined;
 }
@@ -56,7 +113,7 @@ function getStringMetadata(
   metadata: Record<string, string | number | boolean | null>,
   key: string
 ): string | undefined {
-  const value = metadata[key];
+  const value = ownProp(metadata, key);
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim();
   return normalized ? normalized : undefined;
@@ -103,29 +160,49 @@ function parseJsonArrayString(raw: string): string[] {
 function summarizeToolPolicy(
   policy?: AgentToolPolicy
 ): AgentRoutingProfileV1['toolPolicySummary'] {
-  if (!policy) {
+  if (policy === undefined) {
     return {
       mode: 'allow_all',
     };
   }
 
-  if (!Array.isArray(policy.tools)) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
     return {
       mode: 'unknown',
     };
   }
 
-  if (policy.mode === 'allow') {
+  const mode = ownProp(policy, 'mode');
+  const tools = ownProp(policy, 'tools');
+  if (!Array.isArray(tools)) {
+    return {
+      mode: 'unknown',
+    };
+  }
+  const copiedTools: string[] = [];
+  for (let i = 0; i < tools.length; i += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(tools, i) ||
+      typeof tools[i] !== 'string'
+    ) {
+      return {
+        mode: 'unknown',
+      };
+    }
+    copiedTools.push(tools[i]);
+  }
+
+  if (mode === 'allow') {
     return {
       mode: 'mixed',
-      allowed: policy.tools,
+      allowed: copiedTools,
     };
   }
 
-  if (policy.mode === 'deny') {
+  if (mode === 'deny') {
     return {
       mode: 'mixed',
-      denied: policy.tools,
+      denied: copiedTools,
     };
   }
 
