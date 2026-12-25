@@ -402,11 +402,18 @@ def _read_json_section(view: memoryview, offset: int, name: str) -> tuple[Any, i
         raise InvalidPackError(f"{name} section is not valid UTF-8") from exc
 
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+        # NaN and Infinity are not JSON, and core's JSON.parse rejects them. Deep
+        # nesting raises RecursionError, and an oversized integer literal raises
+        # ValueError (the int digit limit), not JSONDecodeError.
+        payload = json.loads(text, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError) as exc:
         raise InvalidPackError(f"{name} section is not valid JSON") from exc
 
     return payload, offset
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"{token} is not valid JSON")
 
 
 def _read_u32(view: memoryview, offset: int) -> tuple[int, int]:
