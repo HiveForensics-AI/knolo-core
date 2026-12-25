@@ -241,7 +241,9 @@ async function packageResearch(flags) {
 
 async function verifyResearch(flags) {
   if (!flags.image) {
-    throw new Error(`RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`);
+    throw new Error(
+      `RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`
+    );
   }
   const bytes = readBounded(flags.image, KAR_CLI_MAX_IMAGE_BYTES);
   const apis = await loadApis();
@@ -261,7 +263,9 @@ async function verifyResearch(flags) {
   const compositions = byRole(image, 'composition');
   const graphs = byRole(image, 'kar-graph');
   if (packs.length !== 1) {
-    throw new Error('RESEARCH_PACK_INVALID: the image needs one research-pack object.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: the image needs one research-pack object.'
+    );
   }
   const agent = packs[0].meta.agent;
   if (typeof agent !== 'string' || !AGENT.test(agent)) {
@@ -270,8 +274,13 @@ async function verifyResearch(flags) {
   if (traces.length > 1 || compositions.length > 1 || graphs.length > 1) {
     throw new Error('RESEARCH_PACK_INVALID: a research role is repeated.');
   }
-  if (Boolean(traces.length) !== Boolean(compositions.length) || (graphs.length && !traces.length)) {
-    throw new Error('RESEARCH_PACK_INVALID: the citation, trace, and graph do not belong together.');
+  if (
+    Boolean(traces.length) !== Boolean(compositions.length) ||
+    (graphs.length && !traces.length)
+  ) {
+    throw new Error(
+      'RESEARCH_PACK_INVALID: the citation, trace, and graph do not belong together.'
+    );
   }
 
   let members = [];
@@ -287,15 +296,21 @@ async function verifyResearch(flags) {
       throw coded(error, 'COMPOSITION_INVALID');
     }
     if (compositions[0].meta.compositionRoot !== parsed.compositionRoot) {
-      throw new Error('COMPOSITION_ROOT_MISMATCH: Stored compositionRoot does not match the record.');
+      throw new Error(
+        'COMPOSITION_ROOT_MISMATCH: Stored compositionRoot does not match the record.'
+      );
     }
     if (flags.cited.length > parsed.members.length) {
-      throw new Error('RESEARCH_PACK_INVALID: more --cited files than composition members.');
+      throw new Error(
+        'RESEARCH_PACK_INVALID: more --cited files than composition members.'
+      );
     }
     const material = {};
     for (let index = 0; index < flags.cited.length; index += 1) {
       const member = parsed.members[index];
-      const citedBytes = new Uint8Array(readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES));
+      const citedBytes = new Uint8Array(
+        readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES)
+      );
       material[member.alias] = { bytes: citedBytes };
       supplied.set(member.alias, citedBytes);
     }
@@ -319,12 +334,18 @@ async function verifyResearch(flags) {
     });
     const cite = members.find((member) => member.alias === 'cite');
     if (cite && compositions[0].meta.citedStateRoot !== cite.stateRoot) {
-      throw new Error('COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.');
+      throw new Error(
+        'COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.'
+      );
     }
   } else if (flags.requireMaterial && flags.cited.length > 0) {
-    throw new Error('RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.'
+    );
   } else if (flags.cited.length > 0) {
-    throw new Error('RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.'
+    );
   }
 
   let traceRoot = null;
@@ -333,11 +354,18 @@ async function verifyResearch(flags) {
   const citeBytes = supplied.get('cite');
   if (traces.length === 1) {
     const trace = parseJson(traces[0].bytes, 'CORTEX_TRACE_INVALID');
-    traceStatuses = Array.isArray(trace.karEvaluations)
-      ? trace.karEvaluations.map((item) => item && item.status).filter((status) => typeof status === 'string')
-      : [];
+    traceStatuses =
+      Object.prototype.hasOwnProperty.call(trace, 'karEvaluations') &&
+      Array.isArray(trace.karEvaluations)
+        ? trace.karEvaluations
+            .map((item) => item && item.status)
+            .filter((status) => typeof status === 'string')
+        : [];
     if (citeBytes) {
-      const graph = graphs.length === 1 ? parseJson(graphs[0].bytes, 'KAR_SIDECAR_INVALID') : undefined;
+      const graph =
+        graphs.length === 1
+          ? parseJson(graphs[0].bytes, 'KAR_SIDECAR_INVALID')
+          : undefined;
       if (graph !== undefined) {
         const kar = await loadKar();
         try {
@@ -346,20 +374,31 @@ async function verifyResearch(flags) {
           throw coded(error, 'KAR_GRAPH_INVALID');
         }
       }
+      const questionFromTrace =
+        Object.prototype.hasOwnProperty.call(trace, 'question') &&
+        typeof trace.question === 'string'
+          ? trace.question
+          : '';
       const verified = await apis.cortex.verifyCortexAnswer({
         image: citeBytes,
-        question: typeof trace.question === 'string' ? trace.question : '',
+        question: questionFromTrace,
         result: trace,
         ...(graph === undefined ? {} : { graph }),
       });
-      if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`);
+      if (!verified.ok)
+        throw new Error(`${verified.code}: ${verified.message}`);
       if (traces[0].meta.traceRoot !== verified.traceRoot) {
-        throw new Error('CORTEX_ROOT_MISMATCH: Stored traceRoot does not match the trace.');
+        throw new Error(
+          'CORTEX_ROOT_MISMATCH: Stored traceRoot does not match the trace.'
+        );
       }
       traceRoot = verified.traceRoot;
       traceChecked = true;
     } else {
-      traceRoot = typeof traces[0].meta.traceRoot === 'string' ? traces[0].meta.traceRoot : null;
+      traceRoot =
+        typeof traces[0].meta.traceRoot === 'string'
+          ? traces[0].meta.traceRoot
+          : null;
     }
   }
 
@@ -405,7 +444,10 @@ async function verifyResearch(flags) {
   }
   const citedLines = members.length
     ? members
-        .map((member) => `${member.alias} ${member.status} ${member.sha256} ${member.stateRoot}`)
+        .map(
+          (member) =>
+            `${member.alias} ${member.status} ${member.sha256} ${member.stateRoot}`
+        )
         .join('\n                 ')
     : 'none';
   const traceLine = !traces.length
@@ -413,7 +455,11 @@ async function verifyResearch(flags) {
     : traceChecked
       ? `${traceRoot}${traceStatuses.length ? ` ${traceStatuses.join(',')}` : ''}`
       : `${traceRoot ?? 'stored'} not re-checked`;
-  const graphLine = !graphs.length ? 'none' : graphChecked ? 'checked' : 'present, cited bytes were not supplied';
+  const graphLine = !graphs.length
+    ? 'none'
+    : graphChecked
+      ? 'checked'
+      : 'present, cited bytes were not supplied';
   const digestNote =
     compositions.length === 1 && !citedBytesSupplied
       ? '\nCited bytes were not supplied.\n'
@@ -424,22 +470,21 @@ async function verifyResearch(flags) {
 }
 
 function byRole(image, role) {
-  return image.objects.filter((object) => object.meta && object.meta.role === role);
+  return image.objects.filter(
+    (object) => object.meta && object.meta.role === role
+  );
 }
 
 function parseJson(bytes, code) {
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new Error(`${code}: stored JSON is not valid.`);
-  }
+  return parseJsonObject(bytes, `${code}: stored JSON`);
 }
 
 function coded(error, fallback) {
   if (error && typeof error.code === 'string' && error.code.length > 0) {
     return new Error(`${error.code}: ${error.message}`);
   }
-  if (error instanceof Error && /^[A-Z0-9_]+:/.test(error.message)) return error;
+  if (error instanceof Error && /^[A-Z0-9_]+:/.test(error.message))
+    return error;
   const message = error instanceof Error ? error.message : String(error);
   return new Error(`${fallback}: ${message}`);
 }
@@ -505,7 +550,10 @@ function required(value, flag) {
 async function loadKar() {
   const dist = path.resolve(__dirname, '../../core/dist');
   return importFirst(
-    [path.join(dist, 'experimental/kar/index.js'), '@knolo/core/experimental/kar'],
+    [
+      path.join(dist, 'experimental/kar/index.js'),
+      '@knolo/core/experimental/kar',
+    ],
     (loaded) => loaded.createKarSession && loaded.validateKarSidecar
   );
 }
@@ -532,12 +580,20 @@ async function importFirst(candidates, check) {
     return await loadCoreModule(candidates, check);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not load @knolo/core. Build packages/core first. (${detail})`);
+    throw new Error(
+      `Could not load @knolo/core. Build packages/core first. (${detail})`
+    );
   }
 }
 
 function parseVerifyFlags(argv) {
-  const flags = { cited: [], help: false, json: false, requireMaterial: false, image: '' };
+  const flags = {
+    cited: [],
+    help: false,
+    json: false,
+    requireMaterial: false,
+    image: '',
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') {
@@ -564,27 +620,32 @@ function parseVerifyFlags(argv) {
     if (arg.startsWith('--')) {
       throw new Error(`Unknown option ${arg}.\n${VERIFY_USAGE}`);
     }
-    if (flags.image) throw new Error(`Unexpected argument "${arg}".\n${VERIFY_USAGE}`);
+    if (flags.image)
+      throw new Error(`Unexpected argument "${arg}".\n${VERIFY_USAGE}`);
     flags.image = arg;
   }
   return flags;
 }
 
 function parseJsonObjectUtf8(bytes, label) {
+  return parseJsonObject(bytes, `RESEARCH_PACK_INVALID: ${label}`);
+}
+
+function parseJsonObject(bytes, errorPrefix) {
   let text;
   try {
     text = UTF8_DECODER.decode(bytes);
   } catch {
-    throw new Error(`RESEARCH_PACK_INVALID: ${label} is not valid UTF-8.`);
+    throw new Error(`${errorPrefix} is not valid UTF-8.`);
   }
   let parsed;
   try {
     parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
-    throw new Error(`RESEARCH_PACK_INVALID: ${label} is not valid JSON.`);
+    throw new Error(`${errorPrefix} is not valid JSON.`);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`RESEARCH_PACK_INVALID: ${label} must be a JSON object.`);
+    throw new Error(`${errorPrefix} must be a JSON object.`);
   }
   return parsed;
 }
