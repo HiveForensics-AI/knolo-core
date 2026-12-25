@@ -35,6 +35,8 @@ import {
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
+import { searchKnowledgeImageV5 } from './v5-search.mjs';
+import { evaluate, formatReport, percent, readQuestions } from './eval.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -66,6 +68,7 @@ const SUBCOMMANDS = new Set([
   'explain',
   'receipt',
   'diff',
+  'eval',
   'dev',
   'v5',
   'search',
@@ -247,6 +250,7 @@ Commands:
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, or cite a portable receipt bundle
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
+  eval <questions.json>   Measure which questions a pack finds the right source for
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
   semantic:inspect        Print a semantic sidecar summary
@@ -299,7 +303,7 @@ ${describeRegistryListPages('packs')}
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
     build: 'Usage: knolo build',
     query:
-      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
+      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs and V5 images accept plain questions. V5 images also accept bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
@@ -323,6 +327,7 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
+    eval: `${EVAL_USAGE}\n\nThe file is a list such as [{ "question": "How do refunds work?", "source": "docs/billing.md" }]. "source" is the one that knolo query prints. It can also be a list of sources that all are right, or [] if nothing should be found.\n\n--baseline asks another pack the same questions and lists what got better or worse. With --min-hit-rate, the command fails if the pack finds fewer, for example less than 0.9 of the questions.`,
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
     kar: 'Usage: knolo kar <evaluate|verify|explain|inspect|graph|package|produce|domain|dossier|coverage|benchmark|demo|conformance> [options]\n\nKnolo Adversarial Retrieval. Semantics are frozen at kar-1-research-1.\n\n  knolo kar evaluate --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..."\n  knolo kar verify   --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --result result.json\n  knolo kar explain  --result result.json\n  knolo kar inspect  --image knowledge.knolo --graph knowledge.kar.json [--plan plan.json]\n  knolo kar graph build --image knowledge.knolo --source knowledge.ceg.yaml --out knowledge.kar.json\n  knolo kar package --image knowledge.knolo --graph knowledge.kar.json --out dist/my-knowledge-kar/\n  knolo kar produce rules --image knowledge.knolo --domain domains/contracts-v4 --out proposals.json\n  knolo kar domain validate domains/contracts-v4\n  knolo kar dossier build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out dossier/\n  knolo kar dossier verify dossier/\n  knolo kar coverage build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out coverage/\n  knolo kar coverage verify coverage/\n  knolo kar benchmark annotate --packet packet.json --decisions decisions.json --out labels.json --role human --reviewer-id <id>\n  knolo kar demo\n  knolo kar conformance\n\n--json prints the machine-readable result. verify exits non-zero when the certificate does not match. Abstention is a result and exits 0. graph and package author a Committed Evidence Graph without changing retrieval. produce proposes CEG Source and does not write committed bytes. dossier packages one evaluation and fails closed when committed fields change. coverage reports met requirements, gaps, and plans that did not decide. A gap is not a false claim. benchmark labels gold without showing producer output. demo and conformance run from a knolo-core checkout.',
@@ -1129,11 +1134,15 @@ async function cmdQuery(core, args) {
   const packBuffer = readFileSync(packPath);
   const bytes = Uint8Array.from(packBuffer);
   if (core.isKnowledgeImageV5?.(bytes)) {
-    if (opts.k !== undefined)
+    const isEql = /^from\s/iu.test(question);
+    if (isEql && opts.k !== undefined)
       throw createError(
         'V5 queries use EQL LIMIT. Put LIMIT in the query instead of --k.'
       );
-    return await cmdQueryV5(core, bytes, packPath, question, opts);
+    const search = isEql
+      ? undefined
+      : (image) => searchKnowledgeImageV5(core, image, question, topK);
+    return await cmdQueryV5(core, bytes, packPath, question, opts, search);
   }
   const kb = await mountPackFromBytes(core, bytes);
   const receiptResult =
@@ -1194,9 +1203,17 @@ async function cmdQuery(core, args) {
   });
 }
 
-async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
+function objectSourceV5(objectId, object) {
+  const { source, docId } = object?.meta ?? {};
+  if (typeof source === 'string') return source;
+  return typeof docId === 'string' ? docId : objectId;
+}
+
+async function cmdQueryV5(core, bytes, imagePath, expression, opts, search) {
   const image = core.mountKnowledgeImageV5(bytes);
-  const result = core.queryKnowledgeImageV5(image, expression);
+  const result = search
+    ? search(image)
+    : core.queryKnowledgeImageV5(image, expression);
   if (opts.receipt) {
     writeFileSync(
       path.resolve(process.cwd(), opts.receipt),
@@ -1209,17 +1226,10 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
     const text = object
       ? querySnippet(new TextDecoder().decode(object.bytes))
       : '';
-    const metadata = object?.meta ?? {};
-    const source =
-      typeof metadata.source === 'string'
-        ? metadata.source
-        : typeof metadata.docId === 'string'
-          ? metadata.docId
-          : hit.objectId;
     return {
       objectId: hit.objectId,
       kind: hit.kind,
-      source,
+      source: objectSourceV5(hit.objectId, object),
       snippet: text,
       joinedObjectIds: hit.joinedObjectIds,
     };
@@ -1454,6 +1464,96 @@ async function cmdExplain(core, args) {
       2
     )
   );
+}
+
+const EVAL_USAGE =
+  'Usage: knolo eval <questions.json> [--pack <path>] [--k <number>] [--baseline <path>] [--min-hit-rate <0..1>] [--json]';
+
+/** Read a pack for `knolo eval`. It searches the way `knolo query` does. */
+async function openEvalPack(core, file) {
+  const packPath = path.resolve(process.cwd(), file);
+  if (!existsSync(packPath))
+    throw createError(
+      `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
+    );
+  const bytes = Uint8Array.from(readFileSync(packPath));
+  if (core.isKnowledgeImageV5?.(bytes)) {
+    const image = core.mountKnowledgeImageV5(bytes);
+    const sources = new Map(
+      image.objects.map((object) => [
+        object.id,
+        objectSourceV5(object.id, object),
+      ])
+    );
+    const search = (question, topK) => {
+      const result = /^from\s/iu.test(question.trim())
+        ? core.queryKnowledgeImageV5(image, question)
+        : searchKnowledgeImageV5(core, image, question, topK);
+      return result.hits.map(({ objectId }) => sources.get(objectId));
+    };
+    return { packPath, sources: new Set(sources.values()), search };
+  }
+  const pack = await mountPackFromBytes(core, bytes);
+  const search = (question, topK) =>
+    core
+      .query(pack, question, { topK })
+      .map((hit) => hit.source || pack.docIds?.[hit.blockId] || 'unknown');
+  return { packPath, sources: new Set(pack.docIds), search };
+}
+
+async function cmdEval(core, args) {
+  const { positional, flags } = parseFlagArgs(args, {
+    booleanFlags: ['json'],
+  });
+  const known = ['pack', 'k', 'baseline', 'min-hit-rate', 'json'];
+  const unknown = Object.keys(flags).find((flag) => !known.includes(flag));
+  if (unknown) throw createError(`Unknown flag for eval: --${unknown}`);
+  if (positional.length !== 1) throw createError(EVAL_USAGE);
+
+  const config = existsSync(path.resolve(process.cwd(), CONFIG_FILE))
+    ? readConfig()
+    : DEFAULT_CONFIG;
+  const topK = Number(flags.k ?? config.query?.topK ?? 5);
+  if (!Number.isInteger(topK) || topK <= 0)
+    throw createError('--k must be a positive integer.');
+  const minimum = Number(flags['min-hit-rate'] ?? 0);
+  if (!(minimum >= 0 && minimum <= 1))
+    throw createError('--min-hit-rate must be a number from 0 to 1.');
+
+  const [file] = positional;
+  if (!existsSync(path.resolve(process.cwd(), file)))
+    throw createError(`Questions file not found at ${file}.`);
+  const questions = readQuestions(
+    readFileSync(path.resolve(process.cwd(), file), 'utf8'),
+    file
+  );
+  const pack = await openEvalPack(core, flags.pack ?? config.output.path);
+  const report = {
+    packPath: pack.packPath,
+    topK,
+    ...evaluate(questions, pack.search, topK),
+    notInPack: [
+      ...new Set(questions.flatMap(({ expected }) => expected)),
+    ].filter((source) => !pack.sources.has(source)),
+  };
+  if (flags.baseline) {
+    const other = await openEvalPack(core, flags.baseline);
+    const { results, ...totals } = evaluate(questions, other.search, topK);
+    report.baseline = { packPath: other.packPath, ...totals };
+    report.results = report.results.map((result, index) => ({
+      ...result,
+      baselineFound: results[index].found,
+      baselineRank: results[index].rank,
+    }));
+  }
+  console.log(
+    flags.json ? JSON.stringify(report, null, 2) : formatReport(report)
+  );
+  const share = report.found / report.questions;
+  if (share < minimum)
+    throw createError(
+      `The pack found ${percent(share)} of the questions, less than --min-hit-rate ${percent(minimum)}.`
+    );
 }
 
 async function cmdDiff(core, args) {
@@ -2229,6 +2329,7 @@ async function main() {
       if (command === 'verify') return await cmdVerify(core, commandArgs);
       if (command === 'explain') return await cmdExplain(core, commandArgs);
       if (command === 'diff') return await cmdDiff(core, commandArgs);
+      if (command === 'eval') return await cmdEval(core, commandArgs);
       if (command === 'dev') return await cmdDev(core);
       if (command === 'v5') return await cmdV5(core, commandArgs);
       if (command === 'semantic:index')
