@@ -413,8 +413,10 @@ function scalarKey(value: KnowledgeQueryScalarV1): string {
   return value === null ? 'null:' : `${typeof value}:${String(value)}`;
 }
 function compareUtf8Text(left: string, right: string): number {
-  const a = getTextEncoder().encode(left);
-  const b = getTextEncoder().encode(right);
+  const encoder = getTextEncoder();
+  return compareBytes(encoder.encode(left), encoder.encode(right));
+}
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
   for (let index = 0; index < Math.min(a.length, b.length); index++)
     if (a[index] !== b[index]) return a[index] - b[index];
   return a.length - b.length;
@@ -505,7 +507,11 @@ function matchesTextQuery(
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
-type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
+type RankedMatch = {
+  object: KnowledgeObjectV1;
+  score?: RelevanceScore;
+  orderKey?: Uint8Array;
+};
 
 function relevanceScore(
   object: KnowledgeObjectV1,
@@ -529,7 +535,7 @@ function compareRanked(
   if (plan.orderBy) {
     const leftValue = queryField(left.object, plan.orderBy.field);
     const rightValue = queryField(right.object, plan.orderBy.field);
-    const comparison = compareScalars(leftValue, rightValue);
+    const comparison = compareScalars(leftValue, rightValue, left, right);
     // Missing values sort after present values in both directions, so DESC
     // only reverses the order of present values.
     if (comparison !== 0)
@@ -632,7 +638,12 @@ function queryField(object: KnowledgeObjectV1, field: string): unknown {
       ? object.kind
       : object.meta[field.slice(5)];
 }
-function compareScalars(left: unknown, right: unknown): number {
+function compareScalars(
+  left: unknown,
+  right: unknown,
+  leftRow: RankedMatch,
+  rightRow: RankedMatch
+): number {
   const leftMissing = !isScalar(left);
   const rightMissing = !isScalar(right);
   if (leftMissing || rightMissing)
@@ -648,8 +659,11 @@ function compareScalars(left: unknown, right: unknown): number {
     const rightInteger = typeof right === 'bigint' ? right : BigInt(right);
     return leftInteger < rightInteger ? -1 : 1;
   }
-  if (typeof left === 'string' && typeof right === 'string')
-    return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
+  if (typeof left === 'string' && typeof right === 'string') {
+    leftRow.orderKey ??= getTextEncoder().encode(normalizeQueryText(left));
+    rightRow.orderKey ??= getTextEncoder().encode(normalizeQueryText(right));
+    return compareBytes(leftRow.orderKey, rightRow.orderKey);
+  }
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
   return scalarKey(left as KnowledgeQueryScalarV1).localeCompare(

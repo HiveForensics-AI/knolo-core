@@ -270,6 +270,45 @@ test('V5 EQL ordering is deterministic with an object-id tie break', () => {
   assert.notEqual(descending.resultRoot, ascending.resultRoot);
 });
 
+test('V5 ORDER BY encodes each normalized text key at most once per row', (t) => {
+  const labels = ['Z', '\uE000', '\u{10000}', 'A', 'a', 'C', 'D', 'B'];
+  const image = createKnowledgeImageV5({
+    objects: labels.map((label, i) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(String(i)),
+      meta: { label: `  Shelf\t ${label} ` },
+    })),
+  });
+  const ids = (suffix) =>
+    image.objects
+      .filter((row) => row.meta.label.trim().toLowerCase().endsWith(suffix))
+      .map((row) => row.id)
+      .sort();
+  // Count normalized keys, not the original strings encoded during remount.
+  const encode = t.mock.method(TextEncoder.prototype, 'encode');
+  for (const direction of ['ASC', 'DESC']) {
+    encode.mock.resetCalls();
+    const result = queryKnowledgeImageV5(
+      image,
+      `FROM chunk ORDER BY meta.label ${direction}`
+    );
+    const keys = encode.mock.calls.filter(({ arguments: [text] }) =>
+      text.startsWith('shelf ')
+    );
+    const order = ['a', 'b', 'c', 'd', 'z', '\uE000', '\u{10000}'];
+    if (direction === 'DESC') order.reverse();
+    assert.deepEqual(
+      result.hits.map((hit) => hit.objectId),
+      order.flatMap(ids)
+    );
+    assert.ok(
+      keys.length > 0 && keys.length <= labels.length,
+      `${keys.length} key encodings`
+    );
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+});
+
 test('V5 EQL ORDER BY keeps objects missing the field last in both directions', () => {
   const image = createKnowledgeImageV5({
     objects: [
