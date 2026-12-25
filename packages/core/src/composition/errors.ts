@@ -95,3 +95,53 @@ export class CompositionError extends Error {
     }
   }
 }
+
+/** What a verifier returns when it refuses. */
+export type CompositionFailure = {
+  ok: false;
+  code: CompositionCode;
+  path?: string;
+  message: string;
+};
+
+/**
+ * One line of at most 500 characters. A message can quote a name from a file
+ * that somebody else wrote, and hosts print it on a terminal.
+ */
+function oneLine(text: string): string {
+  const short = text.length > 500 ? `${text.slice(0, 497)}...` : text;
+  return short
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(
+      /[\u0000-\u001f\u007f-\u009f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
+}
+
+/**
+ * Turns a caught error into the result of a verifier. `fallback` is the code
+ * for an error that is not a CompositionError, such as one that a callback of
+ * the application threw.
+ */
+export function compositionFailure(
+  error: unknown,
+  fallback: CompositionCode
+): CompositionFailure {
+  let code = fallback;
+  let path: string | undefined;
+  let message = '';
+  try {
+    if (error instanceof CompositionError) ({ code, path } = error);
+    const text: unknown = (error as Error).message;
+    if (typeof text === 'string') message = oneLine(text);
+  } catch {
+    // The error cannot be read.
+  }
+  return {
+    ok: false,
+    code,
+    ...(path ? { path } : {}),
+    message: message || 'The check stopped with an unknown error.',
+  };
+}
