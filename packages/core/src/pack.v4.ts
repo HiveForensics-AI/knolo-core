@@ -240,7 +240,10 @@ function readVerifiedContainer(buf: ArrayBuffer): {
     sectionCount < 1 ||
     sectionCount > 1024 ||
     manifestLength > headerLength ||
-    directoryLength > headerLength
+    directoryLength > headerLength ||
+    // Writers store 0 here, and no digest covers these fields.
+    flags !== 0 ||
+    dv.getUint32(28, true) !== 0
   ) {
     throw new Error('Invalid v4 pack header.');
   }
@@ -294,6 +297,16 @@ function readVerifiedContainer(buf: ArrayBuffer): {
     }
     if (entry.required && !KNOWN_SECTIONS.has(entry.name)) {
       throw new Error(`Unsupported required v4 section: ${entry.name}.`);
+    }
+    // This reader knows one layout per section. Never parse another one as it.
+    if (
+      KNOWN_SECTIONS.has(entry.name) &&
+      (entry.schema !== 1 ||
+        entry.encoding !== (entry.name === 'postings' ? 'raw' : 'json'))
+    ) {
+      throw new Error(
+        `Unsupported v4 section schema or encoding: ${entry.name}.`
+      );
     }
     const offset = entry.offset as number;
     const length = entry.length as number;
