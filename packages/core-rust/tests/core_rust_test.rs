@@ -1,4 +1,4 @@
-use knolo_core_rust::{authority_envelope_root_v1, authority_keyring_root_v1, authority_session_root_v1, evaluate_knowledge_query_policy_v5, inspect_knowledge_image, inspect_knowledge_runtime_v5, inspect_knowledge_studio_management_v5, inspect_vqf_envelope, key_rotation_root_v1, mount_pack_from_bytes, migrate_v4_to_v5, mount_knowledge_image, query, query_knowledge_image_v5, sync_request_root_v1, sync_response_root_v1, sync_summary_root_v1, verify_knowledge_authority_envelope_v5, verify_knowledge_authority_envelope_with_keyring_root_v5, KnowledgeAuthorityEnvelopeV1, KnowledgeAuthorityKeyV1, KnowledgeAuthorityKeyringV1, KnowledgeKeyRotationRecordV1, KnowledgePolicyV1, QueryOptions};
+use knolo_core_rust::{authority_envelope_root_v1, authority_keyring_root_v1, authority_session_root_v1, evaluate_knowledge_query_policy_v5, inspect_knowledge_image, inspect_knowledge_runtime_v5, inspect_knowledge_studio_management_v5, inspect_vqf_envelope, key_rotation_root_v1, knowledge_policy_root_v5, mount_pack_from_bytes, migrate_v4_to_v5, mount_knowledge_image, query, query_knowledge_image_v5, sync_request_root_v1, sync_response_root_v1, sync_summary_root_v1, verify_knowledge_authority_envelope_v5, verify_knowledge_authority_envelope_with_keyring_root_v5, KnowledgeAuthorityEnvelopeV1, KnowledgeAuthorityKeyV1, KnowledgeAuthorityKeyringV1, KnowledgeKeyRotationRecordV1, KnowledgePolicyRuleV1, KnowledgePolicyV1, QueryOptions};
 
 fn build_test_pack_bytes() -> Vec<u8> {
     let meta = b"{\"version\":3,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":2.5}}".to_vec();
@@ -194,6 +194,16 @@ fn v5_eql_matches_shared_query_roots() {
 }
 
 #[test]
+fn v5_eql_finds_an_object_kind_with_capital_letters() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let mut image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
+    image.objects[0].kind = "Policy".into();
+    for (query, hits) in [("FROM Policy", 1), ("FROM policy", 1), ("FROM * WHERE kind = \"Policy\"", 1), ("FROM metadata", 0)] {
+        assert_eq!(query_knowledge_image_v5(&image, query).expect("V5 EQL should execute").hits.len(), hits, "{query}");
+    }
+}
+
+#[test]
 fn v5_policy_matches_shared_authorization_root() {
     let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
     let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
@@ -202,6 +212,23 @@ fn v5_policy_matches_shared_authorization_root() {
     assert_eq!(authorization.policy_root, "sha256-92a33041498984ee8303a0862158a6624776418fd5b854fb293d66e63febee9f");
     assert_eq!(authorization.authorization_root, "sha256-df948ba76cacb47bdaf9ca02f4a52529747c9e4de91b9b9d04543a2ecb50e637");
     assert_eq!(authorization.decision, "deny");
+}
+
+#[test]
+fn v5_policy_rules_apply_to_a_kind_with_capital_letters() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let mut image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
+    let mut query_result = query_knowledge_image_v5(&image, "FROM metadata").expect("V5 EQL should execute");
+    query_result.hits[0].kind = "Secret".into();
+    for (default, effect, decision) in [("allow", "deny", "deny"), ("deny", "allow", "allow")] {
+        for kind in ["Secret", "secret"] {
+            let rule = KnowledgePolicyRuleV1 { effect: effect.into(), action: "query".into(), principal: None, kind: Some(kind.into()) };
+            let policy = KnowledgePolicyV1 { default: default.into(), rules: vec![rule] };
+            image.commit.policy_root = knowledge_policy_root_v5(&policy).expect("policy should be valid");
+            let authorization = evaluate_knowledge_query_policy_v5(&image, &query_result, &policy, "intern", "query").expect("policy should evaluate");
+            assert_eq!(authorization.decision, decision, "{effect} {kind}");
+        }
+    }
 }
 
 #[test]

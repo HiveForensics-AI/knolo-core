@@ -222,7 +222,7 @@ def _query_eql(
     plan = parse_knowledge_query_v5(expression)
     matched: list[tuple[KnowledgeObjectV5, tuple[str, ...]]] = []
     for obj in mounted.objects:
-        if plan["kind"] is not None and obj.kind != plan["kind"]:
+        if plan["kind"] is not None and not _same_kind(obj.kind, plan["kind"]):
             continue
         if any(not _matches_filter(obj, item) for item in plan["filters"]):
             continue
@@ -333,6 +333,11 @@ def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     return actual == expected
 
 
+def _same_kind(actual: str, expected: str) -> bool:
+    # The parser lowercases a kind, so the stored kind cannot be compared as is.
+    return actual == expected or actual.lower() == expected.lower()
+
+
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
     joined: list[str] = []
     for join in joins:
@@ -342,7 +347,7 @@ def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObje
         matches = [
             candidate.id
             for candidate in objects
-            if (join["kind"] is None or candidate.kind == join["kind"])
+            if (join["kind"] is None or _same_kind(candidate.kind, join["kind"]))
             and _is_scalar(_query_field(candidate, join["rightField"]))
             and _same_scalar(_query_field(candidate, join["rightField"]), left)
         ]

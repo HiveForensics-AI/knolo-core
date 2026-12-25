@@ -96,6 +96,17 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_eql_finds_an_object_kind_with_capital_letters(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    policy = KnowledgeObjectV5("sha256-" + "a" * 64, "Policy", b"refund policy", {"team": "a"})
+    chunk = KnowledgeObjectV5("sha256-" + "b" * 64, "chunk", b"refund note", {"team": "a"})
+    image = replace(image, objects=(policy, chunk))
+    for query in ("FROM Policy", "FROM policy", 'FROM * WHERE kind = "Policy"'):
+        assert [hit.object_id for hit in query_knowledge_image_v5(image, query).hits] == [policy.id]
+    joined = query_knowledge_image_v5(image, "FROM chunk JOIN Policy ON meta.team = meta.team")
+    assert [hit.joined_object_ids for hit in joined.hits] == [(policy.id,)]
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
