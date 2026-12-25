@@ -1,8 +1,7 @@
 # icp-knowledge-canister
 
-This example uses the legacy ICP v3 capability profile. TypeScript builds v4
-by default, so the example’s ICP pack builder intentionally requests v3 until
-the canister supports the v4 container and TrustBench contract.
+The canister loads V3 and V4 packs. This example’s pack builder writes V3, the
+default of `knolo icp build-pack`. Add `--format 4` to build a V4 pack.
 
 The V5 foundation is currently a local TypeScript/Rust Knowledge Image runtime;
 ICP deployment remains a separate legacy profile. Track the upgrade path in the

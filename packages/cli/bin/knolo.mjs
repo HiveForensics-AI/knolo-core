@@ -460,13 +460,18 @@ Copy the bundled ICP knowledge canister template into <dir>.
 
 Example:
   knolo icp init ./icp-knowledge-canister`,
-    'build-pack': `Usage: knolo icp build-pack <docsDir> --out <file>
+    'build-pack': `Usage: knolo icp build-pack <docsDir> --out <file> [--format 3|4]
 
 Build a lexical-only .knolo pack from markdown, text, or JSON docs.
 
+Options:
+  --format 3|4            Pack format. Defaults to 3. A V4 pack is checked
+                          against its SHA-256 digests when the canister loads
+                          it, and needs a canister that reads V4.
+
 Examples:
   knolo icp build-pack ./knowledge --out ./dist/knowledge.knolo
-  knolo icp build-pack ./docs --out ./packs/support.knolo`,
+  knolo icp build-pack ./docs --out ./packs/support.knolo --format 4`,
     upload: `Usage: knolo icp upload <packFile> --canister <name-or-id> [--label <text>]
 
 Upload a .knolo pack through dfx canister call set_pack.
@@ -912,8 +917,15 @@ async function cmdIcpBuildPack(core, args) {
   const { positional, flags } = parseFlagArgs(args);
   const docsDir = positional[0];
   if (!docsDir || !flags.out) {
-    throw createError('Usage: knolo icp build-pack <docsDir> --out <file>');
+    throw createError(
+      'Usage: knolo icp build-pack <docsDir> --out <file> [--format 3|4]'
+    );
   }
+  // V3 stays the default: canisters deployed before V4 support refuse V4.
+  const requestedFormat = flags.format ?? '3';
+  if (requestedFormat !== '3' && requestedFormat !== '4')
+    throw createError('--format must be 3 or 4.');
+  const format = Number(requestedFormat);
 
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
@@ -924,7 +936,7 @@ async function cmdIcpBuildPack(core, args) {
     ? resolvedInput
     : path.dirname(resolvedInput);
   const { docs, skipped } = buildDocsFromFiles(files, rootDir);
-  const bytes = await core.buildPack(docs, { format: 3 });
+  const bytes = await core.buildPack(docs, { format });
   const outPath = path.resolve(process.cwd(), flags.out);
 
   mkdirSync(path.dirname(outPath), { recursive: true });
@@ -933,7 +945,7 @@ async function cmdIcpBuildPack(core, args) {
   for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
   console.log(`✔ indexed ${docs.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
-  console.log('✔ lexical-only pack build completed');
+  console.log(`✔ lexical-only V${format} pack build completed`);
 }
 
 function defaultPackLabel(packPath) {
