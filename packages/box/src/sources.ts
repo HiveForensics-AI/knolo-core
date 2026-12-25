@@ -206,12 +206,18 @@ async function collectFiles(
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
+      // Follow a root that is a symlink or Windows junction. The walk stays
+      // inside its real path, like a grokHome reached through a link.
+      const info = await stat(root);
       if (!info.isDirectory()) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;
       }
       realRoot = await realpath(root);
+      if (await linksToDenied(root, realRoot)) {
+        skipped.push({ path: root, reason: 'missing-root' });
+        continue;
+      }
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -365,12 +371,16 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
+      const info = await stat(root);
       if (!info.isDirectory()) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;
       }
       realRoot = await realpath(root);
+      if (await linksToDenied(root, realRoot)) {
+        skipped.push({ path: root, reason: 'missing-root' });
+        continue;
+      }
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -668,6 +678,11 @@ async function resolveAllowedSidecar(
   }
   if (!info.isFile()) return null;
   return { realPath, size: info.size };
+}
+
+/** Like a link below a root, a linked root must not lead into a denied path. */
+async function linksToDenied(root: string, realRoot: string): Promise<boolean> {
+  return isDeniedPath(realRoot) && (await lstat(root)).isSymbolicLink();
 }
 
 function deniedResolvedPath(root: string, target: string): boolean {
