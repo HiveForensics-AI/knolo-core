@@ -30,6 +30,7 @@ export type BoxExportImage = {
 
 export type BoxExportReport = {
   ok: boolean;
+  dryRun?: true;
   license: string | null;
   overrides: string[];
   confirmations: string[];
@@ -40,12 +41,24 @@ export type BoxExportReport = {
 export async function exportBox(input: {
   config: BoxConfig;
   out: string | undefined;
+  dryRun?: boolean;
   license: string | undefined;
   scopes: readonly string[];
   allowPrivate?: boolean;
   allowFindings?: boolean;
 }): Promise<BoxExportReport> {
-  if (!input.out?.trim()) {
+  const { dryRun, out: requestedOut } = input;
+  if (dryRun !== undefined && typeof dryRun !== 'boolean') {
+    throw new BoxError('BOX_EXPORT', 'dryRun must be a boolean.');
+  }
+  if (dryRun && requestedOut !== undefined) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Pass either --dry-run or --out <dir>. Nothing was written.'
+    );
+  }
+  const out = requestedOut?.trim() ? path.resolve(requestedOut) : undefined;
+  if (!dryRun && !out) {
     throw new BoxError(
       'BOX_EXPORT',
       'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
@@ -59,12 +72,12 @@ export async function exportBox(input: {
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();
   const confirmations: string[] = [];
   const copies: Array<{ destination: string; bytes: Uint8Array }> = [];
+  let acceptedCount = 0;
 
   for (const scope of selected) {
     const pin = readScopePin(pins, scope);
@@ -106,17 +119,22 @@ export async function exportBox(input: {
       if (!confirmations.includes(line)) confirmations.push(line);
     }
     findings.push(...report.findings);
-    const destination = path.join(out, `${scope}.v5`);
-    const accepted = pinMatches && report.ok;
+    let destination: string | undefined;
+    if (pinMatches && report.ok) {
+      acceptedCount += 1;
+      if (out) {
+        destination = path.join(out, `${scope}.v5`);
+        copies.push({ destination, bytes });
+      }
+    }
     images.push({
       scope,
       sha256: report.sha256,
       stateRoot: report.stateRoot,
       bytes: report.bytes,
       chunks: report.chunks,
-      ...(accepted ? { path: destination } : {}),
+      ...(destination ? { path: destination } : {}),
     });
-    if (accepted) copies.push({ destination, bytes });
   }
 
   const blocking = findings.some((finding) => {
@@ -124,16 +142,17 @@ export async function exportBox(input: {
     if (finding.code === 'private-scope') return input.allowPrivate !== true;
     return input.allowFindings !== true;
   });
-  const ok = !blocking && copies.length === selected.length;
+  const ok = !blocking && acceptedCount === selected.length;
   const report: BoxExportReport = {
     ok,
+    ...(dryRun ? { dryRun: true } : {}),
     license: input.license.trim(),
     overrides: [...overrides],
     confirmations,
     images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
   };
-  if (!report.ok) return report;
+  if (!report.ok || !out) return report;
 
   const destinations = [
     ...copies.map((copy) => copy.destination),
