@@ -169,7 +169,9 @@ export type KnowledgeSyncTransportV1 = {
   request: (requestBytes: Uint8Array) => ArrayBufferLike | Uint8Array | Promise<ArrayBufferLike | Uint8Array>;
 };
 
-export type KnowledgeSyncTransportExchangeOptionsV1 = KnowledgeSyncExchangeAsyncVerificationOptionsV1 & {
+export type KnowledgeSyncTransportExchangeOptionsV1 = Omit<KnowledgeSyncExchangeAsyncVerificationOptionsV1, 'now'> & {
+  /** A clock is read once for the request and again when the transport returns. */
+  now: number | (() => number);
   transport: KnowledgeSyncTransportV1;
 };
 
@@ -184,7 +186,11 @@ export type KnowledgeSyncImageTransportV1 = {
   requestImage: (requestBytes: Uint8Array) => { responseBytes: ArrayBufferLike | Uint8Array; imageBytes: ArrayBufferLike | Uint8Array } | Promise<{ responseBytes: ArrayBufferLike | Uint8Array; imageBytes: ArrayBufferLike | Uint8Array }>;
 };
 
-export type KnowledgeSyncImageTransportExchangeOptionsV1 = KnowledgeSyncExchangeAsyncVerificationOptionsV1 & { transport: KnowledgeSyncImageTransportV1 };
+export type KnowledgeSyncImageTransportExchangeOptionsV1 = Omit<KnowledgeSyncExchangeAsyncVerificationOptionsV1, 'now'> & {
+  /** A clock is read once for the request and again when the transport returns. */
+  now: number | (() => number);
+  transport: KnowledgeSyncImageTransportV1;
+};
 
 export type KnowledgeSyncImageTransportExchangeResultV1 = KnowledgeSyncTransportExchangeResultV1 & { image: KnowledgeImageV5; imageBytes: Uint8Array };
 
@@ -223,7 +229,7 @@ export async function exchangeKnowledgeSyncOverTransportV5(
   request: KnowledgeSyncRequestV1,
   options: KnowledgeSyncTransportExchangeOptionsV1,
 ): Promise<KnowledgeSyncTransportExchangeResultV1> {
-  const { replayCache, verificationOptions } = snapshotExchangeOptions(options);
+  const { replayCache, verificationOptions, responseOptions } = snapshotTransportExchangeOptions(options);
   const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
   const requestFn = isRecord(transport) ? ownField(transport, 'request') : undefined;
   if (!isRecord(transport) || typeof requestFn !== 'function') {
@@ -237,7 +243,7 @@ export async function exchangeKnowledgeSyncOverTransportV5(
     await (requestFn as KnowledgeSyncTransportV1['request']).call(transport, requestBytes.slice()),
   );
   const response = decodeKnowledgeSyncResponseV1(responseBytes);
-  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, verificationOptions);
+  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, responseOptions());
   replayCache.acceptVerifiedRequest(boundRequest, verificationOptions.now);
   return { request: boundRequest, response, requestBytes, responseBytes };
 }
@@ -247,7 +253,7 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
   request: KnowledgeSyncRequestV1,
   options: KnowledgeSyncImageTransportExchangeOptionsV1,
 ): Promise<KnowledgeSyncImageTransportExchangeResultV1> {
-  const { replayCache, verificationOptions } = snapshotExchangeOptions(options);
+  const { replayCache, verificationOptions, responseOptions } = snapshotTransportExchangeOptions(options);
   const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
   const requestImageFn = isRecord(transport) ? ownField(transport, 'requestImage') : undefined;
   if (!isRecord(transport) || typeof requestImageFn !== 'function') {
@@ -265,7 +271,7 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
   const responseBytes = asTransportBytes(ownField(transfer, 'responseBytes'));
   const imageBytes = asTransportBytes(ownField(transfer, 'imageBytes'));
   const response = decodeKnowledgeSyncResponseV1(responseBytes);
-  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, verificationOptions);
+  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, responseOptions());
   const image = mountKnowledgeImageV5(imageBytes);
   if (image.stateRoot !== response.summary.stateRoot) throw new Error('V5 sync transfer image state root mismatch.');
   verifyKnowledgeSyncSummaryV5(image, response.summary);
@@ -396,6 +402,18 @@ function snapshotExchangeOptions<
     replayCache: cache as KnowledgeSyncReplayCacheV1,
     verificationOptions: verificationOptions as unknown as Omit<T, 'replayCache'>,
   };
+}
+function snapshotTransportExchangeOptions(options: KnowledgeSyncTransportExchangeOptionsV1 | KnowledgeSyncImageTransportExchangeOptionsV1): {
+  replayCache: KnowledgeSyncReplayCacheV1;
+  verificationOptions: KnowledgeSyncMessageAsyncVerificationOptionsV1;
+  responseOptions: () => KnowledgeSyncMessageAsyncVerificationOptionsV1;
+} {
+  const { replayCache, verificationOptions } = snapshotExchangeOptions(options as KnowledgeSyncExchangeAsyncVerificationOptionsV1);
+  const now = verificationOptions.now as number | (() => number);
+  // The peer signs its response after the request leaves, so a response checked
+  // against the time the request was checked at looks like one from the future.
+  const optionsNow = () => ({ ...verificationOptions, now: typeof now === 'function' ? now() : now });
+  return { replayCache, verificationOptions: optionsNow(), responseOptions: optionsNow };
 }
 function copyOwnUint8Array(value: unknown): Uint8Array | undefined {
   if (!value || typeof value !== 'object') return undefined;

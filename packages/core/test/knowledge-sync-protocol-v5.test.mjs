@@ -116,6 +116,24 @@ test('V5 signed sync request/response exchange is root-bound and fail-closed', a
   corruptWire[corruptWire.length - 1] ^= 1;
   await assert.rejects(() => exchangeKnowledgeSyncOverTransportWithEd25519(request, keyring, failedTransportCache, { request: () => corruptWire }, 150, webcrypto));
   assert.equal(failedTransportCache.size, 0);
+
+  // The peer signs its response while the request is in flight.
+  let time = 150;
+  const later = await signKnowledgeSyncResponseWithEd25519(
+    createKnowledgeSyncResponseV1({ ...responseUnsigned, request, issuedAt: 160 }), peer.pair.privateKey, webcrypto);
+  const laterTransport = { request: () => { time = 170; return encodeKnowledgeSyncResponseV1(later); } };
+  const clockCache = new KnowledgeSyncReplayCacheV1();
+  await assert.rejects(() => exchangeKnowledgeSyncOverTransportWithEd25519(request, keyring, clockCache, laterTransport, 150, webcrypto), /validity window/i);
+  time = 150;
+  await exchangeKnowledgeSyncOverTransportWithEd25519(request, keyring, clockCache, laterTransport, () => time, webcrypto);
+  assert.equal(clockCache.size, 1);
+
+  // The keys are checked at the times that the messages were checked at.
+  let reads = 0;
+  const alternating = () => (reads++ % 2 === 0 ? 170 : NaN);
+  const revoked = { ...keyring, keys: keyring.keys.map((key) => ({ ...key, revokedAt: 120 })) };
+  await assert.rejects(() => exchangeKnowledgeSyncOverTransportWithEd25519(request, revoked, new KnowledgeSyncReplayCacheV1(), laterTransport, alternating, webcrypto), /signature|validity window/i);
+  assert.equal(reads, 1);
 });
 
 test('V5 sync replay cache fails closed at capacity and prunes expired entries', () => {
