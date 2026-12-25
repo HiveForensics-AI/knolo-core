@@ -83,18 +83,20 @@ export async function digestScopeSources(input: {
   }
 }
 
+function missingRootPaths(corpus: ScopeCorpus): Set<string> {
+  const missing = new Set<string>();
+  for (const item of corpus.skipped) {
+    if (item.reason === 'missing-root') missing.add(item.path);
+  }
+  return missing;
+}
+
 export function scopeMissingRoot(
   roots: readonly string[],
   corpus: ScopeCorpus
 ): boolean {
-  return (
-    roots.length === 0 ||
-    roots.some((root) =>
-      corpus.skipped.some(
-        (item) => item.reason === 'missing-root' && item.path === root
-      )
-    )
-  );
+  const missing = missingRootPaths(corpus);
+  return roots.length === 0 || roots.some((root) => missing.has(root));
 }
 
 // True when no configured root exists. An empty scope with at least one
@@ -104,11 +106,8 @@ export function scopeRootsAllMissing(
   roots: readonly string[],
   corpus: ScopeCorpus
 ): boolean {
-  return roots.every((root) =>
-    corpus.skipped.some(
-      (item) => item.reason === 'missing-root' && item.path === root
-    )
-  );
+  const missing = missingRootPaths(corpus);
+  return roots.every((root) => missing.has(root));
 }
 
 export function isUnreadableSource(error: unknown): boolean {
