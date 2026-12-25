@@ -11,6 +11,7 @@ const RETRY_MS = 50;
 // or cleanup errors still surface with their real errno instead of BOX_BUSY.
 const WINDOWS_EPERM_WAIT_MS = 1_000;
 const WINDOWS_CLEANUP_WAIT_MS = 500;
+const MAX_TIMER_MS = 2_147_483_647;
 
 export type BuildLockOptions = {
   waitMs?: number;
@@ -29,19 +30,26 @@ export async function withBuildLock<T>(
   action: () => Promise<T>,
   options: BuildLockOptions = {}
 ): Promise<T> {
-  const waitMs = checkedDuration(options.waitMs, WAIT_MS, 'waitMs');
-  const retryMs = checkedDuration(options.retryMs, RETRY_MS, 'retryMs', 1);
+  const opts =
+    options && typeof options === 'object' ? options : ({} as BuildLockOptions);
+  const waitMs = checkedDuration(ownOption(opts, 'waitMs'), WAIT_MS, 'waitMs');
+  const retryMs = checkedDuration(
+    ownOption(opts, 'retryMs'),
+    RETRY_MS,
+    'retryMs',
+    1
+  );
   const windowsEpermWaitMs = checkedDuration(
-    options.windowsEpermWaitMs,
+    ownOption(opts, 'windowsEpermWaitMs'),
     WINDOWS_EPERM_WAIT_MS,
     'windowsEpermWaitMs'
   );
   const windowsCleanupWaitMs = checkedDuration(
-    options.windowsCleanupWaitMs,
+    ownOption(opts, 'windowsCleanupWaitMs'),
     WINDOWS_CLEANUP_WAIT_MS,
     'windowsCleanupWaitMs'
   );
-  const platform = options.platform ?? process.platform;
+  const platform = ownOption(opts, 'platform') ?? process.platform;
 
   await mkdir(output, { recursive: true, mode: 0o700 });
   const lock = path.join(output, '.build.lock');
@@ -133,8 +141,10 @@ function checkedDuration(
   min = 0
 ): number {
   if (value === undefined) return fallback;
-  if (!Number.isFinite(value) || value < min) {
-    throw new RangeError(`${name} must be a finite number >= ${min}.`);
+  if (!Number.isFinite(value) || value < min || value > MAX_TIMER_MS) {
+    throw new RangeError(
+      `${name} must be a finite number between ${min} and ${MAX_TIMER_MS}.`
+    );
   }
   return value;
 }
@@ -142,5 +152,14 @@ function checkedDuration(
 function errnoCode(error: unknown): string | undefined {
   return error && typeof error === 'object'
     ? (error as NodeJS.ErrnoException).code
+    : undefined;
+}
+
+function ownOption<K extends keyof BuildLockOptions>(
+  options: BuildLockOptions,
+  key: K
+): BuildLockOptions[K] {
+  return Object.prototype.hasOwnProperty.call(options, key)
+    ? options[key]
     : undefined;
 }

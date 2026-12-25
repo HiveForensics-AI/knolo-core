@@ -45,10 +45,6 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
     ['absolute path', filePath],
     ['relative path', path.relative(process.cwd(), filePath)],
     ['file URL', pathToFileURL(filePath).href],
-    [
-      'data URL',
-      `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`,
-    ],
   ];
   for (const [name, packPath] of sources) {
     await t.test(name, async () => {
@@ -64,6 +60,15 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
       assert.equal(typeof results[0].node.metadata.id, 'number');
     });
   }
+
+  await t.test('data URL', async () => {
+    const packPath = `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`;
+    const retriever = new KnoLoRetriever({ packPath, topK: 1 });
+    await assert.rejects(
+      () => retriever.retrieve('refund'),
+      /Unsupported mountPack URL protocol: data:/
+    );
+  });
 });
 
 for (const option of ['packPath', 'imagePath']) {
@@ -131,4 +136,28 @@ test('KnoLoRetriever exposes V5 query roots in adapted node metadata', async () 
     results[0].node.metadata.v5Query.resultRoot,
     /^sha256-[0-9a-f]{64}$/
   );
+});
+
+test('KnoLoRetriever rejects invalid topK on construction and mutation', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('V5 adapter evidence'),
+        meta: {},
+      },
+    ],
+  });
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, null, '2']) {
+    assert.throws(
+      () => new KnoLoRetriever({ image, topK: invalid }),
+      RangeError
+    );
+  }
+
+  const retriever = new KnoLoRetriever({ image, topK: 2 });
+  for (const invalid of [0, -5, 1.5, Number.NaN, '2']) {
+    retriever.topK = invalid;
+    await assert.rejects(() => retriever.retrieve('adapter'), RangeError);
+  }
 });
