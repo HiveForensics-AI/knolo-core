@@ -1,0 +1,3 @@
+[mcp_servers.knolo]
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
