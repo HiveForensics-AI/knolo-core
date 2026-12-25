@@ -10,6 +10,20 @@ import { parsePackName } from './specs.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+// Both versions are printed in the outdated table. The lockfile can arrive
+// with a cloned repository and the latest version comes from the registry,
+// so neither may carry terminal control sequences into that output. This
+// mirrors the manifest version check in manifest.mjs.
+function isCleanVersion(value) {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.trim() === value &&
+    !CONTROL_CHAR_PATTERN.test(value)
+  );
+}
 
 export async function runHubOutdated(
   args,
@@ -87,7 +101,7 @@ function pinFromEntry(name, entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
-  if (typeof entry.version !== 'string' || !SHA256_PATTERN.test(entry.sha256)) {
+  if (!isCleanVersion(entry.version) || !SHA256_PATTERN.test(entry.sha256)) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
   return {
@@ -103,10 +117,7 @@ function latestFromBody(name, body) {
   if (!latest || typeof latest !== 'object' || Array.isArray(latest)) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
   }
-  if (
-    typeof latest.version !== 'string' ||
-    !SHA256_PATTERN.test(latest.sha256)
-  ) {
+  if (!isCleanVersion(latest.version) || !SHA256_PATTERN.test(latest.sha256)) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
   }
   return {
