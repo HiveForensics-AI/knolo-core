@@ -19,6 +19,77 @@ import {
 const OBJECT_CODEC_VERSION = 1;
 const SOURCE_SPANS_FLAG = 1;
 const KNOWN_OBJECT_KEYS = new Set(['id', 'kind', 'bytes', 'meta']);
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+/** Validates Uint8Array brand via intrinsic %TypedArray% slots and rejects detached buffers. */
+function readUint8ArrayInput(value: unknown, errorMessage: string): Uint8Array {
+  if (!ArrayBuffer.isView(value)) {
+    throw new Error(errorMessage);
+  }
+  if (TYPED_ARRAY_TAG) {
+    let tag: unknown;
+    try {
+      tag = TYPED_ARRAY_TAG.call(value);
+    } catch {
+      throw new Error(errorMessage);
+    }
+    if (tag !== 'Uint8Array') {
+      throw new Error(errorMessage);
+    }
+  } else if (!(value instanceof Uint8Array)) {
+    throw new Error(errorMessage);
+  }
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (ARRAY_BUFFER_DETACHED && ARRAY_BUFFER_BYTE_LENGTH) {
+      let isArrayBuffer = false;
+      try {
+        ARRAY_BUFFER_BYTE_LENGTH.call(buffer);
+        isArrayBuffer = true;
+      } catch {
+        // SharedArrayBuffer is valid here and has no ArrayBuffer.prototype.detached slot.
+      }
+      if (isArrayBuffer && ARRAY_BUFFER_DETACHED.call(buffer) === true) {
+        throw new Error(errorMessage);
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new Error(errorMessage);
+  }
+}
 
 export type VqfObjectCodecOptions = {
   sourceSpans?: boolean;
@@ -322,10 +393,16 @@ export function encodeVqfObjectPayload(
   options: VqfObjectCodecOptions = {}
 ): VqfEncodedObjectPayload {
   const limits = codecLimits(options.limits);
-  if (!(logicalPayload instanceof Uint8Array)) {
-    throw new Error('Expected VQF logical object bytes.');
+  const view = readUint8ArrayInput(
+    logicalPayload,
+    'Expected VQF logical object bytes.'
+  );
+  if (view.length > limits.maxLogicalBytes) {
+    throw new RangeError('VQF logical object payload exceeds its limit.');
   }
-  return encodeObjects(logicalPayload, options.sourceSpans === true, limits);
+  const snapshot = new Uint8Array(view.length);
+  snapshot.set(view);
+  return encodeObjects(snapshot, options.sourceSpans === true, limits);
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -369,11 +446,17 @@ export function decodeVqfObjectPayload(
   physicalBody: Uint8Array,
   options: { limits?: VqfObjectCodecLimits } = {}
 ): { logicalPayload: Uint8Array; statistics: VqfObjectStatistics } {
-  if (!(physicalBody instanceof Uint8Array)) {
-    throw new Error('Expected VQF object body bytes.');
-  }
+  const view = readUint8ArrayInput(
+    physicalBody,
+    'Expected VQF object body bytes.'
+  );
   const limits = codecLimits(options.limits);
-  const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
+  if (view.length > limits.maxPhysicalBytes) {
+    throw new RangeError('VQF input exceeds the byte buffer limit.');
+  }
+  const body = new Uint8Array(view.length);
+  body.set(view);
+  const reader = new VqfByteReader(body, limits.maxPhysicalBytes);
   if (reader.readByte() !== OBJECT_CODEC_VERSION)
     throw new Error('Unsupported VQF object codec version.');
   const flags = reader.readByte();
@@ -463,7 +546,7 @@ export function decodeVqfObjectPayload(
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF object payload length calculation mismatch.');
   const canonical = encodeObjects(logicalPayload, useSourceSpans, limits);
-  if (compareBytes(canonical.bytes, physicalBody) !== 0)
+  if (compareBytes(canonical.bytes, body) !== 0)
     throw new Error('Non-canonical VQF object encoding.');
   return {
     logicalPayload,
