@@ -3210,6 +3210,85 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+async function loadYamlPrompt(t, lines) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-prompt-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'Reset the app.' }])
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'agents', 'support.yaml'),
+    [
+      'id: support',
+      'version: 1',
+      'systemPrompt:',
+      ...lines,
+      'retrievalDefaults:',
+      '  namespace:',
+      '    - mobile',
+    ].join('\r\n')
+  );
+  runCli(['docs.json', 'support.knolo', '--agents', 'agents'], cwd);
+  const core = await import('../../core/dist/index.js');
+  const pack = await core.mountPack({
+    src: Uint8Array.from(readFileSync(path.join(cwd, 'support.knolo'))),
+  });
+  return core.resolveAgent(pack, { agentId: 'support' });
+}
+
+test('YAML agent blocks fold prose but preserve indented lists and paragraphs', async (t) => {
+  const { systemPrompt } = await loadYamlPrompt(t, [
+    '  format: markdown',
+    '  template: >-',
+    '    Ask for',
+    '    these details:',
+    '      - order number',
+    '      - refund amount',
+    '    Then wait.',
+    '',
+    '    Do not guess.',
+  ]);
+  assert.equal(
+    systemPrompt,
+    'Ask for these details:\n  - order number\n  - refund amount\nThen wait.\nDo not guess.'
+  );
+});
+
+test('YAML agent blocks keep literal tabs and trailing breaks with |+', async (t) => {
+  const { systemPrompt } = await loadYamlPrompt(t, [
+    '  format: markdown',
+    '  template: |+',
+    '    # Example',
+    '    name\tvalue',
+    '',
+    '',
+  ]);
+  assert.equal(systemPrompt, '# Example\nname\tvalue\n\n\n');
+});
+
+test('YAML agent blocks work as individual systemPrompt list items', async (t) => {
+  const { agent, systemPrompt } = await loadYamlPrompt(t, [
+    '  - |-',
+    '    First step',
+    '    Second step',
+    '  - >-',
+    '    Answer in',
+    '    plain text.',
+    '  - Finish.',
+  ]);
+  assert.deepEqual(agent.systemPrompt, [
+    'First step\nSecond step',
+    'Answer in plain text.',
+    'Finish.',
+  ]);
+  assert.equal(
+    systemPrompt,
+    'First step\nSecond step\nAnswer in plain text.\nFinish.'
+  );
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
