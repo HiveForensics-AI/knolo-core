@@ -190,7 +190,10 @@ function readSafeArrayLength(
  * streamed sequentially without needing to know the sizes of individual lists
  * ahead of time.
  */
-export function buildIndex(blocks: Block[]): IndexBuildResult {
+export function buildIndex(
+  blocks: Block[],
+  tokenizeText: typeof tokenize = tokenize
+): IndexBuildResult {
   if (!isArraySafe(blocks)) {
     throw new TypeError('Blocks must be an array.');
   }
@@ -265,7 +268,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     if (typeof text !== 'string') {
       throw new TypeError('Block text must be a string.');
     }
-    const toks = tokenize(text);
+    const toks = tokenizeText(text);
     const perTermPositions = new Map<number, number[]>();
     for (const tk of toks) {
       if (
