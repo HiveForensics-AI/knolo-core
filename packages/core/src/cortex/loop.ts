@@ -1,3 +1,4 @@
+import { parsePhrases } from '../tokenize.js';
 import {
   automaticSelection,
   citationsFor,
@@ -224,6 +225,7 @@ export async function askCortex(
 
   const subquestions = await planSubquestions(session, question, mode);
   const seen = new Set<string>();
+  const searched = new Set<string>();
   const known = new Set<string>();
   const rounds: CortexRoundV1[] = [];
   const chosen = new Map<string, RetrievedHit>();
@@ -232,7 +234,9 @@ export async function askCortex(
   while (queue.length > 0 && rounds.length < session.policy.maxRounds) {
     const query = queue.shift() ?? '';
     const normalized = normalizeCortexQuery(query);
-    if (!normalized || seen.has(normalized)) continue;
+    const search = searchKey(session, query);
+    if (!normalized || searched.has(search)) continue;
+    searched.add(search);
     seen.add(normalized);
     const roundEmbedding = queryEmbedding ? Float32Array.prototype.slice.call(queryEmbedding) : undefined;
     const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, roundEmbedding);
@@ -264,7 +268,7 @@ export async function askCortex(
     }
     const next = refinedQuery.trim();
     const nextNormalized = next ? normalizeCortexQuery(next) : '';
-    if (!nextNormalized || seen.has(nextNormalized)) continue;
+    if (!nextNormalized || searched.has(searchKey(session, next))) continue;
     queue.unshift(next);
   }
 
@@ -320,6 +324,21 @@ export async function runCortexRetrievalRound(
     reason: selection.reason,
     queryReceipt: retrieved.receipt,
   };
+}
+
+/**
+ * Two queries repeat each other only when they run the same search. A V4 pack
+ * folds accents and punctuation but keeps quoted phrases. V5 SEARCH and a host
+ * retriever get the text itself, so `C++` and `C#` are two searches there.
+ */
+function searchKey(session: CortexSession, query: string): string {
+  if (session.mounted?.v5 || session.retriever) {
+    return query.toLowerCase().replace(/\s+/gu, ' ').trim();
+  }
+  const phrases = parsePhrases(query).map((words) =>
+    normalizeCortexQuery(words.join(' '))
+  );
+  return [normalizeCortexQuery(query), ...phrases].join('\n');
 }
 
 async function planSubquestions(session: CortexSession, question: string, mode: CortexMode): Promise<string[]> {

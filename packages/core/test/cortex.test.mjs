@@ -227,6 +227,107 @@ test('prove_or_abstain cites KAR and does not call a gap false', async () => {
   assert.equal(coverage.answer.text, '');
 });
 
+test('a subquestion is skipped only when it repeats an earlier search', async () => {
+  const chunk = (text, source) => ({
+    kind: 'chunk',
+    bytes: encoder.encode(text),
+    meta: { source },
+  });
+  const image = createKnowledgeImageV5({
+    actor: 'cortex-test',
+    sequence: 1,
+    objects: [
+      chunk('C++ keeps a vtable per class.', 'cpp.md'),
+      chunk('C# keeps metadata in an assembly.', 'csharp.md'),
+      chunk('Click resume to go on.', 'ui.md'),
+      chunk('The r\u00e9sum\u00e9 is kept for two years.', 'hr.md'),
+    ],
+  }).bytes;
+  const planned = async (bytes, subquestions, options = {}) => {
+    const session = await createCortexSession({
+      image: bytes,
+      ...options,
+      model: { planQuestion: () => ({ subquestions }) },
+    });
+    const trace = await askCortex(session, {
+      question: 'Compare them.',
+      mode: 'coverage_review',
+    });
+    const verified = await verifyCortexAnswer({
+      image: bytes,
+      question: trace.question,
+      result: trace,
+      ...options,
+    });
+    assert.equal(verified.ok, true, verified.message);
+    return trace;
+  };
+
+  // V5 search keeps signs and accents, so these are different searches.
+  const languages = await planned(image, [
+    'C++ keeps',
+    'C# keeps',
+    'c++  KEEPS',
+  ]);
+  assert.deepEqual(
+    languages.rounds.map((round) => round.query),
+    ['C++ keeps', 'C# keeps']
+  );
+  assert.deepEqual(
+    languages.selectedEvidence.map((item) => item.source).sort(),
+    ['cpp.md', 'csharp.md']
+  );
+  const words = await planned(image, ['resume', 'r\u00e9sum\u00e9']);
+  assert.deepEqual(words.selectedEvidence.map((item) => item.source).sort(), [
+    'hr.md',
+    'ui.md',
+  ]);
+  const missing = await planned(image, ['C++ keeps', 'C$ keeps']);
+  assert.equal(missing.answer.status, 'PARTIAL');
+  assert.deepEqual(missing.answer.gaps, [
+    { subquestion: 'C$ keeps', reason: 'no-evidence' },
+  ]);
+
+  // A refined query that only adds an accent is new as well.
+  const refining = await createCortexSession({
+    image,
+    model: { refineQuery: () => ({ query: 'r\u00e9sum\u00e9' }) },
+  });
+  const refined = await askCortex(refining, { question: 'resume' });
+  assert.deepEqual(
+    refined.rounds.map((round) => round.query),
+    ['resume', 'r\u00e9sum\u00e9']
+  );
+
+  // A host retriever gets the query as written.
+  const queries = [];
+  const retriever = ({ query }) => {
+    queries.push(query);
+    return { hits: [] };
+  };
+  const hosted = await planned(image, ['C++', 'C#'], { retriever });
+  assert.equal(hosted.rounds.length, 2);
+  assert.deepEqual(queries, ['C++', 'C#', 'C++', 'C#']);
+
+  // A V4 pack folds signs and accents but honours a quoted phrase.
+  const pack = await buildPack([
+    { id: 'loose', text: 'The policy says a refund takes ten days.' },
+    { id: 'exact', text: 'Our refund policy is short.' },
+  ]);
+  const phrases = await planned(pack, [
+    '"refund policy"',
+    'refund policy',
+    'Refund, policy!',
+  ]);
+  assert.deepEqual(
+    phrases.rounds.map((round) => [round.query, round.lexicalHitIds.length]),
+    [
+      ['"refund policy"', 1],
+      ['refund policy', 2],
+    ]
+  );
+});
+
 test('verification rejects evidence that no replayed round selected', async () => {
   const bytes = await packBytes();
   const session = await createCortexSession({ image: bytes });
