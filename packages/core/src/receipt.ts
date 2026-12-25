@@ -4,7 +4,7 @@ import { queryWithPlan } from './query.js';
 import { createPackFingerprint } from './semantic/sidecar.js';
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
-import { normalize } from './tokenize.js';
+import { normalize, tokenize } from './tokenize.js';
 
 export type ReceiptDecision = 'answer' | 'clarify' | 'abstain';
 export type EvidenceSpan = {
@@ -246,18 +246,42 @@ function makeEvidenceSpan(
   query: string
 ): EvidenceSpan {
   const text = pack.blocks[blockId] ?? '';
-  const terms = normalize(query).split(/\s+/).filter(Boolean);
-  const lower = text.toLocaleLowerCase();
-  const needle = terms[0] ?? '';
-  const start = needle ? lower.indexOf(needle) : -1;
-  const safeStart = start >= 0 ? start : 0;
-  const end =
-    start >= 0 ? Math.min(text.length, safeStart + needle.length) : text.length;
+  // Locate the span in the original text, token by token. Searching a
+  // lowercased copy misplaces offsets when lowercasing changes length
+  // (e.g. 'İ' -> 'i̇') and misses terms the tokenizer folds (e.g. a
+  // 'cafe' query against 'café'), so compare normalized tokens instead
+  // and keep the offsets of the token as it appears in the block.
+  const terms = [...new Set(tokenize(query).map((token) => token.term))];
+  const wanted = new Set(terms);
+  const firstByTerm = new Map<string, { start: number; end: number }>();
+  for (const match of text.matchAll(/[\p{L}\p{N}\p{M}-]+/gu)) {
+    for (const token of tokenize(match[0])) {
+      if (wanted.has(token.term) && !firstByTerm.has(token.term)) {
+        firstByTerm.set(token.term, {
+          start: match.index,
+          end: match.index + match[0].length,
+        });
+      }
+    }
+    if (firstByTerm.size === wanted.size) break;
+  }
+  for (const term of terms) {
+    const span = firstByTerm.get(term);
+    if (span) {
+      return {
+        blockId,
+        source: pack.docIds?.[blockId] ?? undefined,
+        start: span.start,
+        end: span.end,
+        text: text.slice(span.start, span.end),
+      };
+    }
+  }
   return {
     blockId,
     source: pack.docIds?.[blockId] ?? undefined,
-    start: safeStart,
-    end,
-    text: text.slice(safeStart, end),
+    start: 0,
+    end: text.length,
+    text,
   };
 }
