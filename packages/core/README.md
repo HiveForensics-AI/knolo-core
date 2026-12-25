@@ -122,9 +122,18 @@ query history, synchronization, and conflict merging are bounded V5 foundation
 features. The byte-level contracts live under
 [`/spec`](../../spec/README.md).
 
+Object `meta` takes strings, safe integers, booleans, `null`, byte arrays, arrays
+and plain objects, so that every runtime computes the same digest. Fractions,
+`undefined` and `Date` values are refused, and the error names the value, for
+example `objects[1].meta.score (0.5) cannot be stored`. Store a fraction as a
+string or in smaller units (`0.5` as 500 thousandths), and a date as an ISO
+string. Integers come back as `bigint` values (`1n` for `1`): convert them with
+`Number()` before you compare them with `===` or call `JSON.stringify()`.
+
 Node applications can persist the same single-writer store with the Node-only
 entry point. It uses an exclusive lock file and temp-file plus fsync/rename
-writes; opening always verifies the complete V5 image before returning:
+writes; opening always verifies the complete V5 image before returning, and
+when a file is damaged or empty, the error names it:
 
 ```ts
 import { DurableKnowledgeImageStoreV5 } from '@knolo/core/node';
@@ -153,6 +162,20 @@ const result = queryKnowledgeImageV5(
 console.log(result.planRoot, result.resultRoot, result.hits);
 ```
 
+The clauses go in a fixed order, and all but `FROM` are optional:
+
+```text
+FROM <kind|*>
+  [JOIN <kind|*> ON <field> = <field> ...]
+  [WHERE <field> = <literal> AND ...]
+  [SEARCH "text"]
+  [ORDER BY <field> [ASC|DESC]]
+  [LIMIT <1 to 1000>]
+```
+
+A field is `id`, `kind` or `meta.<name>`. A literal is a text in double quotes, a
+whole number, `true`, `false` or `null`.
+
 EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
@@ -168,8 +191,14 @@ the image state root, query plan root, policy root, principal, and action.
 Signed authority envelopes can bind an externally resolved principal to that
 authorization root. Signature verification and key resolution are injected by
 the host runtime; delegation chains are bounded and validated fail-closed.
+A `verifySignature` that returns a Promise, for example from WebCrypto, needs the
+`…Async` version of the check; `resolveKey` always returns the key itself.
 The Node/browser-compatible WebCrypto adapter supports Ed25519 key IDs,
-validity windows, revocation cutoffs, and rotation-aware keyrings.
+validity windows, revocation cutoffs, and rotation-aware keyrings. Browsers
+have Ed25519 since Chrome 137, Firefox 129, and Safari 17. In an older one, a
+check throws "WebCrypto in this runtime does not support Ed25519". Pass another
+WebCrypto implementation as the `cryptoLike` argument of the `...WithEd25519`
+functions there.
 
 Authority keyrings can now be serialized as canonical CBOR, replayed through
 signed predecessor-linked rotation records, and persisted atomically by the
@@ -378,6 +407,7 @@ npm install @knolo/core
 Use it when you want stable-id document edits without rebuilding the immutable base pack first:
 
 - `addDocument()` inserts or replaces a live doc by stable id
+- `addDocuments()` does the same for a list of docs, with one rebuild for the whole list
 - `updateDocument()` merges partial fields onto the last known full doc
 - `removeDocument()` tombstones a doc id and hides the base copy
 - `serialize()` materializes the merged live state as a normal `.knolo` snapshot
@@ -527,6 +557,7 @@ Construction accepts `LivePackOptions` for graph settings such as `maxEdgesPerDo
 It is designed for document-style live updates:
 
 - `addDocument()` inserts or replaces a live doc by stable id
+- `addDocuments()` inserts or replaces a list of docs in order. Every other mutation rebuilds the merged pack, so use this one when a folder watcher or an import brings many docs at once. If one doc is invalid, none is applied
 - `updateDocument()` merges partial fields onto the last known full doc and shadows any base copy
 - `removeDocument()` tombstones a doc id and hides the base copy
 - `query()` returns the same `Hit[]` shape as `query(pack, ...)`
@@ -777,11 +808,12 @@ import {
 ```
 
 - `createCortex({ actor?, now?, log? })` creates an immutable memory runtime
-- `remember()` appends a new memory entry
+- `remember()` appends a new memory entry; if the same text is already stored for another namespace or source in that millisecond, `ts` moves to the next free one
 - `forget()` tombstones a memory
 - `labelMemory()` adds labels without mutating the original cortex
 - `linkMemories()` records deterministic memory relationships
-- `recall()` ranks memories with lexical-first scoring
+- `recall()` ranks memories with lexical-first scoring; for a question, it leaves out words such as `what is the`, and returns nothing when no memory has another word of it
+- `recall()` finds a Chinese, Japanese, Korean, or Thai word by its pairs of neighbouring characters
 - `consolidateMemories()` converts selected memories back into `BuildInputDoc[]`
 - `memoryToClaimOps()` emits deterministic ClaimGraph ops for memory nodes, labels, and links
 
@@ -825,6 +857,8 @@ type QueryOptions = {
   };
 };
 ```
+
+The added terms support the words of the question and do not replace them: their score is multiplied by 0.35 before it is added.
 
 ## Exports
 

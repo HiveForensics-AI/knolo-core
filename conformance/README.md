@@ -9,6 +9,10 @@ The opt-in VQF-1 required-segment fixtures live under [`vqf1/`](vqf1/README.md)
 and cover cross-runtime object and event decoder parity. VQF-1 remains draft
 and is not the default V5 serialization path.
 
+The terms of the opt-in analyzer profile `knolo-analyzer/multilingual-general-v2`
+are pinned in `analyzers/multilingual-general-v2.json`: for each text, the terms
+of the index with their positions, and the terms of a question.
+
 Exchange offer vectors live under [`exchange/v1`](exchange/v1/README.md).
 They do not change the V5 image fixtures.
 

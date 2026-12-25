@@ -1,0 +1,78 @@
+{
+  "id": "knolo-analyzer/multilingual-general-v2",
+  "digest": "sha256-e5395f60f1a331a3979f3324bc878dd94aeec854c7a4596dc6e4baeab27877cb",
+  "cases": [
+    {
+      "name": "English words stay as in v1",
+      "text": "Refunds take 14 days, see node.js and well-known URLs",
+      "index": "0:refunds 1:take 2:14 3:days 4:see 5:node 6:js 7:and 8:well-known 9:urls",
+      "query": "refunds take 14 days see node js and well-known urls"
+    },
+    {
+      "name": "Latin accents are optional",
+      "text": "Café Zürich, naïve ＦＵＬＬ width",
+      "index": "0:cafe 1:zurich 2:naive 3:full 4:width",
+      "query": "cafe zurich naive full width"
+    },
+    {
+      "name": "Japanese",
+      "text": "返金は14日以内",
+      "index": "0:返 0:返金 1:金 1:金は 2:は 3:14 4:日 4:日以 5:以 5:以内 6:内",
+      "query": "返金 金は 14 日以 以内"
+    },
+    {
+      "name": "Japanese voiced sounds make another word",
+      "text": "ガラス カラス ｶﾞﾗｽ",
+      "index": "0:ガ 0:ガラ 1:ラ 1:ラス 2:ス 3:カ 3:カラ 4:ラ 4:ラス 5:ス 6:ガ 6:ガラ 7:ラ 7:ラス 8:ス",
+      "query": "ガラ ラス カラ ラス ガラ ラス"
+    },
+    {
+      "name": "Chinese",
+      "text": "退款需要收据。",
+      "index": "0:退 0:退款 1:款 1:款需 2:需 2:需要 3:要 3:要收 4:收 4:收据 5:据",
+      "query": "退款 款需 需要 要收 收据"
+    },
+    {
+      "name": "one Chinese character",
+      "text": "税",
+      "index": "0:税",
+      "query": "税"
+    },
+    {
+      "name": "Korean particles",
+      "text": "환불은 영수증이 필요",
+      "index": "0:환 0:환불 1:불 1:불은 2:은 3:영 3:영수 4:수 4:수증 5:증 5:증이 6:이 7:필 7:필요 8:요",
+      "query": "환불 불은 영수 수증 증이 필요"
+    },
+    {
+      "name": "Thai tone marks and vowel signs",
+      "text": "คืนเงิน 14 วัน",
+      "index": "0:คื 0:คืน 1:น 1:นเ 2:เ 2:เงิ 3:งิ 3:งิน 4:น 5:14 6:วั 6:วัน 7:น",
+      "query": "คืน นเ เงิ งิน 14 วัน"
+    },
+    {
+      "name": "Hindi vowel signs",
+      "text": "काल कील कल",
+      "index": "0:काल 1:कील 2:कल",
+      "query": "काल कील कल"
+    },
+    {
+      "name": "Hindi joiner",
+      "text": "क्‍ष",
+      "index": "0:क्ष",
+      "query": "क्ष"
+    },
+    {
+      "name": "Arabic and Hebrew vowel marks are optional",
+      "text": "كِتَاب שָׁלוֹם",
+      "index": "0:كتاب 1:שלום",
+      "query": "كتاب שלום"
+    },
+    {
+      "name": "English inside Japanese",
+      "text": "JavaScriptの設定",
+      "index": "0:javascript 1:の 1:の設 2:設 2:設定 3:定",
+      "query": "javascript の設 設定"
+    }
+  ]
+}

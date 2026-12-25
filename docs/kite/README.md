@@ -37,7 +37,9 @@ obligations and does not emit a verdict.
 `createKiteSession` and `evaluateKiteSession` add rules, completeness
 declarations, and declared changes. `verifyKiteCertificate` mounts the
 image again and recomputes the derivation. A stored hash that matches a
-stored hash is not verification.
+stored hash is not verification. When the results differ, `message` names the
+fields of the certificate, for example `Different: asOf, invarianceRoot.` when
+the date is missing.
 
 The Rust crate and the Python package replay the same derivation from a
 `knolo-kite-world-1` snapshot. They do not search the image. The ICP canister
