@@ -209,6 +209,17 @@ def test_rejects_legacy_pack_with_mismatched_block_count():
         mount_pack_from_bytes(payload)
 
 
+def test_rejects_legacy_pack_with_duplicate_lexicon_term():
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 1}},
+        [["alpha", 1], ["alpha", 2]],
+        [1, 1, 1, 0, 0],
+        ["alpha"],
+    )
+    with pytest.raises(InvalidPackError, match="duplicate term"):
+        mount_pack_from_bytes(payload)
+
+
 def test_rejects_legacy_pack_postings_above_safety_limit():
     meta_bytes = json.dumps({"version": 3, "stats": {"docs": 0, "blocks": 0, "terms": 0}}).encode("utf-8")
     lex_bytes = b"[]"

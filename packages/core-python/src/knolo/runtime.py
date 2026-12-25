@@ -334,6 +334,8 @@ def _parse_lexicon(payload: Any) -> dict[str, int]:
         term, term_id = entry
         if not isinstance(term, str):
             raise InvalidPackError("lexicon terms must be strings")
+        if term in lexicon:
+            raise InvalidPackError(f"lexicon contains duplicate term {term!r}")
         lexicon[term] = _require_int(term_id, f"lexicon[{term!r}]", minimum=1)
 
     return lexicon
