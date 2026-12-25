@@ -405,6 +405,8 @@ def _read_json_section(view: memoryview, offset: int, name: str) -> tuple[Any, i
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise InvalidPackError(f"{name} section is not valid JSON") from exc
+    except RecursionError as exc:
+        raise InvalidPackError(f"{name} section JSON nesting is too deep") from exc
 
     return payload, offset
 
