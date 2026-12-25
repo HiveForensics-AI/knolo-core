@@ -75,6 +75,42 @@ test('buildClaimGraph rejects invalid maxEdgesPerDoc instead of dropping edges o
   assert.equal(buildClaimGraph(docs, nullProtoOpts).edges.length, 1);
 });
 
+test('buildClaimGraph ends a heading definition at the next heading', () => {
+  const definitions = (lines, eol) => {
+    const graph = buildClaimGraph([{ id: 'd1', text: lines.join(eol) }]);
+    const labels = new Map(graph.nodes.map((node) => [node.id, node.label]));
+    return graph.edges
+      .filter((edge) => edge.p === 'defined_as')
+      .map((edge) => `${labels.get(edge.from)} -> ${labels.get(edge.to)}`)
+      .sort();
+  };
+  const privacy = ['', '## Privacy', '', 'We store the email address.'];
+  for (const eol of ['\n', '\r\n']) {
+    assert.deepEqual(
+      definitions(
+        ['## Refunds', '', '- in 14 days', '- by bank', ...privacy],
+        eol
+      ),
+      [
+        'privacy -> we store the email address',
+        'refunds -> - in 14 days - by bank',
+      ]
+    );
+    assert.deepEqual(
+      definitions(
+        ['## Refunds', '', '```sh', 'refund', '# all', '```', ...privacy],
+        eol
+      ).at(-1),
+      'refunds -> sh refund all'
+    );
+    // A heading directly below still gives its text to the heading above.
+    assert.deepEqual(definitions(['# Policies', ...privacy], eol), [
+      'policies -> privacy we store the email address',
+      'privacy -> we store the email address',
+    ]);
+  }
+});
+
 test('buildClaimGraph rejects non-plain, exotic, sparse, and mutating inputs without instanceof Error', () => {
   const validDoc = { id: 'd1', text: 'Knolo is verifiable.' };
 
