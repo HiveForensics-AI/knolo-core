@@ -9,6 +9,8 @@ Pull and import do not adopt the image into a store, write `knolo.lock.json`,
 or call Knolo Hub.
 
 ```bash
+knolo exchange init <agent> [--out <dir>] [--listen <host:port>] [--url <https-url>]
+knolo exchange trust <peer-card.json> --config exchange.json
 knolo exchange serve --config exchange.json
 knolo exchange offer ./knowledge.knolo --to agent-b --config exchange.json
 knolo exchange offer ./knowledge.knolo --to agent-b --via https://127.0.0.1:8443 --config exchange.json
@@ -20,6 +22,47 @@ knolo exchange import ./handoff --config exchange.json
 knolo exchange adopt <receipt-id> --store <file> --home <dir> --config exchange.json
 knolo exchange inspect <receipt-id> --home <dir> [--config exchange.json]
 ```
+
+## Set up two agents
+
+`init` creates what one agent needs, in a new directory: an Ed25519 signing
+key, a TLS key with a self-signed certificate, `keyring.json`, and
+`exchange.json`. It opens no socket. Run it once per agent. Here both run on
+one machine, so they need different ports:
+
+```bash
+knolo exchange init agent-a --listen 127.0.0.1:8443
+knolo exchange init agent-b --listen 127.0.0.1:8444
+```
+
+Each directory also holds a peer card, such as `agent-a/agent-a.peer.json`.
+The card has the agent's name, public key, certificate, and URL, and no
+secret. Give it to the other agent, which adds it with `trust`:
+
+```bash
+knolo exchange trust agent-b/agent-b.peer.json --config agent-a/exchange.json
+knolo exchange trust agent-a/agent-a.peer.json --config agent-b/exchange.json
+```
+
+`trust` prints the SHA-256 of the peer's public key as `key`. Compare it with
+the `key` that `init` printed for that peer, over a channel you already
+trust. The card does not prove who made it.
+
+To accept connections from other machines, name the address they use. `init`
+then puts that host in the certificate and creates the `adminToken` that a
+public `listen` address requires:
+
+```bash
+knolo exchange init agent-a --listen 0.0.0.0:8443 --url https://agent-a.example:8443
+```
+
+The signing key, `tls.key`, and `exchange.json` are readable by their owner
+only. Do not commit them. `init` refuses a directory that already has one of
+its files, and `trust` refuses a second key for a known agent. The
+certificate is valid for ten years. It is not a CA, and `trust` refuses one
+that is. `policy.adopt` starts as `deny`.
+
+## Commands
 
 `serve` binds the address in `listen` and writes `endpoint.json` in the store
 directory. `offer` copies the image into that store and registers the signed

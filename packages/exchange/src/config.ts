@@ -140,7 +140,7 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
   return peers;
 }
 
-function parseListen(value: string): { host: string; port: number } {
+export function parseListen(value: string): { host: string; port: number } {
   const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(\d+)$/.exec(value);
   if (!match)
     throw new Error(
@@ -189,7 +189,7 @@ function asPositive(value: unknown, label: string): number {
   return value;
 }
 
-function isValidHttpsUrl(value: string): boolean {
+export function isValidHttpsUrl(value: string): boolean {
   let parsed: URL;
   try {
     parsed = new URL(value);
