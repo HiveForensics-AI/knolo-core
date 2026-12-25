@@ -472,7 +472,7 @@ test('Node 20/22 Error.isError absence fallback still rejects Error objects', as
   }
 });
 
-test('selectCover throws RangeError if minimum-cover-redundancy-v1 rational exceeds safe integer range', () => {
+test('selectCover rounds a minimum-cover-redundancy-v1 rational that exceeds the safe integer range', () => {
   // Hub + 13 leaf items: each leaf shares 1 token with the hub so pairwise unions
   // equal distinct primes 17..67 (product >> 2^53 - 1).
   const hubPrimes = [17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67];
@@ -501,7 +501,23 @@ test('selectCover throws RangeError if minimum-cover-redundancy-v1 rational exce
     requirements: { F_S: reqs, F_O: [], F_Q: [], F_T: [], F_A: [] },
     bounds: { ...makePlan().bounds, maxCoverVisits: 100000 },
   });
-  assert.throws(() => selectCover(plan, admissions, texts), RangeError);
+  const outcome = selectCover(plan, admissions, texts);
+  assert.equal(outcome.status, 'SATISFIED');
+  assert.deepEqual(outcome.evidenceIds, ids);
+
+  // The mean over all 91 pairs. Only the 13 hub pairs share a token.
+  const product = hubPrimes.reduce((all, prime) => all * BigInt(prime), 1n);
+  const sum = hubPrimes.reduce(
+    (all, prime) => all + product / BigInt(prime),
+    0n
+  );
+  let [gcd, rest] = [sum, 91n * product];
+  while (rest > 0n) [gcd, rest] = [rest, gcd % rest];
+  assert.ok((91n * product) / gcd > BigInt(Number.MAX_SAFE_INTEGER));
+  assert.deepEqual(outcome.decision.redundancy, {
+    numerator: Number(sum / gcd),
+    denominator: Number((91n * product) / gcd),
+  });
 });
 
 test('rejects prototype-stripped WeakMap, WeakSet, Promise, and boxed primitives with zero getter reads, no unhandled rejections, and zero structuredClone calls', async () => {
