@@ -135,7 +135,7 @@ export function skillNameError(name) {
 }
 
 const ABSOLUTE_PATH =
-  /(?:^|[\s`"'(])(?:~\/|\/(?:home|Users|opt|var|tmp)\/|[A-Za-z]:\\)/u;
+  /(?:^|[\s`"'(])(?:~[\\/]|\/(?:home|Users|opt|var|tmp)\/|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9][A-Za-z0-9._-]+\\[A-Za-z0-9._$-]+|\\\\\\\\[A-Za-z0-9][A-Za-z0-9._-]+\\\\[A-Za-z0-9._$-]+)/u;
 
 function hostLayoutError(text) {
   if (ABSOLUTE_PATH.test(text)) {
@@ -290,9 +290,12 @@ async function publishSkillDirectory(packArg, flags) {
   const packDir = path.resolve(process.cwd(), packArg ?? '');
   if (!packArg) throw new Error('SKILL_HUB: pass the pack directory.');
   const pack = await readVerifiedPack(packDir);
+  const env = flags.env ?? process.env;
+  const home = resolveHomeDir(flags, env);
   const hub = path.resolve(process.cwd(), flags.hub);
   const dest = path.join(hub, pack.manifest.name);
-  await rejectHostPath(dest);
+  await rejectHostPath(hub, home);
+  await rejectHostPath(dest, home);
   try {
     const existing = await readVerifiedPack(dest);
     if (
@@ -328,10 +331,11 @@ async function publishSkillDirectory(packArg, flags) {
 
 export async function installSkill(nameArg, flags) {
   const env = flags.env ?? process.env;
-  const home = flags.homeDir || env.HOME || homedir();
+  const home = resolveHomeDir(flags, env);
   const destRoot = path.resolve(
     flags.dir ?? path.join(home, '.knolo', 'skills')
   );
+  await rejectHostPath(destRoot, home);
   if (flags.hub && flags.registry) {
     throw new Error(
       'SKILL_HUB: --hub is a local directory. Use --registry for the Knolo hub.'
@@ -346,6 +350,8 @@ export async function installSkill(nameArg, flags) {
       const summary = await installSkillFromRegistry(nameArg, destRoot, {
         registry,
         fetchImpl: flags.fetchImpl ?? globalThis.fetch,
+        homeDir: home,
+        env,
       });
       return reportInstall(summary, destRoot, flags);
     }
@@ -371,7 +377,7 @@ export async function installSkill(nameArg, flags) {
     }
   }
   const dest = path.join(destRoot, pack.manifest.name);
-  await rejectHostPath(dest);
+  await rejectHostPath(dest, home);
   try {
     await lstat(dest);
     throw new Error(`SKILL_PACK: refusing to overwrite ${dest}.`);
@@ -394,7 +400,7 @@ async function reportInstall(summary, destRoot, flags) {
 async function indexInstalledSkill(destRoot, flags) {
   const printError = flags.printError ?? console.error;
   const env = flags.env ?? process.env;
-  const home = flags.homeDir || env.HOME || homedir();
+  const home = resolveHomeDir(flags, env);
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
   let config;
   try {
@@ -404,7 +410,7 @@ async function indexInstalledSkill(destRoot, flags) {
   }
   const dest = await canonicalDir(destRoot);
   const hubSkills = path.resolve(path.join(home, '.knolo', 'skills'));
-  if (config && (await canonicalDir(hubSkills)) === dest) {
+  if (config && sameDir(await canonicalDir(hubSkills), dest)) {
     const added = await ensureHubSkillsRoot(
       configPath,
       config,
@@ -425,7 +431,7 @@ async function indexInstalledSkill(destRoot, flags) {
   let indexed = false;
   for (const root of roots) {
     if (typeof root !== 'string' || root.length === 0) continue;
-    if ((await canonicalDir(root)) === dest) {
+    if (sameDir(await canonicalDir(root), dest)) {
       indexed = true;
       break;
     }
@@ -436,7 +442,7 @@ async function indexInstalledSkill(destRoot, flags) {
     );
     return;
   }
-  const box = await findOnPath('knolo-box', env.PATH);
+  const box = await findOnPath('knolo-box', readEnv(env, 'PATH'));
   if (!box) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
@@ -455,7 +461,7 @@ async function indexInstalledSkill(destRoot, flags) {
 async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   const roots = skillRootsFromConfig(config, env, home);
   for (const root of roots) {
-    if ((await canonicalDir(root)) === dest) return false;
+    if (sameDir(await canonicalDir(root), dest)) return false;
   }
   const next = { ...config };
   const scopes =
@@ -481,8 +487,9 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
 
 function skillRootsFromConfig(config, env, home) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
+  const grokEnv = readEnv(env, 'GROK_HOME')?.trim();
   const fallbackGrok = path.resolve(
-    expandBoxPath(env.GROK_HOME?.trim() || path.join(home, '.grok'), home, '')
+    expandBoxPath(grokEnv || path.join(home, '.grok'), home, '')
   );
   const grokHome = path.resolve(
     expandBoxPath(
@@ -521,7 +528,49 @@ function expandBoxPath(input, home, grokHome) {
     .replaceAll('$GROK_HOME', grokHome);
   if (withHome === '~') return home;
   if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
+  if (withHome.startsWith('~\\')) {
+    const rest = withHome.slice(2).split(/[\\/]+/).filter(Boolean);
+    return rest.length > 0 ? path.join(home, ...rest) : home;
+  }
   return withHome;
+}
+
+function readEnv(env, name) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.hasOwn(env, name)) {
+    const value = env[name];
+    if (typeof value === 'string') {
+      return value.trim().length > 0 ? value : undefined;
+    }
+  }
+  const target = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() !== target) continue;
+    const value = env[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function resolveHomeDir(flags = {}, env = process.env) {
+  if (typeof flags.homeDir === 'string' && flags.homeDir.trim().length > 0) {
+    return flags.homeDir;
+  }
+  const home = readEnv(env, 'HOME');
+  if (home) return home;
+  const userProfile = readEnv(env, 'USERPROFILE');
+  if (userProfile) return userProfile;
+  const homeDrive = readEnv(env, 'HOMEDRIVE');
+  const homePath = readEnv(env, 'HOMEPATH');
+  if (homeDrive && homePath) return `${homeDrive}${homePath}`;
+  return homedir();
+}
+
+function sameDir(left, right, platform = process.platform) {
+  if (platform === 'win32') return left.toLowerCase() === right.toLowerCase();
+  return left === right;
 }
 
 async function canonicalDir(candidate) {
@@ -899,17 +948,17 @@ function compareText(left, right) {
   return 0;
 }
 
-async function rejectHostPath(target) {
-  const home = process.env.HOME;
-  if (home && (target === home || target.startsWith(`${home}${path.sep}`))) {
-    // A user can install into a directory under their home. The pack itself
-    // must not record that path. This check only rejects the home directory
-    // as the catalog or install root.
-    if (target === home) {
-      throw new Error(
-        'SKILL_PACK: pass a directory inside the destination, not the home directory itself.'
-      );
-    }
+async function rejectHostPath(target, home) {
+  if (!home) return;
+  const resolvedHome = await canonicalDir(home);
+  const resolvedTarget = await canonicalDir(target);
+  // A user can install into a directory under their home. The pack itself
+  // must not record that path. This check only rejects the home directory
+  // as the catalog or install root.
+  if (sameDir(resolvedTarget, resolvedHome)) {
+    throw new Error(
+      'SKILL_PACK: pass a directory inside the destination, not the home directory itself.'
+    );
   }
 }
 
@@ -1086,9 +1135,11 @@ export async function publishSkillToRegistry(
 export async function installSkillFromRegistry(
   id,
   destRoot,
-  { fetchImpl = globalThis.fetch, registry }
+  { fetchImpl = globalThis.fetch, registry, homeDir, env = process.env }
 ) {
   const { publisher, name } = parseSkillId(id);
+  const home = resolveHomeDir({ homeDir }, env);
+  await rejectHostPath(destRoot, home);
   const listed = await getJson(
     registryApiUrl(registry, ['skills', publisher, name]),
     { fetchImpl }
@@ -1130,7 +1181,7 @@ export async function installSkillFromRegistry(
       );
     }
     const dest = path.resolve(destRoot, pack.manifest.name);
-    await rejectHostPath(dest);
+    await rejectHostPath(dest, home);
     try {
       await lstat(dest);
       throw new Error(`SKILL_PACK: refusing to overwrite ${dest}.`);
