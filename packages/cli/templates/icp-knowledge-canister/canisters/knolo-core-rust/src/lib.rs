@@ -5,6 +5,7 @@ use std::fmt::{Display, Formatter};
 mod kar;
 mod kite;
 pub use kite::{derive_kite_world, verify_kite_certificate, KiteDerivation, KiteVerification};
+mod vqf_canonical;
 pub use kar::{
     create_kar_dossier_v5, evaluate_kar_v5, render_kar_dossier, verify_kar_dossier_v5, verify_kar_v5,
     KarDossier, KarEvaluation, KarRunError, KarVerification,
@@ -1924,6 +1925,7 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
     } else {
         parse_objects(object_payload)?
     };
+    if object_segment.flags & 1 != 0 { vqf_canonical::require_canonical_object_body(&object_payload[56..], &objects)?; }
     let event_payload = &bytes[event_segment.offset + V5_SEGMENT_HEADER_SIZE..event_segment.offset + event_segment.length];
     let event_logical = if event_segment.flags & 1 != 0 {
         let (_, _) = inspect_vqf_envelope(event_payload, 2)?;
@@ -1933,6 +1935,7 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
         logical
     } else { event_payload.to_vec() };
     let events = parse_events(&event_logical)?;
+    if event_segment.flags & 1 != 0 { vqf_canonical::require_canonical_event_body(&event_payload[56..], &events)?; }
     let object_ids = CborValue::Array(objects.iter().map(|object| CborValue::Text(object.id.clone())).collect());
     let event_ids = CborValue::Array(events.iter().map(|event| CborValue::Text(event.id.clone())).collect());
     if digest_domain("object-root", &encode_cbor(&object_ids)) != commit.object_root || digest_domain("event-root", &encode_cbor(&event_ids)) != commit.event_root { return Err(KnoloError::InvalidPack("V5 object/event root mismatch".into())); }

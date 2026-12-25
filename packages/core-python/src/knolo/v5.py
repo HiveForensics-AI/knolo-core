@@ -19,6 +19,7 @@ from .models import (
     KnowledgeQueryResultV5,
 )
 from .tokenize import tokenize
+from .vqf_canonical import require_canonical_event_body, require_canonical_object_body
 
 _MAGIC = b"KNLOV5\x00\x00"
 _SUPERBLOCK_MAGIC = b"KNLOSB1\x00"
@@ -511,6 +512,7 @@ def _parse_image(data: bytes) -> KnowledgeImageV5:
         if _digest_domain("segment", logical) != object_segment["digest"]:
             raise InvalidKnowledgeImageError("VQF object logical segment digest mismatch")
         objects = _decode_objects(logical)
+        require_canonical_object_body(object_payload[56:], objects)
     else:
         objects = _decode_objects(object_payload)
     if event_segment["flags"] & 1:
@@ -518,6 +520,7 @@ def _parse_image(data: bytes) -> KnowledgeImageV5:
         if _digest_domain("segment", logical) != event_segment["digest"]:
             raise InvalidKnowledgeImageError("VQF event logical segment digest mismatch")
         events = _decode_events(logical)
+        require_canonical_event_body(event_payload[56:], events)
     else:
         events = _decode_events(event_payload)
     if _digest_domain("object-root", _cbor_encode([obj.id for obj in objects])) != commit["objectRoot"]:

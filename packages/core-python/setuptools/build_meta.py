@@ -188,6 +188,7 @@ def _wheel_files() -> list[Path]:
         Path("src/knolo/kar_cover.py"),
         Path("src/knolo/kar_eval.py"),
         Path("src/knolo/kar_closure.py"),
+        Path("src/knolo/vqf_canonical.py"),
     ]
 
 

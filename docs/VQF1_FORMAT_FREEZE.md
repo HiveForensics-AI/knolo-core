@@ -25,6 +25,10 @@ interoperability.
   table entries or records, and the codec-specific bounded parent, blob,
   string, digest, position, and phrase limits already enforced by the
   implementations.
+- A body must equal the canonical encoding of the payload it decodes to. All
+  three readers reject unused table entries, the wrong inline or reference form,
+  and noncanonical source-span choices, as covered by
+  `conformance/vqf1/noncanonical-bodies.json`.
 - Compression is deterministic. Records retain input order; map encoding uses
   canonical key ordering; compression falls back to the ordinary segment when
   the complete envelope is not smaller.

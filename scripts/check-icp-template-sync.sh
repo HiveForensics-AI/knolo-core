@@ -7,6 +7,8 @@ PKG_CANISTER="$ROOT/packages/icp-canister/src/lib.rs"
 TPL_CANISTER="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/src/lib.rs"
 PKG_DID="$ROOT/packages/icp-canister/knolo_icp.did"
 TPL_DID="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/knolo_icp.did"
+PKG_VQF="$ROOT/packages/core-rust/src/vqf_canonical.rs"
+TPL_VQF="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-core-rust/src/vqf_canonical.rs"
 PKG_CORE="$ROOT/packages/core-rust/src/lib.rs"
 TPL_CORE="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-core-rust/src/lib.rs"
 
@@ -26,6 +28,7 @@ check_pair() {
 
 check_pair "$PKG_CANISTER" "$TPL_CANISTER"
 check_pair "$PKG_DID" "$TPL_DID"
+check_pair "$PKG_VQF" "$TPL_VQF"
 check_pair "$PKG_CORE" "$TPL_CORE"
 
 if [ "$fail" -ne 0 ]; then
