@@ -5,6 +5,7 @@
  */
 
 import type { Hit } from './query.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type ContextPatch = {
   background: string[];
@@ -22,7 +23,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

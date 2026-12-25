@@ -1,4 +1,5 @@
 import type { EmbeddingProvider, SemanticQueryOptions } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
@@ -104,7 +105,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

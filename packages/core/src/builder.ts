@@ -20,6 +20,7 @@ import {
   resolveAnalyzerProfile,
   type AnalyzerProfile,
 } from './analyzer.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type BuildInputDoc = {
   id?: string;
@@ -125,7 +126,7 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   [Set.prototype.has, [undefined]],
   [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
   [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
-  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  [PROMISE_THEN, [BRAND_NOOP, BRAND_NOOP]],
   [String.prototype.valueOf, []],
   [Number.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],

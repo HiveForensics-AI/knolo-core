@@ -6,6 +6,7 @@ import {
 import type { ClaimOp } from '../graph/log.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import { validateMemoryLabels } from './label.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
@@ -147,7 +148,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

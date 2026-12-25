@@ -11,6 +11,7 @@ import {
   type KnowledgeSyncSummaryV1,
 } from './knowledge_sync_v5.js';
 import type { Ed25519AuthorityKeyringV1 } from './knowledge_crypto_v5.js';
+import { PROMISE_THEN as promiseThen } from './utils/promise_then.js';
 
 export type KnowledgeSyncRequestV1 = {
   version: 1;
@@ -189,7 +190,6 @@ const finalizationRegistryUnregister =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 const SENTINEL_TARGET = {};
-const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;

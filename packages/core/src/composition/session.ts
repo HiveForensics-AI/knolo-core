@@ -17,6 +17,7 @@ import {
   type MemberKind,
   type MemberMaterial,
 } from './record.js';
+import { PROMISE_THEN as promiseThen } from '../utils/promise_then.js';
 
 export type ComposedMemberView = {
   alias: string;
@@ -348,7 +349,6 @@ const dateValueOf = Date.prototype.valueOf;
 const regExpSourceGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
-const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;

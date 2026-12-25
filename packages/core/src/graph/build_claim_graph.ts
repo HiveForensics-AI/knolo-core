@@ -7,6 +7,7 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 function cmpStr(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -47,7 +48,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

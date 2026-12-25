@@ -18,6 +18,7 @@ import {
   VQF_QUERY_INDEX_CODEC_KIND,
 } from './compression/vqf1/envelope.js';
 import type { KnowledgeQueryPlanV1 } from './knowledge_query_v5.js';
+import { PROMISE_THEN as promiseThen } from './utils/promise_then.js';
 
 export type KnowledgeQueryIndexV1 = {
   version: 1;
@@ -321,7 +322,6 @@ const regExpSourceGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
-const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;

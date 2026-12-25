@@ -38,6 +38,7 @@ import {
   type CegProposal,
   type ProposalState,
 } from './proposals.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 export function createOntologyCegProducer(options: {
   ontology: unknown;
@@ -393,7 +394,6 @@ const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   ArrayBuffer.prototype,
   'byteLength'

@@ -4,6 +4,7 @@ import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
 import { normalizeMemoryLabel } from './label.js';
 import { normalize } from '../tokenize.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 export type ConsolidateMemoriesOptionsV1 = {
   namespacePrefix?: string;
@@ -40,7 +41,6 @@ const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const PROMISE_THEN = Promise.prototype.then;
 const ERROR_STACK = Object.getOwnPropertyDescriptor(
   Error.prototype,
   'stack'

@@ -1,5 +1,6 @@
 import type { SemanticSidecar } from './types.js';
 import { cosineSimilarity, normalizeVector } from './cosine.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const OBJECT_PROTO = Object.prototype;
 const HAS_OWN = Object.prototype.hasOwnProperty;
@@ -14,7 +15,6 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     : undefined;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ERROR_TO_STRING = Error.prototype.toString;
 
 function hasExoticBrand(value: object): boolean {

@@ -33,6 +33,7 @@ import type { KnowledgeAuthorizationResultV1 } from './knowledge_policy_v5.js';
 import type { KnowledgeImageV5, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 import {
   assertRunAuthorityEnvelopeFields,
   runAuthorityPayloadV1,
@@ -111,7 +112,6 @@ const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const PROMISE_THEN = Promise.prototype.then;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,

@@ -25,6 +25,7 @@ import {
   type KnowledgeSyncRequestV1,
   type KnowledgeSyncResponseV1,
 } from './knowledge_sync_protocol_v5.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 // String() throws for a null-prototype object; keep the intended error.
 function describeValue(value: unknown): string {
@@ -294,7 +295,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
