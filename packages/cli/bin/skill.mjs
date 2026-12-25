@@ -794,7 +794,9 @@ async function readVerifiedPack(packDir) {
   }
   let manifest;
   try {
-    manifest = JSON.parse(manifestBytes.toString('utf8'));
+    manifest = JSON.parse(
+      manifestBytes.toString('utf8').replace(/^\uFEFF/, '')
+    );
   } catch {
     throw new Error('SKILL_PIN: manifest.json is not valid JSON.');
   }
@@ -915,7 +917,9 @@ async function rejectHostPath(target) {
 
 function parsePolicy(policyBytes) {
   try {
-    const policy = JSON.parse(policyBytes.toString('utf8'));
+    const policy = JSON.parse(
+      policyBytes.toString('utf8').replace(/^\uFEFF/, '')
+    );
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
       throw new Error('not an object');
     }

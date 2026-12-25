@@ -1108,3 +1108,37 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
     /Unexpected persona argument "stray"/
   );
 });
+
+test('build and eval accept UTF-8 BOM in consent, persona, and fixtures JSON', (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const created = run(['persona', 'init', 'ada-voice'], parent);
+  assert.equal(created.status, 0, created.stderr);
+  const dir = path.join(parent, 'ada-voice');
+  for (const file of ['consent.json', 'persona.json', 'fixtures.json']) {
+    const target = path.join(dir, file);
+    writeFileSync(target, `\uFEFF${readFileSync(target, 'utf8')}`);
+  }
+  const image = path.join(dir, 'dist', 'bom.knolo');
+  const built = run(
+    ['persona', 'build', dir, '--out', image, '--json'],
+    parent
+  );
+  assert.equal(built.status, 0, built.stderr);
+  const evaluated = run(
+    [
+      'persona',
+      'eval',
+      image,
+      '--fixtures',
+      path.join(dir, 'fixtures.json'),
+      '--json',
+    ],
+    parent
+  );
+  assert.equal(evaluated.status, 0, evaluated.stderr);
+  assert.equal(
+    JSON.parse(evaluated.stdout).stateRoot,
+    JSON.parse(built.stdout).stateRoot
+  );
+});
