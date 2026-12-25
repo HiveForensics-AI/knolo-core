@@ -437,12 +437,15 @@ fn normalize(s: &str) -> String {
     s.to_lowercase().trim().to_string()
 }
 
+/// Split like the @knolo/core indexer, or a term cannot match the pack lexicon:
+/// a hyphen stays inside its term, and every letter is lowercased. Accents are
+/// not folded, because that needs Unicode decomposition tables.
 fn tokenize(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            cur.push(ch.to_ascii_lowercase());
+    for ch in text.to_lowercase().chars() {
+        if ch.is_alphanumeric() || ch == '-' {
+            cur.push(ch);
         } else if !cur.is_empty() {
             out.push(std::mem::take(&mut cur));
         }
