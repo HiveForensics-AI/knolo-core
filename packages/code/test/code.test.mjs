@@ -397,9 +397,9 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
-async function rustChunks(lines) {
+async function chunksOf(file, lines) {
   const root = await mkdirTemp();
-  await writeFile(path.join(root, 'lib.rs'), lines.join('\n'));
+  await writeFile(path.join(root, file), lines.join('\n'));
   const chunks = await code.scanWorkspace(root);
   return {
     items: chunks.filter((chunk) => chunk.kind !== 'structure'),
@@ -413,7 +413,7 @@ const places = (items) =>
     .sort();
 
 test('rust items keep their kinds, line ranges, and doc comments', async () => {
-  const { items, structure } = await rustChunks([
+  const { items, structure } = await chunksOf('lib.rs', [
     '//! Crate docs.', // 1
     'use std::fmt;',
     '',
@@ -469,7 +469,7 @@ test('rust items keep their kinds, line ranges, and doc comments', async () => {
 });
 
 test('rust braces in strings, chars, comments, and const generics do not end an item', async () => {
-  const { items } = await rustChunks([
+  const { items } = await chunksOf('lib.rs', [
     "pub fn tricky<'a, const N: usize>(x: &'a str) -> Wrap<{ N + 1 }>", // 1
     'where',
     '    [(); { N }]: Sized,',
@@ -500,13 +500,13 @@ test('rust names the type of an impl block', async () => {
     'impl !Sync for Page {}': 'Page',
   };
   for (const [header, name] of Object.entries(headers)) {
-    const { items } = await rustChunks([header]);
+    const { items } = await chunksOf('lib.rs', [header]);
     assert.deepEqual(places(items), [`class ${name} 1-1`], header);
   }
 });
 
 test('rust doc comments follow inner attributes, and a const block can hold items', async () => {
-  const { items } = await rustChunks([
+  const { items } = await chunksOf('lib.rs', [
     '#![allow(dead_code)]', // 1
     '/// Not the crate, but the type.',
     'pub type Id = u64;',
@@ -542,6 +542,105 @@ test('a cargo build directory is left out', async () => {
   assert.deepEqual(
     [...new Set(chunks.map((chunk) => chunk.path))],
     ['src/target/aim.rs']
+  );
+});
+
+test('go declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('cache.go', [
+    'package cache // import "example.com/cache"', // 1
+    'import "io"',
+    '',
+    '// Not a doc comment, because a blank line follows.',
+    '', // 5
+    '// Page is a cached page.',
+    '//go:generate stringer',
+    'type Page[T any] struct {',
+    '\tBody T `json:"body"` // }',
+    '}', // 10
+    '',
+    'type (',
+    '\t// Store reads pages.',
+    '\tStore interface {',
+    '\t\tRead(key string) (*Page[int], error)', // 15
+    '\t}',
+    '\tstate int',
+    '\tPages = []Page[int]',
+    ')',
+    '', // 20
+    'const (',
+    '\tsmall = iota',
+    '\tLarge',
+    ')',
+    'const hidden = 1', // 25
+    'var ErrFull, errOther = io.EOF,',
+    '\tio.ErrUnexpectedEOF',
+    '',
+    '// Read returns one page.',
+    'func (p *Page[T]) Read(b []byte) (n int, err error) {', // 30
+    '\ttype local struct{}',
+    '\treturn copy(b, "} func Fake() {"), nil',
+    '}',
+    'func New(f func() struct{}) interface{ Close() error } { return nil }',
+    'func asm(x int) map[string]interface{}', // 35
+    'func Map[K comparable, V interface{ ~int | ~string }](',
+    '\tm map[K]V,',
+    ') chan struct{} {',
+    "\tif c := '{'; c == '\\'' { return nil }",
+    '\treturn nil /* } */', // 40
+    '}',
+    'const Usage = `usage:',
+    '\tcache <dir>',
+    '`',
+    'type Row [4]int', // 45
+    'type List[T any] = []T',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Page 6-10',
+    'class Row 45-45',
+    'class Store 13-16',
+    'class state 17-17',
+    'export ErrFull 26-27',
+    'export Large 21-24',
+    'export List 46-46',
+    'export Pages 18-18',
+    'export Usage 42-44',
+    'function Map 36-41',
+    'function New 34-34',
+    'function asm 35-35',
+    'method Read 29-33',
+  ]);
+  const page = items.find((item) => item.name === 'Page');
+  assert.ok(page.text.startsWith('// Page is a cached page.\n'));
+  assert.match(structure, /^type Page\[T any\] struct \{$/m);
+  assert.match(structure, /^type Store interface \{$/m);
+  assert.match(
+    structure,
+    /^func \(p \*Page\[T\]\) Read\(b \[\]byte\) \(n int, err error\)$/m
+  );
+  assert.match(
+    structure,
+    /^func New\(f func\(\) struct\{\}\) interface\{ Close\(\) error \}$/m
+  );
+  assert.doesNotMatch(structure, /Store reads|local|Fake|return/);
+});
+
+test('go code in a vendor directory is left out', async () => {
+  const root = await mkdirTemp();
+  for (const directory of ['vendor/example.com/x', 'shop/vendor']) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(
+      path.join(root, directory, 'x.go'),
+      'package x\n\nfunc Find() {}\n'
+    );
+  }
+  await writeFile(
+    path.join(root, 'vendor/modules.txt'),
+    '# example.com/x v1\n'
+  );
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    [...new Set(chunks.map((chunk) => chunk.path))],
+    ['shop/vendor/x.go']
   );
 });
 

@@ -4,6 +4,7 @@ export {
   MAX_DOCS,
   MAX_FILE_BYTES,
   PYTHON_CHUNKER,
+  GO_CHUNKER,
   RUST_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,

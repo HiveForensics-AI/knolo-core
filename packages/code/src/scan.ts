@@ -3,6 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import type { SourceItem } from './braces.js';
 import { CodeImageError } from './errors.js';
+import { scanGoItems } from './go.js';
 import { scanRustItems } from './rust.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -10,6 +11,7 @@ export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
 export const RUST_CHUNKER = 'rust-scan-v1';
+export const GO_CHUNKER = 'go-scan-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -20,6 +22,7 @@ const SOURCE_EXTENSIONS = new Set([
   '.cjs',
   '.py',
   '.rs',
+  '.go',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -72,7 +75,7 @@ export async function scanWorkspace(
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, Python, or Rust files were found.'
+      'No TypeScript, JavaScript, Python, Rust, or Go files were found.'
     );
   }
   let firstSkip: CodeImageError | undefined;
@@ -183,7 +186,7 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      if (entry.name === 'target' && (await isCargoOutput(full))) continue;
+      if (await isGenerated(entry.name, full)) continue;
       await walk(root, realRoot, full, found);
       continue;
     }
@@ -200,10 +203,18 @@ async function walk(
   }
 }
 
-/** Cargo tags its build directory. Any other `target` holds sources. */
-async function isCargoOutput(directory: string): Promise<boolean> {
+/** Cargo tags its build output, and Go lists the modules it copied. */
+const GENERATED_MARKERS = new Map([
+  ['target', 'CACHEDIR.TAG'],
+  ['vendor', 'modules.txt'],
+]);
+
+/** Any other directory with such a name holds sources. */
+async function isGenerated(name: string, directory: string): Promise<boolean> {
+  const marker = GENERATED_MARKERS.get(name);
+  if (!marker) return false;
   try {
-    return (await stat(path.join(directory, 'CACHEDIR.TAG'))).isFile();
+    return (await stat(path.join(directory, marker))).isFile();
   } catch {
     return false;
   }
@@ -228,6 +239,8 @@ function scanFile(filePath: string, text: string): CodeChunk[] {
       return scanPython(filePath, text);
     case '.rs':
       return itemChunks(filePath, text, scanRustItems(text));
+    case '.go':
+      return itemChunks(filePath, text, scanGoItems(text));
     default:
       return scanTypeScript(filePath, text);
   }
