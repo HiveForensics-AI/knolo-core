@@ -20,6 +20,7 @@ import {
   resolveAnalyzerProfile,
   type AnalyzerProfile,
 } from './analyzer.js';
+import { hasBuiltInSlot } from './utils/builtin_slots.js';
 
 export type BuildInputDoc = {
   id?: string;
@@ -72,8 +73,6 @@ const BRAND_ERROR_IS_ERROR = (
 ).isError;
 const BRAND_STRUCTURED_CLONE =
   typeof structuredClone === 'function' ? structuredClone : undefined;
-const BRAND_WEAK_PROBE = {};
-const BRAND_NOOP = (): void => {};
 
 type NodeUtilTypesSubset = {
   isNativeError?: (v: unknown) => boolean;
@@ -101,47 +100,10 @@ const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
   return undefined;
 })();
 
-const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const BRAND_AB_LEN = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const BRAND_SAB_LEN =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
 const BRAND_URL_HREF =
   typeof URL === 'function'
     ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
     : undefined;
-
-const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
-  [Date.prototype.getTime, []],
-  [Map.prototype.has, [undefined]],
-  [Set.prototype.has, [undefined]],
-  [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
-  [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
-  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
-  [String.prototype.valueOf, []],
-  [Number.prototype.valueOf, []],
-  [Boolean.prototype.valueOf, []],
-  [Symbol.prototype.valueOf, []],
-  ...(typeof BigInt === 'function'
-    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
-    : []),
-  ...(typeof WeakRef === 'function'
-    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
-    : []),
-  ...(typeof FinalizationRegistry === 'function'
-    ? ([
-        [FinalizationRegistry.prototype.unregister, [BRAND_WEAK_PROBE]],
-      ] as Array<[Function, unknown[]]>)
-    : []),
-];
 
 const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
   BRAND_ERROR_IS_ERROR ??
@@ -198,26 +160,13 @@ function hasExoticOrBuiltinBrand(value: object): boolean {
   if (hasErrorIntrinsicBrand(value)) return true;
   if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
   if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
-  for (const [fn, args] of BRAND_SLOT_METHODS) {
+  if (hasBuiltInSlot(value)) return true;
+  if (BRAND_URL_HREF) {
     try {
-      BRAND_REFLECT_APPLY(fn, value, args);
+      BRAND_REFLECT_APPLY(BRAND_URL_HREF, value, []);
       return true;
     } catch {
-      // Not this built-in slot
-    }
-  }
-  for (const getter of [
-    BRAND_REGEXP_SOURCE,
-    BRAND_AB_LEN,
-    BRAND_SAB_LEN,
-    BRAND_URL_HREF,
-  ]) {
-    if (!getter) continue;
-    try {
-      BRAND_REFLECT_APPLY(getter, value, []);
-      return true;
-    } catch {
-      // Not this built-in slot
+      // Not a URL
     }
   }
   const rawTag = BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []);

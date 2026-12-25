@@ -1,3 +1,4 @@
+import { hasBuiltInSlot } from '../../../utils/builtin_slots.js';
 import { CEG_SOURCE_VERSION, type CegLimits } from './constants.js';
 import { diagnostic, hasErrors, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 
@@ -59,29 +60,6 @@ const SELECTOR_KEYS = ['objectId', 'source', 'namespace', 'locator', 'meta'] as 
 
 const OBJECT_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag,
-)?.get;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const NOOP = (): void => {};
 
 export function interpretCegSource(value: unknown, limits: CegLimits): InterpretedSource {
   const diagnostics: CegDiagnostic[] = [];
@@ -623,58 +601,6 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
-function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boolean {
-  if (!fn) return false;
-  try {
-    fn.call(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isBuiltInExotic(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
-    } catch {
-      /* not a TypedArray */
-    }
-  }
-  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(MAP_SIZE, value)) return true;
-  if (hasInternalSlot(SET_SIZE, value)) return true;
-  if (hasInternalSlot(DATE_VALUE_OF, value)) return true;
-  if (hasInternalSlot(REGEXP_SOURCE, value)) return true;
-  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return true;
-  if (hasInternalSlot(STRING_VALUE_OF, value)) return true;
-  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return true;
-  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return true;
-  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return true;
-  try {
-    WEAK_MAP_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not a WeakMap */
-  }
-  try {
-    WEAK_SET_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not a WeakSet */
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    /* not a Promise */
-  }
-  return false;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   try {
@@ -686,5 +612,5 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   } catch {
     return false;
   }
-  return !isBuiltInExotic(value);
+  return !hasBuiltInSlot(value);
 }
