@@ -172,7 +172,22 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (HAS_OWN(value, Symbol.toStringTag)) return false;
     let proto: unknown = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return false;
+    while (proto !== null && proto !== Object.prototype) {
+      if (HAS_OWN(proto, Symbol.toStringTag) || HAS_OWN(proto, 'constructor')) {
+        const parent = Object.getPrototypeOf(proto);
+        if (
+          parent !== null ||
+          HAS_OWN(proto, Symbol.toStringTag) ||
+          typeof (proto as { constructor?: unknown }).constructor !==
+            'function' ||
+          (proto as { constructor: Function }).constructor.name !== 'Object'
+        ) {
+          return false;
+        }
+        break;
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
   } catch {
     return false;
   }
