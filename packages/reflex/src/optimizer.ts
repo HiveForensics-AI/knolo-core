@@ -54,7 +54,8 @@ export type ReflexMRSEnumerationV1 = {
 export function optimizeMinimumReflexSetV1(
   problem: ReflexMRSProblemV1
 ): ReflexMRSResultV1 {
-  const enumeration = enumerateReflexMRSSubsetsV1(problem);
+  const snapped = snapshotReflexMRSProblemV1(problem);
+  const enumeration = enumerateSnappedReflexMRSSubsetsV1(snapped);
   if (enumeration.status === 'search_limit') {
     return {
       schema: 'knolo.reflex.mrs-result/v1',
@@ -62,7 +63,7 @@ export function optimizeMinimumReflexSetV1(
       selectedAtomIds: [],
       tokenCost: null,
       predictedSuccess: null,
-      threshold: problem.successThreshold,
+      threshold: snapped.successThreshold,
       enumeratedSubsets: 0,
       reason: enumeration.reason,
     };
@@ -80,7 +81,7 @@ export function optimizeMinimumReflexSetV1(
         selectedAtomIds: best.selectedAtomIds,
         tokenCost: best.tokenCost,
         predictedSuccess: best.predictedSuccess,
-        threshold: problem.successThreshold,
+        threshold: snapped.successThreshold,
         enumeratedSubsets: enumeration.enumeratedSubsets,
       }
     : {
@@ -89,7 +90,7 @@ export function optimizeMinimumReflexSetV1(
         selectedAtomIds: [],
         tokenCost: null,
         predictedSuccess: null,
-        threshold: problem.successThreshold,
+        threshold: snapped.successThreshold,
         enumeratedSubsets: enumeration.enumeratedSubsets,
         reason: 'No feasible subset in the declared candidate pool.',
       };
@@ -99,14 +100,19 @@ export function optimizeMinimumReflexSetV1(
 export function enumerateReflexMRSSubsetsV1(
   problem: ReflexMRSProblemV1
 ): ReflexMRSEnumerationV1 {
-  validateReflexMRSProblemV1(problem);
+  return enumerateSnappedReflexMRSSubsetsV1(
+    snapshotReflexMRSProblemV1(problem)
+  );
+}
+
+function enumerateSnappedReflexMRSSubsetsV1(
+  problem: ReflexMRSProblemV1
+): ReflexMRSEnumerationV1 {
   const atoms = problem.atoms
     .slice()
     .sort((left, right) => compareBytes(left.id, right.id));
   const maxSearchAtoms =
-    own(problem, 'maxSearchAtoms') && problem.maxSearchAtoms !== undefined
-      ? problem.maxSearchAtoms
-      : 20;
+    problem.maxSearchAtoms !== undefined ? problem.maxSearchAtoms : 20;
   if (atoms.length > maxSearchAtoms) {
     return {
       status: 'search_limit',
@@ -210,154 +216,241 @@ function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+function ownValue(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
+function snapshotDenseArray(
+  value: unknown,
+  nonArrayError: string,
+  sparseError: string
+): unknown[] {
+  if (!Array.isArray(value)) throw new Error(nonArrayError);
+  const length = value.length;
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0)
+  ) {
+    throw new Error(nonArrayError);
+  }
+  const out: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    if (!own(value, index)) throw new Error(sparseError);
+    out.push(value[index]);
+  }
+  if (value.length !== length) throw new Error(sparseError);
+  return out;
+}
+
+function snapshotAtomRelationList(
+  rawList: unknown,
+  label: 'requires' | 'conflicts',
+  ids: Set<string>
+): string[] | undefined {
+  if (rawList === undefined) return undefined;
+  const snapped = snapshotDenseArray(
+    rawList,
+    `MRS atom ${label} must be an array.`,
+    `MRS atom ${label} must contain strings.`
+  );
+  const seenRelations = new Set<string>();
+  const result: string[] = [];
+  for (let i = 0; i < snapped.length; i += 1) {
+    const relation = snapped[i];
+    if (typeof relation !== 'string')
+      throw new Error(`MRS atom ${label} must contain strings.`);
+    if (!ids.has(relation))
+      throw new Error(`MRS atom relation is missing: ${relation}`);
+    if (seenRelations.has(relation))
+      throw new Error(`Duplicate MRS atom ${label} entry: ${relation}`);
+    seenRelations.add(relation);
+    result.push(relation);
+  }
+  return result;
+}
+
 export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
-  if (
-    !problem ||
-    typeof problem !== 'object' ||
-    Array.isArray(problem) ||
-    !own(problem, 'atoms') ||
-    !Array.isArray(problem.atoms)
-  )
+  snapshotReflexMRSProblemV1(problem);
+}
+
+function snapshotReflexMRSProblemV1(
+  problem: ReflexMRSProblemV1
+): ReflexMRSProblemV1 {
+  if (!problem || typeof problem !== 'object' || Array.isArray(problem))
     throw new Error('MRS atoms are required.');
-  if (
-    !own(problem, 'intercept') ||
-    typeof problem.intercept !== 'number' ||
-    !Number.isFinite(problem.intercept)
-  )
+  const rawAtoms = snapshotDenseArray(
+    ownValue(problem, 'atoms'),
+    'MRS atoms are required.',
+    'MRS atoms must not be sparse.'
+  );
+  const intercept = ownValue(problem, 'intercept');
+  if (typeof intercept !== 'number' || !Number.isFinite(intercept))
     throw new Error('MRS intercept must be finite.');
+  const successThreshold = ownValue(problem, 'successThreshold');
   if (
-    !own(problem, 'successThreshold') ||
-    typeof problem.successThreshold !== 'number' ||
-    !Number.isFinite(problem.successThreshold) ||
-    !(problem.successThreshold > 0 && problem.successThreshold < 1)
+    typeof successThreshold !== 'number' ||
+    !Number.isFinite(successThreshold) ||
+    !(successThreshold > 0 && successThreshold < 1)
   )
     throw new Error('MRS success threshold must be between 0 and 1.');
+  const maxSearchAtoms = ownValue(problem, 'maxSearchAtoms');
   if (
-    own(problem, 'maxSearchAtoms') &&
-    problem.maxSearchAtoms !== undefined &&
-    (typeof problem.maxSearchAtoms !== 'number' ||
-      !Number.isInteger(problem.maxSearchAtoms) ||
-      Object.is(problem.maxSearchAtoms, -0) ||
-      problem.maxSearchAtoms < 0 ||
-      problem.maxSearchAtoms > 30)
+    maxSearchAtoms !== undefined &&
+    (typeof maxSearchAtoms !== 'number' ||
+      !Number.isInteger(maxSearchAtoms) ||
+      Object.is(maxSearchAtoms, -0) ||
+      maxSearchAtoms < 0 ||
+      maxSearchAtoms > 30)
   )
     throw new Error('MRS maxSearchAtoms must be an integer between 0 and 30.');
+
   const ids = new Set<string>();
-  for (let i = 0; i < problem.atoms.length; i += 1) {
-    if (!own(problem.atoms, i))
-      throw new Error('MRS atoms must not be sparse.');
-    const atom = problem.atoms[i];
-    if (!atom || typeof atom !== 'object' || Array.isArray(atom))
+  const atomEntries: Array<{
+    rawAtom: object;
+    id: string;
+    tokenCost: number;
+    contribution: number;
+  }> = [];
+  for (let i = 0; i < rawAtoms.length; i += 1) {
+    const rawAtom = rawAtoms[i];
+    if (!rawAtom || typeof rawAtom !== 'object' || Array.isArray(rawAtom))
       throw new Error('MRS atom must be an object.');
-    if (
-      !own(atom, 'id') ||
-      typeof atom.id !== 'string' ||
-      !atom.id.trim() ||
-      ids.has(atom.id)
-    )
+    const id = ownValue(rawAtom, 'id');
+    if (typeof id !== 'string' || !id.trim() || ids.has(id))
       throw new Error('MRS atom IDs must be unique.');
+    const tokenCost = ownValue(rawAtom, 'tokenCost');
     if (
-      !own(atom, 'tokenCost') ||
-      typeof atom.tokenCost !== 'number' ||
-      !Number.isFinite(atom.tokenCost) ||
-      atom.tokenCost < 0 ||
-      Object.is(atom.tokenCost, -0)
+      typeof tokenCost !== 'number' ||
+      !Number.isFinite(tokenCost) ||
+      tokenCost < 0 ||
+      Object.is(tokenCost, -0)
     )
-      throw new Error(`Invalid token cost for MRS atom: ${atom.id}`);
-    if (
-      !own(atom, 'contribution') ||
-      typeof atom.contribution !== 'number' ||
-      !Number.isFinite(atom.contribution)
-    )
-      throw new Error(`Invalid contribution for MRS atom: ${atom.id}`);
-    ids.add(atom.id);
+      throw new Error(`Invalid token cost for MRS atom: ${id}`);
+    const contribution = ownValue(rawAtom, 'contribution');
+    if (typeof contribution !== 'number' || !Number.isFinite(contribution))
+      throw new Error(`Invalid contribution for MRS atom: ${id}`);
+    ids.add(id);
+    atomEntries.push({ rawAtom, id, tokenCost, contribution });
   }
-  const requiredAtomIds = own(problem, 'requiredAtomIds')
-    ? problem.requiredAtomIds
-    : undefined;
-  if (requiredAtomIds !== undefined) {
-    if (!Array.isArray(requiredAtomIds))
-      throw new Error('MRS requiredAtomIds must be an array.');
+
+  const rawRequiredAtomIds = ownValue(problem, 'requiredAtomIds');
+  let requiredAtomIds: string[] | undefined;
+  if (rawRequiredAtomIds !== undefined) {
+    const snappedRequired = snapshotDenseArray(
+      rawRequiredAtomIds,
+      'MRS requiredAtomIds must be an array.',
+      'MRS requiredAtomIds must contain strings.'
+    );
     const seenRequired = new Set<string>();
-    for (let i = 0; i < requiredAtomIds.length; i += 1) {
-      if (!own(requiredAtomIds, i) || typeof requiredAtomIds[i] !== 'string')
+    requiredAtomIds = [];
+    for (let i = 0; i < snappedRequired.length; i += 1) {
+      const id = snappedRequired[i];
+      if (typeof id !== 'string')
         throw new Error('MRS requiredAtomIds must contain strings.');
-      const id = requiredAtomIds[i];
       if (!ids.has(id)) throw new Error(`MRS required atom is missing: ${id}`);
       if (seenRequired.has(id))
         throw new Error(`Duplicate MRS required atom: ${id}`);
       seenRequired.add(id);
+      requiredAtomIds.push(id);
     }
   }
-  for (const atom of problem.atoms) {
-    for (const [label, list] of [
-      ['requires', own(atom, 'requires') ? atom.requires : undefined],
-      ['conflicts', own(atom, 'conflicts') ? atom.conflicts : undefined],
-    ] as const) {
-      if (list === undefined) continue;
-      if (!Array.isArray(list))
-        throw new Error(`MRS atom ${label} must be an array.`);
-      const seenRelations = new Set<string>();
-      for (let i = 0; i < list.length; i += 1) {
-        if (!own(list, i) || typeof list[i] !== 'string')
-          throw new Error(`MRS atom ${label} must contain strings.`);
-        const relation = list[i];
-        if (!ids.has(relation))
-          throw new Error(`MRS atom relation is missing: ${relation}`);
-        if (seenRelations.has(relation))
-          throw new Error(`Duplicate MRS atom ${label} entry: ${relation}`);
-        seenRelations.add(relation);
-      }
-    }
+
+  const atoms: ReflexMRSAtomV1[] = [];
+  for (const entry of atomEntries) {
+    const requires = snapshotAtomRelationList(
+      ownValue(entry.rawAtom, 'requires'),
+      'requires',
+      ids
+    );
+    const conflicts = snapshotAtomRelationList(
+      ownValue(entry.rawAtom, 'conflicts'),
+      'conflicts',
+      ids
+    );
+    atoms.push({
+      id: entry.id,
+      tokenCost: entry.tokenCost,
+      contribution: entry.contribution,
+      ...(requires !== undefined ? { requires } : {}),
+      ...(conflicts !== undefined ? { conflicts } : {}),
+    });
   }
-  const interactions = own(problem, 'interactions')
-    ? problem.interactions
-    : undefined;
-  if (interactions !== undefined) {
-    if (!Array.isArray(interactions))
-      throw new Error('MRS interactions must be an array.');
+
+  const rawInteractionsValue = ownValue(problem, 'interactions');
+  let interactions: ReflexMRSInteractionV1[] | undefined;
+  if (rawInteractionsValue !== undefined) {
+    const rawInteractions = snapshotDenseArray(
+      rawInteractionsValue,
+      'MRS interactions must be an array.',
+      'Invalid MRS interaction.'
+    );
     const seenPairs = new Set<string>();
-    for (let i = 0; i < interactions.length; i += 1) {
-      if (!own(interactions, i)) throw new Error('Invalid MRS interaction.');
-      const interaction = interactions[i];
+    interactions = [];
+    for (let i = 0; i < rawInteractions.length; i += 1) {
+      const interaction = rawInteractions[i];
       if (
         !interaction ||
         typeof interaction !== 'object' ||
-        Array.isArray(interaction) ||
-        !own(interaction, 'atomIds') ||
-        !Array.isArray(interaction.atomIds) ||
-        interaction.atomIds.length !== 2 ||
-        !own(interaction.atomIds, 0) ||
-        !own(interaction.atomIds, 1) ||
-        typeof interaction.atomIds[0] !== 'string' ||
-        typeof interaction.atomIds[1] !== 'string' ||
-        interaction.atomIds[0] === interaction.atomIds[1] ||
-        !ids.has(interaction.atomIds[0]) ||
-        !ids.has(interaction.atomIds[1]) ||
-        !own(interaction, 'contribution') ||
-        typeof interaction.contribution !== 'number' ||
-        !Number.isFinite(interaction.contribution)
+        Array.isArray(interaction)
+      )
+        throw new Error('Invalid MRS interaction.');
+      const atomIds = snapshotDenseArray(
+        ownValue(interaction, 'atomIds'),
+        'Invalid MRS interaction.',
+        'Invalid MRS interaction.'
+      );
+      if (atomIds.length !== 2) throw new Error('Invalid MRS interaction.');
+      const firstId = atomIds[0];
+      const secondId = atomIds[1];
+      const contribution = ownValue(interaction, 'contribution');
+      if (
+        typeof firstId !== 'string' ||
+        typeof secondId !== 'string' ||
+        firstId === secondId ||
+        !ids.has(firstId) ||
+        !ids.has(secondId) ||
+        typeof contribution !== 'number' ||
+        !Number.isFinite(contribution)
       )
         throw new Error('Invalid MRS interaction.');
       const [first, second] =
-        compareBytes(interaction.atomIds[0], interaction.atomIds[1]) <= 0
-          ? [interaction.atomIds[0], interaction.atomIds[1]]
-          : [interaction.atomIds[1], interaction.atomIds[0]];
+        compareBytes(firstId, secondId) <= 0
+          ? [firstId, secondId]
+          : [secondId, firstId];
       const pairKey = `${first.length}:${first}|${second.length}:${second}`;
       if (seenPairs.has(pairKey))
         throw new Error('Duplicate MRS interaction pair.');
       seenPairs.add(pairKey);
+      interactions.push({
+        atomIds: [firstId, secondId],
+        contribution,
+      });
     }
   }
+
+  const maxTokenCost = ownValue(problem, 'maxTokenCost');
   if (
-    own(problem, 'maxTokenCost') &&
-    problem.maxTokenCost !== undefined &&
-    (typeof problem.maxTokenCost !== 'number' ||
-      !Number.isFinite(problem.maxTokenCost) ||
-      problem.maxTokenCost < 0 ||
-      Object.is(problem.maxTokenCost, -0))
+    maxTokenCost !== undefined &&
+    (typeof maxTokenCost !== 'number' ||
+      !Number.isFinite(maxTokenCost) ||
+      maxTokenCost < 0 ||
+      Object.is(maxTokenCost, -0))
   )
     throw new Error('MRS maxTokenCost must be non-negative and finite.');
+
+  return {
+    atoms,
+    intercept,
+    successThreshold,
+    ...(requiredAtomIds !== undefined ? { requiredAtomIds } : {}),
+    ...(interactions !== undefined ? { interactions } : {}),
+    ...(maxTokenCost !== undefined ? { maxTokenCost } : {}),
+    ...(maxSearchAtoms !== undefined ? { maxSearchAtoms } : {}),
+  };
 }
 
 const FLOAT64_VIEW = new DataView(new ArrayBuffer(8));
