@@ -154,6 +154,42 @@ test('a flipped pack byte returns no chunk text', async () => {
   assert.equal(JSON.stringify(result).includes('kept local note'), false);
 });
 
+test('an unchanged image stays mounted and a changed one is checked again', async () => {
+  const dir = await tempSample();
+  await code.buildCodeImage(dir);
+  const packPath = path.join(dir, '.knolo/workspace.knolo');
+  const pinPath = path.join(dir, '.knolo/workspace.pin.json');
+  const pack = await readFile(packPath);
+  const pin = JSON.parse(await readFile(pinPath, 'utf8'));
+  const ask = () => code.codeImageQuery({ root: dir, query: 'addedLater' });
+
+  const first = await code.loadCodeImage(dir);
+  assert.equal((await code.loadCodeImage(dir, first)).pack, first.pack);
+  assert.deepEqual((await ask()).chunks, []);
+
+  const flipped = Buffer.from(pack);
+  flipped[flipped.length - 1] ^= 1;
+  await writeFile(packPath, flipped);
+  assert.equal((await ask()).error, 'CODE_PIN_MISMATCH');
+  await writeFile(packPath, pack);
+
+  const wrongDigest = { ...pin, packDigest: `sha256-${'0'.repeat(64)}` };
+  await writeFile(pinPath, JSON.stringify(wrongDigest));
+  assert.equal((await ask()).error, 'CODE_PIN_MISMATCH');
+  await assert.rejects(code.loadCodeImage(dir, first), {
+    code: 'CODE_PIN_MISMATCH',
+  });
+
+  await writeFile(
+    path.join(dir, 'later.ts'),
+    'export function addedLater() {\n  return 1;\n}\n'
+  );
+  await code.buildCodeImage(dir);
+  const rebuilt = await ask();
+  assert.equal(rebuilt.chunks[0].path, 'later.ts');
+  assert.notEqual((await code.loadCodeImage(dir, first)).pack, first.pack);
+});
+
 test('a symlink outside the root is refused', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

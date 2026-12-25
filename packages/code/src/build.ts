@@ -63,7 +63,15 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
   return pin;
 }
 
-export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
+/**
+ * Reads the workspace image and checks it against its pin. Pass the result of an
+ * earlier call as `previous` to skip the mount while the image has the same
+ * bytes. The bytes are read and hashed on every call.
+ */
+export async function loadCodeImage(
+  root: string,
+  previous?: LoadedCodeImage
+): Promise<LoadedCodeImage> {
   const resolved = path.resolve(root);
   const directory = path.join(resolved, '.knolo');
   let packBytes: Buffer;
@@ -103,6 +111,12 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
       'CODE_PIN_MISMATCH',
       'The code image bytes do not match the pin.'
     );
+  }
+  if (
+    previous?.pin.fileSha256 === fileSha256 &&
+    previous.pin.packDigest === pin.packDigest
+  ) {
+    return { ...previous, root: resolved, pin };
   }
   let pack: Pack;
   try {
