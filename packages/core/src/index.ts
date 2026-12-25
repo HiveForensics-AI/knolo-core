@@ -44,6 +44,28 @@ export type {
   KnowledgePublishReportV5,
   KnowledgePublishSecretRuleV5,
 } from './knowledge_publish_check_v5.js';
+export {
+  KNOWLEDGE_FRESHNESS_RECEIPT_VERSION,
+  checkKnowledgeFreshnessEntriesV1,
+  checkKnowledgeImageFreshnessV5,
+  extractFreshnessMetadataFromText,
+  parseIsoCalendarDate,
+  verifyKnowledgeFreshnessReceiptV1,
+} from './knowledge_freshness_v5.js';
+export type {
+  ExtractedFreshnessMetadataV1,
+  KnowledgeFreshnessCheckOptionsV1,
+  KnowledgeFreshnessEntryInputV1,
+  KnowledgeFreshnessEntryReportV1,
+  KnowledgeFreshnessFindingCodeV1,
+  KnowledgeFreshnessFindingV1,
+  KnowledgeFreshnessPackPinV1,
+  KnowledgeFreshnessPolicyV1,
+  KnowledgeFreshnessReceiptV1,
+  KnowledgeFreshnessStatusV1,
+  KnowledgeFreshnessSummaryV1,
+  KnowledgeFreshnessVerificationV1,
+} from './knowledge_freshness_v5.js';
 export type {
   CompressKnowledgeImageV5Options,
   KnowledgeImageReaderV5,
