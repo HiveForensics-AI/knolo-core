@@ -422,6 +422,17 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+`knolo query` searches a V4 pack for exact words, so a mistyped word finds
+nothing. The command names the words that the pack does not have, and the words
+in it that are spelled almost the same. With `--json` they are in
+`unknownWords`:
+
+```
+$ knolo query "kubernets"
+No hits found.
+The pack has no word "kubernets". Close words: kubernetes
+```
+
 ---
 
 ## 🧠 Agent Features

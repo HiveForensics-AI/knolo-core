@@ -1153,6 +1153,9 @@ async function cmdQuery(core, args) {
     score: Number(hit.score.toFixed(4)),
     snippet: querySnippet(hit.text),
   }));
+  const { describeUnknownWords, unknownWords } =
+    await import('./unknown-words.mjs');
+  const unknown = unknownWords(question, kb.lexicon);
 
   if (opts.json) {
     const patch = core.makeContextPatch(
@@ -1173,6 +1176,7 @@ async function cmdQuery(core, args) {
           hits,
           receipt: receiptResult?.receipt,
           contextPatch: patch,
+          unknownWords: unknown,
         },
         null,
         2
@@ -1181,8 +1185,9 @@ async function cmdQuery(core, args) {
     return;
   }
 
+  const hints = describeUnknownWords(unknown, hits.length > 0);
   if (!hits.length) {
-    console.log('No hits found.');
+    console.log(['No hits found.', ...hints].join('\n'));
     return;
   }
   console.log(`Top ${hits.length} hit(s):`);
@@ -1192,6 +1197,7 @@ async function cmdQuery(core, args) {
     console.log(`   score: ${hit.score}`);
     console.log(`   snippet: ${hit.snippet}`);
   });
+  if (hints.length) console.log(`\n${hints.join('\n')}`);
 }
 
 async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
