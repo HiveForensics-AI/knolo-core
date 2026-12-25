@@ -18,7 +18,8 @@ speaks stdio and does not open a port. A receipt is an integrity check.
 `SATISFIED` is not a result of this routine.
 
 The offline smoke is `node --test examples/scheduled-rebuild/smoke.mjs`. It
-does not call the public registry and it does not publish a pack.
+does not call the public registry and it does not publish a pack. On Windows,
+Node reads `USERPROFILE` instead of `HOME`, so each step sets both.
 
 ## Turn on autoRebuild
 
@@ -28,6 +29,7 @@ field, `ensure-fresh` returns immediately and leaves the pin in place.
 ```bash
 # Step: build
 export HOME="$KNOLO_SCHEDULE_HOME"
+export USERPROFILE="$HOME"
 mkdir -p "$HOME/skills/billing" "$HOME/memory/topics" "$HOME/grok"
 cat > "$HOME/skills/billing/SKILL.md" <<'EOF'
 The billing note says annual refunds stay within thirty days.
@@ -58,6 +60,7 @@ A failed rebuild leaves the previous image and pin.
 ```bash
 # Step: refresh
 export HOME="$KNOLO_SCHEDULE_HOME"
+export USERPROFILE="$HOME"
 cat > "$HOME/skills/billing/SKILL.md" <<'EOF'
 The billing note says annual refunds stay within thirty days.
 A later note records the posted exception.
@@ -77,6 +80,7 @@ exits 1.
 ```bash
 # Step: export
 export HOME="$KNOLO_SCHEDULE_HOME"
+export USERPROFILE="$HOME"
 mkdir -p "$HOME/export"
 node packages/box/bin/knolo-box.mjs export \
   --config "$HOME/box.config.json" \
@@ -91,6 +95,7 @@ transcripts on the machine.
 ```bash
 # This fails. Memory stays on this machine.
 export HOME="$KNOLO_SCHEDULE_HOME"
+export USERPROFILE="$HOME"
 node packages/box/bin/knolo-box.mjs export \
   --config "$HOME/box.config.json" \
   --out "$HOME/private-export" \
@@ -121,6 +126,7 @@ When nothing changed, refresh again and leave the published digest in place:
 ```bash
 # Step: idle
 export HOME="$KNOLO_SCHEDULE_HOME"
+export USERPROFILE="$HOME"
 node packages/box/bin/knolo-box.mjs ensure-fresh --config "$HOME/box.config.json"
 ```
 
