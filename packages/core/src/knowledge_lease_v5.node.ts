@@ -105,6 +105,9 @@ export class DurableKnowledgeWriterLeaseV5 {
 
   assertActive(): void {
     if (this.released) throw new Error('V5 writer lease has been released.');
+    if (!publishesRecord(this.leasePath, this.recordPath, this.recordFd)) {
+      throw new Error('V5 writer lease ownership was lost.');
+    }
     const current = readLeaseRecord(this.leasePath);
     if (!sameLease(current, this.record)) {
       throw new Error('V5 writer lease ownership was lost.');

@@ -222,6 +222,7 @@ export class DurableKnowledgeImageStoreV5 {
   }
 
   private persist(image: KnowledgeSnapshotV5): void {
+    this.lease?.assertActive();
     writeFileDurablySync(this.filePath, image.bytes);
   }
 
