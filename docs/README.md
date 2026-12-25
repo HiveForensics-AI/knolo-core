@@ -240,3 +240,4 @@ composition.
 Bundled Domain Packs are `review-required`. Networking,
 credentials, model execution, external side effects, and UI presentation
 remain host responsibilities.
+- [VS Code / GitHub Copilot](integrations/vscode.md) — mount pinned knowledge in Copilot Chat (Agent mode) over MCP, with an offline smoke test.

@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "knolo": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.6",
+        "--config",
+        "${workspaceFolder}/knolo-mcp.json"
+      ]
+    }
+  }
+}
