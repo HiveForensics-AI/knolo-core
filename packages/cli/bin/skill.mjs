@@ -43,7 +43,8 @@ export const SKILL_PACK_FORMAT = 'knolo-skill-pack-v1';
 export const MAX_KNOWLEDGE_FILES = 100;
 export const MAX_KNOWLEDGE_BYTES = 1024 * 1024;
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const EXTENSIONS = new Set(['.md', '.txt', '.json']);
+const EXTENSIONS = new Set(['.md', '.mdx', '.markdown', '.txt', '.json']);
+const SKIPPED_SHOWN = 10;
 
 const USAGE = `Usage: knolo skill <init|check|pack|publish|install|search|info|list> [options]
 
@@ -226,6 +227,7 @@ async function checkSkill(dirArg, flags) {
     console.log(`receipt          ${report.receiptId ?? 'none'}`);
     console.log(`hits             ${report.hits}`);
     if (report.stateRoot) console.log(`state root       ${report.stateRoot}`);
+    printSkipped(report.skipped);
   }
 }
 
@@ -254,7 +256,17 @@ async function packSkill(dirArg, flags) {
       console.log(`image sha256     ${summary.image.sha256}`);
       console.log(`state root       ${summary.image.stateRoot}`);
     }
+    printSkipped(summary.skipped);
   }
+}
+
+function printSkipped(skipped) {
+  const reads = [...EXTENSIONS].join(', ');
+  for (const source of skipped.slice(0, SKIPPED_SHOWN)) {
+    console.log(`skipped          ${source} (reads ${reads})`);
+  }
+  const rest = skipped.length - SKIPPED_SHOWN;
+  if (rest > 0) console.log(`skipped          and ${rest} more`);
 }
 
 async function publishSkill(packArg, flags) {
@@ -580,7 +592,7 @@ function parseSkill(source) {
 }
 
 async function inspectSkill(loaded, queryFlag) {
-  const files = await listKnowledge(loaded.dir);
+  const { files, skipped } = await listKnowledge(loaded.dir);
   if (files.length === 0) {
     return {
       ok: true,
@@ -588,6 +600,7 @@ async function inspectSkill(loaded, queryFlag) {
       receiptId: null,
       hits: 0,
       stateRoot: null,
+      skipped,
     };
   }
   const built = await buildFromFiles(loaded, files, queryFlag);
@@ -602,12 +615,13 @@ async function inspectSkill(loaded, queryFlag) {
     receiptId: built.receiptId,
     hits: built.hits,
     stateRoot: built.image.stateRoot,
+    skipped,
   };
 }
 
 async function buildSkill(loaded, queryFlag) {
-  const files = await listKnowledge(loaded.dir);
-  return buildFromFiles(loaded, files, queryFlag);
+  const { files, skipped } = await listKnowledge(loaded.dir);
+  return { ...(await buildFromFiles(loaded, files, queryFlag)), skipped };
 }
 
 async function buildFromFiles(loaded, files, queryFlag) {
@@ -693,6 +707,7 @@ async function listKnowledge(dir) {
     throw new Error('SKILL_CHECK: knowledge/ must be a real directory.');
   }
   const files = [];
+  const skipped = [];
   async function walk(current) {
     const entries = await readdir(current, { withFileTypes: true });
     entries.sort((left, right) => compareText(left.name, right.name));
@@ -708,11 +723,14 @@ async function listKnowledge(dir) {
         continue;
       }
       if (!stat.isFile()) continue;
-      if (!EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+      const source = path.relative(root, full).split(path.sep).join('/');
+      if (!EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        skipped.push(source);
+        continue;
+      }
       if (stat.size > MAX_KNOWLEDGE_BYTES) {
         throw new Error(`SKILL_CHECK: ${entry.name} is larger than 1 MiB.`);
       }
-      const source = path.relative(root, full).split(path.sep).join('/');
       files.push({ full, source });
     }
   }
@@ -723,7 +741,8 @@ async function listKnowledge(dir) {
     );
   }
   files.sort((left, right) => compareText(left.source, right.source));
-  return files;
+  skipped.sort(compareText);
+  return { files, skipped };
 }
 
 async function defaultQuery(files) {
@@ -877,6 +896,7 @@ function packSummary(built, out) {
     skillSha256: built.manifest.skillSha256,
     image: built.manifest.image,
     receiptId: built.receiptId,
+    skipped: built.skipped,
   };
 }
 
