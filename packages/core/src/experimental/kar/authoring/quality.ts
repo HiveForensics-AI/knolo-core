@@ -76,13 +76,39 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
   if (!Array.isArray(plans)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Readiness inspection requires an array of plans.')] };
   }
+  const planCount = plans.length;
+  const planSnapshots: unknown[] = [];
+  for (let index = 0; index < planCount; index += 1) {
+    if (plans.length !== planCount) {
+      return {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Plans array length changed during readiness inspection.')],
+      };
+    }
+    if (!Object.prototype.hasOwnProperty.call(plans, String(index))) {
+      planSnapshots.push(undefined);
+      continue;
+    }
+    let item: unknown;
+    try {
+      item = plans[index];
+    } catch {
+      item = undefined;
+    }
+    if (plans.length !== planCount) {
+      return {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Plans array length changed during readiness inspection.')],
+      };
+    }
+    planSnapshots.push(item);
+  }
   const diagnostics: CegDiagnostic[] = [];
   const symbols = [...new Set(graph.relations.map((relation) => relation.relation))].sort(compareText);
   const mapped = new Set<string>();
   const unmapped = new Set(symbols);
-  for (let index = 0; index < plans.length; index += 1) {
-    const planInput = Object.prototype.hasOwnProperty.call(plans, String(index)) ? plans[index] : undefined;
-    const plan = validatePlan(planInput);
+  for (let index = 0; index < planSnapshots.length; index += 1) {
+    const plan = validatePlan(planSnapshots[index]);
     if (!plan) {
       diagnostics.push(diagnostic('warning', 'CEG_PLAN_INVALID', `plans[${index}]`, 'Plan is not valid, so readiness skipped it.'));
       continue;
@@ -126,12 +152,27 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function graphFrom(value: unknown): Graph | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const record = value as { graph?: unknown };
-  const candidate = Object.prototype.hasOwnProperty.call(record, 'graph') && record.graph !== undefined
-    ? record.graph
-    : value;
+  if (!isPlainObject(value)) return null;
+  let candidate: unknown = value;
+  if (Object.prototype.hasOwnProperty.call(value, 'graph')) {
+    let wrapped: unknown;
+    try {
+      wrapped = value.graph;
+    } catch {
+      return null;
+    }
+    if (wrapped !== undefined) {
+      if (!isPlainObject(wrapped)) return null;
+      candidate = wrapped;
+    }
+  }
   return prepareGraph(candidate);
 }
 

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
   mkdir,
@@ -501,15 +501,16 @@ async function writeConfig(configPath, value) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     directory,
-    `.${path.basename(configPath)}.${process.pid}.next`
+    `.${path.basename(configPath)}.${process.pid}.${randomUUID()}.next`
   );
-  await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
-    mode: 0o600,
-  });
   try {
+    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+      mode: 0o600,
+      flag: 'wx',
+    });
     await rename(tempPath, configPath);
   } catch (error) {
-    await unlink(tempPath).catch(() => {});
+    if (error?.code !== 'EEXIST') await unlink(tempPath).catch(() => {});
     throw error;
   }
 }
