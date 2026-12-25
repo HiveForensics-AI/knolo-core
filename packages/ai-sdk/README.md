@@ -47,6 +47,11 @@ ids from search use the `qr_` prefix. KAR and Cortex
 receipts use `er_`. A receipt is an integrity check. It does not mean a claim
 is proven.
 
+The app gets the full search result, for example in the tool part of a chat
+message. The model gets a shorter one through `toModelOutput`: `stateRoot`,
+`receiptId`, and `match` are listed once per image, in `receipts`, and the plan
+and result roots are left out.
+
 `SATISFIED` from `knolo_kar_evaluate` means evidence requirements were met.
 It does not mean a claim is proven. Cortex verification checks that the trace
 matches the image. It does not mean the answer is true.
