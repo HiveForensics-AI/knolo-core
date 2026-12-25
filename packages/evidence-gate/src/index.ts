@@ -231,6 +231,9 @@ export function evidenceSpanTextV1(
   start: number,
   end: number
 ): string {
+  if (!isPlainRecord(object) || !hasOwn(object, 'bytes') || !(object.bytes instanceof Uint8Array)) {
+    throw new Error('Evidence Gate object must provide Uint8Array bytes.');
+  }
   validateSpan(object.bytes, start, end);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(
@@ -252,15 +255,21 @@ function isImage(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): input is KnowledgeImageV5 {
   return (
-    typeof input === 'object' &&
-    input !== null &&
-    'bytes' in input &&
-    'objects' in input
+    isPlainRecord(input) &&
+    hasOwn(input, 'bytes') &&
+    hasOwn(input, 'objects') &&
+    input.bytes instanceof Uint8Array &&
+    Array.isArray(input.objects)
   );
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.prototype.toString.call(value) === '[object Object]'
+  );
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -336,7 +345,8 @@ function validateRequest(
     request.policy.minAuthority !== undefined &&
     (typeof request.policy.minAuthority !== 'number' ||
       !Number.isFinite(request.policy.minAuthority) ||
-      request.policy.minAuthority < 0)
+      request.policy.minAuthority < 0 ||
+      Object.is(request.policy.minAuthority, -0))
   )
     throw new Error(
       'Evidence Gate minAuthority must be a non-negative number.'
@@ -382,7 +392,8 @@ function validateReference(
   image: KnowledgeImageV5
 ): void {
   if (
-    !reference ||
+    !isPlainRecord(reference) ||
+    !hasOwn(reference, 'objectId') ||
     typeof reference.objectId !== 'string' ||
     !reference.objectId
   )
