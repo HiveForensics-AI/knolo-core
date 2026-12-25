@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  cpSync,
+  symlinkSync,
   mkdtempSync,
   existsSync,
   mkdirSync,
@@ -2787,6 +2789,57 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   );
   assert.equal(explained.verified, true);
   assert.equal(explained.contract, 'v5-knowledge-image');
+});
+
+test('inspect uses the nested Core reported by --version rather than a sibling install', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-cli-nested-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scope = path.join(root, 'node_modules/@knolo');
+  const cli = path.join(scope, 'cli');
+  const nested = path.join(cli, 'node_modules/@knolo');
+  mkdirSync(nested, { recursive: true });
+  cpSync('bin', path.join(cli, 'bin'), { recursive: true });
+  cpSync('package.json', path.join(cli, 'package.json'));
+  symlinkSync(path.resolve('../core'), path.join(nested, 'core'), 'junction');
+
+  const sibling = path.join(scope, 'core');
+  mkdirSync(path.join(sibling, 'dist'), { recursive: true });
+  writeFileSync(
+    path.join(sibling, 'package.json'),
+    JSON.stringify({ name: '@knolo/core', version: '5.0.0', type: 'module' })
+  );
+  writeFileSync(
+    path.join(sibling, 'dist/index.js'),
+    `export function buildPack() {}
+     export function query() {}
+     export function mountPack() { throw new Error('Used sibling Core'); }`
+  );
+
+  const run = (...args) => {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(cli, 'bin/knolo.mjs'), ...args],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const { version } = JSON.parse(readFileSync('../core/package.json', 'utf8'));
+  assert.ok(run('--version').includes(`@knolo/core ${version}`));
+  const { createKnowledgeImageV5 } = await import('../../core/dist/index.js');
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('sample'), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(root, 'image.v5'), image.bytes);
+  assert.equal(
+    JSON.parse(run('inspect', 'image.v5')).stateRoot,
+    image.stateRoot
+  );
 });
 
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {

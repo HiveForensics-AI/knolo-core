@@ -89,6 +89,10 @@ Or use via npx:
 npx knolo build
 ```
 
+Run `knolo --version` to see which `@knolo/core` the CLI resolves. If your
+project has another Core version installed alongside the CLI, commands such
+as `knolo inspect` use the CLI's own dependency.
+
 ## Hub Registry Discovery (V5.2)
 
 The CLI can search the public Knolo Hub and inspect a published pack without
