@@ -67,3 +67,46 @@ test('importJsonGraph rejects malformed optional authority/string fields and bla
     true
   );
 });
+
+test('importJsonGraph reads a null optional field as absent', () => {
+  const mapping = {
+    format: FMT,
+    concepts: { path: 'nodes', name: 'id', label: 'name' },
+    evidence: { path: 'documents', alias: 'alias', source: 'path', namespace: 'space' },
+    bindings: {
+      path: 'supports',
+      concept: 'node',
+      evidence: 'doc',
+      requirements: 'rules',
+      authority: 'rank',
+      validFrom: 'start',
+      validUntil: 'end',
+      provenance: 'note',
+    },
+  };
+  const node = { id: 'records' };
+  const document = { alias: 'policy', path: 'policy.md' };
+  const support = { node: 'records', doc: 'policy', rules: ['retention'] };
+  const absent = importJsonGraph({ nodes: [node], documents: [document], supports: [support] }, mapping);
+  const nulls = importJsonGraph(
+    {
+      nodes: [{ ...node, name: null }],
+      documents: [{ ...document, space: null }],
+      supports: [{ ...support, rank: null, start: null, end: null, note: null }],
+    },
+    mapping
+  );
+  assert.equal(nulls.ok, true, JSON.stringify(nulls.diagnostics));
+  assert.deepEqual(nulls, absent);
+  assert.deepEqual(nulls.source.bindings, [
+    { concept: 'records', evidence: 'policy', requirements: ['retention'] },
+  ]);
+
+  // A null in a required field is still an error.
+  const required = importJsonGraph({ nodes: [{ id: null }], documents: [], supports: [] }, mapping);
+  assert.equal(required.ok, false);
+  assert.deepEqual(
+    required.diagnostics.map((d) => [d.code, d.path]),
+    [['CEG_IMPORT_FIELD', 'concepts.name']]
+  );
+});
