@@ -1561,18 +1561,19 @@ async function makeAuditSpace(
       )
       .map(async (entry) => {
         const receiptPath = path.join(auditDir, entry.name);
-        const metadata = await stat(receiptPath);
+        const metadata = await stat(receiptPath, { bigint: true });
         return {
           name: entry.name,
-          size: metadata.size,
-          modified: metadata.mtimeMs,
+          size: Number(metadata.size),
+          modified: metadata.mtimeNs,
         };
       })
   );
-  receipts.sort(
-    (left, right) =>
-      left.modified - right.modified || left.name.localeCompare(right.name)
-  );
+  receipts.sort((left, right) => {
+    if (left.modified < right.modified) return -1;
+    if (left.modified > right.modified) return 1;
+    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+  });
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
   while (
     receipts.length >= maxRecords ||

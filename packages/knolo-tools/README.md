@@ -15,7 +15,12 @@ and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
 `knolo-mcp-evidence-receipt-v1` in the same audit directory. Those receipt
 ids use the `er_` prefix. Query receipts stay `openclaw-knolo-query-v1` and
-`qr_`. An unwritable audit directory fails the write with `AUDIT_UNAVAILABLE`
+`qr_`. Both kinds count toward `maxAuditRecords` and `maxAuditBytes`.
+When a write needs space, the service removes the oldest files first using
+filesystem modification times in nanoseconds. For exact ties, the service
+compares filenames in UTF-16 code-unit order, regardless of the host locale.
+
+An unwritable audit directory fails the write with `AUDIT_UNAVAILABLE`
 and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
