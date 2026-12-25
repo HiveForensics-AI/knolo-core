@@ -382,6 +382,71 @@ test('V5 host deployment does not retry expired or replayed requests', async () 
   assert.ok(replayEvents.some((event) => event.kind === 'deployment.replayed'));
 });
 
+test('V5 host deployment checks the response at the time it arrives', async () => {
+  const value = fixture();
+  let time = 150;
+  let responseWindow;
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    {
+      peerId: 'remote',
+      handler: () => {
+        // The peer signs while the request is in flight, then the reply and
+        // the image take their own time to come back.
+        const { requestId, signature, ...unsigned } = value.response;
+        const response = createKnowledgeSyncResponseV1({
+          ...unsigned,
+          request: value.request,
+          ...responseWindow,
+        });
+        response.signature = signature;
+        time = 170;
+        return {
+          responseBytes: encodeKnowledgeSyncResponseV1(response),
+          imageBytes: value.remote.bytes,
+        };
+      },
+    },
+  ]);
+  const deploy = async (now) => {
+    time = 150;
+    const events = [];
+    const replayCache = new KnowledgeSyncReplayCacheV1();
+    const outcome = await executeKnowledgeSyncHostDeploymentV5({
+      request: value.request,
+      discovery: adapter,
+      transport: adapter,
+      verification: verification(replayCache),
+      now,
+      peerId: 'remote',
+      monitor: (event) => events.push(event.kind),
+    }).then(
+      (result) => result.image.stateRoot,
+      // The first sentence; an error may go on with the reason.
+      (error) => error.message.split('.')[0]
+    );
+    return { outcome, last: events.at(-1), admitted: replayCache.size };
+  };
+  const synced = {
+    outcome: value.remote.stateRoot,
+    last: 'deployment.succeeded',
+    admitted: 1,
+  };
+  const expired = {
+    outcome: 'V5 sync message is outside its validity window',
+    last: 'deployment.expired',
+    admitted: 0,
+  };
+
+  responseWindow = { issuedAt: 160, expiresAt: 300 };
+  assert.deepEqual(await deploy(() => time), synced);
+  // A fixed time stays fixed.
+  assert.deepEqual(await deploy(150), expired);
+
+  responseWindow = { issuedAt: 100, expiresAt: 165 };
+  assert.deepEqual(await deploy(() => time), expired);
+  assert.deepEqual(await deploy(150), synced);
+});
+
 test('V5 host deployment reports a full replay cache as a failure, not as a replay', async () => {
   const value = fixture();
   const replayCache = new KnowledgeSyncReplayCacheV1({ maxEntries: 1 });
