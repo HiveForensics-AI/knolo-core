@@ -69,11 +69,29 @@ export type QueryOptions = {
 
 export type QueryWithPlanResult = { hits: Hit[]; plan: RetrievalPlan };
 
+// Single canonicalization for required phrases, shared by plan recording
+// (queryWithPlan) and enforcement (query) so the plan always describes the
+// phrases actually enforced. Punctuation inside a quoted phrase normalizes
+// to token boundaries ("don't" -> ["don", "t"]); phrases that normalize to
+// no tokens enforce nothing and are dropped on both sides.
+function normalizeRequiredPhrases(q: string, opts: QueryOptions): string[][] {
+  const quoted = parsePhrases(q).map((seq) =>
+    seq
+      .map((t) => normalize(t))
+      .flatMap((s) => s.split(/\s+/))
+      .filter(Boolean)
+  );
+  const extra = (opts.requirePhrases ?? []).map((phrase) =>
+    tokenize(phrase).map((token) => token.term)
+  );
+  return [...quoted, ...extra].filter((arr) => arr.length > 0);
+}
+
 export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): QueryWithPlanResult {
   validateQueryOptions(opts);
   const namespace = normalizeNamespaceFilter(opts.namespace);
   const source = normalizeSourceFilter(opts.source);
-  const requiredPhrases = [...parsePhrases(q).map((seq) => seq.map(normalize)), ...(opts.requirePhrases ?? []).map((phrase) => tokenize(phrase).map((token) => token.term))];
+  const requiredPhrases = normalizeRequiredPhrases(q, opts);
   const plan = createRetrievalPlan({
     version: 'retrieval-v4.0',
     analyzer: pack.meta.analyzer ? { id: pack.meta.analyzer.id, digest: pack.meta.analyzer.digest } : undefined,
@@ -357,16 +375,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // --- Query parsing
   const normTokens = tokenize(graphQuery).map((t) => t.term);
 
-  // Normalize quoted phrases from q
-  const quotedRaw = parsePhrases(q);
-  const quoted = quotedRaw.map((seq) => seq.map((t) => normalize(t)).flatMap((s) => s.split(/\s+/)).filter(Boolean));
-
-  // Normalize requirePhrases the same way
-  const extraReq = (opts.requirePhrases ?? [])
-    .map((s) => tokenize(s).map((t) => t.term))
-    .filter((arr) => arr.length > 0);
-
-  const requiredPhrases: string[][] = [...quoted, ...extraReq];
+  // Required phrases, canonicalized exactly as the plan records them.
+  const requiredPhrases: string[][] = normalizeRequiredPhrases(q, opts);
 
   const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
   const sourceFilter = normalizeSourceFilter(opts.source);
@@ -409,18 +419,27 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // Fielded v4 chunks provide deterministic title/heading/code/path/table
   // signals. They can add grounded lexical candidates, but are constrained
   // immediately below like every other candidate-producing stage.
-  if (pack.chunks) {
+  if (pack.chunks && normTokens.length > 0) {
+    const queryTerms = new Set(normTokens);
     for (const chunk of pack.chunks) {
-      const fieldTokens = tokenize(chunk.fieldedText ?? chunk.text).map((token) => token.term);
-      const matched = normTokens.filter((token) => fieldTokens.includes(token));
-      if (matched.length === 0) continue;
+      const positionsByTerm = new Map<string, number[]>();
+      for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
+        if (!queryTerms.has(term)) continue;
+        const positions = positionsByTerm.get(term);
+        if (positions) positions.push(pos);
+        else positionsByTerm.set(term, [pos]);
+      }
+      if (positionsByTerm.size === 0) continue;
       const entry: Candidate = candidates.get(chunk.id) ?? { tf: new Map(), pos: new Map() };
-      entry.fieldScore = new Set(matched).size / Math.max(1, new Set(normTokens).size);
-      for (const token of new Set(matched)) {
-        const tid = pack.lexicon.get(token);
+      // Field-only terms still count toward coverage. Insert any missing
+      // postings in query order to preserve BM25 summation and receipt scores.
+      entry.fieldScore = positionsByTerm.size / queryTerms.size;
+      for (const term of queryTerms) {
+        const positions = positionsByTerm.get(term);
+        if (!positions) continue;
+        const tid = pack.lexicon.get(term);
         if (tid === undefined) continue;
-        const positions = fieldTokens.flatMap((value, position) => value === token ? [position] : []);
-        if (!entry.tf.has(tid)) entry.tf.set(tid, Math.max(1, positions.length));
+        if (!entry.tf.has(tid)) entry.tf.set(tid, positions.length);
         if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
       }
       candidates.set(chunk.id, entry);
@@ -449,13 +468,6 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     source: sourceFilter,
     requiredPhrases,
   });
-  if (requiredPhrases.length === 0 && quoted.length > 0) {
-    for (const [bid, data] of candidates) {
-      const text = pack.blocks[bid] || "";
-      data.hasPhrase = quoted.some((seq) => containsPhrase(text, seq));
-    }
-  }
-
   // If still nothing, bail early
   if (candidates.size === 0) return [];
 
