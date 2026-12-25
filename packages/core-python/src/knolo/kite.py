@@ -215,10 +215,14 @@ def _label(world: _World, met: set[str]) -> str:
     support = any(item in met for item in world.rules.support)
     oppose = any(item in met for item in world.rules.oppose)
     signed = {item.id for item in world.declarations if item.signed}
+    undeclared = {
+        rule.obligation_id for rule in world.rules.completeness if rule.id not in signed
+    }
+    # An absence counts only when every rule for the obligation is signed.
     covered = {
         rule.obligation_id
         for rule in world.rules.completeness
-        if rule.obligation_id not in met and rule.id in signed
+        if rule.obligation_id not in met and rule.obligation_id not in undeclared
     }
     open_require = any(item not in met and item not in covered for item in world.rules.require)
     if oppose and not support:
