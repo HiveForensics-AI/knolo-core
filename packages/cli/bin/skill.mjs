@@ -535,7 +535,7 @@ async function canonicalDir(candidate) {
 async function loadSkillDir(dirArg) {
   const dir = path.resolve(process.cwd(), dirArg ?? '.');
   const raw = await readFile(path.join(dir, 'SKILL.md'));
-  const parsed = parseSkill(raw.toString('utf8'));
+  const parsed = parseSkill(new TextDecoder('utf-8', { fatal: true }).decode(raw));
   if (path.basename(dir) !== parsed.name) {
     throw new Error(
       `SKILL_NAME: directory ${path.basename(dir)} does not match frontmatter name ${parsed.name}.`
@@ -660,8 +660,8 @@ async function buildFromFiles(loaded, files, queryFlag) {
       : null,
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  assertNoHost(manifestBytes.toString('utf8'));
-  assertNoHost(policyBytes.toString('utf8'));
+  assertNoHost(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
+  assertNoHost(new TextDecoder('utf-8', { fatal: true }).decode(policyBytes));
   return {
     manifest,
     manifestBytes,
@@ -809,7 +809,7 @@ async function readVerifiedPack(packDir) {
   if (sha256(policyBytes) !== manifest.policySha256) {
     throw new Error('SKILL_PIN: policy.json does not match its SHA-256 pin.');
   }
-  const parsed = parseSkill(skillBytes.toString('utf8'));
+  const parsed = parseSkill(new TextDecoder('utf-8', { fatal: true }).decode(skillBytes));
   if (
     parsed.name !== manifest.name ||
     parsed.description !== manifest.description
@@ -865,7 +865,7 @@ async function readVerifiedPack(packDir) {
       if (!(error && error.code === 'ENOENT')) throw error;
     }
   }
-  assertNoHost(manifestBytes.toString('utf8'));
+  assertNoHost(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
   return { manifest, manifestBytes, skillBytes, policyBytes, imageBytes };
 }
 
