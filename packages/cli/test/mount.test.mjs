@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import { once } from 'node:events';
+import fsPromises, {
   access,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   writeFile,
   mkdir,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1048,6 +1052,91 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
       /Policy allows no principal for query and read/
     );
   } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+async function twoMountConfig(cwd) {
+  const configPath = path.join(cwd, 'knolo-mcp.json');
+  await writeFile(
+    configPath,
+    `${JSON.stringify({ mounts: [{ id: 'one' }, { id: 'two' }] }, null, 2)}\n`
+  );
+  return configPath;
+}
+
+// Another process reads the config and closes it shortly after. Windows
+// refuses to rename over a file that is still open.
+const HOLD_OPEN = [
+  "const fs = require('node:fs');",
+  "const fd = fs.openSync(process.argv[1], 'r');",
+  "process.stdout.write('open\\n');",
+  'setTimeout(() => fs.closeSync(fd), 200);',
+].join(' ');
+
+test('remove updates a config that another process is still reading', async () => {
+  const { cwd, home } = await layout();
+  let exited;
+  try {
+    const configPath = await twoMountConfig(cwd);
+    const reader = spawn(process.execPath, ['-e', HOLD_OPEN, configPath], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    exited = once(reader, 'exit');
+    await once(reader.stdout, 'data');
+    await runMountCli(['remove', 'one', '--config', configPath], {
+      cwd,
+      homeDir: home,
+    });
+    assert.deepEqual(await exited, [0, null]);
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(config.mounts, [{ id: 'two' }]);
+    assert.deepEqual(await readdir(cwd), ['knolo-mcp.json']);
+  } finally {
+    await exited;
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a refused config rename is retried only on Windows and keeps its error', async () => {
+  const { cwd, home } = await layout();
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const { rename } = fsPromises;
+  let attempts = 0;
+  let code = 'EPERM';
+  try {
+    const configPath = await twoMountConfig(cwd);
+    const before = await readFile(configPath, 'utf8');
+    fsPromises.rename = async () => {
+      attempts += 1;
+      throw Object.assign(new Error(`${code}: rename`), { code });
+    };
+    syncBuiltinESMExports();
+    for (const [name, refusal, expected] of [
+      ['linux', 'EPERM', 1],
+      ['win32', 'EPERM', 7],
+      ['win32', 'ENOSPC', 1],
+    ]) {
+      attempts = 0;
+      code = refusal;
+      Object.defineProperty(process, 'platform', { ...platform, value: name });
+      await assert.rejects(
+        runMountCli(['remove', 'one', '--config', configPath], {
+          cwd,
+          homeDir: home,
+        }),
+        { code: refusal }
+      );
+      assert.equal(attempts, expected, `${name} ${refusal}`);
+      assert.equal(await readFile(configPath, 'utf8'), before);
+      assert.deepEqual(await readdir(cwd), ['knolo-mcp.json']);
+    }
+  } finally {
+    fsPromises.rename = rename;
+    Object.defineProperty(process, 'platform', platform);
+    syncBuiltinESMExports();
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
