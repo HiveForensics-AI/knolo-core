@@ -460,7 +460,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       }
       break;
     }
-    const end = pythonBlockEnd(lines, index, indent);
+    const headerEnd = pythonHeaderEnd(lines, index);
+    const end = pythonBlockEnd(lines, headerEnd, indent);
     const name = sanitizeName(found[2] ?? 'anon');
     const kind: CodeKind = classMatched
       ? 'class'
@@ -469,7 +470,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
         : 'function';
     const body = lines.slice(start, end).join('\n').trim();
     const signature = lines
-      .slice(start, index + 1)
+      .slice(start, headerEnd + 1)
       .map((entry) => entry.trim())
       .join('\n');
     chunks.push({
@@ -483,9 +484,61 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       signature,
     });
     if (classMatched) classIndents.push(indent);
-    index += 1;
+    index = headerEnd + 1;
   }
   return chunks;
+}
+
+function pythonHeaderEnd(lines: string[], header: number): number {
+  let depth = 0;
+  let quote: string | undefined;
+  for (let cursor = header; cursor < lines.length; cursor += 1) {
+    const line = lines[cursor] ?? '';
+    let i = 0;
+    while (i < line.length) {
+      const ch = line[i] ?? '';
+      if (quote) {
+        if (ch === '\\') {
+          i += 2;
+          continue;
+        }
+        if (line.startsWith(quote, i)) {
+          i += quote.length;
+          quote = undefined;
+          continue;
+        }
+        i += 1;
+        continue;
+      }
+      if (ch === '#') break;
+      if (
+        (ch === '"' || ch === "'") &&
+        line[i + 1] === ch &&
+        line[i + 2] === ch
+      ) {
+        quote = ch + ch + ch;
+        i += 3;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '(' || ch === '[' || ch === '{') {
+        depth += 1;
+      } else if (ch === ')' || ch === ']' || ch === '}') {
+        if (depth > 0) depth -= 1;
+      } else if (ch === ':' && depth === 0) {
+        return cursor;
+      }
+      i += 1;
+    }
+    if (quote && quote.length === 1) {
+      quote = undefined;
+    }
+  }
+  return header;
 }
 
 function pythonBlockEnd(
