@@ -6,6 +6,27 @@ export function importJsonGraph(
   input: unknown,
   mappingInput: unknown,
 ): { ok: true; source: CegSourceV1; diagnostics: CegDiagnostic[] } | { ok: false; diagnostics: CegDiagnostic[] } {
+  try {
+    return importJsonGraphInner(input, mappingInput);
+  } catch {
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_IMPORT_FIELD',
+          '',
+          'Imported JSON graph or mapping could not be read.',
+        ),
+      ],
+    };
+  }
+}
+
+function importJsonGraphInner(
+  input: unknown,
+  mappingInput: unknown,
+): { ok: true; source: CegSourceV1; diagnostics: CegDiagnostic[] } | { ok: false; diagnostics: CegDiagnostic[] } {
   const mapping = interpretMapping(mappingInput);
   if (!mapping.ok) return mapping;
   const diagnostics: CegDiagnostic[] = [];
@@ -182,8 +203,8 @@ function readSpec<T>(root: Record<string, unknown>, section: string, required: r
   for (const key of [...required, ...optional]) {
     const val = ownField(raw, key);
     if (!required.includes(key) && val === undefined) continue;
-    if (typeof val !== 'string' || (key !== 'path' && val.length === 0)) {
-      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `mapping.${section}.${key}`, `Mapping ${section}.${key} must be a string.`));
+    if (typeof val !== 'string' || (key !== 'path' && val.length === 0) || val.includes('\u0000') || hasLoneSurrogate(val)) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `mapping.${section}.${key}`, `Mapping ${section}.${key} must be a valid string.`));
       return undefined;
     }
     spec[key] = val;
@@ -198,6 +219,19 @@ function rowsAt(input: unknown, path: string, label: string, diagnostics: CegDia
     return null;
   }
   const len = value.length;
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', label, `Rows for ${label} must be a dense array.`));
+    return null;
+  }
+  if (len > 10_000 && Object.keys(value).length < len) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', `${label}[0]`, `Sparse row at ${label}[0] is not allowed.`));
+    return null;
+  }
   const rows: Record<string, unknown>[] = [];
   for (let index = 0; index < len; index += 1) {
     if (value.length !== len) {
@@ -342,8 +376,8 @@ function rejectReserved(value: string, path: string, label: string, diagnostics:
 
 function readString(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): string | null {
   const value = ownField(row, field);
-  if (typeof value !== 'string' || value.length === 0) {
-    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Field "${field}" must be a non-empty string.`));
+  if (typeof value !== 'string' || value.length === 0 || value.includes('\u0000') || hasLoneSurrogate(value)) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Field "${field}" must be a non-empty valid UTF-16 string without NUL bytes.`));
     return null;
   }
   return value;
@@ -352,8 +386,8 @@ function readString(row: Record<string, unknown>, field: string, path: string, d
 function readOptionalString(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): string | undefined {
   const value = ownField(row, field);
   if (value === undefined) return undefined;
-  if (typeof value !== 'string') {
-    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a string when present.`));
+  if (typeof value !== 'string' || value.includes('\u0000') || hasLoneSurrogate(value)) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a valid UTF-16 string without NUL bytes when present.`));
     return undefined;
   }
   return value;
@@ -372,27 +406,55 @@ function readOptionalNumber(row: Record<string, unknown>, field: string, path: s
 function readRequirements(row: Record<string, unknown>, field: string, diagnostics: CegDiagnostic[]): string[] {
   const value = ownField(row, field);
   if (typeof value === 'string') {
-    if (value.trim().length > 0) return [value];
+    if (value.trim().length > 0 && !value.includes('\u0000') && !hasLoneSurrogate(value)) return [value];
   } else if (Array.isArray(value)) {
     const len = value.length;
-    const out: string[] = [];
-    let valid = true;
-    for (let i = 0; i < len; i += 1) {
-      if (value.length !== len || !Object.prototype.hasOwnProperty.call(value, i)) {
-        valid = false;
-        break;
+    if (
+      typeof len === 'number' &&
+      Number.isSafeInteger(len) &&
+      len >= 0 &&
+      !Object.is(len, -0) &&
+      Object.keys(value).length >= len
+    ) {
+      const out: string[] = [];
+      let valid = true;
+      for (let i = 0; i < len; i += 1) {
+        if (value.length !== len || !Object.prototype.hasOwnProperty.call(value, i)) {
+          valid = false;
+          break;
+        }
+        const item = value[i];
+        if (
+          value.length !== len ||
+          typeof item !== 'string' ||
+          item.trim().length === 0 ||
+          item.includes('\u0000') ||
+          hasLoneSurrogate(item)
+        ) {
+          valid = false;
+          break;
+        }
+        out.push(item);
       }
-      const item = value[i];
-      if (value.length !== len || typeof item !== 'string' || item.trim().length === 0) {
-        valid = false;
-        break;
-      }
-      out.push(item);
+      if (valid && value.length === len) return out;
     }
-    if (valid && value.length === len) return out;
   }
   diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', field, `Field "${field}" must be a non-empty string or an array of non-empty strings.`));
   return [];
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function selectorFromRow(

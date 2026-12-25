@@ -208,7 +208,7 @@ export function projectKnowledgeImage(
     } = {
       id: object.id,
       text,
-      metadata: { kind: object.kind, meta: object.meta },
+      metadata: { kind: object.kind, meta: jsonMetadata(object.meta) },
     };
     if (source !== undefined) row.source = source;
     objects.set(object.id, row);
@@ -227,6 +227,22 @@ export function projectKnowledgeImage(
     commitDigest: image.commitDigest,
     objects,
   };
+}
+
+/**
+ * An evaluation is JSON. CBOR integers decode as bigint and byte strings as
+ * Uint8Array, so project both to the JSON that Python and Rust emit.
+ */
+function jsonMetadata(value: unknown): unknown {
+  if (typeof value === 'bigint') return Number(value);
+  if (value instanceof Uint8Array) return { ...value };
+  if (Array.isArray(value)) return value.map(jsonMetadata);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, jsonMetadata(item)])
+    );
+  }
+  return value;
 }
 
 function objectSource(object: KnowledgeObjectV1): string | undefined {

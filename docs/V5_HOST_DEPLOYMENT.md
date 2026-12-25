@@ -56,6 +56,7 @@ Hub publication, and `knolo.lock.json` stay explicit host actions. See the
 | Discovery failure or ambiguous peer selection | Terminal; no transfer is attempted     | Unchanged                                         |
 | Request/response expiry                       | Terminal; emits `deployment.expired`   | Unchanged                                         |
 | Request replay                                | Terminal; emits `deployment.replayed`  | Existing replay entry remains authoritative       |
+| Replay cache is full or closed                | Terminal; emits `deployment.failed`    | Unchanged; the request was not admitted           |
 | Transfer error with a valid checkpoint        | Retry until `maxAttempts`              | Unchanged until a full verified exchange succeeds |
 | Repeated transfer failure                     | Terminal; emits `deployment.failed`    | Unchanged                                         |
 | Verified exchange and image                   | No retry; emits `deployment.succeeded` | Request admitted after verification               |

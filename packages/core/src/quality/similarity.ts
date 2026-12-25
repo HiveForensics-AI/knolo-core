@@ -1,18 +1,27 @@
 // src/quality/similarity.ts
 import { normalize } from '../tokenize.js';
 
-const setValuesMethod = Set.prototype.values;
+const setForEachMethod = Set.prototype.forEach;
 
-function snapshotRealSet(value: unknown): Set<string> | null {
+function snapshotRealStringSet(value: unknown): Set<string> | null {
   if (!value || typeof value !== 'object') return null;
+  const out = new Set<string>();
+  let invalidElement = false;
   try {
-    const iter = setValuesMethod.call(value) as IterableIterator<string>;
-    const out = new Set<string>();
-    for (const item of iter) out.add(item);
-    return out;
+    setForEachMethod.call(value, (item: unknown) => {
+      if (typeof item !== 'string') {
+        invalidElement = true;
+        return;
+      }
+      out.add(item);
+    });
   } catch {
     return null;
   }
+  if (invalidElement) {
+    throw new TypeError('Jaccard Set inputs must contain only strings.');
+  }
+  return out;
 }
 
 export function ngramSet(s: string, n = 5): Set<string> {
@@ -27,19 +36,23 @@ export function ngramSet(s: string, n = 5): Set<string> {
   ) {
     throw new RangeError('n-gram size must be a positive integer.');
   }
-  const t = normalize(s);
+  const t = normalize(s).trim();
   const out = new Set<string>();
-  if (t.length < n) {
-    if (t) out.add(t);
+  if (!t) return out;
+  const chars = Array.from(t);
+  if (chars.length < n) {
+    out.add(t);
     return out;
   }
-  for (let i = 0; i <= t.length - n; i++) out.add(t.slice(i, i + n));
+  for (let i = 0; i <= chars.length - n; i++) {
+    out.add(chars.slice(i, i + n).join(''));
+  }
   return out;
 }
 
 export function jaccardFromSets(a: Set<string>, b: Set<string>): number {
-  const snapA = snapshotRealSet(a);
-  const snapB = snapshotRealSet(b);
+  const snapA = snapshotRealStringSet(a);
+  const snapB = snapshotRealStringSet(b);
   if (!snapA || !snapB) {
     throw new TypeError('Jaccard inputs must be Set instances.');
   }

@@ -164,3 +164,21 @@ test('buildClaimGraph preserves whole surrogate pairs when truncating heading de
     }
   }
 });
+
+test('buildClaimGraph ends an is/are subject at the first verb', () => {
+  const graph = buildClaimGraph([
+    {
+      id: 'd1',
+      text: 'Paris is a city that is in France. Kafka is fast and Redis is faster.',
+    },
+  ]);
+  const labels = new Map(graph.nodes.map((node) => [node.id, node.label]));
+  const isEdges = graph.edges
+    .filter((edge) => edge.p === 'is')
+    .map((edge) => `${labels.get(edge.from)} -> ${labels.get(edge.to)}`)
+    .sort();
+  assert.deepEqual(isEdges, [
+    'kafka -> fast and redis is faster',
+    'paris -> a city that is in france',
+  ]);
+});

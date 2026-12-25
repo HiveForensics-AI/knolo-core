@@ -1,12 +1,15 @@
 import { KiteError } from './errors.js';
 import {
+  KITE_BOUNDS,
   KITE_CHANGE_KINDS,
   type KiteChange,
   type KiteChangeKind,
 } from './types.js';
 
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const MAX_COMBINATION_ITEMS = 1024;
+// A search inside the variant budget can hold maxVariants - 1 changes, one
+// variant each beside the base world, so a smaller cap threw on valid input.
+const MAX_COMBINATION_ITEMS = KITE_BOUNDS.maxVariants;
 const MAX_COMBINATIONS = 100_000;
 const MAX_CHANGES = 10_000;
 const VALID_CHANGE_KINDS = new Set<string>(KITE_CHANGE_KINDS);
@@ -34,6 +37,12 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
@@ -109,6 +118,12 @@ function hasExoticBrand(value: object): boolean {
   try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
   try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
   try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  if (WEAK_REF_DEREF) {
+    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value, value); return true; } catch { /* not FinalizationRegistry */ }
+  }
   try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
   try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
