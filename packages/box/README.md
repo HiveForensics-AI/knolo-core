@@ -36,6 +36,15 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
+After building this checkout, run
+`node packages/box/bin/knolo-box.mjs export --dry-run --license Apache-2.0`
+to check the pinned images before staging a release. This runs the same
+scope, pin, license and content checks. The JSON on stdout includes
+`dryRun: true` and omits image paths. A blocked export still exits with
+status 1. The preview skips all destination checks and writes. Choose
+either `--dry-run` or `--out <dir>`. Passing both is an error. When calling
+`exportBox` directly, use `dryRun: true` and `out: undefined`.
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text
