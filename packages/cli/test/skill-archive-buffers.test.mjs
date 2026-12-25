@@ -98,6 +98,12 @@ test('encodeSkillArchive and decodeSkillArchive reject detached buffers, non-byt
     TypeError
   );
   assert.throws(() => encodeSkillArchive(null), TypeError);
+  const { proxy: revokedPack, revoke: revokePack } = Proxy.revocable(validPack, {});
+  revokePack();
+  assert.throws(
+    () => encodeSkillArchive(revokedPack),
+    (err) => err instanceof TypeError && /SKILL_PIN: skill pack must be an object/.test(err.message)
+  );
   assert.throws(() => encodeSkillArchive([]), TypeError);
 });
 
