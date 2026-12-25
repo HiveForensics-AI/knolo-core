@@ -209,8 +209,14 @@ function produceRun(pack: DomainPackV1, catalog: EvidenceCatalog, limits: Produc
   return { ok: true, run: canonicalRun(run) };
 }
 
+// A rule with headingContext drops matches under other headings after the search.
+// This bounds how many matches it looks at in one evidence object.
+const MAX_SCANNED_MATCHES = 10_000;
+
 function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerLimits, diagnostics: CegDiagnostic[]): Hit[] {
-  const cap = rule.maxMatches ?? limits.maxMatchesPerRule;
+  const limit = rule.maxMatches ?? limits.maxMatchesPerRule;
+  // matchClause checks the heading itself, before it counts.
+  const cap = rule.headingContext && rule.kind !== 'clause' ? MAX_SCANNED_MATCHES : limit;
   let hits: Hit[] = [];
   if (rule.kind === 'metadata') hits = matchMetadata(rule, evidence);
   else if (rule.kind === 'authority') hits = matchAuthority(rule, evidence);
@@ -220,7 +226,11 @@ function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerL
   else if (rule.patternMode === 'regex') hits = matchRegex(rule, evidence, cap, limits, diagnostics);
   else hits = matchExact(rule, evidence, cap, limits, diagnostics);
   if (!rule.headingContext) return hits;
-  return hits.filter((hit) => nearestHeading(hit.evidence.text, hit.start) === rule.headingContext);
+  const headingAt = headingCursor(evidence.text);
+  const kept = hits.filter((hit) => headingAt(hit.start) === rule.headingContext);
+  if (kept.length <= limit || rule.kind === 'authority') return kept;
+  diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
+  return kept.slice(0, limit);
 }
 
 function matchMetadata(rule: DomainRule, evidence: EvidenceObject): Hit[] {
@@ -443,8 +453,8 @@ function isClauseVerb(token: string): boolean {
   return /^[A-Za-z][A-Za-z-]{2,24}$/.test(token) && token.toLowerCase() !== 'not';
 }
 
-// boundedSentences yields increasing starts. As in nearestHeading, only
-// lines starting strictly before the requested position contribute.
+// Matches and sentences come with increasing starts. Only lines starting
+// strictly before the requested position contribute.
 function headingCursor(text: string): (index: number) => string | null {
   let offset = 0;
   let last: string | null = null;
@@ -458,18 +468,6 @@ function headingCursor(text: string): (index: number) => string | null {
     }
     return last;
   };
-}
-
-function nearestHeading(text: string, index: number): string | null {
-  let offset = 0;
-  let last: string | null = null;
-  for (const line of text.split('\n')) {
-    if (offset >= index) break;
-    const heading = headingText(line);
-    if (heading) last = heading;
-    offset += line.length + 1;
-  }
-  return last;
 }
 
 function policyOf(rule: DomainRule): PolicyClass {
@@ -573,17 +571,22 @@ function findExact(text: string, pattern: string, cap: number, excludePattern?: 
   const spans: Array<{ start: number; end: number }> = [];
   if (pattern.length === 0) return spans;
   let from = 0;
+  // Matches on one line share the check for excludePattern.
+  let checkedTo = 0;
   while (spans.length < cap && from <= text.length) {
     const start = text.indexOf(pattern, from);
     if (start < 0) break;
     const end = start + pattern.length;
     if (isBoundary(text, start, end)) {
-      if (excludePattern && lineAt(text, start).text.includes(excludePattern)) {
-        // Every remaining start on this line would be excluded too.
+      if (excludePattern && start >= checkedTo) {
         const newline = text.indexOf('\n', start);
-        if (newline < 0) break;
-        from = newline + 1;
-        continue;
+        if (lineAt(text, start).text.includes(excludePattern)) {
+          // Every remaining start on this line would be excluded too.
+          if (newline < 0) break;
+          from = newline + 1;
+          continue;
+        }
+        checkedTo = newline < 0 ? text.length : newline;
       }
       spans.push({ start, end });
     }
