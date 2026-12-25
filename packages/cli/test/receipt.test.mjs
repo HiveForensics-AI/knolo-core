@@ -1232,3 +1232,4 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+import './cli-receipt-bundle-fatal-utf8.test.mjs';
