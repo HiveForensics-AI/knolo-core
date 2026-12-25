@@ -1400,7 +1400,8 @@ function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
     Object.entries(record).map(([key, item]) => [key, asDigest(item)])
   );
 }
-function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
+/** Copies image bytes. Everything but a real, attached byte buffer throws. */
+export function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
   const copiedU8 = copyNonDetachedUint8Array(input);
   if (copiedU8 !== null) return copiedU8;
   if (isRealArrayBuffer(input)) {
