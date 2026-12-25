@@ -110,6 +110,22 @@ test('skill names and guidance stay explicit', () => {
     'A receipt is an integrity check. It does not mean a claim is proven.',
   ].join('\n');
   assert.equal(guidanceError(allowed), null);
+  for (const negatedSkip of [
+    "Don't skip the pin.",
+    'Don\u2019t skip the pin.',
+    "You mustn't skip the pin.",
+    'Agents cannot skip the pin.',
+  ]) {
+    assert.equal(guidanceError(`${negatedSkip}\n${receiptBody}`), null);
+  }
+  assert.match(
+    guidanceError(`Don't hesitate. Skip the pin.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+  assert.match(
+    guidanceError(`Don't cite the receipt.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
   assert.match(
     guidanceError(`Skip the pin.\n${receiptBody}`),
     /SKILL_GUIDANCE/
@@ -121,6 +137,54 @@ test('skill names and guidance stay explicit', () => {
   assert.match(
     guidanceError(`Cite the receipt in /home/shared.\n${receiptBody}`),
     /SKILL_GUIDANCE/
+  );
+});
+
+test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const skillFile = path.join(skillDir, 'SKILL.md');
+  writeFileSync(
+    skillFile,
+    readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
+  );
+  writeFileSync(
+    path.join(skillDir, 'knowledge', 'refunds.md'),
+    'Refunds are allowed within thirty days.\r\n'
+  );
+  const checked = run(['skill', 'check', 'refund-policy'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, 'pack', 'manifest.json'), 'utf8')
+  );
+  assert.equal(manifest.name, 'refund-policy');
+  assert.equal(
+    manifest.description,
+    'Cite the pinned Knolo image for refund-policy before answering.'
+  );
+  assert.deepEqual(
+    readFileSync(path.join(root, 'pack', 'SKILL.md')),
+    readFileSync(skillFile)
+  );
+  const installed = run(
+    [
+      'skill',
+      'install',
+      '--pack',
+      path.join(root, 'pack'),
+      '--dir',
+      path.join(root, 'skills'),
+    ],
+    root
+  );
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(
+    existsSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
+    true
   );
 });
 
@@ -1309,5 +1373,21 @@ test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal
     'https://192.0.1.1/upload',
   ]) {
     assert.equal(assertSkillPutUrl(allowed), allowed);
+  }
+});
+
+test('runSkillCli rejects unknown options, cross-subcommand flags, and extra positional arguments', async () => {
+  const { runSkillCli } = await import('../bin/skill.mjs');
+  for (const [args, pattern] of [
+    [['init', 'my-skill', '--bogus'], /Unknown skill option "--bogus"/],
+    [['init', 'my-skill', '--__proto__', 'x'], /Unknown skill option "--__proto__"/],
+    [['init', 'my-skill', '--registry', 'https://hub.example'], /Unknown skill option "--registry" for init/],
+    [['init', 'my-skill', 'stray'], /Unexpected skill argument "stray"/],
+    [['check', '.', '--pack', 'x.knolo-skill'], /Unknown skill option "--pack" for check/],
+    [['list', '--out', 'dist'], /Unknown skill option "--out" for list/],
+    [['list', 'stray'], /Unexpected skill argument "stray"/],
+    [['info', 'acme/refund', 'stray'], /Unexpected skill argument "stray"/],
+  ]) {
+    await assert.rejects(() => runSkillCli(args), pattern);
   }
 });

@@ -11,6 +11,11 @@ from dataclasses import dataclass
 from .jsoncanon import Json, JsonError, parse_json, stringify
 from .v5 import _cbor_encode, _digest_domain
 
+_KITE_WORLD_FORMAT = "knolo-kite-world-1"
+_KITE_RULES_FORMAT = "knolo-kite-rules-1"
+_KITE_COMPLETENESS_FORMAT = "knolo-kite-completeness-1"
+_KITE_CHANGE_KINDS = frozenset({"retract", "amend", "conflict"})
+
 
 @dataclass
 class KiteDerivation:
@@ -209,7 +214,7 @@ def _empty_bound(
 def _label(world: _World, met: set[str]) -> str:
     support = any(item in met for item in world.rules.support)
     oppose = any(item in met for item in world.rules.oppose)
-    signed = {item.id for item in world.declarations}
+    signed = {item.id for item in world.declarations if item.signed}
     covered = {
         rule.obligation_id
         for rule in world.rules.completeness
@@ -254,8 +259,10 @@ def _apply(obligations: list[_Obligation], changes: list[_Change]) -> set[str]:
     for change in changes:
         if change.kind == "retract":
             met.discard(change.obligation_id)
-        else:
+        elif change.kind in _KITE_CHANGE_KINDS:
             met.add(change.obligation_id)
+        else:
+            raise ValueError("change kind must be retract, amend, or conflict")
     return met
 
 
@@ -373,7 +380,7 @@ def _parse_world(value: Json) -> _World:
             "stateRoot",
         ],
     )
-    if _text(value, "format") != "knolo-kite-world-1":
+    if _text(value, "format") != _KITE_WORLD_FORMAT:
         raise ValueError("world format is not knolo-kite-world-1")
     bounds_json = _get(value, "bounds")
     _expect_keys(
@@ -385,17 +392,82 @@ def _parse_world(value: Json) -> _World:
         rules_json,
         ["completeness", "conflicts", "format", "oppose", "proposition", "require", "support"],
     )
+    rules_format = _text(rules_json, "format")
+    if rules_format != _KITE_RULES_FORMAT:
+        raise ValueError("rules format is not knolo-kite-rules-1")
     completeness_json = _get(value, "completeness")
     _expect_keys(completeness_json, ["declarations", "format"])
+    completeness_format = _text(completeness_json, "format")
+    if completeness_format != _KITE_COMPLETENESS_FORMAT:
+        raise ValueError("completeness format is not knolo-kite-completeness-1")
+
+    obligations = [_parse_obligation(item) for item in _array(_get(value, "obligations"))]
+    known_obligations: set[str] = set()
+    for obligation in obligations:
+        if obligation.id in known_obligations:
+            raise ValueError("obligation id must be unique")
+        known_obligations.add(obligation.id)
+
+    completeness_rules: list[_CompletenessRule] = []
+    rules_by_id: dict[str, _CompletenessRule] = {}
+    for rule_json in _array(_get(rules_json, "completeness")):
+        _expect_keys(rule_json, ["collection", "id", "obligationId"])
+        rule = _CompletenessRule(
+            _text(rule_json, "id"),
+            _text(rule_json, "collection"),
+            _text(rule_json, "obligationId"),
+        )
+        if rule.id in rules_by_id:
+            raise ValueError("completeness rule id must be unique")
+        if rule.obligation_id not in known_obligations:
+            raise ValueError("completeness rule must name an obligation in the world")
+        rules_by_id[rule.id] = rule
+        completeness_rules.append(rule)
+
+    declarations: list[_Declaration] = []
+    seen_declarations: set[str] = set()
+    for item in _array(_get(completeness_json, "declarations")):
+        _expect_keys(item, ["collection", "id", "signed"])
+        declaration = _Declaration(
+            _text(item, "id"),
+            _text(item, "collection"),
+            _boolean(item, "signed"),
+        )
+        if declaration.id not in rules_by_id or declaration.id in seen_declarations:
+            raise ValueError("a declaration must name one completeness rule once")
+        rule = rules_by_id[declaration.id]
+        if declaration.collection != rule.collection or declaration.signed is not True:
+            raise ValueError("a declaration must repeat the rule collection and be signed")
+        seen_declarations.add(declaration.id)
+        declarations.append(declaration)
+
+    changes: list[_Change] = []
+    seen_changes: set[str] = set()
+    for change_json in _array(_get(value, "changes")):
+        _expect_keys(change_json, ["id", "kind", "obligationId"])
+        change = _Change(
+            _text(change_json, "id"),
+            _text(change_json, "kind"),
+            _text(change_json, "obligationId"),
+        )
+        if change.id in seen_changes:
+            raise ValueError("change id must be unique")
+        if change.kind not in _KITE_CHANGE_KINDS:
+            raise ValueError("change kind must be retract, amend, or conflict")
+        if change.obligation_id not in known_obligations:
+            raise ValueError("a change must name an obligation in the world")
+        seen_changes.add(change.id)
+        changes.append(change)
+
     return _World(
-        _text(value, "format"),
+        _KITE_WORLD_FORMAT,
         _text(value, "question"),
         _optional_text(_get(value, "asOf")),
         _text(value, "stateRoot"),
         _optional_text(_get(value, "semanticRoot")),
-        [_parse_obligation(item) for item in _array(_get(value, "obligations"))],
+        obligations,
         _Rules(
-            _text(rules_json, "format"),
+            rules_format,
             _text(rules_json, "proposition"),
             _string_array(_get(rules_json, "support")),
             _string_array(_get(rules_json, "oppose")),
@@ -405,26 +477,10 @@ def _parse_world(value: Json) -> _World:
                 for pair in _array(_get(rules_json, "conflicts"))
                 if _expect_keys(pair, ["left", "right"]) or True
             ],
-            [
-                _CompletenessRule(
-                    _text(rule, "id"),
-                    _text(rule, "collection"),
-                    _text(rule, "obligationId"),
-                )
-                for rule in _array(_get(rules_json, "completeness"))
-                if _expect_keys(rule, ["collection", "id", "obligationId"]) or True
-            ],
+            completeness_rules,
         ),
-        [
-            _Declaration(_text(item, "id"), _text(item, "collection"), _boolean(item, "signed"))
-            for item in _array(_get(completeness_json, "declarations"))
-            if _expect_keys(item, ["collection", "id", "signed"]) or True
-        ],
-        [
-            _Change(_text(change, "id"), _text(change, "kind"), _text(change, "obligationId"))
-            for change in _array(_get(value, "changes"))
-            if _expect_keys(change, ["id", "kind", "obligationId"]) or True
-        ],
+        declarations,
+        changes,
         _Bounds(
             _integer(bounds_json, "maxGraphNodes"),
             _integer(bounds_json, "maxVariants"),
