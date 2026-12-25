@@ -5,7 +5,9 @@ export const MAX_VQF_BUFFER_BYTES = 512 * 1024 * 1024;
 
 export function checkBufferLimit(maxBytes: number): void {
   if (
+    typeof maxBytes !== 'number' ||
     !Number.isSafeInteger(maxBytes) ||
+    Object.is(maxBytes, -0) ||
     maxBytes < 0 ||
     maxBytes > MAX_VQF_BUFFER_BYTES
   ) {
@@ -25,6 +27,9 @@ export class VqfByteReader {
     private readonly bytes: Uint8Array,
     maxBytes = MAX_VQF_BUFFER_BYTES
   ) {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Expected VQF byte input to be a Uint8Array.');
+    }
     checkBufferLimit(maxBytes);
     if (bytes.length > maxBytes) {
       throw new RangeError('VQF input exceeds the byte buffer limit.');
@@ -42,7 +47,9 @@ export class VqfByteReader {
 
   private require(length: number): void {
     if (
+      typeof length !== 'number' ||
       !Number.isSafeInteger(length) ||
+      Object.is(length, -0) ||
       length < 0 ||
       length > this.remaining
     ) {
@@ -92,6 +99,14 @@ export class VqfByteReader {
   }
 
   readUVarintNumber(maximum = Number.MAX_SAFE_INTEGER): number {
+    if (
+      typeof maximum !== 'number' ||
+      !Number.isSafeInteger(maximum) ||
+      Object.is(maximum, -0) ||
+      maximum < 0
+    ) {
+      throw new RangeError('Invalid VQF uvarint maximum bound.');
+    }
     const result = readUVarint(this.bytes, this.cursor);
     const value = u64ToNumber(result.value, maximum);
     this.cursor = result.nextOffset;
