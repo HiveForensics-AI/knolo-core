@@ -15,9 +15,9 @@ agent framework, and the agents that help them.
 
 The error texts were recorded, not remembered. `lab/` runs 36 cases, injected
 faults plus healthy baselines, against real MCP clients and servers and stores
-what the client saw. The smoke test
-runs them again and fails if a result changes. It also fails if a document
-cites a case that does not exist, or if a case has no document.
+what the client saw. The smoke test runs them again and fails if a result
+changes. It also fails if a document cites a case that does not exist, or if a
+case has no document.
 
 Some of the results are easy to miss without running them:
 
@@ -55,7 +55,7 @@ Some of the results are easy to miss without running them:
 | ---------- | ----------------------------------------------------------------------------- |
 | `pack/`    | The Knowledge Image, its policy, and its pin                                  |
 | `lab/`     | Fault-injecting stdio and HTTP servers, and the cases that use them           |
-| `python/`  | The same faults through the Python client, and a small search client          |
+| `python/`  | Fourteen stdio and tool cases through the Python client, and a search client  |
 | `scripts/` | Build, receipt workflow, and smoke test                                       |
 | `proof/`   | [Recorded output](proof/README.md): receipt, verification, citation, refusals |
 
