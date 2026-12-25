@@ -171,6 +171,29 @@ test('an executable plan object is validated before it runs', () => {
   assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
 });
 
+test('a plan object searches mixed-case text and line breaks like the parser', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['Refund Policy: 30 days', 'Shipping Policy: 3 days'].map(
+      (text) => ({
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(text),
+        meta: {},
+      })
+    ),
+  });
+  const plan = parseKnowledgeQueryV5('FROM chunk SEARCH "Refund Policy"');
+  const { hits } = queryKnowledgeImageV5(image, plan);
+  assert.equal(hits.length, 1);
+  for (const search of ['Refund Policy', 'refund\r\npolicy', ' refund\tpolicy ']) {
+    const result = queryKnowledgeImageV5(image, { ...plan, search });
+    assert.deepEqual(result.hits, hits, JSON.stringify(search));
+    assert.equal(result.plan.search, search);
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+  for (const search of ['\t', '\r\n'])
+    assert.equal(queryKnowledgeImageV5(image, { ...plan, search }).hits.length, 0);
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
