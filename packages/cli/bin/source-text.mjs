@@ -1,12 +1,20 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fenced } from './fenced-code.mjs';
+import { decodeHtml, htmlText } from './html-text.mjs';
 
 /** Read the text to index from one source file. `name` is used in errors. */
 export function readSourceText(filePath, name) {
-  const content = readFileSync(filePath, 'utf8');
-  return path.extname(filePath).toLowerCase() === '.ipynb'
-    ? notebookText(content, name)
-    : content;
+  const content = readFileSync(filePath);
+  switch (path.extname(filePath).toLowerCase()) {
+    case '.html':
+    case '.htm':
+      return htmlText(decodeHtml(content));
+    case '.ipynb':
+      return notebookText(content.toString('utf8'), name);
+    default:
+      return content.toString('utf8');
+  }
 }
 
 // Cell sources only. Outputs hold images, progress bars, and other text that
@@ -37,10 +45,4 @@ function notebookText(content, name) {
     })
     .filter((source) => source.trim())
     .join('\n\n');
-}
-
-function fenced(code, language) {
-  const runs = (code.match(/`+/gu) ?? []).map((run) => run.length);
-  const fence = '`'.repeat(Math.max(3, ...runs.map((length) => length + 1)));
-  return `${fence}${language}\n${code}\n${fence}`;
 }

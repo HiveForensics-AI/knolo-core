@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { htmlText } from '../bin/html-text.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 
@@ -3124,6 +3125,115 @@ test('build names a notebook it cannot read', (t) => {
     );
   }
   assert.equal(existsSync(path.join(cwd, 'dist', 'knowledge.knolo')), false);
+});
+
+test('build reads HTML pages', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-html-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  mkdirSync(path.join(cwd, 'docs', '_build'));
+  writeFileSync(path.join(cwd, 'docs', '_build', 'copy.html'), 'generated');
+  writeFileSync(
+    path.join(cwd, 'docs', 'limits.html'),
+    '<!doctype html><title>Limits</title><script>var tracker = 1</script><p>Uploads stop at 5&nbsp;GB.'
+  );
+  // Older tools write pages in Windows-1252.
+  writeFileSync(
+    path.join(cwd, 'docs', 'fees.HTM'),
+    Buffer.from('<meta charset="iso-8859-1"><p>Geb\u00fchr: 5 GB', 'latin1')
+  );
+  writeFileSync(
+    path.join(cwd, 'docs', 'empty.html'),
+    '<title>Menu</title><nav>Home</nav>'
+  );
+
+  const built = runCli(['build'], cwd);
+  assert.match(built, /skipped empty file docs\/empty\.html/);
+  assert.match(built, /indexed 2 files/);
+  const query = (text) =>
+    JSON.parse(runCli(['query', text, '--json'], cwd)).hits;
+  assert.equal(query('uploads')[0].source, 'docs/limits.html');
+  assert.equal(
+    query('uploads')[0].snippet.replace(/\s+/g, ' ').trim(),
+    '# Limits Uploads stop at 5 GB.'
+  );
+  assert.equal(query('Geb\u00fchr')[0].source, 'docs/fees.HTM');
+  for (const word of ['tracker', 'doctype', 'generated']) {
+    assert.deepEqual(query(word), [], word);
+  }
+});
+
+test('an HTML page becomes its headings, lists, tables, and code', () => {
+  assert.equal(
+    htmlText(`<!DOCTYPE html>
+<html><head><title>Ignored, the page has a heading</title>
+<style>p > a { color: red }</style></head>
+<body>
+<header><a href="/">Site name</a></header>
+<main>
+  <h1>Deploy<a class="headerlink" href="#deploy">\u00b6</a></h1>
+  <p>Run  <code>app deploy</code>
+     from <b>main</b>line, then <a href="x.html">wait</a>.<br>It takes a minute.</p>
+  <h2 id="steps">Steps &amp; checks</h2>
+  <ol>
+    <li>Build
+    <li><p>Upload</p>
+      <ul><li>the bundle</li><li>the <em>map</em></li></ul>
+    <li>Switch
+  </ol>
+  <table>
+    <tr><th>Plan<th>Limit
+    <tr><td>Free<td>5 GB
+  </table>
+  <pre><code class="language-sh">
+app deploy \\
+  --if "a &lt; b"
+</code></pre>
+  <details><summary>Rollback</summary>Deploy the last tag.</details>
+  <img src="flow.png" alt="Three stages">
+  <button>Copy</button><p hidden>Draft<p>java.<wbr>util.Hyphen&shy;ated</p>
+  <nav>Next page</nav>
+</main>
+<footer>All rights reserved</footer>
+</body></html>`),
+    [
+      '# Deploy',
+      'Run app deploy from mainline, then wait.\nIt takes a minute.',
+      '## Steps & checks',
+      '1. Build\n2. Upload\n  - the bundle\n  - the map\n3. Switch',
+      'Plan | Limit\nFree | 5 GB',
+      '```sh\napp deploy \\\n  --if "a < b"\n```',
+      'Rollback\nDeploy the last tag.',
+      'Three stages',
+      'java.util.Hyphenated',
+    ].join('\n\n')
+  );
+});
+
+test('HTML that is not well formed keeps its text', () => {
+  for (const [html, text] of [
+    ['a < b && c<d>e</d> &lt', 'a < b && ce <'],
+    [
+      '1 &#8211; 2 &#x2F; 3 &#150; 4 &#0; &hellip; &nope; AT&T',
+      '1 \u2013 2 / 3 \u2013 4 \ufffd \u2026 &nope; AT&T',
+    ],
+    ['a<!-- <p>no</p> -->b<!-->c<!bogus>d<?php e ?>f', 'abcdf'],
+    ['<p title="a > b" data-x=\'<i>\'>one</p >two</nope>', 'one\n\ntwo'],
+    ['<script>if (a < b) "</p>"</script >x<script>never closed <p>y', 'x'],
+    ['<h2>Use</h3>one<ul><li>two</ul></p>three', '## Use\n\none\n\n- two\n\nthree'],
+    ['<div><p>one<div>two</div>three', 'one\n\ntwo\nthree'],
+    ['<p>Loading</p><main></main><p>Skip', ''],
+    ['<main hidden>old</main><div role="main">new</div><p>rest', 'new'],
+    [
+      '<pre>\n\n  a\n</pre>b<pre>`c`\n```\n</pre>',
+      '```\n  a\n```\n\nb\n\n````\n`c`\n```\n````',
+    ],
+    ['<i>a: int</i><a href="#b">\u00a7</a><i>b <a href="c">C#</a></i>', 'a: int b C#'],
+    ['cut <a href="off', 'cut'],
+  ]) {
+    assert.equal(htmlText(html), text, html);
+  }
 });
 
 test('icp build-pack produces a pack from a docs directory', () => {
