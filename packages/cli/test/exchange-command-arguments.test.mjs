@@ -162,7 +162,7 @@ test('an unknown command named like an Object.prototype key keeps its usage erro
       assert.equal(result.code, 1, args.join(' '));
       assert.equal(
         result.stderr.trim(),
-        'knolo: Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>',
+        'knolo: Usage: knolo exchange <init|trust|serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>',
         args.join(' ')
       );
     }

@@ -351,8 +351,10 @@ Pass --agent to set the caller name. Pass --auto-rebuild to rebuild on the next 
 Does not prompt. Does not install a pack or call the hub.
 A missing knolo-box is printed, and setup still exits 0.
 When more than one skill folder matches, pass --skills or --managed-skills.`,
-    exchange: `Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>
+    exchange: `Usage: knolo exchange <init|trust|serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>
 
+  knolo exchange init <agent> [--out <dir>] [--listen <host:port>] [--url <https-url>]
+  knolo exchange trust <peer-card.json> --config exchange.json
   knolo exchange serve --config exchange.json
   knolo exchange offer <image.knolo> --to <peer> [--via <https-url>] --config exchange.json
   knolo exchange pull <offer-id> --from <peer-or-https-url> --config exchange.json

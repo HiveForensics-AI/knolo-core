@@ -1,5 +1,12 @@
 export { loadExchangeConfig, peerByName } from './config.js';
 export type { ExchangeConfig, ExchangeReceivePolicy } from './config.js';
+export { createExchangeSetup, trustExchangePeer } from './setup.js';
+export type {
+  ExchangePeerCard,
+  ExchangeSetupOptions,
+  ExchangeSetupResult,
+  ExchangeTrustResult,
+} from './setup.js';
 export { evaluateReceivePolicy } from './policy.js';
 export { knoloHome, contentCachePath, receiptPath } from './paths.js';
 export { startExchangeServer } from './server.js';

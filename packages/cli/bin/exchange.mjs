@@ -1,5 +1,6 @@
 import {
   adoptExchangeReceipt,
+  createExchangeSetup,
   exportExchangeDirectory,
   importExchangeDirectory,
   inspectExchangeReceipt,
@@ -9,12 +10,15 @@ import {
   pullExchangeOffer,
   startExchangeRelay,
   startExchangeServer,
+  trustExchangePeer,
 } from '@knolo/exchange';
 import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
 // The options each command reads, besides the global --config and --now, and
 // the positional arguments it takes. Anything else used to be ignored.
 const COMMAND_OPTIONS = Object.assign(Object.create(null), {
+  init: { flags: ['out', 'listen', 'url'], positional: 1 },
+  trust: { flags: [], positional: 1 },
   serve: { flags: ['home'], positional: 0 },
   relay: { flags: [], positional: 0 },
   offer: { flags: ['to', 'via', 'ttl'], positional: 1 },
@@ -63,6 +67,38 @@ export async function runExchangeCli(argv) {
   if (ttlMs !== undefined && !Number.isSafeInteger(now + ttlMs))
     throw new Error('V5 exchange --now plus --ttl exceeds safe integer range.');
   assertCommandArguments(command, flags, positional);
+  if (command === 'init') {
+    const name = positional[0];
+    if (!isNonEmptyText(name))
+      throw new Error(
+        'Usage: knolo exchange init <agent> [--out <dir>] [--listen <host:port>] [--url <https-url>]'
+      );
+    const created = await createExchangeSetup({
+      name,
+      outDir: flags.out ?? name,
+      ...(flags.listen === undefined ? {} : { listen: flags.listen }),
+      ...(flags.url === undefined ? {} : { url: flags.url }),
+    });
+    console.log(`config: ${created.configPath}`);
+    console.log(`card: ${created.cardPath}`);
+    console.log(`url: ${created.url}`);
+    console.log(`key: ${created.fingerprint}`);
+    return;
+  }
+  if (command === 'trust') {
+    if (!isNonEmptyText(positional[0]) || !flags.config)
+      throw new Error(
+        'Usage: knolo exchange trust <peer-card.json> --config <exchange.json>'
+      );
+    const trusted = trustExchangePeer({
+      configPath: flags.config,
+      cardPath: positional[0],
+    });
+    console.log(`peer: ${trusted.principal}`);
+    console.log(`url: ${trusted.url}`);
+    console.log(`key: ${trusted.fingerprint}`);
+    return;
+  }
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
@@ -75,7 +111,7 @@ export async function runExchangeCli(argv) {
   }
   if (!flags.config && command !== 'inspect' && command !== 'discover')
     throw new Error(
-      'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>'
+      'Usage: knolo exchange <init|trust|serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>'
     );
   const config = flags.config ? loadExchangeConfig(flags.config) : undefined;
   if (command === 'serve') {
@@ -255,7 +291,7 @@ export async function runExchangeCli(argv) {
     return;
   }
   throw new Error(
-    'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay>'
+    'Usage: knolo exchange <init|trust|serve|offer|pull|export|import|adopt|discover|inspect|relay>'
   );
 }
 
@@ -394,7 +430,9 @@ function parse(argv) {
       arg === '--out' ||
       arg === '--store' ||
       arg === '--registry' ||
-      arg === '--via'
+      arg === '--via' ||
+      arg === '--listen' ||
+      arg === '--url'
     ) {
       // A missing value must not drop the flag or swallow the next one.
       const key = arg.slice(2);
