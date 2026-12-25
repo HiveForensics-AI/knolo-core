@@ -156,7 +156,8 @@
                 "required": ["text", "phrase"],
                 "properties": {
                   "text": { "type": "string" },
-                  "phrase": { "type": "boolean" }
+                  "phrase": { "type": "boolean" },
+                  "substring": { "const": true }
                 }
               }
             }

@@ -35,7 +35,15 @@ export type KnowledgeQueryJoinV1 = {
 };
 export type KnowledgeTextQueryModeV1 = 'all' | 'any' | 'partial';
 export type KnowledgeTextQueryRankV1 = 'id' | 'relevance';
-export type KnowledgeTextQueryTermV1 = { text: string; phrase: boolean };
+export type KnowledgeTextQueryTermV1 = {
+  text: string;
+  phrase: boolean;
+  /**
+   * Also count the text inside a longer word, but not inside a longer number
+   * or a longer Latin word. For languages without spaces.
+   */
+  substring?: true;
+};
 export type KnowledgeTextQueryV1 = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
@@ -469,7 +477,8 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
       !term ||
       typeof term.text !== 'string' ||
       term.text.length === 0 ||
-      typeof term.phrase !== 'boolean'
+      typeof term.phrase !== 'boolean' ||
+      ![undefined, true].includes(term.substring)
     )
       throw new Error('Malformed V5 text query term.');
   }
@@ -573,14 +582,21 @@ function termHits(
   let matched = 0;
   let occurrences = 0;
   for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
+    const count = wordCount(text, term.text, term.substring === true);
     if (count > 0) matched += 1;
     occurrences += count;
   }
   return { matched, occurrences };
 }
 
-function wholeWordCount(text: string, term: string): number {
+function cutsRun(left: string, right: string): boolean {
+  return (
+    (/\p{N}$/u.test(left) && /^\p{N}/u.test(right)) ||
+    (/\p{Ll}\p{M}*$/u.test(left) && /^\p{Ll}/u.test(right))
+  );
+}
+
+function wordCount(text: string, term: string, substring: boolean): number {
   const needle = normalizeQueryText(term);
   const haystack = normalizeQueryText(text);
   if (!needle) return 0;
@@ -595,7 +611,12 @@ function wholeWordCount(text: string, term: string): number {
     const afterIndex = index + needle.length;
     const before = haystack.slice(Math.max(0, index - 2), index);
     const after = haystack.slice(afterIndex, afterIndex + 2);
-    if (!/(?:\p{L}|\p{M})$/u.test(before) && !/^(?:\p{L}|\p{M})/u.test(after))
+    if (
+      substring
+        ? // Do not cut a number or a word: `1월` is not in `11월`, `api` not in rapid.
+          !cutsRun(before, needle) && !cutsRun(needle, after)
+        : !/(?:\p{L}|\p{M})$/u.test(before) && !/^(?:\p{L}|\p{M})/u.test(after)
+    )
       count += 1;
     from = index + 1;
   }
