@@ -43,8 +43,11 @@ test('an error of mountPack names the file of the pack', async (t) => {
   mkdirSync(folder);
   await assert.rejects(mountPack({ src: folder }), (error) => {
     assert.equal(error.code, 'EISDIR');
-    assert.ok(error.message.endsWith(from(folder)));
-    return error.cause.code === 'EISDIR';
+    // Node names the folder itself on Windows and not on Linux. Either way the
+    // message has to name it, and only once.
+    assert.equal(error.message.split(folder).length, 2);
+    // The error is wrapped only where Node gave it no path.
+    return (error.cause ?? error).code === 'EISDIR';
   });
   // The error of the text decoder has a code, but no path.
   const noText = Uint8Array.from(bytes);
