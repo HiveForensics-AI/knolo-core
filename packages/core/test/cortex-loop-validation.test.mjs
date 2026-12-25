@@ -85,3 +85,46 @@ test('askCortex validates input object, own properties, and malformed queryEmbed
   const trace = await askCortex(session, inherited);
   assert.equal(trace.answer.status, 'ANSWERED');
 });
+
+test('askCortex explains a session that is a Promise or something else', async () => {
+  const unawaited = makeSession();
+  for (const mode of ['find_relevant', 'evidence_answer', 'prove_or_abstain']) {
+    await assert.rejects(
+      () => askCortex(unawaited, { question: 'knolo', mode }),
+      (err) =>
+        err instanceof CortexError &&
+        err.code === 'CORTEX_POLICY_INVALID' &&
+        err.path === 'session' &&
+        /await createCortexSession/.test(err.message)
+    );
+  }
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  for (const session of [undefined, null, 'session', {}, { policy: {} }, proxy]) {
+    await assert.rejects(
+      () => askCortex(session, { question: 'knolo' }),
+      (err) =>
+        err instanceof CortexError &&
+        err.path === 'session' &&
+        /must come from createCortexSession/.test(err.message)
+    );
+  }
+  // A copy of a session with another model is still a session.
+  const trace = await askCortex(
+    { ...(await unawaited), model: undefined },
+    { question: 'knolo', mode: 'find_relevant' }
+  );
+  assert.equal(trace.selectedEvidence.length, 1);
+});
+
+test('createCortexSession reports a missing input', async () => {
+  for (const input of [undefined, null, 'image.knolo']) {
+    await assert.rejects(
+      () => createCortexSession(input),
+      (err) =>
+        err instanceof CortexError &&
+        err.code === 'CORTEX_POLICY_INVALID' &&
+        err.path === 'input'
+    );
+  }
+});
