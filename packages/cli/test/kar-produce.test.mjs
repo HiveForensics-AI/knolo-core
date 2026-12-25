@@ -48,7 +48,7 @@ test('produce rules, review, and apply do not overwrite or auto-accept a model',
   });
   const imagePath = path.join(directory, 'knowledge.knolo');
   writeFileSync(imagePath, image.bytes);
-  const proposals = path.join(directory, 'proposals.json');
+  const proposals = path.join(directory, 'review/proposals.json');
   const produced = run(['kar', 'produce', 'rules', '--image', imagePath, '--domain', 'domains/contracts', '--out', proposals]);
   assert.equal(produced.status, 0, produced.stderr || produced.stdout);
   const again = run(['kar', 'produce', 'rules', '--image', imagePath, '--domain', 'domains/contracts', '--out', proposals]);
@@ -59,7 +59,7 @@ test('produce rules, review, and apply do not overwrite or auto-accept a model',
   assert.match(review.stdout, /PROPOSAL/);
   assert.match(review.stdout, /contracts\.termination\.permission\.v1/);
   assert.match(review.stdout, /contracts\.termination\.prohibition\.v1/);
-  const source = path.join(directory, 'generated.ceg.yaml');
+  const source = path.join(directory, 'source/generated.ceg.yaml');
   const applied = run(['kar', 'produce', 'apply', '--proposals', proposals, '--out', source]);
   assert.equal(applied.status, 0, applied.stderr || applied.stdout);
   assert.match(readFileSync(source, 'utf8'), /permits/);

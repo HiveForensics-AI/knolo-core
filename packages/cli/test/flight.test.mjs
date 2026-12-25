@@ -91,6 +91,9 @@ test('ingest is byte-identical and refuses a mismatched log', () => {
     writeFileSync(path.join(dir, 'sample.log'), readFileSync(path.join(fixture, 'sample.log')));
     const first = run(['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'a.knolo', '--json'], dir);
     assert.equal(first.status, 0, first.stderr || first.stdout);
+    const nested = run(['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'images/new/a.knolo'], dir);
+    assert.equal(nested.status, 0, nested.stderr);
+    assert.deepEqual(readFileSync(path.join(dir, 'images/new/a.knolo')), readFileSync(path.join(dir, 'a.knolo')));
     const second = run(['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'b.knolo'], dir);
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const left = readFileSync(path.join(dir, 'a.knolo'));

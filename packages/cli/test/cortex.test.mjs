@@ -36,6 +36,9 @@ test('cortex find, explain, verify, and refuse a tampered trace', async () => {
     const trace = JSON.parse(readFileSync(path.join(dir, 'candidates.json'), 'utf8'));
     assert.equal(trace.format, 'knolo-cortex-trace-1');
     assert.equal(trace.answer.text, '');
+    const nested = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', 'traces/new/candidates.json'], dir);
+    assert.equal(nested.status, 0, nested.stderr);
+    assert.equal(existsSync(path.join(dir, 'traces/new/candidates.json')), true);
     const explained = run(['cortex', 'explain', 'candidates.json'], dir);
     assert.equal(explained.status, 0, explained.stderr);
     assert.match(explained.stdout, /valve inspection/);

@@ -251,7 +251,7 @@ test('kar benchmark annotation stays blind and rejects model humans', () => {
   };
   const packetPath = path.join(dir, 'packet.json');
   const decisionsPath = path.join(dir, 'decisions.json');
-  const out = path.join(dir, 'pass-a.json');
+  const out = path.join(dir, 'passes/pass-a.json');
   writeFileSync(packetPath, JSON.stringify(packet));
   writeFileSync(decisionsPath, JSON.stringify(decisions));
   try {

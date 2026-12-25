@@ -111,6 +111,7 @@ async function buildCommand(authoring, flags, rebuild) {
   const buildFile = buildPathFor(out);
   const diff = rebuild ? authoring.diffCegGraphs(previous, compiled.sidecar) : null;
   if (diff && !diff.ok) return fail(flags, diff.diagnostics);
+  mkdirSync(path.dirname(resolve(out)), { recursive: true });
   writeFileSync(resolve(out), compiled.bytes);
   writeFileSync(resolve(buildFile), authoring.serializeCegBuild(compiled.buildInfo));
   const warnings = compiled.diagnostics.filter((item) => item.severity === 'warning');
@@ -407,6 +408,7 @@ function diffLines(diff) {
 
 function writeSource(authoring, file, source) {
   const text = file.endsWith('.json') ? authoring.emitCegSourceJson(source) : authoring.emitCegSourceYaml(source);
+  mkdirSync(path.dirname(resolve(file)), { recursive: true });
   writeFileSync(resolve(file), text);
 }
 
