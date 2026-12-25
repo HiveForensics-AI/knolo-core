@@ -224,6 +224,9 @@ def battery_changes(dataset) -> list[dict]:
             level = float(value)
         except (TypeError, ValueError):
             continue
+        # PX4 writes -1 when the charge is unknown. NaN fails this check too.
+        if not level >= 0:
+            continue
         now = level < 0.2
         if now and not below:
             events.append(make_event("battery-threshold", int(stamp), {"level": "low"}))
