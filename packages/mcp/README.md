@@ -42,6 +42,12 @@ text, then object id. The stopword list is in the
 different matcher: every space-separated term is a substring, in object id
 order.
 
+A hit's `excerpt` holds at most `maxExcerptBytes` of the object. In a longer
+object it starts at the line from which that many bytes hold the most
+different search terms, then the most matches. The top of the object wins a
+tie. `start` and `end` are the byte range, so `knolo_get` can read before or
+after it.
+
 A hit and a `knolo_get` result name the `source` file when the image records
 one. A box chunk also has its `locator` (`lines N-M` or `turn N`), and `when`
 and `agent` when they are known. These fields come from the image metadata,

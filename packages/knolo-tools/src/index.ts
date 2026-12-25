@@ -26,6 +26,7 @@ import {
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
+import { findExcerptStart } from './excerpt.js';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
@@ -488,7 +489,11 @@ export class KnoloOpenClawService {
         }
         const excerpt = readExcerpt(
           object.bytes,
-          0,
+          findExcerptStart(
+            object.bytes,
+            plan.textQuery?.terms ?? [],
+            this.#config.maxExcerptBytes
+          ),
           undefined,
           this.#config.maxExcerptBytes
         );
