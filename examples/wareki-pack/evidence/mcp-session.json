@@ -1,0 +1,27 @@
+{
+  "eraboundary": {
+    "query": "eraboundary Heisei Reiwa first day",
+    "receiptId": "qr_0324d6eebf2c4c96b9c69e61",
+    "objectId": "sha256-9ffb7b2408715c94275827e2692fca4c5049981554da39d94e602b6f4f185f35",
+    "excerpt": "source: skills/wareki-era-boundaries/SKILL.md\nlocator: lines 6-39\n\n# Wareki era boundaries (eraboundary note)\n\nUse this note when converting a Japanese era date (wareki, 和暦) to or from a\nGregorian date. Year 1 of an era is called gannen (元年). The converter\nsupports Gregorian dates from 1873-01-01, the first day of Meiji 6.\n\n- Meiji (明治, M) covers 1873-01-01 through 1912-07-29 in this converter.\n- Taisho (大正, T) covers 1912-07-30 through 1926-12-24.\n- Showa (昭和, S) covers 1926-12-25 through 1989-01-07.\n- Heisei (平成, H) covers 1989-01-08 through 2019-04-30.\n- Reiwa (令和, R) starts on 2019-05-01. The converter assumes it continues\n  through the four-digit ISO year 9999.\n\nAdd the era's offset to its year to obtain the Gregorian year. The offsets\nare 1867 for Meiji, 1911 for Taisho, 1925 for Showa, 1988 for Heisei and\n2018 for Reiwa. Check the month and day against the era's bounds as well.\nThe converter assigns each transition day to the new era. Official gazette\nissues dated 1912-07-30 use both Meiji 45 and Taisho 1. Issues dated\n1926-12-25 use both Taisho 15 and Showa 1. Preserve the original label\nwhen transcribing historical records.\n\nThe Meiji proclamation renamed the whole lunisolar year Keio 4 to Meiji 1.\nThe era change was proclaimed on Keio 4, month 9, day 8 of the lunisolar\ncalendar, which corresponds to 1868-10-23 in the Gregorian calendar. Use a\nlunisolar table for Japanese dates before 1873-01-01.\n\nShowa 64 covered the first seven days of 1989. Showa 1 covered the\nlast seven days of 1926 under the converter's date convention.\n\nSee the [Me"
+  },
+  "gannenoverlap": {
+    "query": "gannenoverlap shared year 1989",
+    "receiptId": "qr_1bdd62dc58004e769e2b0b16",
+    "objectId": "sha256-9055d57f5350b313d6847c36b7ebc633253c786cd05c9d6e58570bd5ad1713e3",
+    "excerpt": "source: skills/wareki-gannen-and-overlap/SKILL.md\nlocator: lines 6-29\n\n# Gannen and shared years (gannenoverlap note)\n\nWhen a Gregorian year contains an era change, the era depends on the day, not\nthe year. Convert the full date, never the year alone.\n\n- 1989 maps to Showa 64 for 1 to 7 January and to Heisei 1 from 8 January.\n- 2019 maps to Heisei 31 until 30 April and to Reiwa 1 from 1 May.\n- 1926 maps to Taisho 15 until 24 December and to Showa 1 from 25 December.\n- 1912 maps to Meiji 45 until 29 July and to Taisho 1 from 30 July.\n\nFormatting year 1:\n\n- Japanese prose often writes year 1 as gannen: 令和元年5月1日.\n- Machine formats and forms that need digits write 令和1年5月1日 or R1.05.01.\n- A parser must accept both 元年 and 1年 and treat them as the same year.\n\nThe strict converter rejects an old-era label such as 平成31年5月1日\nand suggests the standard label 令和元年5月1日. Japanese government\nguidance allows some documents and applications to retain Heisei labels.\nUse the relevant document or system rules when processing those records.\n\nSources: [Cabinet Office guidance](https://www.cao.go.jp/others/soumu/gengou/index.html)\nand [registry guidance](https://houmukyoku.moj.go.jp/homu/page7_000026.html)."
+  },
+  "inputpitfall": {
+    "query": "inputpitfall lunisolar Meiji 6",
+    "receiptId": "qr_6add9a0d43dd4e31984db975",
+    "objectId": "sha256-a1cfe3ebf8af199b82b168d31f19d54e2435f7dc44de12ad4e0bd4d8c1446407",
+    "excerpt": "source: skills/wareki-input-pitfalls/SKILL.md\nlocator: lines 6-27\n\n# Wareki input pitfalls (inputpitfall note)\n\nNormalize before parsing:\n\n1. Full-width digits (０-９) appear in typed Japanese text. Map them to ASCII\n   digits first. NFKC normalization does this.\n2. The single-character era signs ㍾ (Meiji), ㍽ (Taisho), ㍼ (Showa),\n   ㍻ (Heisei) and ㋿ (Reiwa, U+32FF, added in Unicode 12.1) expand to the\n   two-character names under NFKC. Old fonts may not show ㋿.\n3. Era letters M, T, S, H and R are common in forms, for example H31.04.30\n   or R1.5.1. Lower-case letters appear too.\n4. Separators vary: 年月日, dots, slashes and hyphens.\n\nRange limits:\n\n- Japan used a lunisolar calendar until Meiji 5. The day after Meiji 5,\n  12th month, 2nd day was 1873-01-01 (Meiji 6). A plain Gregorian conversion\n  of a date before Meiji 6 is wrong. Refuse it or use a lunisolar table.\n- Reiwa has no fixed end in this pack. Conversion uses the Reiwa label\n  for later dates through the four-digit ISO year 9999. Update the boundary\n  data when a new era is announced."
+  },
+  "knolo_verify": {
+    "imageId": "skills",
+    "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+    "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+    "commitDigest": "sha256-064e2a510510db2eedbe71303bb332bf495473f212ca948a4c4191af995bdd12",
+    "valid": true
+  }
+}

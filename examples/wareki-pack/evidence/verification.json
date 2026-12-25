@@ -1,0 +1,76 @@
+{
+  "packSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+  "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+  "receipts": {
+    "eraboundary": {
+      "query": "eraboundary Heisei Reiwa first day",
+      "verify": {
+        "ok": true,
+        "version": "knolo-receipt-bundle-v1",
+        "type": "openclaw-knolo-query-v1",
+        "receiptId": "qr_0324d6eebf2c4c96b9c69e61",
+        "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+        "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+        "principal": "box:reader",
+        "redactedCaller": true,
+        "integrity": "record-and-replay",
+        "decision": "allow"
+      },
+      "cite": {
+        "version": "knolo-verified-answer-v1",
+        "bundleSha256": "sha256-9f5f7f9edf48665b2bd846129cf06bb009204ec2c3684227e3c2d5583006616d",
+        "pack": {
+          "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+          "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1"
+        }
+      }
+    },
+    "gannenoverlap": {
+      "query": "gannenoverlap shared year 1989",
+      "verify": {
+        "ok": true,
+        "version": "knolo-receipt-bundle-v1",
+        "type": "openclaw-knolo-query-v1",
+        "receiptId": "qr_1bdd62dc58004e769e2b0b16",
+        "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+        "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+        "principal": "box:reader",
+        "redactedCaller": true,
+        "integrity": "record-and-replay",
+        "decision": "allow"
+      },
+      "cite": {
+        "version": "knolo-verified-answer-v1",
+        "bundleSha256": "sha256-f3583cc213530c83d05923d409af76a82d3acfa3d28897b3a767c4222be0dd57",
+        "pack": {
+          "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+          "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1"
+        }
+      }
+    },
+    "inputpitfall": {
+      "query": "inputpitfall lunisolar Meiji 6",
+      "verify": {
+        "ok": true,
+        "version": "knolo-receipt-bundle-v1",
+        "type": "openclaw-knolo-query-v1",
+        "receiptId": "qr_6add9a0d43dd4e31984db975",
+        "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+        "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+        "principal": "box:reader",
+        "redactedCaller": true,
+        "integrity": "record-and-replay",
+        "decision": "allow"
+      },
+      "cite": {
+        "version": "knolo-verified-answer-v1",
+        "bundleSha256": "sha256-251112c871b1dabb63e3cc581b1ea729de17e4a41e84c9b9a9e42830cecc190b",
+        "pack": {
+          "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+          "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1"
+        }
+      }
+    }
+  },
+  "tamperedImageRejected": true
+}
