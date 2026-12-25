@@ -259,6 +259,8 @@ query(pack, "throttling", { requirePhrases: ["react native bridge"] });
 query(pack, "bridge events", { namespace: ["mobile", "sdk"] });
 ```
 
+Names match without regard to case, accents, or punctuation. When the pack has the exact name, other names that differ only by accents or punctuation (`C#` and `C+`) stay out of scope.
+
 ### Source/docId-scoped retrieval
 
 ```ts
