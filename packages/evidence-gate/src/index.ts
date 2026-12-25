@@ -100,6 +100,14 @@ export const DEFAULT_EVIDENCE_GATE_LIMITS_V1: EvidenceGateLimitsV1 = {
   maxClaimTextBytes: 10_000,
 };
 
+const POLICY_FIELDS: readonly string[] = [
+  'knowledge',
+  'asOf',
+  'minAuthority',
+  'onConflict',
+  'requireEvidenceFor',
+];
+
 export function evaluateEvidenceGateV1(
   request: EvidenceGateRequestV1
 ): EvidenceGateResultV1 {
@@ -260,7 +268,12 @@ function isImage(
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    // Array.isArray() throws for a revoked Proxy.
+    return false;
+  }
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -295,6 +308,14 @@ function normalizeLimits(
   return limits;
 }
 
+function policyFieldNames(policy: object): string[] {
+  try {
+    return Object.keys(policy);
+  } catch {
+    throw new Error('Evidence Gate policy fields cannot be read.');
+  }
+}
+
 function validateRequest(
   request: EvidenceGateRequestV1,
   image: KnowledgeImageV5,
@@ -309,6 +330,14 @@ function validateRequest(
   )
     throw new Error(
       `Evidence Gate claims must contain between 1 and ${limits.maxClaims} entries.`
+    );
+  // A misspelled `asOf` or `minAuthority` would silently switch that check off.
+  const unknownField = policyFieldNames(request.policy).find(
+    (key) => !POLICY_FIELDS.includes(key)
+  );
+  if (unknownField !== undefined)
+    throw new Error(
+      `Unknown Evidence Gate policy field: ${unknownField}. Known fields: ${POLICY_FIELDS.join(', ')}.`
     );
   if (
     request.policy.onConflict !== 'contested' &&
