@@ -1,3 +1,4 @@
+import { withPolicyReason } from './policy_problem.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -584,9 +585,8 @@ export async function verifyKnowledgeAuthoritySessionWithEd25519(
   const expression = snapshotExpression(
     ownProp(input, 'expression', 'Malformed V5 authority session expression.'),
   );
-  const policy = snapshotSessionPolicy(
-    ownProp(input, 'policy', 'Malformed V5 authority session policy.'),
-  );
+  const rawPolicy = ownProp(input, 'policy', 'Malformed V5 authority session policy.');
+  const policy = withPolicyReason(rawPolicy, () => snapshotSessionPolicy(rawPolicy));
   const rawImage = ownProp(input, 'image', 'Malformed V5 authority session image.');
   if (rawImage === undefined) throw new Error('Malformed V5 authority session image.');
   const image = resolveVerifiedSessionImage(rawImage);

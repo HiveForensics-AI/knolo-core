@@ -1,3 +1,4 @@
+import { withPolicyReason } from './policy_problem.js';
 import {
   bytesToDigest,
   canonicalCbor,
@@ -290,7 +291,7 @@ export type CreateKnowledgeImageOptions = {
 };
 
 /** Canonical policy root. An empty rule set preserves the V5 default-root form. */
-export function knowledgePolicyRootV5(policy: KnowledgePolicyV1): Digest {
+function policyRoot(policy: KnowledgePolicyV1): Digest {
   if (
     policy.version !== 1 ||
     (policy.default !== 'allow' && policy.default !== 'deny')
@@ -332,6 +333,11 @@ export function knowledgePolicyRootV5(policy: KnowledgePolicyV1): Digest {
       ? { default: policy.default, rules: normalizedRules }
       : { default: policy.default };
   return digestDomain('policy', canonicalCbor(body as unknown as CborValue));
+}
+
+/** Canonical policy root. An error says which rule of the policy is wrong. */
+export function knowledgePolicyRootV5(policy: KnowledgePolicyV1): Digest {
+  return withPolicyReason(policy, () => policyRoot(policy));
 }
 
 function policyRuleKey(rule: KnowledgePolicyRuleV1): string {

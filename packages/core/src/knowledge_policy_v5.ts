@@ -1,3 +1,4 @@
+import { withPolicyReason } from './policy_problem.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -172,7 +173,7 @@ export function evaluateKnowledgeQueryPolicyV5(
   const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
   if (!principal || typeof principal !== 'string') throw new Error('V5 authorization principal must be non-empty.');
   if (action !== 'query' && action !== 'read') throw new Error('Unsupported V5 authorization action.');
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   verifyKnowledgeQueryResultV5(image, queryResult);
   const policyRoot = knowledgePolicyRootV5(policySnapshot);
   if (policyRoot !== image.commit.policyRoot) throw new Error('V5 policy root does not match the committed image.');
