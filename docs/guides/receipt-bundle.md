@@ -59,6 +59,13 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+Each bundle is staged on disk as it is validated. Only after the entire batch
+passes does the CLI publish the bundles, followed by the manifest. Allow enough
+disk space for the batch on the output filesystem. The CLI keeps the manifest
+entries and cached pack images in memory and releases each receipt as it goes.
+The private staging directory lives in the output directory or its nearest
+existing parent and is removed on success or a handled failure.
+
 ## Verify
 
 ```bash
