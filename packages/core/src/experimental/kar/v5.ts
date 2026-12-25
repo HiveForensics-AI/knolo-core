@@ -234,7 +234,11 @@ export function projectKnowledgeImage(
  * Uint8Array, so project both to the JSON that Python and Rust emit.
  */
 function jsonMetadata(value: unknown): unknown {
-  if (typeof value === 'bigint') return Number(value);
+  if (typeof value === 'bigint') {
+    // A JSON number past the safe range loses digits, so send it as text.
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : value.toString();
+  }
   if (value instanceof Uint8Array) return { ...value };
   if (Array.isArray(value)) return value.map(jsonMetadata);
   if (value && typeof value === 'object') {

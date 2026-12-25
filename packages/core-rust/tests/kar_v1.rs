@@ -8,6 +8,29 @@ use knolo_core_rust::{
     create_kar_dossier_v5, evaluate_kar_v5, verify_kar_dossier_v5, verify_kar_v5,
 };
 
+/// The same case runs in `packages/core/test/kar-metadata-integers.test.mjs`.
+#[test]
+fn selected_evidence_keeps_every_digit_of_a_metadata_integer() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/kar/metadata-integers-v1/case.json");
+    let case = parse_json(&fs::read_to_string(path).expect("metadata integer case"));
+    let image = decode_hex(case.get("imageHex").and_then(Json::as_str).unwrap());
+    let sidecar = stringify(case.get("sidecar").unwrap());
+    let proposition = case.get("proposition").and_then(Json::as_str).unwrap();
+    let plan = stringify(case.get("plan").unwrap());
+
+    let evaluation = evaluate_kar_v5(&image, &sidecar, proposition, &plan)
+        .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
+    assert_eq!(evaluation.status, "SATISFIED");
+    let result = parse_json(&evaluation.json);
+    let selected = json_array(result.get("selectedEvidence").unwrap());
+    assert_eq!(
+        canonicalize(selected[0].get("metadata").unwrap()),
+        canonicalize(case.get("metadata").unwrap())
+    );
+    assert!(verify_kar_v5(&image, &sidecar, proposition, &plan, &evaluation.json).ok);
+}
+
 #[test]
 fn public_kar_v1_vectors_match() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
