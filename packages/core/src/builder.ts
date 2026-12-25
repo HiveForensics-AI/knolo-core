@@ -238,6 +238,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
 }
 
+/** A class prototype hides these two: they have no tag of their own. */
+function isWeakBuiltIn(value: object): boolean {
+  for (const read of [
+    () => WeakRef.prototype.deref.call(value as never),
+    () => FinalizationRegistry.prototype.unregister.call(value as never, {}),
+  ]) {
+    try {
+      read();
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
   try {
@@ -245,7 +261,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     Reflect.ownKeys(value);
     if (hasExoticOrBuiltinBrand(value)) return false;
     const proto = BRAND_GET_PROTO(value);
-    return proto === null || proto === Object.prototype || isPlainObject(proto);
+    if (proto === null || proto === Object.prototype) return true;
+    // Entity rows often extend a base class, so follow the whole class chain.
+    return !isWeakBuiltIn(value) && isPlainRecord(proto);
   } catch {
     return false;
   }

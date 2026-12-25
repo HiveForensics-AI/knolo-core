@@ -114,3 +114,54 @@ test('buildPack rejects prototype-stripped Error and built-ins even with spoofed
     );
   }
 });
+
+test('buildPack accepts docs and options whose class extends another class', async () => {
+  class BaseEntity {
+    save() {}
+  }
+  class Article extends BaseEntity {
+    constructor(fields) {
+      super();
+      Object.assign(this, fields);
+    }
+  }
+  class BuildSettings extends BaseEntity {
+    format = 3;
+    graph = Object.assign(new Article({}), { enabled: true });
+  }
+  const fields = [
+    { id: 'valve', heading: 'Valve', text: 'Valve pressure test passed.' },
+    { id: 'pump', namespace: 'ops', text: 'Pump seal test failed.' },
+  ];
+  const expected = await buildPack(fields, {
+    format: 3,
+    graph: { enabled: true },
+  });
+
+  const entities = fields.map((field) => new Article(field));
+  assert.deepEqual(await buildPack(entities, new BuildSettings()), expected);
+
+  // Built-ins stay rejected, also through a subclass.
+  class MapDoc extends Map {
+    text = 'map doc';
+  }
+  class ErrorDoc extends TypeError {
+    text = 'error doc';
+  }
+  const reparented = [new WeakRef({}), new FinalizationRegistry(() => {})].map(
+    (value) =>
+      Object.assign(Object.setPrototypeOf(value, Article.prototype), {
+        text: 'weak doc',
+      })
+  );
+  for (const builtin of [new MapDoc(), new ErrorDoc('boom'), ...reparented]) {
+    await assert.rejects(
+      () => buildPack([builtin], { format: 3 }),
+      /Invalid doc at index 0/
+    );
+    await assert.rejects(
+      () => buildPack(fields, builtin),
+      /options must be an object/
+    );
+  }
+});
