@@ -20,6 +20,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
+import { readSourceText } from './source-text.mjs';
 import { createRequire } from 'node:module';
 import {
   isHubAddInvocation,
@@ -50,6 +51,8 @@ const SUPPORTED_EXTENSIONS = new Set([
   '.md',
   '.mdx',
   '.markdown',
+  '.rst',
+  '.ipynb',
   '.txt',
   '.json',
 ]);
@@ -806,7 +809,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
-    throw createError('No supported files found (.md, .mdx, .markdown, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .txt, .json).');
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
@@ -838,7 +841,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (stats.isFile()) {
     if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
       throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .mdx, .markdown, .txt, or .json.`
+        `Unsupported file type for ${inputPath}. Expected .md, .mdx, .markdown, .rst, .ipynb, .txt, or .json.`
       );
     }
     return [{ sourceName, absolutePath: resolved }];
@@ -865,7 +868,7 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    const text = readSourceText(file.absolutePath, rel);
     if (!text.trim()) {
       skipped.push(rel);
       continue;
@@ -879,7 +882,7 @@ function buildDocsFromFiles(files, rootDir) {
   }
   if (docs.length === 0) {
     throw createError(
-      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .mdx, .markdown, .txt, or .json file.`
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .mdx, .markdown, .rst, .ipynb, .txt, or .json file.`
     );
   }
   return { docs, skipped };
@@ -920,7 +923,7 @@ async function cmdIcpBuildPack(core, args) {
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
   if (!files.length)
-    throw createError('No supported files found (.md, .mdx, .markdown, .txt, .json).');
+    throw createError('No supported files found (.md, .mdx, .markdown, .rst, .ipynb, .txt, .json).');
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
