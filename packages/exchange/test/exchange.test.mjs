@@ -909,6 +909,50 @@ test('a sender receipt failure stays on the response and can be retried', async 
   }
 });
 
+test('an offer the local server did not accept is not left in the store', async () => {
+  const dir = path.join(fixture.root, 'offer-no-serve');
+  const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
+  const imagePath = path.join(dir, 'image.knolo');
+  writeFileSync(imagePath, imageBytes('offer-no-serve'));
+  const offer = () =>
+    publishExchangeOffer(sender.config, {
+      imagePath,
+      to: 'agent-b',
+      now: NOW,
+    });
+  const serve = () =>
+    startExchangeServer(sender.config, {
+      homeDir: path.join(dir, 'home'),
+      now: () => NOW,
+    });
+
+  // `serve` has never run for this store.
+  const refused = await offer().then(
+    () => undefined,
+    (error) => error
+  );
+  assert.equal(fileCount(path.join(sender.store, 'offers')), 0);
+  assert.equal(fileCount(path.join(sender.store, 'blobs')), 0);
+  assert.match(refused.message, /Start knolo exchange serve first/);
+
+  // A stopped server leaves endpoint.json behind, so the upload is refused.
+  const stopped = await serve();
+  await stopped.close();
+  await assert.rejects(offer, { code: 'ECONNREFUSED' });
+  assert.equal(fileCount(path.join(sender.store, 'offers')), 0);
+
+  // The next server answers only for the offer it accepted.
+  const server = await serve();
+  try {
+    const published = await offer();
+    assert.deepEqual(readdirSync(path.join(sender.store, 'offers')), [
+      `${published.offerId}.cbor`,
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
 test('a relay pull matches a direct pull after the sender is offline', async () => {
   const dir = path.join(fixture.root, 'relay-same');
   mkdirSync(dir, { recursive: true });
