@@ -760,7 +760,7 @@ async function verifyCortexOperation(
       'Cortex trace must be a JSON object.'
     );
   }
-  const question = questionOf(trace, textInput(tools, index, 'question'));
+  const question = cortexQuestion(tools, index, trace);
   const mount = service.readAuthorizedMount(settings.mountId, caller);
   const usedGraph = bindsGraph(trace) ? pinned : undefined;
   const verdict = await cortexApi.verifyCortexAnswer({
@@ -827,12 +827,25 @@ function bindsGraph(answer: unknown): boolean {
   );
 }
 
-function questionOf(answer: unknown, supplied: string): string {
-  if (supplied !== '') return supplied;
-  if (isRecord(answer) && typeof answer.question === 'string') {
-    return answer.question;
+// The Question parameter wins, then the trace's own question, then a
+// question field on the item. Reading the item before the trace made a
+// valid trace fail whenever the item carried an unrelated question field.
+function cortexQuestion(
+  tools: IExecuteFunctions,
+  index: number,
+  trace: unknown
+): string {
+  const raw = tools.getNodeParameter('question', index);
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  if (
+    isRecord(trace) &&
+    typeof trace.question === 'string' &&
+    trace.question.trim() !== ''
+  ) {
+    return trace.question;
   }
-  return '';
+  const value = itemValue(tools, index, 'question');
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function requirePlan(plan: unknown): Record<string, unknown> {
