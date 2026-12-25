@@ -14,7 +14,8 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { execFile, execSync, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -3281,6 +3282,64 @@ test('semantic:validate succeeds for matching pack/model and fails on mismatch',
       ),
     /Semantic model mismatch/
   );
+});
+
+test('semantic:index waits for each Ollama request as long as --timeout-ms says', async () => {
+  // The command loads the built provider, which the test script does not build.
+  execSync('npm run build --prefix ../semantic-ollama', { stdio: 'pipe' });
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-timeout-'));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => {
+      body += chunk;
+    });
+    request.on('end', () => {
+      const embeddings = JSON.parse(body).input.map(() => [1, 0, 0]);
+      setTimeout(() => {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ embeddings }));
+      }, 600);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const endpoint = `http://127.0.0.1:${server.address().port}`;
+  const index = (timeoutMs) =>
+    new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        [
+          cliPath,
+          'semantic:index',
+          '--endpoint',
+          endpoint,
+          '--timeout-ms',
+          timeoutMs,
+        ],
+        { cwd },
+        (error, stdout, stderr) => resolve({ error, stdout, stderr })
+      );
+    });
+  try {
+    const short = await index('50');
+    assert.ok(short.error);
+    assert.match(short.stderr, /no complete answer within 50 ms/);
+    const long = await index('60000');
+    assert.equal(long.error, null, long.stderr);
+    assert.match(long.stdout, /wrote .*knowledge\.knolo\.semantic\.json/);
+    for (const value of ['0', '-5', '1.5', 'soon', '2147483648']) {
+      const invalid = await index(value);
+      assert.ok(invalid.error);
+      assert.match(
+        invalid.stderr,
+        /--timeout-ms must be a positive integer from 1 to 2147483647\./
+      );
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test('semantic:inspect and semantic:validate show usage without --sidecar', () => {
