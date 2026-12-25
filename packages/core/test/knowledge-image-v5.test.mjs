@@ -12,6 +12,7 @@ import {
   inspectKnowledgeImageV5,
   migrateV4ToV5,
   mountKnowledgeImageV5,
+  queryKnowledgeImageV5,
   verifyKnowledgeImageV5,
 } from '../dist/index.js';
 
@@ -199,4 +200,27 @@ test('canonicalCbor rejects bigints outside the 64-bit CBOR range instead of wra
   );
   assert.equal(decodeCanonicalCbor(canonicalCbor((1n << 64n) - 1n)), (1n << 64n) - 1n);
   assert.equal(decodeCanonicalCbor(canonicalCbor(-(1n << 64n))), -(1n << 64n));
+});
+
+test('V5 functions name a V4 pack and the ways to open it', async () => {
+  const pack = await buildPack([{ id: 'a', text: 'Valve pressure passed.' }]);
+  for (const open of [
+    mountKnowledgeImageV5,
+    verifyKnowledgeImageV5,
+    (bytes) => queryKnowledgeImageV5(bytes, 'FROM chunk LIMIT 1'),
+  ]) {
+    assert.throws(
+      () => open(pack),
+      /V4 pack.*mountPack\(\).*migrateV4ToV5\(\)/
+    );
+  }
+  assert.throws(
+    () => mountKnowledgeImageV5(new Uint8Array(pack.length)),
+    /^Error: Invalid V5 image magic\.$/
+  );
+  const { image } = await migrateV4ToV5(pack);
+  assert.equal(
+    queryKnowledgeImageV5(image, 'FROM chunk LIMIT 1').hits.length,
+    1
+  );
 });
