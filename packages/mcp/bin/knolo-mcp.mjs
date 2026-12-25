@@ -29,7 +29,11 @@ function isDirectInvocation() {
 
 function safeFailureMessage(error) {
   try {
-    if (error instanceof Error && typeof error.message === 'string' && error.message.length > 0) {
+    if (
+      error instanceof Error &&
+      typeof error.message === 'string' &&
+      error.message.length > 0
+    ) {
       return error.message;
     }
     const text = String(error);
