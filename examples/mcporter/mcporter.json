@@ -1,0 +1,13 @@
+{
+  "imports": [],
+  "mcpServers": {
+    "knolo": {
+      "command": "node",
+      "cwd": "../..",
+      "args": ["packages/mcp/bin/knolo-mcp.mjs"],
+      "env": {
+        "KNOLO_MCP_CONFIG": "${KNOLO_MCP_CONFIG}"
+      }
+    }
+  }
+}
