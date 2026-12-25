@@ -36,23 +36,38 @@ export async function runHubOutdated(
   );
   const headers = await optionalHubHeaders(registry, { env, homeDir });
   const names = Object.keys(packs).sort();
-  const rows = [];
-  for (const name of names) {
-    const pinned = pinFromEntry(name, packs[name]);
-    const url = registryApiUrl(registry, [
-      'packs',
-      pinned.publisher,
-      pinned.slug,
-    ]);
-    const body = await getJson(url, { fetchImpl, headers });
-    const latest = latestFromBody(name, body);
-    rows.push({
-      name,
-      pinned: { version: pinned.version, sha256: pinned.sha256 },
-      latest: { version: latest.version, sha256: latest.sha256 },
-      status: classifyPin(pinned, latest),
-    });
+  const rows = new Array(names.length);
+  let next = 0;
+  let failure;
+
+  async function worker() {
+    while (!failure && next < names.length) {
+      const index = next++;
+      const name = names[index];
+      try {
+        const pinned = pinFromEntry(name, packs[name]);
+        const url = registryApiUrl(registry, [
+          'packs',
+          pinned.publisher,
+          pinned.slug,
+        ]);
+        const body = await getJson(url, { fetchImpl, headers });
+        const latest = latestFromBody(name, body);
+        rows[index] = {
+          name,
+          pinned: { version: pinned.version, sha256: pinned.sha256 },
+          latest: { version: latest.version, sha256: latest.sha256 },
+          status: classifyPin(pinned, latest),
+        };
+      } catch (error) {
+        // Stop claiming work, but let earlier names finish before choosing the error.
+        if (!failure || index < failure.index) failure = { index, error };
+      }
+    }
   }
+
+  await Promise.all(Array.from({ length: Math.min(4, names.length) }, worker));
+  if (failure) throw failure.error;
 
   const report = { registry, packs: rows };
   if (flags.json) print(JSON.stringify(report, null, 2));
