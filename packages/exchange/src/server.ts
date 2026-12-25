@@ -635,26 +635,53 @@ function sendBytes(
   response.end(bytes);
 }
 
+/** Reads part of a thrown value, whose Proxy traps or getters can throw too. */
+function readThrown<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 function asFailure(error: unknown): HttpFailure {
-  if (error instanceof HttpFailure) return error;
-  if (
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    (error as { code?: string }).code === 'ENOENT'
-  ) {
+  if (readThrown(() => error instanceof HttpFailure))
+    return error as HttpFailure;
+  if (readThrown(() => (error as { code?: unknown }).code) === 'ENOENT') {
     return new HttpFailure(
       404,
       'V5 exchange object was not found.',
       'not_found'
     );
   }
+  const systemCode = systemErrorCode(error);
+  if (systemCode !== undefined) {
+    // The request was fine, and the raw message names a path on this host.
+    return new HttpFailure(
+      500,
+      `V5 exchange host storage failed (${systemCode}).`,
+      'internal'
+    );
+  }
   return mapCoreError(error);
 }
 
+function systemErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  return readThrown(() => {
+    const { code, syscall } = error as NodeJS.ErrnoException;
+    return typeof syscall === 'string' && typeof code === 'string'
+      ? code
+      : undefined;
+  });
+}
+
 function mapCoreError(error: unknown): HttpFailure {
+  const thrown = readThrown(() =>
+    error instanceof Error ? error.message : undefined
+  );
   const message =
-    error instanceof Error ? error.message : 'V5 exchange request failed.';
+    typeof thrown === 'string' ? thrown : 'V5 exchange request failed.';
   if (/replay/i.test(message)) return new HttpFailure(409, message, 'replay');
   if (/validity window|expired/i.test(message))
     return new HttpFailure(410, message, 'expired');
