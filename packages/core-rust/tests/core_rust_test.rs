@@ -334,6 +334,26 @@ fn old_reader_rejects_flagged_required_segment_with_changed_payload() {
     assert!(inspect_knowledge_image(&mutated).is_err());
 }
 
+#[test]
+fn rejects_flagged_optional_segment_instead_of_skipping_its_digest() {
+    let image = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let payload = b"vqf-query-index-skip-test";
+    let digest = "b0d709a67c90aa275b97b78997a947d90de8c06f77b429e27ff1f49fe76e3116";
+    let flag_offset = image.len() + 6;
+    for kind in [128u8, 129, 255] {
+        let ordinary = append_optional_segment(&image, kind, payload, digest);
+        inspect_knowledge_image(&ordinary).expect("flags-0 optional segment with a valid digest should verify");
+        for flags in [0x0001u16, 0x8000] {
+            let mut flagged = ordinary.clone();
+            flagged[flag_offset..flag_offset + 2].copy_from_slice(&flags.to_le_bytes());
+            assert!(inspect_knowledge_image(&flagged).is_err(), "kind {kind} flags {flags:#06x} was accepted");
+            let mut tampered = append_optional_segment(&image, kind, b"tampered-optional-bytes!!", digest);
+            tampered[flag_offset..flag_offset + 2].copy_from_slice(&flags.to_le_bytes());
+            assert!(mount_knowledge_image(&tampered).is_err(), "kind {kind} flags {flags:#06x} hid a digest mismatch");
+        }
+    }
+}
+
 fn decode_base64(value: &str) -> Vec<u8> {
     let mut output = Vec::new();
     let mut accumulator = 0u32;
