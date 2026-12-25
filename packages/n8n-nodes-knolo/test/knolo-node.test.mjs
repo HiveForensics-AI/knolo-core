@@ -685,6 +685,45 @@ test('Cortex verify checks a trace and rejects a tampered trace', async () => {
   assert.match(tamperedOutput[0].json.receiptId, /^er_[a-f0-9]{24}$/u);
 });
 
+test('Cortex verify prefers the trace question over an item question', async () => {
+  const loaded = await fixture({ operation: 'cortexVerify' });
+  const image = createKnowledgeImageV5({
+    actor: 'cortex-conformance',
+    sequence: 1,
+    policy: allowPolicy(),
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('The valve inspection passed.'),
+        meta: { source: 'a.txt' },
+      },
+    ],
+  });
+  await writeFile(loaded.parameters.imagePath, image.bytes);
+  loaded.parameters.sha256 = hash(image.bytes);
+  loaded.parameters.stateRoot = image.stateRoot;
+  const session = await createCortexSession({ image: image.bytes });
+  const found = await askCortex(session, {
+    question: 'valve',
+    mode: 'find_relevant',
+  });
+
+  // The Question parameter is empty, so the trace question wins over an
+  // unrelated question field riding on the same item.
+  const [output] = await execute(loaded.parameters, [
+    { json: { answer: found, question: 'something else entirely' } },
+  ]);
+  assert.equal(output[0].json.ok, true, JSON.stringify(output[0].json));
+  assert.equal(output[0].json.status, 'verified');
+
+  // An explicit Question parameter still wins over the trace question.
+  loaded.parameters.question = 'something else entirely';
+  const [explicit] = await execute(loaded.parameters, [
+    { json: { answer: found, question: 'valve' } },
+  ]);
+  assert.equal(explicit[0].json.ok, false);
+});
+
 test('Cortex verify uses the pinned graph for a trace from a bound session', async () => {
   const loaded = await karFixture();
   loaded.parameters.operation = 'cortexVerify';
