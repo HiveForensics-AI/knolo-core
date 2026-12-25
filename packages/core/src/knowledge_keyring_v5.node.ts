@@ -23,6 +23,7 @@ import {
   type KnowledgeKeyRotationVerificationOptionsV1,
   type KnowledgeKeyRotationAsyncVerificationOptionsV1,
 } from './knowledge_key_rotation_v5.js';
+import { bindFilePath } from './store_path.node.js';
 
 export class DurableAuthorityKeyringStoreV5 {
   private readonly lockPath: string;
@@ -40,6 +41,7 @@ export class DurableAuthorityKeyringStoreV5 {
     initial?: KnowledgeAuthorityKeyringV1
   ): DurableAuthorityKeyringStoreV5 {
     validateStoreFilePath(filePath, 'V5 authority keyring');
+    filePath = bindFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     acquireLock(lockPath, filePath, 'V5 authority keyring');
