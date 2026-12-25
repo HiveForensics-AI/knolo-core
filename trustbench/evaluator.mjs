@@ -19,13 +19,16 @@ export async function loadQueries(path) {
 }
 
 function retrievalMetrics(hits, relevant) {
-  const wanted = new Set(relevant); const ranked = hits.map((hit) => hit.id);
+  // Relevant ids name sources, and one source can occupy several hit slots
+  // (duplicate document ids). Score each source once, at its best rank, or
+  // recall and nDCG exceed 1.
+  const wanted = new Set(relevant); const ranked = [...new Set(hits.map((hit) => hit.id))];
   const relevantHits = ranked.filter((id) => wanted.has(id));
   const recallAtK = wanted.size ? relevantHits.length / wanted.size : (ranked.length ? 0 : 1);
   const first = ranked.findIndex((id) => wanted.has(id));
   const dcg = ranked.reduce((sum, id, index) => sum + (wanted.has(id) ? 1 / Math.log2(index + 2) : 0), 0);
   const ideal = [...wanted].slice(0, ranked.length).reduce((sum, _id, index) => sum + 1 / Math.log2(index + 2), 0);
-  return { recallAtK: Number(recallAtK.toFixed(6)), reciprocalRank: first < 0 ? 0 : Number((1 / (first + 1)).toFixed(6)), ndcgAtK: Number((ideal ? dcg / ideal : ranked.length ? 0 : 1).toFixed(6)), hitCount: ranked.length, relevantCount: relevantHits.length };
+  return { recallAtK: Number(recallAtK.toFixed(6)), reciprocalRank: first < 0 ? 0 : Number((1 / (first + 1)).toFixed(6)), ndcgAtK: Number((ideal ? dcg / ideal : ranked.length ? 0 : 1).toFixed(6)), hitCount: hits.length, relevantCount: relevantHits.length };
 }
 
 function aggregateMetrics(rows) {
