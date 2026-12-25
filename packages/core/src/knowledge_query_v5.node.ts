@@ -1,3 +1,4 @@
+import { storeFileError } from './store_file.node.js';
 import {
   closeSync,
   constants as fsConstants,
@@ -57,7 +58,11 @@ export class DurableKnowledgeQueryIndexStoreV5 {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         releaseLockQuietly(lockPath);
-        throw error;
+        throw storeFileError(
+          error,
+          'V5 durable query index store',
+          filePath
+        );
       }
       try {
         const raw = initial ?? createKnowledgeQueryIndexV5(image);
@@ -131,7 +136,11 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         releaseLockQuietly(lockPath);
-        throw error;
+        throw storeFileError(
+          error,
+          'V5 durable query history store',
+          filePath
+        );
       }
       try {
         const raw = initial ?? createKnowledgeQueryHistoryV5();
