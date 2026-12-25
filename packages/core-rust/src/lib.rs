@@ -87,7 +87,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let meta_len = read_u32(bytes, &mut cursor)? as usize;
     let meta_json = read_slice(bytes, &mut cursor, meta_len)?;
     let metadata_json = std::str::from_utf8(meta_json).map_err(|_| KnoloError::InvalidPack("meta utf8".into()))?.to_string();
-    let meta = parse_meta(&metadata_json)?;
+    let meta = parse_meta(&metadata_json, 1, 3)?;
 
     let lex_len = read_u32(bytes, &mut cursor)? as usize;
     let lex_json = read_slice(bytes, &mut cursor, lex_len)?;
@@ -262,9 +262,9 @@ struct ParsedBlocks {
     lens: Vec<usize>,
 }
 
-fn parse_meta(json: &str) -> Result<PackMeta, KnoloError> {
+fn parse_meta(json: &str, min_version: u32, max_version: u32) -> Result<PackMeta, KnoloError> {
     Ok(PackMeta {
-        version: parse_u32_field(json, "version")?,
+        version: parse_version_field(json, min_version, max_version)?,
         stats: PackStats {
             docs: parse_u32_field(json, "docs")? as usize,
             blocks: parse_u32_field(json, "blocks")? as usize,
@@ -425,6 +425,115 @@ fn parse_f64_field(json: &str, key: &str) -> Option<f64> {
         }
     }
     n.parse().ok()
+}
+
+/// Value text after `"key":` for a top-level (depth-1) key of a JSON object,
+/// or None when the key is absent at that level. Nested keys with the same
+/// name (e.g. analyzer.version) are not matched.
+fn top_level_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = json.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            b'"' => {
+                let start = i + 1;
+                let mut j = start;
+                while j < bytes.len() && bytes[j] != b'"' {
+                    if bytes[j] == b'\\' {
+                        j += 1;
+                    }
+                    j += 1;
+                }
+                if j >= bytes.len() {
+                    return None;
+                }
+                if depth == 1 && &json[start..j] == key {
+                    let mut k = j + 1;
+                    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    if k < bytes.len() && bytes[k] == b':' {
+                        return Some(json[k + 1..].trim_start());
+                    }
+                }
+                i = j;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Strict JSON number token at the start of `tail`, plus the remaining text.
+/// Rejects leading `+`, bare `.5`, `01`, `3.` and similar non-JSON forms.
+fn json_number_token(tail: &str) -> Option<(&str, &str)> {
+    let bytes = tail.as_bytes();
+    let mut i = 0usize;
+    if i < bytes.len() && bytes[i] == b'-' {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'0' {
+        i += 1;
+    } else {
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        let start = i + 1;
+        let mut j = start;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j == start {
+            return None;
+        }
+        i = j;
+    }
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let mut j = i + 1;
+        if j < bytes.len() && (bytes[j] == b'+' || bytes[j] == b'-') {
+            j += 1;
+        }
+        let start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j == start {
+            return None;
+        }
+        i = j;
+    }
+    Some((&tail[..i], &tail[i..]))
+}
+
+fn number_token_terminated(rest: &str) -> bool {
+    matches!(rest.trim_start().chars().next(), None | Some(',') | Some('}') | Some(']'))
+}
+
+/// Pack version as TS validates it: a JSON number with an integral value in
+/// range (legacy 1..=3, v4 metadata exactly 4). Strings, null, fractions and
+/// negatives are rejected instead of being digit-scanned into a valid value.
+fn parse_version_field(json: &str, min: u32, max: u32) -> Result<u32, KnoloError> {
+    let invalid = || KnoloError::InvalidPack("invalid version".into());
+    let tail = top_level_field_value(json, "version").ok_or_else(invalid)?;
+    let (token, rest) = json_number_token(tail).ok_or_else(invalid)?;
+    if !number_token_terminated(rest) {
+        return Err(invalid());
+    }
+    let value: f64 = token.parse().map_err(|_| invalid())?;
+    if !value.is_finite() || value.fract() != 0.0 || value < min as f64 || value > max as f64 {
+        return Err(KnoloError::InvalidPack(format!("unsupported version: {token}")));
+    }
+    Ok(value as u32)
 }
 
 fn normalize_filter(values: Option<&Vec<String>>) -> HashSet<String> {
@@ -1720,7 +1829,7 @@ fn parse_v4_pack(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let metadata_end = metadata_offset.checked_add(metadata_length).ok_or_else(|| KnoloError::InvalidPack("V4 metadata overflow".into()))?;
     if metadata_end > bytes.len() || metadata_digest != digest_from_raw(&sha256(&bytes[metadata_offset..metadata_end])) { return Err(KnoloError::InvalidPack("V4 metadata digest mismatch".into())); }
     let metadata_json = std::str::from_utf8(&bytes[metadata_offset..metadata_end]).map_err(|_| KnoloError::InvalidPack("V4 metadata is not UTF-8".into()))?.to_string();
-    let meta = parse_meta(&metadata_json)?;
+    let meta = parse_meta(&metadata_json, 4, 4)?;
     let claims_json = match v4_section_bounds(directory, "claims") {
         Ok((offset, length, digest)) => {
             let end = offset.checked_add(length).ok_or_else(|| KnoloError::InvalidPack("V4 claims overflow".into()))?;
