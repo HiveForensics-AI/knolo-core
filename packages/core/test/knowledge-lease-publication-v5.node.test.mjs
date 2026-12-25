@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -242,5 +244,66 @@ test('publication: "symlink" never falls back and rejects an unknown mode only t
       );
       assert.deepEqual(records(directory), []);
     }
+  });
+});
+
+test('acquire rejects lease tokens containing path separators or NUL bytes before creating files', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'knolo-v5-lease-tok-'));
+  const subdir = join(parent, 'sub');
+  mkdirSync(subdir);
+  const leasePath = join(subdir, 'knowledge.v5.lock');
+  try {
+    for (const badToken of [
+      '/../../escaped',
+      'nested/token',
+      'nested\\token',
+      'bad\0tok',
+      '',
+    ]) {
+      assert.throws(
+        () =>
+          DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+            ownerId: 'a',
+            token: badToken,
+            ttlMs: 50,
+          }),
+        /token/i
+      );
+    }
+    assert.equal(existsSync(join(parent, 'escaped.record')), false);
+    assert.equal(existsSync(leasePath), false);
+    assert.deepEqual(records(subdir), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('a lease record with invalid UTF-8 fails closed instead of decoding to U+FFFD', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const lease = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'owner',
+      token: 'tok',
+      ttlMs: 10,
+      now: () => 0,
+      publication: 'hardlink',
+    });
+    held.push(lease);
+    const [recordName] = records(directory);
+    const recordPath = join(directory, recordName);
+    const raw = readFileSync(recordPath);
+    // Corrupt only the ownerId value: a lenient decode would yield a valid
+    // JSON record with U+FFFD in it, a fatal decode must throw.
+    const marker = Buffer.from('"ownerId":"');
+    const at = raw.indexOf(marker) + marker.length;
+    assert.notEqual(at, marker.length - 1);
+    const corrupted = Buffer.from(raw);
+    corrupted.set([0xff, 0xfe, 0xfd, 0xfc, 0xfb], at);
+    writeFileSync(recordPath, corrupted);
+    assert.throws(
+      () => recoverStaleWriterLeaseV5(leasePath, () => 11),
+      /UTF-8|encoded data/i
+    );
   });
 });

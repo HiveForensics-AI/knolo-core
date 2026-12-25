@@ -1491,15 +1491,19 @@ async function cmdDiff(core, args) {
   );
 }
 
-function parseV5Args(args) {
+function parseV5Args(args, subcommand) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
-    else if (arg === '--receipt') flags.receipt = args[++i];
+    else if (subcommand === 'compress' && arg === '--index')
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     else if (
+      arg === '--receipt' ||
       arg === '--image' ||
       arg === '--index' ||
       arg === '--history' ||
@@ -1507,9 +1511,12 @@ function parseV5Args(args) {
       arg === '--replay' ||
       arg === '--out' ||
       arg === '--mode'
-    )
-      flags[arg.slice(2)] = args[++i];
-    else if (arg.startsWith('--'))
+    ) {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for v5: ${arg}`);
     else positional.push(arg);
   }
@@ -1529,7 +1536,8 @@ async function cmdV5(core, args) {
   if (!subcommands.includes(subcommand))
     throw createError(`Unknown V5 command: ${subcommand}`);
   const { positional, flags } = parseV5Args(
-    args.slice(subcommands.includes(args[0]) ? 1 : 0)
+    args.slice(subcommands.includes(args[0]) ? 1 : 0),
+    subcommand
   );
   if (subcommand === 'query') {
     const imagePath = path.resolve(

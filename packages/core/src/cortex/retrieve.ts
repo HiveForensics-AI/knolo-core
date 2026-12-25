@@ -34,8 +34,8 @@ export type CortexMounted = {
 };
 
 export function mountCortexImage(input: Uint8Array | ArrayBuffer): CortexMounted {
-  const bytes = copyBytes(input);
   try {
+    const bytes = copyBytes(input);
     if (isKnowledgeImageV5(bytes)) return mountV5(bytes);
     return mountV4(bytes);
   } catch (error) {
@@ -45,12 +45,17 @@ export function mountCortexImage(input: Uint8Array | ArrayBuffer): CortexMounted
 }
 
 export function normalizeCortexQuery(query: string): string {
+  if (typeof query !== 'string') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a string.', 'query');
+  }
   return normalize(query).replace(/\s+/gu, ' ').trim();
 }
 
 export function roundScore(score: number): number {
   if (!Number.isFinite(score)) return 0;
-  return Math.round(score * 1e6) / 1e6;
+  if (Math.abs(score) >= 1e15) return score;
+  const rounded = Math.round(score * 1e6) / 1e6;
+  return rounded === 0 ? 0 : rounded;
 }
 
 export async function retrieveHits(
@@ -60,6 +65,30 @@ export async function retrieveHits(
   retriever: CortexRetriever | undefined,
   queryEmbedding?: Float32Array,
 ): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
+  if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
+    throw new CortexError('CORTEX_IMAGE_INVALID', 'Mounted image is invalid.', 'image');
+  }
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be an object.', 'policy');
+  }
+  const maxCandidates = Object.prototype.hasOwnProperty.call(policy, 'maxCandidatesPerRound')
+    ? policy.maxCandidatesPerRound
+    : undefined;
+  if (
+    typeof maxCandidates !== 'number' ||
+    !Number.isInteger(maxCandidates) ||
+    maxCandidates < 1 ||
+    maxCandidates > CORTEX_LIMITS.maxCandidatesPerRound
+  ) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      `maxCandidatesPerRound must be an integer from 1 to ${CORTEX_LIMITS.maxCandidatesPerRound}.`,
+      'maxCandidatesPerRound',
+    );
+  }
+  if (retriever !== undefined && typeof retriever !== 'function') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retriever must be a function.', 'retriever');
+  }
   const normalizedQuery = normalizeCortexQuery(query);
   if (!normalizedQuery) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
@@ -165,18 +194,32 @@ async function retrieveHost(
   retriever: CortexRetriever,
 ): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
   const returned = await retriever({ query, limit: policy.maxCandidatesPerRound });
-  if (!returned || !Array.isArray(returned.hits)) {
+  if (
+    !returned ||
+    typeof returned !== 'object' ||
+    Array.isArray(returned) ||
+    !Object.prototype.hasOwnProperty.call(returned, 'hits') ||
+    !Array.isArray(returned.hits)
+  ) {
     throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'Host retriever did not return hits.', 'retriever');
   }
   const hits: RetrievedHit[] = [];
   const seen = new Set<string>();
   for (const hit of returned.hits) {
     if (hits.length >= policy.maxCandidatesPerRound) break;
-    if (!hit || typeof hit.id !== 'string' || seen.has(hit.id)) continue;
+    if (
+      !hit ||
+      typeof hit !== 'object' ||
+      Array.isArray(hit) ||
+      !Object.prototype.hasOwnProperty.call(hit, 'id') ||
+      typeof hit.id !== 'string' ||
+      seen.has(hit.id)
+    ) continue;
     const known = mounted.byId.get(hit.id);
     if (!known) throw new CortexError('CORTEX_EVIDENCE_UNBOUND', `Retriever id ${hit.id} is not in the image.`, hit.id);
     seen.add(hit.id);
-    hits.push({ ...known, score: roundScore(typeof hit.score === 'number' ? hit.score : 0) });
+    const rawScore = Object.prototype.hasOwnProperty.call(hit, 'score') && typeof hit.score === 'number' ? hit.score : 0;
+    hits.push({ ...known, score: roundScore(rawScore) });
   }
   const retrieverRoot = digest({
     ids: hits.map((hit) => hit.id),
@@ -196,7 +239,7 @@ function hitFromBlock(pack: Pack, blockId: number, score: number): RetrievedHit 
   const hit: RetrievedHit = {
     id: `block:${blockId}`,
     score: roundScore(score),
-    excerpt: text.slice(0, CORTEX_LIMITS.excerptChars),
+    excerpt: truncateExcerpt(text, CORTEX_LIMITS.excerptChars),
     sourceDigest: `sha256-${sha256Hex(getTextEncoder().encode(`${source ?? ''}\n${text}`))}`,
   };
   if (source) hit.source = source;
@@ -205,15 +248,29 @@ function hitFromBlock(pack: Pack, blockId: number, score: number): RetrievedHit 
 
 function hitFromObject(object: KnowledgeObjectV1, score: number): RetrievedHit {
   const text = getTextDecoder().decode(object.bytes);
-  const source = typeof object.meta.source === 'string' ? object.meta.source : undefined;
+  const source =
+    object.meta &&
+    Object.prototype.hasOwnProperty.call(object.meta, 'source') &&
+    typeof object.meta.source === 'string'
+      ? object.meta.source
+      : undefined;
   const hit: RetrievedHit = {
     id: object.id,
     score: roundScore(score),
-    excerpt: text.slice(0, CORTEX_LIMITS.excerptChars),
+    excerpt: truncateExcerpt(text, CORTEX_LIMITS.excerptChars),
     sourceDigest: `sha256-${sha256Hex(object.bytes)}`,
   };
   if (source) hit.source = source;
   return hit;
+}
+
+function truncateExcerpt(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  const before = text.charCodeAt(maxChars - 1);
+  const after = text.charCodeAt(maxChars);
+  const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+  return text.slice(0, splitsPair ? maxChars - 1 : maxChars);
 }
 
 function escapeEql(query: string): string {
@@ -222,7 +279,10 @@ function escapeEql(query: string): string {
 
 function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (input instanceof Uint8Array) return new Uint8Array(input);
-  return new Uint8Array(input);
+  // A view over the caller's buffer would let later writes change a mounted
+  // image, so ArrayBuffer inputs are copied too.
+  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
+  throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
 }
 
 function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
