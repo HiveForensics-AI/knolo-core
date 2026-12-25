@@ -538,6 +538,16 @@ test('build leaves out the files that a source excludes', async (t) => {
   }
 });
 
+test('an exclude list that cannot be inspected is refused', async () => {
+  const { excludeProblem } = await import('../bin/exclude.mjs');
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  assert.equal(
+    excludeProblem(proxy, 'sources[0].exclude'),
+    'sources[0].exclude must be a list of patterns.'
+  );
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

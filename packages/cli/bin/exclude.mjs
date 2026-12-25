@@ -3,7 +3,7 @@
  * problem, or undefined. `where` names the list in that message.
  */
 export function excludeProblem(patterns, where) {
-  if (!Array.isArray(patterns)) return `${where} must be a list of patterns.`;
+  if (!isList(patterns)) return `${where} must be a list of patterns.`;
   for (const [index, pattern] of patterns.entries()) {
     if (typeof pattern !== 'string' || !/[^/]/u.test(pattern))
       return `${where}[${index}] must be a pattern such as "drafts/" or "*.json".`;
@@ -13,6 +13,15 @@ export function excludeProblem(patterns, where) {
       return `"${pattern}" in ${where} has a "\\". Please use "/" between folders.`;
   }
   return undefined;
+}
+
+// A value that cannot be inspected, such as a revoked Proxy, is not a list.
+function isList(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 /**
