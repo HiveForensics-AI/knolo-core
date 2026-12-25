@@ -165,6 +165,37 @@ test('an email or home path in a chunk header is refused', () => {
   );
 });
 
+test('a home path is found in every ordinary spelling', () => {
+  const homePaths = (source) =>
+    check(image({ meta: { source } })).findings.filter(
+      (finding) => finding.code === 'home-path'
+    ).length;
+  for (const source of [
+    'file:///home/ada/notes.md',
+    'file:///Users/ada/notes.md',
+    'file:/home/ada/notes.md',
+    'file://localhost/home/ada/notes.md',
+    'file:///C:/Users/ada/notes.md',
+    'file:///c%3A/Users/ada/notes.md',
+    '/mnt/c/Users/ada/notes.md',
+    '/c/Users/ada/notes.md',
+    'c:\\users\\ada\\notes.md',
+    '[notes](file:///home/ada/notes.md)',
+  ]) {
+    assert.equal(homePaths(source), 1, source);
+  }
+  for (const source of [
+    'https://example.com/home/ada',
+    'https://example.com/c/Users/list',
+    'file:///srv/docs/notes.md',
+    'docs/home/start.md',
+    'src/Users/index.ts',
+    'GET /users/{id}',
+  ]) {
+    assert.equal(homePaths(source), 0, source);
+  }
+});
+
 test('chunk paths must be relative for a box image', () => {
   const parent = check(image({ path: 'skills/../SKILL.md' }));
   assert.equal(parent.ok, false);
