@@ -129,8 +129,82 @@ export type ReflexSessionV1 = {
     >;
 };
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (arrayBufferDetached) {
+    try {
+      return arrayBufferDetached.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function snapshotUint8Array(value: unknown): Uint8Array | null {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !typedArrayToStringTag ||
+    !typedArrayBuffer ||
+    !typedArrayByteOffset ||
+    !typedArrayByteLength
+  ) {
+    return null;
+  }
+  try {
+    if (typedArrayToStringTag.call(value) !== 'Uint8Array') return null;
+  } catch {
+    return null;
+  }
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+  try {
+    buffer = typedArrayBuffer.call(value) as ArrayBufferLike;
+    byteOffset = typedArrayByteOffset.call(value) as number;
+    byteLength = typedArrayByteLength.call(value) as number;
+  } catch {
+    return null;
+  }
+  if (isDetachedArrayBuffer(buffer)) return null;
+  try {
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
+  } catch {
+    return null;
+  }
 }
 
 export async function openReflexSessionV1(
@@ -222,9 +296,9 @@ export async function openReflexSessionV1(
     mrsFrontier = snapshotFrontier(rawMrsFrontier);
   }
 
-  if (!(imageBytes instanceof Uint8Array))
+  const imageSnapshot = snapshotUint8Array(imageBytes);
+  if (!imageSnapshot)
     throw new Error('Reflex image bytes must be a Uint8Array.');
-  const imageSnapshot = imageBytes.slice();
 
   // Verify the behavior root before any untrusted object is used to construct
   // the lexical runtime.
