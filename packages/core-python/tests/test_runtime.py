@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import struct
 import zipfile
 from pathlib import Path
@@ -167,3 +168,56 @@ def test_invalid_inputs_raise_invalid_pack_error(payload: bytes):
 def test_invalid_query_options_raise_value_error(fixture_pack, kwargs):
     with pytest.raises(ValueError):
         query(fixture_pack, "alpha", **kwargs)
+
+
+def _encode_legacy_pack(meta: dict, lexicon: list, postings: list[int], blocks: list) -> bytes:
+    meta_bytes = json.dumps(meta).encode("utf-8")
+    lex_bytes = json.dumps(lexicon).encode("utf-8")
+    blocks_bytes = json.dumps(blocks).encode("utf-8")
+    post_bytes = b"".join(struct.pack("<I", value) for value in postings)
+    return (
+        struct.pack("<I", len(meta_bytes))
+        + meta_bytes
+        + struct.pack("<I", len(lex_bytes))
+        + lex_bytes
+        + struct.pack("<I", len(postings))
+        + post_bytes
+        + struct.pack("<I", len(blocks_bytes))
+        + blocks_bytes
+    )
+
+
+def test_rejects_unsupported_legacy_pack_version():
+    payload = _encode_legacy_pack(
+        {"version": 4, "stats": {"docs": 1, "blocks": 1, "terms": 1}},
+        [["alpha", 1]],
+        [1, 1, 1, 0, 0],
+        ["alpha"],
+    )
+    with pytest.raises(InvalidPackError, match="meta.version"):
+        mount_pack_from_bytes(payload)
+
+
+def test_rejects_legacy_pack_with_mismatched_block_count():
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 1, "blocks": 5, "terms": 1}},
+        [["alpha", 1]],
+        [1, 1, 1, 0, 0],
+        ["alpha"],
+    )
+    with pytest.raises(InvalidPackError, match="block count"):
+        mount_pack_from_bytes(payload)
+
+
+def test_rejects_legacy_pack_postings_above_safety_limit():
+    meta_bytes = json.dumps({"version": 3, "stats": {"docs": 0, "blocks": 0, "terms": 0}}).encode("utf-8")
+    lex_bytes = b"[]"
+    payload = (
+        struct.pack("<I", len(meta_bytes))
+        + meta_bytes
+        + struct.pack("<I", len(lex_bytes))
+        + lex_bytes
+        + struct.pack("<I", 128 * 1024 * 1024 + 1)
+    )
+    with pytest.raises(InvalidPackError, match="postings"):
+        mount_pack_from_bytes(payload)

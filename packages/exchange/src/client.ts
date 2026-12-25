@@ -40,7 +40,11 @@ import {
   requestHostname,
   tlsServerName,
 } from './http.js';
-import { loadExchangeIdentity, type ExchangeIdentity } from './identity.js';
+import {
+  loadExchangeIdentity,
+  verifyExchangeReceiptSignature,
+  type ExchangeIdentity,
+} from './identity.js';
 import { evaluateReceivePolicy } from './policy.js';
 import {
   contentCachePath,
@@ -182,8 +186,7 @@ export async function pullExchangeOffer(
     );
     const cached = await readMatchingCache(homeDir, offer);
     const imageBytes =
-      cached ??
-      (await downloadBlob(config, peerUrl, offer, decision, homeDir));
+      cached ?? (await downloadBlob(config, peerUrl, offer, decision, homeDir));
     const image = await acceptKnowledgeExchangeTransferWithEd25519(
       offer,
       imageBytes,
@@ -288,11 +291,24 @@ export async function inspectExchangeReceipt(
   const receipt = decodeKnowledgeExchangeReceiptV1(
     new Uint8Array(await readFile(receiptPath(homeDir, receiptId)))
   );
+  if (receipt.receiptId !== receiptId) {
+    throw new Error('V5 exchange receipt id mismatch.');
+  }
   if (config) {
     const identity = await loadExchangeIdentity(config);
-    const offerBytes = await readFile(
-      offerPath(config.storePath, receipt.offerId)
-    ).catch(() => undefined);
+    let offerBytes: Buffer | undefined;
+    try {
+      offerBytes = await readFile(offerPath(config.storePath, receipt.offerId));
+    } catch (error) {
+      if (
+        !error ||
+        typeof error !== 'object' ||
+        !('code' in error) ||
+        (error as { code?: string }).code !== 'ENOENT'
+      ) {
+        throw error;
+      }
+    }
     if (offerBytes) {
       await verifyKnowledgeExchangeReceiptWithEd25519(
         decodeKnowledgeExchangeOfferV1(new Uint8Array(offerBytes)),
@@ -301,6 +317,8 @@ export async function inspectExchangeReceipt(
         now,
         globalThis.crypto
       );
+    } else {
+      await verifyExchangeReceiptSignature(receipt, identity.keyring, now);
     }
   }
   return receipt;

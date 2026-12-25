@@ -168,7 +168,7 @@ class _Parser:
             return self.array()
         if char == "{":
             return self.object()
-        if char == "-" or char.isdigit():
+        if char == "-" or char in "0123456789":
             return self.number()
         raise JsonError("invalid JSON value")
 
@@ -220,28 +220,28 @@ class _Parser:
         start = self.index
         self.eat("-")
         if self.eat("0"):
-            if self.index < len(self.text) and self.text[self.index].isdigit():
+            if self.index < len(self.text) and self.text[self.index] in "0123456789":
                 raise JsonError("invalid JSON number")
-        elif self.index < len(self.text) and self.text[self.index].isdigit():
-            while self.index < len(self.text) and self.text[self.index].isdigit():
+        elif self.index < len(self.text) and self.text[self.index] in "0123456789":
+            while self.index < len(self.text) and self.text[self.index] in "0123456789":
                 self.index += 1
         else:
             raise JsonError("invalid JSON number")
         fractional = False
         if self.eat("."):
             fractional = True
-            if self.index >= len(self.text) or not self.text[self.index].isdigit():
+            if self.index >= len(self.text) or not self.text[self.index] in "0123456789":
                 raise JsonError("invalid JSON number")
-            while self.index < len(self.text) and self.text[self.index].isdigit():
+            while self.index < len(self.text) and self.text[self.index] in "0123456789":
                 self.index += 1
         if self.index < len(self.text) and self.text[self.index] in "eE":
             fractional = True
             self.index += 1
             if self.index < len(self.text) and self.text[self.index] in "+-":
                 self.index += 1
-            if self.index >= len(self.text) or not self.text[self.index].isdigit():
+            if self.index >= len(self.text) or not self.text[self.index] in "0123456789":
                 raise JsonError("invalid JSON number")
-            while self.index < len(self.text) and self.text[self.index].isdigit():
+            while self.index < len(self.text) and self.text[self.index] in "0123456789":
                 self.index += 1
         token = self.text[start : self.index]
         if not fractional:
@@ -320,6 +320,8 @@ class _Parser:
         text = self.text[self.index : end]
         if len(text) != 4:
             raise JsonError("truncated JSON unicode escape")
+        if any(char not in "0123456789abcdefABCDEF" for char in text):
+            raise JsonError("invalid JSON unicode escape")
         try:
             value = int(text, 16)
         except ValueError as exc:

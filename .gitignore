@@ -9,6 +9,7 @@ scripts/*
 !scripts/check-v5-release.mjs
 !scripts/check-release-metadata.mjs
 !scripts/check-doc-links.mjs
+!scripts/run-node-tests.mjs
 !scripts/check-package-publication.mjs
 !scripts/check-package-archives.sh
 !scripts/check-reflex-dataset.mjs

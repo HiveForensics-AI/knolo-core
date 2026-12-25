@@ -6,8 +6,8 @@
  * It does not run a model and it does not answer questions.
  * SATISFIED means evidence requirements were met.
  */
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import {
   chmod,
   lstat,
@@ -35,7 +35,7 @@ import {
   collectRegistryList,
   describeRegistryListPages,
 } from './registry/pages.mjs';
-import { findOnPath } from './setup.mjs';
+import { findOnPath, spawnBox } from './setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,12 +74,48 @@ List prints every publisher/name from the pages that were read. It does not
 send a token.
 The hub stores packs. It does not answer questions.`;
 
+const SKILL_VALUE_FLAGS = new Set([
+  'dir',
+  'query',
+  'out',
+  'category',
+  'registry',
+  'hub',
+  'pack',
+]);
+
+const SKILL_SUBCOMMAND_FLAGS = new Map([
+  ['init', new Set(['--dir', '--json'])],
+  ['check', new Set(['--query', '--json'])],
+  ['pack', new Set(['--out', '--query', '--json'])],
+  ['publish', new Set(['--category', '--registry', '--hub', '--json'])],
+  ['install', new Set(['--dir', '--registry', '--hub', '--pack', '--json'])],
+  ['search', new Set(['--registry', '--json'])],
+  ['info', new Set(['--registry', '--json'])],
+  ['list', new Set(['--registry', '--json'])],
+]);
+
 export async function runSkillCli(argv) {
-  const { positionals, flags } = parseArgs(argv);
+  const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
   if (!sub || sub === 'help' || flags.help) {
     console.log(USAGE);
     return;
+  }
+  const allowed = SKILL_SUBCOMMAND_FLAGS.get(sub);
+  if (!allowed) {
+    throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+  }
+  for (const flag of seenFlags) {
+    if (!allowed.has(flag)) {
+      throw new Error(`Unknown skill option "${flag}" for ${sub}.\n${USAGE}`);
+    }
+  }
+  if (sub === 'list' && positionals.length > 1) {
+    throw new Error(`Unexpected skill argument "${positionals[1]}".\n${USAGE}`);
+  }
+  if (sub !== 'search' && sub !== 'list' && positionals.length > 2) {
+    throw new Error(`Unexpected skill argument "${positionals[2]}".\n${USAGE}`);
   }
   if (sub === 'init') return initSkill(positionals[1], flags);
   if (sub === 'check') return checkSkill(positionals[1], flags);
@@ -88,8 +124,7 @@ export async function runSkillCli(argv) {
   if (sub === 'install') return installSkill(positionals[1], flags);
   if (sub === 'search') return searchSkills(positionals.slice(1).join(' '), flags);
   if (sub === 'info') return infoSkill(positionals[1], flags);
-  if (sub === 'list') return listSkills(flags);
-  throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+  return listSkills(flags);
 }
 
 export function skillNameError(name) {
@@ -122,7 +157,7 @@ export function guidanceError(body) {
     for (const match of body.matchAll(pattern)) {
       const start = Math.max(0, match.index - 20);
       const prefix = body.slice(start, match.index).toLowerCase();
-      const negated = /\b(?:not|never)\s*$/u.test(prefix);
+      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(prefix);
       const tellsYouToDropTheReceipt = /\b(?:cite|include|return)\b/iu.test(
         match[0]
       );
@@ -406,7 +441,7 @@ async function indexInstalledSkill(destRoot, flags) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
   }
-  const status = await spawnBox(box, ['build', '--config', configPath], env);
+  const status = await spawnBox(box, ['build', '--config', configPath], { env });
   if (status !== 0) {
     printError(
       `knolo-box build exited with status ${status}. The install was not indexed.`
@@ -497,20 +532,6 @@ async function canonicalDir(candidate) {
   }
 }
 
-function spawnBox(command, args, env) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env,
-      stdio: ['ignore', 'ignore', 'inherit'],
-    });
-    child.on('error', reject);
-    child.on('exit', (code, signal) => {
-      if (signal) reject(new Error(`knolo-box exited from ${signal}.`));
-      else resolve(code ?? 1);
-    });
-  });
-}
-
 async function loadSkillDir(dirArg) {
   const dir = path.resolve(process.cwd(), dirArg ?? '.');
   const raw = await readFile(path.join(dir, 'SKILL.md'));
@@ -523,7 +544,10 @@ async function loadSkillDir(dirArg) {
   return { dir, raw, parsed };
 }
 
-function parseSkill(text) {
+function parseSkill(source) {
+  // A SKILL.md saved on Windows (or checked out with core.autocrlf) has CRLF
+  // line endings. The pin still covers the raw bytes; only parsing normalizes.
+  const text = source.replace(/\r\n/g, '\n');
   if (!text.startsWith('---\n')) {
     throw new Error(
       'SKILL_FRONTMATTER: SKILL.md must start with a frontmatter block.'
@@ -1174,7 +1198,7 @@ function assertSkillBlobUrl(value, digest) {
   return url.toString();
 }
 
-function assertSkillPutUrl(value) {
+export function assertSkillPutUrl(value) {
   if (typeof value !== 'string' || !value) {
     throw new Error('SKILL_HUB: upload URL is missing.');
   }
@@ -1187,11 +1211,17 @@ function assertSkillPutUrl(value) {
   if (url.protocol !== 'https:') {
     throw new Error('SKILL_HUB: upload URL must use HTTPS.');
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa') ||
+    host.startsWith('private.') ||
     host.includes('.private.') ||
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
@@ -1203,22 +1233,94 @@ function assertSkillPutUrl(value) {
 }
 
 function isPrivateSkillHost(host) {
-  if (host === '0.0.0.0' || host === '127.0.0.1' || host === '::1') return true;
-  const octets = host.split('.').map(Number);
+  const normalized = host.replace(/^\[|\]$/g, '');
+  const version = isIP(normalized);
+  if (version === 4) return isPrivateSkillIpv4(normalized);
+  if (version !== 6) return false;
+  const words = parseSkillIpv6Words(normalized);
+  if (!words) return true;
+  const first = words[0];
+  const allZero = words.every((word) => word === 0);
+  const loopback =
+    words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
+  const uniqueLocal = (first & 0xfe00) === 0xfc00;
+  const linkLocal = (first & 0xffc0) === 0xfe80;
+  const mappedIpv4 =
+    words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
+  const mappedAddress = mappedIpv4
+    ? `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`
+    : undefined;
+  return (
+    allZero ||
+    loopback ||
+    uniqueLocal ||
+    linkLocal ||
+    (mappedAddress ? isPrivateSkillIpv4(mappedAddress) : false)
+  );
+}
+
+function isPrivateSkillIpv4(value) {
+  const octets = value.split('.').map(Number);
   if (
     octets.length !== 4 ||
     octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
   ) {
     return false;
   }
-  const [first, second] = octets;
+  const [first, second, third] = octets;
   return (
+    first === 0 ||
     first === 10 ||
     first === 127 ||
+    (first === 100 && second >= 64 && second <= 127) ||
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
+    (first === 192 && second === 0 && (third === 0 || third === 2)) ||
+    (first === 192 && second === 168) ||
+    (first === 198 && (second === 18 || second === 19)) ||
+    (first === 198 && second === 51 && third === 100) ||
+    (first === 203 && second === 0 && third === 113) ||
+    first >= 224
   );
+}
+
+function parseSkillIpv6Words(value) {
+  const sections = value.toLowerCase().split('::');
+  if (sections.length > 2) return undefined;
+  const left = parseSkillIpv6Section(sections[0]);
+  const right = sections.length === 2 ? parseSkillIpv6Section(sections[1]) : [];
+  if (!left || !right) return undefined;
+  const zeroCount = sections.length === 2 ? 8 - left.length - right.length : 0;
+  if (
+    zeroCount < (sections.length === 2 ? 1 : 0) ||
+    left.length + right.length + zeroCount !== 8
+  ) {
+    return undefined;
+  }
+  return [...left, ...new Array(zeroCount).fill(0), ...right];
+}
+
+function parseSkillIpv6Section(section) {
+  if (!section) return [];
+  const words = [];
+  for (const part of section.split(':')) {
+    if (part.includes('.')) {
+      const octets = part.split('.').map(Number);
+      if (
+        octets.length !== 4 ||
+        octets.some(
+          (octet) => !Number.isInteger(octet) || octet < 0 || octet > 255
+        )
+      ) {
+        return undefined;
+      }
+      words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
+      words.push(Number.parseInt(part, 16));
+    }
+  }
+  return words;
 }
 
 function blobPutHeaders(headers, length) {
@@ -1375,10 +1477,13 @@ function catalogSkill(skill) {
 function parseArgs(argv) {
   const flags = {};
   const positionals = [];
+  const seenFlags = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--json') flags.json = true;
-    else if (arg === '--help' || arg === '-h') flags.help = true;
+    if (arg === '--json') {
+      flags.json = true;
+      seenFlags.push('--json');
+    } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--category') {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) {
@@ -1386,16 +1491,21 @@ function parseArgs(argv) {
       }
       const current = Array.isArray(flags.category) ? flags.category : [];
       flags.category = [...current, value];
+      seenFlags.push('--category');
       index += 1;
     } else if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!SKILL_VALUE_FLAGS.has(key)) {
+        throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
+      }
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) {
         throw new Error(`Missing value for --${key}`);
       }
       flags[key] = value;
+      seenFlags.push(arg);
       index += 1;
     } else positionals.push(arg);
   }
-  return { positionals, flags };
+  return { positionals, flags, seenFlags };
 }

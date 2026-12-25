@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   KNOWLEDGE_PUBLISH_SECRET_RULES_V5,
+  canonicalCbor,
   checkKnowledgePublishV5,
   createKnowledgeImageV5,
   matchKnowledgePublishSecretsV5,
@@ -60,14 +61,29 @@ test('each widened secret pattern is a finding and the matched text is not copie
       '-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----',
     ],
     ['github-token', 'ghp_1234567890abcdefghij'],
+    ['github-token', `gho_${'a'.repeat(36)}`],
+    ['github-token', `ghs_${'a'.repeat(36)}`],
     ['github-fine-grained-pat', 'github_pat_11AAAAA0123456789'],
     ['aws-access-key', 'AKIAIOSFODNN7EXAMPLE'],
+    ['aws-access-key', `ASIA${'IOSFODNN7EXAMPLE'}`],
     ['google-api-key', `AIza${'A'.repeat(35)}`],
     ['slack-token', 'xoxb-1234567890-abcdef'],
     ['stripe-live-key', `sk_live_${'a'.repeat(16)}`],
+    ['npm-token', `npm_${'a'.repeat(36)}`],
+    ['gitlab-token', `glpat-${'a'.repeat(20)}`],
+    ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
+    ['ai-api-key', `sk-proj-${'a'.repeat(40)}`],
+    [
+      'slack-webhook',
+      `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
+    ],
     ['bearer-token', `Bearer ${'a'.repeat(24)}`],
     ['hub-token', 'kno_PublishToken012345678901234567890'],
     ['env-secret', 'API_KEY=abcd1234'],
+    ['env-secret', 'OPENAI_API_KEY=abcd1234'],
+    ['env-secret', 'export GITHUB_TOKEN=abcd1234'],
+    ['env-secret', 'DB_PASSWORD=hunter2hunter2'],
+    ['env-secret', '  STRIPE_SECRET=abcd1234'],
   ];
   for (const [id, text] of secrets) {
     const report = check(image({ text }));
@@ -84,11 +100,37 @@ test('each widened secret pattern is a finding and the matched text is not copie
 test('ordinary key lines and secret words in prose are not findings', () => {
   const report = check(
     image({
-      text: 'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.',
+      text: 'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nMAX_TOKENS=1000\nTOKEN_LIMIT=5\nPASSWORD_MIN_LENGTH=8\nKEYBOARD=us\nSECRETARY=ada\nAPI_KEY=',
     })
   );
   assert.equal(report.ok, true);
   assert.equal(report.findings.length, 0);
+});
+
+test('tokenizer and token-count constants in code samples are not secrets', () => {
+  const text = [
+    '```python',
+    'PAD_TOKEN = "<pad>"',
+    'UNK_TOKEN = "<unk>"',
+    'BOS_TOKEN = "<s>"',
+    'EOS_TOKEN = "</s>"',
+    'MASK_TOKEN = "[MASK]"',
+    '    SEP_TOKEN = "[SEP]"',
+    'MAX_TOKEN = 512',
+    '```',
+  ].join('\n');
+  assert.deepEqual(matchKnowledgePublishSecretsV5(text), []);
+  const report = check(image({ text }));
+  assert.equal(report.ok, true);
+  assert.equal(report.findings.length, 0);
+  for (const sample of [
+    'GITHUB_TOKEN=abc123def456',
+    'SLACK_BOT_TOKEN=abc123def456',
+    'REFRESH_TOKEN=abc123def456',
+    'TOKEN=abc123def456',
+  ]) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(sample), ['env-secret'], sample);
+  }
 });
 
 test('an email or home path in the chunk body is allowed', () => {
@@ -169,6 +211,184 @@ test('a non-box image without a path can still pass', () => {
   assert.equal(report.ok, true);
 });
 
+test('reports secrets in structured V5 objects without their values', () => {
+  const assignment = ['API_KEY', 'synthetic-fixture-value'].join('=');
+  const bearer = 'Bearer ' + 'SyntheticFixtureOnly12345';
+  const objects = [
+    { kind: 'source', bytes: encoder.encode(assignment), meta: {} },
+    {
+      kind: 'claims',
+      bytes: encoder.encode(JSON.stringify({ nodes: [{ label: assignment }] })),
+      meta: { encoding: 'json-v4' },
+    },
+    {
+      kind: 'agents',
+      bytes: encoder.encode(
+        JSON.stringify({ agents: [{ systemPrompt: [assignment] }] })
+      ),
+      meta: { encoding: 'json-v4' },
+    },
+    {
+      kind: 'metadata',
+      bytes: canonicalCbor({ notes: [assignment, bearer] }),
+      meta: { notes: [assignment] },
+    },
+  ];
+  const report = check(createKnowledgeImageV5({ objects }));
+  assert.equal(report.ok, false);
+  assert.equal(report.chunks, 0);
+  assert.equal(report.findings.length, objects.length + 1);
+  for (const { kind } of objects) {
+    const detail = new RegExp(
+      `^matched env-secret in ${kind} object sha256-[0-9a-f]{64}$`
+    );
+    assert.ok(
+      report.findings.some(
+        (finding) => finding.code === 'secret' && detail.test(finding.detail)
+      ),
+      kind
+    );
+  }
+  assert.ok(
+    report.findings.some((finding) =>
+      finding.detail.startsWith('matched bearer-token in metadata object ')
+    )
+  );
+  assert.equal(JSON.stringify(report).includes(assignment), false);
+  assert.equal(JSON.stringify(report).includes(bearer), false);
+});
+
+test('accepts opaque bytes and clean structured payloads', () => {
+  const binary = new Uint8Array([0xff, 0x00, 0x80, 0x02]);
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [
+        { kind: 'source', bytes: binary, meta: {} },
+        { kind: 'metadata', bytes: binary, meta: {} },
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ preview: binary, notes: ['TOKEN_LIMIT=50'] }),
+          meta: { scope: 'files' },
+        },
+        {
+          kind: 'agents',
+          bytes: encoder.encode(
+            JSON.stringify({
+              agents: [{ systemPrompt: ['Keep credentials in a vault.'] }],
+            })
+          ),
+          meta: { encoding: 'json-v4' },
+        },
+      ],
+    })
+  );
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.scopes, ['files']);
+  assert.deepEqual(report.findings, []);
+});
+
+test('CBOR byte strings remain opaque even when their bytes are readable', (t) => {
+  const marker = 'readable binary fixture';
+  const rule = KNOWLEDGE_PUBLISH_SECRET_RULES_V5.find(
+    ({ id }) => id === 'private-key'
+  );
+  assert.ok(rule);
+  t.mock.method(rule.pattern, 'test', (text) => text.includes(marker));
+
+  const input = encoder.encode(marker);
+  const text = check(
+    createKnowledgeImageV5({
+      objects: [{ kind: 'metadata', bytes: input, meta: {} }],
+    })
+  );
+  assert.equal(text.ok, false);
+
+  const binary = check(
+    createKnowledgeImageV5({
+      objects: [
+        { kind: 'metadata', bytes: canonicalCbor(input), meta: {} },
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ preview: input }),
+          meta: {},
+        },
+      ],
+    })
+  );
+  assert.equal(binary.ok, true);
+  assert.deepEqual(binary.findings, []);
+});
+
+test('control characters separate readable UTF-8 text in the publish scan', () => {
+  const placeholder = 'synthetic-fixture-value';
+  const text = `Notes\u0000API_KEY=${placeholder}`;
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [{ kind: 'source', bytes: encoder.encode(text), meta: {} }],
+    })
+  );
+  assert.equal(report.ok, false);
+  assert.match(
+    report.findings[0].detail,
+    /^matched env-secret in source object /
+  );
+  assert.equal(JSON.stringify(report).includes(placeholder), false);
+});
+
+test('report scopes omit values matched across control separators', () => {
+  const placeholder = 'synthetic-fixture-scope';
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ notes: 'Ordinary metadata.' }),
+          meta: { scope: `files\u0000API_KEY=${placeholder}` },
+        },
+      ],
+    })
+  );
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.scopes, []);
+  assert.equal(report.findings.length, 1);
+  assert.equal(report.findings[0].scope, undefined);
+  assert.match(
+    report.findings[0].detail,
+    /^matched env-secret in metadata object /
+  );
+  assert.equal(JSON.stringify(report).includes(placeholder), false);
+});
+
+test('recognizes private scopes on objects other than chunks', () => {
+  const built = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: canonicalCbor({ notes: 'A synthetic memory note.' }),
+        meta: { scope: 'memory' },
+      },
+    ],
+  });
+  const refused = check(built, { allowFindings: true });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.scopes, ['memory']);
+  assert.deepEqual(refused.findings, [
+    { code: 'private-scope', scope: 'memory', detail: 'private scope memory' },
+  ]);
+  assert.equal(check(built, { allowPrivate: true }).ok, true);
+});
+
+test('a finding omits chunk paths and scopes that match credential rules', () => {
+  const marker = 'kno_' + 'SyntheticFixtureOnly12345';
+  const report = check(image({ path: `/${marker}/SKILL.md`, scope: marker }));
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings.map(({ code }) => code),
+    ['path', 'secret']
+  );
+  assert.equal(JSON.stringify(report).includes(marker), false);
+});
+
 test('memory and transcripts need an explicit allow', () => {
   const built = image({ scope: 'memory', path: 'topics/note.md' });
   const refused = check(built);
@@ -214,11 +434,21 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
     ['stripe-live-key', `rk_live_${'b'.repeat(16)}`],
     ['bearer-token', `Bearer ${'a'.repeat(24)}`],
     ['hub-token', 'kno_PublishToken012345678901234567890'],
+    ['npm-token', `npm_${'a'.repeat(36)}`],
+    ['gitlab-token', `glpat-${'a'.repeat(20)}`],
+    ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
+    [
+      'slack-webhook',
+      `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
+    ],
     ['env-secret', 'export DATABASE_URL=postgres://user:pass@localhost/db'],
+    ['env-secret', 'OPENAI_API_KEY=abcd1234'],
+    ['github-token', `ghs_${'a'.repeat(36)}`],
+    ['aws-access-key', `ASIA${'IOSFODNN7EXAMPLE'}`],
   ];
-  assert.equal(
-    cases.length,
-    KNOWLEDGE_PUBLISH_SECRET_RULES_V5.length,
+  assert.deepEqual(
+    [...new Set(cases.map(([id]) => id))].sort(),
+    KNOWLEDGE_PUBLISH_SECRET_RULES_V5.map((rule) => rule.id).sort(),
     'every rule must be covered'
   );
   for (const [expectedId, sample] of cases) {
@@ -226,7 +456,7 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
   }
   assert.deepEqual(
     matchKnowledgePublishSecretsV5(
-      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.'
+      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nMAX_TOKENS=1000\nTOKEN_LIMIT=5\nPASSWORD_MIN_LENGTH=8\nKEYBOARD=us\nSECRETARY=ada\nAPI_KEY='
     ),
     []
   );
