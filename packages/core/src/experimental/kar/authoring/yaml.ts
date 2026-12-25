@@ -24,7 +24,8 @@ export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxSourceBytes} bytes.`);
   }
   if (text.includes('\0')) return fail('CEG_PARSE', '', 'Source contains a NUL byte.');
-  const raw = text.split(/\r\n|\n|\r/);
+  // A byte order mark is not part of the first line.
+  const raw = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r\n|\n|\r/);
   if (raw.length > safeLimits.maxLines) {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxLines} lines.`);
   }
@@ -39,6 +40,8 @@ export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
     const indent = leadingSpaces(stripped);
     lines.push({ indent, text: stripped.slice(indent).trimEnd(), number: index + 1 });
   }
+  // One "---" line may open the document. Many YAML tools write it.
+  if (lines[0]?.indent === 0 && lines[0].text === '---') lines.shift();
   if (lines.length === 0) return fail('CEG_PARSE', '', 'CEG source is empty.');
   try {
     const parsed = parseNode(lines, 0, safeLimits, 0);
