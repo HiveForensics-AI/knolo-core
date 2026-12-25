@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { normalizeRegistryUrl } from './config.mjs';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
 
@@ -38,6 +39,19 @@ export async function validateLockfileUpdate({
     !Array.isArray(current.packs)
       ? current.packs
       : {};
+  // Registry is shared by every pin. Force can replace the requested pack,
+  // but changing the origin would also redirect outdated checks for its siblings.
+  if (
+    force &&
+    current.registry &&
+    current.registry !== registry &&
+    Object.keys(packs).some((name) => name !== manifest.name) &&
+    normalizeRegistryUrl(current.registry) !== normalizeRegistryUrl(registry)
+  ) {
+    throw new Error(
+      'Cannot switch registries while the lockfile pins other packs. Use a separate project directory.'
+    );
+  }
   const existing = Object.hasOwn(packs, manifest.name)
     ? packs[manifest.name]
     : undefined;
