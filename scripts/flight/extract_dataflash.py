@@ -240,6 +240,9 @@ def remaining_pct(fields):
 
 
 def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
+    if extract_ulog.same_file_path(log_path, out_path):
+        print("FLIGHT_OUT_SAME_AS_LOG: --out must not be the --log file", file=sys.stderr)
+        return 1
     extract_ulog.assign_unique_ids(events)
     events.sort(key=lambda item: (item["timestampUs"], item["kind"], item["byteStart"], item["id"]))
     if len(events) > MAX_EVENTS:
