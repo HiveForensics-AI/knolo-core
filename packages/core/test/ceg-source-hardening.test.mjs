@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   addCegEvidence,
   createCegSource,
+  emitCegSourceJson,
   emitCegSourceYaml,
   mergeCegSources,
   parseAuthoringDocument,
@@ -66,4 +67,34 @@ test('CegSourceBuilder.evidence clones selector inputs and mergeCegSources fails
 
   const mergedNonArray = mergeCegSources(null);
   assert.ok(mergedNonArray.diagnostics.some((d) => d.code === 'CEG_SOURCE_INVALID'));
+});
+
+function bestTime(run) {
+  let best = Infinity;
+  for (let round = 0; round < 2; round += 1) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+}
+
+test('mergeCegSources takes time in line with the size of the parts', () => {
+  const parts = Array.from({ length: 4 }, (_, part) => {
+    const names = Array.from({ length: 1500 }, (_, index) => `part-${part}-${index}`);
+    return {
+      concepts: Object.fromEntries(names.map((name) => [name, {}])),
+      evidence: Object.fromEntries(names.map((name) => [name, { source: `${name}.md` }])),
+    };
+  });
+  const { source, diagnostics } = mergeCegSources(parts);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(source.concepts, Object.assign({}, ...parts.map((part) => part.concepts)));
+  assert.deepEqual(source.evidence, Object.assign({}, ...parts.map((part) => part.evidence)));
+  assert.equal(Object.keys(parts[0].concepts).length, 1500);
+
+  // Writing the merged source checks every entry once, so it gives the speed of this machine.
+  const write = bestTime(() => emitCegSourceJson(source));
+  const merge = bestTime(() => mergeCegSources(parts));
+  assert.equal(merge < write * 4, true, `merge ${merge.toFixed(0)} ms, write ${write.toFixed(0)} ms`);
 });
