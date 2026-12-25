@@ -54,6 +54,43 @@ test('domain packs preserve support, opposition, qualification, time, authority,
   }
 });
 
+test('wrapped text gives the same phrase matches as one line', () => {
+  const run = (id, text) => {
+    const result = runRuleProducer({
+      pack: domain(id).pack,
+      image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    return result.run;
+  };
+  const matches = (id, text) => run(id, text).observations
+    .map((item) => [item.ruleId, text.slice(item.span.start, item.span.end)]);
+  for (const gap of ['\n', '\r\n', '\n  ', '  ', '\t', '\u00a0']) {
+    // "must" with excludePattern "must not" asked for the step that the text forbids.
+    const barred = `The operator must${gap}not start the pump.`;
+    assert.deepEqual(matches('operations-v2', barred), [['operations.state.barred.v1', `must${gap}not start`]]);
+    assert.deepEqual(run('operations-v2', barred).fragment.relations.map((item) => item.type), ['prohibits']);
+    assert.deepEqual(matches('contracts', `Either party may${gap}terminate.`), [['contracts.termination.permission.v1', `may${gap}terminate`]]);
+  }
+  // Only the "must" in the excluded text is dropped, not another one on the same lines.
+  assert.deepEqual(
+    matches('operations-v2', 'The operator must wait and must\nnot open it. The operator must call.').map(([id]) => id),
+    ['operations.step.must.v2', 'operations.step.must.v2'],
+  );
+  // An empty line ends the phrase.
+  assert.deepEqual(matches('contracts', 'Either party may\n\nterminate.'), []);
+  assert.deepEqual(matches('contracts', 'Either party may\r\n\r\nterminate.'), []);
+  // A blank before the phrase is one blank, so an indented line gives one match.
+  const pack = domain('contracts').pack;
+  const rule = { ...pack.rules.find((item) => item.id === 'contracts.termination.permission.v1'), pattern: ' may terminate' };
+  const indented = runRuleProducer({
+    pack: { ...pack, rules: [rule] },
+    image: imageFrom('ceg-producers', [{ source: 'doc.md', text: `Either party:\n${' '.repeat(200)}may\nterminate.` }]).bytes,
+  });
+  assert.equal(indented.ok, true, JSON.stringify(indented.diagnostics));
+  assert.deepEqual(indented.run.observations.map((item) => item.excerpt), [' may\nterminate']);
+});
+
 test('exact phrases skip excluded lines before counting matches', () => {
   const interpreted = interpretDomainPack({
     format: 'ceg-domain-1',
