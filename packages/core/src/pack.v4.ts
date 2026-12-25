@@ -24,13 +24,15 @@ export type PackManifestV4 = {
 };
 
 export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
+  const analyzer = resolveAnalyzerProfile(pack.meta.analyzer?.id as any);
+  const analyzerVersion = `${analyzer.id}@${analyzerProfileDigest(analyzer)}`;
   const enc = getTextEncoder();
   const manifest: PackManifestV4 = { version: 4, sources: docs.map((doc, i) => ({
     id: doc.id ?? `block-${i}`,
     digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
     mediaType: 'text/plain',
     ...(doc.namespace ? { namespace: doc.namespace } : {}),
-    parserVersion: 'knolo-raw-v1', analyzerVersion: `${resolveAnalyzerProfile(pack.meta.analyzer?.id as any).id}@${analyzerProfileDigest(resolveAnalyzerProfile(pack.meta.analyzer?.id as any))}`,
+    parserVersion: 'knolo-raw-v1', analyzerVersion,
     chunking: { strategy: 'document', version: '1' },
   })) };
   const sections: Section[] = [
