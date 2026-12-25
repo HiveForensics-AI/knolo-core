@@ -5,7 +5,8 @@ search, verify, KAR, and Cortex. `@knolo/openai-agents@0.1.3` is on npm.
 It depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/openai-agents@0.1.0` does not include the KITE host tools. The
 license is Apache-2.0.
 
-The peer dependency is `@openai/agents` `^0.21.0`. Engines ask for Node.js 22
+The peer dependency is `@openai/agents` `>=0.21.0 <1.0.0`. The tests pass on
+0.21, 0.22, 0.23, 0.24 and 0.25. Engines ask for Node.js 22
 or newer. Knolo does not call a model. The host owns the model and passes the
 tools to it.
 

@@ -223,7 +223,7 @@ assert.equal(
 assert.equal(openaiAgentsPackage.dependencies?.['@knolo/tools'], '^0.2.2');
 assert.equal(
   openaiAgentsPackage.peerDependencies?.['@openai/agents'],
-  '^0.21.0'
+  '>=0.21.0 <1.0.0'
 );
 assert.equal(openaiAgentsPackage.dependencies?.['@openai/agents'], undefined);
 assert.equal(openaiAgentsPackage.devDependencies?.['@openai/agents'], '0.21.0');
