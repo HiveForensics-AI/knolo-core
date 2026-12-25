@@ -1,3 +1,4 @@
+import { isPromiseAnswer } from './utils/promise_answer.js';
 import type { Digest } from './knowledge_image_v5.js';
 
 export type KnowledgeAuthorizedOperationV1 =
@@ -18,6 +19,7 @@ export type KnowledgeAuthorizedOperationAuditEventV1 =
 
 export type KnowledgeAuthorizedOperationBoundaryV1 = {
   authorize(request: KnowledgeAuthorizedOperationRequestV1): boolean;
+  /** Must have recorded the event when it returns; a Promise is refused. */
   audit(event: KnowledgeAuthorizedOperationAuditEventV1): void;
 };
 
@@ -60,13 +62,32 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
     throw new Error('V5 authorized operation mutation is required.');
   }
   const snapshot = snapshotRequest(request);
-  const allowed =
-    authorize.call(boundary, buildRequestPayload(snapshot)) === true;
+  const answer: unknown = authorize.call(
+    boundary,
+    buildRequestPayload(snapshot)
+  );
+  const allowed = answer === true;
+  // Asked before audit runs: audit can throw, and nobody else ignores the
+  // rejection of an async authorize.
+  const promised = isPromiseAnswer(answer);
   const auditEvent = buildRequestPayload(snapshot);
   defineOwnDataProperty(auditEvent, 'allowed', allowed);
-  audit.call(boundary, auditEvent as KnowledgeAuthorizedOperationAuditEventV1);
+  const audited: unknown = audit.call(
+    boundary,
+    auditEvent as KnowledgeAuthorizedOperationAuditEventV1
+  );
+  if (isPromiseAnswer(audited)) {
+    throw new Error(
+      'V5 authorized operation audit returned a Promise. It must record the event before it returns; the operation did not run.'
+    );
+  }
   if (!allowed) {
-    throw new Error(`V5 ${snapshot.operation} operation authorization denied.`);
+    const reason = promised
+      ? ' authorize returned a Promise; it must return true or false.'
+      : '';
+    throw new Error(
+      `V5 ${snapshot.operation} operation authorization denied.${reason}`
+    );
   }
   return mutation();
 }
