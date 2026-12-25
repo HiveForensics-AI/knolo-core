@@ -157,7 +157,8 @@ async function composeCreate(flags) {
     throw new Error('members file must be composition-members-1.');
   }
   const host = readHost(flags, availability);
-  const prepared = membersFile.members.map((entry) => readMember(entry, availability));
+  const membersDir = path.dirname(resolve(flags.members));
+  const prepared = membersFile.members.map((entry) => readMember(entry, availability, membersDir));
   try {
     bindSidecars(api, host, prepared);
   } catch (error) {
@@ -441,18 +442,28 @@ function readHost(flags, availability) {
   };
 }
 
-function readMember(entry, availability) {
+// A relative member path belongs to the members file, so the command gives the
+// same result from any directory. A path that exists only under the current
+// directory still works for files written against the earlier behavior.
+function memberPath(file, membersDir) {
+  if (typeof file !== 'string') return file;
+  const beside = path.resolve(membersDir, file);
+  return !pathOccupied(beside) && pathOccupied(resolve(file)) ? resolve(file) : beside;
+}
+
+function readMember(entry, availability, membersDir) {
   if (!entry || typeof entry.alias !== 'string' || typeof entry.kind !== 'string') throw new Error('Each member needs alias and kind.');
   const input = { alias: entry.alias, kind: entry.kind };
   if (availability === 'digest' && !entry.path) return { alias: entry.alias, kind: entry.kind, input: { ...input, ...digestFields(entry) } };
   if (!entry.path) throw new Error(`Member ${entry.alias} needs path.`);
+  const file = memberPath(entry.path, membersDir);
   if (entry.kind === 'domain-pack') {
-    const files = readDomainFiles(entry.path);
+    const files = readDomainFiles(file);
     return { alias: entry.alias, kind: entry.kind, files, input: { ...input, files } };
   }
   if (entry.kind === 'excerpt') {
-    const excerpt = readBoundedJson(entry.path);
-    const parentBytes = entry.parent ? readBounded(entry.parent, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
+    const excerpt = readBoundedJson(file);
+    const parentBytes = entry.parent ? readBounded(memberPath(entry.parent, membersDir), KAR_CLI_MAX_IMAGE_BYTES) : undefined;
     return {
       alias: entry.alias,
       kind: entry.kind,
@@ -469,7 +480,7 @@ function readMember(entry, availability) {
     };
   }
   if (entry.kind === 'composition') {
-    const directory = resolve(entry.path);
+    const directory = resolve(file);
     const directoryRecord = existsSync(path.join(directory, 'composition.json'));
     const nestedPath = directoryRecord ? path.join(directory, 'composition.json') : directory;
     const nested = readBoundedJson(nestedPath);
@@ -477,7 +488,7 @@ function readMember(entry, availability) {
     const hostBytes = hostFile && existsSync(hostFile) ? readBounded(hostFile, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
     return { alias: entry.alias, kind: entry.kind, record: nested, hostBytes, input: { ...input, record: nested } };
   }
-  const bytes = readBounded(entry.path, KAR_CLI_MAX_IMAGE_BYTES);
+  const bytes = readBounded(file, KAR_CLI_MAX_IMAGE_BYTES);
   const extra = {};
   if (entry.kind === 'kar-sidecar') extra.bindsTo = entry.bindsTo;
   if (entry.knowledgeRoot) extra.knowledgeRoot = entry.knowledgeRoot;

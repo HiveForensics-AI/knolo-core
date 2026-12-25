@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -423,6 +423,62 @@ test('compose and attest reject unknown, cross-subcommand, duplicate, and stray 
       assert.equal(res.status, 1, args.join(' '));
       assert.match(res.stderr, /Unexpected argument/, args.join(' '));
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose create reads member paths beside members.json before the current directory', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-members-dir-'));
+  try {
+    const image = (name) => createKnowledgeImageV5({
+      actor: `cli-${name}`,
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode(`${name} sentence for member paths.`), meta: { source: `${name}.txt` } }],
+    });
+    const beside = image('beside');
+    const elsewhere = image('elsewhere');
+    const pack = path.join(dir, 'pack');
+    mkdirSync(pack);
+    const writeMembers = (members) => writeFileSync(
+      path.join(pack, 'members.json'),
+      `${JSON.stringify({ format: 'composition-members-1', version: 1, members }, null, 2)}\n`
+    );
+    const create = (out) => run(['compose', 'create', '--members', 'pack/members.json', '--out', out], dir);
+    const memberRoot = (out) => JSON.parse(readFileSync(path.join(dir, out, 'composition.json'), 'utf8')).members[0].stateRoot;
+
+    writeFileSync(path.join(pack, 'member.knolo'), beside.bytes);
+    writeMembers([{ alias: 'member', kind: 'v5-image', path: 'member.knolo' }]);
+    const created = create('from-parent');
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+    assert.equal(memberRoot('from-parent'), beside.stateRoot);
+    const verified = run(['compose', 'verify', 'from-parent'], dir);
+    assert.equal(verified.stdout.trim(), 'VERIFIED', verified.stderr);
+
+    // The file beside members.json wins over one with the same name in the cwd.
+    writeFileSync(path.join(dir, 'member.knolo'), elsewhere.bytes);
+    assert.equal(create('both').status, 0);
+    assert.equal(memberRoot('both'), beside.stateRoot);
+
+    // A file written against the current directory keeps working.
+    rmSync(path.join(pack, 'member.knolo'));
+    const fallback = create('fallback');
+    assert.equal(fallback.status, 0, fallback.stderr || fallback.stdout);
+    assert.equal(memberRoot('fallback'), elsewhere.stateRoot);
+
+    // An excerpt names its parent image the same way.
+    const excerptMade = run(['compose', 'excerpt', '--image', 'member.knolo', '--object', elsewhere.objects[0].id, '--out', 'pack/excerpt.json'], dir);
+    assert.equal(excerptMade.status, 0, excerptMade.stderr || excerptMade.stdout);
+    writeFileSync(path.join(pack, 'parent.knolo'), elsewhere.bytes);
+    writeMembers([{ alias: 'quote', kind: 'excerpt', path: 'excerpt.json', parent: 'parent.knolo' }]);
+    const quoted = create('excerpt-out');
+    assert.equal(quoted.status, 0, quoted.stderr || quoted.stdout);
+
+    writeMembers([{ alias: 'member', kind: 'v5-image', path: 'missing.knolo' }]);
+    const missing = create('missing-out');
+    assert.equal(missing.status, 1);
+    assert.ok(missing.stderr.includes(path.join('pack', 'missing.knolo')), missing.stderr);
+    assert.equal(existsSync(path.join(dir, 'missing-out')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
