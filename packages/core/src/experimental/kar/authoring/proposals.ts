@@ -177,7 +177,17 @@ export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { s
   const requirements: string[] = [];
   const relationKeys = new Set<string>();
   const bindingKeys = new Set<string>();
-  const ordered = [...parts].sort((left, right) => compareText(canonicalize(canonicalFragment(left)), canonicalize(canonicalFragment(right))));
+  // The sort compares a fragment many times, so keep its canonical text.
+  const texts = new Map<CegSourceFragment, string>();
+  const textOf = (part: CegSourceFragment): string => {
+    let text = texts.get(part);
+    if (text === undefined) {
+      text = canonicalize(canonicalFragment(part));
+      texts.set(part, text);
+    }
+    return text;
+  };
+  const ordered = [...parts].sort((left, right) => compareText(textOf(left), textOf(right)));
   for (const part of ordered) {
     for (const name of Object.keys(part.concepts ?? {}).sort(compareText)) {
       const incoming = part.concepts?.[name] ?? {};
