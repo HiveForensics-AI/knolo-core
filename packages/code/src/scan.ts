@@ -88,7 +88,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       );
     }
     const extracted =
-      path.extname(file) === '.py'
+      path.extname(file).toLowerCase() === '.py'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
@@ -178,8 +178,9 @@ function escapesRoot(relative: string): boolean {
 }
 
 function isSourceFile(name: string): boolean {
-  if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
-  return SOURCE_EXTENSIONS.has(path.extname(name));
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.d.ts') || lower.endsWith('.min.js')) return false;
+  return SOURCE_EXTENSIONS.has(path.extname(lower));
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {
@@ -588,9 +589,10 @@ function hasExport(node: ts.Node): boolean {
 }
 
 function scriptKind(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
-  if (filePath.endsWith('.ts')) return ts.ScriptKind.TS;
-  if (filePath.endsWith('.jsx')) return ts.ScriptKind.JSX;
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.tsx') return ts.ScriptKind.TSX;
+  if (ext === '.ts') return ts.ScriptKind.TS;
+  if (ext === '.jsx') return ts.ScriptKind.JSX;
   return ts.ScriptKind.JS;
 }
 
