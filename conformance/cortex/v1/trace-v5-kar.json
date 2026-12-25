@@ -1,0 +1,168 @@
+{
+  "format": "knolo-cortex-trace-1",
+  "question": "Can this enterprise customer cancel?",
+  "questionDigest": "sha256-11d9d17aee8e14e724e03fd81335b4e6c6282283c60245166f9bd612d6b3569e",
+  "image": {
+    "kind": "v5-image",
+    "stateRoot": "sha256-866223845fddfde2bba6d10b4f89e02f447dd95b36c773be0631ffef5c674ad9",
+    "commitDigest": "sha256-fe9b981131fee7e801b28e6b8c039117fb503333ed97e9aab5806e0307aa2e30",
+    "knowledgeRoot": "sha256-d61a57849a8230a45690af4eecabbcf67ccd1f000224697fcc2d3eef9468b0be"
+  },
+  "policy": {
+    "maxRounds": 3,
+    "maxCandidatesPerRound": 80,
+    "maxEvidenceInAnswer": 12,
+    "requireCitations": true,
+    "allowSemanticRerank": false,
+    "allowAbstain": true
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "query": "Enterprise customer",
+      "normalizedQuery": "enterprise customer",
+      "lexicalHitIds": [
+        "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba"
+      ],
+      "selectedIds": [
+        "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba"
+      ],
+      "rejected": [],
+      "reason": "names the parties",
+      "queryReceipt": {
+        "kind": "v5-result",
+        "planRoot": "sha256-beed02478ce2f4e6d93bd8db1f9b184c629f2efa58bff7d4d79b27947e870949",
+        "resultRoot": "sha256-d4ce4cde074efb90f6cc85015b1fbb0f8f9ba8b0edfd20cc63599261dab598ba",
+        "stateRoot": "sha256-866223845fddfde2bba6d10b4f89e02f447dd95b36c773be0631ffef5c674ad9",
+        "normalizedQuery": "enterprise customer"
+      }
+    },
+    {
+      "round": 2,
+      "query": "cancel",
+      "normalizedQuery": "cancel",
+      "lexicalHitIds": [
+        "sha256-00446cb20191782f952130e3c81d389a6986ce03a4f4261ea98f8ff24c506a81",
+        "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba"
+      ],
+      "selectedIds": [
+        "sha256-00446cb20191782f952130e3c81d389a6986ce03a4f4261ea98f8ff24c506a81",
+        "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba"
+      ],
+      "rejected": [],
+      "reason": "names the parties",
+      "queryReceipt": {
+        "kind": "v5-result",
+        "planRoot": "sha256-846413594bd2691a526b681fc3e4cb41533c88b9f23bacd315c81cf62f14e135",
+        "resultRoot": "sha256-ed79f2daba8b4630bd42962bf3b97c3cbde99e94183e1899eea5b99423169ad7",
+        "stateRoot": "sha256-866223845fddfde2bba6d10b4f89e02f447dd95b36c773be0631ffef5c674ad9",
+        "normalizedQuery": "cancel"
+      }
+    }
+  ],
+  "selectedEvidence": [
+    {
+      "id": "sha256-00446cb20191782f952130e3c81d389a6986ce03a4f4261ea98f8ff24c506a81",
+      "score": 2,
+      "excerpt": "A guest may cancel a lodging reservation before the day of arrival.",
+      "sourceDigest": "sha256-56f6aa68a95de50c96809882b168d1b9f20ade6c462f03bccf216d2256faebac",
+      "source": "front-desk/cancellation-policy"
+    },
+    {
+      "id": "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba",
+      "score": 1,
+      "excerpt": "An enterprise customer may not cancel after the contract is signed.",
+      "sourceDigest": "sha256-3024c8737bdcdbbf7ce8ff00b26ad00c7c2f984460fb7f19fb44b3ed7a129bd8",
+      "source": "contracts/enterprise-lodging"
+    }
+  ],
+  "answer": {
+    "status": "ANSWERED",
+    "text": "Not after signature: “may not cancel” ✍️ (§ 4).",
+    "claims": [
+      {
+        "text": "An enterprise customer may not cancel after signature.",
+        "evidenceIds": [
+          "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "evidenceId": "sha256-00446cb20191782f952130e3c81d389a6986ce03a4f4261ea98f8ff24c506a81",
+        "excerpt": "A guest may cancel a lodging reservation before the day of arrival."
+      },
+      {
+        "evidenceId": "sha256-4329cc17d44280d26cd8bce1b028db6ab14ef7a97f9683917f16003233ed32ba",
+        "excerpt": "An enterprise customer may not cancel after the contract is signed."
+      }
+    ],
+    "gaps": [
+      {
+        "subquestion": "Which notice period applies?",
+        "reason": "not in the image"
+      }
+    ]
+  },
+  "receipt": {
+    "traceRoot": "sha256-867e8b551ce7c0cfd70e035a54963afbe2a6824e18c595c8318f6a2a02887afc",
+    "answerRoot": "sha256-9d19936b178e7444efb873418fd217f26bae6452e18f338455cbd0b464cc9037",
+    "evidenceRoot": "sha256-4751e39a45dbef04a8b6c4e3dd5bc06f137e4c55b1ac724e3a7e56f7e9d8ce85",
+    "createdAt": "2026-11-25"
+  },
+  "karEvaluations": [
+    {
+      "proposition": "Can this enterprise customer cancel?",
+      "status": "SATISFIED",
+      "karRoot": "sha256-3318470a00dc07289d208b564e6f63062f2c40db31f4a566dbfee4a8c52535b5",
+      "evidenceSetRoot": "sha256-54405b9ba7c0a52b001ce55aa46770622b5470dc2fa8854eb249d9f19c8019dc",
+      "planDigest": "sha256-4f0aba933c30a1dc027106f2cc7696147e6b81741fa297de8f3aa95aa8a42ecb"
+    }
+  ],
+  "karPlan": {
+    "version": 1,
+    "anchor": {
+      "mode": "supplied",
+      "witness": [
+        {
+          "nodeId": "lodging",
+          "queryTerm": "cancel"
+        }
+      ]
+    },
+    "frontierMap": {
+      "supports": "F_S",
+      "prohibits": "F_O"
+    },
+    "depth": 1,
+    "cardinalityBound": 4,
+    "coverageMode": "requirements",
+    "requirements": {
+      "F_S": ["cancel-allowed"],
+      "F_O": ["cancel-barred"],
+      "F_Q": [],
+      "F_T": [],
+      "F_A": []
+    },
+    "floors": {
+      "F_S": "1",
+      "F_O": "1",
+      "F_Q": "0",
+      "F_T": "0",
+      "F_A": "0"
+    },
+    "profile": "minimum-cover",
+    "asOf": "2026-10-10",
+    "minAuthority": null,
+    "bounds": {
+      "maxAnchorNodes": 4,
+      "maxClosureNodes": 16,
+      "maxClosureEdges": 16,
+      "maxFrontierEvidence": 8,
+      "maxRequirementsPerFrontier": 4,
+      "maxEvidenceBindings": 8,
+      "maxCoverVisits": 1000
+    },
+    "lexical": null
+  }
+}

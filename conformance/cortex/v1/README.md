@@ -4,6 +4,8 @@ Three offline vectors for Knolo Cortex on a tiny V4 pack and a tiny V5 image. `f
 
 `trace-core-6.2.6.json` holds the `find_relevant` trace of the V4 pack as `@knolo/core` 6.2.6 wrote it, with the pack bytes. Core 6.2.7 sorts the fields of a V4 retrieval plan before it hashes them, so the two V4 trace roots in `expected.json` changed in that release. The older trace must still verify.
 
+`trace-v5-kar.json` is a `prove_or_abstain` run with two rounds and a KAR reference, over the image, graph, and plan in [`examples/kar`](../../../examples/kar/README.md). The TypeScript and Python runtimes both verify it.
+
 Verification recomputes trace roots, evidence identity, and retrieval receipts. The evidence root commits each source label. Selected evidence must come from a replayed round. Verification does not mean the answer is true.
 
 ```bash

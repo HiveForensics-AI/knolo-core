@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .cortex import CortexVerification, verify_cortex_answer
 from .errors import InvalidKnowledgeImageError, InvalidPackError, KarRunError, KnoloError
 from .kar_session import (
     KarDossier,
@@ -38,6 +39,7 @@ __version__ = "5.6.0"
 
 __all__ = [
     "__version__",
+    "CortexVerification",
     "Hit",
     "InvalidKnowledgeImageError",
     "InvalidPackError",
@@ -53,6 +55,7 @@ __all__ = [
     "evaluate_kar_v5",
     "render_kar_dossier",
     "replay_kite_certificate",
+    "verify_cortex_answer",
     "verify_kar_dossier_v5",
     "verify_kar_v5",
     "Pack",
