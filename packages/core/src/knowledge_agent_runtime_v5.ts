@@ -206,7 +206,11 @@ export async function executeKnowledgeAgentRunV1(
     maxSteps > 1000
   )
     throw new Error('V5 agent execution maxSteps must be between 1 and 1000.');
-  const now = (rawNow as (() => number) | undefined) ?? (() => Date.now());
+  // Another machine may have stamped the run a little ahead of this clock, and
+  // the system clock can step back during a step. Run events must not go back.
+  const now =
+    (rawNow as (() => number) | undefined) ??
+    (() => Math.max(Date.now(), run.updatedAt));
   const executeTool = rawExecuteTool as
     ((call: ToolCallV1) => ToolResultV1 | Promise<ToolResultV1>) | undefined;
   const persist = rawPersist as
