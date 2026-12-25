@@ -114,7 +114,13 @@ export function verifyKnoloReceiptBundleV1(
     byteSha256 !== parsed.pack.byteSha256 ||
     byteSha256 !== parsed.receiptByteSha256
   ) {
-    throw new Error('Receipt bundle pack byte digest mismatch.');
+    throw new Error(
+      `Receipt bundle pack byte digest mismatch. ${
+        parsed.pack.byteSha256 === parsed.receiptByteSha256
+          ? `The bundle is for ${packName(parsed)}, and this image has the SHA-256 ${byteSha256}.`
+          : pinsDiffer('byteSha256', parsed)
+      }`
+    );
   }
   verifyKnowledgeImageV5(bytes);
   const mounted = mountKnowledgeImageV5(bytes);
@@ -122,10 +128,18 @@ export function verifyKnoloReceiptBundleV1(
     mounted.stateRoot !== parsed.pack.stateRoot ||
     mounted.stateRoot !== parsed.receiptStateRoot
   ) {
-    throw new Error('Receipt bundle state root mismatch.');
+    throw new Error(
+      `Receipt bundle state root mismatch. ${
+        parsed.pack.stateRoot === parsed.receiptStateRoot
+          ? `The bundle has ${parsed.pack.stateRoot}, and this image has ${mounted.stateRoot}.`
+          : pinsDiffer('stateRoot', parsed)
+      }`
+    );
   }
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
-    throw new Error('Receipt bundle policy root mismatch.');
+    throw new Error(
+      'Receipt bundle policy root mismatch. The policy in the bundle is not the policy of this image.'
+    );
   }
   if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
     return verifyQuery(parsed, mounted);
@@ -198,7 +212,9 @@ function verifyQuery(
     JSON.stringify(canonicalizeJson(expected)) !==
     JSON.stringify(canonicalizeJson(authorizationRecord))
   ) {
-    throw new Error('Receipt bundle authorization mismatch.');
+    throw new Error(
+      `Receipt bundle authorization mismatch. ${authorizationProblem(expected, authorizationRecord)}`
+    );
   }
   checkQueryExtras(receipt, image, expected, queryResult);
   return {
@@ -213,6 +229,41 @@ function verifyQuery(
     integrity: 'record-and-replay',
     decision: expected.decision,
   };
+}
+
+/** The image that a bundle was made for, as its pack pin names it. */
+function packName({ pack }: ParsedBundle): string {
+  const reference = own(pack, 'reference') ? pack.reference : undefined;
+  const digest = `the image with the SHA-256 ${pack.byteSha256}`;
+  // PACK_REF allows any version text, so a long or odd one is left out.
+  return reference !== undefined && /^[\w./@+-]{1,200}$/.test(reference)
+    ? `${reference}, ${digest}`
+    : digest;
+}
+
+/** Both pins name the same image, so they only differ after an edit. */
+function pinsDiffer(
+  field: 'byteSha256' | 'stateRoot',
+  bundle: ParsedBundle
+): string {
+  const receiptPin =
+    field === 'byteSha256' ? bundle.receiptByteSha256 : bundle.receiptStateRoot;
+  return `pack.${field} is ${bundle.pack[field]}, but receipt.${field} is ${receiptPin}.`;
+}
+
+/** The first field of the authorization that a replay does not confirm. */
+function authorizationProblem(
+  expected: KnowledgeAuthorizationResultV1,
+  actual: Record<string, unknown>
+): string {
+  const text = (value: unknown) => JSON.stringify(canonicalizeJson(value));
+  for (const [key, value] of Object.entries(expected)) {
+    if (!own(actual, key) || actual[key] === undefined)
+      return `The receipt has no authorization.${key}.`;
+    if (text(value) !== text(actual[key]))
+      return `The replay gives another authorization.${key}.`;
+  }
+  return 'authorization has a field that the replay does not give.';
 }
 
 function verifyEvidence(
@@ -309,12 +360,16 @@ function parseBundle(value: unknown): ParsedBundle {
   const byteSha256 = stringField(pack, 'byteSha256', 'Receipt bundle pack');
   const stateRoot = stringField(pack, 'stateRoot', 'Receipt bundle pack');
   if (!HEX_64.test(byteSha256) || !STATE_ROOT.test(stateRoot)) {
-    throw new Error('Receipt bundle pack pin is invalid.');
+    throw new Error(
+      `Receipt bundle pack pin is invalid. ${pinProblem('pack', byteSha256)}`
+    );
   }
   if (own(pack, 'reference') && pack.reference !== undefined) {
     const reference = stringField(pack, 'reference', 'Receipt bundle pack');
     if (!PACK_REF.test(reference)) {
-      throw new Error('Receipt bundle pack reference is invalid.');
+      throw new Error(
+        'Receipt bundle pack reference is invalid. It must be publisher/slug@version.'
+      );
     }
   }
   const principal = stringField(bundle, 'principal', 'Receipt bundle');
@@ -351,7 +406,9 @@ function parseBundle(value: unknown): ParsedBundle {
   const receiptByteSha256 = stringField(receipt, 'byteSha256', 'Receipt');
   const receiptStateRoot = stringField(receipt, 'stateRoot', 'Receipt');
   if (!HEX_64.test(receiptByteSha256) || !STATE_ROOT.test(receiptStateRoot)) {
-    throw new Error('Receipt image pin is invalid.');
+    throw new Error(
+      `Receipt image pin is invalid. ${pinProblem('receipt', receiptByteSha256)}`
+    );
   }
   if (
     own(receipt, 'match') &&
@@ -370,6 +427,12 @@ function parseBundle(value: unknown): ParsedBundle {
     receiptByteSha256,
     receiptStateRoot,
   };
+}
+
+function pinProblem(owner: 'pack' | 'receipt', byteSha256: string): string {
+  return HEX_64.test(byteSha256)
+    ? `${owner}.stateRoot must be sha256- and 64 lowercase hex digits.`
+    : `${owner}.byteSha256 must be 64 lowercase hex digits.`;
 }
 
 function parseRedacted(value: unknown): boolean {
@@ -391,11 +454,16 @@ function checkQueryExtras(
   checkQueryText(receipt, queryResult);
   checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
   if (own(receipt, 'hitCount') && receipt.hitCount !== undefined) {
-    if (
-      !isNonNegativeSafeInt(receipt.hitCount) ||
-      receipt.hitCount !== authorization.allowedHits.length
-    ) {
-      throw new Error('Receipt bundle hit count mismatch.');
+    const allowed = authorization.allowedHits.length;
+    if (!isNonNegativeSafeInt(receipt.hitCount)) {
+      throw new Error(
+        'Receipt bundle hit count mismatch. hitCount must be a whole number of 0 or more.'
+      );
+    }
+    if (receipt.hitCount !== allowed) {
+      throw new Error(
+        `Receipt bundle hit count mismatch. hitCount is ${receipt.hitCount}, and the policy allows ${allowed}.`
+      );
     }
   }
   if (
@@ -403,7 +471,9 @@ function checkQueryExtras(
     receipt.durationMs !== undefined &&
     !isNonNegativeSafeInt(receipt.durationMs)
   ) {
-    throw new Error('Receipt bundle duration is invalid.');
+    throw new Error(
+      'Receipt bundle duration is invalid. durationMs must be a whole number of 0 or more.'
+    );
   }
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
@@ -418,16 +488,23 @@ function checkQueryExtras(
     const objectId = stringField(span, 'objectId', 'Query receipt span');
     const start = own(span, 'start') ? span.start : undefined;
     const end = own(span, 'end') ? span.end : undefined;
-    if (
-      !authorization.allowedHits.some((hit) => hit.objectId === objectId) ||
-      !isNonNegativeSafeInt(start) ||
-      !isNonNegativeSafeInt(end)
-    ) {
-      throw new Error('Receipt bundle returned an unauthorized object.');
+    if (!authorization.allowedHits.some((hit) => hit.objectId === objectId)) {
+      throw new Error(
+        `Receipt bundle returned an unauthorized object. returned[${index}].objectId is not in the allowed hits of the receipt.`
+      );
+    }
+    if (!isNonNegativeSafeInt(start) || !isNonNegativeSafeInt(end)) {
+      throw new Error(
+        `Receipt bundle returned an unauthorized object. returned[${index}].start and end must be whole numbers of 0 or more.`
+      );
     }
     const object = image.objects.find((candidate) => candidate.id === objectId);
     if (!object || end < start || end > object.bytes.length) {
-      throw new Error('Receipt bundle evidence range is invalid.');
+      throw new Error(
+        `Receipt bundle evidence range is invalid. returned[${index}] is ${start} to ${end}${
+          object ? `, and the object has ${object.bytes.length} bytes` : ''
+        }.`
+      );
     }
   }
 }
@@ -455,7 +532,11 @@ function checkQueryText(
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
   for (const term of terms) {
     if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
-      throw new Error('Receipt bundle query text does not match its plan.');
+      const shown =
+        term.text.length > 80 ? `${term.text.slice(0, 80)}…` : term.text;
+      throw new Error(
+        `Receipt bundle query text does not match its plan. The plan searched for ${JSON.stringify(shown)}, which the text does not have.`
+      );
     }
   }
 }
@@ -480,15 +561,20 @@ function checkQueryMatch(
   const textQuery = queryResult.plan.textQuery;
   if (textQuery) {
     const none = queryResult.hits.length === 0 || textQuery.terms.length === 0;
-    if (match !== (none ? 'none' : textQuery.mode)) {
-      throw new Error('Receipt bundle match does not agree with its result.');
+    const expected = none ? 'none' : textQuery.mode;
+    if (match !== expected) {
+      throw new Error(
+        `Receipt bundle match does not agree with its result. match is ${match}, and the result gives ${expected}.`
+      );
     }
     return;
   }
   const hitCount = own(receipt, 'hitCount') ? receipt.hitCount : undefined;
   const count = typeof hitCount === 'number' ? hitCount : allowedHitCount;
   if ((match === 'none') !== (count === 0)) {
-    throw new Error('Receipt bundle match does not agree with its result.');
+    throw new Error(
+      `Receipt bundle match does not agree with its result. match is ${match}, and the hit count is ${count}.`
+    );
   }
 }
 
