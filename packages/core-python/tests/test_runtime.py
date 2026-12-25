@@ -209,6 +209,33 @@ def test_rejects_legacy_pack_with_mismatched_block_count():
         mount_pack_from_bytes(payload)
 
 
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [123],
+        [None],
+        ["alpha", {"text": "alpha"}],
+        [{"text": 123}],
+        [{"heading": "Alpha"}],
+        [{"text": "alpha", "heading": 42}],
+        [{"text": "alpha", "docId": 42}],
+        [{"text": "alpha", "namespace": 42}],
+        [{"text": "alpha", "len": "1"}],
+        [{"text": "alpha", "len": -1}],
+        [{"text": "alpha", "len": True}],
+    ],
+)
+def test_rejects_legacy_pack_with_malformed_blocks(blocks):
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 1, "blocks": len(blocks), "terms": 1}},
+        [["alpha", 1]],
+        [1, 1, 1, 0, 0],
+        blocks,
+    )
+    with pytest.raises(InvalidPackError, match="block"):
+        mount_pack_from_bytes(payload)
+
+
 def test_rejects_legacy_pack_postings_above_safety_limit():
     meta_bytes = json.dumps({"version": 3, "stats": {"docs": 0, "blocks": 0, "terms": 0}}).encode("utf-8")
     lex_bytes = b"[]"

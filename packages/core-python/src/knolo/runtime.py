@@ -349,26 +349,28 @@ def _parse_blocks(payload: Any) -> tuple[tuple[str, ...], tuple[str | None, ...]
     namespaces: list[str | None] = []
     lengths: list[int] = []
 
+    string_blocks = bool(payload) and isinstance(payload[0], str)
     for item in payload:
-        if isinstance(item, str):
+        if string_blocks:
+            if not isinstance(item, str):
+                raise InvalidPackError("blocks entries must be strings")
             text = item
             heading = None
             doc_id = None
             namespace = None
             length = None
         elif isinstance(item, dict):
-            text_value = item.get("text", "")
-            text = text_value if isinstance(text_value, str) else ""
-            heading = _optional_str(item.get("heading"))
-            doc_id = _optional_str(item.get("docId"))
-            namespace = _optional_str(item.get("namespace"))
+            text = item.get("text")
+            if not isinstance(text, str):
+                raise InvalidPackError("block text must be a string")
+            heading = _optional_str(item.get("heading"), "block heading")
+            doc_id = _optional_str(item.get("docId"), "block docId")
+            namespace = _optional_str(item.get("namespace"), "block namespace")
             length = _optional_int(item.get("len"), minimum=0)
+            if "len" in item and length is None:
+                raise InvalidPackError("block len must be a non-negative integer")
         else:
-            text = "" if item is None else str(item)
-            heading = None
-            doc_id = None
-            namespace = None
-            length = None
+            raise InvalidPackError("blocks entries must be strings or objects")
 
         if length is None:
             length = len(tokenize(text))
@@ -429,8 +431,10 @@ def _read_u32_array(view: memoryview, offset: int, length: int) -> list[int]:
     return values
 
 
-def _optional_str(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
+def _optional_str(value: Any, field_name: str) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    raise InvalidPackError(f"{field_name} must be a string or null")
 
 
 def _optional_int(value: Any, *, minimum: int | None = None) -> int | None:
