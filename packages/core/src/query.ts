@@ -69,11 +69,29 @@ export type QueryOptions = {
 
 export type QueryWithPlanResult = { hits: Hit[]; plan: RetrievalPlan };
 
+// Single canonicalization for required phrases, shared by plan recording
+// (queryWithPlan) and enforcement (query) so the plan always describes the
+// phrases actually enforced. Punctuation inside a quoted phrase normalizes
+// to token boundaries ("don't" -> ["don", "t"]); phrases that normalize to
+// no tokens enforce nothing and are dropped on both sides.
+function normalizeRequiredPhrases(q: string, opts: QueryOptions): string[][] {
+  const quoted = parsePhrases(q).map((seq) =>
+    seq
+      .map((t) => normalize(t))
+      .flatMap((s) => s.split(/\s+/))
+      .filter(Boolean)
+  );
+  const extra = (opts.requirePhrases ?? []).map((phrase) =>
+    tokenize(phrase).map((token) => token.term)
+  );
+  return [...quoted, ...extra].filter((arr) => arr.length > 0);
+}
+
 export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): QueryWithPlanResult {
   validateQueryOptions(opts);
   const namespace = normalizeNamespaceFilter(opts.namespace);
   const source = normalizeSourceFilter(opts.source);
-  const requiredPhrases = [...parsePhrases(q).map((seq) => seq.map(normalize)), ...(opts.requirePhrases ?? []).map((phrase) => tokenize(phrase).map((token) => token.term))];
+  const requiredPhrases = normalizeRequiredPhrases(q, opts);
   const plan = createRetrievalPlan({
     version: 'retrieval-v4.0',
     analyzer: pack.meta.analyzer ? { id: pack.meta.analyzer.id, digest: pack.meta.analyzer.digest } : undefined,
@@ -357,16 +375,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // --- Query parsing
   const normTokens = tokenize(graphQuery).map((t) => t.term);
 
-  // Normalize quoted phrases from q
-  const quotedRaw = parsePhrases(q);
-  const quoted = quotedRaw.map((seq) => seq.map((t) => normalize(t)).flatMap((s) => s.split(/\s+/)).filter(Boolean));
-
-  // Normalize requirePhrases the same way
-  const extraReq = (opts.requirePhrases ?? [])
-    .map((s) => tokenize(s).map((t) => t.term))
-    .filter((arr) => arr.length > 0);
-
-  const requiredPhrases: string[][] = [...quoted, ...extraReq];
+  // Required phrases, canonicalized exactly as the plan records them.
+  const requiredPhrases: string[][] = normalizeRequiredPhrases(q, opts);
 
   const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
   const sourceFilter = normalizeSourceFilter(opts.source);
@@ -458,13 +468,6 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     source: sourceFilter,
     requiredPhrases,
   });
-  if (requiredPhrases.length === 0 && quoted.length > 0) {
-    for (const [bid, data] of candidates) {
-      const text = pack.blocks[bid] || "";
-      data.hasPhrase = quoted.some((seq) => containsPhrase(text, seq));
-    }
-  }
-
   // If still nothing, bail early
   if (candidates.size === 0) return [];
 
