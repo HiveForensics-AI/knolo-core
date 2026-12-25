@@ -261,6 +261,19 @@ export async function executeKnowledgeSyncHostDeploymentV5(
           { requestId: options.request.requestId, peerId: peer.peerId },
           checkpoint
         );
+      } else if (
+        checkpoint &&
+        checkpoint.offset > 0 &&
+        !isReplayStoreError(error)
+      ) {
+        checkpoint = {
+          requestId: options.request.requestId,
+          offset: 0,
+        };
+        await options.checkpointStore?.save(
+          { requestId: options.request.requestId, peerId: peer.peerId },
+          checkpoint
+        );
       }
       if (attempt < maxAttempts && !isReplayStoreError(error)) {
         await options.monitor?.({
