@@ -1,7 +1,7 @@
 import { resolveAnchor } from './anchor.js';
 import { canonicalize } from './canonicalize.js';
 import { closeFrontiers } from './closure.js';
-import { coversPlan } from './cover.js';
+import { coversPlan, floorMicros } from './cover.js';
 import { evaluateBound } from './evaluate.js';
 import { validatePlan } from './plan.js';
 import type { KarSession } from './session.js';
@@ -220,17 +220,24 @@ function buildExplanation(
     });
   }
 
+  const unmet =
+    certificate.status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS'
+      ? unmetFrontiers(certificate, plan, admissions, session?.texts)
+      : [];
   const abstention =
     certificate.status === 'SATISFIED'
       ? null
       : {
           status: certificate.status,
-          reason: abstentionReason(certificate),
+          reason: abstentionReason(certificate, unmet),
         };
   const bound =
     certificate.status === 'CLOSURE_BOUND_EXCEEDED' ||
     certificate.status === 'SEARCH_BOUND_EXCEEDED'
-      ? { code: certificate.status, reason: abstentionReason(certificate) }
+      ? {
+          code: certificate.status,
+          reason: abstentionReason(certificate, unmet),
+        }
       : null;
 
   const explanation: KarExplanation = {
@@ -490,13 +497,45 @@ function groundingLine(plan: Plan | null): string | null {
   return `grounding recompute ${plan.anchor.procedure}`;
 }
 
-function abstentionReason(certificate: KarResult): string {
-  const status = certificate.status;
-  if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS') {
-    const unmet = FRONTIERS.filter((frontier) => {
+/**
+ * Frontiers whose floor the evidence misses. An unsatisfied decision records
+ * covered 0 on every frontier, so its pairs cannot tell which one fell short.
+ */
+function unmetFrontiers(
+  certificate: KarResult,
+  plan: Plan | null,
+  admissions: ReturnType<typeof admissionsFor>,
+  texts: ReadonlyMap<string, string> | undefined
+): Frontier[] {
+  if (!plan || !admissions || !texts) {
+    return FRONTIERS.filter((frontier) => {
       const pair = certificate.decision.coverage[frontier];
       return pair.required > 0 && pair.covered < pair.required;
     });
+  }
+  // A frontier without requirements passes any floor, so it is never missed.
+  const needed = FRONTIERS.filter(
+    (frontier) =>
+      certificate.decision.coverage[frontier].required > 0 &&
+      (floorMicros(plan.floors[frontier]) ?? 0) > 0
+  );
+  const short = needed.filter((frontier) => {
+    const floors = { F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' };
+    floors[frontier] = plan.floors[frontier];
+    return !coversPlan(
+      { ...plan, floors },
+      admissions,
+      texts,
+      certificate.frontiers[frontier]
+    );
+  });
+  // Every floor is reachable alone, so no set within the bound reaches them all.
+  return short.length > 0 ? short : needed;
+}
+
+function abstentionReason(certificate: KarResult, unmet: Frontier[]): string {
+  const status = certificate.status;
+  if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS') {
     const populated = FRONTIERS.filter(
       (frontier) => certificate.frontiers[frontier].length > 0
     );
