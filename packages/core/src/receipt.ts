@@ -218,6 +218,13 @@ export function packDigest(pack: Pack): string {
     chunks: pack.chunks ?? [],
     lexicon: Array.from(pack.lexicon.entries()),
     postings: Array.from(pack.postings),
+    // query() prefers the VQF lexical index over the legacy postings when
+    // one is attached, so it is a retrieval input like the postings.
+    // Omit the field when absent so digests of packs without an index
+    // stay unchanged.
+    ...(pack.vqfLexicalIndex
+      ? { vqfLexicalIndex: Array.from(pack.vqfLexicalIndex) }
+      : {}),
     semantic: pack.semantic
       ? {
           ...pack.semantic,
