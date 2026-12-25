@@ -510,16 +510,16 @@ function applicable(
 ): boolean {
   const meta = isPlainRecord(object.meta) ? object.meta : {};
   if (policy.asOf) {
-    const asOf = Date.parse(policy.asOf);
+    const asOf = parseIsoDateOrDateTime(policy.asOf);
     if (!Number.isFinite(asOf)) return false;
     if (hasOwn(meta, 'validFrom') && meta.validFrom !== undefined) {
       if (!isValidIsoDateOrDateTime(meta.validFrom)) return false;
-      const validFrom = Date.parse(meta.validFrom);
+      const validFrom = parseIsoDateOrDateTime(meta.validFrom);
       if (!Number.isFinite(validFrom) || validFrom > asOf) return false;
     }
     if (hasOwn(meta, 'validUntil') && meta.validUntil !== undefined) {
       if (!isValidIsoDateOrDateTime(meta.validUntil)) return false;
-      const validUntil = Date.parse(meta.validUntil);
+      const validUntil = parseIsoDateOrDateTime(meta.validUntil);
       if (!Number.isFinite(validUntil) || validUntil < asOf) return false;
     }
   }
@@ -580,9 +580,18 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 function isValidIsoDateOrDateTime(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value);
-  if (!match) return false;
+  return Number.isFinite(parseIsoDateOrDateTime(value));
+}
+
+// Date.parse reads a date-only value as UTC but a date-time without an
+// offset as host-local time, so the same request could decide differently
+// (and certify a different root) depending on the machine's time zone.
+// Read naive date-times as UTC, matching the date-only form; values with
+// an explicit offset keep their meaning.
+function parseIsoDateOrDateTime(value: unknown): number {
+  if (typeof value !== 'string') return Number.NaN;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/u.exec(value);
+  if (!match) return Number.NaN;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -592,6 +601,8 @@ function isValidIsoDateOrDateTime(value: unknown): value is string {
     calendar.getUTCMonth() + 1 !== month ||
     calendar.getUTCDate() !== day
   )
-    return false;
-  return Number.isFinite(Date.parse(value));
+    return Number.NaN;
+  if (match[4] === undefined) return Date.parse(value);
+  const hasOffset = /(?:[zZ]|[+-]\d{2}:?\d{2})$/u.test(value);
+  return Date.parse(hasOffset ? value : `${value}Z`);
 }
