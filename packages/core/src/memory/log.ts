@@ -89,6 +89,7 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         actor: op.actor,
         ts: op.ts,
       });
+      if (tombstones.has(memory.id)) continue;
       const mergedLabels = mergeLabels(
         memory.labels,
         addedLabels.get(memory.id)
@@ -391,20 +392,32 @@ function mergeLinks(
 }
 
 function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
+  const relation = normalizeMemoryKind(op.relation);
+  if (!relation) {
+    throw new Error('Memory link relation must be a non-empty string.');
+  }
+  let confidence: number | undefined;
+  if (op.confidence !== undefined) {
+    if (typeof op.confidence !== 'number' || !Number.isFinite(op.confidence)) {
+      throw new Error('Memory link confidence must be a finite number.');
+    }
+    const clamped = clamp01(op.confidence);
+    confidence = clamped === 0 ? 0 : clamped;
+  }
   return {
     version: 1,
     id: createMemoryId({
       kind: 'link',
-      text: [op.from, op.relation, op.to, op.confidence ?? ''].join('\u0001'),
+      text: [op.from, relation, op.to, confidence ?? ''].join('\u0001'),
       ts: op.ts,
       actor: op.actor,
     }),
     from: op.from,
     to: op.to,
-    relation: op.relation,
+    relation,
     ts: op.ts,
     actor: op.actor,
-    confidence: op.confidence,
+    confidence,
   };
 }
 
