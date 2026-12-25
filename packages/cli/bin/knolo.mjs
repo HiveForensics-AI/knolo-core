@@ -21,6 +21,7 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
 import { createRequire } from 'node:module';
+import { locatePack } from './installed-pack.mjs';
 import {
   isHubAddInvocation,
   runHubAdd,
@@ -275,7 +276,7 @@ Run "knolo <command> --help" for command details.`);
 function printCommandHelp(command) {
   const help = {
     init: 'Usage: knolo init',
-    add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]',
+    add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]\n\nThe commands query, inspect, verify, explain, diff, migrate, and v5 take the name of an installed pack in place of a file: knolo query "<question>" --pack <publisher>/<slug>.',
     mount:
       'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nAdds one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
     search: `Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]
@@ -1111,7 +1112,7 @@ async function cmdQuery(core, args) {
   const config = existsSync(path.resolve(process.cwd(), CONFIG_FILE))
     ? readConfig()
     : DEFAULT_CONFIG;
-  const packPath = path.resolve(process.cwd(), opts.pack || config.output.path);
+  const packPath = await locatePack(opts.pack || config.output.path);
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
@@ -1263,10 +1264,7 @@ function parsePackCommandArgs(args, command) {
 
 async function cmdInspect(core, args) {
   const { positional } = parsePackCommandArgs(args, 'inspect');
-  const packPath = path.resolve(
-    process.cwd(),
-    positional[0] || 'dist/knowledge.knolo'
-  );
+  const packPath = await locatePack(positional[0] || 'dist/knowledge.knolo');
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
@@ -1308,10 +1306,7 @@ async function cmdInspect(core, args) {
 
 async function cmdVerify(core, args) {
   const { positional } = parsePackCommandArgs(args, 'verify');
-  const packPath = path.resolve(
-    process.cwd(),
-    positional[0] || 'dist/knowledge.knolo'
-  );
+  const packPath = await locatePack(positional[0] || 'dist/knowledge.knolo');
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
@@ -1360,7 +1355,7 @@ async function cmdMigrate(core, args) {
     );
   if (String(flags.to || '4') !== '4')
     throw createError('Only migration to format 4 is currently supported.');
-  const inputPath = path.resolve(process.cwd(), input);
+  const inputPath = await locatePack(input);
   if (!existsSync(inputPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), inputPath)}.`
@@ -1391,7 +1386,7 @@ async function cmdExplain(core, args) {
     throw createError(
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
     );
-  const packPath = path.resolve(process.cwd(), flags.pack);
+  const packPath = await locatePack(flags.pack);
   const receipt = JSON.parse(
     readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
   );
@@ -1457,9 +1452,7 @@ async function cmdDiff(core, args) {
   if (positional.length < 2)
     throw createError('Usage: knolo diff <pack-a.knolo> <pack-b.knolo>');
   const load = async (file) => {
-    const bytes = Uint8Array.from(
-      readFileSync(path.resolve(process.cwd(), file))
-    );
+    const bytes = Uint8Array.from(readFileSync(await locatePack(file)));
     return { bytes, pack: await mountPackFromBytes(core, bytes) };
   };
   const a = await load(positional[0]);
@@ -1540,8 +1533,7 @@ async function cmdV5(core, args) {
     subcommand
   );
   if (subcommand === 'query') {
-    const imagePath = path.resolve(
-      process.cwd(),
+    const imagePath = await locatePack(
       flags.image || positional[0] || 'dist/knowledge.v5'
     );
     if (!existsSync(imagePath))
@@ -1560,8 +1552,7 @@ async function cmdV5(core, args) {
       throw createError('V5 query requires a V5 Knowledge Image input.');
     return await cmdQueryV5(core, bytes, imagePath, expression, flags);
   }
-  const imagePath = path.resolve(
-    process.cwd(),
+  const imagePath = await locatePack(
     flags.image || positional[0] || 'dist/knowledge.v5'
   );
   if (!existsSync(imagePath))
