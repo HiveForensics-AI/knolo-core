@@ -9,6 +9,8 @@ px4_msgs/msg/VehicleStatus and px4_msgs/msg/BatteryStatus reuse extract_ulog
 field rules. Event time is the bag timestamp in microseconds, not a timestamp
 inside the message. mavros_msgs/msg/State maps armed, inverts connected so a
 lost link is the active flag, and tokenizes mode. A mode name is not a failsafe.
+Each topic is read on its own, so two vehicles or two batteries in one bag do
+not change each other. The events do not name the topic.
 Every other message type is ignored, including IMU, image, and point cloud.
 Those connections are not deserialized and their definitions are not loaded.
 
@@ -93,6 +95,7 @@ def read_bag(path: Path) -> list[dict]:
             message = typestore.deserialize_cdr(raw, connection.msgtype)
             records.append({
                 "msgtype": connection.msgtype,
+                "topic": connection.topic,
                 "timestamp_ns": int(timestamp),
                 "msg": message,
             })
@@ -152,25 +155,25 @@ def definition_map(connection, message_format, get_types_from_msg, get_types_fro
 
 def collect(records) -> list[dict]:
     """Select events from bag records. Records may carry fields or a message object."""
-    status_rows = []
-    battery_rows = []
-    mavros_rows = []
+    # An event is a change on one topic. Two vehicles, or the batteries of one
+    # vehicle, publish on different topics in the same bag.
+    status_topics = {}
+    battery_topics = {}
+    mavros_topics = {}
+    topics = {STATUS_TYPE: status_topics, BATTERY_TYPE: battery_topics, MAVROS_TYPE: mavros_topics}
     for record in records:
-        msgtype = record.get("msgtype")
+        found = topics.get(record.get("msgtype"))
+        if found is None:
+            continue
         timestamp = bag_us(record.get("timestamp_ns", 0))
-        fields = record_fields(record)
-        if msgtype == STATUS_TYPE:
-            status_rows.append((timestamp, fields))
-        elif msgtype == BATTERY_TYPE:
-            battery_rows.append((timestamp, fields))
-        elif msgtype == MAVROS_TYPE:
-            mavros_rows.append((timestamp, fields))
+        found.setdefault(record.get("topic"), []).append((timestamp, record_fields(record)))
     events = []
-    if status_rows:
-        events.extend(extract_ulog.collect(status_log(status_rows)))
-    if battery_rows:
-        events.extend(extract_ulog.collect(battery_log(battery_rows)))
-    events.extend(mavros_events(mavros_rows))
+    for rows in status_topics.values():
+        events.extend(extract_ulog.collect(status_log(rows)))
+    for rows in battery_topics.values():
+        events.extend(extract_ulog.collect(battery_log(rows)))
+    for rows in mavros_topics.values():
+        events.extend(mavros_events(rows))
     return events
 
 
