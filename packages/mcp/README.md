@@ -350,6 +350,10 @@ default is 60000 and the maximum is 600000. The hook is omitted by default.
 `knolo_get` and `knolo_verify` refresh installed files without running it.
 The in-memory `createKnoloMcp()` API does not run this hook.
 
+The server reads the config file before each search and status call. It
+reuses the last validated config only when the file bytes are identical.
+This does not skip the hook or the refresh that follows it.
+
 The server runs the command, then refreshes the installed image and config
 using the same pin checks described above. The command must update the image
 and its matching pins in the MCP config. Its stdout and stderr are discarded.
