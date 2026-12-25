@@ -11,6 +11,7 @@ import { CodeImageError } from './errors.js';
 import {
   PYTHON_CHUNKER,
   GO_CHUNKER,
+  JAVA_CHUNKER,
   RUST_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,
@@ -61,6 +62,7 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
       PYTHON_CHUNKER,
       RUST_CHUNKER,
       GO_CHUNKER,
+      JAVA_CHUNKER,
       typescriptChunkerId(),
     ].sort(),
     ...(skipped.length > 0 ? { skipped } : {}),

@@ -3,6 +3,7 @@ import {
   maskSource,
   quotedEnd,
   signatureText,
+  skipSpace,
   type LiteralReader,
   type MaskedSource,
   type Range,
@@ -99,12 +100,6 @@ export function scanGoItems(text: string): SourceItem[] {
 
 function isExported(name: string): boolean {
   return /^\p{Lu}/u.test(name);
-}
-
-function skipSpace(code: string, from: number): number {
-  let index = from;
-  while (index < code.length && /\s/u.test(code[index] ?? '')) index += 1;
-  return index;
 }
 
 /** The parentheses of `type (..)`, `const (..)`, or `var (..)`. */

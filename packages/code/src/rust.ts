@@ -3,6 +3,7 @@ import {
   maskSource,
   quotedEnd,
   signatureText,
+  skipSpace,
   type LiteralReader,
   type MaskedSource,
   type Range,
@@ -124,12 +125,6 @@ function attributeReader({ text, code, comments }: MaskedSource) {
     const doc = docs[nextDoc]?.start ?? Infinity;
     return { start: Math.min(start, doc), head };
   };
-}
-
-function skipSpace(code: string, from: number): number {
-  let index = from;
-  while (index < code.length && /\s/u.test(code[index] ?? '')) index += 1;
-  return index;
 }
 
 /** Find the `;` or the block that ends an item, after its name. */

@@ -4,6 +4,7 @@ import ts from 'typescript';
 import type { SourceItem } from './braces.js';
 import { CodeImageError } from './errors.js';
 import { scanGoItems } from './go.js';
+import { scanJavaItems } from './java.js';
 import { scanRustItems } from './rust.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -12,6 +13,7 @@ export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
 export const RUST_CHUNKER = 'rust-scan-v1';
 export const GO_CHUNKER = 'go-scan-v1';
+export const JAVA_CHUNKER = 'java-scan-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -23,6 +25,7 @@ const SOURCE_EXTENSIONS = new Set([
   '.py',
   '.rs',
   '.go',
+  '.java',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -75,7 +78,7 @@ export async function scanWorkspace(
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, Python, Rust, or Go files were found.'
+      'No TypeScript, JavaScript, Python, Rust, Go, or Java files were found.'
     );
   }
   let firstSkip: CodeImageError | undefined;
@@ -241,6 +244,8 @@ function scanFile(filePath: string, text: string): CodeChunk[] {
       return itemChunks(filePath, text, scanRustItems(text));
     case '.go':
       return itemChunks(filePath, text, scanGoItems(text));
+    case '.java':
+      return itemChunks(filePath, text, scanJavaItems(text));
     default:
       return scanTypeScript(filePath, text);
   }

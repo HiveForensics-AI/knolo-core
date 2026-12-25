@@ -5,6 +5,7 @@ export {
   MAX_FILE_BYTES,
   PYTHON_CHUNKER,
   GO_CHUNKER,
+  JAVA_CHUNKER,
   RUST_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,

@@ -73,6 +73,13 @@ export function closingEnd(code: string, open: number): number {
   return code.length;
 }
 
+/** The index of the next character that is not a space. */
+export function skipSpace(code: string, from: number): number {
+  let index = from;
+  while (index < code.length && /\s/u.test(code[index] ?? '')) index += 1;
+  return index;
+}
+
 /** The text of a declaration without function bodies and comments. */
 export function signatureText(
   source: MaskedSource,

@@ -1,6 +1,6 @@
 # Code image
 
-`@knolo/code` builds a local V4 `.knolo` pack from TypeScript, JavaScript, Python, Rust, and Go files. Grok Build installs it as the `knolo-code` plugin:
+`@knolo/code` builds a local V4 `.knolo` pack from TypeScript, JavaScript, Python, Rust, Go, and Java files. Grok Build installs it as the `knolo-code` plugin:
 
 ```bash
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-code --trust

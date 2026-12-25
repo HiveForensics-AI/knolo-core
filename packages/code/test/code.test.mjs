@@ -644,6 +644,81 @@ test('go code in a vendor directory is left out', async () => {
   );
 });
 
+test('java declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('Cart.java', [
+    'package shop;', // 1
+    'import java.util.*;',
+    '',
+    '/** Holds the items. */',
+    '@Entity(name = "}") // the table', // 5
+    'public final class Cart<T extends Item> implements Iterable<T> {',
+    '    static final int[] SIZES = { 1, 2 }, NONE = {};',
+    '    private final Comparator<T> order = new Comparator<>() {',
+    '        public int compare(T a, T b) { return 0; }',
+    '    };', // 10
+    "    char open = '{', quote = '\\'';",
+    '    static { check("Cart"); }',
+    '',
+    '    /** Makes an empty cart. */',
+    '    // Used by the tests.', // 15
+    '    public Cart() {}',
+    '',
+    '    /* Not a doc comment. */',
+    '    @Override',
+    '    public @Nullable(when = { 1 }) Map<String, T> find(String key) throws Missing {', // 20
+    '        class Local { void inner() {} }',
+    '        return null; // }',
+    '    }',
+    '    abstract <R> R[] map(Function<? super T, R> by);',
+    '    String help() { return """', // 25
+    '        "Use" \\""" }',
+    '        """; }',
+    '',
+    '    enum Status {',
+    '        OPEN { boolean done() { return false; } }, PAID(1);', // 30
+    '        Status(int... code) {}',
+    '    }',
+    '}',
+    '',
+    'record Price(int cents, @Min(0) int tax) {', // 35
+    '    Price { check(cents); }',
+    '}',
+    '@interface Route {',
+    '    String[] value() default { "/" };',
+    '}', // 40
+    '/// Finds things.',
+    '/// Fast.',
+    'sealed interface Finder permits A, B { default int limit() { return 5; } }',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Cart 4-33',
+    'class Finder 41-43',
+    'class Price 35-37',
+    'class Route 38-40',
+    'class Status 29-32',
+    'method Cart 14-16',
+    'method Price 36-36',
+    'method Status 31-31',
+    'method find 19-23',
+    'method help 25-27',
+    'method limit 43-43',
+    'method map 24-24',
+    'method value 39-39',
+  ]);
+  assert.match(structure, /^public Cart\(\)$/m);
+  assert.match(structure, /^ {8}OPEN , PAID\(1\);$/m);
+  assert.match(
+    structure,
+    /^ {4}abstract <R> R\[\] map\(Function<\? super T, R> by\);$/m
+  );
+  assert.match(structure, /^ {4}enum Status \{$/m);
+  assert.match(
+    structure,
+    /^ {4}private final Comparator<T> order = new Comparator<>\(\) ;$/m
+  );
+  assert.doesNotMatch(structure, /return|Holds|compare\(|Local|check/);
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
