@@ -59,6 +59,8 @@ const SUPPORTED_EXTENSIONS = new Set([
   '.epub',
   '.csv',
   '.tsv',
+  '.xlsx',
+  '.xlsm',
   '.txt',
   '.json',
 ]);
@@ -778,7 +780,7 @@ async function walkDir(dir) {
       out.push(...(await walkDir(full)));
     } else if (
       entry.isFile() &&
-      // Word makes a file such as "~$plan.docx" while plan.docx is open.
+      // Office makes a file such as "~$plan.docx" while plan.docx is open.
       !entry.name.startsWith('~$') &&
       SUPPORTED_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
     ) {
@@ -891,7 +893,7 @@ function buildDocsFromFiles(files, rootDir) {
     );
   }
   const fileCount = files.length - skipped.length;
-  // Each chapter of a book is a document, and so is each part of a long table.
+  // Each chapter of a book is a document. So is each sheet or part of a table.
   const parts = docs.length > fileCount ? ` as ${docs.length} documents` : '';
   return { docs, skipped, indexed: `${fileCount} files${parts}` };
 }

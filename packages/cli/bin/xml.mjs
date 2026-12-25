@@ -8,15 +8,21 @@ const MAX_DEPTH = 1000;
 /**
  * Parses XML into elements with a local `name`, its `namespace`, `attributes`
  * by local name, and `children`, which are elements and strings. Entities that
- * a document defines are not replaced.
+ * a document defines are not replaced. `take` gets each element when it is
+ * complete, and returns true to leave it out of the result. This keeps the
+ * memory small for long lists.
  */
-export function parseXml(bytes) {
+export function parseXml(bytes, take = () => false) {
   const xml = decodeXml(bytes);
   const root = { name: '', namespace: '', attributes: {}, children: [] };
   const open = [{ element: root, namespaces: new Map() }];
   let index = 0;
   const addText = (text) => {
     if (text) open.at(-1).element.children.push(text);
+  };
+  const close = () => {
+    const { element } = open.pop();
+    if (take(element)) open.at(-1).element.children.pop();
   };
   while (index < xml.length) {
     const start = xml.indexOf('<', index);
@@ -30,7 +36,7 @@ export function parseXml(bytes) {
     if (data) addText(data);
     if (token.startsWith('</')) {
       if (open.length === 1) throw new Error('XML element is not open.');
-      open.pop();
+      close();
     }
     if (!qualifiedName) continue;
     let { namespaces } = open.at(-1);
@@ -49,8 +55,9 @@ export function parseXml(bytes) {
     const namespace = namespaces.get(prefix) ?? '';
     const element = { name, namespace, attributes, children: [] };
     open.at(-1).element.children.push(element);
-    if (!selfClosing) open.push({ element, namespaces });
+    open.push({ element, namespaces });
     if (open.length > MAX_DEPTH) throw new Error('XML is nested too deeply.');
+    if (selfClosing) close();
   }
   if (open.length > 1) throw new Error('XML element is not closed.');
   return root;

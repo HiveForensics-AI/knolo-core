@@ -4,6 +4,7 @@ import { bookChapters, CopyProtectionError } from './book-text.mjs';
 import { csvParts } from './csv-text.mjs';
 import { fenced } from './fenced-code.mjs';
 import { decodeHtml, htmlText } from './html-text.mjs';
+import { workbookSheets } from './sheet-text.mjs';
 import { wordText } from './word-text.mjs';
 
 /**
@@ -23,6 +24,15 @@ export function readSourceDocuments(filePath, name) {
         heading,
         text: part.text,
       }));
+    case '.xlsx':
+    case '.xlsm':
+      return readOffice(content, name, 'Excel').flatMap((sheet) =>
+        sheet.parts.map(({ first, last, text }) => ({
+          id: `${name}#${sheet.name}${sheet.parts.length > 1 ? `!${first}:${last}` : ''}`,
+          heading: `${heading}: ${sheet.name}`,
+          text,
+        }))
+      );
     default:
       return [{ id: name, heading, text: readSourceText(content, name) }];
   }
@@ -34,7 +44,7 @@ function readSourceText(content, name) {
     case '.htm':
       return htmlText(decodeHtml(content));
     case '.docx':
-      return readWord(content, name);
+      return readOffice(content, name, 'Word');
     case '.ipynb':
       return notebookText(content.toString('utf8'), name);
     default:
@@ -42,17 +52,24 @@ function readSourceText(content, name) {
   }
 }
 
-function readWord(content, name) {
+const OFFICE = {
+  Word: { read: wordText, kind: 'Word document' },
+  Excel: { read: workbookSheets, kind: 'Excel workbook' },
+};
+
+function readOffice(content, name, app) {
+  const { read, kind } = OFFICE[app];
+  const extension = path.extname(name).toLowerCase();
   // Old Office files start like this, and so do files with a password.
   if (content.subarray(0, 4).toString('hex') === 'd0cf11e0')
     throw new Error(
-      `${name} has a password or is an old .doc file. Save it as .docx without a password, or remove it.`
+      `${name} has a password or is an old ${extension.slice(0, 4)} file. Save it as ${extension} without a password, or remove it.`
     );
   try {
-    return wordText(content);
+    return read(content);
   } catch {
     throw new Error(
-      `${name} is not a readable Word document. Save it again in Word, or remove it.`
+      `${name} is not a readable ${kind}. Save it again in ${app}, or remove it.`
     );
   }
 }

@@ -19,6 +19,8 @@ import { pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { csvParts } from '../bin/csv-text.mjs';
 import { htmlText } from '../bin/html-text.mjs';
+import { numberFormat } from '../bin/number-format.mjs';
+import { workbookSheets } from '../bin/sheet-text.mjs';
 import { wordText } from '../bin/word-text.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -3215,7 +3217,7 @@ app deploy \\
 });
 
 /** Writes a ZIP file. Text is compressed, except when `store` is true. */
-function zipFile(entries, { store = false } = {}) {
+function zipFile(entries, { store = false, zip64 = false } = {}) {
   const files = [];
   const directory = [];
   let offset = 0;
@@ -3237,12 +3239,25 @@ function zipFile(entries, { store = false } = {}) {
     ]);
     const place = Buffer.alloc(14);
     place.writeUInt32LE(offset, 10);
-    directory.push(
+    const extra = Buffer.alloc(zip64 ? 28 : 0);
+    const entry = Buffer.concat([
       Buffer.from('PK\x01\x02\x14\x00', 'latin1'),
       fields,
       place,
-      Buffer.from(name)
-    );
+      Buffer.from(name),
+    ]);
+    if (zip64) {
+      extra.writeUInt32LE(0x180001);
+      for (const [index, number] of [
+        content.length,
+        data.length,
+        offset,
+      ].entries())
+        extra.writeUInt32LE(number, 4 + 8 * index);
+      entry.writeUInt16LE(extra.length, 30);
+      entry.fill(0xff, 20, 28).fill(0xff, 42, 46);
+    }
+    directory.push(entry, extra);
     files.push(local);
     offset += local.length;
   }
@@ -3255,29 +3270,30 @@ function zipFile(entries, { store = false } = {}) {
   return Buffer.concat([...files, ...directory, end]);
 }
 
+/** Lists the parts that a part of an Office file refers to, as r0, r1, ... */
+function officeRelations(targets) {
+  const office = 'http://schemas.openxmlformats.org/officeDocument/2006';
+  return `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${targets
+    .map(
+      ([type, target], index) =>
+        `<Relationship Id="r${index}" Type="${office}/relationships/${type}" Target="${target}"/>`
+    )
+    .join('')}</Relationships>`;
+}
+
 /** Makes a Word document from the content of its parts. */
 function wordFile({ body, styles = '', numbering = '', notes = '' }, options) {
-  const office = 'http://schemas.openxmlformats.org/officeDocument/2006';
   const xml = (name, content) =>
     `<?xml version="1.0"?><w:${name} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${content}</w:${name}>`;
-  const relations = (targets) =>
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Object.entries(
-      targets
-    )
-      .map(
-        ([type, target], index) =>
-          `<Relationship Id="r${index}" Type="${office}/relationships/${type}" Target="${target}"/>`
-      )
-      .join('')}</Relationships>`;
   return zipFile(
     {
-      '_rels/.rels': relations({ officeDocument: '/word/main.xml' }),
+      '_rels/.rels': officeRelations([['officeDocument', '/word/main.xml']]),
       'word/main.xml': xml('document', `<w:body>${body}</w:body>`),
-      'word/_rels/main.xml.rels': relations({
-        styles: 'styles.xml',
-        numbering: 'numbering.xml',
-        footnotes: 'footnotes.xml',
-      }),
+      'word/_rels/main.xml.rels': officeRelations([
+        ['styles', 'styles.xml'],
+        ['numbering', 'numbering.xml'],
+        ['footnotes', 'footnotes.xml'],
+      ]),
       'word/styles.xml': xml('styles', styles),
       'word/numbering.xml': xml('numbering', numbering),
       'word/footnotes.xml': xml('footnotes', notes),
@@ -3589,6 +3605,199 @@ test('tables are read with the delimiter, quotes and encoding that they have', (
   ];
   const [, afterNotes] = csvParts(Buffer.from(notes.join('\n')));
   assert.match(afterNotes.text, /^Year \| Total\n\d+ \| 7\n/);
+});
+
+/** Makes an Excel workbook. Each sheet has a name and its rows. */
+function excelFile({ sheets, strings = '', styles = '', settings = '' }) {
+  const xml = (name, content) =>
+    `<?xml version="1.0"?><${name} xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${content}</${name}>`;
+  const files = {
+    '_rels/.rels': officeRelations([['officeDocument', 'xl/workbook.xml']]),
+    'xl/workbook.xml': xml(
+      'workbook',
+      `${settings}<sheets>${sheets
+        .map(
+          ({ name, state = '' }, index) =>
+            `<sheet name="${name}" sheetId="${index + 7}" ${state} r:id="r${index}"/>`
+        )
+        .join('')}</sheets>`
+    ),
+    'xl/_rels/workbook.xml.rels': officeRelations([
+      ...sheets.map(({ type = 'worksheet' }, index) => [
+        type,
+        `sheets/${index}.xml`,
+      ]),
+      ['sharedStrings', 'strings.xml'],
+      ['styles', '/xl/styles.xml'],
+    ]),
+    'xl/strings.xml': xml('sst', strings),
+    'xl/styles.xml': xml('styleSheet', styles),
+  };
+  for (const [index, { rows }] of sheets.entries())
+    files[`xl/sheets/${index}.xml`] = xml(
+      'worksheet',
+      `<sheetData>${rows}</sheetData>`
+    );
+  return files;
+}
+
+test('source text of an Excel workbook has the cells as they look', () => {
+  const files = excelFile({
+    strings:
+      '<si><t>Plan</t></si><si/><si><r><t>Price </t></r><r><rPr><b/></rPr><t>per &lt;seat&gt;</t></r><rPh sb="0" eb="1"><t>reading</t></rPh></si>',
+    styles: `<numFmts count="2"><numFmt numFmtId="0" formatCode=""/><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts>
+      <cellStyleXfs><xf numFmtId="9"/></cellStyleXfs>
+      <cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="14"/><xf numFmtId="999"/></cellXfs>`,
+    sheets: [
+      {
+        name: 'R&amp;D plans',
+        rows: `
+          <row r="2"><c r="B2" t="s"><v>0 </v></c><c r="C2" t="s"><v>2</v></c><c r="AA2" t="inlineStr"><is><t>Since</t></is></c></row>
+          <row r="3" spans="2:3"/>
+          <row r="5"><c r="B5" t="str"><f>A1&amp;"o"</f><v>Pro_x000D_\nTeam</v></c><c r="C5" s="1"><v>1234.5</v></c><c r="AA5" s="2"><v>45366</v></c></row>
+          <row r="6" hidden="1"><c r="C6" t="b"><v>1</v></c><c r="D6" s="1"/><c r="AA6" t="e"><v>#N/A</v></c></row>
+          <row><c/><c t="b"><v>true</v></c><c s="0"><v>0.30000000000000004</v></c><c r="AA7" s="3"><v>7</v></c></row>`,
+      },
+      { name: 'Notes', rows: '' },
+      {
+        name: 'Secret',
+        state: 'state="veryHidden"',
+        rows: '<row><c><v>1</v></c></row>',
+      },
+      { name: 'Chart', type: 'chartsheet', rows: '' },
+    ],
+  });
+  const text = `Plan | Price per <seat> | Since
+Pro Team | $1,234.50 | 2024-03-15
+ | TRUE | #N/A
+TRUE | 0.3 | 7`;
+  const sheets = [
+    { name: 'R&D plans', parts: [{ first: 2, last: 7, text }] },
+    { name: 'Notes', parts: [] },
+  ];
+  assert.deepEqual(workbookSheets(zipFile(files)), sheets);
+  assert.deepEqual(workbookSheets(zipFile(files, { zip64: true })), sheets);
+
+  // Some programs write the names of the files in this way.
+  const other = Object.entries(files).map(([name, content]) => [
+    name.replaceAll('/', '\\'),
+    content,
+  ]);
+  assert.deepEqual(workbookSheets(zipFile(Object.fromEntries(other))), sheets);
+
+  // Excel for the Mac counted the days from 1904.
+  const mac = excelFile({
+    settings: '<workbookPr date1904="1"/>',
+    styles: '<cellXfs><xf numFmtId="0"/><xf numFmtId="22"/></cellXfs>',
+    sheets: [{ name: 'A', rows: '<row><c s="1"><v>43904.75</v></c></row>' }],
+  });
+  const [{ parts }] = workbookSheets(zipFile(mac));
+  assert.equal(parts[0].text, '2024-03-15 18:00');
+});
+
+test('numbers and dates look like in Excel', () => {
+  for (const [code, ...cases] of [
+    ['General', [1234567, '1234567'], [-0.1 - 0.2, '-0.3']],
+    ['0.00', [1.005, '1.01'], [-2, '-2.00']],
+    ['#,##0', [1234567.5, '1,234,568'], [0, '0']],
+    ['#', [0, ''], [12, '12']],
+    ['0.0#%', [0.12345, '12.35%'], [0.5, '50.0%']],
+    ['0.0,,"M"', [12_345_678, '12.3M']],
+    ['00000', [742, '00742']],
+    ['0.00E+00', [12_345, '1.23E+04'], [0.05, '5.00E-02']],
+    ['# ?/?', [1.5, '1.5']],
+    ['#,##0\\ [$€-407];[Red]\\-#,##0\\ [$€-407]', [-1500, '-1,500 €']],
+    [
+      '_($* #,##0.0_);_($* (#,##0.0);_($* "-"??_);_(@_)',
+      [5, ' $5.0 '],
+      [-5, ' $(5.0)'],
+      [0, ' $- '],
+    ],
+    [
+      '[<=9999999]###-####;(###) ###-####',
+      [5_551_234, '555-1234'],
+      [2_125_551_234, '(212) 555-1234'],
+    ],
+    ['"yes";"no";"none"', [3, 'yes'], [-3, 'no'], [0, 'none']],
+    ['d. mmmm yyyy', [45_366, '15. March 2024']],
+    ['ddd mm/dd/yy;@', [45_366, 'Fri 03/15/24'], [59, 'Wed 02/28/00']],
+    ['h:mm:ss AM/PM', [0.999, '11:58:34 PM'], [0, '12:00:00 AM']],
+    ['mm:ss.0', [0.5432109, '02:13.4']],
+    ['[h]:mm', [1.75, '42:00']],
+    ['yyyy-mm-dd', [3_000_000, '3000000']],
+  ])
+    for (const [value, text] of cases)
+      assert.equal(numberFormat(code)(value), text, `${value} as ${code}`);
+});
+
+test('build reads Excel workbooks and names one that it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-xlsx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const write = (name, bytes) =>
+    writeFileSync(path.join(cwd, 'docs', name), bytes);
+  const row = (...cells) =>
+    `<row>${cells.map((cell) => `<c t="str"><v>${cell}</v></c>`).join('')}</row>`;
+  const staff = Array.from({ length: 200 }, (_, index) =>
+    row(`Person ${index}`, `person${index}@example.com`, 'Support')
+  );
+  const sheets = [
+    { name: 'Rooms', rows: row('Room', 'Seats') + row('Oslo', 12) },
+    { name: 'Staff', rows: row('Name', 'Mail', 'Team') + staff.join('') },
+  ];
+  write('office.xlsx', zipFile(excelFile({ sheets })));
+  const desks = [{ name: 'Desks', rows: row('Floor', 'Desk') + row(2, 'A7') }];
+  write('macros.XLSM', zipFile(excelFile({ sheets: desks })));
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files as 6 documents/);
+  const search = (question) =>
+    JSON.parse(runCli(['query', question, '--json'], cwd)).hits;
+  for (const [question, title, source, snippet] of [
+    [
+      'seats in oslo',
+      'office.xlsx: Rooms',
+      'docs/office.xlsx#Rooms',
+      'Room | Seats Oslo | 12',
+    ],
+    [
+      'desk a7',
+      'macros.XLSM: Desks',
+      'docs/macros.XLSM#Desks',
+      'Floor | Desk 2 | A7',
+    ],
+  ]) {
+    const [hit] = search(question);
+    assert.deepEqual(
+      [hit.title, hit.source, hit.snippet],
+      [title, source, snippet]
+    );
+  }
+  const [person] = search('"Person 199"');
+  assert.match(person.source, /^docs\/office\.xlsx#Staff!\d+:201$/);
+  assert.match(person.snippet, /^Name \| Mail \| Team Person 1\d\d \| /);
+
+  const long = '<si><t>'.padEnd(1e6, 'x') + '</t></si>';
+  const uses = '<row><c t="s"><v>0</v></c></row>'.repeat(1000);
+  for (const [bytes, message] of [
+    [
+      Buffer.from('d0cf11e0a1b11ae1', 'hex'),
+      /has a password or is an old \.xls file\. Save it as \.xlsx/,
+    ],
+    [
+      zipFile({ 'a.txt': 'a' }),
+      /office\.xlsx is not a readable Excel workbook\. Save it again in Excel/,
+    ],
+    // One text can be in very many cells.
+    [
+      zipFile(
+        excelFile({ strings: long, sheets: [{ name: 'A', rows: uses }] })
+      ),
+      /office\.xlsx is not a readable Excel workbook/,
+    ],
+  ]) {
+    write('office.xlsx', bytes);
+    assert.throws(() => runCli(['build'], cwd), message);
+  }
 });
 
 test('HTML that is not well formed keeps its text', () => {

@@ -416,9 +416,10 @@ export default {
 - Generates compact `.knolo` bundle
 
 `knolo build` and `knolo icp build-pack` read `.md`, `.mdx`, `.markdown`,
-`.rst`, `.ipynb`, `.html`, `.htm`, `.docx`, `.epub`, `.csv`, `.tsv`, `.txt`, and
-`.json` files. MDX and reStructuredText are indexed as text, so imports,
-component tags, and directives stay searchable. Other files are left out.
+`.rst`, `.ipynb`, `.html`, `.htm`, `.docx`, `.epub`, `.csv`, `.tsv`, `.xlsx`,
+`.xlsm`, `.txt`, and `.json` files. MDX and reStructuredText are indexed as text,
+so imports, component tags, and directives stay searchable. Other files are left
+out.
 
 A Jupyter notebook (`.ipynb`) is indexed as the text of its cells, with code in
 fenced blocks. Outputs and metadata are left out. A notebook that is not valid
@@ -443,6 +444,12 @@ A `.csv` or `.tsv` table is indexed with one line per row, such as
 `Pro | 20 EUR | 5 seats`. A long table becomes several documents of about 4,000
 characters, with a source such as `docs/prices.csv#row=41-80`. Each of them
 starts with the names of the columns, so a hit can be read without the rest.
+
+Each sheet of an Excel workbook is indexed like that, with a source such as
+`docs/prices.xlsx#Plans`, or `docs/prices.xlsx#Plans!41:80` for some rows of a
+long sheet. Numbers and dates look like in Excel. A date that Excel shows in the
+way of each computer is written like `2024-03-15`. Hidden sheets, comments, and
+charts are left out. A workbook with a password stops the build with its name.
 
 Folders named `node_modules`, `dist`, and `_build` inside a source are left out.
 To index a built site, use its folder as the source path.

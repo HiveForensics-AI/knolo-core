@@ -2,6 +2,7 @@ import { inflateRawSync } from 'node:zlib';
 
 const END = 0x06054b50;
 const ENTRY = 0x02014b50;
+const ZIP64 = 1;
 const END_LENGTH = 22;
 // A small file can be made to unpack to far more than memory can hold.
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
@@ -24,17 +25,20 @@ export function openZip(bytes) {
     const nameLength = bytes.readUInt16LE(offset + 28);
     const nameStart = offset + 46;
     const name = bytes.toString('utf8', nameStart, nameStart + nameLength);
-    entries.set(name.toLowerCase(), {
+    const extraStart = nameStart + nameLength;
+    const extraEnd = extraStart + bytes.readUInt16LE(offset + 30);
+    const [, size, header] = readNumbers(
+      [24, 20, 42].map((field) => bytes.readUInt32LE(offset + field)),
+      bytes.subarray(extraStart, extraEnd)
+    );
+    // Some programs write names such as `xl\workbook.xml`.
+    entries.set(name.toLowerCase().replaceAll('\\', '/'), {
       isEncrypted: (bytes.readUInt16LE(offset + 8) & 1) === 1,
       method: bytes.readUInt16LE(offset + 10),
-      size: bytes.readUInt32LE(offset + 20),
-      header: bytes.readUInt32LE(offset + 42),
+      size,
+      header,
     });
-    offset =
-      nameStart +
-      nameLength +
-      bytes.readUInt16LE(offset + 30) +
-      bytes.readUInt16LE(offset + 32);
+    offset = extraEnd + bytes.readUInt16LE(offset + 32);
   }
   return {
     read(name) {
@@ -54,4 +58,20 @@ export function openZip(bytes) {
       return inflateRawSync(data, { maxOutputLength: MAX_FILE_BYTES });
     },
   };
+}
+
+/**
+ * Replaces each number that is `ffffffff` with a 64-bit number from the extra
+ * field. Some programs write even small files in this way.
+ */
+function readNumbers(numbers, extra) {
+  let offset = 0;
+  while (offset + 4 < extra.length && extra.readUInt16LE(offset) !== ZIP64)
+    offset += 4 + extra.readUInt16LE(offset + 2);
+  offset += 4;
+  return numbers.map((number) => {
+    if (number !== 0xffffffff || offset + 8 > extra.length) return number;
+    offset += 8;
+    return Number(extra.readBigUInt64LE(offset - 8));
+  });
 }

@@ -1,6 +1,4 @@
-import path from 'node:path/posix';
-import { parseXml } from './xml.mjs';
-import { openZip } from './zip.mjs';
+import { openOffice } from './office.mjs';
 
 // The second one is for files that were saved as "Strict Open XML Document".
 const WORD_NAMESPACES = new Set([
@@ -12,41 +10,14 @@ const COMPATIBILITY =
 
 /** Read a .docx file as text, with Markdown for headings and bullet lists. */
 export function wordText(bytes) {
-  const zip = openZip(bytes);
-  const main = relatedParts(zip, '').officeDocument;
-  const root = main && readPart(zip, main);
-  const body = root && find(root, 'document', 'body');
+  const main = openOffice(bytes);
+  const body = find(main.read(), 'body');
   if (!body) throw new Error('No Word document.');
-  const parts = relatedParts(zip, main);
-  const part = (type) => {
-    const element = parts[type] && readPart(zip, parts[type]);
-    return element ? find(element, type) : undefined;
-  };
+  const part = (type) => main.part(type)?.read();
   const styles = readStyles(part('styles'));
   const numbering = createNumbering(part('numbering'), styles);
   const notes = { footnotes: part('footnotes'), endnotes: part('endnotes') };
   return new WordText(styles, numbering, notes).read(body);
-}
-
-/** Finds the files that a file names, by the last part of the type. */
-function relatedParts(zip, name) {
-  const { dir, base } = path.parse(name);
-  const parts = {};
-  const relations = readPart(zip, path.join(dir, '_rels', `${base}.rels`));
-  for (const { attributes } of relations?.children[0]?.children ?? []) {
-    const { Type: type, Target: target, TargetMode: mode } = attributes ?? {};
-    if (!type || !target || mode === 'External') continue;
-    parts[type.split('/').at(-1)] ??= path.resolve('/', dir, target).slice(1);
-  }
-  return parts;
-}
-
-function readPart(zip, name) {
-  const bytes = zip.read(name);
-  if (!bytes) return undefined;
-  const root = parseXml(bytes);
-  root.children = root.children.filter((child) => typeof child !== 'string');
-  return root;
 }
 
 /** The name of a Word element, or '' for text and other elements. */

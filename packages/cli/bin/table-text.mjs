@@ -1,5 +1,7 @@
 // A document of about a page, so that a question finds the rows it needs.
 const PART_LENGTH = 4000;
+// A small workbook can use one long text in very many cells.
+const MAX_LENGTH = 100_000_000;
 // How many rows to look at for the names of the columns.
 const HEAD_ROWS = 20;
 
@@ -14,14 +16,15 @@ export function tableParts(rows) {
   for (const { cells } of rows)
     cells.forEach((cell, column) => cell.trim() && used.add(column));
   const columns = [...used].sort((a, b) => a - b);
-  const lines = rows
-    .map(({ number, cells }) => ({ number, line: lineOf(cells, columns) }))
-    .filter(({ line }) => line);
-
   const head = headOf(rows.slice(0, HEAD_ROWS), columns);
   const parts = [];
   let length = PART_LENGTH;
-  for (const { number, line } of lines) {
+  let total = 0;
+  for (const { number, cells } of rows) {
+    const line = lineOf(cells, columns);
+    if (!line) continue;
+    total += line.length;
+    if (total > MAX_LENGTH) throw new Error('Table is too long.');
     length += line.length;
     if (length < PART_LENGTH) {
       parts.at(-1).text += `\n${line}`;
