@@ -17,7 +17,8 @@ then the policy default. `writeEvidenceReceipt` appends
 ids use the `er_` prefix. Query receipts stay `openclaw-knolo-query-v1` and
 `qr_`. Both kinds count toward `maxAuditRecords` and `maxAuditBytes`.
 When a write needs space, the service removes the oldest files first using
-filesystem modification times in nanoseconds. Filenames break exact ties.
+filesystem modification times in nanoseconds. For exact ties, the service
+compares filenames in UTF-16 code-unit order, regardless of the host locale.
 
 An unwritable audit directory fails the write with `AUDIT_UNAVAILABLE`
 and the host returns no result. Mount failures use `ACCESS_DENIED`,

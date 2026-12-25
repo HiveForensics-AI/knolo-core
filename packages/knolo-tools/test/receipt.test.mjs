@@ -187,6 +187,31 @@ test('retention evicts older receipt when mtimeMs ties', async (t) => {
   );
 });
 
+test('retention breaks exact timestamp ties by filename code units', async (t) => {
+  const { service, auditDir, caller } = await auditFixture(t, 2);
+  const first = 'qr_aa0000000000000000000000.json';
+  const second = 'qr_b00000000000000000000000.json';
+  await fs.mkdir(auditDir, { recursive: true });
+  for (const name of [second, first]) {
+    const file = path.join(auditDir, name);
+    await writeFile(file, '{}');
+    await fs.utimes(file, 1000, 1000);
+  }
+
+  // Danish sorts "aa" after "b", unlike code-unit order.
+  const compare = String.prototype.localeCompare;
+  t.mock.method(String.prototype, 'localeCompare', function (other, ...args) {
+    if (this === first || this === second)
+      return compare.call(this, other, 'da-DK');
+    return compare.call(this, other, ...args);
+  });
+  const { receipts } = await service.search({ query: 'billing' }, caller);
+  assert.deepEqual(
+    (await readdir(auditDir)).sort(),
+    [second, `${receipts[0].receiptId}.json`].sort()
+  );
+});
+
 for (const kind of ['query', 'evidence']) {
   for (const failure of ['snapshot rejection', 'rename failure']) {
     test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {

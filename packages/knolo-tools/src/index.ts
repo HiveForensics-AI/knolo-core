@@ -1572,7 +1572,7 @@ async function makeAuditSpace(
   receipts.sort((left, right) => {
     if (left.modified < right.modified) return -1;
     if (left.modified > right.modified) return 1;
-    return left.name.localeCompare(right.name);
+    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
   });
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
   while (
