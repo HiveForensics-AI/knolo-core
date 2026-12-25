@@ -167,7 +167,7 @@ export function createKarDossier(input: {
   let snapshottedGraph: unknown;
   try {
     const rawGraph = readTop('graph');
-    snapshottedGraph = snapshotDossierGraphValue(rawGraph, state, 0);
+    snapshottedGraph = snapshotDossierGraphValue(rawGraph, state, 0, 'sidecar');
   } catch (error) {
     if (error instanceof DossierInputError) {
       throw new KarError('KAR_GRAPH_INVALID', error.message);
@@ -299,6 +299,18 @@ const MAX_DOSSIER_DESCRIPTORS = 100_000;
 const MAX_DOSSIER_IMAGE_BYTES = 64 * 1024 * 1024;
 const MAX_DOSSIER_TEXT_CHARS = 16 * 1024 * 1024;
 const MAX_ARRAY_LENGTH = 0xffffffff;
+
+/**
+ * Entries that one valid row of a graph list can hold: the row, its fields, and
+ * up to 64 requirements. Rows and requirements are capped as in CEG authoring.
+ */
+const GRAPH_ROW_ENTRIES: ReadonlyMap<string, number> = new Map([
+  ['nodes', 2],
+  ['relations', 5],
+  ['bindings', 75],
+]);
+const GRAPH_ROW_TEXT_CHARS = 512;
+const MAX_GRAPH_LIST_ROWS = 400_000;
 
 const ALLOWED_KAR_FAILURE_CODES: ReadonlySet<string> = new Set([
   'KAR_ANCHOR_REJECTED',
@@ -981,7 +993,8 @@ function snapshotDossierJson(
 function snapshotDossierGraphValue(
   value: unknown,
   state: StrictSnapshotState,
-  depth = 0
+  depth = 0,
+  kind: 'sidecar' | 'graph' | 'data' = 'data'
 ): unknown {
   state.budget.visited += 1;
   if (state.budget.visited > MAX_DOSSIER_NODES)
@@ -1022,16 +1035,71 @@ function snapshotDossierGraphValue(
     const out = Object.create(null) as Record<string, unknown>;
     for (const entry of captured.entries) {
       if (!entry.enumerable) continue;
+      const rowEntries =
+        kind === 'graph' ? GRAPH_ROW_ENTRIES.get(entry.key) : undefined;
       defineDossierValue(
         out,
         entry.key,
-        snapshotDossierGraphValue(entry.value, state, depth + 1)
+        rowEntries !== undefined
+          ? snapshotDossierGraphRows(entry.value, state, depth + 1, rowEntries)
+          : snapshotDossierGraphValue(
+              entry.value,
+              state,
+              depth + 1,
+              kind === 'sidecar' && entry.key === 'graph' ? 'graph' : 'data'
+            )
       );
     }
     return out;
   } finally {
     state.seen.delete(object);
   }
+}
+
+/**
+ * Copy the nodes, relations, or bindings of a graph. A valid graph can hold more
+ * rows than the whole snapshot budget, so each different row gives back what a
+ * valid row holds. A larger row, and a row that repeats, still use the budget.
+ */
+function snapshotDossierGraphRows(
+  rows: unknown,
+  state: StrictSnapshotState,
+  depth: number,
+  rowEntries: number
+): unknown {
+  if (!safeIsArray(rows) || state.seen.has(rows))
+    return snapshotDossierGraphValue(rows, state, depth);
+  const { budget, seen } = state;
+  const { visited, descriptors } = budget;
+  // The list itself has its own limit, and is not taken from the budget.
+  budget.visited = MAX_DOSSIER_NODES - MAX_GRAPH_LIST_ROWS;
+  budget.descriptors = MAX_DOSSIER_DESCRIPTORS - MAX_GRAPH_LIST_ROWS - 1;
+  const { items } = captureArrayOnce(rows, 'graph/plan', budget);
+  budget.visited = visited + 1;
+  budget.descriptors = descriptors + 1;
+  const out: unknown[] = [];
+  const copied = new Set<unknown>();
+  seen.add(rows);
+  try {
+    for (const row of items) {
+      const { visited, descriptors, textChars } = budget;
+      appendArrayValue(out, snapshotDossierGraphValue(row, state, depth + 1));
+      if (copied.has(row)) continue;
+      copied.add(row);
+      budget.visited = Math.max(visited, budget.visited - rowEntries);
+      budget.descriptors = Math.max(
+        descriptors,
+        budget.descriptors - rowEntries
+      );
+      budget.textChars = Math.max(
+        textChars,
+        budget.textChars - GRAPH_ROW_TEXT_CHARS
+      );
+    }
+  } finally {
+    seen.delete(rows);
+  }
+  return out;
 }
 
 /** Pin the image to a fresh copy of the bytes a mounted image would be remounted from. */
@@ -1191,7 +1259,12 @@ export function snapshotDossierInput(input: unknown): DossierVerificationInput {
     Object.create(null) as Record<string, unknown>,
     {
       image: snapshotDossierImage(rawImage, budget),
-      graph: snapshotDossierGraphValue(field('graph').value, state, 0),
+      graph: snapshotDossierGraphValue(
+        field('graph').value,
+        state,
+        0,
+        'sidecar'
+      ),
       plan: snapshotDossierGraphValue(field('plan').value, state, 0),
       proposition,
       manifest: snapshotDossierJson(
