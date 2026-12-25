@@ -10,8 +10,22 @@ export const REGISTRY_LIST_PAGE_SIZE = 100;
 export const REGISTRY_LIST_MAX_PAGES = 100;
 
 const PARTIAL_REFUSAL = 'Refusing to return a partial list.';
+const INVALID_SEGMENT_CHARS = /[\\/?#\u0000-\u001f\u007f]/;
+
+function ownProp(record, key) {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
 
 export function describeRegistryListPages(collection) {
+  if (
+    typeof collection !== 'string' ||
+    collection.trim().length === 0 ||
+    /[\r\n\0]/.test(collection)
+  ) {
+    throw new Error('Registry list collection must be a non-empty string.');
+  }
   return [
     `Reads GET /api/v1/${collection} one page at a time.`,
     `Each request sends limit=${REGISTRY_LIST_PAGE_SIZE} and the same filters.`,
@@ -26,22 +40,80 @@ export function describeRegistryListPages(collection) {
   ].join(' ');
 }
 
-export async function collectRegistryList({
-  registry,
-  segments,
-  searchParams = {},
-  itemKey,
-  fetchImpl,
-  pageSize = REGISTRY_LIST_PAGE_SIZE,
-  maxPages = REGISTRY_LIST_MAX_PAGES,
-  invalidMessage,
-}) {
-  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+export async function collectRegistryList(options) {
+  if (!isRecord(options)) {
+    throw new Error('Registry list options must be an object.');
+  }
+  const registry = ownProp(options, 'registry');
+  const rawSegments = ownProp(options, 'segments');
+  const rawSearchParams = ownProp(options, 'searchParams');
+  const itemKey = ownProp(options, 'itemKey');
+  const fetchImpl = ownProp(options, 'fetchImpl');
+  const rawPageSize = ownProp(options, 'pageSize');
+  const pageSize =
+    rawPageSize === undefined ? REGISTRY_LIST_PAGE_SIZE : rawPageSize;
+  const rawMaxPages = ownProp(options, 'maxPages');
+  const maxPages =
+    rawMaxPages === undefined ? REGISTRY_LIST_MAX_PAGES : rawMaxPages;
+  const invalidMessage = ownProp(options, 'invalidMessage');
+
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
+    throw new Error('Registry list segments must be a non-empty array.');
+  }
+  const segments = [];
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawSegments, i)) {
+      throw new Error('Registry list segments must not be sparse.');
+    }
+    const seg = rawSegments[i];
+    if (
+      typeof seg !== 'string' ||
+      seg.trim().length === 0 ||
+      seg === '.' ||
+      seg === '..' ||
+      INVALID_SEGMENT_CHARS.test(seg)
+    ) {
+      throw new Error('Registry list path segment is invalid.');
+    }
+    segments.push(seg);
+  }
+  if (typeof itemKey !== 'string' || itemKey.trim().length === 0) {
+    throw new Error('Registry list itemKey must be a non-empty string.');
+  }
+  if (
+    invalidMessage !== undefined &&
+    (typeof invalidMessage !== 'string' || invalidMessage.length === 0)
+  ) {
+    throw new Error('Registry list invalidMessage must be a non-empty string.');
+  }
+  if (rawSearchParams !== undefined && !isRecord(rawSearchParams)) {
+    throw new Error('Registry list searchParams must be an object.');
+  }
+  const baseParams = {};
+  if (rawSearchParams !== undefined) {
+    if (Object.prototype.hasOwnProperty.call(rawSearchParams, '__proto__')) {
+      throw new Error('Registry list searchParams must not contain __proto__.');
+    }
+    for (const [key, value] of Object.entries(rawSearchParams)) {
+      if (key === 'cursor' || key === 'limit') continue;
+      baseParams[key] = value;
+    }
+  }
+  if (
+    typeof pageSize !== 'number' ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100
+  ) {
     throw new Error(
       'Registry list page size must be an integer from 1 to 100.'
     );
   }
-  if (!Number.isInteger(maxPages) || maxPages < 1) {
+  if (
+    typeof maxPages !== 'number' ||
+    !Number.isSafeInteger(maxPages) ||
+    maxPages < 1
+  ) {
     throw new Error('Registry list page cap must be a positive integer.');
   }
 
@@ -52,7 +124,7 @@ export async function collectRegistryList({
   const seenCursors = new Set();
 
   for (let page = 0; page < maxPages; page += 1) {
-    const params = { ...searchParams, limit: pageSize };
+    const params = { ...baseParams, limit: pageSize };
     if (cursor !== undefined) params.cursor = cursor;
     const pageUrl = registryApiUrl(registry, segments, params);
     let body;
@@ -68,7 +140,11 @@ export async function collectRegistryList({
       throw error;
     }
 
-    if (!isRecord(body) || !Array.isArray(body[itemKey])) {
+    const pageItems =
+      isRecord(body) && Object.prototype.hasOwnProperty.call(body, itemKey)
+        ? body[itemKey]
+        : undefined;
+    if (!Array.isArray(pageItems)) {
       throw new Error(
         invalidMessage || `Registry returned an invalid ${itemKey} response.`
       );
@@ -78,9 +154,11 @@ export async function collectRegistryList({
       firstBody = body;
       url = String(pageUrl);
     }
-    items.push(...body[itemKey]);
+    for (const item of pageItems) items.push(item);
 
-    const next = body.nextCursor;
+    const next = Object.prototype.hasOwnProperty.call(body, 'nextCursor')
+      ? body.nextCursor
+      : undefined;
     if (next === undefined || next === null || next === '') {
       return { items, firstBody, url, pages: page + 1 };
     }
@@ -110,7 +188,19 @@ function isInvalidCursor(error) {
   if (error.code === 'invalid_cursor') return true;
   const body = error.body;
   if (!isRecord(body)) return false;
-  if (body.code === 'invalid_cursor') return true;
-  if (body.error === 'invalid_cursor') return true;
-  return isRecord(body.error) && body.error.code === 'invalid_cursor';
+  if (
+    Object.prototype.hasOwnProperty.call(body, 'code') &&
+    body.code === 'invalid_cursor'
+  ) {
+    return true;
+  }
+  const errField = Object.prototype.hasOwnProperty.call(body, 'error')
+    ? body.error
+    : undefined;
+  if (errField === 'invalid_cursor') return true;
+  return (
+    isRecord(errField) &&
+    Object.prototype.hasOwnProperty.call(errField, 'code') &&
+    errField.code === 'invalid_cursor'
+  );
 }

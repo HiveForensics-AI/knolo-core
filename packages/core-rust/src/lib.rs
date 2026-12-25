@@ -1976,6 +1976,8 @@ fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
     entries.into_iter().map(|entry| {
         let map = as_map(&entry)?;
         let id = map_text(map, "id")?; let kind = map_text(map, "kind")?; let bytes = map_bytes(map, "bytes")?; let meta = map_value(map, "meta")?.clone();
+        // Object metadata is a map in the V5 contract; core and Python reject any other CBOR type.
+        as_map(&meta)?;
         let body = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(bytes.clone())), ("kind".into(), CborValue::Text(kind.clone())), ("meta".into(), meta.clone())]);
         if digest_domain("object", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("V5 object identity mismatch".into())); }
         Ok(KnowledgeObjectV1 { id, kind, bytes, meta })
@@ -1987,8 +1989,11 @@ fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
     if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 event CBOR".into())); }
     let entries = match value { CborValue::Array(items) => items, _ => return Err(KnoloError::InvalidPack("invalid V5 event segment".into())) };
     entries.into_iter().map(|entry| {
-        let map = as_map(&entry)?; let id = map_text(map, "id")?; let version = map_uint(map, "version")?; if version != 1 { return Err(KnoloError::InvalidPack("unsupported V5 event version".into())); }
-        let transaction_id = map_text(map, "transactionId")?; let actor = map_text(map, "actor")?; let actor_counter = map_uint(map, "actorCounter")?; let kind = map_text(map, "kind")?; let target = map_text(map, "target")?; let payload_id = map_text(map, "payload")?;
+        let map = as_map(&entry)?; let id = map_digest(map, "id")?; let version = map_uint(map, "version")?; if version != 1 { return Err(KnoloError::InvalidPack("unsupported V5 event version".into())); }
+        let transaction_id = map_digest(map, "transactionId")?; let actor = map_text(map, "actor")?; let actor_counter = map_uint(map, "actorCounter")?; let kind = map_text(map, "kind")?; let target = map_digest(map, "target")?; let payload_id = map_digest(map, "payload")?;
+        // Match core and Python: parents are digests, provenance is a map, and the actor clock is named and starts at 1.
+        map_digests(map, "parents")?; as_map(map_value(map, "provenance")?)?;
+        if actor.is_empty() || actor_counter < 1 { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
         let body = CborValue::Map(vec![("actor".into(), CborValue::Text(actor.clone())), ("actorCounter".into(), CborValue::UInt(actor_counter)), ("kind".into(), CborValue::Text(kind.clone())), ("parents".into(), map_value(map, "parents")?.clone()), ("payload".into(), CborValue::Text(payload_id.clone())), ("provenance".into(), map_value(map, "provenance")?.clone()), ("target".into(), CborValue::Text(target.clone())), ("transactionId".into(), CborValue::Text(transaction_id.clone())), ("version".into(), CborValue::UInt(1))]);
         if digest_domain("event", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
         Ok(KnowledgeEventV1 { id, transaction_id, actor, actor_counter, kind, target, payload: payload_id })
@@ -1997,8 +2002,22 @@ fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
 
 fn parse_commit(value: &CborValue) -> Result<KnowledgeCommitV1, KnoloError> {
     let map = as_map(value)?; let version = map_uint(map, "version")?; if version != 1 { return Err(KnoloError::InvalidPack("unsupported V5 commit version".into())); }
-    Ok(KnowledgeCommitV1 { state_root: String::new(), commit_digest: String::new(), parents: map_strings(map, "parents")?, object_root: map_text(map, "objectRoot")?, event_root: map_text(map, "eventRoot")?, policy_root: map_text(map, "policyRoot")?, sequence: map_uint(map, "sequence")?, actor: map_text(map, "actor")? })
+    // Every commit field is required and typed exactly as core and Python decode it, including the
+    // ones this crate does not expose (transactionRoot, views, schemaRoot, runtimeContract).
+    let parents = map_digests(map, "parents")?;
+    let object_root = map_digest(map, "objectRoot")?; let event_root = map_digest(map, "eventRoot")?; let policy_root = map_digest(map, "policyRoot")?;
+    map_digest(map, "transactionRoot")?; map_digest(map, "schemaRoot")?; map_digest(map, "runtimeContract")?;
+    map_digest(map, "objectSegmentDigest")?; map_digest(map, "eventSegmentDigest")?;
+    for (_, view) in as_map(map_value(map, "views")?)? { if !matches!(view, CborValue::Text(text) if is_v5_digest(text)) { return Err(KnoloError::InvalidPack("V5 commit view is not a digest".into())); } }
+    let sequence = map_uint(map, "sequence")?; let actor = map_text(map, "actor")?;
+    let unique_parents = parents.iter().collect::<HashSet<_>>().len() == parents.len();
+    if sequence < 1 || actor.is_empty() || !unique_parents { return Err(KnoloError::InvalidPack("malformed V5 commit".into())); }
+    Ok(KnowledgeCommitV1 { state_root: String::new(), commit_digest: String::new(), parents, object_root, event_root, policy_root, sequence, actor })
 }
+
+fn is_v5_digest(value: &str) -> bool { value.len() == 71 && value.starts_with("sha256-") && value.as_bytes()[7..].iter().all(u8::is_ascii_hexdigit) }
+fn map_digest(map: &[(String, CborValue)], key: &str) -> Result<String, KnoloError> { let value = map_text(map, key)?; if !is_v5_digest(&value) { return Err(KnoloError::InvalidPack(format!("V5 field is not a digest: {key}"))); } Ok(value) }
+fn map_digests(map: &[(String, CborValue)], key: &str) -> Result<Vec<String>, KnoloError> { let values = map_strings(map, key)?; if values.iter().any(|value| !is_v5_digest(value)) { return Err(KnoloError::InvalidPack(format!("V5 field is not a digest array: {key}"))); } Ok(values) }
 
 fn commit_field(value: &CborValue, field: &str) -> Result<String, KnoloError> { map_text(as_map(value)?, field) }
 
@@ -2178,6 +2197,132 @@ pub(crate) fn sha256(input: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
     for chunk in data.chunks_exact(64) { let mut w = [0u32; 64]; for i in 0..16 { w[i] = u32::from_be_bytes(chunk[i*4..i*4+4].try_into().unwrap()); } for i in 16..64 { let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3); let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10); w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1); } let mut a=h[0]; let mut b=h[1]; let mut c=h[2]; let mut d=h[3]; let mut e=h[4]; let mut f=h[5]; let mut g=h[6]; let mut hh=h[7]; for i in 0..64 { let s1=e.rotate_right(6)^e.rotate_right(11)^e.rotate_right(25); let ch=(e&f)^((!e)&g); let t1=hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]); let s0=a.rotate_right(2)^a.rotate_right(13)^a.rotate_right(22); let maj=(a&b)^(a&c)^(b&c); let t2=s0.wrapping_add(maj); hh=g; g=f; f=e; e=d.wrapping_add(t1); d=c; c=b; b=a; a=t1.wrapping_add(t2); } h[0]=h[0].wrapping_add(a); h[1]=h[1].wrapping_add(b); h[2]=h[2].wrapping_add(c); h[3]=h[3].wrapping_add(d); h[4]=h[4].wrapping_add(e); h[5]=h[5].wrapping_add(f); h[6]=h[6].wrapping_add(g); h[7]=h[7].wrapping_add(hh); }
     let mut out = [0u8; 32]; for (i, value) in h.iter().enumerate() { out[i*4..i*4+4].copy_from_slice(&value.to_be_bytes()); } out
+}
+
+#[cfg(test)]
+mod v5_record_validation_tests {
+    use super::*;
+
+    fn text(value: &str) -> CborValue { CborValue::Text(value.into()) }
+    fn digest(label: &str) -> String { digest_domain("view", &encode_cbor(&text(label))) }
+    fn set(map: &mut Vec<(String, CborValue)>, key: &str, value: CborValue) {
+        map.retain(|(name, _)| name != key);
+        map.push((key.into(), value));
+    }
+    fn remove(map: &mut Vec<(String, CborValue)>, key: &str) { map.retain(|(name, _)| name != key); }
+
+    fn object(meta: CborValue) -> CborValue {
+        let identity = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(b"alpha beta".to_vec())), ("kind".into(), text("chunk")), ("meta".into(), meta.clone())]);
+        let id = digest_domain("object", &encode_cbor(&identity));
+        CborValue::Map(vec![("id".into(), text(&id)), ("kind".into(), text("chunk")), ("bytes".into(), CborValue::Bytes(b"alpha beta".to_vec())), ("meta".into(), meta)])
+    }
+
+    fn event(target: &str, edit: impl FnOnce(&mut Vec<(String, CborValue)>)) -> CborValue {
+        let mut identity = vec![
+            ("version".into(), CborValue::UInt(1)),
+            ("transactionId".into(), text(&digest("transaction"))),
+            ("parents".into(), CborValue::Array(vec![])),
+            ("actor".into(), text("rust-test")),
+            ("actorCounter".into(), CborValue::UInt(1)),
+            ("kind".into(), text("document.put")),
+            ("target".into(), text(target)),
+            ("payload".into(), text(target)),
+            ("provenance".into(), CborValue::Map(vec![("objectId".into(), text(target))])),
+        ];
+        edit(&mut identity);
+        let id = digest_domain("event", &encode_cbor(&CborValue::Map(identity.clone())));
+        identity.push(("id".into(), text(&id)));
+        CborValue::Map(identity)
+    }
+
+    fn ids(values: &[CborValue]) -> CborValue {
+        CborValue::Array(values.iter().map(|value| text(&map_text(as_map(value).unwrap(), "id").unwrap())).collect())
+    }
+
+    /// Builds a complete image (segment digests, roots, superblock) so only the edited field is malformed.
+    fn image(meta: CborValue, edit_event: impl FnOnce(&mut Vec<(String, CborValue)>), edit_commit: impl FnOnce(&mut Vec<(String, CborValue)>)) -> Vec<u8> {
+        let objects = vec![object(meta)];
+        let target = map_text(as_map(&objects[0]).unwrap(), "id").unwrap();
+        let events = vec![event(&target, edit_event)];
+        let object_payload = encode_cbor(&CborValue::Array(objects.clone()));
+        let event_payload = encode_cbor(&CborValue::Array(events.clone()));
+        let mut commit = vec![
+            ("version".into(), CborValue::UInt(1)),
+            ("parents".into(), CborValue::Array(vec![])),
+            ("transactionRoot".into(), text(&digest("transaction-root"))),
+            ("objectRoot".into(), text(&digest_domain("object-root", &encode_cbor(&ids(&objects))))),
+            ("eventRoot".into(), text(&digest_domain("event-root", &encode_cbor(&ids(&events))))),
+            ("views".into(), CborValue::Map(vec![("lexical".into(), text(&digest("lexical")))])),
+            ("schemaRoot".into(), text(&digest("schema"))),
+            ("policyRoot".into(), text(&digest("policy"))),
+            ("runtimeContract".into(), text(&digest("runtime"))),
+            ("sequence".into(), CborValue::UInt(1)),
+            ("actor".into(), text("rust-test")),
+            ("objectSegmentDigest".into(), text(&digest_domain("segment", &object_payload))),
+            ("eventSegmentDigest".into(), text(&digest_domain("segment", &event_payload))),
+        ];
+        edit_commit(&mut commit);
+        let commit_payload = encode_cbor(&CborValue::Map(commit));
+        let segments = [encode_v5_segment(1, &object_payload), encode_v5_segment(2, &event_payload), encode_v5_segment(3, &commit_payload)];
+        let commit_offset = V5_DATA_START + segments[0].len() + segments[1].len();
+        let mut out = vec![0u8; V5_DATA_START];
+        out[0..8].copy_from_slice(KNOWLEDGE_IMAGE_V5_MAGIC);
+        out[8..10].copy_from_slice(&5u16.to_le_bytes());
+        out[12..14].copy_from_slice(&(V5_SUPERBLOCK_SIZE as u16).to_le_bytes());
+        let commit_digest = digest_domain("commit", &commit_payload);
+        let state = digest_domain("state", &digest_raw(&commit_digest));
+        out[V5_HEADER_SIZE..V5_HEADER_SIZE + V5_SUPERBLOCK_SIZE].copy_from_slice(&encode_v5_superblock(1, commit_offset, segments[2].len(), &commit_digest, &state));
+        for segment in segments { out.extend_from_slice(&segment); }
+        out
+    }
+
+    fn meta() -> CborValue { CborValue::Map(vec![("title".into(), text("alpha"))]) }
+
+    #[test]
+    fn accepts_well_formed_records() {
+        mount_knowledge_image(&image(meta(), |_| {}, |_| {})).expect("well-formed image should mount");
+    }
+
+    #[test]
+    fn rejects_malformed_commits_like_core_and_python() {
+        let parent = digest("parent");
+        let cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("sequence 0", Box::new(|c| set(c, "sequence", CborValue::UInt(0)))),
+            ("empty actor", Box::new(|c| set(c, "actor", text("")))),
+            ("duplicate parents", Box::new(move |c| set(c, "parents", CborValue::Array(vec![text(&parent), text(&parent)])))),
+            ("parent is not a digest", Box::new(|c| set(c, "parents", CborValue::Array(vec![text("not-a-digest")])))),
+            ("missing runtimeContract", Box::new(|c| remove(c, "runtimeContract"))),
+            ("missing transactionRoot", Box::new(|c| remove(c, "transactionRoot"))),
+            ("missing schemaRoot", Box::new(|c| remove(c, "schemaRoot"))),
+            ("missing views", Box::new(|c| remove(c, "views"))),
+            ("view is not a digest", Box::new(|c| set(c, "views", CborValue::Map(vec![("lexical".into(), text("not-a-digest"))])))),
+            ("transactionRoot is not a digest", Box::new(|c| set(c, "transactionRoot", text("not-a-digest")))),
+        ];
+        for (label, edit) in cases {
+            assert!(mount_knowledge_image(&image(meta(), |_| {}, edit)).is_err(), "{label}: malformed commit was accepted");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_events_like_core_and_python() {
+        let cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("actorCounter 0", Box::new(|e| set(e, "actorCounter", CborValue::UInt(0)))),
+            ("empty actor", Box::new(|e| set(e, "actor", text("")))),
+            ("provenance is not a map", Box::new(|e| set(e, "provenance", CborValue::Array(vec![text("x")])))),
+            ("parent is not a digest", Box::new(|e| set(e, "parents", CborValue::Array(vec![text("not-a-digest")])))),
+            ("target is not a digest", Box::new(|e| set(e, "target", text("not-a-digest")))),
+        ];
+        for (label, edit) in cases {
+            assert!(mount_knowledge_image(&image(meta(), edit, |_| {})).is_err(), "{label}: malformed event was accepted");
+        }
+    }
+
+    #[test]
+    fn rejects_object_meta_that_is_not_a_map() {
+        for (label, value) in [("text", text("not-a-map")), ("null", CborValue::Null), ("array", CborValue::Array(vec![]))] {
+            assert!(mount_knowledge_image(&image(value, |_| {}, |_| {})).is_err(), "{label} meta was accepted");
+        }
+    }
 }
 
 #[cfg(test)]

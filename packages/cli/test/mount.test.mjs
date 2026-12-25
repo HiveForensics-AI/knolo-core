@@ -422,6 +422,132 @@ test('a missing digest does not contact add', async () => {
   }
 });
 
+test('a second sha256 mount without --id does not replace the first', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const first = imageWith(boxPolicy, 'packguide refund');
+    const second = imageWith(boxPolicy, 'packguide shipping');
+    const files = await writeImage(cwd, first);
+    const secondPath = path.join(cwd, 'second.v5');
+    await writeFile(secondPath, second.bytes);
+    const secondDigest = sha256(second.bytes);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const add = (digest, imagePath, extra = []) =>
+      runMountCli(
+        [
+          'add',
+          `sha256:${digest}`,
+          '--path',
+          imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          configPath,
+          '--audit-dir',
+          path.join(home, 'audit'),
+          ...extra,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+      );
+
+    assert.equal((await add(files.digest, files.imagePath)).id, 'pack');
+    const before = await readFile(configPath, 'utf8');
+    await assert.rejects(
+      add(secondDigest, secondPath),
+      (error) =>
+        error.message.includes(
+          `Mount pack already serves sha256:${files.digest}`
+        ) &&
+        error.message.includes('--id') &&
+        error.message.endsWith('Nothing was written.')
+    );
+    assert.equal(await readFile(configPath, 'utf8'), before);
+
+    // Adding the same image again still refreshes the mount in place.
+    assert.equal((await add(files.digest, files.imagePath)).id, 'pack');
+    // An explicit --id still adds beside it, or replaces on purpose.
+    await add(secondDigest, secondPath, ['--id', 'shipping']);
+    let config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(
+      config.mounts.map((mount) => [mount.id, mount.sha256]),
+      [
+        ['pack', files.digest],
+        ['shipping', secondDigest],
+      ]
+    );
+    await add(secondDigest, secondPath, ['--id', 'pack']);
+    config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(
+      config.mounts.map((mount) => [mount.id, mount.sha256]),
+      [
+        ['shipping', secondDigest],
+        ['pack', secondDigest],
+      ]
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const { digest, policyPath } = await writeImage(cwd, image);
+    const registry = 'https://hub.example.test';
+    const artifact = 'https://files.example.test/notes.v5';
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requests.push(String(url));
+      if (String(url) === artifact) return new Response(image.bytes);
+      return Response.json({
+        name: 'acme/notes',
+        version: '1.0.0',
+        format: 'V5',
+        sha256: digest,
+        stateRoot: image.stateRoot,
+        sizeBytes: image.bytes.length,
+        url: artifact,
+      });
+    });
+
+    for (const config of ['first.json', 'second.json']) {
+      const stdout = [];
+      const report = await runMountCli(
+        [
+          'add',
+          'acme/notes@1.0.0',
+          '--config',
+          config,
+          '--policy',
+          policyPath,
+          '--audit-dir',
+          'audit',
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          env: { KNOLO_HUB_URL: registry },
+          print: (line) => stdout.push(line),
+        }
+      );
+      assert.deepEqual(JSON.parse(stdout.join('\n')), report);
+      assert.equal(report.action, 'add');
+      assert.equal(report.path, cachePath(home, digest));
+      assert.equal(report.stateRoot, image.stateRoot);
+    }
+    assert.deepEqual(requests, [
+      `${registry}/api/v1/packs/acme/notes/1.0.0`,
+      artifact,
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a missing pack reference runs add, and a failed add writes nothing', async () => {
   const { cwd, home } = await layout();
   try {
@@ -623,6 +749,72 @@ test('a config saved with a UTF-8 byte order mark is listed and updated', async 
   }
 });
 
+test('mount add uses unique exclusive temp files and cleans up on write failure', async () => {
+  const { default: fsPromises, readdir } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { cwd, home } = await layout();
+  const { writeFile: origWrite, rename: origRename } = fsPromises;
+  try {
+    const files = await writeImage(cwd, imageWith(boxPolicy));
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const sentinel = `.knolo-mcp.json.${process.pid}.next`;
+    const sentinelPath = path.join(cwd, sentinel);
+    await writeFile(sentinelPath, 'keep\n');
+    const args = ['add', `sha256:${files.digest}`, '--path', files.imagePath];
+    args.push('--policy', files.policyPath, '--config', configPath);
+    args.push('--audit-dir', path.join(home, 'audit'));
+    const opts = { core, cwd, homeDir: home, print() {} };
+    const run = () => runMountCli(args, opts);
+    const nextFiles = async () =>
+      (await readdir(cwd)).filter((name) => name.endsWith('.next'));
+    let release, done;
+    const both = new Promise((r) => (release = r));
+    const first = new Promise((r) => (done = r));
+    let renames = 0;
+    fsPromises.rename = async (src, dst) => {
+      if (dst !== configPath) return origRename(src, dst);
+      if (++renames === 1) {
+        await both;
+        return origRename(src, dst).finally(done);
+      }
+      release();
+      await first;
+      return origRename(src, dst);
+    };
+    syncBuiltinESMExports();
+    await Promise.all([run().finally(release), run().finally(release)]);
+    fsPromises.rename = origRename;
+    assert.equal(renames, 2);
+    assert.equal(await readFile(sentinelPath, 'utf8'), 'keep\n');
+    const saved = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(saved.mounts[0].id, 'pack');
+    assert.deepEqual(await nextFiles(), [sentinel]);
+    let collided;
+    fsPromises.writeFile = async (target, data, opt) => {
+      if (!String(target).endsWith('.next'))
+        return origWrite(target, data, opt);
+      if (!collided) {
+        collided = 'enospc';
+        await origWrite(target, '{', opt);
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      }
+      collided = String(target);
+      await origWrite(target, 'existing\n');
+      return origWrite(target, data, opt);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(run, /disk full/);
+    assert.deepEqual(await nextFiles(), [sentinel]);
+    await assert.rejects(run, (error) => error?.code === 'EEXIST');
+    assert.equal(await readFile(collided, 'utf8'), 'existing\n');
+  } finally {
+    Object.assign(fsPromises, { writeFile: origWrite, rename: origRename });
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('mount add reports actionable guidance on policy root mismatch and leaves existing config untouched', async () => {
   const { cwd, home } = await layout();
   try {
@@ -718,6 +910,145 @@ test('mount add reports actionable guidance when no principal allows both query 
   }
 });
 
+test('mount add reads policy and lockfile saved with a UTF-8 byte order mark', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const digestHex = sha256(image.bytes);
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    const policyPath = path.join(cwd, 'policy.json');
+    await writeFile(policyPath, `\uFEFF${JSON.stringify(boxPolicy)}\n`);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `\uFEFF${JSON.stringify({
+        packs: {
+          'hiveforensicsai/refund-notes': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    const report = await runMountCli(
+      [
+        'add',
+        'hiveforensicsai/refund-notes@1.0.0',
+        '--policy',
+        policyPath,
+        '--config',
+        'knolo-mcp.json',
+        '--audit-dir',
+        path.join(home, 'audit'),
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+    assert.equal(report.sha256, digestHex);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
+
+test('mount add selects mcp:reader for wildcard allow policies and default-allow policies with a named deny', async () => {
+  const policies = [
+    {
+      version: 1,
+      default: 'deny',
+      rules: [
+        { effect: 'allow', action: 'query', kind: 'chunk' },
+        { effect: 'allow', action: 'read', kind: 'chunk' },
+      ],
+    },
+    {
+      version: 1,
+      default: 'allow',
+      rules: [
+        {
+          effect: 'deny',
+          action: 'query',
+          principal: 'blocked:agent',
+          kind: 'chunk',
+        },
+      ],
+    },
+  ];
+  for (const candidatePolicy of policies) {
+    const { cwd, home } = await layout();
+    try {
+      const image = imageWith(candidatePolicy);
+      const files = await writeImage(cwd, image, candidatePolicy);
+      const report = await runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      );
+      assert.equal(report.principal, 'mcp:reader');
+      const config = JSON.parse(
+        await readFile(path.join(cwd, 'knolo-mcp.json'), 'utf8')
+      );
+      assert.equal(config.mounts[0].principal, 'mcp:reader');
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('mount add still refuses default-allow policy when mcp:reader is explicitly denied and no other principal qualifies', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const denyReaderPolicy = {
+      version: 1,
+      default: 'allow',
+      rules: [
+        {
+          effect: 'deny',
+          action: 'query',
+          principal: 'mcp:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const image = imageWith(denyReaderPolicy);
+    const files = await writeImage(cwd, image, denyReaderPolicy);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      ),
+      /Policy allows no principal for query and read/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

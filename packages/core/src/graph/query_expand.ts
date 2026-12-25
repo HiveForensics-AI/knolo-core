@@ -22,7 +22,7 @@ export function expandQueryWithGraph(
 
   const qSet = new Set(qTokens);
   const candidateNodeIds = new Set<string>();
-  const labelEntries = Object.entries(graph.index?.labelToId ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const labelEntries = Object.entries(graph.index?.labelToId ?? {}).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 
   for (const [labelNorm, nodeId] of labelEntries) {
     if (qSet.has(labelNorm)) candidateNodeIds.add(nodeId);

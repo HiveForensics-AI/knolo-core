@@ -8,6 +8,44 @@ import {
   validateReflexBundleV1,
 } from './index.js';
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)!.get!;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)!.get!;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)!.get!;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)!.get!;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+type SnappedMeta = {
+  reflex_role?: unknown;
+  reflex_namespace?: unknown;
+  reflex_type?: unknown;
+  reflex_schema?: unknown;
+  reflex_atom?: unknown;
+};
+
+type SnappedGraphObject = {
+  id: string;
+  kind: unknown;
+  bytes: Uint8Array | null;
+  bytesValid: boolean;
+  meta: SnappedMeta | null;
+};
+
 /**
  * Validate every decoded Reflex relationship before runtime use. This is the
  * shared logical-graph gate for image verification and runtime mounting.
@@ -16,27 +54,80 @@ export function validateReflexLogicalGraphV1(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
-  const byId = new Map(objects.map((object) => [object.id, object]));
-  const manifestSourceIds = new Set(manifest.sourceIds);
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  const atomIds = snapshotIdArray(ownField(manifest, 'atomIds'), 'atom');
+  const bundleIds = snapshotIdArray(ownField(manifest, 'bundleIds'), 'bundle');
+  const projectionIds = snapshotIdArray(
+    ownField(manifest, 'projectionIds'),
+    'projection'
+  );
+  const sourceIds = snapshotIdArray(ownField(manifest, 'sourceIds'), 'source');
+
+  if (!Array.isArray(objects)) {
+    throw new Error('Reflex objects must be a dense array of objects.');
+  }
+  const byId = new Map<string, SnappedGraphObject>();
+  for (let index = 0; index < objects.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(objects, index)) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+    const rawObject = objects[index];
+    if (
+      !rawObject ||
+      typeof rawObject !== 'object' ||
+      Array.isArray(rawObject)
+    ) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+    const id = ownField(rawObject, 'id');
+    if (typeof id !== 'string' || !id) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+    if (byId.has(id)) {
+      throw new Error(`Duplicate Reflex object ID: ${id}`);
+    }
+    const kind = ownField(rawObject, 'kind');
+    const rawBytes = ownField(rawObject, 'bytes');
+    let bytes: Uint8Array | null = null;
+    let bytesValid = false;
+    if (rawBytes !== undefined) {
+      bytes = copyNonDetachedBytes(rawBytes);
+      bytesValid = bytes !== null;
+    }
+    const rawMeta = ownField(rawObject, 'meta');
+    const meta: SnappedMeta | null =
+      rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+        ? {
+            reflex_role: ownField(rawMeta, 'reflex_role'),
+            reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
+            reflex_type: ownField(rawMeta, 'reflex_type'),
+            reflex_schema: ownField(rawMeta, 'reflex_schema'),
+            reflex_atom: ownField(rawMeta, 'reflex_atom'),
+          }
+        : null;
+    byId.set(id, { id, kind, bytes, bytesValid, meta });
+  }
+  const manifestSourceIds = new Set(sourceIds);
   const atoms = new Map<string, ReflexAtomV1>();
   const idByKey = new Map<string, string>();
-  for (const atomId of manifest.atomIds) {
+  for (const atomId of atomIds) {
     const object = byId.get(atomId);
     assertRole(object, 'metadata', 'atom');
-    const atom = decodeCanonicalCbor(object.bytes);
+    const atom = decodeCanonicalCbor(requireBytes(object));
     validateReflexAtomV1(atom);
     if (idByKey.has(atom.key))
       throw new Error(`Duplicate Reflex atom key: ${atom.key}`);
-    if (object.meta.reflex_namespace !== atom.scope.namespace)
+    if (object.meta?.reflex_namespace !== atom.scope.namespace)
       throw new Error(`Reflex atom namespace metadata mismatch: ${atom.key}`);
-    if (
-      object.meta.reflex_type !== undefined &&
-      object.meta.reflex_type !== atom.type
-    )
+    const atomMetaType = object.meta?.reflex_type;
+    if (atomMetaType !== undefined && atomMetaType !== atom.type)
       throw new Error(`Reflex atom type metadata mismatch: ${atom.key}`);
+    const atomMetaSchema = object.meta?.reflex_schema;
     if (
-      object.meta.reflex_schema !== undefined &&
-      object.meta.reflex_schema !== REFLEX_SCHEMA_VERSIONS.atom
+      atomMetaSchema !== undefined &&
+      atomMetaSchema !== REFLEX_SCHEMA_VERSIONS.atom
     )
       throw new Error(`Reflex atom schema metadata mismatch: ${atom.key}`);
     for (const sourceId of atom.sourceIds) {
@@ -46,7 +137,7 @@ export function validateReflexLogicalGraphV1(
         );
       const source = byId.get(sourceId);
       assertRole(source, 'source', 'evidence');
-      if (source.meta.reflex_namespace !== atom.scope.namespace)
+      if (source.meta?.reflex_namespace !== atom.scope.namespace)
         throw new Error(`Reflex atom source namespace mismatch: ${atom.key}`);
     }
     atoms.set(atomId, atom);
@@ -67,42 +158,79 @@ export function validateReflexLogicalGraphV1(
   };
   for (const [atomId, atom] of atoms) {
     const dependencies: string[] = [];
+    const dependencySet = new Set<string>();
     for (const dependency of atom.requires) {
-      dependencies.push(resolveAtomRelation(atom, dependency));
+      const targetId = resolveAtomRelation(atom, dependency);
+      if (dependencySet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom dependency: ${atom.key}`);
+      }
+      dependencySet.add(targetId);
+      dependencies.push(targetId);
     }
+    const conflictSet = new Set<string>();
     for (const conflict of atom.conflicts) {
-      resolveAtomRelation(atom, conflict);
+      const targetId = resolveAtomRelation(atom, conflict);
+      if (targetId === atomId) {
+        throw new Error(`Reflex atom cannot conflict with itself: ${atom.key}`);
+      }
+      if (conflictSet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom conflict: ${atom.key}`);
+      }
+      if (dependencySet.has(targetId)) {
+        throw new Error(
+          `Reflex atom requires and conflicts with the same atom: ${atom.key}`
+        );
+      }
+      conflictSet.add(targetId);
     }
     requires.set(atomId, dependencies);
   }
   const visiting = new Set<string>();
   const visited = new Set<string>();
-  const visit = (atomId: string): void => {
-    if (visiting.has(atomId)) throw new Error('Reflex atom dependency cycle.');
-    if (visited.has(atomId)) return;
-    visiting.add(atomId);
-    for (const dependency of requires.get(atomId) ?? []) visit(dependency);
-    visiting.delete(atomId);
-    visited.add(atomId);
-  };
-  for (const atomId of atoms.keys()) visit(atomId);
+  for (const startId of atoms.keys()) {
+    if (visited.has(startId)) continue;
+    const stack: Array<{ id: string; nextIndex: number }> = [
+      { id: startId, nextIndex: 0 },
+    ];
+    visiting.add(startId);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const deps = requires.get(frame.id) ?? [];
+      if (frame.nextIndex < deps.length) {
+        const dependency = deps[frame.nextIndex];
+        frame.nextIndex += 1;
+        if (visiting.has(dependency)) {
+          throw new Error('Reflex atom dependency cycle.');
+        }
+        if (!visited.has(dependency)) {
+          visiting.add(dependency);
+          stack.push({ id: dependency, nextIndex: 0 });
+        }
+      } else {
+        visiting.delete(frame.id);
+        visited.add(frame.id);
+        stack.pop();
+      }
+    }
+  }
 
   const bundleKeys = new Set<string>();
-  for (const bundleId of manifest.bundleIds) {
+  for (const bundleId of bundleIds) {
     const object = byId.get(bundleId);
     assertRole(object, 'metadata', 'bundle');
-    const bundle = decodeCanonicalCbor(object.bytes);
+    const bundle = decodeCanonicalCbor(requireBytes(object));
     validateReflexBundleV1(bundle);
     if (bundleKeys.has(bundle.key))
       throw new Error(`Duplicate Reflex bundle key: ${bundle.key}`);
     bundleKeys.add(bundle.key);
-    if (object.meta.reflex_namespace !== bundle.namespace)
+    if (object.meta?.reflex_namespace !== bundle.namespace)
       throw new Error(
         `Reflex bundle namespace metadata mismatch: ${bundle.key}`
       );
+    const bundleMetaSchema = object.meta?.reflex_schema;
     if (
-      object.meta.reflex_schema !== undefined &&
-      object.meta.reflex_schema !== REFLEX_SCHEMA_VERSIONS.bundle
+      bundleMetaSchema !== undefined &&
+      bundleMetaSchema !== REFLEX_SCHEMA_VERSIONS.bundle
     )
       throw new Error(`Reflex bundle schema metadata mismatch: ${bundle.key}`);
     for (const atomId of [
@@ -117,30 +245,112 @@ export function validateReflexLogicalGraphV1(
     }
   }
   const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-  for (const projectionId of manifest.projectionIds) {
+  for (const projectionId of projectionIds) {
     const object = byId.get(projectionId);
     assertRole(object, 'chunk', 'projection');
-    const atomId = object.meta.reflex_atom;
+    const atomId = object.meta?.reflex_atom;
     if (typeof atomId !== 'string' || !atoms.has(atomId))
       throw new Error('Reflex projection references an unknown atom.');
     const targetAtom = atoms.get(atomId);
-    if (object.meta.reflex_namespace !== targetAtom?.scope.namespace)
+    if (object.meta?.reflex_namespace !== targetAtom?.scope.namespace)
       throw new Error(
         `Reflex projection namespace mismatch: ${targetAtom?.key ?? atomId}`
       );
     try {
-      utf8Decoder.decode(object.bytes);
-    } catch {
+      utf8Decoder.decode(requireBytes(object));
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message === 'Reflex object bytes must be a Uint8Array.'
+      ) {
+        throw err;
+      }
       throw new Error('Reflex projection bytes must be valid UTF-8.');
     }
   }
 }
 
+function ownField(obj: object, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+    ? (obj as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function snapshotIdArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+      throw new Error('Reflex manifest must be an object with ID arrays.');
+    }
+    const id = value[i];
+    if (typeof id !== 'string' || !id) {
+      throw new Error('Reflex manifest must be an object with ID arrays.');
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate Reflex ${label} ID: ${id}`);
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (arrayBufferDetached) {
+    try {
+      return arrayBufferDetached.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function copyNonDetachedBytes(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object') return null;
+  let tag: unknown;
+  try {
+    tag = typedArrayToStringTag.call(value);
+  } catch {
+    return null;
+  }
+  if (tag !== 'Uint8Array') return null;
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+  try {
+    buffer = typedArrayBuffer.call(value) as ArrayBufferLike;
+    byteOffset = typedArrayByteOffset.call(value) as number;
+    byteLength = typedArrayByteLength.call(value) as number;
+  } catch {
+    return null;
+  }
+  if (isDetachedArrayBuffer(buffer)) return null;
+  try {
+    return Uint8Array.prototype.slice.call(
+      new Uint8Array(buffer, byteOffset, byteLength)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function requireBytes(object: SnappedGraphObject): Uint8Array {
+  if (!object.bytesValid || !object.bytes) {
+    throw new Error('Reflex object bytes must be a Uint8Array.');
+  }
+  return object.bytes;
+}
+
 function assertRole(
-  object: KnowledgeObjectV1 | undefined,
+  object: SnappedGraphObject | undefined,
   kind: string,
   role: string
-): asserts object is KnowledgeObjectV1 {
-  if (!object || object.kind !== kind || object.meta.reflex_role !== role)
+): asserts object is SnappedGraphObject {
+  if (!object || object.kind !== kind || object.meta?.reflex_role !== role)
     throw new Error(`Reflex object role is invalid: ${role}.`);
 }

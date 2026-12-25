@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -162,6 +162,24 @@ test('the same version with a different digest is a pin mismatch', async () => {
   assert.equal(printed[0].includes('blob.example.test'), false);
 });
 
+test('equivalent dotted versions still require matching digests', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-padded-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pinned = { version: '1.02.0', sha256: PIN };
+  const { result, printed, before, after } = await runOutdated(['--json'], {
+    cwd,
+    packs: { 'acme/refund-policy': pinned },
+    fetchImpl: async () => jsonResponse(infoBody('1.2.0', OTHER)),
+  });
+  assert.equal(result.exitCode, 1);
+  const [row] = JSON.parse(printed[0]).packs;
+  assert.equal(row.status, 'pin-mismatch');
+  assert.deepEqual(row.pinned, pinned);
+  assert.deepEqual(row.latest, { version: '1.2.0', sha256: OTHER });
+  assert.equal(after, before);
+  assert.equal(classifyPin(pinned, infoBody('1.2.0', PIN).latest), 'current');
+});
+
 test('a yanked latest version is not reported as newer', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-yanked-'));
   const { result, printed } = await runOutdated([], {
@@ -290,4 +308,67 @@ test('help and a missing lockfile use the command exit path', () => {
   assert.equal(missing.status, 1);
   assert.equal(missing.stdout, '');
   assert.match(missing.stderr, /knolo\.lock\.json is missing/);
+});
+
+test('collectRegistryList and describeRegistryListPages reject path traversal segments, unsafe maxPages, non-record searchParams, __proto__, and inherited options', async () => {
+  const { collectRegistryList, describeRegistryListPages } = await import(
+    '../bin/registry/pages.mjs'
+  );
+
+  assert.throws(() => describeRegistryListPages(undefined), /non-empty string/);
+  assert.throws(() => describeRegistryListPages('   '), /non-empty string/);
+  assert.throws(() => describeRegistryListPages('packs\n'), /non-empty string/);
+  assert.throws(() => describeRegistryListPages(Symbol('x')), /non-empty string/);
+
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    return jsonResponse({ packs: [] });
+  };
+  const base = {
+    registry: 'https://hub.example.test',
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl,
+  };
+
+  await assert.rejects(() => collectRegistryList(null), /options must be an object/);
+  await assert.rejects(
+    () => collectRegistryList(Object.create(base)),
+    /segments must be a non-empty array/
+  );
+
+  for (const badSegments of [[], 'packs', ['..', 'admin'], ['.'], ['a/b'], [undefined]]) {
+    await assert.rejects(() => collectRegistryList({ ...base, segments: badSegments }));
+  }
+
+  for (const badItemKey of [undefined, '   ', Symbol('k')]) {
+    await assert.rejects(() => collectRegistryList({ ...base, itemKey: badItemKey }), /itemKey/);
+  }
+
+  await assert.rejects(
+    () => collectRegistryList({ ...base, maxPages: 1e30 }),
+    /page cap must be a positive integer/
+  );
+  await assert.rejects(
+    () => collectRegistryList({ ...base, searchParams: 'abc' }),
+    /searchParams must be an object/
+  );
+  await assert.rejects(
+    () => collectRegistryList({ ...base, searchParams: ['a', 'b'] }),
+    /searchParams must be an object/
+  );
+  await assert.rejects(
+    () =>
+      collectRegistryList({
+        ...base,
+        searchParams: JSON.parse('{"__proto__":{"a":1},"q":"docs"}'),
+      }),
+    /__proto__/
+  );
+  assert.equal(fetchCalls, 0);
+
+  const ok = await collectRegistryList(base);
+  assert.deepEqual(ok.items, []);
+  assert.equal(fetchCalls, 1);
 });
