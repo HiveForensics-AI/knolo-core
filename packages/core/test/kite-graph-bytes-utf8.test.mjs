@@ -135,3 +135,20 @@ test('malformed JSON that also holds invalid UTF-8 fails at the decoding step', 
     assert.ok(error.cause instanceof TypeError, name);
   }
 });
+
+test('a graph file with NUL bytes is reported as an invalid graph', () => {
+  const cases = {
+    'a file filled with zeros': new Uint8Array(64),
+    'a file that ends in zeros': encoder.encode(
+      `{"semanticRoot":"${DIGEST}"${'\0'.repeat(16)}`
+    ),
+    'a string with a NUL character': '\0',
+  };
+  for (const [name, graph] of Object.entries(cases)) {
+    const error = rejection(graph);
+    assert.ok(error instanceof KiteError, name);
+    assert.equal(error.code, 'KITE_GRAPH_INVALID', name);
+    assert.equal(error.path, 'graph', name);
+    assert.ok(error.cause instanceof SyntaxError, name);
+  }
+});
