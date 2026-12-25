@@ -9,6 +9,11 @@ import {
 } from './knowledge_image_v5.js';
 import { withPolicyReason } from './policy_problem.js';
 import { verifyKnowledgeAuthorizationResultV5, type KnowledgeAuthorizationResultV1, type KnowledgePolicyActionV1 } from './knowledge_policy_v5.js';
+import {
+  authorityProblem,
+  authorityWindowProblem,
+  SIGNATURE_PROBLEM,
+} from './utils/authority_problem.js';
 import type { KnowledgePolicyRuleV1, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 
@@ -150,7 +155,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
 
   for (let index = 0; index < snapshot.delegations.length; index += 1) {
-    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error('V5 delegation is invalid for this action or time.');
+    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error(`V5 delegation is invalid for this action or time. delegations[${index}].action must be "${authSnapshot.action}", as in the authorization.`);
   }
   verifyPrincipalSignature(snapshot.envelope.issuer, snapshot.envelope.algorithm, snapshot.envelope.keyId, snapshot.envelopePayload, snapshot.envelope.signature, opts);
   let previous = snapshot.envelope.issuer;
@@ -184,7 +189,7 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
 
   for (let index = 0; index < snapshot.delegations.length; index += 1) {
-    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error('V5 delegation is invalid for this action or time.');
+    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error(`V5 delegation is invalid for this action or time. delegations[${index}].action must be "${authSnapshot.action}", as in the authorization.`);
   }
   await verifyPrincipalSignatureAsync(snapshot.envelope.issuer, snapshot.envelope.algorithm, snapshot.envelope.keyId, snapshot.envelopePayload, snapshot.envelope.signature, opts);
   let previous = snapshot.envelope.issuer;
@@ -229,6 +234,7 @@ function encodeDelegationPayload(delegation: KnowledgeDelegationV1): Uint8Array 
 function snapshotDelegationForPayload(
   raw: unknown,
   requireSignature: boolean,
+  at = '',
 ): KnowledgeDelegationV1 {
   if (!isPlainRecord(raw)) throw new Error('Malformed V5 delegation.');
   const version = ownValue(raw, 'version');
@@ -266,13 +272,16 @@ function snapshotDelegationForPayload(
     typeof algorithm !== 'string' ||
     (keyId !== undefined && typeof keyId !== 'string')
   ) {
-    throw new Error('Malformed V5 delegation.');
+    throw new Error(
+      'Malformed V5 delegation.' +
+        authorityProblem({ version, delegator, delegatee, action, issuedAt, expiresAt, algorithm, keyId }, at),
+    );
   }
   const signature = requireSignature
-    ? snapshotUint8Array(rawSig, 'Malformed V5 delegation.', true)
+    ? snapshotUint8Array(rawSig, `Malformed V5 delegation. ${at}signature must be a Uint8Array.`, true)
     : rawSig === undefined
       ? new Uint8Array(0)
-      : snapshotUint8Array(rawSig, 'Malformed V5 delegation.', true);
+      : snapshotUint8Array(rawSig, `Malformed V5 delegation. ${at}signature must be a Uint8Array.`, true);
   return {
     version: 1,
     delegator,
@@ -318,19 +327,24 @@ function snapshotEnvelopeForPayload(
     (keyId !== undefined && typeof keyId !== 'string') ||
     !Array.isArray(rawDelegations)
   ) {
-    throw new Error('Malformed V5 authority envelope.');
+    throw new Error(
+      'Malformed V5 authority envelope.' +
+        authorityProblem({
+          version, issuer, subject, authorizationRoot, keyringRoot, issuedAt, expiresAt, algorithm, keyId, delegations: rawDelegations,
+        }),
+    );
   }
   const delegations: KnowledgeDelegationV1[] = [];
   const length = rawDelegations.length;
   for (let index = 0; index < length; index += 1) {
     if (!hasOwn(rawDelegations, String(index))) throw new Error('Malformed V5 delegation.');
-    delegations.push(snapshotDelegationForPayload(rawDelegations[index], false));
+    delegations.push(snapshotDelegationForPayload(rawDelegations[index], false, `delegations[${index}].`));
   }
   const signature = requireSignature
-    ? snapshotUint8Array(rawSig, 'Malformed V5 authority envelope.', true)
+    ? snapshotUint8Array(rawSig, 'Malformed V5 authority envelope. signature must be a Uint8Array.', true)
     : rawSig === undefined
       ? new Uint8Array(0)
-      : snapshotUint8Array(rawSig, 'Malformed V5 authority envelope.', true);
+      : snapshotUint8Array(rawSig, 'Malformed V5 authority envelope. signature must be a Uint8Array.', true);
   return {
     version: 1,
     issuer,
@@ -562,9 +576,14 @@ function snapshotAuthorityEnvelope(
     (keyringRoot !== undefined && !isStrictDigest(keyringRoot)) ||
     !Array.isArray(rawDelegations)
   ) {
-    throw new Error('Malformed V5 authority envelope.');
+    throw new Error(
+      'Malformed V5 authority envelope.' +
+        authorityProblem({
+          version, issuer, subject, authorizationRoot, algorithm, keyId, keyringRoot, delegations: rawDelegations,
+        }),
+    );
   }
-  const signature = snapshotUint8Array(rawSignature, 'Malformed V5 authority envelope.', false);
+  const signature = snapshotUint8Array(rawSignature, `Malformed V5 authority envelope. ${SIGNATURE_PROBLEM}`, false);
   if (keyringRoot !== undefined) digestBytes(keyringRoot);
 
   const issuedAt = ownValue(envelope, 'issuedAt');
@@ -576,7 +595,10 @@ function snapshotAuthorityEnvelope(
     issuedAt > now ||
     now >= expiresAt
   ) {
-    throw new Error('V5 authority envelope is outside its validity window.');
+    throw new Error(
+      'V5 authority envelope is outside its validity window.' +
+        authorityWindowProblem(now, issuedAt, expiresAt),
+    );
   }
 
   const delegationCount = rawDelegations.length;
@@ -587,6 +609,7 @@ function snapshotAuthorityEnvelope(
     if (!hasOwn(rawDelegations, String(index))) throw new Error('Malformed V5 delegation.');
     const raw = rawDelegations[index];
     if (!isPlainRecord(raw)) throw new Error('Malformed V5 delegation.');
+    const at = `delegations[${index}].`;
     const delVersion = ownValue(raw, 'version');
     const delegator = ownValue(raw, 'delegator');
     const delegatee = ownValue(raw, 'delegatee');
@@ -600,9 +623,16 @@ function snapshotAuthorityEnvelope(
       !isNonBlankString(delAlgorithm) ||
       (delKeyId !== undefined && !isNonBlankString(delKeyId))
     ) {
-      throw new Error('Malformed V5 delegation.');
+      throw new Error(
+        'Malformed V5 delegation.' +
+          authorityProblem({ version: delVersion, delegator, delegatee, algorithm: delAlgorithm, keyId: delKeyId }, at),
+      );
     }
-    const delSignature = snapshotUint8Array(delRawSignature, 'Malformed V5 delegation.', false);
+    const delSignature = snapshotUint8Array(
+      delRawSignature,
+      `Malformed V5 delegation. ${at}${SIGNATURE_PROBLEM}`,
+      false,
+    );
     const delAction = ownValue(raw, 'action');
     const delIssuedAt = ownValue(raw, 'issuedAt');
     const delExpiresAt = ownValue(raw, 'expiresAt');
@@ -613,7 +643,10 @@ function snapshotAuthorityEnvelope(
       delIssuedAt > now ||
       now >= delExpiresAt
     ) {
-      throw new Error('V5 delegation is invalid for this action or time.');
+      throw new Error(
+        'V5 delegation is invalid for this action or time.' +
+          (authorityProblem({ action: delAction }, at) || authorityWindowProblem(now, delIssuedAt, delExpiresAt, at)),
+      );
     }
     const copy: KnowledgeDelegationV1 = {
       version: 1,
