@@ -1,14 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  stat,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import {
+  isAbsolutePath,
+  renameWithWindowsRetry,
+  unlinkWithWindowsRetry,
+} from './windows.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -1164,8 +1161,7 @@ export class KnoloOpenClawService {
       await writeFile(temporary, serialized, {
         mode: 0o600,
       });
-      assertCurrent?.();
-      await rename(temporary, target);
+      await renameWithWindowsRetry(temporary, target, { assertCurrent });
       temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
@@ -1173,7 +1169,7 @@ export class KnoloOpenClawService {
         `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
       );
     } finally {
-      if (temporary) await unlink(temporary).catch(() => {});
+      if (temporary) await unlinkWithWindowsRetry(temporary).catch(() => {});
     }
     return receipt;
   }
@@ -1224,8 +1220,7 @@ export class KnoloOpenClawService {
       );
       assertCurrent?.();
       await writeFile(temporary, serialized, { mode: 0o600 });
-      assertCurrent?.();
-      await rename(temporary, target);
+      await renameWithWindowsRetry(temporary, target, { assertCurrent });
       temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
@@ -1233,7 +1228,7 @@ export class KnoloOpenClawService {
         `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`
       );
     } finally {
-      if (temporary) await unlink(temporary).catch(() => {});
+      if (temporary) await unlinkWithWindowsRetry(temporary).catch(() => {});
     }
     return receipt;
   }
@@ -1315,9 +1310,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
     if (
       mount.sourceRoots !== undefined &&
       (!Array.isArray(mount.sourceRoots) ||
-        mount.sourceRoots.some(
-          (root) => typeof root !== 'string' || !path.isAbsolute(root)
-        ))
+        mount.sourceRoots.some((root) => !isAbsolutePath(root)))
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
@@ -1333,9 +1326,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
     );
   return {
     mounts,
-    ...(typeof config.grokHome === 'string' && path.isAbsolute(config.grokHome)
-      ? { grokHome: config.grokHome }
-      : {}),
+    ...(isAbsolutePath(config.grokHome) ? { grokHome: config.grokHome } : {}),
     auditDir: path.resolve(config.auditDir),
     maxImageBytes: positiveInteger(
       config.maxImageBytes,
@@ -1580,8 +1571,9 @@ async function makeAuditSpace(
   ) {
     const oldest = receipts.shift();
     if (!oldest) break;
-    assertCurrent?.();
-    await unlink(path.join(auditDir, oldest.name));
+    await unlinkWithWindowsRetry(path.join(auditDir, oldest.name), {
+      assertCurrent,
+    });
     totalBytes -= oldest.size;
   }
   if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
