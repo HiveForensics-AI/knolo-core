@@ -166,6 +166,10 @@ operational guides for Knolo.
   mode. The server does not listen on a port. `@knolo/mcp@0.2.6` is the
   published command. Publishing the block to Continue Hub is a separate
   account step.
+- [Codex](integrations/codex.md) — a local stdio server for Codex,
+  configured through `config.toml`. The server does not listen on a
+  port. `@knolo/mcp@0.2.6` is the published command. A missing config
+  fails closed.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
