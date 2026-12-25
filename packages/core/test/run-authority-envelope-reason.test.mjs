@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import {
   createKnowledgeImageV5,
   createKnowledgeRunV1,
@@ -96,4 +97,44 @@ test('a time that is not a whole number is not called expired', async () => {
       now
     );
   }
+});
+
+test('signature and key bytes are taken from the array itself, not from its prototype', async () => {
+  const foreign = runInNewContext('new Uint8Array([1, 7])');
+  const stripped = Object.setPrototypeOf(new Uint8Array([1, 7]), null);
+  for (const bytes of [new Uint8Array([1, 7]), foreign, stripped]) {
+    const seen = [];
+    const given = {
+      ...options,
+      resolveKey: () => bytes,
+      verifySignature: (_algorithm, key, _payload, signature) =>
+        seen.push(key, signature) > 0,
+    };
+    const signed = { ...envelope, signature: bytes };
+    const { envelopeRoot } = verifyKnowledgeRunAuthorityV5(run, signed, given);
+    const again = await verifyKnowledgeRunAuthorityV5Async(run, signed, given);
+    assert.equal(again.envelopeRoot, envelopeRoot);
+    for (const copy of seen) {
+      assert.deepEqual(copy, new Uint8Array([1, 7]));
+      assert.notEqual(copy, bytes);
+    }
+  }
+
+  const detached = new Uint8Array([1]);
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
+  const lookalike = Object.create(Uint8Array.prototype);
+  for (const signature of [detached, lookalike, new Uint16Array([1])]) {
+    await refused(
+      { ...envelope, signature },
+      'signature must be a Uint8Array that is not empty.'
+    );
+  }
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(run, envelope, {
+        ...options,
+        resolveKey: () => lookalike,
+      }),
+    { message: 'V5 run authority signature verification failed.' }
+  );
 });
