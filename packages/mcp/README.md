@@ -206,6 +206,7 @@ mount, and set its `principal` to `mcp:reader`.
 | `principal` | Optional. Compared with the mount's `principal`, not `agentId`. |
 | `kind`      | Optional object kind, such as `chunk`.                          |
 
+A field with another name, such as `principle`, is an error.
 JSON formatting and rule order do not change the policy root. A mount with a
 `kar` block also needs `query` access to `chunk` objects.
 

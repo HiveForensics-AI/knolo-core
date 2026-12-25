@@ -140,6 +140,10 @@ const next = tx.commit();
 store.close();
 ```
 
+A process that ends without `close()`, for example after a crash, leaves the lock
+file behind. The next `open()` names that file in its error; delete it once the
+process whose ID it holds has ended.
+
 The read-only V5 EQL surface supports bounded object filtering and search with
 verifiable plan and result roots:
 
