@@ -222,13 +222,31 @@ function ownValue(value: object, key: string | number): unknown {
     : undefined;
 }
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function snapshotDenseArray(
   value: unknown,
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
-  const length = value.length;
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error(nonArrayError);
+  }
+  if (!isArr) throw new Error(nonArrayError);
+  const arr = value as unknown[];
+  const length = arr.length;
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
@@ -239,10 +257,10 @@ function snapshotDenseArray(
   }
   const out: unknown[] = [];
   for (let index = 0; index < length; index += 1) {
-    if (!own(value, index)) throw new Error(sparseError);
-    out.push(value[index]);
+    if (!own(arr, index)) throw new Error(sparseError);
+    out.push(arr[index]);
   }
-  if (value.length !== length) throw new Error(sparseError);
+  if (arr.length !== length) throw new Error(sparseError);
   return out;
 }
 
@@ -280,7 +298,7 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
 function snapshotReflexMRSProblemV1(
   problem: ReflexMRSProblemV1
 ): ReflexMRSProblemV1 {
-  if (!problem || typeof problem !== 'object' || Array.isArray(problem))
+  if (!isObjectRecord(problem))
     throw new Error('MRS atoms are required.');
   const rawAtoms = snapshotDenseArray(
     ownValue(problem, 'atoms'),
@@ -317,7 +335,7 @@ function snapshotReflexMRSProblemV1(
   }> = [];
   for (let i = 0; i < rawAtoms.length; i += 1) {
     const rawAtom = rawAtoms[i];
-    if (!rawAtom || typeof rawAtom !== 'object' || Array.isArray(rawAtom))
+    if (!isObjectRecord(rawAtom))
       throw new Error('MRS atom must be an object.');
     const id = ownValue(rawAtom, 'id');
     if (typeof id !== 'string' || !id.trim() || ids.has(id))
@@ -392,11 +410,7 @@ function snapshotReflexMRSProblemV1(
     interactions = [];
     for (let i = 0; i < rawInteractions.length; i += 1) {
       const interaction = rawInteractions[i];
-      if (
-        !interaction ||
-        typeof interaction !== 'object' ||
-        Array.isArray(interaction)
-      )
+      if (!isObjectRecord(interaction))
         throw new Error('Invalid MRS interaction.');
       const atomIds = snapshotDenseArray(
         ownValue(interaction, 'atomIds'),
