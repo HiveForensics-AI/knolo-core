@@ -138,3 +138,43 @@ test('loadExchangeIdentity rejects malformed PEM envelopes and non-base64 PEM bo
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// The exchange and relay config loaders accept a UTF-8 BOM (Windows
+// editors and PowerShell write one) and reject invalid UTF-8. The keyring
+// loader used a lossy utf8 read straight into JSON.parse, so the same
+// BOM-prefixed keyring failed with a raw SyntaxError.
+test('loadExchangeIdentity accepts a UTF-8 BOM keyring and rejects invalid UTF-8', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-bom-'));
+  try {
+    const { pubB64, pemPriv } = makeEd25519Fixture();
+    const privPath = path.join(dir, 'key.pem');
+    const keyringPath = path.join(dir, 'keyring.json');
+    writeFileSync(privPath, pemPriv, 'utf8');
+    const keyringJson = JSON.stringify({
+      keys: [{ principal: 'alice', keyId: 'k1', publicKey: pubB64 }],
+    });
+    writeFileSync(
+      keyringPath,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(keyringJson, 'utf8'),
+      ])
+    );
+    const loaded = await loadExchangeIdentity(
+      makeConfig(dir, keyringPath, privPath)
+    );
+    assert.equal(loaded.keyring.keys.length, 1);
+    assert.equal(loaded.keyring.keys[0].principal, 'alice');
+
+    writeFileSync(
+      keyringPath,
+      Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d])
+    );
+    await assert.rejects(
+      () => loadExchangeIdentity(makeConfig(dir, keyringPath, privPath)),
+      /keyring is not valid UTF-8/
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
