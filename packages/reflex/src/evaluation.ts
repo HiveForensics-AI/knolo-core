@@ -2,6 +2,7 @@ import { canonicalCbor, digestDomain } from '@knolo/core';
 import {
   computeReflexSelectionPolicyDigestV1,
   selectReflexContextV1,
+  type ReflexOutputSchemaV1,
   type ReflexSessionV1,
   validateReflexOutputV1,
 } from './runtime.js';
@@ -347,8 +348,7 @@ export async function evaluateReflexPolicyV1(
     family.answered++;
     const output = own(result, 'output') ? result.output : undefined;
     const outputInvalid =
-      output !== undefined &&
-      !validateReflexOutputV1(output, { schema: selection.outputSchema }).valid;
+      output !== undefined && !outputMatches(output, selection.outputSchema);
     if (outputInvalid) {
       outputValidationFailures++;
     }
@@ -482,6 +482,20 @@ export async function evaluateReflexPolicyV1(
     p95LatencyMs,
     byFamily,
   };
+}
+
+// Adapters such as the Ollama adapter return the model text, while the output
+// schema describes the JSON value in that text.
+function outputMatches(output: unknown, schema: ReflexOutputSchemaV1): boolean {
+  if (validateReflexOutputV1(output, { schema }).valid) return true;
+  if (typeof output !== 'string') return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return false;
+  }
+  return validateReflexOutputV1(parsed, { schema }).valid;
 }
 
 function fixedDown(value: number): number {
