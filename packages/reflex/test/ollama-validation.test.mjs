@@ -76,3 +76,31 @@ test('createOllamaReflexAdapterV1 trims multiple trailing slashes, preserves HTT
     /Ollama generation failed \(503\)/
   );
 });
+
+test('createOllamaReflexAdapterV1 rejects endpoints whose query, hash, or credentials would corrupt the request URL', async () => {
+  for (const endpoint of [
+    'http://localhost:11434?x=1',
+    'http://localhost:11434#frag',
+    'http://user:secret@localhost:11434',
+  ]) {
+    assert.throws(
+      () => createOllamaReflexAdapterV1({ modelId: 'local', endpoint, judge }),
+      /without credentials, query, or hash/
+    );
+  }
+
+  let calledUrl;
+  const adapter = createOllamaReflexAdapterV1({
+    modelId: 'local',
+    endpoint: ' http://localhost:11434/ ',
+    fetchImpl: async (url) => {
+      calledUrl = url;
+      return new Response(JSON.stringify({ response: 'ok' }), {
+        status: 200,
+      });
+    },
+    judge,
+  });
+  await adapter.run({ query: 'q', context: 'c', selectedAtomIds: [] });
+  assert.equal(calledUrl, 'http://localhost:11434/api/generate');
+});
