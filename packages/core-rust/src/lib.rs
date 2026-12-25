@@ -4,11 +4,13 @@ use std::fmt::{Display, Formatter};
 
 mod kar;
 mod kite;
+mod pack_json;
 pub use kite::{derive_kite_world, verify_kite_certificate, KiteDerivation, KiteVerification};
 pub use kar::{
     create_kar_dossier_v5, evaluate_kar_v5, render_kar_dossier, verify_kar_dossier_v5, verify_kar_v5,
     KarDossier, KarEvaluation, KarRunError, KarVerification,
 };
+use pack_json::PackJson;
 
 #[derive(Debug, Clone)]
 pub enum KnoloError {
@@ -87,7 +89,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let meta_len = read_u32(bytes, &mut cursor)? as usize;
     let meta_json = read_slice(bytes, &mut cursor, meta_len)?;
     let metadata_json = std::str::from_utf8(meta_json).map_err(|_| KnoloError::InvalidPack("meta utf8".into()))?.to_string();
-    let meta = parse_meta(&metadata_json)?;
+    let meta = parse_meta(&PackJson::parse(&metadata_json)?)?;
 
     let lex_len = read_u32(bytes, &mut cursor)? as usize;
     let lex_json = read_slice(bytes, &mut cursor, lex_len)?;
@@ -262,14 +264,18 @@ struct ParsedBlocks {
     lens: Vec<usize>,
 }
 
-fn parse_meta(json: &str) -> Result<PackMeta, KnoloError> {
+fn parse_meta(metadata: &PackJson) -> Result<PackMeta, KnoloError> {
+    let stats = metadata.get("stats").unwrap_or(&PackJson::Null);
+    let count = |owner: &PackJson, key: &str| {
+        owner.get(key).and_then(PackJson::as_u32).ok_or_else(|| KnoloError::InvalidPack(format!("missing {key}")))
+    };
     Ok(PackMeta {
-        version: parse_u32_field(json, "version")?,
+        version: count(metadata, "version")?,
         stats: PackStats {
-            docs: parse_u32_field(json, "docs")? as usize,
-            blocks: parse_u32_field(json, "blocks")? as usize,
-            terms: parse_u32_field(json, "terms")? as usize,
-            avg_block_len: parse_f64_field(json, "avgBlockLen"),
+            docs: count(stats, "docs")? as usize,
+            blocks: count(stats, "blocks")? as usize,
+            terms: count(stats, "terms")? as usize,
+            avg_block_len: stats.get("avgBlockLen").and_then(PackJson::as_number).filter(|value| value.is_finite()),
         },
     })
 }
@@ -393,10 +399,6 @@ fn parse_string_or_null(obj: &str, key: &str) -> Option<String> {
     Some(unescape(&rest[..end]))
 }
 
-fn parse_u32_field(json: &str, key: &str) -> Result<u32, KnoloError> {
-    parse_u32_field_optional(json, key).ok_or_else(|| KnoloError::InvalidPack(format!("missing {key}")))
-}
-
 fn parse_u32_field_optional(json: &str, key: &str) -> Option<u32> {
     let needle = format!("\"{}\":", key);
     let idx = json.find(&needle)? + needle.len();
@@ -404,21 +406,6 @@ fn parse_u32_field_optional(json: &str, key: &str) -> Option<u32> {
     let mut n = String::new();
     for ch in tail.chars() {
         if ch.is_ascii_digit() {
-            n.push(ch);
-        } else if !n.is_empty() {
-            break;
-        }
-    }
-    n.parse().ok()
-}
-
-fn parse_f64_field(json: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{}\":", key);
-    let idx = json.find(&needle)? + needle.len();
-    let tail = &json[idx..];
-    let mut n = String::new();
-    for ch in tail.chars() {
-        if ch.is_ascii_digit() || ch == '.' {
             n.push(ch);
         } else if !n.is_empty() {
             break;
@@ -1716,20 +1703,22 @@ fn parse_v4_pack(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let manifest = bytes.get(192..192 + manifest_length).ok_or_else(|| KnoloError::InvalidPack("V4 manifest exceeds file".into()))?;
     if read_ascii_digest(&bytes[32..112]) != digest_from_raw(&sha256(manifest)) || read_ascii_digest(&bytes[112..192]) != digest_from_raw(&sha256(&bytes[header_length..])) { return Err(KnoloError::InvalidPack("V4 pack or manifest digest mismatch".into())); }
     let directory = std::str::from_utf8(&bytes[192 + manifest_length..header_length]).map_err(|_| KnoloError::InvalidPack("V4 directory is not UTF-8".into()))?;
-    let (metadata_offset, metadata_length, metadata_digest) = v4_section_bounds(directory, "metadata")?;
+    let directory = PackJson::parse(directory)?;
+    let (metadata_offset, metadata_length, metadata_digest) = v4_section_bounds(&directory, "metadata")?;
     let metadata_end = metadata_offset.checked_add(metadata_length).ok_or_else(|| KnoloError::InvalidPack("V4 metadata overflow".into()))?;
     if metadata_end > bytes.len() || metadata_digest != digest_from_raw(&sha256(&bytes[metadata_offset..metadata_end])) { return Err(KnoloError::InvalidPack("V4 metadata digest mismatch".into())); }
     let metadata_json = std::str::from_utf8(&bytes[metadata_offset..metadata_end]).map_err(|_| KnoloError::InvalidPack("V4 metadata is not UTF-8".into()))?.to_string();
-    let meta = parse_meta(&metadata_json)?;
-    let claims_json = match v4_section_bounds(directory, "claims") {
-        Ok((offset, length, digest)) => {
+    let meta = parse_meta(&PackJson::parse(&metadata_json)?)?;
+    let claims_json = match v4_section(&directory, "claims") {
+        Some(section) => {
+            let (offset, length, digest) = section_bounds(section, "claims")?;
             let end = offset.checked_add(length).ok_or_else(|| KnoloError::InvalidPack("V4 claims overflow".into()))?;
             if end > bytes.len() || digest != digest_from_raw(&sha256(&bytes[offset..end])) { return Err(KnoloError::InvalidPack("V4 claims digest mismatch".into())); }
             Some(std::str::from_utf8(&bytes[offset..end]).map_err(|_| KnoloError::InvalidPack("V4 claims are not UTF-8".into()))?.to_string())
         }
-        Err(_) => None,
+        None => None,
     };
-    let (chunks_offset, chunks_length, chunks_digest) = v4_section_bounds(directory, "chunks")?;
+    let (chunks_offset, chunks_length, chunks_digest) = v4_section_bounds(&directory, "chunks")?;
     let chunks_end = chunks_offset.checked_add(chunks_length).ok_or_else(|| KnoloError::InvalidPack("V4 chunks overflow".into()))?;
     if chunks_end > bytes.len() { return Err(KnoloError::InvalidPack("V4 chunks exceed file".into())); }
     if chunks_digest != digest_from_raw(&sha256(&bytes[chunks_offset..chunks_end])) { return Err(KnoloError::InvalidPack("V4 chunks digest mismatch".into())); }
@@ -1738,53 +1727,20 @@ fn parse_v4_pack(bytes: &[u8]) -> Result<Pack, KnoloError> {
     Ok(Pack { meta: PackMeta { stats: PackStats { docs: count, blocks: count, ..meta.stats }, ..meta }, lexicon: HashMap::new(), postings: Vec::new(), blocks: parsed.texts, headings: parsed.headings, doc_ids: parsed.doc_ids, namespaces: parsed.namespaces, block_token_lens: parsed.lens, metadata_json, claims_json })
 }
 
-fn v4_section_bounds(directory: &str, name: &str) -> Result<(usize, usize, String), KnoloError> {
-    let marker = format!("\"name\":\"{name}\"");
-    let start = directory.find(&marker).ok_or_else(|| KnoloError::InvalidPack(format!("missing V4 section: {name}")))?;
-    let entry = &directory[start..];
-    let offset = json_number_after(entry, "\"offset\":")? as usize;
-    let length = json_number_after(entry, "\"length\":")? as usize;
-    let digest = json_string_after(entry, "\"digest\":\"")?;
-    Ok((offset, length, digest))
+fn v4_section<'a>(directory: &'a PackJson, name: &str) -> Option<&'a PackJson> {
+    directory.as_array()?.iter().find(|entry| entry.get("name").and_then(PackJson::as_string).as_deref() == Some(name))
 }
 
-fn json_number_after(input: &str, marker: &str) -> Result<u64, KnoloError> {
-    let start = input.find(marker).ok_or_else(|| KnoloError::InvalidPack("missing V4 directory number".into()))? + marker.len();
-    let digits = input[start..].chars().take_while(|ch| ch.is_ascii_digit()).collect::<String>();
-    digits.parse::<u64>().map_err(|_| KnoloError::InvalidPack("invalid V4 directory number".into()))
+fn v4_section_bounds(directory: &PackJson, name: &str) -> Result<(usize, usize, String), KnoloError> {
+    let section = v4_section(directory, name).ok_or_else(|| KnoloError::InvalidPack(format!("missing V4 section: {name}")))?;
+    section_bounds(section, name)
 }
 
-fn json_string_after(input: &str, marker: &str) -> Result<String, KnoloError> {
-    let start = input.find(marker).ok_or_else(|| KnoloError::InvalidPack("missing V4 directory digest".into()))? + marker.len();
-    let end = input[start..].find('"').ok_or_else(|| KnoloError::InvalidPack("invalid V4 directory digest".into()))?;
-    Ok(input[start..start + end].to_string())
-}
-
-fn json_field_raw(input: &str, key: &str) -> Option<String> {
-    let marker = format!("\"{key}\":");
-    let start = input.find(&marker)? + marker.len();
-    let bytes = input.as_bytes();
-    let first = *bytes.get(start)?;
-    if first == b'{' || first == b'[' {
-        let open = first;
-        let close = if open == b'{' { b'}' } else { b']' };
-        let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
-        for index in start..bytes.len() {
-            let byte = bytes[index];
-            if in_string {
-                if escaped { escaped = false; } else if byte == b'\\' { escaped = true; } else if byte == b'"' { in_string = false; }
-                continue;
-            }
-            if byte == b'"' { in_string = true; continue; }
-            if byte == open { depth += 1; }
-            if byte == close { depth -= 1; if depth == 0 { return Some(input[start..=index].to_string()); } }
-        }
-        None
-    } else {
-        let end = input[start..].find(',').map(|offset| start + offset).unwrap_or(input.len());
-        Some(input[start..end].trim().to_string())
+fn section_bounds(section: &PackJson, name: &str) -> Result<(usize, usize, String), KnoloError> {
+    let number = |key: &str| section.get(key).and_then(PackJson::as_u32).map(|value| value as usize);
+    match (number("offset"), number("length"), section.get("digest").and_then(PackJson::as_string)) {
+        (Some(offset), Some(length), Some(digest)) => Ok((offset, length, digest)),
+        _ => Err(KnoloError::InvalidPack(format!("invalid V4 section: {name}"))),
     }
 }
 
@@ -1829,8 +1785,9 @@ fn build_migration_image(pack: &Pack, source_digest: &str) -> Result<MigrationRe
         let body = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(bytes.clone())), ("kind".into(), CborValue::Text("claims".into())), ("meta".into(), meta.clone())]);
         objects.push(MigrationObject { id: digest_domain("object", &encode_cbor(&body)), kind: "claims".into(), bytes, meta });
     }
-    if let Some(agents_json) = json_field_raw(&pack.metadata_json, "agents") {
-        let bytes = agents_json.as_bytes().to_vec();
+    let metadata_json = PackJson::parse(&pack.metadata_json)?;
+    if let Some(agents) = metadata_json.get("agents").filter(|agents| agents.is_truthy()) {
+        let bytes = agents.stringify().into_bytes();
         let meta = CborValue::Map(vec![("encoding".into(), CborValue::Text("json-v4".into())), ("version".into(), CborValue::UInt(1))]);
         let body = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(bytes.clone())), ("kind".into(), CborValue::Text("agents".into())), ("meta".into(), meta.clone())]);
         objects.push(MigrationObject { id: digest_domain("object", &encode_cbor(&body)), kind: "agents".into(), bytes, meta });
