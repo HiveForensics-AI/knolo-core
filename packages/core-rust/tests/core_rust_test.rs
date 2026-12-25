@@ -373,3 +373,60 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+fn build_pack_with_sections(lexicon: &[u8], blocks: &[u8]) -> Vec<u8> {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":1,\"blocks\":1,\"terms\":1,\"avgBlockLen\":1.0}}";
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    push_section(&mut bytes, blocks);
+    bytes
+}
+
+#[test]
+fn rejects_malformed_legacy_blocks() {
+    let lexicon = b"[[\"alpha\",1]]";
+    let malformed: &[&[u8]] = &[
+        b"[{\"text\":42,\"len\":1}]",
+        b"[{\"text\":null,\"len\":1}]",
+        b"[{\"len\":1}]",
+        b"[{\"text\":\"alpha\",\"len\":-5}]",
+        b"[{\"text\":\"alpha\",\"len\":\"9\"}]",
+        b"[{\"text\":\"alpha\",\"len\":1.5}]",
+        b"[{\"text\":\"alpha\",\"len\":null}]",
+        b"[{\"text\":\"alpha\",\"docId\":42}]",
+        b"[{\"text\":\"alpha\",\"heading\":42}]",
+        b"[{\"text\":\"alpha\",\"namespace\":true}]",
+        b"{\"text\":\"alpha\",\"len\":1}",
+        b"\"alpha\"",
+        b"[\"alpha\",42,\"beta\"]",
+        b"[42]",
+        b"[null]",
+    ];
+    for blocks in malformed {
+        let bytes = build_pack_with_sections(lexicon, blocks);
+        assert!(
+            mount_pack_from_bytes(&bytes).is_err(),
+            "malformed blocks must be rejected: {}",
+            String::from_utf8_lossy(blocks)
+        );
+    }
+
+    let valid = build_pack_with_sections(
+        lexicon,
+        b"[{\"text\":\"alpha beta\",\"heading\":null,\"docId\":\"a\",\"namespace\":null,\"len\":2}]",
+    );
+    let pack = mount_pack_from_bytes(&valid).expect("valid blocks should mount");
+    assert_eq!(pack.blocks, vec!["alpha beta".to_string()]);
+    assert_eq!(pack.doc_ids[0].as_deref(), Some("a"));
+    assert_eq!(pack.block_token_lens, vec![2]);
+
+    let strings = build_pack_with_sections(lexicon, b"[\"alpha\",\"beta\"]");
+    let pack = mount_pack_from_bytes(&strings).expect("string blocks should mount");
+    assert_eq!(pack.blocks.len(), 2);
+
+    let empty = build_pack_with_sections(lexicon, b"[]");
+    let pack = mount_pack_from_bytes(&empty).expect("empty blocks should mount");
+    assert!(pack.blocks.is_empty());
+}
