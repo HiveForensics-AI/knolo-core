@@ -1466,8 +1466,8 @@ async function cmdDiff(core, args) {
   const b = await load(positional[1]);
   const aDigest = core.packDigest(a.pack);
   const bDigest = core.packDigest(b.pack);
-  const aSources = new Set(a.pack.docIds?.filter(Boolean) ?? []);
-  const bSources = new Set(b.pack.docIds?.filter(Boolean) ?? []);
+  const aSources = sourceContents(a.pack);
+  const bSources = sourceContents(b.pack);
   console.log(
     JSON.stringify(
       {
@@ -1482,13 +1482,37 @@ async function cmdDiff(core, args) {
           blocks: b.pack.blocks.length,
           terms: b.pack.lexicon.size,
         },
-        addedSources: [...bSources].filter((id) => !aSources.has(id)).sort(),
-        removedSources: [...aSources].filter((id) => !bSources.has(id)).sort(),
+        addedSources: [...bSources.keys()]
+          .filter((id) => !aSources.has(id))
+          .sort(),
+        removedSources: [...aSources.keys()]
+          .filter((id) => !bSources.has(id))
+          .sort(),
+        changedSources: [...bSources.keys()]
+          .filter(
+            (id) => aSources.has(id) && aSources.get(id) !== bSources.get(id)
+          )
+          .sort(),
       },
       null,
       2
     )
   );
+}
+
+/** Map each document id to its text, heading and namespace, as one string. */
+function sourceContents(pack) {
+  const contents = new Map();
+  pack.docIds?.forEach((id, block) => {
+    if (!id) return;
+    const content = JSON.stringify([
+      pack.blocks[block],
+      pack.headings?.[block] ?? null,
+      pack.namespaces?.[block] ?? null,
+    ]);
+    contents.set(id, (contents.get(id) ?? '') + content);
+  });
+  return contents;
 }
 
 function parseV5Args(args, subcommand) {

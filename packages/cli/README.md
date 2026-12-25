@@ -318,6 +318,9 @@ knolo explain receipt.json --pack dist/knowledge.knolo
 knolo diff old.knolo new.knolo
 ```
 
+`knolo diff` lists the documents that were added or removed, and those whose
+text, heading, or namespace changed.
+
 `knolo build` produces a V4 pack, so its natural-language query and receipt
 contract applies to that artifact. V5 images are verified Knowledge Images and
 use bounded EQL with roots-bound query results:
