@@ -18,7 +18,7 @@ export async function pinConfiguredGraphs(
 ): Promise<Map<string, PinnedKarGraph>> {
   const pinned = new Map<string, PinnedKarGraph>();
   for (const mount of config.mounts) {
-    if (!mount.kar) continue;
+    if (!mount.kar || !mount.agents.includes(agentId)) continue;
     const authorized = service.readAuthorizedMount(mount.id, { agentId });
     let bytes: Uint8Array;
     try {

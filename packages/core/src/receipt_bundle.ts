@@ -159,6 +159,7 @@ function verifyQuery(
     rejectUnknown(receipt, QUERY_FIELDS, 'Redacted query receipt');
   } else {
     requireFields(receipt, ['caller', 'recordDigest'], 'Query receipt');
+    rejectUnknown(receipt, QUERY_FIELDS, 'Query receipt');
     const digest = stringField(receipt, 'recordDigest', 'Query receipt');
     if (!STATE_ROOT.test(digest) || digest !== queryRecordDigest(receipt)) {
       throw new Error('Receipt bundle record digest mismatch.');
@@ -168,7 +169,6 @@ function verifyQuery(
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
   const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
-  const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
@@ -190,10 +190,17 @@ function verifyQuery(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
-  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
+  const authorizationRecord = record(
+    receipt.authorization,
+    'Receipt bundle authorization'
+  );
+  if (
+    JSON.stringify(canonicalizeJson(expected)) !==
+    JSON.stringify(canonicalizeJson(authorizationRecord))
+  ) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
-  checkQueryExtras(receipt, image, expected);
+  checkQueryExtras(receipt, image, expected, queryResult);
   return {
     ok: true,
     version: KNOLO_RECEIPT_BUNDLE_VERSION,
@@ -232,6 +239,7 @@ function verifyEvidence(
     );
   } else {
     requireFields(receipt, ['caller', 'recordDigest'], 'Evidence receipt');
+    rejectUnknown(receipt, EVIDENCE_FIELDS, 'Evidence receipt');
     const digest = stringField(receipt, 'recordDigest', 'Evidence receipt');
     if (!HEX_64.test(digest) || digest !== evidenceRecordDigest(receipt)) {
       throw new Error('Receipt bundle record digest mismatch.');
@@ -243,7 +251,9 @@ function verifyEvidence(
     throw new Error('Evidence receipt tool is not a Knolo evidence tool.');
   }
   if (!(
-    receipt.graphSha256 === null || HEX_64.test(String(receipt.graphSha256))
+    receipt.graphSha256 === null ||
+    (typeof receipt.graphSha256 === 'string' &&
+      HEX_64.test(receipt.graphSha256))
   )) {
     throw new Error('Evidence receipt graph digest is invalid.');
   }
@@ -264,22 +274,33 @@ function verifyEvidence(
 }
 
 function parseBundle(value: unknown): ParsedBundle {
-  const bundle = record(value, 'Receipt bundle');
+  record(value, 'Receipt bundle');
+  const bundle = snapshotBundleValue(value, new Set(), '') as Record<
+    string,
+    unknown
+  >;
   rejectUnknown(
     bundle,
     ['version', 'type', 'pack', 'principal', 'policy', 'redacted', 'receipt'],
     'Receipt bundle'
   );
-  if (bundle.version !== KNOLO_RECEIPT_BUNDLE_VERSION) {
+  if (
+    !own(bundle, 'version') ||
+    bundle.version !== KNOLO_RECEIPT_BUNDLE_VERSION
+  ) {
     throw new Error('Unsupported receipt bundle.');
   }
   if (
-    bundle.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION &&
-    bundle.type !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION
+    !own(bundle, 'type') ||
+    (bundle.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION &&
+      bundle.type !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION)
   ) {
     throw new Error('Unsupported receipt bundle type.');
   }
-  const pack = record(bundle.pack, 'Receipt bundle pack');
+  const pack = record(
+    own(bundle, 'pack') ? bundle.pack : undefined,
+    'Receipt bundle pack'
+  );
   rejectUnknown(
     pack,
     ['byteSha256', 'stateRoot', 'reference'],
@@ -290,7 +311,7 @@ function parseBundle(value: unknown): ParsedBundle {
   if (!HEX_64.test(byteSha256) || !STATE_ROOT.test(stateRoot)) {
     throw new Error('Receipt bundle pack pin is invalid.');
   }
-  if (pack.reference !== undefined) {
+  if (own(pack, 'reference') && pack.reference !== undefined) {
     const reference = stringField(pack, 'reference', 'Receipt bundle pack');
     if (!PACK_REF.test(reference)) {
       throw new Error('Receipt bundle pack reference is invalid.');
@@ -298,14 +319,21 @@ function parseBundle(value: unknown): ParsedBundle {
   }
   const principal = stringField(bundle, 'principal', 'Receipt bundle');
   if (!principal) throw new Error('Receipt bundle principal is empty.');
-  const policy = bundle.policy as KnowledgePolicyV1;
+  const policy = (
+    own(bundle, 'policy') ? bundle.policy : undefined
+  ) as KnowledgePolicyV1;
   try {
     knowledgePolicyRootV5(policy);
   } catch (error) {
     throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
   }
-  const redactedCaller = parseRedacted(bundle.redacted);
-  const receipt = record(bundle.receipt, 'Receipt');
+  const redactedCaller = parseRedacted(
+    own(bundle, 'redacted') ? bundle.redacted : undefined
+  );
+  const receipt = record(
+    own(bundle, 'receipt') ? bundle.receipt : undefined,
+    'Receipt'
+  );
   const version = stringField(receipt, 'version', 'Receipt');
   if (version !== bundle.type) {
     throw new Error('Receipt version does not match the bundle type.');
@@ -325,7 +353,11 @@ function parseBundle(value: unknown): ParsedBundle {
   if (!HEX_64.test(receiptByteSha256) || !STATE_ROOT.test(receiptStateRoot)) {
     throw new Error('Receipt image pin is invalid.');
   }
-  if (receipt.match !== undefined && !MATCHES.has(String(receipt.match))) {
+  if (
+    own(receipt, 'match') &&
+    receipt.match !== undefined &&
+    (typeof receipt.match !== 'string' || !MATCHES.has(receipt.match))
+  ) {
     throw new Error('Query receipt match is invalid.');
   }
   return {
@@ -344,7 +376,7 @@ function parseRedacted(value: unknown): boolean {
   if (value === null) return false;
   const redacted = record(value, 'Receipt bundle redaction');
   rejectUnknown(redacted, ['caller'], 'Receipt bundle redaction');
-  if (redacted.caller !== true) {
+  if (!own(redacted, 'caller') || redacted.caller !== true) {
     throw new Error('Receipt bundle redaction must name the caller.');
   }
   return true;
@@ -353,48 +385,110 @@ function parseRedacted(value: unknown): boolean {
 function checkQueryExtras(
   receipt: Record<string, unknown>,
   image: KnowledgeImageV5,
-  authorization: KnowledgeAuthorizationResultV1
+  authorization: KnowledgeAuthorizationResultV1,
+  queryResult: KnowledgeQueryResultV1
 ): void {
-  if (receipt.hitCount !== undefined) {
+  checkQueryText(receipt, queryResult);
+  checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
+  if (own(receipt, 'hitCount') && receipt.hitCount !== undefined) {
     if (
-      !Number.isSafeInteger(receipt.hitCount) ||
-      (receipt.hitCount as number) < 0 ||
+      !isNonNegativeSafeInt(receipt.hitCount) ||
       receipt.hitCount !== authorization.allowedHits.length
     ) {
       throw new Error('Receipt bundle hit count mismatch.');
     }
   }
   if (
+    own(receipt, 'durationMs') &&
     receipt.durationMs !== undefined &&
-    (!Number.isSafeInteger(receipt.durationMs) ||
-      (receipt.durationMs as number) < 0)
+    !isNonNegativeSafeInt(receipt.durationMs)
   ) {
     throw new Error('Receipt bundle duration is invalid.');
   }
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
   }
-  for (const entry of receipt.returned) {
+  for (let index = 0; index < receipt.returned.length; index += 1) {
+    if (!own(receipt.returned, index)) {
+      throw new Error('Query receipt returned entries are invalid.');
+    }
+    const entry = receipt.returned[index];
     const span = record(entry, 'Query receipt span');
+    rejectUnknown(span, ['objectId', 'start', 'end'], 'Query receipt span');
     const objectId = stringField(span, 'objectId', 'Query receipt span');
-    const start = span.start;
-    const end = span.end;
+    const start = own(span, 'start') ? span.start : undefined;
+    const end = own(span, 'end') ? span.end : undefined;
     if (
       !authorization.allowedHits.some((hit) => hit.objectId === objectId) ||
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end)
+      !isNonNegativeSafeInt(start) ||
+      !isNonNegativeSafeInt(end)
     ) {
       throw new Error('Receipt bundle returned an unauthorized object.');
     }
     const object = image.objects.find((candidate) => candidate.id === objectId);
-    if (
-      !object ||
-      (start as number) < 0 ||
-      (end as number) < (start as number) ||
-      (end as number) > object.bytes.length
-    ) {
+    if (!object || end < start || end > object.bytes.length) {
       throw new Error('Receipt bundle evidence range is invalid.');
     }
+  }
+}
+
+/**
+ * The plan is replayed and its roots are checked, but the human-readable
+ * `query` is a separate field. A caller-redacted bundle has no record digest,
+ * so nothing else binds that text to the plan: without this check a reader
+ * could be shown "refund policy" next to a plan that searched for something
+ * else, and the bundle would still verify.
+ *
+ * Every term the plan searched for must come from the query text. Words the
+ * search drops (stopwords, short words, `or`) may be absent from the plan, so
+ * this does not prove the text has no extra words; it proves the text cannot
+ * name a different search.
+ */
+function checkQueryText(
+  receipt: Record<string, unknown>,
+  queryResult: KnowledgeQueryResultV1
+): void {
+  const query = receipt.query;
+  const terms = queryResult.plan.textQuery?.terms;
+  if (typeof query !== 'string' || terms === undefined) return;
+  const raw = foldQueryText(query);
+  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
+  for (const term of terms) {
+    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+      throw new Error('Receipt bundle query text does not match its plan.');
+    }
+  }
+}
+
+function foldQueryText(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
+}
+
+/**
+ * `match` summarizes the replayed result, so it cannot be chosen freely. For a
+ * text query it is `none` when nothing was found or every word was dropped,
+ * and otherwise the plan's own mode. Older receipts that searched with a
+ * plain expression only have to keep `match` and `hitCount` consistent.
+ */
+function checkQueryMatch(
+  receipt: Record<string, unknown>,
+  queryResult: KnowledgeQueryResultV1,
+  allowedHitCount: number
+): void {
+  const match = own(receipt, 'match') ? receipt.match : undefined;
+  if (match === undefined) return;
+  const textQuery = queryResult.plan.textQuery;
+  if (textQuery) {
+    const none = queryResult.hits.length === 0 || textQuery.terms.length === 0;
+    if (match !== (none ? 'none' : textQuery.mode)) {
+      throw new Error('Receipt bundle match does not agree with its result.');
+    }
+    return;
+  }
+  const hitCount = own(receipt, 'hitCount') ? receipt.hitCount : undefined;
+  const count = typeof hitCount === 'number' ? hitCount : allowedHitCount;
+  if ((match === 'none') !== (count === 0)) {
+    throw new Error('Receipt bundle match does not agree with its result.');
   }
 }
 
@@ -416,26 +510,79 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   );
 }
 
-function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
-  if (value && typeof value === 'object') {
+function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Receipt bundle contains non-finite number.');
+    }
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint' ||
+    value === undefined
+  ) {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Receipt bundle contains circular reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!own(value, i)) {
+          throw new Error('Receipt bundle contains sparse array.');
+        }
+        out[i] = canonicalizeJson(value[i], seen);
+      }
+      return out;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (
+      (proto !== Object.prototype && proto !== null) ||
+      typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ) {
+      throw new Error('Receipt bundle contains non-plain object.');
+    }
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(source).sort()) {
-      if (source[key] !== undefined)
-        sorted[key] = canonicalizeJson(source[key]);
+      const entry = source[key];
+      if (entry !== undefined) {
+        Object.defineProperty(sorted, key, {
+          value: canonicalizeJson(entry, seen),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
     }
     return sorted;
+  } finally {
+    seen.delete(value);
   }
-  return value;
 }
 
 function parseCaller(value: unknown): void {
   const caller = record(value, 'Receipt caller');
+  rejectUnknown(caller, ['agentId', 'runId', 'sessionId'], 'Receipt caller');
   const agentId = stringField(caller, 'agentId', 'Receipt caller');
   if (!agentId) throw new Error('Receipt caller agentId is empty.');
   for (const key of ['runId', 'sessionId']) {
-    if (caller[key] !== undefined && typeof caller[key] !== 'string') {
+    if (
+      own(caller, key) &&
+      caller[key] !== undefined &&
+      typeof caller[key] !== 'string'
+    ) {
       throw new Error(`Receipt caller ${key} is invalid.`);
     }
   }
@@ -443,16 +590,33 @@ function parseCaller(value: unknown): void {
 
 function parseOutcome(value: unknown): void {
   const outcome = record(value, 'Evidence outcome');
-  if (outcome.status !== undefined && typeof outcome.status !== 'string') {
+  rejectUnknown(
+    outcome,
+    ['status', 'ok', 'code', 'roots'],
+    'Evidence outcome'
+  );
+  if (
+    own(outcome, 'status') &&
+    outcome.status !== undefined &&
+    typeof outcome.status !== 'string'
+  ) {
     throw new Error('Evidence outcome status is invalid.');
   }
-  if (outcome.ok !== undefined && typeof outcome.ok !== 'boolean') {
+  if (
+    own(outcome, 'ok') &&
+    outcome.ok !== undefined &&
+    typeof outcome.ok !== 'boolean'
+  ) {
     throw new Error('Evidence outcome ok is invalid.');
   }
-  if (outcome.code !== undefined && typeof outcome.code !== 'string') {
+  if (
+    own(outcome, 'code') &&
+    outcome.code !== undefined &&
+    typeof outcome.code !== 'string'
+  ) {
     throw new Error('Evidence outcome code is invalid.');
   }
-  if (outcome.roots !== undefined) {
+  if (own(outcome, 'roots') && outcome.roots !== undefined) {
     const roots = record(outcome.roots, 'Evidence outcome roots');
     for (const root of Object.values(roots)) {
       if (typeof root !== 'string') {
@@ -468,7 +632,7 @@ function requireFields(
   label: string
 ): void {
   for (const field of fields) {
-    if (value[field] === undefined)
+    if (!own(value, field) || value[field] === undefined)
       throw new Error(`${label} is missing ${field}.`);
   }
 }
@@ -479,7 +643,7 @@ function rejectFields(
   label: string
 ): void {
   for (const field of fields) {
-    if (field in value) throw new Error(`${label} still contains ${field}.`);
+    if (own(value, field)) throw new Error(`${label} still contains ${field}.`);
   }
 }
 
@@ -506,14 +670,197 @@ function stringField(
   key: string,
   label: string
 ): string {
-  if (typeof value[key] !== 'string')
+  if (!own(value, key) || typeof value[key] !== 'string')
     throw new Error(`${label} ${key} must be a string.`);
   return value[key] as string;
 }
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function isExoticObject(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Error ||
+    ArrayBuffer.isView(value) ||
+    isArrayBuffer(value) ||
+    isSharedArrayBuffer(value)
+  );
+}
+
+function snapshotBundleValue(
+  value: unknown,
+  seen: Set<object>,
+  path: string
+): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Receipt bundle contains non-finite number.');
+    }
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint' ||
+    typeof value !== 'object'
+  ) {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Receipt bundle contains circular reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!own(value, i)) {
+          if (path === 'receipt.returned') {
+            throw new Error('Query receipt returned entries are invalid.');
+          }
+          throw new Error('Receipt bundle contains sparse array.');
+        }
+        const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        if (item === undefined) {
+          throw new Error('Receipt bundle contains non-JSON value.');
+        }
+        out[i] = item;
+      }
+      return out;
+    }
+    if (
+      isExoticObject(value) ||
+      typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ) {
+      throw new Error('Receipt bundle contains non-plain object.');
+    }
+    const source = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      const childPath = path ? `${path}.${key}` : key;
+      const child = snapshotBundleValue(source[key], seen, childPath);
+      Object.defineProperty(out, key, {
+        value: child,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function assertAttachedBuffer(buf: ArrayBuffer): void {
+  try {
+    arrayBufferSlice.call(buf, 0, 0);
+  } catch {
+    throw new Error('Receipt bundle image buffer is detached.');
+  }
+}
+
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
-  if (input instanceof Uint8Array) return input;
-  return new Uint8Array(input);
+  if (isUint8Array(input)) {
+    if (isArrayBuffer(input.buffer)) {
+      assertAttachedBuffer(input.buffer);
+    } else if (!isSharedArrayBuffer(input.buffer)) {
+      throw new Error(
+        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+      );
+    }
+    return Uint8Array.from(input);
+  }
+  if (isArrayBuffer(input)) {
+    assertAttachedBuffer(input);
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  if (isSharedArrayBuffer(input)) {
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  throw new Error(
+    'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+  );
 }
 
 function messageOf(error: unknown): string {

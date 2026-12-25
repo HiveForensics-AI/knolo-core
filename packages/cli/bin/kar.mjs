@@ -222,7 +222,7 @@ async function inspectCommand(kar, flags) {
   console.log(lines.join('\n'));
 }
 
-function dossierCommand(kar, args, flags) {
+function dossierCommand(kar, args, flags, argv = []) {
   if (!kar.createKarDossier || !kar.renderKarDossier || !kar.verifyKarDossier) {
     throw new Error('Could not load the KAR dossier API. Build packages/core first.');
   }
@@ -299,7 +299,7 @@ function verifyDossier(kar, directory) {
   console.log('VERIFIED');
 }
 
-async function coverageCommand(kar, args, flags) {
+async function coverageCommand(kar, args, flags, argv = []) {
   if (!kar.createKarCoverage || !kar.verifyKarCoverage || !kar.renderKarCoverage) {
     throw new Error('Could not load the KAR coverage API. Build packages/core first.');
   }

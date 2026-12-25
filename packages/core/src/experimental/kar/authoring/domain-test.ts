@@ -43,7 +43,7 @@ export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly Domain
       objects: [...fixture.documents].sort((left, right) => compareText(left.source, right.source)).map((document) => ({
         kind: 'chunk' as const,
         bytes: encoder.encode(document.text),
-        meta: { source: document.source, ...(document.meta ?? {}) },
+        meta: { ...(document.meta ?? {}), source: document.source },
       })),
     });
     const ran = runRuleProducer({ pack, image: image.bytes });
@@ -103,20 +103,35 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
   }
   if (expect.bindings) {
     const catalog = openEvidenceCatalog(image);
-    if (!catalog.ok) return ['catalog'];
+    if (!catalog.ok) return [...problems, 'catalog'];
     const bySource = new Map<string, string>();
+    const ambiguousSources = new Set<string>();
     for (const object of catalog.catalog.objects) {
-      if (object.source) bySource.set(object.source, object.id);
+      if (!object.source) continue;
+      if (bySource.has(object.source)) ambiguousSources.add(object.source);
+      else bySource.set(object.source, object.id);
     }
-    const actual = run.fragment.bindings.map((binding) => bindingKey(binding, binding.evidence)).sort(compareText).join('|');
-    const wanted = expect.bindings.map((binding) => bindingKey({
-      concept: binding.concept,
-      requirements: binding.requirements,
-      authority: binding.authority,
-      validFrom: binding.validFrom,
-      validUntil: binding.validUntil,
-    }, bySource.get(binding.source) ?? '')).sort(compareText).join('|');
-    if (actual !== wanted) problems.push(`bindings ${actual}`);
+    let bindingSourceProblem = false;
+    for (const binding of expect.bindings) {
+      if (ambiguousSources.has(binding.source)) {
+        problems.push(`ambiguous binding source ${binding.source}`);
+        bindingSourceProblem = true;
+      } else if (!bySource.has(binding.source)) {
+        problems.push(`unknown binding source ${binding.source}`);
+        bindingSourceProblem = true;
+      }
+    }
+    if (!bindingSourceProblem) {
+      const actual = run.fragment.bindings.map((binding) => bindingKey(binding, binding.evidence)).sort(compareText).join('|');
+      const wanted = expect.bindings.map((binding) => bindingKey({
+        concept: binding.concept,
+        requirements: binding.requirements,
+        authority: binding.authority,
+        validFrom: binding.validFrom,
+        validUntil: binding.validUntil,
+      }, bySource.get(binding.source) ?? '')).sort(compareText).join('|');
+      if (actual !== wanted) problems.push(`bindings ${actual}`);
+    }
   }
   if (expect.diagnosticCodes) {
     const actual = run.diagnostics.map((item) => item.code).sort(compareText).join(',');

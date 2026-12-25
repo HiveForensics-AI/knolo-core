@@ -161,14 +161,25 @@ export function applyKnowledgeSyncMergeV5(
   const conflictingRemoteEventIds = new Set(options.plan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'local').flatMap((conflict) => conflict.remote));
   const localOnlyEventIds = new Set(options.plan.localOnlyEventIds);
   const remoteOnlyEventIds = new Set(options.plan.remoteOnlyEventIds);
+  const seenEventIds = new Set<Digest>();
   const preservedEvents = [
     ...localImage.events.filter((event) => localOnlyEventIds.has(event.id) && !conflictingLocalEventIds.has(event.id)),
     ...remoteImage.events.filter((event) => remoteOnlyEventIds.has(event.id) && !conflictingRemoteEventIds.has(event.id)),
-  ];
+  ].filter((event) => {
+    if (seenEventIds.has(event.id)) return false;
+    seenEventIds.add(event.id);
+    return true;
+  });
   const localOnlyObjectIds = new Set(options.plan.localOnlyObjectIds);
   const remoteOnlyObjectIds = new Set(options.plan.remoteOnlyObjectIds);
+  const seenObjectIds = new Set<Digest>();
   const objects: KnowledgeObjectInput[] = [...localImage.objects, ...remoteImage.objects]
-    .filter((object) => localOnlyObjectIds.has(object.id) || remoteOnlyObjectIds.has(object.id))
+    .filter((object) => {
+      if (!localOnlyObjectIds.has(object.id) && !remoteOnlyObjectIds.has(object.id)) return false;
+      if (seenObjectIds.has(object.id)) return false;
+      seenObjectIds.add(object.id);
+      return true;
+    })
     .map((object) => ({ id: object.id, kind: object.kind, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } }));
   const views = resolveViews(localImage, remoteImage, ancestorImage, decisions);
   const commitOverrides = {
@@ -180,6 +191,7 @@ export function applyKnowledgeSyncMergeV5(
   const merged = createKnowledgeImageV5({
     baseImage: ancestorImage,
     parents: [localImage.commitDigest, remoteImage.commitDigest],
+    sequence: Math.max(localImage.commit.sequence, remoteImage.commit.sequence) + 1,
     objects,
     events: [],
     preservedEvents,
@@ -214,9 +226,9 @@ function commitFieldConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5,
 function viewConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5): KnowledgeMergeConflictV1[] {
   const keys = [...new Set([...Object.keys(ancestor.commit.views), ...Object.keys(local.commit.views), ...Object.keys(remote.commit.views)])].sort(compareUtf8);
   return keys.flatMap((key) => {
-    const base = ancestor.commit.views[key];
-    const left = local.commit.views[key];
-    const right = remote.commit.views[key];
+    const base = ownView(ancestor.commit.views, key);
+    const left = ownView(local.commit.views, key);
+    const right = ownView(remote.commit.views, key);
     if (left === undefined || right === undefined || left === base || right === base || left === right) return [];
     return [{ kind: 'view' as const, key, ancestor: base ?? null, local: [left], remote: [right] }];
   });
@@ -261,18 +273,29 @@ function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancesto
   const keys = [...new Set([...Object.keys(local.commit.views), ...Object.keys(remote.commit.views), ...Object.keys(ancestor.commit.views)])].sort(compareUtf8);
   const views: Record<string, Digest> = {};
   for (const key of keys) {
-    const localValue = local.commit.views[key];
-    const remoteValue = remote.commit.views[key];
-    const ancestorValue = ancestor.commit.views[key];
+    const localValue = ownView(local.commit.views, key);
+    const remoteValue = ownView(remote.commit.views, key);
+    const ancestorValue = ownView(ancestor.commit.views, key);
     let selected = localValue;
     if (localValue === undefined) selected = remoteValue;
     else if (remoteValue === undefined) selected = localValue;
     else if (localValue === ancestorValue) selected = remoteValue;
     else if (remoteValue === ancestorValue || localValue === remoteValue) selected = localValue;
     else if (decisions.get(`view\0${key}`) === 'remote') selected = remoteValue;
-    if (selected !== undefined) views[key] = selected;
+    if (selected !== undefined) {
+      Object.defineProperty(views, key, {
+        configurable: true,
+        enumerable: true,
+        value: selected,
+        writable: true,
+      });
+    }
   }
   return views;
+}
+
+function ownView(views: Record<string, Digest>, key: string): Digest | undefined {
+  return Object.prototype.hasOwnProperty.call(views, key) ? views[key] : undefined;
 }
 
 function onlyIds(ids: Digest[], excluded: Set<Digest>): Digest[] { return [...new Set(ids.filter((id) => !excluded.has(id)))].sort(compareUtf8); }

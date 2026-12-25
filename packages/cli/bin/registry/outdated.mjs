@@ -118,22 +118,23 @@ function latestFromBody(name, body) {
 
 export function classifyPin(pinned, latest) {
   if (latest.yanked) return 'yanked';
-  if (pinned.version === latest.version && pinned.sha256 === latest.sha256)
-    return 'current';
-  if (pinned.version === latest.version) return 'pin-mismatch';
-  const pinVersion = parseDottedVersion(pinned.version);
-  const latestVersion = parseDottedVersion(latest.version);
-  if (!pinVersion || !latestVersion) return 'uncomparable';
-  const order = compareDottedVersion(pinVersion, latestVersion);
-  if (order < 0) return 'newer';
-  if (order > 0) return 'ahead';
-  return 'current';
+  if (pinned.version !== latest.version) {
+    const pinVersion = parseDottedVersion(pinned.version);
+    const latestVersion = parseDottedVersion(latest.version);
+    if (!pinVersion || !latestVersion) return 'uncomparable';
+    const order = compareDottedVersion(pinVersion, latestVersion);
+    if (order < 0) return 'newer';
+    if (order > 0) return 'ahead';
+  }
+  return pinned.sha256 === latest.sha256 ? 'current' : 'pin-mismatch';
 }
 
 function parseDottedVersion(value) {
   const match = VERSION_PATTERN.exec(value);
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  // Version components are decimal integers, not floating-point quantities.
+  // Adjacent large versions must not round to the same value (or Infinity).
+  return [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])];
 }
 
 function compareDottedVersion(left, right) {
@@ -152,9 +153,13 @@ function renderTable(rows) {
     row.latest.version,
     row.status,
   ]);
-  const widths = header.map((label, index) =>
-    Math.max(label.length, ...body.map((cells) => cells[index].length))
-  );
+  const widths = header.map((label, index) => {
+    let width = label.length;
+    for (const cells of body) {
+      if (cells[index].length > width) width = cells[index].length;
+    }
+    return width;
+  });
   const line = (cells) =>
     cells
       .map((cell, index) => cell.padEnd(widths[index]))
@@ -172,14 +177,16 @@ function parseOutdatedArgs(args) {
       continue;
     }
     if (arg === '--registry') {
+      if (flags.registry !== undefined)
+        throw new Error(`Duplicate flag for outdated: ${arg}`);
       const value = args[index + 1];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
       flags.registry = value;
       index += 1;
       continue;
     }
-    if (arg.startsWith('--'))
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
     throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
   }

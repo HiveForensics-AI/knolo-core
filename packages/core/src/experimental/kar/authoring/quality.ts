@@ -24,8 +24,10 @@ export type CegQuality = {
 export function inspectCegQuality(graphInput: unknown): { ok: true; quality: CegQuality } | { ok: false; diagnostics: CegDiagnostic[] } {
   const graph = graphFrom(graphInput);
   if (!graph) return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'graph', 'Quality inspection requires a committed evidence graph.')] };
-  const distribution: Record<string, number> = {};
-  for (const relation of graph.relations) distribution[relation.relation] = (distribution[relation.relation] ?? 0) + 1;
+  const distribution = new Map<string, number>();
+  for (const relation of graph.relations) {
+    distribution.set(relation.relation, (distribution.get(relation.relation) ?? 0) + 1);
+  }
   const bindingsByNode = new Map<string, number>();
   for (const node of graph.nodes) bindingsByNode.set(node.id, 0);
   const evidenceUse = new Map<string, number>();
@@ -71,15 +73,45 @@ export type KarReadiness = {
 export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown[]): { ok: true; readiness: KarReadiness } | { ok: false; diagnostics: CegDiagnostic[] } {
   const graph = graphFrom(graphInput);
   if (!graph) return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'graph', 'Readiness inspection requires a committed evidence graph.')] };
+  if (!Array.isArray(plans)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Readiness inspection requires an array of plans.')] };
+  }
+  const planCount = plans.length;
+  const planSnapshots: unknown[] = [];
+  for (let index = 0; index < planCount; index += 1) {
+    if (plans.length !== planCount) {
+      return {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Plans array length changed during readiness inspection.')],
+      };
+    }
+    if (!Object.prototype.hasOwnProperty.call(plans, String(index))) {
+      planSnapshots.push(undefined);
+      continue;
+    }
+    let item: unknown;
+    try {
+      item = plans[index];
+    } catch {
+      item = undefined;
+    }
+    if (plans.length !== planCount) {
+      return {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Plans array length changed during readiness inspection.')],
+      };
+    }
+    planSnapshots.push(item);
+  }
   const diagnostics: CegDiagnostic[] = [];
   const symbols = [...new Set(graph.relations.map((relation) => relation.relation))].sort(compareText);
   const mapped = new Set<string>();
   const unmapped = new Set(symbols);
-  plans.forEach((planInput, index) => {
-    const plan = validatePlan(planInput);
+  for (let index = 0; index < planSnapshots.length; index += 1) {
+    const plan = validatePlan(planSnapshots[index]);
     if (!plan) {
       diagnostics.push(diagnostic('warning', 'CEG_PLAN_INVALID', `plans[${index}]`, 'Plan is not valid, so readiness skipped it.'));
-      return;
+      continue;
     }
     const counts = new Map<Frontier, number>();
     for (const frontier of FRONTIERS) counts.set(frontier, 0);
@@ -104,7 +136,7 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
         }
       }
     }
-  });
+  }
   for (const symbol of symbols) {
     if (!mapped.has(symbol)) {
       diagnostics.push(diagnostic('warning', 'CEG_PLAN_UNMAPPED_RELATION', symbol, `Relation "${symbol}" is not used by the supplied plans.`));
@@ -120,10 +152,28 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function graphFrom(value: unknown): Graph | null {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as { graph?: unknown };
-  return prepareGraph(record.graph ?? value);
+  if (!isPlainObject(value)) return null;
+  let candidate: unknown = value;
+  if (Object.prototype.hasOwnProperty.call(value, 'graph')) {
+    let wrapped: unknown;
+    try {
+      wrapped = value.graph;
+    } catch {
+      return null;
+    }
+    if (wrapped !== undefined) {
+      if (!isPlainObject(wrapped)) return null;
+      candidate = wrapped;
+    }
+  }
+  return prepareGraph(candidate);
 }
 
 function summarize(values: number[]): { min: number; max: number; mean: number } {
@@ -139,9 +189,16 @@ function summarize(values: number[]): { min: number; max: number; mean: number }
   return { min, max, mean: Number((sum / values.length).toFixed(6)) };
 }
 
-function sortRecord(value: Record<string, number>): Record<string, number> {
+function sortRecord(value: ReadonlyMap<string, number>): Record<string, number> {
   const sorted: Record<string, number> = {};
-  for (const key of Object.keys(value).sort(compareText)) sorted[key] = value[key] ?? 0;
+  for (const key of [...value.keys()].sort(compareText)) {
+    Object.defineProperty(sorted, key, {
+      configurable: true,
+      enumerable: true,
+      value: value.get(key) ?? 0,
+      writable: true,
+    });
+  }
   return sorted;
 }
 

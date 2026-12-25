@@ -1,7 +1,7 @@
 # n8n
 
 `n8n-nodes-knolo` is an n8n community node for a pinned Knolo V5 Knowledge
-Image. `n8n-nodes-knolo@0.1.1` is on npm and includes status, KAR evaluate,
+Image. `n8n-nodes-knolo@0.1.2` is on npm and includes status, KAR evaluate,
 KAR verify, and Cortex verify. `n8n-nodes-knolo@0.1.0` is search, get, and
 verify. Knolo does not call a model and does not read an API key.
 
