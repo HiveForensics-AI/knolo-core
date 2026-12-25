@@ -232,8 +232,9 @@ knolo setup --root <dir> --agent <id> --auto-rebuild
 ```
 
 `init` writes `SKILL.md` and an empty `knowledge/` directory. `check` reads
-that directory. When `knowledge/` has files, `check` builds a V5 image, runs
-one search, and prints a receipt id. The receipt is an integrity check. It
+that directory: `.md`, `.mdx`, `.markdown`, `.txt`, and `.json` files. `check`
+and `pack` name every other file as skipped. When `knowledge/` has files,
+`check` builds a V5 image, runs one search, and prints a receipt id. The receipt is an integrity check. It
 does not mean a claim is proven.
 
 `pack` writes `manifest.json`, `SKILL.md`, `policy.json`, and, when
