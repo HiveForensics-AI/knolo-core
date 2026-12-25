@@ -1088,7 +1088,20 @@ fn object_source(kind: &str, meta: &Json) -> Option<String> {
     }
 }
 
+/// The decimal text of an integer that a JSON number cannot carry exactly in
+/// every runtime. TypeScript and Python project these to the same string.
+fn unsafe_integer_text(value: &CborValue) -> Option<String> {
+    match value {
+        CborValue::UInt(item) if *item > 9_007_199_254_740_991 => Some(item.to_string()),
+        CborValue::NInt(item) if *item < -9_007_199_254_740_991 => Some(item.to_string()),
+        _ => None,
+    }
+}
+
 fn cbor_to_json(value: &CborValue) -> Result<Json, String> {
+    if let Some(text) = unsafe_integer_text(value) {
+        return Ok(Json::String(text));
+    }
     match value {
         CborValue::Null => Ok(Json::Null),
         CborValue::Bool(item) => Ok(Json::Bool(*item)),
