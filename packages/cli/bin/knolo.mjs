@@ -33,6 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
+import { runHubInstall } from './registry/install.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
@@ -71,6 +72,7 @@ const SUBCOMMANDS = new Set([
   'search',
   'ask',
   'info',
+  'install',
   'outdated',
   'login',
   'whoami',
@@ -231,6 +233,7 @@ Commands:
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
+  install                 Download the packs that knolo.lock.json pins
   outdated                Compare lockfile pins with the registry
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
@@ -284,6 +287,8 @@ ${describeRegistryListPages('packs')}
 --json prints the combined packs and omits nextCursor.`,
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
+    install:
+      'Usage: knolo install [--force] [--json]\n\nDownloads every pack that knolo.lock.json pins into the local cache, from the registry of the lockfile. Bytes that do not match a pin are refused. A pack that is in the cache already is not downloaded again. The lockfile does not change. A yanked version needs --force.',
     outdated:
       'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
     login:
@@ -2199,6 +2204,11 @@ async function main() {
         return;
       }
       if (command === 'info') return await runHubInfo(commandArgs);
+      if (command === 'install') {
+        const core = await loadCore();
+        await runHubInstall(commandArgs, { core });
+        return;
+      }
       if (command === 'outdated') {
         const result = await runHubOutdated(commandArgs);
         if (result.exitCode) process.exit(result.exitCode);
