@@ -1052,3 +1052,85 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('mount add rejects "." and ".." for mount id, --agent, and existing config agentId', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+
+    for (const badId of ['.', '..']) {
+      await assert.rejects(
+        () =>
+          runMountCli(
+            [
+              'add',
+              `sha256:${files.digest}`,
+              '--path',
+              files.imagePath,
+              '--policy',
+              files.policyPath,
+              '--config',
+              configPath,
+              '--audit-dir',
+              path.join(home, 'audit'),
+              '--id',
+              badId,
+            ],
+            { core, cwd, homeDir: home, addPack: forbiddenAdd }
+          ),
+        /must not be "\." or "\.\."/
+      );
+
+      await assert.rejects(
+        () =>
+          runMountCli(
+            [
+              'add',
+              `sha256:${files.digest}`,
+              '--path',
+              files.imagePath,
+              '--policy',
+              files.policyPath,
+              '--config',
+              configPath,
+              '--audit-dir',
+              path.join(home, 'audit'),
+              '--agent',
+              badId,
+            ],
+            { core, cwd, homeDir: home, addPack: forbiddenAdd }
+          ),
+        /must not be "\." or "\.\."/
+      );
+    }
+
+    await assert.rejects(() => access(configPath));
+
+    await writeFile(
+      configPath,
+      `${JSON.stringify({ agentId: '..', auditDir: path.join(home, 'audit'), mounts: [] })}\n`
+    );
+    await assert.rejects(
+      () =>
+        runMountCli(
+          [
+            'add',
+            `sha256:${files.digest}`,
+            '--path',
+            files.imagePath,
+            '--policy',
+            files.policyPath,
+            '--config',
+            configPath,
+          ],
+          { core, cwd, homeDir: home, addPack: forbiddenAdd }
+        ),
+      /must not be "\." or "\.\."/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
