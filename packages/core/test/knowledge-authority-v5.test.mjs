@@ -180,3 +180,58 @@ test('V5 authority envelopes fail closed on omitted keyringRoot when expectedKey
     /Malformed V5 delegation/i
   );
 });
+
+test('V5 authority verification calls resolveKey and verifySignature on their own options', async () => {
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'query', principal: 'alice' }],
+  };
+  const image = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('alpha'), meta: {} },
+    ],
+  });
+  const query = queryKnowledgeImageV5(image, 'FROM chunk SEARCH "alpha"');
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    query,
+    policy,
+    'alice'
+  );
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'alice',
+    authorizationRoot: authorization.authorizationRoot,
+    issuedAt: 0,
+    expiresAt: 200,
+    algorithm: 'test-v1',
+    delegations: [],
+    signature: new Uint8Array(),
+  };
+  envelope.signature = sign(
+    keys.get('root'),
+    authorityEnvelopePayloadV1(envelope)
+  );
+  const host = {
+    now: 100,
+    keys,
+    verified: 0,
+    resolveKey(principal) {
+      return this.keys.get(principal);
+    },
+    verifySignature(...args) {
+      this.verified += 1;
+      return testVerifier(...args);
+    },
+  };
+  const input = [image, query, policy, authorization, envelope, host];
+  assert.equal(verifyKnowledgeAuthorityEnvelopeV5(...input).valid, true);
+  assert.equal(
+    (await verifyKnowledgeAuthorityEnvelopeV5Async(...input)).valid,
+    true
+  );
+  assert.equal(host.verified, 2);
+});

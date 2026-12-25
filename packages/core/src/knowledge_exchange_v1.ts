@@ -10,6 +10,7 @@ import {
 } from './knowledge_image_v5.js';
 import { KnowledgeSyncReplayCacheV1 } from './knowledge_sync_exchange_v5.js';
 import { sha256Hex } from './utils/sha256.js';
+import { callOnHost } from './utils/host_callback.js';
 
 export const KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 = 1024 * 1024;
 
@@ -1059,10 +1060,11 @@ function snapshotVerificationOptions(
     now: ownField(options, 'now'),
     expectedRecipient: ownField(options, 'expectedRecipient'),
     expectedKeyringRoot: ownField(options, 'expectedKeyringRoot'),
-    resolveKey: ownField(options, 'resolveKey'),
-    verifySignature: ownField(options, 'verifySignature'),
+    resolveKey: callOnHost(ownField(options, 'resolveKey'), options),
+    verifySignature: callOnHost(ownField(options, 'verifySignature'), options),
   };
 }
+
 
 function offerPayloadFromSnapshot(offer: KnowledgeExchangeOfferV1): Uint8Array {
   return canonicalCbor({
