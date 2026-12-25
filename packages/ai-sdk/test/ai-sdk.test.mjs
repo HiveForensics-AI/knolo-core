@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -337,6 +344,66 @@ async function graphFixture() {
     proposition: 'What evidence supports cancellation?',
   };
 }
+
+test('pre-aborted calls keep their reason and write no receipts', async (t) => {
+  const { config, root } = await graphFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  config.mounts[0].kite = {};
+  const tools = await knoloTools(config);
+  await mkdir(config.auditDir, { recursive: true });
+  const reason = new Error('The host cancelled this turn');
+  const options = { ...executeOptions, abortSignal: AbortSignal.abort(reason) };
+  await assert.rejects(
+    tools.knolo_search.execute({ query: 'refunds' }, options),
+    (error) => error === reason
+  );
+  for (const name of [
+    ...readToolNames.filter((name) => name !== 'knolo_search'),
+    ...graphToolNames,
+    'knolo_kite_evaluate',
+    'knolo_kite_verify',
+  ]) {
+    await assert.rejects(
+      tools[name].execute({}, options),
+      (error) => error === reason,
+      name
+    );
+  }
+  assert.deepEqual(await readdir(config.auditDir), []);
+});
+
+test('a cancelled search leaves the audit slot for a live call', async (t) => {
+  const { config, root } = await fixture({ maxAuditRecords: 1 });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { knolo_search } = await knoloTools(config);
+  const query = { query: 'refunds' };
+  const live = await knolo_search.execute(query, executeOptions);
+  const controller = new AbortController();
+  const pending = knolo_search.execute(query, {
+    ...executeOptions,
+    abortSignal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(await readdir(config.auditDir), [
+    `${live.receipts[0].receiptId}.json`,
+  ]);
+});
+
+test('cancelling one pending status call withholds only its result', async (t) => {
+  const { config, root } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { knolo_status } = await knoloTools(config);
+  const controller = new AbortController();
+  const pending = knolo_status.execute(
+    {},
+    { ...executeOptions, abortSignal: controller.signal }
+  );
+  const live = knolo_status.execute({}, executeOptions);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal((await live).mounts.length, 1);
+});
 
 test('read tools match MCP and fail closed', async () => {
   const { config, image, root } = await fixture();
