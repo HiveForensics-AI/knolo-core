@@ -27,7 +27,11 @@ export type BoxPins = {
   scopes: Partial<Record<BoxScopeName, BoxPin>>;
   skipped: Array<{
     path: string;
-    reason: 'missing-root' | 'too-large' | 'unreadable-image';
+    reason:
+      | 'missing-root'
+      | 'too-large'
+      | 'unreadable-directory'
+      | 'unreadable-image';
   }>;
   emptyDigests?: Partial<Record<BoxScopeName, string>>;
 };
