@@ -2,6 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { types } from 'node:util';
 import {
   closeSync,
+  fchmodSync,
+  fstatSync,
+  statSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -37,6 +40,13 @@ const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
   'detached'
 )?.get;
 
+function permissionBits(filePath: string): number | undefined {
+  // Windows keeps access rights in ACLs, not in the mode.
+  if (process.platform === 'win32') return undefined;
+  const stat = statSync(filePath, { throwIfNoEntry: false });
+  return stat && stat.mode & 0o777;
+}
+
 /**
  * Replace a file through a flushed exclusive temporary file in the same
  * directory.
@@ -44,6 +54,7 @@ const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
  * The temporary file is created and flushed through one writable `'wx'`
  * descriptor so concurrent calls cannot collide, pre-existing symlinks at the
  * temp path are never followed, and Windows accepts the flush without EPERM.
+ * Outside Windows it takes over the permission bits of the file it replaces.
  * On Windows the final rename waits up to 630 ms in total for another handle
  * on the target to close before the error is reported.
  */
@@ -80,13 +91,19 @@ export function writeFileDurablySync(
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.${tempCounter}.${nonce}.tmp`;
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
+  const mode = permissionBits(filePath);
 
   let tempCreated = false;
   let renamed = false;
   try {
-    const fd = openSync(tempPath, 'wx');
+    // Open with the final mode, so that no other user can read the bytes in
+    // the meantime. The umask can only remove bits, which are added back here.
+    const fd = openSync(tempPath, 'wx', mode);
     tempCreated = true;
     try {
+      if (mode !== undefined && (fstatSync(fd).mode & 0o777) !== mode) {
+        fchmodSync(fd, mode);
+      }
       writeAllSync(fd, snapshot);
       fsyncSync(fd);
     } finally {
