@@ -58,6 +58,15 @@ export type KnowledgeRuntimeDiagnosticsV1 = {
   diagnosticsRoot: Digest;
 };
 
+// An artifact under another name would not be checked, and the result would
+// still say `valid: true`.
+const INPUT_KEYS = [
+  'image',
+  'queryIndex',
+  'queryHistory',
+  'run',
+  'replayState',
+];
 const STRICT_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
 const DIAG_REQUIRED_KEYS = new Set([
   'version',
@@ -135,6 +144,17 @@ export function inspectKnowledgeRuntimeV5(
 ): KnowledgeRuntimeDiagnosticsV1 {
   if (!isPlainRecord(input) || !hasOwn(input, 'image')) {
     throw new Error('Malformed V5 runtime diagnostics input.');
+  }
+  let unknown: string | undefined;
+  try {
+    unknown = Object.keys(input).find((key) => !INPUT_KEYS.includes(key));
+  } catch {
+    throw new Error('Malformed V5 runtime diagnostics input.');
+  }
+  if (unknown !== undefined) {
+    throw new Error(
+      `Malformed V5 runtime diagnostics input. Unknown field ${JSON.stringify(unknown)}. Known fields: ${INPUT_KEYS.join(', ')}.`
+    );
   }
   const rawImage = input.image;
   const rawQueryIndex = ownProp(input, 'queryIndex');
