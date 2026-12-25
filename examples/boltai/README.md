@@ -10,7 +10,7 @@ Connect [BoltAI](https://boltai.com/) to local, cryptographically pinned Knolo V
 
 ## Offline Smoke Test
 
-Run the end-to-end offline stdio smoke test (validates the host config, builds a V5 image, launches `@knolo/mcp`, executes `knolo_search`, exports and verifies a receipt, and confirms 1-bit tamper fails closed):
+Run the end-to-end offline stdio smoke test (validates the host config, builds a V5 image, launches `@knolo/mcp@0.2.6`, executes `knolo_search`, exports and verifies a receipt, and confirms 1-bit tamper fails closed):
 
 ```bash
 node examples/boltai/smoke.mjs

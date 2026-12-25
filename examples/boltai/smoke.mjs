@@ -39,7 +39,7 @@ const hostConfig = JSON.parse(
   readFileSync(path.join(here, 'mcp-servers.json'), 'utf8')
 );
 assert.equal(hostConfig.mcpServers.knolo.command, 'npx');
-assert.ok(hostConfig.mcpServers.knolo.args.includes('@knolo/mcp@0.2.5'));
+assert.ok(hostConfig.mcpServers.knolo.args.includes('@knolo/mcp@0.2.6'));
 
 // 2. Build a real V5 image, launch @knolo/mcp over stdio, search, export & verify receipt.
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'knolo-boltai-smoke-'));
