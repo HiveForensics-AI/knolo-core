@@ -60,6 +60,48 @@ test('V5 query verification is independent of hit object property order', () => 
   assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, reordered));
 });
 
+test('V5 EQL reads metadata keys with their exact case', () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      '../../conformance/v5/query-metadata-key-case-v1.fixture.json',
+      'utf8'
+    )
+  );
+  const image = Buffer.from(
+    readFileSync(`../../conformance/v5/${fixture.image}`, 'utf8').trim(),
+    'base64'
+  );
+  const result = queryKnowledgeImageV5(image, fixture.expression);
+  assert.deepEqual(
+    result.hits.map((hit) => hit.objectId),
+    fixture.objectIds
+  );
+  assert.equal(result.stateRoot, fixture.stateRoot);
+  assert.equal(result.planRoot, fixture.planRoot);
+  assert.equal(result.resultRoot, fixture.resultRoot);
+  assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, result));
+
+  // JOIN and ORDER BY name metadata the same way, and the prefix, ID and KIND
+  // stay case-insensitive.
+  assert.deepEqual(
+    parseKnowledgeQueryV5(
+      'FROM chunk JOIN source ON Meta.sourceObject = ID WHERE KIND = "chunk" ORDER BY META.docId'
+    ),
+    {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [{ field: 'kind', op: '=', value: 'chunk' }],
+      search: null,
+      limit: 100,
+      orderBy: { field: 'meta.docId', direction: 'asc' },
+      joins: [
+        { kind: 'source', leftField: 'meta.sourceObject', rightField: 'id' },
+      ],
+    }
+  );
+});
+
 test('V5 query verification treats undefined optional hit fields as omitted', () => {
   const image = fixtureImage();
   const result = queryKnowledgeImageV5(

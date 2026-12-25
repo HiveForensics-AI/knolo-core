@@ -16,7 +16,8 @@ FROM <kind|*>
 ```
 
 The keywords are case-insensitive. Supported fields are `id`, `kind`, and
-scalar `meta.<key>` values. Literals are quoted strings, safe integers,
+scalar `meta.<key>` values. `id`, `kind`, and the `meta.` prefix are
+case-insensitive. `<key>` must match the case of the stored metadata key. Literals are quoted strings, safe integers,
 `true`, `false`, or `null`. `SEARCH` requires a non-empty quoted string and
 matches every normalized term as a substring of the UTF-8 object bytes. The
 limit defaults to 100 and is capped at 1000. An optional `textQuery` object on
@@ -30,8 +31,8 @@ overrides remain unsupported.
 
 ## Canonical plan
 
-The parser normalizes keyword spelling, text case, whitespace, field names, and
-filter order. The plan is encoded as canonical CBOR:
+The parser normalizes keyword spelling, text case, whitespace, the
+case-insensitive parts of field names, and filter order. The plan is encoded as canonical CBOR:
 
 ```text
 {
