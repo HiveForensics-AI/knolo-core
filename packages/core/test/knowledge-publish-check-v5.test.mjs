@@ -73,6 +73,17 @@ test('each widened secret pattern is a finding and the matched text is not copie
     ['gitlab-token', `glpat-${'a'.repeat(20)}`],
     ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
     ['ai-api-key', `sk-proj-${'a'.repeat(40)}`],
+    ['ai-api-key', `sk-${'a'.repeat(20)}T3BlbkFJ${'b'.repeat(20)}`],
+    ['ai-api-key', `sk-svcacct-${'a'.repeat(74)}T3BlbkFJ${'b_-'.repeat(24)}cc`],
+    ['ai-api-key', `sk-admin-${'a_-'.repeat(19)}aT3BlbkFJ${'b'.repeat(58)}`],
+    ['ai-api-key', `sk-or-v1-${'0a'.repeat(32)}`],
+    ['ai-api-key', `HF: hf_${'aB'.repeat(17)}.`],
+    ['ai-api-key', `gsk_${'aB3d'.repeat(13)}`],
+    ['ai-api-key', `xai-${'aB3d'.repeat(20)}`],
+    ['ai-api-key', `pplx-${'aB3d'.repeat(12)}`],
+    ['pypi-token', `password = pypi-AgEIcHlwaS5vcmc${'C-_a'.repeat(30)}`],
+    ['pypi-token', `pypi-AgENdGVzdC5weXBpLm9yZ${'C-_a'.repeat(30)}`],
+    ['slack-app-token', `xapp-1-A012ABCDEFG-1234567890123-${'0a'.repeat(32)}`],
     [
       'slack-webhook',
       `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
@@ -105,6 +116,24 @@ test('ordinary key lines and secret words in prose are not findings', () => {
   );
   assert.equal(report.ok, true);
   assert.equal(report.findings.length, 0);
+});
+
+test('names that share a prefix with a token are not secrets', () => {
+  const lines = [
+    'from huggingface_hub import hf_hub_download, snapshot_download',
+    'hf_hub_enable_hf_transfer_for_faster_downloads = True',
+    'Create a token that starts with hf_, sk-or-v1- or gsk_ and keep it safe.',
+    `hf_${'a'.repeat(33)} hf_${'a'.repeat(35)}`,
+    '<div class="sk-folding-cube sk-estimator-doc-link sk-toggleable__content">',
+    'model: xai-grok-4-fast-reasoning-latest-with-a-long-deployment-name',
+    'model: pplx-7b-online',
+    'pip install pypi-attestations pypi-simple',
+    'Socket Mode needs an app-level token (xapp-1-A012ABCDEFG-1234567890123).',
+  ];
+  for (const line of lines) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(line), [], line);
+  }
+  assert.equal(check(image({ text: lines.join('\n') })).ok, true);
 });
 
 test('tokenizer and token-count constants in code samples are not secrets', () => {
@@ -476,6 +505,10 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
     ['npm-token', `npm_${'a'.repeat(36)}`],
     ['gitlab-token', `glpat-${'a'.repeat(20)}`],
     ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
+    ['ai-api-key', `sk-or-v1-${'0a'.repeat(32)}`],
+    ['ai-api-key', `hf_${'aB'.repeat(17)}`],
+    ['pypi-token', `pypi-AgEIcHlwaS5vcmc${'C-_a'.repeat(30)}`],
+    ['slack-app-token', `xapp-1-A012ABCDEFG-1234567890123-${'0a'.repeat(32)}`],
     [
       'slack-webhook',
       `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
