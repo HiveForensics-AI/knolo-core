@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   buildPack,
   mountPackFromBuffer,
@@ -201,7 +202,23 @@ async function writeAtomic(filePath: string, bytes: Uint8Array): Promise<void> {
   const temporary = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await writeFile(temporary, bytes, { flag: 'wx' });
-    await rename(temporary, filePath);
+    // A competing replacement can briefly deny access on Windows.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temporary, filePath);
+        return;
+      } catch (error) {
+        if (
+          process.platform !== 'win32' ||
+          attempt >= 3 ||
+          !(error instanceof Error && 'code' in error) ||
+          (error.code !== 'EPERM' && error.code !== 'EACCES')
+        ) {
+          throw error;
+        }
+        await delay(10 * (attempt + 1));
+      }
+    }
   } catch (error) {
     await unlink(temporary).catch(() => {});
     throw error;
