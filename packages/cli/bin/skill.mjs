@@ -1078,12 +1078,28 @@ function resolveSkillRegistry(requested, stored) {
 }
 
 export function encodeSkillArchive(pack) {
-  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(pack);
+  } catch {
     throw new TypeError('SKILL_PIN: skill pack must be an object.');
   }
-  const manifestBytes = toArchiveBuffer(pack.manifestBytes, 'manifestBytes');
-  const skillBytes = toArchiveBuffer(pack.skillBytes, 'skillBytes');
-  const policyBytes = toArchiveBuffer(pack.policyBytes, 'policyBytes');
+  if (!pack || typeof pack !== 'object' || isArr) {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  let rawManifest;
+  let rawSkill;
+  let rawPolicy;
+  try {
+    rawManifest = pack.manifestBytes;
+    rawSkill = pack.skillBytes;
+    rawPolicy = pack.policyBytes;
+  } catch {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  const manifestBytes = toArchiveBuffer(rawManifest, 'manifestBytes');
+  const skillBytes = toArchiveBuffer(rawSkill, 'skillBytes');
+  const policyBytes = toArchiveBuffer(rawPolicy, 'policyBytes');
   const rawImageBytes = pack.imageBytes;
   const imageBytes =
     rawImageBytes === null || rawImageBytes === undefined
