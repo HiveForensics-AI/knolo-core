@@ -1,3 +1,4 @@
+import { isPromiseAnswer } from './utils/promise_answer.js';
 import {
   decodeKnowledgeSyncResponseV1,
   encodeKnowledgeSyncRequestV1,
@@ -37,6 +38,7 @@ function describeValue(value: unknown): string {
 
 export type KnowledgeSyncReplayCacheOptionsV1 = {
   maxEntries?: number;
+  /** Must have saved the state when it returns; a Promise is refused. */
   onChange?: (state: KnowledgeSyncReplayStateV1) => void;
 };
 
@@ -121,7 +123,10 @@ export class KnowledgeSyncReplayCacheV1 {
   }
 
   private commit(next: Map<Digest, number>): void {
-    if (this.onChange) this.onChange(replayState(this.maxEntries, next));
+    if (this.onChange) {
+      const answer: unknown = this.onChange(replayState(this.maxEntries, next));
+      if (isPromiseAnswer(answer)) throw new Error('V5 sync replay cache onChange returned a Promise. It must save the entries before it returns; the cache keeps its old entries.');
+    }
     this.entries.clear();
     for (const [requestId, expiresAt] of next) this.entries.set(requestId, expiresAt);
   }
