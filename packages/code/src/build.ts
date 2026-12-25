@@ -9,6 +9,7 @@ import {
 } from '@knolo/core';
 import { CodeImageError } from './errors.js';
 import {
+  CSHARP_CHUNKER,
   PYTHON_CHUNKER,
   GO_CHUNKER,
   JAVA_CHUNKER,
@@ -63,6 +64,7 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
       RUST_CHUNKER,
       GO_CHUNKER,
       JAVA_CHUNKER,
+      CSHARP_CHUNKER,
       typescriptChunkerId(),
     ].sort(),
     ...(skipped.length > 0 ? { skipped } : {}),

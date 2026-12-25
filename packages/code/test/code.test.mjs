@@ -719,6 +719,169 @@ test('java declarations keep their kinds, line ranges, and doc comments', async 
   assert.doesNotMatch(structure, /return|Holds|compare\(|Local|check/);
 });
 
+test('c# declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('Cart.cs', [
+    'using System;', // 1
+    '[assembly: CLSCompliant(true)]',
+    'namespace Shop',
+    '{',
+    '    /// <summary>Holds the items.</summary>', // 5
+    '    [Table("}")] // the table',
+    '    public sealed class Cart<T>(int size) : List<T>(size), IDisposable where T : new()',
+    '    {',
+    "        private readonly (int, char)[] _marks = { (1, '}'), (2, '\\'') };",
+    '        public string Name { get; init; } = "cart";', // 10
+    '        Func<int, int> twice = (x) => { return x * 2; };',
+    '        public const string Path = @"C:\\", Help = $"{{ {Quote("}")} {size:0\'}\'}";',
+    '',
+    '        /// <summary>The number of items.</summary>',
+    '        public int Total', // 15
+    '        {',
+    '            get { return total; }',
+    '            private set => total = value;',
+    '        }',
+    '        public event EventHandler Changed { add { } remove { } }', // 20
+    '        public T this[int index] => items[index];',
+    '        public static bool operator <(Cart<T> a, Cart<T> b) => false;',
+    '        public static explicit operator string(Cart<T> cart) => cart.Name;',
+    '        static Cart() { }',
+    '        ~Cart() => Close();', // 25
+    '',
+    '        [Obsolete("use Find"), Route("/{id}")]',
+    '        public async Task<(T item, int at)> @get<K>([NotNull] K key, Func<K, bool> by = null)',
+    '            where K : struct, IEquatable<K>',
+    '        {', // 30
+    '            int Local(int a) { return a; }',
+    '            var help = $$"""',
+    '                "}" { {{Local(1) switch { 1 => "}", _ => """x""" }}} """";',
+    '            return default; // }',
+    '        }', // 35
+    '        void IDisposable.Dispose() { }',
+    '        (int, int) Pair() => (1, 2);',
+    '        protected abstract void Close();',
+    '',
+    '        enum Status { Open, Paid = 1 << 2 }', // 40
+    '    }',
+    '',
+    '    public record Price(int Cents, string Currency = "{");',
+    '    readonly ref struct Row { public fixed byte Data[8]; }',
+    '    public delegate Task<bool> Check<in T>(T item);', // 45
+    '    static class Extensions',
+    '    {',
+    '        extension<T>(Cart<T> cart) { public bool IsEmpty => cart.Total == 0; }',
+    '    }',
+    '}', // 50
+  ]);
+  assert.deepEqual(places(items), [
+    'class Cart 5-41',
+    'class Check 45-45',
+    'class Extensions 46-49',
+    'class Price 43-43',
+    'class Row 44-44',
+    'class Status 40-40',
+    'method Cart 24-24',
+    'method Cart 25-25',
+    'method Changed 20-20',
+    'method Close 38-38',
+    'method Dispose 36-36',
+    'method IsEmpty 48-48',
+    'method Pair 37-37',
+    'method Total 14-19',
+    'method get 27-35',
+    'method operator 22-22',
+    'method operator 23-23',
+    'method this 21-21',
+  ]);
+  assert.match(
+    structure,
+    /^ {8}public string Name \{ get; init; \} = "cart";$/m
+  );
+  assert.match(structure, /^ {8}Func<int, int> twice = \(x\) => ;$/m);
+  assert.match(structure, /^public int Total$/m);
+  assert.match(structure, /^ {8}enum Status \{ Open, Paid = 1 << 2 \}$/m);
+  assert.doesNotMatch(structure, /return|Holds|Local|total|items\[index\]/);
+});
+
+test('c# code under #if keeps its brackets in order', async () => {
+  const { items } = await chunksOf('Client.cs', [
+    '#region It\'s the "client', // 1
+    '#if NET',
+    'public class Client(int size)',
+    '#else',
+    'public class Client', // 5
+    '#endif',
+    '{',
+    '#if NET',
+    '    void Send(Span<byte> data) { }',
+    '    void Close() { }', // 10
+    '#elif LEGACY',
+    '    void Send(byte[] data) { }',
+    '#endif',
+    '#if NET',
+    '    void Open(int port) {', // 15
+    '#else',
+    '    void Open() {',
+    '#endif',
+    '#if false',
+    '        never { closed', // 20
+    '#endif',
+    '    }',
+    '    int Port =>',
+    '#if NET',
+    '        Read(1);', // 25
+    '#else',
+    '        Find(2);',
+    '#endif',
+    '}',
+    '#endregion', // 30
+  ]);
+  assert.deepEqual(places(items), [
+    'class Client 3-29',
+    'method Close 10-10',
+    'method Open 15-22',
+    'method Port 23-25',
+    'method Send 12-12',
+    'method Send 9-9',
+  ]);
+});
+
+test('c# files with top-level statements keep their functions', async () => {
+  const { items } = await chunksOf('Program.cs', [
+    'using var host = Host.Create(args);', // 1
+    'foreach (var item in items) { Print(item); }',
+    'if (items.Count == 0) { return; } else { Print(1); }',
+    'await foreach (var item in Read()) { }',
+    'app.MapGet("/", async (int id) => { await Find(id); });', // 5
+    'static async Task<int> Find(int id)',
+    '{',
+    '    return id;',
+    '}',
+    'void Print(object item) => Console.WriteLine(item);', // 10
+    'class Item { int Id() => 1; }',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Item 11-11',
+    'function Find 6-9',
+    'function Print 10-10',
+    'method Id 11-11',
+  ]);
+});
+
+test('c# code that nuget generated in obj is left out', async () => {
+  const root = await mkdirTemp();
+  const source = 'class A { }\n';
+  for (const directory of ['app/obj', 'game/obj']) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(path.join(root, directory, 'A.cs'), source);
+  }
+  await writeFile(path.join(root, 'app/obj/project.assets.json'), '{}');
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    chunks.filter(({ kind }) => kind === 'class').map(({ path }) => path),
+    ['game/obj/A.cs']
+  );
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

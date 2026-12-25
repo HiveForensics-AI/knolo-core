@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import type { SourceItem } from './braces.js';
+import { scanCSharpItems } from './csharp.js';
 import { CodeImageError } from './errors.js';
 import { scanGoItems } from './go.js';
 import { scanJavaItems } from './java.js';
@@ -14,6 +15,7 @@ export const PYTHON_CHUNKER = 'python-scan-v1';
 export const RUST_CHUNKER = 'rust-scan-v1';
 export const GO_CHUNKER = 'go-scan-v1';
 export const JAVA_CHUNKER = 'java-scan-v1';
+export const CSHARP_CHUNKER = 'csharp-scan-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -26,6 +28,7 @@ const SOURCE_EXTENSIONS = new Set([
   '.rs',
   '.go',
   '.java',
+  '.cs',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -78,7 +81,7 @@ export async function scanWorkspace(
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, Python, Rust, Go, or Java files were found.'
+      'No TypeScript, JavaScript, Python, Rust, Go, Java, or C# files were found.'
     );
   }
   let firstSkip: CodeImageError | undefined;
@@ -206,10 +209,11 @@ async function walk(
   }
 }
 
-/** Cargo tags its build output, and Go lists the modules it copied. */
+/** Cargo, Go, and NuGet leave these files in what they build or copy. */
 const GENERATED_MARKERS = new Map([
   ['target', 'CACHEDIR.TAG'],
   ['vendor', 'modules.txt'],
+  ['obj', 'project.assets.json'],
 ]);
 
 /** Any other directory with such a name holds sources. */
@@ -246,6 +250,8 @@ function scanFile(filePath: string, text: string): CodeChunk[] {
       return itemChunks(filePath, text, scanGoItems(text));
     case '.java':
       return itemChunks(filePath, text, scanJavaItems(text));
+    case '.cs':
+      return itemChunks(filePath, text, scanCSharpItems(text));
     default:
       return scanTypeScript(filePath, text);
   }

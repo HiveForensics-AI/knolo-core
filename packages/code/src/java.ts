@@ -1,11 +1,12 @@
 import {
   closingEnd,
+  docReader,
   maskSource,
+  matchEnd,
   quotedEnd,
   signatureText,
   skipSpace,
   type LiteralReader,
-  type MaskedSource,
   type Range,
   type SourceItem,
 } from './braces.js';
@@ -87,26 +88,17 @@ export function scanJavaItems(text: string): SourceItem[] {
 function skipModifiers(code: string, from: number): number {
   let index = from;
   for (;;) {
-    const end = annotationEnd(code, index) ?? wordEnd(MODIFIER, code, index);
+    const end = annotationEnd(code, index) ?? matchEnd(MODIFIER, code, index);
     if (end === undefined) return index;
     index = skipSpace(code, end);
   }
 }
 
 function annotationEnd(code: string, from: number): number | undefined {
-  const end = wordEnd(ANNOTATION, code, from);
+  const end = matchEnd(ANNOTATION, code, from);
   if (end === undefined) return undefined;
   const open = skipSpace(code, end);
   return code[open] === '(' ? closingEnd(code, open) : end;
-}
-
-function wordEnd(
-  pattern: RegExp,
-  code: string,
-  from: number
-): number | undefined {
-  pattern.lastIndex = from;
-  return pattern.test(code) ? pattern.lastIndex : undefined;
 }
 
 /**
@@ -161,24 +153,6 @@ function constantsEnd(
     index = end;
   }
   return { end: Math.min(index + 1, limit), blocks };
-}
-
-/** The start of the documentation above a declaration, or the declaration. */
-function docReader({ text, code, comments }: MaskedSource) {
-  let next = 0;
-  return (start: number): number => {
-    while ((comments[next]?.start ?? Infinity) < start) next += 1;
-    let doc = start;
-    for (let index = next - 1; index >= 0; index -= 1) {
-      const comment = comments[index] as Range;
-      if (code.slice(comment.end, start).trim() !== '') break;
-      const mark = text.slice(comment.start, comment.start + 4);
-      if (/^\/\*\*[^/]/u.test(mark)) return comment.start;
-      if (/^\/\/\/(?!\/)/u.test(mark)) doc = comment.start;
-      else if (doc !== start) break;
-    }
-    return doc;
-  };
 }
 
 const readJavaLiteral: LiteralReader = (text, index) => {
