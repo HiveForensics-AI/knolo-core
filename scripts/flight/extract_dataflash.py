@@ -7,13 +7,22 @@ so it matches packages/cli/bin/flight.mjs. Byte offsets are 0. The log hash is
 the tamper bind.
 
 ARM.ArmState emits on change, including the first sample. Non-zero is armed.
-MODE emits mode-<Mode>, or mode-<ModeNum> when Mode is absent. The number is
-not translated into a copter or plane name.
+MODE emits the name of the mode, such as rtl or alt-hold. Each kind of vehicle has
+its own numbers: 11 is rtl for a plane and drift for a copter. The firmware line
+that ArduPilot writes at the start of a log says which one it is. Without that
+line, or for a number that pymavlink has no name for, it emits mode-<number>.
 
 ERR failsafe subsystems, and only these, are failsafe edges. Non-zero ECode is
-asserted. Zero is cleared. An opening zero emits nothing. Subsys 5 (radio) and
-8 (gcs) are link edges only, not a second failsafe. Compass, flight-mode,
-crash-check, GPS, and every other ERR are ignored. MSG text is ignored.
+asserted. Zero is cleared. An opening zero emits nothing. ArduPilot writes one
+record for each failsafe, and it does not always write the zero, so a non-zero
+record is a new failsafe even when the last one was not cleared. Subsys 5
+(radio) and 8 (gcs) are link edges only, not a second failsafe. Compass,
+flight-mode, crash-check, GPS, and every other ERR are ignored.
+
+A plane or a rover writes no ERR for its radio, ground station, or battery. The
+status line that ArduPilot sends at that moment, such as "Throttle failsafe on",
+is the edge there. Only the lines in LINK_TEXT and BATTERY_TEXT count, and only
+when the firmware line says Plane or Rover. All other MSG text is ignored.
 
 BAT instance 0 emits battery-threshold level low when RemPct crosses below 20.
 That threshold is producer policy, not an airworthiness limit. This script does
@@ -25,6 +34,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 
 import extract_ulog
@@ -50,8 +60,16 @@ FAILSAFE_NAMES = {
 # Radio and GCS failsafe-enum values are link state, not failsafe events.
 LINK_SUBSYS = {5, 8}
 
-# High-rate and text messages are dropped while scanning. They are not retained.
-RELEVANT_TYPES = frozenset({"ARM", "MODE", "ERR", "BAT"})
+# "ArduCopter V4.6.3 (3fc7011a)", or "APM:Copter V3.6.9 (..." in older logs.
+FIRMWARE = re.compile(r"(?:Ardu|APM:)?(Copter|Plane|Rover|Sub|Blimp) V\d")
+
+# The vehicles that report these failsafes in a status line and not in ERR.
+TEXT_VEHICLES = {"Plane", "Rover"}
+LINK_TEXT = re.compile(r"(Throttle|Radio|GCS) failsafe(?: on\b.*| (off|cleared))?", re.IGNORECASE)
+BATTERY_TEXT = re.compile(r"Battery \d+ is (?:low|critical) \d.*")
+
+# High-rate messages are dropped while scanning. They are not retained.
+RELEVANT_TYPES = frozenset({"ARM", "MODE", "ERR", "BAT", "MSG"})
 
 
 def main() -> int:
@@ -61,7 +79,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         import pymavlink
-        from pymavlink import DFReader
+        from pymavlink import DFReader, mavutil
     except ImportError:
         print("FLIGHT_PARSER_MISSING: install scripts/flight/requirements.txt", file=sys.stderr)
         return 1
@@ -71,7 +89,7 @@ def main() -> int:
         return 1
     try:
         reader = DFReader.DFReader_binary(args.log)
-        events = collect(iter_dataflash(reader))
+        events = collect(iter_dataflash(reader), vehicle_modes(mavutil))
     except Exception as error:  # DFReader raises its own parse errors
         print(f"FLIGHT_LOG_PARSE: {error}", file=sys.stderr)
         return 1
@@ -79,7 +97,7 @@ def main() -> int:
 
 
 def iter_dataflash(reader):
-    """Yield ARM, MODE, ERR, and BAT. Other decoded types are discarded immediately."""
+    """Yield ARM, MODE, ERR, BAT, and MSG. Other decoded types are discarded immediately."""
     while True:
         message = reader.recv_msg()
         if message is None:
@@ -101,15 +119,32 @@ def iter_relevant(messages):
             yield message
 
 
-def collect(messages) -> list[dict]:
+def vehicle_modes(mavutil) -> dict:
+    """The mode names of pymavlink by number, for each vehicle in FIRMWARE."""
+    types = {
+        "Copter": mavutil.mavlink.MAV_TYPE_QUADROTOR,
+        "Plane": mavutil.mavlink.MAV_TYPE_FIXED_WING,
+        "Rover": mavutil.mavlink.MAV_TYPE_GROUND_ROVER,
+        "Sub": mavutil.mavlink.MAV_TYPE_SUBMARINE,
+        "Blimp": mavutil.mavlink.MAV_TYPE_AIRSHIP,
+    }
+    return {vehicle: mavutil.mode_mapping_bynumber(kind) for vehicle, kind in types.items()}
+
+
+def collect(messages, modes=None) -> list[dict]:
     """Select events from DataFlash messages. pymavlink objects or plain dicts."""
     events = []
+    vehicle = None
     previous_arm = None
     previous_mode = None
     err_active = {}
     battery_below = False
     for message in messages:
         kind, fields = as_record(message)
+        text = str(fields.get("Message")) if kind == "MSG" else ""
+        firmware = FIRMWARE.match(text)
+        if firmware:
+            vehicle = firmware[1]
         timestamp = time_us(fields)
         if timestamp is None:
             continue
@@ -120,13 +155,15 @@ def collect(messages) -> list[dict]:
             events.append(extract_ulog.make_event("arming", timestamp, {"state": state}))
             previous_arm = state
         elif kind == "MODE":
-            token = mode_token(fields)
-            if token is None or token == previous_mode:
+            number = mode_number(fields)
+            if number is None or number == previous_mode:
                 continue
-            events.append(extract_ulog.make_event("nav-mode", timestamp, {"mode": token}))
-            previous_mode = token
-        elif kind == "ERR":
-            edge = err_edge(fields, err_active)
+            names = (modes or {}).get(vehicle, {})
+            mode = names.get(number, f"mode-{number}").lower().replace("_", "-")
+            events.append(extract_ulog.make_event("nav-mode", timestamp, {"mode": mode}))
+            previous_mode = number
+        elif kind in ("ERR", "MSG"):
+            edge = err_edge(fields, err_active) if kind == "ERR" else text_edge(text, vehicle, err_active)
             if edge is None:
                 continue
             rising, name = edge
@@ -184,7 +221,7 @@ def arm_name(value):
     return "armed" if number != 0 else "disarmed"
 
 
-def mode_token(fields):
+def mode_number(fields):
     raw = fields.get("Mode")
     if raw is None:
         raw = fields.get("ModeNum")
@@ -194,12 +231,9 @@ def mode_token(fields):
         number = int(raw)
     except (TypeError, ValueError):
         return None
-    if number < 0:
+    if number < 0 or not extract_ulog.token_ok(f"mode-{number}"):
         return None
-    token = f"mode-{number}"
-    if not extract_ulog.token_ok(token):
-        return None
-    return token
+    return number
 
 
 def err_edge(fields, err_active):
@@ -216,17 +250,30 @@ def err_edge(fields, err_active):
     else:
         return None
     active = code != 0
-    previous = err_active.get(subsys)
+    was_active = err_active.get(subsys, False)
     err_active[subsys] = active
-    if previous is None:
-        if not active:
-            return None
-        return True, name
-    if not previous and active:
-        return True, name
-    if previous and not active:
-        return False, name
-    return None
+    if not active and not was_active:
+        return None
+    return active, name
+
+
+def text_edge(text, vehicle, active):
+    """Like err_edge, for a status line of a plane or rover."""
+    if vehicle not in TEXT_VEHICLES:
+        return None
+    if BATTERY_TEXT.fullmatch(text):
+        return True, FAILSAFE_NAMES[6]
+    link = LINK_TEXT.fullmatch(text)
+    if link is None:
+        return None
+    # A rover has one state for both links, and the line that clears it can name the other one.
+    source = "Rover" if vehicle == "Rover" else link[1].lower()
+    rising = link[2] is None
+    was_active = active.get(source, False)
+    active[source] = rising
+    if not rising and not was_active:
+        return None
+    return rising, None
 
 
 def remaining_pct(fields):
