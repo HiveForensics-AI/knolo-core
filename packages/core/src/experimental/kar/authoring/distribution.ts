@@ -27,8 +27,102 @@ export type KarDistributionManifest = {
   };
 };
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag,
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer',
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength',
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength',
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function copyIntrinsicUint8Array(raw: unknown): Uint8Array | null {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    !TYPED_ARRAY_TAG_GETTER ||
+    !TYPED_ARRAY_BUFFER_GETTER ||
+    !TYPED_ARRAY_BYTE_OFFSET_GETTER ||
+    !TYPED_ARRAY_BYTE_LENGTH_GETTER
+  ) {
+    return null;
+  }
+  try {
+    if (Reflect.apply(TYPED_ARRAY_TAG_GETTER, raw, []) !== 'Uint8Array') return null;
+    const buffer = Reflect.apply(TYPED_ARRAY_BUFFER_GETTER, raw, []) as ArrayBufferLike;
+    const byteOffset = Reflect.apply(TYPED_ARRAY_BYTE_OFFSET_GETTER, raw, []);
+    const byteLength = Reflect.apply(TYPED_ARRAY_BYTE_LENGTH_GETTER, raw, []);
+    if (
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      !Number.isSafeInteger(byteOffset) ||
+      !Number.isSafeInteger(byteLength) ||
+      byteOffset < 0 ||
+      byteLength < 0 ||
+      Object.is(byteOffset, -0) ||
+      Object.is(byteLength, -0)
+    ) {
+      return null;
+    }
+    if (ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+      try {
+        const backingLen = Reflect.apply(ARRAY_BUFFER_BYTE_LENGTH_GETTER, buffer, []);
+        if ((buffer as { detached?: unknown }).detached === true) return null;
+        if (backingLen === 0) {
+          try {
+            new Uint8Array(buffer as ArrayBuffer);
+          } catch {
+            return null;
+          }
+        }
+        if (byteOffset + byteLength > backingLen) return null;
+      } catch {
+        if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+          const sharedLen = Reflect.apply(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER, buffer, []);
+          if (byteOffset + byteLength > sharedLen) return null;
+        } else {
+          return null;
+        }
+      }
+    }
+    return new Uint8Array(new Uint8Array(buffer, byteOffset, byteLength));
+  } catch {
+    return null;
+  }
+}
+
+function safeReadOwn(input: unknown, key: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    if (!isPlain(input)) return { ok: false };
+    return { ok: true, value: own(input, key) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function hashBytes(bytes: Uint8Array): string {
-  return `sha256-${sha256Hex(bytes)}`;
+  const copy = copyIntrinsicUint8Array(bytes);
+  if (!copy) {
+    throw new TypeError('hashBytes requires a non-detached Uint8Array.');
+  }
+  return `sha256-${sha256Hex(copy)}`;
 }
 
 export function buildDistributionFiles(input: {
@@ -36,9 +130,23 @@ export function buildDistributionFiles(input: {
   graphBytes: Uint8Array;
   graph: unknown;
 }): { ok: true; manifest: KarDistributionManifest; files: Record<string, Uint8Array> } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  const imageField = safeReadOwn(input, 'image');
+  const graphBytesField = safeReadOwn(input, 'graphBytes');
+  const graphField = safeReadOwn(input, 'graph');
+  if (!imageField.ok || !graphBytesField.ok || !graphField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Distribution input must be a plain object.')] };
+  }
+  const imageBytes = copyIntrinsicUint8Array(imageField.value);
+  if (!imageBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image must be a non-detached Uint8Array.')] };
+  }
+  const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
+  if (!graphBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'Distribution graphBytes must be a non-detached Uint8Array.')] };
+  }
+  const opened = openEvidenceCatalog(imageBytes);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -53,12 +161,12 @@ export function buildDistributionFiles(input: {
       objectRoot: opened.catalog.objectRoot,
       commitDigest: opened.catalog.commitDigest,
       knowledgeRoot: opened.catalog.knowledgeRoot,
-      sha256: hashBytes(input.image),
+      sha256: `sha256-${sha256Hex(imageBytes)}`,
     },
     kar: {
       file: 'knowledge.kar.json',
       semanticRoot,
-      sha256: hashBytes(input.graphBytes),
+      sha256: `sha256-${sha256Hex(graphBytes)}`,
     },
   };
   const encoder = new TextEncoder();
@@ -66,8 +174,8 @@ export function buildDistributionFiles(input: {
     ok: true,
     manifest,
     files: {
-      'knowledge.knolo': input.image,
-      'knowledge.kar.json': input.graphBytes,
+      'knowledge.knolo': imageBytes,
+      'knowledge.kar.json': graphBytes,
       'kar-manifest.json': encoder.encode(`${canonicalize(manifest)}\n`),
     },
   };
@@ -79,16 +187,30 @@ export function loadKarBundle(input: {
   manifest: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string; manifest: KarDistributionManifest } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const manifest = interpretManifest(input.manifest);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  const manifestField = safeReadOwn(input, 'manifest');
+  const graphBytesField = safeReadOwn(input, 'graphBytes');
+  if (!imageField.ok || !graphField.ok || !manifestField.ok || !graphBytesField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Bundle input must be a plain object.')] };
+  }
+  const manifest = interpretManifest(manifestField.value);
   if (!manifest.ok) return manifest;
-  if (hashBytes(input.image) !== manifest.value.image.sha256) {
+  const imageBytes = copyIntrinsicUint8Array(imageField.value);
+  if (!imageBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Bundle image must be a non-detached Uint8Array.')] };
+  }
+  if (`sha256-${sha256Hex(imageBytes)}` !== manifest.value.image.sha256) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image.sha256', 'Image bytes do not match the distribution manifest.')] };
   }
-  if (input.graphBytes && hashBytes(input.graphBytes) !== manifest.value.kar.sha256) {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
+  if (graphBytesField.value !== undefined) {
+    const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
+    if (!graphBytes || `sha256-${sha256Hex(graphBytes)}` !== manifest.value.kar.sha256) {
+      return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
+    }
   }
   try {
-    const session = createKarSession({ image: input.image, graph: input.graph });
+    const session = createKarSession({ image: imageBytes, graph: graphField.value });
     if (session.image.stateRoot !== manifest.value.image.stateRoot
       || session.image.objectRoot !== manifest.value.image.objectRoot
       || session.image.commitDigest !== manifest.value.image.commitDigest
@@ -115,9 +237,14 @@ export function loadKarBundle(input: {
 }
 
 export function checkCegFreshness(input: { image: KarImageInput; graph: unknown }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  if (!imageField.ok || !graphField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', '', 'Freshness input must be a plain object.')] };
+  }
+  const opened = openEvidenceCatalog(imageField.value as KarImageInput);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -141,11 +268,20 @@ export function validateCegBuild(input: {
   build: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const fresh = checkCegFreshness(input);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  const buildField = safeReadOwn(input, 'build');
+  if (!imageField.ok || !graphField.ok || !buildField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', '', 'Build validation input must be a plain object.')] };
+  }
+  const fresh = checkCegFreshness({
+    image: imageField.value as KarImageInput,
+    graph: graphField.value,
+  });
   if (!fresh.ok) return fresh;
-  const build = interpretBuild(input.build);
+  const build = interpretBuild(buildField.value);
   if (!build.ok) return build;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   const diagnostics: CegDiagnostic[] = [];
   if (build.value.identity.semanticRoot !== fresh.semanticRoot) {

@@ -2,7 +2,7 @@ import { digest } from '../experimental/kar/canonicalize.js';
 import { isKnowledgeImageV5, mountKnowledgeImageV5, type KnowledgeImageV5, type KnowledgeObjectV1 } from '../knowledge_image_v5.js';
 import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer, type Pack } from '../pack.runtime.js';
-import { packDigest, queryWithReceipt } from '../receipt.js';
+import { packDigest, queryWithReceipt, type QueryReceipt } from '../receipt.js';
 import { normalize } from '../tokenize.js';
 import { sha256Hex } from '../utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
@@ -22,6 +22,14 @@ export type CortexRetriever = (input: { query: string; limit: number }) => Corte
 
 export type CortexRetrieverResult = {
   hits: Array<{ id: string; score?: number }>;
+};
+
+export type CortexRetrieval = {
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+  /** Full V4 receipt behind `receipt.replayHash`. Verification reads it for older traces. */
+  v4Receipt?: QueryReceipt;
 };
 
 export type CortexMounted = {
@@ -64,7 +72,7 @@ export async function retrieveHits(
   query: string,
   retriever: CortexRetriever | undefined,
   queryEmbedding?: Float32Array,
-): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
+): Promise<CortexRetrieval> {
   if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
     throw new CortexError('CORTEX_IMAGE_INVALID', 'Mounted image is invalid.', 'image');
   }
@@ -93,10 +101,10 @@ export async function retrieveHits(
   if (!normalizedQuery) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
   }
-  if (retriever) return retrieveHost(mounted, policy, query, normalizedQuery, retriever);
-  if (mounted.v5) return retrieveV5(mounted.v5, policy, query, normalizedQuery);
+  if (retriever) return retrieveHost(mounted, maxCandidates, query, normalizedQuery, retriever);
+  if (mounted.v5) return retrieveV5(mounted.v5, maxCandidates, query, normalizedQuery);
   if (!mounted.pack) throw new CortexError('CORTEX_IMAGE_INVALID', 'No pack is mounted.', 'image');
-  return retrieveV4(mounted.pack, policy, query, normalizedQuery, queryEmbedding);
+  return retrieveV4(mounted.pack, policy, maxCandidates, query, normalizedQuery, queryEmbedding);
 }
 
 function mountV4(bytes: Uint8Array): CortexMounted {
@@ -131,22 +139,30 @@ function mountV5(bytes: Uint8Array): CortexMounted {
 function retrieveV4(
   pack: Pack,
   policy: CortexPolicyV1,
+  maxCandidates: number,
   query: string,
   normalizedQuery: string,
   queryEmbedding?: Float32Array,
-): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
-  if (policy.allowSemanticRerank && queryEmbedding && !pack.semantic) {
+): CortexRetrieval {
+  const rawAllowSemantic = Object.prototype.hasOwnProperty.call(policy, 'allowSemanticRerank')
+    ? policy.allowSemanticRerank
+    : undefined;
+  if (rawAllowSemantic !== undefined && typeof rawAllowSemantic !== 'boolean') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'allowSemanticRerank must be a boolean.', 'allowSemanticRerank');
+  }
+  const allowSemanticRerank = rawAllowSemantic === true;
+  if (allowSemanticRerank && queryEmbedding && !pack.semantic) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Semantic rerank needs vectors already stored on the pack.', 'queryEmbedding');
   }
-  const semantic = policy.allowSemanticRerank && queryEmbedding
-    ? { enabled: true as const, force: true, queryEmbedding, topN: policy.maxCandidatesPerRound }
+  const semantic = allowSemanticRerank && queryEmbedding
+    ? { enabled: true as const, force: true, queryEmbedding, topN: maxCandidates }
     : { enabled: false as const };
   const result = queryWithReceipt(pack, query, {
-    topK: policy.maxCandidatesPerRound,
+    topK: maxCandidates,
     queryExpansion: { enabled: false },
     semantic,
   });
-  const hits = result.hits.slice(0, policy.maxCandidatesPerRound).map((hit) => hitFromBlock(pack, hit.blockId, hit.score));
+  const hits = result.hits.slice(0, maxCandidates).map((hit) => hitFromBlock(pack, hit.blockId, hit.score));
   const receiptHit = result.receipt;
   return {
     hits,
@@ -157,16 +173,17 @@ function retrieveV4(
       packDigest: receiptHit.packDigest,
       normalizedQuery,
     },
+    v4Receipt: receiptHit,
   };
 }
 
 function retrieveV5(
   image: KnowledgeImageV5,
-  policy: CortexPolicyV1,
+  maxCandidates: number,
   query: string,
   normalizedQuery: string,
 ): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
-  const limit = Math.min(policy.maxCandidatesPerRound, 1000);
+  const limit = Math.min(maxCandidates, 1000);
   const result = queryKnowledgeImageV5(image, `FROM chunk SEARCH "${escapeEql(query)}" LIMIT ${limit}`);
   const hits = result.hits.map((hit, index) => {
     const object = image.objects.find((item) => item.id === hit.objectId);
@@ -188,12 +205,12 @@ function retrieveV5(
 
 async function retrieveHost(
   mounted: CortexMounted,
-  policy: CortexPolicyV1,
+  maxCandidates: number,
   query: string,
   normalizedQuery: string,
   retriever: CortexRetriever,
 ): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
-  const returned = await retriever({ query, limit: policy.maxCandidatesPerRound });
+  const returned = await retriever({ query, limit: maxCandidates });
   if (
     !returned ||
     typeof returned !== 'object' ||
@@ -206,7 +223,7 @@ async function retrieveHost(
   const hits: RetrievedHit[] = [];
   const seen = new Set<string>();
   for (const hit of returned.hits) {
-    if (hits.length >= policy.maxCandidatesPerRound) break;
+    if (hits.length >= maxCandidates) break;
     if (
       !hit ||
       typeof hit !== 'object' ||

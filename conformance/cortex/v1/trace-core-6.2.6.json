@@ -1,0 +1,72 @@
+{
+  "writtenBy": "@knolo/core 6.2.6",
+  "image": "S05MT1Y0AAAEAAAA7QcAAAYAAACkAgAAiQQAAAAAAABzaGEyNTYtZjUyYzcxYjdlNWMyZWU2NjA3NmMzOTViNjI5YmQxZTE5NDkyNDBmNmNmYTgxOTMzNDA2MTgwMWVmZmUwODg2NAAAAAAAAAAAAHNoYTI1Ni0wOWE2MmNjNzgzMGI0YjM2ODljMzAyNGNiNGZmMjVmYTIwMjkyYWVlMjFlZWQzY2U5MTYzZDlhNjMyNWNhN2E3AAAAAAAAAAAAeyJ2ZXJzaW9uIjo0LCJzb3VyY2VzIjpbeyJpZCI6ImFscGhhIiwiZGlnZXN0Ijoic2hhMjU2LTI5MmQ5MGE3YTkzZWEzYjBlZDU5YTQxNzJmN2I4ZmU3Y2FkOTg4YWI2NzQ4NzNjNWU1N2VhNGQyNTUwY2IxMjAiLCJtZWRpYVR5cGUiOiJ0ZXh0L3BsYWluIiwicGFyc2VyVmVyc2lvbiI6Imtub2xvLXJhdy12MSIsImFuYWx5emVyVmVyc2lvbiI6Imtub2xvLWFuYWx5emVyL2VuLXRlY2huaWNhbC12MUBzaGEyNTYtZjdhMGI4YTA0NjAxNjAyMDgxODliYTdlNmE0M2YxMzk2OWQxZWZhMmE0M2I4ODRlMTU3ZjQ5MDA4MDdiYWY0ZSIsImNodW5raW5nIjp7InN0cmF0ZWd5IjoiZG9jdW1lbnQiLCJ2ZXJzaW9uIjoiMSJ9fSx7ImlkIjoiYmV0YSIsImRpZ2VzdCI6InNoYTI1Ni1iZGM3OWVkNDQ2OTA1MGFkMDQ1MDg0NGViMmI5ZGFiYzgzOWRkYmZmNzZmM2YyMTkwYTk2MTkwYTUzOTU0N2QyIiwibWVkaWFUeXBlIjoidGV4dC9wbGFpbiIsInBhcnNlclZlcnNpb24iOiJrbm9sby1yYXctdjEiLCJhbmFseXplclZlcnNpb24iOiJrbm9sby1hbmFseXplci9lbi10ZWNobmljYWwtdjFAc2hhMjU2LWY3YTBiOGEwNDYwMTYwMjA4MTg5YmE3ZTZhNDNmMTM5NjlkMWVmYTJhNDNiODg0ZTE1N2Y0OTAwODA3YmFmNGUiLCJjaHVua2luZyI6eyJzdHJhdGVneSI6ImRvY3VtZW50IiwidmVyc2lvbiI6IjEifX1dfVt7Im5hbWUiOiJtZXRhZGF0YSIsInNjaGVtYSI6MSwiZW5jb2RpbmciOiJqc29uIiwicmVxdWlyZWQiOnRydWUsImNhcGFiaWxpdGllcyI6W10sIm9mZnNldCI6MjAyOSwibGVuZ3RoIjoyNzcsImRpZ2VzdCI6InNoYTI1Ni1lMjAyY2M4YzZjZmMxZDlkODdkMTJkZGUwOTM3ZGY1MzgwZjQ1MDI1OTI0MTRjYjQ0MzEzMWRiNTVlNjU5MmViIn0seyJuYW1lIjoibGV4aWNvbiIsInNjaGVtYSI6MSwiZW5jb2RpbmciOiJqc29uIiwicmVxdWlyZWQiOnRydWUsImNhcGFiaWxpdGllcyI6W10sIm9mZnNldCI6MjMwNiwibGVuZ3RoIjoxNDgsImRpZ2VzdCI6InNoYTI1Ni02YzM0ZGJmY2U1YWJkNGRiOGEzMTBiMThjMGMwZDExYWNmMWFmMzBmZjc0NjhlMzc1MDBhZGM1OWZhNzU0MzY4In0seyJuYW1lIjoicG9zdGluZ3MiLCJzY2hlbWEiOjEsImVuY29kaW5nIjoicmF3IiwicmVxdWlyZWQiOnRydWUsImNhcGFiaWxpdGllcyI6W10sIm9mZnNldCI6MjQ1NCwibGVuZ3RoIjoyODgsImRpZ2VzdCI6InNoYTI1Ni0yZGE1MzA1NDk0YzQwOGFhZmExZTA4OTc4ZWExYzlmNjM5MjY2YTAyNzIwOWY4ZWI0OTA5YTczOTk4MTljNDcwIn0seyJuYW1lIjoiY2h1bmtzIiwic2NoZW1hIjoxLCJlbmNvZGluZyI6Impzb24iLCJyZXF1aXJlZCI6dHJ1ZSwiY2FwYWJpbGl0aWVzIjpbXSwib2Zmc2V0IjoyNzQyLCJsZW5ndGgiOjczMywiZGlnZXN0Ijoic2hhMjU2LTc3MWMxZjU1ZDYzY2U4NjBkYmM2YmRkZTE4NDlhYWY5MDk3MDI0MzA0OTAxNjg4OTU4Nzk2ZWNjYTQ4NGMxNDUifSx7Im5hbWUiOiJtYW5pZmVzdCIsInNjaGVtYSI6MSwiZW5jb2RpbmciOiJqc29uIiwicmVxdWlyZWQiOnRydWUsImNhcGFiaWxpdGllcyI6W10sIm9mZnNldCI6MzQ3NSwibGVuZ3RoIjo2NzYsImRpZ2VzdCI6InNoYTI1Ni1mNTJjNzFiN2U1YzJlZTY2MDc2YzM5NWI2MjliZDFlMTk0OTI0MGY2Y2ZhODE5MzM0MDYxODAxZWZmZTA4ODY0In0seyJuYW1lIjoiY2xhaW1zIiwic2NoZW1hIjoxLCJlbmNvZGluZyI6Impzb24iLCJyZXF1aXJlZCI6ZmFsc2UsImNhcGFiaWxpdGllcyI6WyJjbGFpbXMiXSwib2Zmc2V0Ijo0MTUxLCJsZW5ndGgiOjc3LCJkaWdlc3QiOiJzaGEyNTYtMmIyMTkxNTdjMmNjOWY3YTZhNjEwOTFmOGUxYjBiOTlkMGFjODljNDFiMzcwZDc3MTgyODdhZTgzNzgzMzFkNSJ9XXsidmVyc2lvbiI6NCwiYW5hbHl6ZXIiOnsiaWQiOiJrbm9sby1hbmFseXplci9lbi10ZWNobmljYWwtdjEiLCJ2ZXJzaW9uIjoxLCJkaWdlc3QiOiJzaGEyNTYtZjdhMGI4YTA0NjAxNjAyMDgxODliYTdlNmE0M2YxMzk2OWQxZWZhMmE0M2I4ODRlMTU3ZjQ5MDA4MDdiYWY0ZSJ9LCJzdGF0cyI6eyJkb2NzIjoyLCJibG9ja3MiOjIsInRlcm1zIjoxMiwiYXZnQmxvY2tMZW4iOjh9LCJjbGFpbUdyYXBoIjp7InZlcnNpb24iOjEsIm5vZGVzIjowLCJlZGdlcyI6MH0sImZvcm1hdCI6InY0In1bWyJhbHBoYSIsMV0sWyJpbnNwZWN0aW9uIiwyXSxbIm9mIiwzXSxbInRoZSIsNF0sWyJ2YWx2ZSIsNV0sWyJwYXNzZWQiLDZdLFsib24iLDddLFsibW9uZGF5Iiw4XSxbImJldGEiLDldLFsicHVtcCIsMTBdLFsiZmFpbGVkIiwxMV0sWyJ0dWVzZGF5IiwxMl1dAQAAAAEAAAABAAAAAAAAAAAAAAACAAAAAQAAAAIAAAAAAAAAAgAAAAIAAAAAAAAAAAAAAAMAAAABAAAAAwAAAAAAAAACAAAAAwAAAAAAAAAAAAAABAAAAAEAAAAEAAAAAAAAAAIAAAAEAAAAAAAAAAAAAAAFAAAAAQAAAAUAAAAAAAAAAAAAAAYAAAABAAAABgAAAAAAAAAAAAAABwAAAAEAAAAHAAAAAAAAAAIAAAAHAAAAAAAAAAAAAAAIAAAAAQAAAAgAAAAAAAAAAAAAAAkAAAACAAAAAQAAAAAAAAAAAAAACgAAAAIAAAAFAAAAAAAAAAAAAAALAAAAAgAAAAYAAAAAAAAAAAAAAAwAAAACAAAACAAAAAAAAAAAAAAAW3siaWQiOjAsInRleHQiOiJBbHBoYSBpbnNwZWN0aW9uIG9mIHRoZSB2YWx2ZSBwYXNzZWQgb24gTW9uZGF5LiIsImRpc3BsYXlUZXh0IjoiQWxwaGEgaW5zcGVjdGlvbiBvZiB0aGUgdmFsdmUgcGFzc2VkIG9uIE1vbmRheS4iLCJmaWVsZGVkVGV4dCI6IkFscGhhIGluc3BlY3Rpb24gb2YgdGhlIHZhbHZlIHBhc3NlZCBvbiBNb25kYXkuIiwiaGVhZGluZyI6bnVsbCwiZG9jSWQiOiJhbHBoYSIsIm5hbWVzcGFjZSI6bnVsbCwibGVuIjo4LCJzcGFuIjp7InN0YXJ0IjowLCJlbmQiOjQ3LCJsaW5lU3RhcnQiOjEsImxpbmVFbmQiOjF9LCJraW5kIjoiZG9jdW1lbnQiLCJjb2RlU3ltYm9scyI6W10sInBhdGhzIjpbXSwidGFibGVIZWFkZXJzIjpbXX0seyJpZCI6MSwidGV4dCI6IkJldGEgaW5zcGVjdGlvbiBvZiB0aGUgcHVtcCBmYWlsZWQgb24gVHVlc2RheS4iLCJkaXNwbGF5VGV4dCI6IkJldGEgaW5zcGVjdGlvbiBvZiB0aGUgcHVtcCBmYWlsZWQgb24gVHVlc2RheS4iLCJmaWVsZGVkVGV4dCI6IkJldGEgaW5zcGVjdGlvbiBvZiB0aGUgcHVtcCBmYWlsZWQgb24gVHVlc2RheS4iLCJoZWFkaW5nIjpudWxsLCJkb2NJZCI6ImJldGEiLCJuYW1lc3BhY2UiOm51bGwsImxlbiI6OCwic3BhbiI6eyJzdGFydCI6MCwiZW5kIjo0NiwibGluZVN0YXJ0IjoxLCJsaW5lRW5kIjoxfSwia2luZCI6ImRvY3VtZW50IiwiY29kZVN5bWJvbHMiOltdLCJwYXRocyI6W10sInRhYmxlSGVhZGVycyI6W119XXsidmVyc2lvbiI6NCwic291cmNlcyI6W3siaWQiOiJhbHBoYSIsImRpZ2VzdCI6InNoYTI1Ni0yOTJkOTBhN2E5M2VhM2IwZWQ1OWE0MTcyZjdiOGZlN2NhZDk4OGFiNjc0ODczYzVlNTdlYTRkMjU1MGNiMTIwIiwibWVkaWFUeXBlIjoidGV4dC9wbGFpbiIsInBhcnNlclZlcnNpb24iOiJrbm9sby1yYXctdjEiLCJhbmFseXplclZlcnNpb24iOiJrbm9sby1hbmFseXplci9lbi10ZWNobmljYWwtdjFAc2hhMjU2LWY3YTBiOGEwNDYwMTYwMjA4MTg5YmE3ZTZhNDNmMTM5NjlkMWVmYTJhNDNiODg0ZTE1N2Y0OTAwODA3YmFmNGUiLCJjaHVua2luZyI6eyJzdHJhdGVneSI6ImRvY3VtZW50IiwidmVyc2lvbiI6IjEifX0seyJpZCI6ImJldGEiLCJkaWdlc3QiOiJzaGEyNTYtYmRjNzllZDQ0NjkwNTBhZDA0NTA4NDRlYjJiOWRhYmM4MzlkZGJmZjc2ZjNmMjE5MGE5NjE5MGE1Mzk1NDdkMiIsIm1lZGlhVHlwZSI6InRleHQvcGxhaW4iLCJwYXJzZXJWZXJzaW9uIjoia25vbG8tcmF3LXYxIiwiYW5hbHl6ZXJWZXJzaW9uIjoia25vbG8tYW5hbHl6ZXIvZW4tdGVjaG5pY2FsLXYxQHNoYTI1Ni1mN2EwYjhhMDQ2MDE2MDIwODE4OWJhN2U2YTQzZjEzOTY5ZDFlZmEyYTQzYjg4NGUxNTdmNDkwMDgwN2JhZjRlIiwiY2h1bmtpbmciOnsic3RyYXRlZ3kiOiJkb2N1bWVudCIsInZlcnNpb24iOiIxIn19XX17InZlcnNpb24iOjEsIm5vZGVzIjpbXSwiZWRnZXMiOltdLCJpbmRleCI6eyJsYWJlbFRvSWQiOnt9LCJvdXQiOnt9LCJpbiI6e319fQ==",
+  "trace": {
+    "format": "knolo-cortex-trace-1",
+    "question": "valve inspection",
+    "questionDigest": "sha256-fe14ceceff03e86afe351ea0a79e6eb0e4e5bff3e05ae51bc6712951e0a42da9",
+    "image": {
+      "kind": "v4-pack",
+      "stateRoot": "sha256-c2ff198b8ead67db3998eb2b0f899f7a4333f15d1a0e4a6487fa494cf735b5ac"
+    },
+    "policy": {
+      "maxRounds": 4,
+      "maxCandidatesPerRound": 80,
+      "maxEvidenceInAnswer": 12,
+      "requireCitations": true,
+      "allowSemanticRerank": false,
+      "allowAbstain": true
+    },
+    "rounds": [
+      {
+        "round": 1,
+        "query": "valve inspection",
+        "normalizedQuery": "valve inspection",
+        "lexicalHitIds": [
+          "block:0",
+          "block:1"
+        ],
+        "selectedIds": [
+          "block:0",
+          "block:1"
+        ],
+        "rejected": [],
+        "reason": "lexical-rank",
+        "queryReceipt": {
+          "kind": "v4-receipt",
+          "replayHash": "sha256-ef22034e78f0f30727926a51c7873c02b034bfaba50955f87d7c68267a32643b",
+          "packDigest": "sha256-c2ff198b8ead67db3998eb2b0f899f7a4333f15d1a0e4a6487fa494cf735b5ac",
+          "normalizedQuery": "valve inspection"
+        }
+      }
+    ],
+    "selectedEvidence": [
+      {
+        "id": "block:0",
+        "score": 1.289959,
+        "excerpt": "Alpha inspection of the valve passed on Monday.",
+        "sourceDigest": "sha256-b676be92cf8947ba9393d28b56a478d81ef49fa9bbf3f8dae2e245fed2a29ed5",
+        "source": "alpha"
+      },
+      {
+        "id": "block:1",
+        "score": 0.330637,
+        "excerpt": "Beta inspection of the pump failed on Tuesday.",
+        "sourceDigest": "sha256-27c400fab58cf179029bca7779b6f6c618e088bf46feddc1547d72f0a74fb4b6",
+        "source": "beta"
+      }
+    ],
+    "answer": {
+      "status": "ANSWERED",
+      "text": "",
+      "claims": [],
+      "citations": [],
+      "gaps": []
+    },
+    "receipt": {
+      "traceRoot": "sha256-0aed0077ac3ee0a5412e396d578358d4bdcec7a3e804683f06350297716ea352",
+      "answerRoot": "sha256-09d170e1ff1451328b8d86e19f2755ca64849f60842daae7c10991b02046fd5e",
+      "evidenceRoot": "sha256-dfc8165a9e5c4a83d00b93b233f1ca6c3977ca391f307a11e7627d6d910793fd"
+    }
+  }
+}

@@ -109,3 +109,12 @@ test('regexIsSafe rejects non-strings, unclosed character classes, trailing esca
   }
   assert.equal(regexIsSafe('[a-z]+\\s+contract'), true);
 });
+
+test('regexIsSafe treats "(?:" as group syntax and still rejects quantifiers inside a quantified group', () => {
+  for (const safe of ['effective(?: on| from)?', '(?:may|shall)+ terminate', '((?:may|shall) not)?', '(?:a[*+?]){2}']) {
+    assert.equal(regexIsSafe(safe), true, `expected safe: ${safe}`);
+  }
+  for (const nested of ['(?:a+)+', '(?:a?)*', '((?:a+))+', '(?:(?:a|b)*c)+', '(?:a{2})+']) {
+    assert.equal(regexIsSafe(nested), false, `expected unsafe: ${nested}`);
+  }
+});

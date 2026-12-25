@@ -694,16 +694,28 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const uint8ArraySet = Uint8Array.prototype.set;
 
 function isExoticObject(value: object): boolean {
   return (
@@ -793,7 +805,6 @@ function snapshotBundleValue(
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
     return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
   } catch {
@@ -809,12 +820,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -824,7 +829,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   try {
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
@@ -842,21 +846,41 @@ function assertAttachedBuffer(buf: ArrayBuffer): void {
 
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
   if (isUint8Array(input)) {
-    if (isArrayBuffer(input.buffer)) {
-      assertAttachedBuffer(input.buffer);
-    } else if (!isSharedArrayBuffer(input.buffer)) {
+    if (
+      !typedArrayBufferGetter ||
+      !typedArrayByteOffsetGetter ||
+      !typedArrayByteLengthGetter
+    ) {
       throw new Error(
         'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
       );
     }
-    return Uint8Array.from(input);
+    const buffer = typedArrayBufferGetter.call(input) as ArrayBufferLike;
+    const byteOffset = typedArrayByteOffsetGetter.call(input) as number;
+    const byteLength = typedArrayByteLengthGetter.call(input) as number;
+    if (isArrayBuffer(buffer)) {
+      assertAttachedBuffer(buffer);
+    } else if (!isSharedArrayBuffer(buffer)) {
+      throw new Error(
+        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+      );
+    }
+    const copy = new Uint8Array(byteLength);
+    uint8ArraySet.call(copy, new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
   }
   if (isArrayBuffer(input)) {
     assertAttachedBuffer(input);
-    return Uint8Array.from(new Uint8Array(input));
+    const byteLength = arrayBufferByteLengthGetter!.call(input) as number;
+    const copy = new Uint8Array(byteLength);
+    uint8ArraySet.call(copy, new Uint8Array(input));
+    return copy;
   }
   if (isSharedArrayBuffer(input)) {
-    return Uint8Array.from(new Uint8Array(input));
+    const byteLength = sharedArrayBufferByteLengthGetter!.call(input) as number;
+    const copy = new Uint8Array(byteLength);
+    uint8ArraySet.call(copy, new Uint8Array(input));
+    return copy;
   }
   throw new Error(
     'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'

@@ -197,11 +197,12 @@ export function getTextEncoder(): TextEncoderLike {
   } catch {
     return {
       encode: (s: string) => {
+        const str = s === undefined ? '' : String(s);
         const out: number[] = [];
-        for (let i = 0; i < s.length; i++) {
-          let cp = s.charCodeAt(i);
+        for (let i = 0; i < str.length; i++) {
+          let cp = str.charCodeAt(i);
           if (cp >= 0xd800 && cp <= 0xdfff) {
-            const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+            const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
             if (cp <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
               cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
               i++;
