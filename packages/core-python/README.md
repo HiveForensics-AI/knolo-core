@@ -81,6 +81,16 @@ hits = query_knowledge_image_v5(image, "hello", top_k=5)
 print(image.state_root, hits[0].text)
 ```
 
+An EQL query returns object ids and result roots. `get_object()` leads from a hit
+to the object, with its `meta` and `text`:
+
+```python
+result = query_knowledge_image_v5(image, 'FROM chunk SEARCH "retention" LIMIT 5')
+for hit in result.hits:
+    chunk = image.get_object(hit.object_id)
+    print(chunk.meta.get("docId"), chunk.text)
+```
+
 `verify_knowledge_image_v5()` returns the verified state root, commit digest,
 and active superblock. V5 verification is fail-closed for truncated images,
 invalid superblocks, non-canonical CBOR, segment digest mismatches, object or
