@@ -26,6 +26,7 @@ const RESERVED_CHUNK_SOURCES = new Set([...SKIP_FILES, ...METADATA_SOURCES.value
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const MAX_EXEMPLARS = 20;
 const ACTOR = 'knolo-persona';
 const ALLOWED_USE = "A chatbot that speaks in this creator's voice.";
 const DISCLOSURE = 'This chatbot is AI and is not the creator.';
@@ -926,26 +927,42 @@ function normalizeConsent(consent) {
   return body;
 }
 
-function retrieveExemplars(inspected, situation, prompt) {
+function retrieveExemplars(inspected, situation, prompt = '') {
   const query = situation || queryWords(prompt);
   if (!query) return [];
-  return filterExemplars(
-    inspected,
-    `FROM chunk SEARCH ${JSON.stringify(query)} LIMIT 20`,
-    situation
-  );
-}
+  const candidates = inspected.image.objects
+    .filter(
+      (object) =>
+        object.kind === 'chunk' &&
+        object.meta?.role === 'exemplar' &&
+        (!situation || object.meta.situation === situation)
+    )
+    .sort((left, right) => compareText(left.id, right.id));
+  if (candidates.length === 0) return [];
 
-function filterExemplars(inspected, expression, situation) {
-  const result = inspected.query(inspected.image, expression);
-  const found = new Set(result.hits.map((hit) => hit.objectId));
-  return inspected.image.objects.filter(
-    (object) =>
-      found.has(object.id) &&
-      object.kind === 'chunk' &&
-      object.meta?.role === 'exemplar' &&
-      (!situation || object.meta.situation === situation)
+  // EQL string literals only escape quotes and backslashes.
+  const literal = '"' + query.replace(/["\\]/gu, '\\$&') + '"';
+  const where = 'meta.role = "exemplar"' + (situation ? ' AND meta.situation = ' + literal : '');
+  const result = inspected.query(
+    inspected.image,
+    `FROM chunk WHERE ${where} SEARCH ${literal} LIMIT ${MAX_EXEMPLARS}`
   );
+  const found = new Set(result.hits.map((hit) => hit.objectId));
+  const matches = candidates.filter((object) => found.has(object.id));
+  if (found.size < MAX_EXEMPLARS || matches.length === MAX_EXEMPLARS) return matches;
+
+  // WHERE folds case and whitespace. If inexact labels filled the result,
+  // apply the same SEARCH terms to exact candidates in object-id order.
+  const terms = result.plan.search.split(' ');
+  const exact = [];
+  for (const object of candidates) {
+    const text = decodeUtf8Strict(object.bytes, object.meta?.source ?? object.id)
+      .toLowerCase()
+      .replace(/\s+/gu, ' ');
+    if (terms.every((term) => text.includes(term))) exact.push(object);
+    if (exact.length === MAX_EXEMPLARS) break;
+  }
+  return exact;
 }
 
 function queryWords(prompt) {
@@ -1001,11 +1018,7 @@ function scoreFixtures(inspected, fixtures) {
   const excerpts = [];
   for (const item of fixtures.cases) {
     if (typeof item.situation !== 'string' || !item.situation.trim()) continue;
-    for (const object of filterExemplars(
-      inspected,
-      `FROM chunk SEARCH ${JSON.stringify(item.situation)} LIMIT 20`,
-      item.situation
-    )) {
+    for (const object of retrieveExemplars(inspected, item.situation)) {
       if (!excerpts.includes(object.id)) excerpts.push(object.id);
     }
   }
