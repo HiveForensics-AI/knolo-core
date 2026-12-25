@@ -195,47 +195,260 @@ export function validateQueryOptions(opts?: QueryOptions): void {
   validateSemanticQueryOptions(opts.semantic);
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTO(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  "byteLength"
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "byteLength"
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === "function"
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")
+        ?.get
+    : undefined;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  "source"
+)?.get;
+const URL_HREF =
+  typeof URL === "function"
+    ? Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get
+    : undefined;
+const WEAK_PROBE = {};
+const NOOP = (): void => {};
+const SLOT_METHODS: Array<[Function, unknown[]]> = [
+  [Date.prototype.valueOf, []],
+  [WeakMap.prototype.has, [WEAK_PROBE]],
+  [WeakSet.prototype.has, [WEAK_PROBE]],
+  [Promise.prototype.then, [NOOP, NOOP]],
+  [Number.prototype.valueOf, []],
+  [String.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === "function"
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === "function"
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === "function"
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+function hasSlotGetter(
+  getter: ((this: unknown) => unknown) | undefined,
+  value: object
+): boolean {
+  if (!getter) return false;
+  try {
+    REFLECT_APPLY(getter, value, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isErrorInstance(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === "function") {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) === "[object Error]") {
+      return true;
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) {
+      if (typeof structuredClone === "function") {
+        try {
+          const cloned = structuredClone(value);
+          if (
+            (typeof ERROR_IS_ERROR === "function" && ERROR_IS_ERROR(cloned)) ||
+            REFLECT_APPLY(OBJ_TO_STRING, cloned, []) === "[object Error]"
+          ) {
+            return true;
+          }
+        } catch {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function hasExoticBuiltinBrand(value: object): boolean {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    (typeof WeakRef === "function" && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === "function" &&
+      value === FinalizationRegistry.prototype) ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype ||
+    (typeof SharedArrayBuffer === "function" &&
+      value === SharedArrayBuffer.prototype) ||
+    value === DataView.prototype ||
+    value === TYPED_ARRAY_PROTO
+  ) {
+    return true;
+  }
+  if (isErrorInstance(value)) return true;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) !== undefined) return true;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  for (const getter of [
+    DATA_VIEW_BYTE_LENGTH,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+    MAP_SIZE,
+    SET_SIZE,
+    REGEXP_SOURCE,
+    URL_HREF,
+  ]) {
+    if (hasSlotGetter(getter, value)) return true;
+  }
+  for (const [fn, args] of SLOT_METHODS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  return REFLECT_APPLY(OBJ_TO_STRING, value, []) !== "[object Object]";
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    Reflect.ownKeys(value);
+    return !hasExoticBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownOptionField(record: object, key: string, label: string): unknown {
+  try {
+    if (!REFLECT_APPLY(HAS_OWN, record, [key])) return undefined;
+    return (record as Record<string, unknown>)[key];
+  } catch {
+    throw new Error(`query(...): failed to read ${label}.${key}.`);
+  }
+}
+
 export function validateSemanticQueryOptions(options?: QueryOptions["semantic"]): void {
-  if (!options) return;
-  if (options.enabled !== undefined && typeof options.enabled !== "boolean") {
+  if (options === undefined) return;
+  if (!isPlainRecord(options)) {
+    throw new Error("query(...): semantic must be a plain object when provided.");
+  }
+
+  const enabled = ownOptionField(options, "enabled", "semantic");
+  if (enabled !== undefined && typeof enabled !== "boolean") {
     throw new Error("query(...): semantic.enabled must be a boolean when provided.");
   }
-  if (options.mode !== undefined && options.mode !== "rerank") {
+  const mode = ownOptionField(options, "mode", "semantic");
+  if (mode !== undefined && mode !== "rerank") {
     throw new Error('query(...): semantic.mode currently only supports "rerank".');
   }
-  if (options.topN !== undefined && (!Number.isInteger(options.topN) || options.topN < 1)) {
+  const topN = ownOptionField(options, "topN", "semantic");
+  if (topN !== undefined && (typeof topN !== "number" || !Number.isInteger(topN) || topN < 1)) {
     throw new Error("query(...): semantic.topN must be a positive integer.");
   }
-  if (options.minLexConfidence !== undefined && (!Number.isFinite(options.minLexConfidence) || options.minLexConfidence < 0 || options.minLexConfidence > 1)) {
+  const minLexConfidence = ownOptionField(options, "minLexConfidence", "semantic");
+  if (
+    minLexConfidence !== undefined &&
+    (typeof minLexConfidence !== "number" || !Number.isFinite(minLexConfidence) || minLexConfidence < 0 || minLexConfidence > 1)
+  ) {
     throw new Error("query(...): semantic.minLexConfidence must be a finite number between 0 and 1.");
   }
-  if (options.queryEmbedding !== undefined && !(options.queryEmbedding instanceof Float32Array)) {
+  const queryEmbedding = ownOptionField(options, "queryEmbedding", "semantic");
+  if (queryEmbedding !== undefined && !(queryEmbedding instanceof Float32Array)) {
     throw new Error("query(...): semantic.queryEmbedding must be a Float32Array.");
   }
-  if (options.sidecarPath !== undefined && typeof options.sidecarPath !== "string") {
+  const sidecarPath = ownOptionField(options, "sidecarPath", "semantic");
+  if (sidecarPath !== undefined && typeof sidecarPath !== "string") {
     throw new Error("query(...): semantic.sidecarPath must be a string when provided.");
   }
-  if (options.minSemanticScore !== undefined && (!Number.isFinite(options.minSemanticScore) || options.minSemanticScore < 0 || options.minSemanticScore > 1)) {
+  const minSemanticScore = ownOptionField(options, "minSemanticScore", "semantic");
+  if (
+    minSemanticScore !== undefined &&
+    (typeof minSemanticScore !== "number" || !Number.isFinite(minSemanticScore) || minSemanticScore < 0 || minSemanticScore > 1)
+  ) {
     throw new Error("query(...): semantic.minSemanticScore must be a finite number between 0 and 1.");
   }
-  if (options.provider) {
-    if (options.provider.type !== "ollama") throw new Error('query(...): semantic.provider.type must be "ollama".');
-    if (typeof options.provider.modelId !== "string" || !options.provider.modelId.trim()) {
+  const provider = ownOptionField(options, "provider", "semantic");
+  if (provider !== undefined) {
+    if (!isPlainRecord(provider)) {
+      throw new Error("query(...): semantic.provider must be a plain object when provided.");
+    }
+    const providerType = ownOptionField(provider, "type", "semantic.provider");
+    if (providerType !== "ollama") {
+      throw new Error('query(...): semantic.provider.type must be "ollama".');
+    }
+    const modelId = ownOptionField(provider, "modelId", "semantic.provider");
+    if (typeof modelId !== "string" || !modelId.trim()) {
       throw new Error("query(...): semantic.provider.modelId must be a non-empty string.");
     }
   }
-  if (options.blend) {
-    if (options.blend.enabled !== undefined && typeof options.blend.enabled !== "boolean") {
+  const blend = ownOptionField(options, "blend", "semantic");
+  if (blend !== undefined) {
+    if (!isPlainRecord(blend)) {
+      throw new Error("query(...): semantic.blend must be a plain object when provided.");
+    }
+    const blendEnabled = ownOptionField(blend, "enabled", "semantic.blend");
+    if (blendEnabled !== undefined && typeof blendEnabled !== "boolean") {
       throw new Error("query(...): semantic.blend.enabled must be a boolean when provided.");
     }
-    if (options.blend.wLex !== undefined && (!Number.isFinite(options.blend.wLex) || options.blend.wLex < 0)) {
+    const wLex = ownOptionField(blend, "wLex", "semantic.blend");
+    if (wLex !== undefined && (typeof wLex !== "number" || !Number.isFinite(wLex) || wLex < 0)) {
       throw new Error("query(...): semantic.blend.wLex must be a finite number >= 0.");
     }
-    if (options.blend.wSem !== undefined && (!Number.isFinite(options.blend.wSem) || options.blend.wSem < 0)) {
+    const wSem = ownOptionField(blend, "wSem", "semantic.blend");
+    if (wSem !== undefined && (typeof wSem !== "number" || !Number.isFinite(wSem) || wSem < 0)) {
       throw new Error("query(...): semantic.blend.wSem must be a finite number >= 0.");
     }
   }
-  if (options.force !== undefined && typeof options.force !== "boolean") {
+  const force = ownOptionField(options, "force", "semantic");
+  if (force !== undefined && typeof force !== "boolean") {
     throw new Error("query(...): semantic.force must be a boolean when provided.");
   }
 }
