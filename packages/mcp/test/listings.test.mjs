@@ -8,6 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { configPathFromArgs } from '../dist/config.js';
+
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..'
@@ -88,8 +90,20 @@ test('codex plugin starts the published stdio server', () => {
   );
   assert.deepEqual(mcp.mcpServers.knolo, {
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.6', '--config', '${KNOLO_MCP_CONFIG}'],
+    args: ['-y', '@knolo/mcp@0.2.6'],
+    env_vars: ['KNOLO_MCP_CONFIG'],
   });
+  // Codex passes args as written, without variable expansion, and hands the
+  // server only the variables that env_vars names.
+  const { args, env_vars: forwarded } = mcp.mcpServers.knolo;
+  const hostEnv = { KNOLO_MCP_CONFIG: path.resolve('knolo-mcp.json') };
+  const serverEnv = Object.fromEntries(
+    forwarded.map((name) => [name, hostEnv[name]])
+  );
+  assert.equal(
+    configPathFromArgs(args.slice(2), serverEnv),
+    hostEnv.KNOLO_MCP_CONFIG
+  );
   const encoded = JSON.stringify(mcp);
   assert.equal(encoded.includes('http'), false);
   assert.equal(encoded.includes('port'), false);
@@ -124,7 +138,7 @@ test('codex plugin starts the published stdio server', () => {
   assert.equal(marketplace.plugins[0].category, 'Developer Tools');
   assert.match(
     readme,
-    /codex plugin marketplace add HiveForensics-AI\/knolo-core/
+    /codex plugin marketplace add HiveForensics-AI\/knolo-core\ncodex plugin add codex-knolo@knolo\n/
   );
   assert.match(readme, /A missing\n`KNOLO_MCP_CONFIG` fails closed\./);
 });
