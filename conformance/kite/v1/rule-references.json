@@ -1,0 +1,86 @@
+{
+  "format": "knolo-kite-rule-references-1",
+  "obligations": ["approval", "exception", "policy"],
+  "rules": {
+    "format": "knolo-kite-rules-1",
+    "proposition": "contractor access",
+    "support": ["exception"],
+    "oppose": ["policy"],
+    "require": ["approval"],
+    "conflicts": [{ "left": "exception", "right": "policy" }],
+    "completeness": []
+  },
+  "cases": [
+    { "name": "every id names an obligation", "replace": {}, "valid": true },
+    {
+      "name": "empty lists",
+      "replace": {
+        "support": [],
+        "oppose": [],
+        "require": [],
+        "conflicts": []
+      },
+      "valid": true
+    },
+    {
+      "name": "one obligation may stand in several lists",
+      "replace": { "require": ["exception", "policy"] },
+      "valid": true
+    },
+    {
+      "name": "a pair and its reverse are two conflicts",
+      "replace": {
+        "conflicts": [
+          { "left": "exception", "right": "policy" },
+          { "left": "policy", "right": "exception" }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "unknown id in support",
+      "replace": { "support": ["exceptions"] },
+      "valid": false
+    },
+    {
+      "name": "unknown id in oppose",
+      "replace": { "oppose": ["polcy"] },
+      "valid": false
+    },
+    {
+      "name": "unknown id in require",
+      "replace": { "require": ["approval", "aproval"] },
+      "valid": false
+    },
+    {
+      "name": "repeated id",
+      "replace": { "oppose": ["policy", "policy"] },
+      "valid": false
+    },
+    {
+      "name": "unknown left side",
+      "replace": { "conflicts": [{ "left": "", "right": "policy" }] },
+      "valid": false
+    },
+    {
+      "name": "unknown right side",
+      "replace": { "conflicts": [{ "left": "exception", "right": "polcy" }] },
+      "valid": false
+    },
+    {
+      "name": "conflict of an obligation with itself",
+      "replace": { "conflicts": [{ "left": "policy", "right": "policy" }] },
+      "valid": false
+    },
+    {
+      "name": "repeated conflict",
+      "replace": {
+        "conflicts": [
+          { "left": "exception", "right": "policy" },
+          { "left": "exception", "right": "policy" }
+        ]
+      },
+      "valid": false
+    }
+  ]
+}
