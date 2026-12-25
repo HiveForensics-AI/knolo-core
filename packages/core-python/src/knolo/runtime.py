@@ -17,6 +17,7 @@ _MISSING = object()
 _MAX_LEGACY_PACK_VERSION = 3
 _MAX_POSTINGS_COUNT = 128 * 1024 * 1024
 _MAX_BLOCKS_COUNT = 10_000_000
+_MAX_SAFE_INTEGER = 9007199254740991
 
 
 def mount_pack(source: str | os.PathLike[str] | bytes | bytearray | memoryview) -> Pack:
@@ -322,7 +323,7 @@ def _parse_lexicon(payload: Any) -> dict[str, int]:
         for term, term_id in items:
             if not isinstance(term, str):
                 raise InvalidPackError("lexicon keys must be strings")
-            lexicon[term] = _require_int(term_id, f"lexicon[{term!r}]", minimum=1)
+            lexicon[term] = _require_int(term_id, f"lexicon[{term!r}]", minimum=1, maximum=_MAX_SAFE_INTEGER)
         return lexicon
 
     if not isinstance(payload, list):
@@ -334,7 +335,7 @@ def _parse_lexicon(payload: Any) -> dict[str, int]:
         term, term_id = entry
         if not isinstance(term, str):
             raise InvalidPackError("lexicon terms must be strings")
-        lexicon[term] = _require_int(term_id, f"lexicon[{term!r}]", minimum=1)
+        lexicon[term] = _require_int(term_id, f"lexicon[{term!r}]", minimum=1, maximum=_MAX_SAFE_INTEGER)
 
     return lexicon
 
@@ -402,11 +403,17 @@ def _read_json_section(view: memoryview, offset: int, name: str) -> tuple[Any, i
         raise InvalidPackError(f"{name} section is not valid UTF-8") from exc
 
     try:
-        payload = json.loads(text)
+        # parse_constant rejects the NaN/Infinity literals json.loads would
+        # otherwise accept but JSON.parse in the TypeScript reader rejects.
+        payload = json.loads(text, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as exc:
         raise InvalidPackError(f"{name} section is not valid JSON") from exc
 
     return payload, offset
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise json.JSONDecodeError(f"invalid JSON constant {value}", value, 0)
 
 
 def _read_u32(view: memoryview, offset: int) -> tuple[int, int]:
