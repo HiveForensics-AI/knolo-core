@@ -243,6 +243,106 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
   }
 });
 
+test('exportBox previews without out and rejects ambiguous dryRun values', async () => {
+  const { home, configPath } = await builtBox();
+  try {
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    const input = {
+      config,
+      license: 'MIT',
+      scopes: ['skills'],
+      out: undefined,
+    };
+    const report = await exportBox({ ...input, dryRun: true });
+    assert.equal(report.ok, true);
+    assert.equal(report.dryRun, true);
+    assert.equal(Object.hasOwn(report.images[0], 'path'), false);
+    await assert.rejects(exportBox(input), /Missing --out/);
+    const out = path.join(home, 'export');
+    await assert.rejects(
+      exportBox({ ...input, dryRun: 'true', out }),
+      /dryRun must be a boolean/
+    );
+    await assert.rejects(
+      exportBox({ ...input, dryRun: true, out }),
+      /either --dry-run or --out/
+    );
+    assert.ok(!(await readdir(home)).includes('export'));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('export --dry-run checks the same images without creating an output', async () => {
+  const { home, configPath } = await builtBox();
+  try {
+    const args = ['export', '--config', configPath, '--license', 'Apache-2.0'];
+    const out = path.join(home, 'export');
+    const before = await readdir(home);
+    const preview = await runExport(home, [...args, '--dry-run']);
+    assert.equal(preview.code, 0, preview.stderr);
+    const report = JSON.parse(preview.stdout);
+    assert.equal(report.dryRun, true);
+    assert.equal(report.ok, true);
+    assert.equal(report.images.length, 1);
+    assert.equal(Object.hasOwn(report.images[0], 'path'), false);
+    for (const flags of [
+      ['--dry-run', '--out', out],
+      ['--out', out, '--dry-run'],
+      ['--out', '--dry-run'],
+    ]) {
+      const conflict = await runExport(home, [...args, ...flags]);
+      assert.equal(conflict.code, 1);
+      assert.match(conflict.stderr, /--out/);
+      assert.equal(conflict.stdout, '');
+    }
+    assert.deepEqual(await readdir(home), before);
+
+    const written = await runExport(home, [...args, '--out', out]);
+    assert.equal(written.code, 0, written.stderr);
+    const actual = JSON.parse(written.stdout);
+    assert.equal(Object.hasOwn(actual, 'dryRun'), false);
+    assert.equal(actual.images[0].path, path.join(out, 'skills.v5'));
+    delete actual.images[0].path;
+    assert.deepEqual(report, { ...actual, dryRun: true });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('export --dry-run reports blocked scopes and preserves previous exports', async () => {
+  const { home, configPath } = await builtBox({ memory: 'A private note.\n' });
+  try {
+    const previous = path.join(home, 'export');
+    const base = ['export', '--config', configPath, '--license', 'MIT'];
+    const written = await runExport(home, [...base, '--out', previous]);
+    assert.equal(written.code, 0, written.stderr);
+    const saved = await readFile(path.join(previous, 'export-report.json'));
+    const args = [...base, '--scope', 'memory', '--dry-run'];
+    const blocked = await runExport(home, args);
+    assert.equal(blocked.code, 1);
+    const report = JSON.parse(blocked.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.dryRun, true);
+    assert.ok(report.findings.some((f) => f.code === 'private-scope'));
+    assert.match(blocked.stderr, /export blocked/);
+
+    const allowed = await runExport(home, [...args, '--allow-private']);
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.equal(JSON.parse(allowed.stdout).dryRun, true);
+    assert.deepEqual(
+      await readFile(path.join(previous, 'export-report.json')),
+      saved
+    );
+    assert.deepEqual((await readdir(previous)).sort(), [
+      'export-report.json',
+      'skills.v5',
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('refuses an --out that is an existing regular file and leaves it untouched', async () => {
   const { home, configPath } = await builtBox();
   const out = path.join(home, 'export-is-a-file');
