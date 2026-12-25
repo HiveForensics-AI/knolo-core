@@ -15,7 +15,8 @@ FROM <kind|*>
   [LIMIT <positive integer>]
 ```
 
-The keywords are case-insensitive. Supported fields are `id`, `kind`, and
+The keywords are case-insensitive, and an object kind matches without case.
+Supported fields are `id`, `kind`, and
 scalar `meta.<key>` values. Literals are quoted strings, safe integers,
 `true`, `false`, or `null`. `SEARCH` requires a non-empty quoted string and
 matches every normalized term as a substring of the UTF-8 object bytes. The
