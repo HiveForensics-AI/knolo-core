@@ -1,0 +1,10 @@
+{
+  "image": "migrated-legacy-v3.fixture.base64",
+  "stateRoot": "sha256-e49edad45514b6ca08f2d350a094ff7750bfc7b833ac8b2ed17ddf7cafd3037c",
+  "expression": "FROM chunk WHERE META.docId = \"a\" LIMIT 5",
+  "planRoot": "sha256-e4def594665ff070c2463dea33aee7ed1fdae9aed672f1996529465773370836",
+  "resultRoot": "sha256-475dbf49d3aa18d486250a1e0cae85f67e891e4ea7dc8c75736c9d14b9ca1f81",
+  "objectIds": [
+    "sha256-c2adb00faca3ece8fd6f60e866a77bba4ee4777bf33510a5154495344a2fe82c"
+  ]
+}

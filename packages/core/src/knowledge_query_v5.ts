@@ -400,12 +400,13 @@ function isSupportedField(field: string): boolean {
   return (
     field.toLowerCase() === 'id' ||
     field.toLowerCase() === 'kind' ||
-    /^meta\.[A-Za-z0-9_-]+$/u.test(field)
+    /^[Mm][Ee][Tt][Aa]\.[A-Za-z0-9_-]+$/u.test(field)
   );
 }
 function normalizeField(field: string): string {
   const lower = field.toLowerCase();
-  return lower === 'id' || lower === 'kind' ? lower : `meta.${lower.slice(5)}`;
+  // Metadata keys are case-sensitive in the image, so keep the key as written.
+  return lower === 'id' || lower === 'kind' ? lower : `meta.${field.slice(5)}`;
 }
 function normalizeQueryText(value: string): string {
   return value.toLowerCase().replace(/\s+/gu, ' ').trim();

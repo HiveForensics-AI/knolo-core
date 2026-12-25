@@ -136,6 +136,16 @@ def test_v5_query_rejects_invalid_bounds(image_bytes: bytes):
         query_knowledge_image_v5(image, "FROM metadata WHERE bytes = \"x\"")
 
 
+def test_v5_eql_reads_metadata_keys_with_their_exact_case():
+    fixture = json.loads((FIXTURE_PATH.parent / "query-metadata-key-case-v1.fixture.json").read_text(encoding="utf-8"))
+    image = mount_knowledge_image_v5(base64.b64decode((FIXTURE_PATH.parent / fixture["image"]).read_text(encoding="utf-8")))
+    result = query_knowledge_image_v5(image, fixture["expression"])
+
+    assert [hit.object_id for hit in result.hits] == fixture["objectIds"]
+    assert result.plan_root == fixture["planRoot"]
+    assert result.result_root == fixture["resultRoot"]
+
+
 def test_v5_rejects_unsupported_required_segment_flags(image_bytes: bytes):
     image = mount_knowledge_image_v5(image_bytes)
     corrupted = bytearray(image_bytes)
