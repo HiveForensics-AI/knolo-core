@@ -353,7 +353,13 @@ function vectorProblem(
     return `has ${length} entries, and dimension is ${dimension}.`;
   if (vector === undefined) return 'is missing.';
   // An embedding provider returns a Float32Array, and JSON has no such type.
-  return ArrayBuffer.isView(vector)
+  let isTypedArray = false;
+  try {
+    isTypedArray = ArrayBuffer.isView(vector);
+  } catch {
+    // A value that cannot be inspected is not an array.
+  }
+  return isTypedArray
     ? 'is a typed array. Use Array.from(vector).'
     : 'is not an array.';
 }

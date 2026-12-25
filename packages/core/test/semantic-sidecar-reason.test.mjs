@@ -12,6 +12,11 @@ const sidecarWith = (...blocks) => ({
   blocks,
 });
 const good = { blockId: 0, vector: [1, 0] };
+const revoked = (target) => {
+  const { proxy, revoke } = Proxy.revocable(target, {});
+  revoke();
+  return proxy;
+};
 
 test('a refused semantic sidecar names the block and the value', () => {
   const cases = [
@@ -39,6 +44,18 @@ test('a refused semantic sidecar names the block and the value', () => {
         }),
       },
       'vector must be an array matching dimension. blocks[1].vector is not an array.',
+    ],
+    [
+      { blockId: 1, vector: revoked([1, 0]) },
+      'vector must be an array matching dimension. blocks[1].vector is not an array.',
+    ],
+    [
+      { blockId: 1, vector: revoked(new Float32Array([1, 0])) },
+      'vector must be an array matching dimension. blocks[1].vector is not an array.',
+    ],
+    [
+      revoked(good),
+      'each block entry must be a plain object. blocks[1] is not one.',
     ],
     [
       { blockId: 1, vector: [1, NaN] },
