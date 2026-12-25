@@ -51,6 +51,22 @@ claude mcp add knolo-box -- node "$PWD/packages/box/bin/knolo-box.mjs" mcp --con
 
 To index both Grok and Claude Code, list the folders of both in the `roots` of the config.
 
+## Codex
+
+`transcripts` also reads the session files of Codex, from the CLI, the IDE extension, and `codex exec`:
+
+```bash
+node packages/box/bin/knolo-box.mjs init --config box.config.json --tolerant \
+  --transcripts ~/.codex/sessions
+node packages/box/bin/knolo-box.mjs build --config box.config.json
+codex mcp add knolo-box -- node "$PWD/packages/box/bin/knolo-box.mjs" mcp --config "$PWD/box.config.json"
+```
+
+- `<year>/<month>/<day>/rollout-<time>-<id>.jsonl` gives one entry with the times and `cwd` of the session, and one entry for each message of the user or the agent and for each proposed plan. `agent` is `codex`, and `locator` is the line in that file. For archived sessions, add `~/.codex/archived_sessions` to the `roots`. For your skills, add `--skills ~/.agents/skills`.
+- Reasoning, tool calls, tool results, `AGENTS.md`, the environment, the editor context, and the sessions of subagents are left out. Tool calls in a session that Codex imported from another agent are left out too.
+- A fork can start with a copy of earlier turns. Such a turn is indexed once, in the oldest session.
+- Codex keeps the name of a session in another file, so the entry has no title. Compressed files (`.jsonl.zst`) are not read.
+
 ## Files
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).

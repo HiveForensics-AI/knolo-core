@@ -31,7 +31,7 @@ Denied names are never read. That includes `.env` and `.env.*`, `auth.json`, `co
 
 Transcripts keep the newest 2,000 sessions. Zoned ISO timestamps are compared by their millisecond instant, with the path breaking ties. Missing, invalid, or zone-less timestamps follow valid timestamps and retain descending text order, then path order. Chat files over 8 MiB stay out, and the summary is still indexed. Turns over 8 KiB are dropped. Kept turn text stops at 64 KiB per session. Other files over 256 KiB are listed in `pins.json` and skipped.
 
-The transcripts scope also reads Claude Code sessions, and the memory scope its notes, when their folder is one of the `roots`. See [Claude Code](../../packages/box/README.md#claude-code).
+The transcripts scope also reads Claude Code and Codex sessions, and the memory scope the notes of Claude Code, when their folder is one of the `roots`. See [Claude Code](../../packages/box/README.md#claude-code) and [Codex](../../packages/box/README.md#codex).
 
 ## Another layout
 
