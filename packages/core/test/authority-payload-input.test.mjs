@@ -31,19 +31,20 @@ const envelope = {
 };
 
 test('authority payload helpers report a missing or non-object envelope', () => {
-  for (const value of [
-    null,
-    undefined,
-    [],
-    'x',
-    1,
-    {},
-    { delegations: null },
+  const refused = 'Malformed V5 authority envelope.';
+  for (const [value, message] of [
+    [null, refused],
+    [undefined, refused],
+    [[], refused],
+    ['x', refused],
+    [1, refused],
+    [{}, `${refused} version must be 1.`],
+    [{ delegations: null }, `${refused} version must be 1.`],
   ]) {
     for (const fn of [authorityEnvelopePayloadV1, authorityEnvelopeRootV1]) {
       assert.throws(
         () => fn(value),
-        { name: 'Error', message: 'Malformed V5 authority envelope.' },
+        { name: 'Error', message },
         `${fn.name} ${JSON.stringify(value)}`
       );
     }
