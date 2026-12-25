@@ -13,7 +13,10 @@ const REPLACEMENT = '\uFFFD';
 function fromCodePoint(cp: number): string {
   if (cp < 0x10000) return String.fromCharCode(cp);
   const offset = cp - 0x10000;
-  return String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+  return String.fromCharCode(
+    0xd800 + (offset >> 10),
+    0xdc00 + (offset & 0x3ff)
+  );
 }
 
 export function getTextDecoder(): TextDecoderLike {
@@ -84,12 +87,13 @@ export function getTextEncoder(): TextEncoderLike {
     return te;
   } catch {
     return {
-      encode: (s: string) => {
+      encode: (s?: string) => {
+        const text = s === undefined ? '' : `${s}`;
         const out: number[] = [];
-        for (let i = 0; i < s.length; i++) {
-          let cp = s.charCodeAt(i);
+        for (let i = 0; i < text.length; i++) {
+          let cp = text.charCodeAt(i);
           if (cp >= 0xd800 && cp <= 0xdfff) {
-            const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+            const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
             if (cp <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
               cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
               i++;
@@ -101,7 +105,11 @@ export function getTextEncoder(): TextEncoderLike {
           if (cp < 0x80) out.push(cp);
           else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
           else if (cp < 0x10000)
-            out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+            out.push(
+              0xe0 | (cp >> 12),
+              0x80 | ((cp >> 6) & 0x3f),
+              0x80 | (cp & 0x3f)
+            );
           else
             out.push(
               0xf0 | (cp >> 18),
