@@ -240,6 +240,30 @@ test('an empty skill checks and packs without an image', (t) => {
   );
 });
 
+test('a skill without a knowledge directory checks and packs without an image', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  rmSync(path.join(skillDir, 'knowledge'), { recursive: true, force: true });
+  const checked = run(['skill', 'check', skillDir, '--json'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const report = JSON.parse(checked.stdout);
+  assert.equal(report.ok, true);
+  assert.equal(report.receiptId, null);
+  assert.equal(report.hits, 0);
+  const packed = run(
+    ['skill', 'pack', skillDir, '--out', 'guidance-pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.equal(JSON.parse(packed.stdout).image, null);
+  assert.equal(
+    existsSync(path.join(root, 'guidance-pack', 'knowledge.v5')),
+    false
+  );
+});
+
 test('knowledge check, pack, publish, and install follow the pin', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
