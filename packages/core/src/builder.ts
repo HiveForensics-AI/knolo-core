@@ -62,8 +62,83 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   'byteLength'
 )?.get;
 
+const MAX_AGENT_SNAPSHOT_DEPTH = 32;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function formatValueForError(value: unknown): string {
+  if (typeof value === 'symbol') {
+    return Symbol.prototype.toString.call(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+function snapshotAgentValue(value: unknown, depth: number): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number' ||
+    typeof value === 'string' ||
+    typeof value === 'bigint' ||
+    typeof value === 'symbol' ||
+    typeof value === 'function'
+  ) {
+    return value;
+  }
+  if (depth > MAX_AGENT_SNAPSHOT_DEPTH) {
+    throw new Error('agent registry exceeds maximum nesting depth.');
+  }
+  if (Array.isArray(value)) {
+    const length = value.length;
+    const copy: unknown[] = [];
+    for (let i = 0; i < length; i += 1) {
+      if (value.length !== length) {
+        throw new Error('agent registry array changed during normalization.');
+      }
+      if (!Object.prototype.hasOwnProperty.call(value, i)) {
+        throw new Error('agent registry must not contain sparse arrays.');
+      }
+      const item = value[i];
+      if (value.length !== length) {
+        throw new Error('agent registry array changed during normalization.');
+      }
+      copy.push(snapshotAgentValue(item, depth + 1));
+    }
+    if (value.length !== length) {
+      throw new Error('agent registry array changed during normalization.');
+    }
+    return copy;
+  }
+  if (!isPlainObject(value)) {
+    throw new Error('agent registry must contain only plain objects.');
+  }
+  const copy = Object.create(null) as Record<string, unknown>;
+  for (const key of Object.keys(value)) {
+    const item = value[key];
+    if (typeof item === 'function') {
+      continue;
+    }
+    Object.defineProperty(copy, key, {
+      value: snapshotAgentValue(item, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
 }
 
 function ownOption(record: Record<string, unknown>, key: string): unknown {
@@ -98,11 +173,15 @@ function toFloat32ArrayView(value: unknown, index: number): Float32Array {
     const byteLength = TYPED_ARRAY_BYTE_LENGTH
       ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
       : (value as Float32Array).byteLength;
-    return new Float32Array(
+    new DataView(buffer);
+    const view = new Float32Array(
       buffer,
       byteOffset,
       byteLength / Float32Array.BYTES_PER_ELEMENT
     );
+    const copy = new Float32Array(view.length);
+    copy.set(view);
+    return copy;
   } catch {
     throw new Error(
       `semantic.embeddings[${index}] must be a non-detached Float32Array.`
@@ -120,7 +199,7 @@ export async function buildPack(
   const format = ownOption(opts, 'format');
   if (format !== undefined && format !== 3 && format !== 4) {
     throw new Error(
-      `Unsupported pack format: ${String(format)}. Expected 3 or 4.`
+      `Unsupported pack format: ${formatValueForError(format)}. Expected 3 or 4.`
     );
   }
   const graphOpt = ownOption(opts, 'graph');
@@ -310,11 +389,12 @@ function normalizeAgents(
   input?: BuildPackOptions['agents']
 ): AgentRegistry | undefined {
   if (input === undefined) return undefined;
-  const registry = Array.isArray(input)
+  const rawRegistry = Array.isArray(input)
     ? { version: 1 as const, agents: input }
     : input;
-  validateAgentRegistry(registry);
-  return registry;
+  const snapshot = snapshotAgentValue(rawRegistry, 1) as AgentRegistry;
+  validateAgentRegistry(snapshot);
+  return snapshot;
 }
 
 function buildSemanticSection(
@@ -341,7 +421,7 @@ function buildSemanticSection(
     : undefined;
   if (quantizationType !== undefined && quantizationType !== 'int8_l2norm') {
     throw new Error(
-      `Unsupported semantic quantization type: ${String(quantizationType)}`
+      `Unsupported semantic quantization type: ${formatValueForError(quantizationType)}`
     );
   }
   const perVectorScale = quantizationOpt
@@ -353,11 +433,22 @@ function buildSemanticSection(
 
   const normalizedEmbeddings: Float32Array[] = [];
   let dims = 0;
-  for (let i = 0; i < embeddings.length; i++) {
+  for (let i = 0; i < blockCount; i++) {
+    if (embeddings.length !== blockCount) {
+      throw new Error(
+        `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+      );
+    }
     if (!Object.prototype.hasOwnProperty.call(embeddings, i)) {
       throw new Error(`semantic.embeddings[${i}] must be a Float32Array.`);
     }
-    const embedding = toFloat32ArrayView(embeddings[i], i);
+    const rawEmbedding = embeddings[i];
+    if (embeddings.length !== blockCount) {
+      throw new Error(
+        `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+      );
+    }
+    const embedding = toFloat32ArrayView(rawEmbedding, i);
     if (i === 0) {
       dims = embedding.length;
       if (!dims) {
@@ -378,6 +469,14 @@ function buildSemanticSection(
       }
     }
     normalizedEmbeddings.push(embedding);
+  }
+  if (
+    embeddings.length !== blockCount ||
+    normalizedEmbeddings.length !== blockCount
+  ) {
+    throw new Error(
+      `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+    );
   }
   if (!dims) {
     throw new Error(

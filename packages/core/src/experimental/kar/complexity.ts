@@ -44,8 +44,8 @@ function safeOwnField(
 }
 
 function readRealMapEntries(value: unknown): Array<[unknown, unknown]> | null {
-  if (!(value instanceof Map)) return null;
   try {
+    if (!(value instanceof Map)) return null;
     return Array.from(Map.prototype.entries.call(value));
   } catch {
     return null;

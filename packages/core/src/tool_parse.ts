@@ -14,6 +14,24 @@ function parseToolCallCandidate(candidate: string): ToolCallV1 | null {
 }
 
 function parseFromFencedBlock(text: string): ToolCallV1 | null {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i]);
+    if (!openMatch) continue;
+    const fence = openMatch[1];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (lines[j].trim() === fence) {
+        const candidate = lines
+          .slice(i + 1, j)
+          .join('\n')
+          .trim();
+        const parsed = parseToolCallCandidate(candidate);
+        if (parsed) return parsed;
+        i = j;
+        break;
+      }
+    }
+  }
   const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fencedRegex.exec(text)) !== null) {
@@ -27,11 +45,14 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
 // as `{query}` or `{"note":"hi"}` before the call does not end the search.
 // String state is only tracked while inside a brace group, so a stray `"` in
 // prose before the JSON (for example `12" pipe`) cannot hide a later object.
-// If an earlier `{` in prose is never closed, fall back to balanced inner
-// `{...}` groups discovered in the same O(N) pass.
+// If an earlier `{` in prose is never closed — or is closed later by prose
+// text that is not valid JSON — fall back to balanced inner `{...}` groups
+// discovered in the same O(N) pass, while still refusing to extract nested
+// tool calls embedded inside a valid outer JSON object.
 function parseFromJsonObjects(text: string): ToolCallV1 | null {
   const stack: number[] = [];
-  const unclosedCandidates: Array<{ start: number; end: number }> = [];
+  const invalidOuterInnerCandidates: Array<{ start: number; end: number }> = [];
+  const currentGroupInner: Array<{ start: number; end: number }> = [];
   let inString = false;
   let escaped = false;
 
@@ -74,18 +95,35 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
       const start = stack.pop()!;
       const end = i + 1;
       if (stack.length === 0) {
-        const parsed = parseToolCallCandidate(text.slice(start, end));
-        if (parsed) return parsed;
-        unclosedCandidates.length = 0;
+        const value = tryParseJson(text.slice(start, end));
+        if (value !== null) {
+          if (isToolCallV1(value)) return value;
+          // Valid outer JSON object that merely wraps a nested object must not
+          // leak inner tool calls.
+          currentGroupInner.length = 0;
+        } else if (currentGroupInner.length > 0) {
+          for (const inner of currentGroupInner) {
+            invalidOuterInnerCandidates.push(inner);
+          }
+          currentGroupInner.length = 0;
+        }
       } else {
-        unclosedCandidates.push({ start, end });
+        currentGroupInner.push({ start, end });
       }
     }
   }
 
-  if (stack.length > 0 && unclosedCandidates.length > 0) {
-    unclosedCandidates.sort((a, b) => a.start - b.start || b.end - a.end);
-    for (const candidate of unclosedCandidates) {
+  if (stack.length > 0 && currentGroupInner.length > 0) {
+    for (const inner of currentGroupInner) {
+      invalidOuterInnerCandidates.push(inner);
+    }
+  }
+
+  if (invalidOuterInnerCandidates.length > 0) {
+    invalidOuterInnerCandidates.sort(
+      (a, b) => a.start - b.start || b.end - a.end
+    );
+    for (const candidate of invalidOuterInnerCandidates) {
       const parsed = parseToolCallCandidate(
         text.slice(candidate.start, candidate.end)
       );
@@ -97,15 +135,29 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
 }
 
 function parseFromMarkerLine(text: string): ToolCallV1 | null {
-  const lines = text.split(/\r?\n/);
-  for (const line of lines) {
-    const markerIndex = line.indexOf('TOOL_CALL:');
-    if (markerIndex === -1) continue;
-    const tail = line.slice(markerIndex + 'TOOL_CALL:'.length).trim();
-    if (!tail) continue;
-
-    const parsed = parseFromJsonObjects(tail) ?? parseToolCallCandidate(tail);
-    if (parsed) return parsed;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const markerIndex = text.indexOf('TOOL_CALL:', searchFrom);
+    if (markerIndex === -1) break;
+    const afterMarker = markerIndex + 'TOOL_CALL:'.length;
+    const lineEnd = text.indexOf('\n', afterMarker);
+    const sameLineTail = (
+      lineEnd === -1
+        ? text.slice(afterMarker)
+        : text.slice(afterMarker, lineEnd)
+    ).trim();
+    if (sameLineTail) {
+      const parsed =
+        parseFromJsonObjects(sameLineTail) ??
+        parseToolCallCandidate(sameLineTail);
+      if (parsed) return parsed;
+    }
+    const rest = text.slice(afterMarker).trimStart();
+    if (rest.startsWith('{')) {
+      const parsed = parseFromJsonObjects(rest);
+      if (parsed) return parsed;
+    }
+    searchFrom = afterMarker;
   }
   return null;
 }

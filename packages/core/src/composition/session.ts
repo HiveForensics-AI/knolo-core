@@ -229,10 +229,17 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
       hits: result.hits,
     };
     if (input.requirePolicy) {
-      if (!input.policy || !input.principal) {
+      if (!input.policy || typeof input.policy !== 'object' || Array.isArray(input.policy) || !input.principal) {
         throw new CompositionError('COMPOSITION_POLICY_INVALID', 'requirePolicy needs a policy and a principal.', alias);
       }
-      const authorization = evaluateKnowledgeQueryPolicyV5(bytes, result, input.policy, input.principal, 'query');
+      let authorization: ReturnType<typeof evaluateKnowledgeQueryPolicyV5>;
+      try {
+        authorization = evaluateKnowledgeQueryPolicyV5(bytes, result, input.policy, input.principal, 'query');
+      } catch (error) {
+        if (error instanceof CompositionError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        throw new CompositionError('COMPOSITION_POLICY_INVALID', message, alias, error);
+      }
       if (authorization.decision !== 'allow') {
         throw new CompositionError('COMPOSITION_POLICY_DENIED', `Policy decision for ${alias} is ${authorization.decision}.`, alias);
       }
@@ -242,9 +249,6 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
   } catch (error) {
     if (error instanceof CompositionError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('policy root')) {
-      throw new CompositionError('COMPOSITION_POLICY_INVALID', message, alias, error);
-    }
     throw new CompositionError('COMPOSITION_INVALID', message, alias, error);
   }
 }

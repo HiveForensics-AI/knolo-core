@@ -2,7 +2,7 @@
   "mcpServers": {
     "knolo-code": {
       "command": "npx",
-      "args": ["-y", "@knolo/code@0.1.2", "mcp"]
+      "args": ["-y", "@knolo/code@0.1.3", "mcp"]
     }
   }
 }
