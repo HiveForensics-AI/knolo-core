@@ -1554,39 +1554,44 @@ async function makeAuditSpace(
     throw new Error('receipt exceeds configured maxAuditBytes');
   }
   const entries = await readdir(auditDir, { withFileTypes: true });
-  const receipts = await Promise.all(
-    entries
+  const receipts: { name: string; size: number; modified: number }[] = [];
+  let totalBytes = 0;
+  // The directory can hold up to a million receipts. Keep only a batch of
+  // stat requests alive, including on failure before the next queued write.
+  const batchSize = 64;
+  for (let i = 0; i < entries.length; i += batchSize) {
+    const batch = entries
+      .slice(i, i + batchSize)
       .filter(
         (entry) => entry.isFile() && RECEIPT_FILE_PATTERN.test(entry.name)
-      )
-      .map(async (entry) => {
-        const receiptPath = path.join(auditDir, entry.name);
-        const metadata = await stat(receiptPath);
-        return {
-          name: entry.name,
-          size: metadata.size,
-          modified: metadata.mtimeMs,
-        };
-      })
-  );
+      );
+    const results = await Promise.allSettled(
+      batch.map((entry) => stat(path.join(auditDir, entry.name)))
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') throw result.reason;
+      const { size, mtimeMs } = result.value;
+      receipts.push({ name: batch[index].name, size, modified: mtimeMs });
+      totalBytes += size;
+    }
+  }
+
+  let remaining = receipts.length;
+  const fits = () =>
+    remaining < maxRecords && totalBytes + incomingBytes <= maxBytes;
+  if (fits()) return;
   receipts.sort(
     (left, right) =>
       left.modified - right.modified || left.name.localeCompare(right.name)
   );
-  let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
-  while (
-    receipts.length >= maxRecords ||
-    totalBytes + incomingBytes > maxBytes
-  ) {
-    const oldest = receipts.shift();
-    if (!oldest) break;
+  for (const oldest of receipts) {
     assertCurrent?.();
     await unlink(path.join(auditDir, oldest.name));
     totalBytes -= oldest.size;
+    remaining--;
+    if (fits()) return;
   }
-  if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
-    throw new Error('configured audit retention cannot make space for receipt');
-  }
+  throw new Error('configured audit retention cannot make space for receipt');
 }
 
 function positiveInteger(

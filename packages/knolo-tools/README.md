@@ -20,6 +20,12 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+Query and evidence receipts share `maxAuditRecords` and `maxAuditBytes`.
+Before writing a receipt the service checks the files in `auditDir` in
+batches of up to 64. A failed check finishes its batch and stops the write
+before any eviction. If the new receipt needs space, the service removes
+the oldest receipts first, breaking modification-time ties by filename.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
