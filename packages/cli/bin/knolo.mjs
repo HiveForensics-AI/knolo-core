@@ -35,6 +35,7 @@ import {
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
+import { passageFor } from './passage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -1151,7 +1152,7 @@ async function cmdQuery(core, args) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
     score: Number(hit.score.toFixed(4)),
-    snippet: querySnippet(hit.text),
+    snippet: querySnippet(passageFor(hit.text, question)),
   }));
 
   if (opts.json) {
@@ -1207,7 +1208,13 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
     const text = object
-      ? querySnippet(new TextDecoder().decode(object.bytes))
+      ? querySnippet(
+          passageFor(
+            new TextDecoder().decode(object.bytes),
+            result.plan.search ?? '',
+            { insideWords: true }
+          )
+        )
       : '';
     const metadata = object?.meta ?? {};
     const source =

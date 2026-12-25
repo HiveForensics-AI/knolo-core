@@ -2908,6 +2908,73 @@ for (const version of ['v4', 'v5']) {
   });
 }
 
+test('query shows the passage that matches, not the start of the file', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-passage-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const filler = 'This section has general notes about the shop.\n'.repeat(20);
+  const write = (name, answer, around = filler) =>
+    writeFileSync(
+      path.join(cwd, 'docs', name),
+      `# ${name}\n\n${around}\n${answer}\n\n${around}`,
+      'utf8'
+    );
+  write('returns.md', 'A refund takes 30 days after the café gets the parcel.');
+  write('warranty.md', 'The warranty covers two years. Keep the invoice.');
+  write(
+    'korean.md',
+    '환불 신청은 마이페이지에서 합니다. 환불은 30일 이내에 됩니다.'
+  );
+  write(
+    'thai.md',
+    'คืนเงิน ภายในเจ็ดวัน',
+    'วันนี้อากาศดีมาก เงียบมาก\n'.repeat(20)
+  );
+  runCli(['build'], cwd);
+
+  for (const [question, start] of [
+    ['how long does a refund take?', 'A refund takes 30 days after the café'],
+    ['CAFE parcel', 'A refund takes 30 days after the café'],
+    ['warranty years', 'The warranty covers two years.'],
+    ['invoice', 'Keep the invoice. This section'],
+    ['keep the invoice', 'Keep the invoice. This section'],
+    ['환불 신청은', '환불 신청은 마이페이지에서 합니다.'],
+    ['คืนเงิน', 'คืนเงิน ภายในเจ็ดวัน'],
+  ]) {
+    const args = ['query', question, '--k', '1'];
+    const { hits, contextPatch } = JSON.parse(runCli([...args, '--json'], cwd));
+    assert.equal(hits[0].snippet.slice(0, start.length), start, question);
+    assert.equal(hits[0].snippet.length, 200);
+    assert.ok(contextPatch.snippets[0].text.startsWith(start), question);
+    assert.ok(runCli(args, cwd).includes(`snippet: ${start}`), question);
+  }
+});
+
+test('V5 query shows the passage that SEARCH matches', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-passage-v5-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const filler = 'General notes about the shop. '.repeat(20);
+  const text = `${filler}Refunds take 30 days. ${filler}`;
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode(text), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'shop.v5'), image.bytes);
+  const snippetOf = (expression) =>
+    JSON.parse(runCli(['v5', 'query', 'shop.v5', expression, '--json'], cwd))
+      .hits[0].snippet;
+  // SEARCH also matches inside a word.
+  assert.match(
+    snippetOf('FROM chunk SEARCH "refund"'),
+    /^Refunds take 30 days\./
+  );
+  assert.equal(snippetOf('FROM chunk'), text.slice(0, 200));
+});
+
 test('query rejects missing flag values before using the default pack', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-flags-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

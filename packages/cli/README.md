@@ -318,6 +318,10 @@ knolo explain receipt.json --pack dist/knowledge.knolo
 knolo diff old.knolo new.knolo
 ```
 
+The snippet of a hit is the part of the document with the most words of the
+question, up to 200 characters. `--json` puts the same parts into
+`contextPatch`.
+
 `knolo build` produces a V4 pack, so its natural-language query and receipt
 contract applies to that artifact. V5 images are verified Knowledge Images and
 use bounded EQL with roots-bound query results:
