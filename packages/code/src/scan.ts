@@ -286,7 +286,89 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  return withAssignedFunctions(source, filePath, chunks);
+}
+
+/**
+ * `const load = () => {}` and `app.use = function () {}` are functions like
+ * `function load() {}`. Add the ones at the top level that have no chunk yet.
+ */
+function withAssignedFunctions(
+  source: ts.SourceFile,
+  filePath: string,
+  chunks: CodeChunk[]
+): CodeChunk[] {
+  const ids = new Set(chunks.map((chunk) => chunk.id));
+  const added: CodeChunk[] = [];
+  const add = (node: ts.Node, name: string, keyword = '') => {
+    const chunk = nodeChunk(source, filePath, node, 'function', name);
+    chunk.signature = `${keyword}${chunk.signature}`;
+    if (!ids.has(chunk.id)) added.push(chunk);
+  };
+  for (const statement of source.statements) {
+    if (ts.isVariableStatement(statement) && !hasExport(statement)) {
+      const { declarations } = statement.declarationList;
+      const start = statement.getStart(source);
+      const keyword = source.text.slice(start, declarations.pos).trim();
+      for (const declaration of declarations) {
+        const { name, initializer } = declaration;
+        if (!ts.isIdentifier(name) || !holdsFunction(initializer)) continue;
+        if (declarations.length === 1) add(statement, name.text);
+        else add(declaration, name.text, `${keyword} `);
+      }
+    } else if (ts.isExpressionStatement(statement)) {
+      const { expression } = statement;
+      if (!isAssignment(expression)) continue;
+      let value = expression.right;
+      while (isAssignment(value)) value = value.right;
+      if (isFunctionValue(unwrapExpression(value))) {
+        add(statement, assignedName(expression.left));
+      }
+    }
+  }
+  // One file over the limit refuses the whole build. A generated file with
+  // hundreds of assigned functions keeps only its other chunks instead.
+  if (chunks.length + added.length > MAX_CHUNKS_PER_FILE) return chunks;
+  // Keep the order of the file in the structure chunk.
+  return [...chunks, ...added].sort((left, right) => left.start - right.start);
+}
+
+function isAssignment(node: ts.Expression): node is ts.BinaryExpression {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  );
+}
+
+function assignedName(target: ts.Expression): string {
+  if (ts.isPropertyAccessExpression(target)) {
+    return nodeName(target.name, 'anon');
+  }
+  if (ts.isElementAccessExpression(target)) {
+    return nodeName(target.argumentExpression, 'anon');
+  }
+  return nodeName(target, 'anon');
+}
+
+function isFunctionValue(value: ts.Expression | undefined): boolean {
+  return (
+    value !== undefined &&
+    (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+  );
+}
+
+/** A function, or a wrapper such as `memo(() => {})` and `React.memo(...)`. */
+function holdsFunction(initializer: ts.Expression | undefined): boolean {
+  const value = unwrapExpression(initializer);
+  if (!value || !ts.isCallExpression(value)) return isFunctionValue(value);
+  const callee = value.expression;
+  // `items.map((item) => ...)` returns data and not a function.
+  const wraps =
+    ts.isIdentifier(callee) ||
+    (ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === 'React');
+  return wraps && value.arguments.some(holdsFunction);
 }
 
 function isExpressionWrapper(
@@ -342,9 +424,7 @@ function exportKind(value: ts.Expression | undefined): CodeKind {
   const unwrapped = unwrapExpression(value);
   if (!unwrapped) return 'export';
   if (ts.isClassExpression(unwrapped)) return 'class';
-  return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)
-    ? 'function'
-    : 'export';
+  return isFunctionValue(unwrapped) ? 'function' : 'export';
 }
 
 function nodeChunk(
