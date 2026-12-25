@@ -32,6 +32,7 @@ import {
   runHubWhoami,
   runHubYank,
 } from './registry/commands.mjs';
+import { splitDocuments } from './sections.mjs';
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
@@ -546,6 +547,10 @@ function validateConfig(config) {
       throw createError(`sources[${i}].name must be a string.`);
     if (!s?.path || typeof s.path !== 'string')
       throw createError(`sources[${i}].path must be a string.`);
+    if (s.split !== undefined && s.split !== 'headings')
+      throw createError(
+        `sources[${i}].split must be "headings" when it is set.`
+      );
   }
   if (!config.output?.path || typeof config.output.path !== 'string') {
     throw createError(`${CONFIG_FILE} must include output.path.`);
@@ -808,7 +813,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
-  const bytes = await core.buildPack(docs);
+  const blocks = splitDocuments(docs, config.sources);
+  const bytes = await core.buildPack(blocks);
   const outPath = path.resolve(process.cwd(), config.output.path);
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
@@ -816,6 +822,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
     console.log(`✔ indexed ${docs.length} files`);
+    if (blocks.length !== docs.length)
+      console.log(`✔ split them into ${blocks.length} sections`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }

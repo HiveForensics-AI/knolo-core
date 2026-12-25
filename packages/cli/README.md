@@ -307,6 +307,22 @@ Indexes your configured content and outputs:
 dist/knowledge.knolo
 ```
 
+A file is one block of the pack, and a search returns whole blocks. For longer
+Markdown files, add `"split": "headings"` to the source in `knolo.config.json`:
+
+```json
+{
+  "version": 1,
+  "sources": [{ "name": "docs", "path": "./docs", "split": "headings" }],
+  "output": { "path": "./dist/knowledge.knolo" }
+}
+```
+
+Each section is then a block of its own. Its title is the path of headings,
+such as `Returns > Refunds`, and its source has the anchor of the heading, such
+as `docs/returns.md#refunds`. Only headings that start with `#` begin a section.
+`.txt` and `.json` files stay whole.
+
 Artifact workflows:
 
 ```bash
