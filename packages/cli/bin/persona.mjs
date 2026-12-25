@@ -1296,7 +1296,10 @@ async function readUserFile(file, maxBytes) {
       if (total > maxBytes) {
         throw new Error('PERSONA_PACK: file is larger than the limit.');
       }
-      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+      // Copy each chunk before the next allocUnsafe: small allocations are
+      // views into Node's shared Buffer pool, so a later allocation could
+      // overwrite a retained view before Buffer.concat copies it.
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
     }
     return Buffer.concat(chunks, total);
   } finally {
