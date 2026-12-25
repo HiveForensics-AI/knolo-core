@@ -369,6 +369,77 @@ test('committed pack fixtures pass and fail closed', () => {
   assert.equal(bad.results[0].status, 'fail');
 });
 
+test('the job log and the summary say why a check failed', async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'knolo-verify-log-'));
+  try {
+    const pack = await buildPack([{ id: 'a.md', text: 'alpha' }]);
+    writeFileSync(path.join(workspace, 'good.knolo'), pack);
+    writeFileSync(path.join(workspace, 'cut.knolo'), pack.slice(0, 900));
+    // The characters that end a file name or a message in a workflow command.
+    // No such file exists, because Windows does not allow a colon in a name.
+    const odd = 'odd,100%0A::error.knolo';
+    const result = runRunner(workspace, {
+      packs: ['good.knolo', 'cut.knolo', odd, 'missing.knolo'].join('\n'),
+      'diff-pairs': 'good.knolo=cut.knolo',
+    });
+    assert.equal(result.status, 1);
+
+    const reasons = result.results.map(({ detail }) => detail);
+    const [good, cut, strange, missing, diff, ...rest] = result.stdout
+      .trimEnd()
+      .split('\n');
+    assert.deepEqual(rest, []);
+    assert.equal(good, 'pass    pack verify: good.knolo');
+    assert.match(reasons[1], /v4/);
+    assert.equal(
+      cut,
+      `::error file=cut.knolo,title=knolo pack verify::cut.knolo: ${reasons[1]}`
+    );
+    assert.ok(
+      strange.startsWith(
+        '::error file=odd%2C100%250A%3A%3Aerror.knolo,title=knolo pack verify::odd,100%250A::error.knolo: '
+      ),
+      strange
+    );
+    assert.match(missing, /^::error file=missing\.knolo,.* not found at /);
+    // Two files belong to this row, so it has no place in one of them.
+    assert.match(
+      diff,
+      /^::error title=knolo pack diff::good\.knolo = cut\.knolo: ./
+    );
+
+    assert.match(result.summary, /\| stateRoot \/ root \| Reason \|/);
+    const rows = result.summary
+      .split('\n')
+      .filter((l) => l.includes('.knolo`'));
+    assert.ok(rows[0].endsWith('| `` |'), rows[0]);
+    assert.ok(rows[1].endsWith(`| \`${reasons[1]}\` |`), rows[1]);
+    assert.ok(rows[3].includes('Pack file not found at missing.knolo.'));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test(
+  'a file name with a line break cannot write its own workflow command',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), 'knolo-verify-name-'));
+    try {
+      const pack = await buildPack([{ id: 'a.md', text: 'alpha' }]);
+      writeFileSync(path.join(workspace, 'x\n::notice::hi.knolo'), pack);
+      const result = runRunner(workspace, { packs: '*.knolo' });
+      assert.equal(result.status, 0);
+      assert.equal(
+        result.stdout,
+        'pass    pack verify: x%0A::notice::hi.knolo\n'
+      );
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+);
+
 test('clean artifacts pass and tampered artifacts fail', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
   try {
