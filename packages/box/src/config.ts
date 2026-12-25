@@ -24,6 +24,18 @@ export type BoxConfig = {
 };
 
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
+// Every top-level key loadBoxConfig reads. `init` writes a subset of these
+// and `init --merge` preserves the rest, so a key outside this set is a typo
+// (for example "outpt") that would otherwise fall back to defaults silently.
+const BOX_CONFIG_KEYS = new Set([
+  'output',
+  'grokHome',
+  'agents',
+  'scopes',
+  'agentId',
+  'sessionId',
+  'autoRebuild',
+]);
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
@@ -131,12 +143,20 @@ export async function loadBoxConfig(
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config ${configPath} is not valid JSON.`
+    );
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!BOX_CONFIG_KEYS.has(key)) {
+      throw new BoxError('BOX_CONFIG', `Unknown box config key "${key}".`);
+    }
+  }
   // Relative paths in the file are relative to the file, not to the shell
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
@@ -235,7 +255,7 @@ function checkedPathString(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
     throw new BoxError('BOX_CONFIG', `${label} must be a non-empty path.`);
   }
-  return value;
+  return value.trim();
 }
 
 function checkedAgentId(value: unknown, label: string): string {
@@ -324,7 +344,9 @@ function rootList(
     if (typeof item !== 'string' || !item.trim() || item.includes('\0')) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    resolved.push(path.resolve(configDir, expandPath(item, home, grokHome)));
+    resolved.push(
+      path.resolve(configDir, expandPath(item.trim(), home, grokHome))
+    );
   }
   return resolved;
 }
