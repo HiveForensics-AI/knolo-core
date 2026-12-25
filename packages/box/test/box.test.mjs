@@ -699,6 +699,64 @@ test('a private-key or token match writes no new image', async () => {
   }
 });
 
+test('a refused build names the files with a secret and not the secret', async () => {
+  const home = await tempHome();
+  try {
+    const notes = path.join(home, 'notes');
+    const topics = path.join(home, 'grok', 'memory-v2', 'topics');
+    await mkdir(notes, { recursive: true });
+    await mkdir(topics, { recursive: true });
+    await writeFile(path.join(notes, 'clean.md'), 'clean note\n');
+    await writeFile(
+      path.join(notes, 'setup.md'),
+      '# Setup\n\nInstall it.\n\n## Key\n\nexport API_KEY=abcd1234\n'
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['box'],
+      scopes: {
+        files: { roots: [notes] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(home, 'grok', 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+    const refusal = async () => {
+      try {
+        await buildBox(config);
+      } catch (error) {
+        assert.equal(error.code, 'BOX_SECRET');
+        return error.message;
+      }
+      return assert.fail('The build must be refused.');
+    };
+    assert.equal(
+      await refusal(),
+      'Indexed content matched a publish secret check (env-secret). No new image was written. Found in "notes/setup.md" (lines 5-8).'
+    );
+
+    // A file name that is a token itself stays out of the message.
+    const token = `ghp_${'a'.repeat(20)}`;
+    await writeFile(path.join(notes, `${token}.md`), 'clean note\n');
+    const named = await refusal();
+    assert.match(named, /\(github-token, env-secret\)/);
+    assert.match(named, /a file name or date in files, "notes\/setup\.md"/);
+    assert.equal(named.includes(token), false);
+    await rm(path.join(notes, `${token}.md`));
+
+    // A long list is cut.
+    for (let i = 0; i < 6; i += 1) {
+      await writeFile(path.join(notes, `more${i}.md`), 'DB_PASSWORD=hunter2\n');
+    }
+    const many = await refusal();
+    assert.match(many, /"notes\/more4\.md" \(lines 1-2\) and 2 more\.$/);
+    assert.equal(many.includes('hunter2'), false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('ordinary prose and safe assignments still build while metadata secrets are refused', async () => {
   const home = await tempHome();
   try {
