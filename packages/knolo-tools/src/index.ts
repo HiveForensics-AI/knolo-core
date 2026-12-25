@@ -423,6 +423,11 @@ export class KnoloOpenClawService {
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
+    // `limit` (and the maxHits ceiling behind it) bounds the hits one
+    // search returns in total, not the hits each mount may add. Mounts
+    // still run and write their receipts; only the returned slice of
+    // each mount's allowed hits is capped by what remains.
+    let remaining = limit;
 
     for (const mount of mounts) {
       if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
@@ -466,28 +471,31 @@ export class KnoloOpenClawService {
       const durationMs = Math.max(0, Date.now() - started);
       const hitCount = authorization.allowedHits.length;
 
-      const returned = authorization.allowedHits.map((hit) => {
-        const object = mount.image.objects.find(
-          (candidate) => candidate.id === hit.objectId
-        );
-        if (!object) {
-          throw new KnoloPluginError(
-            'IMAGE_INVALID',
-            `Verified result references missing object ${hit.objectId}.`
+      const returned = authorization.allowedHits
+        .slice(0, remaining)
+        .map((hit) => {
+          const object = mount.image.objects.find(
+            (candidate) => candidate.id === hit.objectId
           );
-        }
-        const excerpt = readExcerpt(
-          object.bytes,
-          0,
-          undefined,
-          this.#config.maxExcerptBytes
-        );
-        return {
-          objectId: hit.objectId,
-          start: excerpt.start,
-          end: excerpt.end,
-        };
-      });
+          if (!object) {
+            throw new KnoloPluginError(
+              'IMAGE_INVALID',
+              `Verified result references missing object ${hit.objectId}.`
+            );
+          }
+          const excerpt = readExcerpt(
+            object.bytes,
+            0,
+            undefined,
+            this.#config.maxExcerptBytes
+          );
+          return {
+            objectId: hit.objectId,
+            start: excerpt.start,
+            end: excerpt.end,
+          };
+        });
+      remaining -= returned.length;
       const receipt = await this.writeReceipt(
         {
           imageId: mount.config.id,
