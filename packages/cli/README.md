@@ -197,6 +197,14 @@ structure have all been verified:
 knolo add acme/refund-policy@1.2.0
 ```
 
+`knolo query`, `inspect`, `verify`, `explain`, `diff`, `migrate`, and `v5` then
+take the name of the pack in place of a file. They read the version that
+`knolo.lock.json` pins from the local cache, and they check its digest:
+
+```bash
+knolo query "how long do refunds take" --pack acme/refund-policy
+```
+
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
