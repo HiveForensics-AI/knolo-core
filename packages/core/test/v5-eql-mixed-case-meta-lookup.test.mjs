@@ -149,13 +149,16 @@ test('EQL meta lookup prioritizes exact lowercase key and breaks ties determinis
   verifyKnowledgeQueryResultV5(image, ordered);
 });
 
-test('EQL meta lookup ignores Object.prototype properties', () => {
+test('EQL meta lookup ignores inherited prototype properties without mutating Object.prototype', () => {
+  const nullProtoMeta = Object.create(null);
+  nullProtoMeta.docId = 'DOC-1';
+
   const image = createKnowledgeImageV5({
     objects: [
       {
         kind: 'chunk',
         bytes: encoder.encode('plain one'),
-        meta: { docId: 'DOC-1' },
+        meta: nullProtoMeta,
       },
       {
         kind: 'chunk',
@@ -165,29 +168,43 @@ test('EQL meta lookup ignores Object.prototype properties', () => {
     ],
   });
 
-  const whereToString = queryKnowledgeImageV5(
-    image,
-    'FROM chunk WHERE meta.toString = "x"'
+  // Custom-prototype meta objects cannot smuggle inherited keys into a V5 image.
+  const customProtoMeta = Object.create({
+    inheritedTag: 'leaked',
+    inheritedtag: 'leaked',
+  });
+  customProtoMeta.docId = 'DOC-3';
+  assert.throws(() =>
+    createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('custom proto'),
+          meta: customProtoMeta,
+        },
+      ],
+    })
   );
-  assert.equal(whereToString.hits.length, 0);
 
-  const whereConstructor = queryKnowledgeImageV5(
-    image,
-    'FROM chunk WHERE meta.constructor = "x"'
-  );
-  assert.equal(whereConstructor.hits.length, 0);
+  // Built-in inherited Object.prototype keys must not match in WHERE, JOIN, or ORDER BY.
+  for (const inheritedField of [
+    'meta.toString',
+    'meta.constructor',
+    'meta.valueOf',
+    'meta.hasOwnProperty',
+  ]) {
+    const whereRes = queryKnowledgeImageV5(
+      image,
+      `FROM chunk WHERE ${inheritedField} = "x"`
+    );
+    assert.equal(whereRes.hits.length, 0);
 
-  const joinToString = queryKnowledgeImageV5(
-    image,
-    'FROM chunk JOIN chunk ON meta.toString = meta.toString'
-  );
-  assert.equal(joinToString.hits.length, 0);
-
-  const joinConstructor = queryKnowledgeImageV5(
-    image,
-    'FROM chunk JOIN chunk ON meta.constructor = meta.constructor'
-  );
-  assert.equal(joinConstructor.hits.length, 0);
+    const joinRes = queryKnowledgeImageV5(
+      image,
+      `FROM chunk JOIN chunk ON ${inheritedField} = ${inheritedField}`
+    );
+    assert.equal(joinRes.hits.length, 0);
+  }
 
   const ordered = queryKnowledgeImageV5(
     image,
@@ -200,23 +217,10 @@ test('EQL meta lookup ignores Object.prototype properties', () => {
   );
   verifyKnowledgeQueryResultV5(image, ordered);
 
-  Object.defineProperty(Object.prototype, 'inheritedtag', {
-    value: 'leaked',
-    configurable: true,
-  });
-  try {
-    const pollutedWhere = queryKnowledgeImageV5(
-      image,
-      'FROM chunk WHERE meta.inheritedTag = "leaked"'
-    );
-    assert.equal(pollutedWhere.hits.length, 0);
-
-    const pollutedJoin = queryKnowledgeImageV5(
-      image,
-      'FROM chunk JOIN chunk ON meta.inheritedTag = meta.inheritedTag'
-    );
-    assert.equal(pollutedJoin.hits.length, 0);
-  } finally {
-    delete Object.prototype.inheritedtag;
-  }
+  const ownWhere = queryKnowledgeImageV5(
+    image,
+    'FROM chunk WHERE meta.docId = "DOC-1"'
+  );
+  assert.equal(ownWhere.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, ownWhere);
 });

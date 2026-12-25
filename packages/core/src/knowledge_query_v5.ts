@@ -640,18 +640,29 @@ function metaFieldValues(
   meta: KnowledgeObjectV1['meta'],
   field: string
 ): unknown[] {
-  if (!field.startsWith('meta.')) return [];
+  if (!field.startsWith('meta.') || meta === null || typeof meta !== 'object')
+    return [];
   const target = field.slice(5).toLowerCase();
   if (!target) return [];
   const values: unknown[] = [];
-  if (Object.prototype.hasOwnProperty.call(meta, target)) {
-    values.push(meta[target]);
-  }
-  const matchedKeys = Object.keys(meta)
-    .filter((key) => key !== target && key.toLowerCase() === target)
-    .sort(compareUtf8Text);
-  for (const key of matchedKeys) {
-    values.push(meta[key]);
+  try {
+    const keys = Object.keys(meta);
+    let hasExact = false;
+    const matchedKeys: string[] = [];
+    for (const key of keys) {
+      if (key === target) {
+        hasExact = true;
+      } else if (key.toLowerCase() === target) {
+        matchedKeys.push(key);
+      }
+    }
+    if (hasExact) values.push(meta[target]);
+    matchedKeys.sort(compareUtf8Text);
+    for (const key of matchedKeys) {
+      values.push(meta[key]);
+    }
+  } catch {
+    return [];
   }
   return values;
 }
