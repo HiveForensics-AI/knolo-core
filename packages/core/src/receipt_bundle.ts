@@ -510,7 +510,16 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   );
 }
 
-function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
+const MAX_BUNDLE_NESTING_DEPTH = 128;
+
+function canonicalizeJson(
+  value: unknown,
+  seen = new Set<object>(),
+  depth = 0
+): unknown {
+  if (depth > MAX_BUNDLE_NESTING_DEPTH) {
+    throw new Error('Receipt bundle exceeds maximum nesting depth.');
+  }
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return value;
   }
@@ -542,7 +551,7 @@ function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
         if (!own(value, i)) {
           throw new Error('Receipt bundle contains sparse array.');
         }
-        out[i] = canonicalizeJson(value[i], seen);
+        out[i] = canonicalizeJson(value[i], seen, depth + 1);
       }
       return out;
     }
@@ -559,7 +568,7 @@ function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
       const entry = source[key];
       if (entry !== undefined) {
         Object.defineProperty(sorted, key, {
-          value: canonicalizeJson(entry, seen),
+          value: canonicalizeJson(entry, seen, depth + 1),
           enumerable: true,
           configurable: true,
           writable: true,
@@ -733,8 +742,12 @@ function isExoticObject(value: object): boolean {
 function snapshotBundleValue(
   value: unknown,
   seen: Set<object>,
-  path: string
+  path: string,
+  depth = 0
 ): unknown {
+  if (depth > MAX_BUNDLE_NESTING_DEPTH) {
+    throw new Error('Receipt bundle exceeds maximum nesting depth.');
+  }
   if (
     value === null ||
     value === undefined ||
@@ -771,7 +784,12 @@ function snapshotBundleValue(
           }
           throw new Error('Receipt bundle contains sparse array.');
         }
-        const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        const item = snapshotBundleValue(
+          value[i],
+          seen,
+          `${path}[${i}]`,
+          depth + 1
+        );
         if (item === undefined) {
           throw new Error('Receipt bundle contains non-JSON value.');
         }
@@ -789,7 +807,12 @@ function snapshotBundleValue(
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
       const childPath = path ? `${path}.${key}` : key;
-      const child = snapshotBundleValue(source[key], seen, childPath);
+      const child = snapshotBundleValue(
+        source[key],
+        seen,
+        childPath,
+        depth + 1
+      );
       Object.defineProperty(out, key, {
         value: child,
         enumerable: true,
