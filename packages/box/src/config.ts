@@ -11,6 +11,7 @@ export const SCOPE_NAMES = [
 ] as const;
 
 export type BoxScopeName = (typeof SCOPE_NAMES)[number];
+export type BoxEnvironment = Readonly<Record<string, string | undefined>>;
 
 export type BoxConfig = {
   output: string;
@@ -27,7 +28,7 @@ const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
-function ownEnvString(env: NodeJS.ProcessEnv, key: string): string | undefined {
+function ownEnvString(env: BoxEnvironment, key: string): string | undefined {
   if (!env || typeof env !== 'object' || !Object.hasOwn(env, key)) {
     return undefined;
   }
@@ -56,7 +57,7 @@ function defaultScopes(
 }
 
 export function defaultBoxConfig(
-  env: NodeJS.ProcessEnv = process.env,
+  env: BoxEnvironment = process.env,
   home: string = os.homedir()
 ): BoxConfig {
   const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
@@ -80,7 +81,7 @@ export function defaultBoxConfig(
 
 export async function loadBoxConfig(
   configPath: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
+  env: BoxEnvironment = process.env,
   home: string = os.homedir()
 ): Promise<BoxConfig> {
   const base = defaultBoxConfig(env, home);
@@ -193,7 +194,7 @@ export async function loadBoxConfig(
 
 function resolveIdentity(
   record: Record<string, unknown>,
-  env: NodeJS.ProcessEnv
+  env: BoxEnvironment
 ): { agentId: string; sessionId?: string; autoRebuild: boolean } {
   const agentId = Object.hasOwn(record, 'agentId')
     ? checkedAgentId(record.agentId, 'agentId')
@@ -210,17 +211,17 @@ function resolveIdentity(
   };
 }
 
-function envAgentId(env: NodeJS.ProcessEnv): string {
+function envAgentId(env: BoxEnvironment): string {
   const value = ownEnvString(env, 'KNOLO_BOX_AGENT_ID')?.trim();
   return value ? checkedAgentId(value, 'KNOLO_BOX_AGENT_ID') : 'box';
 }
 
-function envSessionId(env: NodeJS.ProcessEnv): string | undefined {
+function envSessionId(env: BoxEnvironment): string | undefined {
   const value = ownEnvString(env, 'KNOLO_BOX_SESSION_ID')?.trim();
   return value ? checkedSessionId(value, 'KNOLO_BOX_SESSION_ID') : undefined;
 }
 
-function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
+function envAutoRebuild(env: BoxEnvironment): boolean {
   const value = ownEnvString(env, 'KNOLO_BOX_AUTO_REBUILD')?.trim();
   if (!value) return false;
   if (value === '1' || value === 'true') return true;
