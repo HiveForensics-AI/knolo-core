@@ -3,6 +3,7 @@ import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
 import { normalizeMemoryLabel } from './label.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 
 export type RecallOptionsV1 = {
   topK?: number;
@@ -378,72 +379,12 @@ const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const REFLECT_APPLY = Reflect.apply;
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
-const WEAK_PROBE: object = {};
-
-const BUILTIN_BRAND_CALLS: ReadonlyArray<
-  readonly [Function, readonly unknown[]]
-> = [
-  [DATE_GET_TIME, []],
-  [MAP_HAS, [undefined]],
-  [SET_HAS, [undefined]],
-  [WEAK_MAP_HAS, [WEAK_PROBE]],
-  [WEAK_SET_HAS, [WEAK_PROBE]],
-  [STRING_VALUE_OF, []],
-  [NUMBER_VALUE_OF, []],
-  [BOOLEAN_VALUE_OF, []],
-  [SYMBOL_VALUE_OF, []],
-  [BIGINT_VALUE_OF, []],
-];
 
 function hasBuiltinBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
-    try {
-      REFLECT_APPLY(fn, value, args);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
-  for (const getter of [
-    REGEXP_SOURCE,
-    ARRAY_BUFFER_BYTE_LENGTH,
-    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
-  ]) {
-    if (!getter) continue;
-    try {
-      REFLECT_APPLY(getter, value, []);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
-  return false;
+  return hasBuiltInSlot(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
