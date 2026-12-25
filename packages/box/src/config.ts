@@ -23,6 +23,16 @@ export type BoxConfig = {
   configPath?: string;
 };
 
+const CONFIG_FIELDS: readonly string[] = [
+  'output',
+  'grokHome',
+  'agents',
+  'agentId',
+  'sessionId',
+  'autoRebuild',
+  'scopes',
+  'note',
+];
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -137,6 +147,7 @@ export async function loadBoxConfig(
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
+  rejectUnknownConfigFields(record);
   // Relative paths in the file are relative to the file, not to the shell
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
@@ -229,6 +240,50 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
     'BOX_CONFIG',
     'KNOLO_BOX_AUTO_REBUILD must be true or false.'
   );
+}
+
+/**
+ * With a misspelled `scopes`, the defaults would index memory and sessions, and
+ * a field that a scope does not have, such as `exclude`, would exclude nothing.
+ */
+export function rejectUnknownConfigFields(
+  record: Record<string, unknown>
+): void {
+  let problem: string | undefined;
+  try {
+    problem = unknownConfigField(record);
+  } catch {
+    problem = 'Box config has a field that cannot be read.';
+  }
+  if (problem) throw new BoxError('BOX_CONFIG', problem);
+}
+
+function unknownConfigField(
+  record: Record<string, unknown>
+): string | undefined {
+  // `loadBoxConfig` returns `configPath`, so a saved BoxConfig has it.
+  const { configPath: _path, ...fields } = record;
+  const problem = unknownField(fields, CONFIG_FIELDS, 'Box config');
+  const scopes = fields.scopes;
+  if (problem || !scopes || typeof scopes !== 'object') return problem;
+  for (const [name, scope] of Object.entries(scopes)) {
+    if (scope && typeof scope === 'object' && !Array.isArray(scope)) {
+      const inScope = unknownField(scope, ['roots'], `scope "${name}"`);
+      if (inScope) return inScope;
+    }
+  }
+  return undefined;
+}
+
+function unknownField(
+  record: object,
+  known: readonly string[],
+  label: string
+): string | undefined {
+  const key = Object.keys(record).find((name) => !known.includes(name));
+  return key === undefined
+    ? undefined
+    : `Unknown field "${key}" in ${label}. Known fields: ${known.join(', ')}.`;
 }
 
 function checkedPathString(value: unknown, label: string): string {

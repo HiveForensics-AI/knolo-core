@@ -37,6 +37,7 @@ https.get = rejectNetwork;
 
 const box = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
+const { rejectUnknownConfigFields } = await import('../dist/config.js');
 const { KnoloOpenClawService, KnoloPluginError } = await import('@knolo/tools');
 const core = await import('@knolo/core');
 const cortex = await import('@knolo/core/cortex');
@@ -1095,6 +1096,68 @@ test('strict verification survives a locale change but still detects source edit
   const [scope] = JSON.parse(changed.stdout).scopes;
   assert.equal(scope.pinMatches, true);
   assert.equal(scope.stale, true);
+});
+
+test('a misspelled config field is an error and does not index the default scopes', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const memory = path.join(home, 'memory-v2', 'topics');
+  const output = path.join(home, 'out');
+  const configPath = path.join(home, 'box.json');
+  await mkdir(docs);
+  await mkdir(memory, { recursive: true });
+  await writeFile(path.join(docs, 'guide.md'), 'Refunds take five days.\n');
+  await writeFile(path.join(memory, 'note.md'), 'A private note.\n');
+  const base = { grokHome: home, output };
+  const scopes = {
+    files: { roots: [docs] },
+    memory: { roots: [] },
+    transcripts: { roots: [] },
+  };
+  const build = async (config) => {
+    await writeFile(configPath, JSON.stringify(config));
+    return buildBox(await loadBoxConfig(configPath, {}, home));
+  };
+
+  for (const [config, message] of [
+    [
+      { ...base, scope: scopes },
+      /^Unknown field "scope" in Box config\. Known fields: output, grokHome, agents, agentId, sessionId, autoRebuild, scopes, note\.$/,
+    ],
+    [
+      { ...base, scopes, agent: ['mcp'] },
+      /Unknown field "agent" in Box config/,
+    ],
+    [
+      {
+        ...base,
+        scopes: { ...scopes, files: { roots: [docs], exclude: ['drafts'] } },
+      },
+      /^Unknown field "exclude" in scope "files"\. Known fields: roots\.$/,
+    ],
+  ]) {
+    await assert.rejects(build(config), { code: 'BOX_CONFIG', message });
+    await assert.rejects(access(output));
+    // A merge would keep the field, and write the default roots next to it.
+    const before = await readFile(configPath, 'utf8');
+    const merge = { configPath, roots: [home], home, env: {}, tolerant: true };
+    await assert.rejects(initBox({ ...merge, merge: true }), {
+      code: 'BOX_CONFIG',
+      message,
+    });
+    assert.equal(await readFile(configPath, 'utf8'), before);
+  }
+
+  // A comment is allowed, and so is a config that loadBoxConfig returned.
+  await writeFile(configPath, JSON.stringify({ ...base, scopes, note: 'x' }));
+  const loaded = await loadBoxConfig(configPath, {}, home);
+  await build(loaded);
+  assert.deepEqual(await loadBoxConfig(configPath, {}, home), loaded);
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  assert.deepEqual(Object.keys(pins.scopes), ['files']);
 });
 
 test('session and turn caps stay inside the exported limits', () => {
@@ -3519,4 +3582,30 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('config fields that cannot be read are a BOX_CONFIG error', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const unlistable = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new TypeError('trap');
+      },
+    }
+  );
+  for (const unreadable of [proxy, unlistable]) {
+    for (const record of [
+      unreadable,
+      { scopes: unreadable },
+      { scopes: { files: unreadable } },
+    ]) {
+      assert.throws(() => rejectUnknownConfigFields(record), {
+        code: 'BOX_CONFIG',
+        message: 'Box config has a field that cannot be read.',
+      });
+    }
+  }
+  rejectUnknownConfigFields({ scopes: { files: { roots: [] } } });
 });
