@@ -2871,6 +2871,51 @@ test('migrate converts an ICP-compatible legacy pack to v4', () => {
   assert.equal(verified.format, 'v4');
 });
 
+test('migrate converts older packs to a V5 image', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-migrate-'));
+  const docsDir = path.join(cwd, 'docs');
+  mkdirSync(docsDir);
+  writeFileSync(path.join(docsDir, 'refunds.md'), 'Refunds take 30 days.');
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  runCli(['icp', 'build-pack', './docs', '--out', './v3.knolo'], cwd);
+
+  for (const pack of ['dist/knowledge.knolo', 'v3.knolo']) {
+    const to = ['--to', '5', '--out', 'new/image.v5'];
+    const receiptFlag = ['--receipt', 'new/receipt.json'];
+    const output = runCli(['migrate', pack, ...to, ...receiptFlag], cwd);
+
+    const verified = JSON.parse(runCli(['verify', 'new/image.v5'], cwd));
+    assert.equal(verified.format, 'v5-knowledge-image');
+    assert.ok(output.includes(`state root ${verified.stateRoot}`));
+    const receipt = JSON.parse(
+      readFileSync(path.join(cwd, 'new/receipt.json'), 'utf8')
+    );
+    const digest = createHash('sha256').update(
+      readFileSync(path.join(cwd, pack))
+    );
+    assert.equal(receipt.sourceDigest, `sha256-${digest.digest('hex')}`);
+    assert.equal(receipt.stateRoot, verified.stateRoot);
+
+    const eql = 'FROM chunk SEARCH "30 days" LIMIT 5';
+    const query = ['query', eql, '--pack', 'new/image.v5', '--json'];
+    const [hit] = JSON.parse(runCli(query, cwd)).hits;
+    assert.equal(hit.objectId, receipt.objectMappings[0].chunkObject);
+    assert.match(hit.source, /refunds\.md$/);
+  }
+
+  for (const [args, message] of [
+    [['new/image.v5', '--to', '5', '--out', 'x.v5'], /already a V5 image/],
+    [['v3.knolo', '--to', '6', '--out', 'x.v5'], /--to must be 4 or 5/],
+    [
+      ['v3.knolo', '--out', 'x.knolo', '--receipt', 'x.json'],
+      /--receipt needs --to 5/,
+    ],
+  ])
+    assert.throws(() => runCli(['migrate', ...args], cwd), message);
+  assert.ok(!existsSync(path.join(cwd, 'x.v5')));
+});
+
 for (const version of ['v4', 'v5']) {
   test(`${version} query snippets preserve Unicode at the length limit`, async (t) => {
     const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-snippet-'));
