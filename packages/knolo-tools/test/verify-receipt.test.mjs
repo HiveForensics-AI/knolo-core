@@ -104,6 +104,35 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('verifyReceipt replays the query once and still checks the result root', async (t) => {
+  const { root, service } = await fixture();
+  try {
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    // The nonmatching chunk is scanned, but never scored or returned.
+    const decode = t.mock.method(TextDecoder.prototype, 'decode');
+    await service.verifyReceipt(receiptId);
+    const scans = decode.mock.calls.filter(
+      ({ result }) =>
+        result === 'Payroll exports are restricted to finance admins.'
+    );
+    assert.equal(scans.length, 1);
+    decode.mock.restore();
+
+    receipt.queryResult.resultRoot = receipt.stateRoot;
+    await writeFile(receiptPath, JSON.stringify(redigest(receipt)));
+    await assert.rejects(
+      service.verifyReceipt(receiptId),
+      /query result root mismatch/i
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {

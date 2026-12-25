@@ -31,8 +31,10 @@ at least one term hits, the stored mode is `partial`, so verify replays that
 mode instead of choosing again. `match` on the result and the receipt is
 `all`, `any`, `partial`, or `none`. A new receipt also stores `hitCount`,
 the number of allowed hits, and `durationMs`, the time spent in the query
-and the policy check. Verify checks `hitCount` against that result and does
-not replay the clock. Receipts written before those fields still verify.
+and the policy check. `verifyReceipt` replays the stored plan once as part
+of Core's policy check, then compares the authorization and `hitCount` with
+the receipt. It does not replay the clock. Receipts written before those
+fields still verify.
 `caller.agentId` is the identity the host passed in. Tool arguments cannot
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
