@@ -72,19 +72,50 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function readArrayLength(value: unknown[]): number | null {
+  try {
+    const length = value.length;
+    return isNonNegativeSafeInt(length) && length <= 0xffffffff ? length : null;
+  } catch {
+    return null;
+  }
+}
+
 function snapshotDenseArray(
   value: unknown,
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
-  const length = value.length;
-  const out = new Array<unknown>(length);
+  if (!isArraySafe(value)) throw new Error(nonArrayError);
+  const length = readArrayLength(value);
+  if (length === null) throw new Error(nonArrayError);
+  const out: unknown[] = [];
   for (let i = 0; i < length; i += 1) {
-    if (!own(value, i)) throw new Error(sparseError);
-    out[i] = value[i];
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(value, i);
+    } catch {
+      throw new Error(sparseError);
+    }
+    if (!desc) throw new Error(sparseError);
+    let item: unknown;
+    try {
+      item = own(desc, 'get') ? desc.get?.call(value) : desc.value;
+    } catch {
+      throw new Error(sparseError);
+    }
+    if (readArrayLength(value) !== length) throw new Error(sparseError);
+    out.push(item);
   }
-  if (value.length !== length) throw new Error(sparseError);
+  if (readArrayLength(value) !== length) throw new Error(sparseError);
   return out;
 }
 
@@ -210,7 +241,7 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
       'Benchmark dataset taskType must be support-response or intent-classification.'
     );
   const rawTasks = ownValue(value, 'tasks');
-  if (!Array.isArray(rawTasks))
+  if (!isArraySafe(rawTasks))
     throw new Error('Benchmark dataset envelope requires a tasks array.');
   if (kind === 'production') {
     const source = ownValue(value, 'source');
@@ -349,7 +380,7 @@ function snapshotAndValidateSplitPlan(
   if (!isRecord(value)) throw new Error('Invalid Reflex benchmark split plan.');
   const schema = ownValue(value, 'schema');
   const rawTasks = ownValue(value, 'tasks');
-  if (schema !== 'knolo.reflex.benchmark-splits/v1' || !Array.isArray(rawTasks))
+  if (schema !== 'knolo.reflex.benchmark-splits/v1' || !isArraySafe(rawTasks))
     throw new Error('Invalid Reflex benchmark split plan.');
   const snappedTasks = snapshotTasks(rawTasks, {
     requireSplit: true,
