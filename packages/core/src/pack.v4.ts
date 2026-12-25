@@ -85,7 +85,7 @@ export function isPackV4(buf: ArrayBuffer): boolean {
   return String.fromCharCode(...bytes) === PACK_V4_MAGIC;
 }
 
-export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; flags: number; sections: Array<{ name: string; schema: number; encoding: string; required: boolean; offset: number; length: number; digest: string }>; manifest: PackManifestV4; manifestDigest: string; packDigest: string } {
+export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; flags: number; sections: Array<{ name: string; schema: number; encoding: string; required: boolean; capabilities: string[]; offset: number; length: number; digest: string }>; manifest: PackManifestV4; manifestDigest: string; packDigest: string } {
   const container = readVerifiedContainer(buf);
   return {
     format: 4,

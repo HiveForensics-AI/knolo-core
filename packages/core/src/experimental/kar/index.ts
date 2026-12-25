@@ -17,8 +17,10 @@
 
 export { KAR_API, KAR_VERSION, KarError, karStatusCode } from './types.js';
 export type {
+  AnchorSpec,
   Bounds,
   CommittedEvidenceGraph,
+  CoveragePair,
   Decision,
   EvidenceBinding,
   EvidenceChoice,
@@ -35,14 +37,17 @@ export type {
   PathStep,
   Plan,
   Profile,
+  Rational,
   Relation,
   Roots,
   Status,
   Witness,
+  WitnessRecord,
 } from './types.js';
 
 export { createKarProjectionSession, createKarSession, evaluateKar } from './session.js';
 export type { KarSession } from './session.js';
+export type { KarImageInput } from './v5.js';
 export { evaluateKarProjection } from './evaluate.js';
 export { verifyKar, verifyKarProjection } from './verify.js';
 export type { KarVerification } from './verify.js';
