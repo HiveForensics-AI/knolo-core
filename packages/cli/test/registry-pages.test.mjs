@@ -516,3 +516,4 @@ test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy
     'Registry resource not found.'
   );
 });
+import './cli-artifacts-fatal-utf8.test.mjs';
