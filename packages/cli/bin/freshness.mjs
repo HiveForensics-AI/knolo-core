@@ -14,6 +14,48 @@ const CONFIG_FILE = 'knolo.config.json';
 const DISCLAIMER =
   'A freshness receipt checks declared metadata against --as-of. It does not verify claim truth.';
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function hasOwn(value, key) {
+  return value != null && typeof value === 'object' && HAS_OWN.call(value, key);
+}
+
+function formatErrorDetail(error) {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object') {
+    try {
+      if (typeof error.message === 'string' && error.message.length > 0) {
+        return error.message;
+      }
+    } catch {
+      return '[unreadable error]';
+    }
+  }
+  try {
+    return String(error);
+  } catch {
+    return Object.prototype.toString.call(error);
+  }
+}
+
+async function assertSafeWriteTarget(targetPath, label) {
+  try {
+    const targetStats = await lstat(targetPath);
+    if (targetStats.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to overwrite symbolic link for --out: ${label}`
+      );
+    }
+    if (!targetStats.isFile()) {
+      throw new Error(`--out target must be a regular file: ${label}`);
+    }
+  } catch (error) {
+    if (!(error && typeof error === 'object' && error.code === 'ENOENT')) {
+      throw error;
+    }
+  }
+}
+
 export function freshnessHelpText() {
   return `Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]
        knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]
@@ -97,7 +139,9 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
 
   if (flags.out) {
     const outPath = path.resolve(cwd, flags.out);
+    await assertSafeWriteTarget(outPath, flags.out);
     mkdirSync(path.dirname(outPath), { recursive: true });
+    await assertSafeWriteTarget(outPath, flags.out);
     writeFileSync(outPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   }
 
@@ -131,9 +175,7 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   try {
     parsed = JSON.parse(readFileSync(receiptPath, 'utf8'));
   } catch (error) {
-    throw new Error(
-      `Receipt JSON is invalid: ${error instanceof Error ? error.message : String(error)}`
-    );
+    throw new Error(`Receipt JSON is invalid: ${formatErrorDetail(error)}`);
   }
 
   let imageBytes;
@@ -169,23 +211,25 @@ async function collectConfigSources(cwd) {
       `${CONFIG_FILE} not found. Pass a path or V5 image: knolo freshness <path-or-image>.`
     );
   }
+  if ((await lstat(configPath)).isSymbolicLink()) {
+    throw new Error(`Refusing to follow symbolic link: ${CONFIG_FILE}`);
+  }
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
-  if (
-    !config ||
-    !Array.isArray(config.sources) ||
-    config.sources.length === 0
-  ) {
+  const sources = hasOwn(config, 'sources') ? config.sources : undefined;
+  if (!config || !Array.isArray(sources) || sources.length === 0) {
     throw new Error(`${CONFIG_FILE} must define a non-empty sources array.`);
   }
   const files = [];
-  for (const source of config.sources) {
-    if (!source || typeof source.path !== 'string') {
+  for (const source of sources) {
+    const sourcePath = hasOwn(source, 'path') ? source.path : undefined;
+    const sourceName = hasOwn(source, 'name') ? source.name : undefined;
+    if (!source || typeof sourcePath !== 'string') {
       throw new Error(`Invalid source entry in ${CONFIG_FILE}.`);
     }
-    const resolved = path.resolve(cwd, source.path);
+    const resolved = path.resolve(cwd, sourcePath);
     if (!existsSync(resolved)) {
       throw new Error(
-        `Configured source "${source.name ?? source.path}" not found at ${source.path}.`
+        `Configured source "${sourceName ?? sourcePath}" not found at ${sourcePath}.`
       );
     }
     const stats = await lstat(resolved);
@@ -261,14 +305,15 @@ function entriesFromFile(filePath, relPath) {
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new Error(
-      `Invalid JSON in ${relPath}: ${error instanceof Error ? error.message : String(error)}`
-    );
+    throw new Error(`Invalid JSON in ${relPath}: ${formatErrorDetail(error)}`);
   }
 
   const claimRows = Array.isArray(parsed)
     ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray(parsed.claims)
+    : parsed &&
+        typeof parsed === 'object' &&
+        hasOwn(parsed, 'claims') &&
+        Array.isArray(parsed.claims)
       ? parsed.claims
       : null;
 
@@ -282,11 +327,14 @@ function entriesFromFile(filePath, relPath) {
         throw new Error(`Claim entry ${idx} in ${relPath} must be an object.`);
       }
       const claimMeta = mergeParentAndClaimMeta(parentMeta, pickOwnMeta(row));
-      const claimId =
-        nonEmpty(row.claim_id) ??
-        nonEmpty(row.claimId) ??
-        nonEmpty(row.id) ??
-        `claim-${idx + 1}`;
+      const rawClaimId = hasOwn(row, 'claim_id')
+        ? row.claim_id
+        : hasOwn(row, 'claimId')
+          ? row.claimId
+          : hasOwn(row, 'id')
+            ? row.id
+            : undefined;
+      const claimId = nonEmpty(rawClaimId) ?? `claim-${idx + 1}`;
       return {
         id: `${relPath}#${claimId}`,
         path: relPath,
@@ -480,9 +528,14 @@ function renderReceiptTable(receipt) {
       f.subjectId,
       f.detail,
     ]);
-    const widths = header.map((col, idx) =>
-      Math.max(col.length, ...rows.map((r) => r[idx].length))
-    );
+    const widths = header.map((col) => col.length);
+    for (const row of rows) {
+      for (let idx = 0; idx < header.length; idx += 1) {
+        if (row[idx].length > widths[idx]) {
+          widths[idx] = row[idx].length;
+        }
+      }
+    }
     const fmt = (cells) =>
       cells
         .map((c, idx) => c.padEnd(widths[idx]))
