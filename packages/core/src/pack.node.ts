@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { mountPackFromBuffer } from './pack.runtime.js';
 import type { MountOptions, Pack } from './pack.runtime.js';
@@ -12,6 +13,9 @@ const BLOCKED_URL_PROTOCOLS = new Set([
   'about:',
   'vbscript:',
   'file:',
+  'ftp:',
+  'ws:',
+  'wss:',
 ]);
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
@@ -154,18 +158,51 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
       );
     }
     if (isFileURL || isLikelyLocalPath(src)) {
-      const { readFile } = await import('node:fs/promises');
-      const filePath = isFileURL ? fileURLToPath(src) : src;
+      let filePath = src;
+      if (isFileURL) {
+        if (CONTROL_CHAR_RE.test(src)) {
+          throw new Error(`Invalid mountPack URL: ${src}`);
+        }
+        let parsedFileUrl: URL;
+        try {
+          parsedFileUrl = new URL(src);
+        } catch {
+          throw new Error(`Invalid mountPack URL: ${src}`);
+        }
+        if (parsedFileUrl.username || parsedFileUrl.password) {
+          throw new Error(
+            'mountPack URL must not include embedded credentials.'
+          );
+        }
+        const host = parsedFileUrl.hostname.toLowerCase();
+        if (host !== '' && host !== 'localhost') {
+          throw new Error(
+            `Unsupported mountPack file URL host: ${parsedFileUrl.hostname}.`
+          );
+        }
+        filePath = fileURLToPath(parsedFileUrl);
+      }
       if (filePath.includes('\0')) {
         throw new Error(
           'mountPack src path or URL must be a non-empty string without NUL bytes.'
         );
       }
-      const data = await readFile(filePath);
-      return data.buffer.slice(
-        data.byteOffset,
-        data.byteOffset + data.byteLength
-      );
+      const { open } = await import('node:fs/promises');
+      const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+      const handle = await open(filePath, flags);
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) {
+          throw new Error('mountPack src path must be a regular file.');
+        }
+        const data = await handle.readFile();
+        return data.buffer.slice(
+          data.byteOffset,
+          data.byteOffset + data.byteLength
+        );
+      } finally {
+        await handle.close();
+      }
     }
     if (CONTROL_CHAR_RE.test(src)) {
       throw new Error(`Invalid mountPack URL: ${src}`);
@@ -188,6 +225,22 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
         ? `${res.status} ${res.statusText}`
         : String(res.status);
       throw new Error(`Failed to fetch pack: HTTP ${status}.`);
+    }
+    if (typeof res.url === 'string' && res.url.length > 0) {
+      let finalUrl: URL;
+      try {
+        finalUrl = new URL(res.url);
+      } catch {
+        throw new Error(`Invalid mountPack redirect URL: ${res.url}`);
+      }
+      if (BLOCKED_URL_PROTOCOLS.has(finalUrl.protocol)) {
+        throw new Error(
+          `Unsupported mountPack URL protocol: ${finalUrl.protocol}`
+        );
+      }
+      if (finalUrl.username || finalUrl.password) {
+        throw new Error('mountPack URL must not include embedded credentials.');
+      }
     }
     return copyBinaryToArrayBuffer(await res.arrayBuffer());
   }
