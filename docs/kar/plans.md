@@ -2,13 +2,16 @@
 
 A plan declares the evidence requirements. It does not rank passages. Format `kar-plan-v1`. Schema: [`kar-plan-v1.schema.json`](../../schemas/experimental/kar/kar-plan-v1.schema.json).
 
-The runtime requires every field below. A missing or mistyped field is status `PLAN_INVALID` and code `KAR_PLAN_INVALID`.
+The runtime requires every field below. A missing or mistyped field is status `PLAN_INVALID` and code `KAR_PLAN_INVALID`. `validateKarPlan(plan)` names each wrong field in `errors`, for example `bounds.maxCoverVisits is missing. It must be a whole number from 0 to 9007199254740991.`
 
 | Field | Role |
 | --- | --- |
+| `version` | `1` |
 | `anchor` | `supplied` witness, or `recompute` with procedure `member-id-v1` |
 | `frontierMap` | Relation symbol to `F_S`, `F_O`, `F_Q`, `F_T`, or `F_A` |
 | `depth` | Closure depth. The anchor is depth 0 and has no frontier |
+| `cardinalityBound` | Largest number of evidence ids in the selected set |
+| `coverageMode` | `requirements` counts requirement tokens. `nonempty` counts a frontier as covered by one evidence id |
 | `requirements` | Requirement tokens demanded on each frontier |
 | `floors` | Decimal strings. `1` means one covering admission |
 | `profile` | `minimum-cover` is the product profile |

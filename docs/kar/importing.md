@@ -12,7 +12,7 @@ knolo kar graph import claim-graph \
 
 The command reads the single object whose kind is `claims`. Zero claims objects is `CEG_SOURCE_INVALID`. More than one is `CEG_EVIDENCE_AMBIGUOUS`. `--claim claim.json` reads a file instead of the image object.
 
-The importer copies node ids, labels, and edge predicates. An edge predicate `related` stays `related`. It does not invent `contradicts`, `qualifies`, `overrides`, validity, or authority. Claim evidence is a list of block indexes, not Knowledge Image object ids. Without `--block-map`, those indexes become the warning `CEG_CLAIM_EVIDENCE_UNMAPPED` and no bindings are emitted. The info code `CEG_CLAIM_IMPORT_LIMITED` is always present.
+The importer copies node ids, labels, and edge predicates. An edge predicate `related` stays `related`. It does not invent `contradicts`, `qualifies`, `overrides`, validity, or authority. A claim made in several documents has one edge per document, and those edges become one relation. Claim evidence is a list of block indexes, not Knowledge Image object ids. Without `--block-map`, those indexes become the warning `CEG_CLAIM_EVIDENCE_UNMAPPED` and no bindings are emitted. The info code `CEG_CLAIM_IMPORT_LIMITED` is always present.
 
 This is a bootstrap. A domain expert edits the generated source before compilation. See [`examples/kar-ceg/claim-import`](../../examples/kar-ceg/claim-import/run.mjs).
 
