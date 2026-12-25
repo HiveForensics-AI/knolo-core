@@ -315,8 +315,11 @@ export function combinations<T>(items: readonly T[], size: number): T[][] {
       'size'
     );
   }
+  if (size === 0) {
+    readDenseArray<T>(items, Number.MAX_SAFE_INTEGER, 'items');
+    return [[]];
+  }
   const snapshot = readDenseArray<T>(items, MAX_COMBINATION_ITEMS, 'items');
-  if (size === 0) return [[]];
   if (size > snapshot.length) return [];
   binomialBigInt(snapshot.length, size, BigInt(MAX_COMBINATIONS));
 
