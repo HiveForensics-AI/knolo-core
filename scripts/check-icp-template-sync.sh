@@ -9,6 +9,8 @@ PKG_DID="$ROOT/packages/icp-canister/knolo_icp.did"
 TPL_DID="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-icp-canister/knolo_icp.did"
 PKG_CORE="$ROOT/packages/core-rust/src/lib.rs"
 TPL_CORE="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-core-rust/src/lib.rs"
+PKG_CLAIMS="$ROOT/packages/core-rust/src/claim_graph.rs"
+TPL_CLAIMS="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-core-rust/src/claim_graph.rs"
 PKG_PACK_JSON="$ROOT/packages/core-rust/src/pack_json.rs"
 TPL_PACK_JSON="$ROOT/packages/cli/templates/icp-knowledge-canister/canisters/knolo-core-rust/src/pack_json.rs"
 
@@ -29,6 +31,7 @@ check_pair() {
 check_pair "$PKG_CANISTER" "$TPL_CANISTER"
 check_pair "$PKG_DID" "$TPL_DID"
 check_pair "$PKG_CORE" "$TPL_CORE"
+check_pair "$PKG_CLAIMS" "$TPL_CLAIMS"
 check_pair "$PKG_PACK_JSON" "$TPL_PACK_JSON"
 
 if [ "$fail" -ne 0 ]; then

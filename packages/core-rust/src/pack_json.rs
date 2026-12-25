@@ -33,6 +33,11 @@ impl PackJson {
         Ok(value)
     }
 
+    /// An object with these entries, in the order `Object.keys` lists them.
+    pub(crate) fn object(entries: Vec<(Vec<u16>, PackJson)>) -> Self {
+        PackJson::Object(in_javascript_order(entries))
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&PackJson> {
         match self {
             PackJson::Object(entries) => entries
@@ -214,7 +219,7 @@ impl Parser<'_> {
             entries.push((key, self.value(depth + 1)?));
             self.skip_whitespace();
             if self.eat(b'}') {
-                return Ok(PackJson::Object(in_javascript_order(entries)));
+                return Ok(PackJson::object(entries));
             }
             if !self.eat(b',') {
                 return Err(invalid("expected ',' or '}'"));
@@ -293,7 +298,7 @@ impl Parser<'_> {
     }
 }
 
-/// The entries `JSON.parse` keeps, in the order `Object.keys` lists them: a
+/// The entries an object keeps, in the order `Object.keys` lists them: a
 /// repeated key keeps its first place and its last value, and array indexes
 /// come first, in ascending order.
 fn in_javascript_order(entries: Vec<(Vec<u16>, PackJson)>) -> Vec<(Vec<u16>, PackJson)> {

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+mod claim_graph;
 mod kar;
 mod kite;
 mod pack_json;
@@ -102,6 +103,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let blocks_json = read_slice(bytes, &mut cursor, blocks_len)?;
     let blocks_str = std::str::from_utf8(blocks_json).map_err(|_| KnoloError::InvalidPack("blocks utf8".into()))?;
     let parsed_blocks = parse_blocks(blocks_str)?;
+    let claims_json = claim_graph::trailing_claims(&bytes[cursor..])?;
 
     Ok(Pack {
         meta,
@@ -113,7 +115,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
         namespaces: parsed_blocks.namespaces,
         block_token_lens: parsed_blocks.lens,
         metadata_json,
-        claims_json: None,
+        claims_json,
     })
 }
 
@@ -1689,7 +1691,9 @@ pub fn migrate_v4_to_v5(bytes: &[u8]) -> Result<MigrationResult, KnoloError> {
     let pack = if bytes.starts_with(b"KNLOV4\0\0") {
         parse_v4_pack(bytes)?
     } else {
-        mount_pack_from_bytes(bytes)?
+        let mut pack = mount_pack_from_bytes(bytes)?;
+        pack.claims_json = pack.claims_json.as_deref().map(claim_graph::canonical_claims).transpose()?;
+        pack
     };
     build_migration_image(&pack, &digest_from_raw(&sha256(bytes)))
 }

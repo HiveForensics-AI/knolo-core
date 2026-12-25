@@ -18,6 +18,8 @@ The base64 fixtures are checked-in byte fixtures, not generated test output:
   `migrated-v4-python-json` and `migrated-v4-directory-name-last` are the images
   for packs whose JSON is laid out differently from what `buildPack` writes.
   `../packs/emit-rewritten-json.mjs` writes them, and `--check` compares them.
+- `migrated-legacy-v3-claims*.fixture.base64` are the images for V3 packs that
+  end with a claim graph. `../packs/emit-legacy-claims.mjs` writes them.
 - `runtime-diagnostics-studio-v1.fixture.json` binds the shared image to the
   TypeScript and Rust KIP-0025 diagnostics root and KIP-0026 management root.
 
