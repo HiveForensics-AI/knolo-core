@@ -1375,3 +1375,4 @@ test('runSkillCli rejects unknown options, cross-subcommand flags, and extra pos
     await assert.rejects(() => runSkillCli(args), pattern);
   }
 });
+import './cli-skill-manifest-fatal-utf8.test.mjs';
