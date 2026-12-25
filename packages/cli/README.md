@@ -415,6 +415,10 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
+`knolo build` and `knolo icp build-pack` read source files as UTF-8, or as
+UTF-16 when the file starts with a byte order mark. In any other encoding,
+unreadable characters are replaced and a warning names the file.
+
 `knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
 IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
 IDs and the order of tied search hits independent of the build machine's

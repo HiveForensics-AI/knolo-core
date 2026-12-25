@@ -456,6 +456,59 @@ test('build skips empty source files instead of failing', () => {
   );
 });
 
+test('builds decode source files by byte order mark and warn about other encodings', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-encoding-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const note = path.join(cwd, 'docs', 'note.md');
+  const text = '# Warranty\n\nThe warranty covers 보증 for two years.\n';
+  const utf16le = Buffer.from(`\uFEFF${text}`, 'utf16le');
+  const builds = [
+    { args: ['build'], out: 'dist/knowledge.knolo' },
+    {
+      args: ['icp', 'build-pack', './docs', '--out', './dist/icp.knolo'],
+      out: 'dist/icp.knolo',
+    },
+  ];
+  const digest = (out) =>
+    createHash('sha256')
+      .update(readFileSync(path.join(cwd, out)))
+      .digest('hex');
+
+  for (const { args, out } of builds) {
+    writeFileSync(note, text, 'utf8');
+    runCli(args, cwd);
+    const expected = digest(out);
+    for (const bytes of [utf16le, Buffer.from(utf16le).swap16()]) {
+      writeFileSync(note, bytes);
+      runCli(args, cwd);
+      assert.equal(digest(out), expected);
+    }
+
+    // A UTF-8 mark was always part of the text. Existing digests depend on it.
+    writeFileSync(note, `\uFEFF${text}`, 'utf8');
+    runCli(args, cwd);
+    assert.notEqual(digest(out), expected);
+
+    // Other encodings still build, as before, and the warning names the file.
+    for (const [bytes, encoding] of [
+      [Buffer.from('caf\u00e9 warranty', 'latin1'), 'UTF-8'],
+      [utf16le.subarray(0, utf16le.length - 1), 'UTF-16LE'],
+    ]) {
+      writeFileSync(note, bytes);
+      const result = spawnSync(process.execPath, [cliPath, ...args], {
+        cwd,
+        encoding: 'utf8',
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(
+        result.stderr.includes(`note.md is not valid ${encoding} text`),
+        result.stderr
+      );
+    }
+  }
+});
+
 test('build reports when every source file is empty', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-all-empty-'));
   runCli(['init'], cwd);
