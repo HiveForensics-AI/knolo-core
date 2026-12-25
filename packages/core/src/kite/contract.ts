@@ -10,7 +10,9 @@ import {
 } from './types.js';
 
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
-const TERM = /^[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*$/;
+// Words of any alphabet. A mark, such as a Hindi vowel sign, follows a letter.
+const TERM =
+  /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ -][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u;
 
 const TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
