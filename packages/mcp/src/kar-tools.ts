@@ -20,10 +20,171 @@ const readOnly = {
 } as const;
 
 export const MAX_KAR_PLAN_BYTES = 65536;
+const MAX_JSON_DEPTH = 64;
 export const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
 export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
+
+const hasOwn = Object.hasOwn;
+const objectToString = Object.prototype.toString;
+const errorConstructor = Error as unknown as {
+  isError?: (value: unknown) => boolean;
+};
+const errorIsError =
+  typeof errorConstructor.isError === 'function'
+    ? errorConstructor.isError
+    : undefined;
+
+function isExoticOrBuiltin(value: object): boolean {
+  if (errorIsError?.(value)) return true;
+  if (
+    value instanceof Error ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Promise ||
+    ArrayBuffer.isView(value) ||
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' &&
+      value instanceof SharedArrayBuffer)
+  ) {
+    return true;
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  const tag = objectToString.call(value);
+  return tag !== '[object Object]';
+}
+
+function cloneJsonValue(
+  value: unknown,
+  label: string,
+  seen: Set<object>,
+  depth = 0
+): unknown {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} exceeds maximum nesting depth.`
+    );
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must be a JSON object.`
+      );
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON object.`
+    );
+  }
+  if (seen.has(value)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON object.`
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!hasOwn(value, i)) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `${label} must not contain sparse arrays.`
+          );
+        }
+        const item = cloneJsonValue(value[i], label, seen, depth + 1);
+        if (item === undefined) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `${label} must be a JSON object.`
+          );
+        }
+        out[i] = item;
+      }
+      return out;
+    }
+    if (isExoticOrBuiltin(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must be a JSON object.`
+      );
+    }
+    const source = value as Record<string, unknown>;
+    if (hasOwn(source, '__proto__')) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must not contain an own __proto__ property.`
+      );
+    }
+    if (hasOwn(source, 'toJSON') && typeof source.toJSON === 'function') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must not define a custom toJSON method.`
+      );
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      if (key === '__proto__') {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${label} must not contain an own __proto__ property.`
+        );
+      }
+      const child = cloneJsonValue(source[key], label, seen, depth + 1);
+      if (child !== undefined) {
+        Object.defineProperty(out, key, {
+          value: child,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+export function snapshotJsonObject(
+  value: unknown,
+  label: string
+): Record<string, unknown> {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${label} must be a JSON object.`
+      );
+    }
+    return cloneJsonValue(value, label, new Set()) as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON object.`
+    );
+  }
+}
 
 function hasOwnProtoKey(root: unknown): boolean {
   const stack: unknown[] = [root];
@@ -39,13 +200,13 @@ function hasOwnProtoKey(root: unknown): boolean {
     seen.add(current);
     if (Array.isArray(current)) {
       for (let index = 0; index < current.length; index += 1) {
-        if (Object.prototype.hasOwnProperty.call(current, index)) {
+        if (hasOwn(current, index)) {
           stack.push(current[index]);
         }
       }
       continue;
     }
-    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+    if (hasOwn(current, '__proto__')) {
       return true;
     }
     for (const key of Object.keys(current)) {
@@ -97,10 +258,11 @@ function asToolError(error: unknown): unknown {
   return error;
 }
 
-function assertPlanSize(plan: unknown): void {
+function snapshotPlan(plan: unknown): Record<string, unknown> {
+  const snapshot = snapshotJsonObject(plan, 'KAR plan');
   let encoded: string;
   try {
-    const serialized = JSON.stringify(plan);
+    const serialized = JSON.stringify(snapshot);
     if (typeof serialized !== 'string') {
       throw new KnoloPluginError(
         'QUERY_INVALID',
@@ -121,6 +283,7 @@ function assertPlanSize(plan: unknown): void {
       `KAR plan exceeds ${MAX_KAR_PLAN_BYTES} UTF-8 bytes.`
     );
   }
+  return snapshot;
 }
 
 function requireGraph(
@@ -142,12 +305,18 @@ function requireGraph(
 function bindsGraph(answer: unknown): boolean {
   if (!answer || typeof answer !== 'object' || Array.isArray(answer))
     return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
+  const record = answer as Record<string, unknown>;
+  const karEvaluations = hasOwn(record, 'karEvaluations')
+    ? record.karEvaluations
+    : undefined;
   if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+  const image = hasOwn(record, 'image') ? record.image : undefined;
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return false;
+  const imageRecord = image as Record<string, unknown>;
+  return (
+    hasOwn(imageRecord, 'knowledgeRoot') &&
+    typeof imageRecord.knowledgeRoot === 'string'
+  );
 }
 
 function omitted(value: unknown): value is null | undefined {
@@ -162,10 +331,11 @@ function questionOf(
   if (
     answer &&
     typeof answer === 'object' &&
-    'question' in answer &&
-    typeof answer.question === 'string'
+    !Array.isArray(answer) &&
+    hasOwn(answer, 'question') &&
+    typeof (answer as Record<string, unknown>).question === 'string'
   ) {
-    return answer.question;
+    return (answer as Record<string, unknown>).question as string;
   }
   return '';
 }
@@ -196,11 +366,14 @@ export function registerKarTools(
     async ({ mountId, proposition, plan }) => {
       try {
         await refresh?.();
-        assertPlanSize(plan);
+        const planSnapshot = snapshotPlan(plan);
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = requireGraph(graphs, mountId);
-        const evaluation = evaluateKar(pinned.session, { proposition, plan });
+        const evaluation = evaluateKar(pinned.session, {
+          proposition,
+          plan: planSnapshot,
+        });
         const receipt = await service.writeEvidenceReceipt({
           imageId: mount.id,
           byteSha256: mount.byteSha256,
@@ -256,9 +429,13 @@ export function registerKarTools(
     async ({ mountId, proposition, plan, result, dossier }) => {
       try {
         await refresh?.();
-        assertPlanSize(plan);
-        const resultValue = omitted(result) ? undefined : result;
-        const dossierValue = omitted(dossier) ? undefined : dossier;
+        const planSnapshot = snapshotPlan(plan);
+        const resultValue = omitted(result)
+          ? undefined
+          : snapshotJsonObject(result, 'KAR result');
+        const dossierValue = omitted(dossier)
+          ? undefined
+          : snapshotJsonObject(dossier, 'KAR dossier');
         if ((resultValue === undefined) === (dossierValue === undefined)) {
           throw new KnoloPluginError(
             'QUERY_INVALID',
@@ -272,22 +449,28 @@ export function registerKarTools(
           ? verifyKarDossier({
               image: mount.image,
               graph: pinned.graph,
-              plan,
+              plan: planSnapshot,
               proposition,
-              manifest: dossierValue.manifest,
-              certificate: dossierValue.certificate,
-              ...(omitted(dossierValue.evaluation)
-                ? {}
-                : { evaluation: dossierValue.evaluation }),
-              ...(omitted(dossierValue.evidenceMarkdown)
-                ? {}
-                : { evidenceMarkdown: dossierValue.evidenceMarkdown }),
+              manifest: hasOwn(dossierValue, 'manifest')
+                ? dossierValue.manifest
+                : undefined,
+              certificate: hasOwn(dossierValue, 'certificate')
+                ? dossierValue.certificate
+                : undefined,
+              ...(hasOwn(dossierValue, 'evaluation') &&
+              !omitted(dossierValue.evaluation)
+                ? { evaluation: dossierValue.evaluation }
+                : {}),
+              ...(hasOwn(dossierValue, 'evidenceMarkdown') &&
+              typeof dossierValue.evidenceMarkdown === 'string'
+                ? { evidenceMarkdown: dossierValue.evidenceMarkdown }
+                : {}),
             })
           : verifyKar({
               image: mount.image,
               graph: pinned.graph,
               proposition,
-              plan,
+              plan: planSnapshot,
               result: resultValue,
             });
         const receipt = await service.writeEvidenceReceipt({
@@ -329,14 +512,15 @@ export function registerKarTools(
     async ({ mountId, question, answer }) => {
       try {
         await refresh?.();
+        const answerSnapshot = snapshotJsonObject(answer, 'Cortex answer');
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = graphs.get(mountId);
-        const usedGraph = bindsGraph(answer) ? pinned : undefined;
+        const usedGraph = bindsGraph(answerSnapshot) ? pinned : undefined;
         const verdict = await verifyCortexAnswer({
           image: mount.image.bytes,
-          question: questionOf(answer, question),
-          result: answer,
+          question: questionOf(answerSnapshot, question),
+          result: answerSnapshot,
           ...(usedGraph ? { graph: usedGraph.graph } : {}),
         });
         const receipt = await service.writeEvidenceReceipt({
