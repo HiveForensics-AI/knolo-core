@@ -9,14 +9,20 @@ import {
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { isPlainObject } from './knowledge_query_index_logic.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_v5.js';
+import { V5_MAX_CBOR_DEPTH } from './cbor.js';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
 
 export type KnowledgeQueryScalarV1 = null | boolean | number | string;
 export type KnowledgeQueryFilterV1 = {
@@ -222,6 +228,7 @@ export function queryKnowledgeImageV5(
   expression: string | KnowledgeQueryPlanV1,
   index?: KnowledgeQueryIndexV1
 ): KnowledgeQueryResultV1 {
+  if (typeof expression !== 'string') expression = copyQueryPlan(expression);
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
@@ -320,6 +327,48 @@ export function verifyKnowledgeQueryResultV5(
   }
 }
 
+/**
+ * Read the plan object of a caller once, before it is checked. The query and
+ * its result then use the same values, and the caller can reuse the object.
+ * A plan that throws while it is read, such as a revoked Proxy, is malformed.
+ */
+function copyQueryPlan(plan: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
+  try {
+    return copyPlanValue(plan, 1) as KnowledgeQueryPlanV1;
+  } catch {
+    throw new Error('Malformed V5 query plan.');
+  }
+}
+
+function copyPlanValue(value: unknown, depth: number): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (TYPED_ARRAY_TAG?.call(value) === 'Uint8Array')
+    return new Uint8Array(value as Uint8Array);
+  if (depth > V5_MAX_CBOR_DEPTH) throw new Error('Too many nested values.');
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    const { length } = value;
+    for (let i = 0; i < length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(value, i))
+        throw new Error('Sparse array.');
+      items.push(copyPlanValue(value[i], depth + 1));
+    }
+    return items;
+  }
+  if (isReparentedBuiltIn(value)) throw new Error('Not a plain object.');
+  // The prototype stays, so canonical CBOR still rejects a class instance.
+  const copy = Object.create(Object.getPrototypeOf(value)) as object;
+  for (const [key, item] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      value: copyPlanValue(item, depth + 1),
+      writable: true,
+    });
+  }
+  return copy;
+}
+
 type Token = { type: 'word' | 'string' | 'equals'; value: string };
 
 function lex(expression: string): Token[] {
@@ -412,6 +461,28 @@ function normalizeQueryText(value: string): string {
 }
 function scalarKey(value: KnowledgeQueryScalarV1): string {
   return value === null ? 'null:' : `${typeof value}:${String(value)}`;
+}
+/**
+ * A built-in whose prototype was replaced, such as an Error or a WeakRef with
+ * a null prototype. A copy of its fields would pass as a plain object.
+ */
+function isReparentedBuiltIn(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== null && prototype !== Object.prototype) return false;
+  if (!isPlainObject(value)) return true;
+  // Other built-ins throw here, and so does a plain object.
+  const brands: Array<() => unknown> = [
+    () => WeakRef.prototype.deref.call(value as never),
+    () => FinalizationRegistry.prototype.unregister.call(value as never, {}),
+  ];
+  return brands.some((read) => {
+    try {
+      read();
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 function compareUtf8Text(left: string, right: string): number {
   const a = getTextEncoder().encode(left);

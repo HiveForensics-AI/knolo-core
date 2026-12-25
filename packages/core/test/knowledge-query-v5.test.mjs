@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -219,6 +220,112 @@ test('V5 EQL rejects unsupported or unbounded expressions', () => {
   assert.throws(
     () => parseKnowledgeQueryV5('FROM chunk JOIN metadata ON bytes = meta.key'),
     /unsupported.*join field/i
+  );
+});
+
+test('V5 query results keep their plan when the caller reuses the plan object', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['refund policy', 'shipping policy'].map((text, page) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { page },
+    })),
+  });
+  const plan = parseKnowledgeQueryV5(
+    'FROM chunk WHERE meta.page = 0 SEARCH "refund"'
+  );
+  const expected = queryKnowledgeImageV5(image, structuredClone(plan));
+  const first = queryKnowledgeImageV5(image, plan);
+
+  plan.search = 'shipping';
+  plan.filters[0].value = 1;
+  const second = queryKnowledgeImageV5(image, plan);
+  assert.deepEqual(first, expected);
+  assert.equal(second.plan.search, 'shipping');
+  assert.equal(second.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, first);
+  verifyKnowledgeQueryResultV5(image, second);
+});
+
+test('V5 queries read a plan object once and fail closed when it cannot be read', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['refund policy', 'shipping policy'].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const base = parseKnowledgeQueryV5('FROM chunk SEARCH "refund"');
+  const expected = queryKnowledgeImageV5(image, base);
+
+  let reads = 0;
+  const changing = Object.defineProperty({ ...base }, 'search', {
+    enumerable: true,
+    get: () => (reads++ === 0 ? 'refund' : 'shipping'),
+  });
+  const result = queryKnowledgeImageV5(image, changing);
+  assert.equal(reads, 1);
+  assert.deepEqual(result, expected);
+  verifyKnowledgeQueryResultV5(image, result);
+
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+  const looped = { ...base };
+  looped.extra = looped;
+  for (const [name, plan] of [
+    ['plan', revoked({ ...base })],
+    ['filters', { ...base, filters: revoked([]) }],
+    ['filter', { ...base, filters: [revoked({})] }],
+    ['extra field', { ...base, extra: revoked({}) }],
+    ['sparse array', { ...base, extra: new Array(2 ** 32 - 1) }],
+    ['loop', looped],
+  ]) {
+    assert.throws(
+      () => queryKnowledgeImageV5(image, plan),
+      { name: 'Error', message: 'Malformed V5 query plan.' },
+      name
+    );
+  }
+
+  // The copy of a built-in must not pass as a plain object.
+  const index = createKnowledgeQueryIndexV5(image);
+  for (const builtIn of [
+    () => new Map(),
+    () => new Error('x'),
+    () => Promise.resolve(),
+    () => new WeakRef({}),
+    () => new FinalizationRegistry(() => {}),
+  ]) {
+    for (const prototype of [null, Object.prototype]) {
+      const strip = (fields) =>
+        Object.setPrototypeOf(Object.assign(builtIn(), fields), prototype);
+      const filter = { field: 'kind', op: '=', value: 'chunk' };
+      for (const plan of [strip(base), { ...base, filters: [strip(filter)] }]) {
+        for (const given of [undefined, index]) {
+          assert.throws(() => queryKnowledgeImageV5(image, plan, given), {
+            message: 'Malformed V5 query plan.',
+          });
+        }
+      }
+    }
+  }
+
+  // Bytes are found by their internal slot: a prototype alone is not enough.
+  const extra = new Uint8Array([1, 2]);
+  const withBytes = queryKnowledgeImageV5(image, { ...base, extra });
+  extra[0] = 9;
+  assert.deepEqual(withBytes.plan.extra, new Uint8Array([1, 2]));
+  verifyKnowledgeQueryResultV5(image, withBytes);
+  assert.throws(
+    () =>
+      queryKnowledgeImageV5(image, {
+        ...base,
+        extra: Object.create(Uint8Array.prototype),
+      }),
+    /Unsupported V5 CBOR value/
   );
 });
 
