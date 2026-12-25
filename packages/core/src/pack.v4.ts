@@ -1,3 +1,4 @@
+import { toOffsetLexicalPostings } from './compression/vqf1/lexical_postings.js';
 import type { Pack, PackChunk } from './pack.runtime.js';
 import type { BuildInputDoc } from './builder.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
@@ -35,7 +36,7 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const sections: Section[] = [
     { name: 'metadata', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify({ ...pack.meta, version: 4, format: 'v4' })) },
     { name: 'lexicon', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify([...pack.lexicon.entries()])) },
-    { name: 'postings', schema: 1, encoding: 'raw', required: true, capabilities: [], bytes: u32Bytes(pack.postings) },
+    { name: 'postings', schema: 1, encoding: 'raw', required: true, capabilities: [], bytes: u32Bytes(toOffsetLexicalPostings(pack.postings, { offsetBlockIds: (pack.meta.version ?? 1) >= 3 })) },
     { name: 'chunks', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(pack.blocks.map((text, i) => analyzeChunk(text, i, pack)))) },
     { name: 'manifest', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(manifest)) },
   ];
