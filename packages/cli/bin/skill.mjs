@@ -981,6 +981,91 @@ const ARCHIVE_SECTIONS = [
 ];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isArrayBufferLike(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // Not an ArrayBuffer; check SharedArrayBuffer below.
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function toArchiveBuffer(value, label) {
+  const invalid = () =>
+    new TypeError(
+      `SKILL_PIN: ${label} must be a non-detached Uint8Array or ArrayBuffer.`
+    );
+  if (
+    TYPED_ARRAY_TO_STRING_TAG &&
+    TYPED_ARRAY_BUFFER &&
+    TYPED_ARRAY_BYTE_OFFSET &&
+    TYPED_ARRAY_BYTE_LENGTH &&
+    TYPED_ARRAY_TO_STRING_TAG.call(value) === 'Uint8Array'
+  ) {
+    let buffer;
+    let byteOffset;
+    let byteLength;
+    try {
+      buffer = TYPED_ARRAY_BUFFER.call(value);
+      byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value);
+      byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value);
+      // DataView throws on detached ArrayBuffers on Node 20/22 without ArrayBuffer.prototype.detached.
+      new DataView(buffer);
+    } catch {
+      throw invalid();
+    }
+    return Buffer.from(buffer, byteOffset, byteLength);
+  }
+  if (isArrayBufferLike(value)) {
+    try {
+      new DataView(value);
+      return Buffer.from(value);
+    } catch {
+      throw invalid();
+    }
+  }
+  throw invalid();
+}
+
 function resolveSkillRegistry(requested, stored) {
   const storedUrl = normalizeRegistryUrl(stored);
   if (!requested) return storedUrl;
@@ -994,11 +1079,22 @@ function resolveSkillRegistry(requested, stored) {
 }
 
 export function encodeSkillArchive(pack) {
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  const manifestBytes = toArchiveBuffer(pack.manifestBytes, 'manifestBytes');
+  const skillBytes = toArchiveBuffer(pack.skillBytes, 'skillBytes');
+  const policyBytes = toArchiveBuffer(pack.policyBytes, 'policyBytes');
+  const rawImageBytes = pack.imageBytes;
+  const imageBytes =
+    rawImageBytes === null || rawImageBytes === undefined
+      ? Buffer.alloc(0)
+      : toArchiveBuffer(rawImageBytes, 'imageBytes');
   const sections = [
-    ['manifest.json', Buffer.from(pack.manifestBytes)],
-    ['SKILL.md', Buffer.from(pack.skillBytes)],
-    ['policy.json', Buffer.from(pack.policyBytes)],
-    ['knowledge.v5', Buffer.from(pack.imageBytes ?? Buffer.alloc(0))],
+    ['manifest.json', manifestBytes],
+    ['SKILL.md', skillBytes],
+    ['policy.json', policyBytes],
+    ['knowledge.v5', imageBytes],
   ];
   const parts = [Buffer.from(`${SKILL_ARCHIVE_FORMAT}\n`)];
   for (const [name, bytes] of sections) {
@@ -1009,7 +1105,7 @@ export function encodeSkillArchive(pack) {
 }
 
 export function decodeSkillArchive(bytes) {
-  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  const buffer = toArchiveBuffer(bytes, 'archiveBytes');
   let offset = 0;
   const header = readArchiveLine(buffer, offset);
   offset = header.next;
