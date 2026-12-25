@@ -17,11 +17,13 @@ export function normalizeMemoryLabel(label: string): string {
     .replace(/\.{2,}/g, '.')
     .replace(/^\.|\.$/g, '');
 
+  // NFKD splits a Hangul syllable into its letters, so join them again.
   return dotted
     .split('.')
     .map((segment) => segment.trim())
     .filter(Boolean)
-    .join('.');
+    .join('.')
+    .normalize('NFC');
 }
 
 // Order by UTF-16 code units, the same order as Array.prototype.sort() with no
