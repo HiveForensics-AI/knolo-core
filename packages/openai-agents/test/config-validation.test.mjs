@@ -79,3 +79,38 @@ test('loadKnoloOpenAIAgentsConfigFile fails closed on invalid UTF-8 bytes', asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// The MCP and box config loaders cap config files at 1 MiB before reading
+// them; this loader read the whole file unbounded, so an oversized (even
+// valid) config was loaded into memory and parsed.
+test('loadKnoloOpenAIAgentsConfigFile rejects oversized files and accepts UTF-8 BOM configs', async () => {
+  const dir = await mkdtemp(
+    path.join(os.tmpdir(), 'knolo-openai-agents-size-')
+  );
+  try {
+    const bigFile = path.join(dir, 'big.json');
+    await writeFile(
+      bigFile,
+      `${JSON.stringify(validConfig(dir))}${' '.repeat(1024 * 1024)}`,
+      'utf8'
+    );
+    await assert.rejects(
+      () => loadKnoloOpenAIAgentsConfigFile(bigFile),
+      /exceeds the maximum size limit/
+    );
+
+    const bomFile = path.join(dir, 'bom.json');
+    await writeFile(
+      bomFile,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(JSON.stringify(validConfig(dir)), 'utf8'),
+      ])
+    );
+    const loaded = await loadKnoloOpenAIAgentsConfigFile(bomFile);
+    assert.equal(loaded.agentId, 'mcp');
+    assert.equal(loaded.mounts[0].id, 'docs');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
