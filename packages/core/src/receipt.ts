@@ -89,7 +89,7 @@ export function queryWithReceipt(
     decision,
     reasons,
   };
-  const replayHash = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
+  const replayHash = hashText(JSON.stringify(partial));
   return {
     hits: result.hits,
     receipt: { ...partial, replayHash, verified: true },
@@ -184,11 +184,81 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
     }
   }
   const { replayHash, verified, ...partial } = receipt;
-  const expected = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
-  if (!own(receipt, 'replayHash') || replayHash !== expected) {
+  const text = JSON.stringify(partial);
+  if (
+    !own(receipt, 'replayHash') ||
+    (replayHash !== hashText(text) &&
+      replayHash !==
+        hashText(
+          JSON.stringify(inWrittenOrder(JSON.parse(text), RECEIPT_KEYS))
+        ))
+  ) {
     throw new Error('Receipt replay hash mismatch.');
   }
   void verified;
+}
+
+function hashText(text: string): string {
+  return `sha256-${sha256Hex(getTextEncoder().encode(text))}`;
+}
+
+type KeyOrder = { keys: string[]; nested?: Record<string, KeyOrder> };
+
+// The order in which queryWithReceipt writes the keys. Keys that are not listed
+// come first and are sorted, as createRetrievalPlan does it.
+const RECEIPT_KEYS: KeyOrder = {
+  keys: [
+    'version',
+    'packDigest',
+    'manifestDigest',
+    'engine',
+    'analyzer',
+    'normalizedQuery',
+    'plan',
+    'hits',
+    'answerability',
+    'decision',
+    'reasons',
+  ],
+  nested: {
+    plan: { keys: ['planHash'] },
+    hits: {
+      keys: [
+        'blockId',
+        'score',
+        'source',
+        'namespace',
+        'lexicalScore',
+        'semanticScore',
+        'blendedScore',
+        'sourceDigest',
+        'spans',
+      ],
+      nested: {
+        spans: { keys: ['blockId', 'source', 'start', 'end', 'text'] },
+      },
+    },
+  },
+};
+
+// The replay hash covers the JSON text of the receipt. A store that keeps the
+// values but not the key order (PostgreSQL jsonb, a sorted JSON writer) changes
+// that text, so put the keys back. An added, changed, or missing field still
+// gives another text.
+function inWrittenOrder(value: unknown, order: KeyOrder): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => inWrittenOrder(item, order));
+  }
+  if (!value || typeof value !== 'object') return value;
+  const { keys, nested = {} } = order;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => keys.indexOf(a) - keys.indexOf(b) || (a < b ? -1 : 1))
+      .map(([key, item]) => [
+        key,
+        inWrittenOrder(item, own(nested, key) ? nested[key] : { keys: [] }),
+      ])
+  );
 }
 
 function own(value: object, key: string | number): boolean {
