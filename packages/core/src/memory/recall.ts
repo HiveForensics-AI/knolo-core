@@ -114,7 +114,16 @@ export function recall(
       ? rawTopK
       : 10;
   const visibleHits = hasQuery ? hits.filter((hit) => hit.score > 0) : hits;
-  return visibleHits.slice(0, topK);
+  const selected = visibleHits.slice(0, topK);
+  // scoreMemory creates a new hit, but its nested arrays still belong to the
+  // caller. Detach only the results that cross the public API boundary.
+  for (const hit of selected) {
+    if (Array.isArray(hit.labels)) hit.labels = [...hit.labels];
+    if (Array.isArray(hit.links)) {
+      hit.links = hit.links.map((link) => ({ ...link }));
+    }
+  }
+  return selected;
 }
 
 function passesFilters(
