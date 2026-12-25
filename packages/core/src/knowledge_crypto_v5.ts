@@ -41,6 +41,7 @@ import {
   type KnowledgeRunAuthorityVerificationV1,
 } from './knowledge_run_authority_v5.js';
 import type { KnowledgeRunV1 } from './knowledge_run_v5.js';
+import { ED25519_UNSUPPORTED, isUnsupportedAlgorithm } from './utils/ed25519_support.js';
 import {
   acceptKnowledgeExchangeTransferV1,
   exchangeDecisionPayloadV1,
@@ -331,7 +332,8 @@ function makeEd25519VerifySignature(
     try {
       const publicKey = await subtle.importKey('raw', toOwnedArrayBuffer(snappedKey), { name: 'Ed25519' }, false, ['verify']);
       return await subtle.verify({ name: 'Ed25519' }, publicKey, toOwnedArrayBuffer(snappedSig), toOwnedArrayBuffer(snappedMsg));
-    } catch {
+    } catch (error) {
+      if (isUnsupportedAlgorithm(error)) throw new Error(ED25519_UNSUPPORTED);
       return false;
     }
   };
