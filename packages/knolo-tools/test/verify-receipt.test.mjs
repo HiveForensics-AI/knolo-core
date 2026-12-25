@@ -228,3 +228,90 @@ test('verifyReceipt rejects mismatched receiptId, forged version, non-string que
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('verifyReceipt rejects returned spans search cannot produce', async () => {
+  const { root, service } = await fixture();
+  try {
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    const entry = receipt.returned[0];
+    const impossible = [
+      // The same object returned twice for one hit.
+      [entry, entry],
+      // An empty span.
+      [{ ...entry, end: entry.start }],
+    ];
+    for (const returned of impossible) {
+      await writeFile(
+        receiptPath,
+        JSON.stringify(redigest({ ...receipt, returned }))
+      );
+      await assert.rejects(
+        service.verifyReceipt(receiptId),
+        (error) =>
+          error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyReceipt rejects a returned span beyond any excerpt limit', async () => {
+  const image = createKnowledgeImageV5({
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(`refunds ${'x'.repeat(70_000)}`),
+        meta: {},
+      },
+    ],
+  });
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
+  try {
+    const imagePath = path.join(root, 'support.v5');
+    const policyPath = path.join(root, 'policy.json');
+    await writeFile(imagePath, image.bytes);
+    await writeFile(policyPath, JSON.stringify(policy));
+    const service = await KnoloOpenClawService.create({
+      mounts: [
+        {
+          id: 'support',
+          path: imagePath,
+          sha256: createHash('sha256').update(image.bytes).digest('hex'),
+          stateRoot: image.stateRoot,
+          policyPath,
+          agents: ['support-agent'],
+          principal,
+        },
+      ],
+      auditDir: path.join(root, 'audit'),
+    });
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'refunds'
+    );
+    assert.ok(receipt.returned[0].end <= 1600);
+    await writeFile(
+      receiptPath,
+      JSON.stringify(
+        redigest({
+          ...receipt,
+          returned: [{ ...receipt.returned[0], end: 70_000 }],
+        })
+      )
+    );
+    await assert.rejects(
+      service.verifyReceipt(receiptId),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
