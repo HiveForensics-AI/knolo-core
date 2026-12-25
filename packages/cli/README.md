@@ -380,6 +380,20 @@ These commands stay local-first:
 - Controller-only pack mutation; 2 MiB pack limit
 - Pack state survives canister upgrades
 
+### Check the Pack in CI
+
+When the pack is in Git, a change of the docs without a new build is easy to
+miss. `knolo build --check` writes nothing. It fails when the pack is not the
+one that `knolo build` would write, and lists the files that differ:
+
+```yaml
+- uses: actions/checkout@v5
+- run: npx @knolo/cli@<version> build --check
+```
+
+Use the CLI version that built the pack. Another version can write other bytes
+for the same files.
+
 ---
 
 ## 📁 Expected Project Structure

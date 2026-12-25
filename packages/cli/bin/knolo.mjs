@@ -297,7 +297,8 @@ ${describeRegistryListPages('packs')}
     publish:
       'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--allow-private] [--allow-findings] [--json] [--registry <url>]\n\nA V5 image is checked locally before the account request. A finding stops the publish unless --allow-findings is set. Memory and transcripts need --allow-private. The override is printed. Uses the stored dashboard token as Authorization: Bearer kno_…. Hub issues a public Blob PUT grant; the CLI never needs PACKS_READ_WRITE_TOKEN.\nUploads go to the grant URL without the kno_ token. Complete sends the public Blob URL, then Hub verifies before release.\n--category is repeatable, from 1 to 3 of coding, math, science, news, business, security, writing, general. A new pack needs at least one. --private releases an owner-only pack on a Business or Enterprise plan. The success text omits the Blob URL.',
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
-    build: 'Usage: knolo build',
+    build:
+      'Usage: knolo build [--check]\n\n--check writes nothing. It builds the pack in memory and fails when the file on disk is a different one, with a list of the files that changed. Use it in CI when the pack is in Git.',
     query:
       'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
@@ -799,7 +800,7 @@ async function collectSourceFiles(sources) {
   return files;
 }
 
-async function buildFromConfig(core, { silent = false } = {}) {
+async function buildFromConfig(core, { silent = false, check = false } = {}) {
   const start = Date.now();
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
@@ -810,6 +811,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
+  if (check) return await checkBuild(core, bytes, outPath, docs.length);
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
 
@@ -822,8 +824,45 @@ async function buildFromConfig(core, { silent = false } = {}) {
   return { config, outPath };
 }
 
-async function cmdBuild(core) {
-  await buildFromConfig(core);
+async function checkBuild(core, bytes, packPath, fileCount) {
+  const shown = path.relative(process.cwd(), packPath);
+  const fix = 'Run "knolo build" to update it.';
+  if (!existsSync(packPath))
+    throw createError(`${shown} does not exist. ${fix}`);
+
+  const current = readFileSync(packPath);
+  if (current.equals(bytes)) {
+    console.log(`✔ ${shown} is up to date (${fileCount} files)`);
+    return;
+  }
+  let pack;
+  try {
+    pack = await mountPackFromBytes(core, Uint8Array.from(current));
+  } catch (error) {
+    throw createError(
+      `${shown} is not a pack that can be read: ${error.message} ${fix}`
+    );
+  }
+  const { describeChanges } = await import('./build-check.mjs');
+  const changes = describeChanges(pack, await mountPackFromBytes(core, bytes));
+  if (changes.length === 0)
+    throw createError(
+      `${shown} has the same files, but this version of knolo writes other bytes. ${fix}`
+    );
+  for (const change of changes) console.log(change);
+  throw createError(`${shown} does not match its files. ${fix}`);
+}
+
+async function cmdBuild(core, args) {
+  for (const arg of args) {
+    if (arg === '--check') continue;
+    throw createError(
+      arg.startsWith('-')
+        ? `Unknown flag for build: ${arg}`
+        : `knolo build takes no file. Name the sources in ${CONFIG_FILE}.`
+    );
+  }
+  await buildFromConfig(core, { check: args.includes('--check') });
 }
 
 async function collectNamedFiles(sourceName, inputPath) {
@@ -2222,7 +2261,7 @@ async function main() {
       if (command === 'yank') return await runHubYank(commandArgs);
 
       const core = await loadCore();
-      if (command === 'build') return await cmdBuild(core);
+      if (command === 'build') return await cmdBuild(core, commandArgs);
       if (command === 'query') return await cmdQuery(core, commandArgs);
       if (command === 'inspect') return await cmdInspect(core, commandArgs);
       if (command === 'migrate') return await cmdMigrate(core, commandArgs);
