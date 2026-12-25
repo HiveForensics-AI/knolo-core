@@ -159,8 +159,9 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
   ) {
     throw new TypeError('mountPack options must be a plain object with src.');
   }
-  const buf = await resolveToBuffer(opts.src);
-  return mountPackFromBuffer(buf);
+  const src = opts.src;
+  const buf = await resolveToBuffer(src);
+  return withPackSource(src, () => mountPackFromBuffer(buf));
 }
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
@@ -184,7 +185,7 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
           'mountPack src path or URL must be a non-empty string without NUL bytes.'
         );
       }
-      const data = await readFile(filePath);
+      const data = await withPackSource(src, () => readFile(filePath));
       return data.buffer.slice(
         data.byteOffset,
         data.byteOffset + data.byteLength
@@ -205,14 +206,18 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
     if (parsed.username || parsed.password) {
       throw new Error('mountPack URL must not include embedded credentials.');
     }
-    const res = await fetch(src);
+    const res = await withPackSource(src, () => fetch(src));
     if (!res.ok) {
       const status = res.statusText
         ? `${res.status} ${res.statusText}`
         : String(res.status);
-      throw new Error(`Failed to fetch pack: HTTP ${status}.`);
+      throw new Error(
+        `Failed to fetch pack: HTTP ${status}. The address is ${packSourceName(src)}.`
+      );
     }
-    return copyBinaryToArrayBuffer(await res.arrayBuffer());
+    return copyBinaryToArrayBuffer(
+      await withPackSource(src, () => res.arrayBuffer())
+    );
   }
   return copyBinaryToArrayBuffer(src);
 }
@@ -228,4 +233,46 @@ function isLikelyLocalPath(value: string): boolean {
   if (/^[A-Za-z]:(?!\/\/)/.test(value)) return true;
   if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(value)) return false;
   return true;
+}
+
+/**
+ * Runs one step of opening a pack. An app often has several packs, and neither
+ * the decoder nor `fetch` says which one it was working on, so an error of the
+ * step also names the file or the address.
+ */
+async function withPackSource<T>(
+  src: MountOptions['src'],
+  step: () => T | Promise<T>
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    throw typeof src === 'string' ? packSourceError(error, src) : error;
+  }
+}
+
+function packSourceError(error: unknown, src: string): unknown {
+  try {
+    if (!(error instanceof Error)) return error;
+    const { code, path } = error as NodeJS.ErrnoException;
+    // An error about a file that cannot be opened names the file already.
+    if (typeof path === 'string') return error;
+    const named = new Error(
+      `${error.message.replace(/\.?$/, '.')} The pack could not be opened from ${packSourceName(src)}.`
+    );
+    Object.defineProperty(named, 'cause', { configurable: true, value: error });
+    return typeof code === 'string' ? Object.assign(named, { code }) : named;
+  } catch {
+    return error;
+  }
+}
+
+/** The path as it was given, or the address without its query and hash. */
+function packSourceName(src: string): string {
+  if (isLikelyLocalPath(src)) return src;
+  if (/^file:\//i.test(src)) return src.replace(/[?#].*$/s, '');
+  const url = new URL(src);
+  url.search = '';
+  url.hash = '';
+  return url.href;
 }
