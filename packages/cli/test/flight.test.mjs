@@ -224,6 +224,30 @@ test('synthetic format fixtures lock their image roots', () => {
   }
 });
 
+test('an agent can mount a flight image with the policy in the docs', () => {
+  const docs = readFileSync(path.join(fixture, '../../docs/flight/README.md'), 'utf8');
+  const policy = docs.match(/`flight\.policy\.json`:\s+```json\r?\n([\s\S]*?)```/);
+  assert.ok(policy, 'the docs show no policy file');
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-mount-'));
+  try {
+    for (const name of ['events.json', 'sample.log']) writeFileSync(path.join(dir, name), readFileSync(path.join(fixture, name)));
+    writeFileSync(path.join(dir, 'flight.policy.json'), policy[1]);
+    const ingested = run(['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'flight.knolo'], dir);
+    assert.equal(ingested.status, 0, ingested.stderr || ingested.stdout);
+    const digest = createHash('sha256').update(readFileSync(path.join(dir, 'flight.knolo'))).digest('hex');
+    const added = run(
+      ['mount', 'add', `sha256:${digest}`, '--path', 'flight.knolo', '--policy', 'flight.policy.json', '--config', 'knolo-mcp.json', '--audit-dir', 'audit', '--id', 'flight'],
+      dir
+    );
+    // mount add needs a policy that matches the image and that lets one
+    // principal both query and read chunks, as knolo_search and knolo_get do.
+    assert.equal(added.status, 0, added.stderr || added.stdout);
+    assert.equal(JSON.parse(added.stdout).principal, 'flight:reader');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('verify-log matches the sample and refuses a flipped log or a non-flight image', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-verify-'));
   try {

@@ -1,4 +1,4 @@
 {
-  "flightStateRoot": "sha256-2513890f21686f2393519faa4f037becc7c11786daf4b2ba2703d17fdcb8fa29",
+  "flightStateRoot": "sha256-2d3ddbcd6e4b61246bb00beaa3f4d52c71159880ac8f5b98fb45f79cdaf36681",
   "note": "Synthetic rosbag2 fixture, not a flight recording. Recomputed by ingesting events.json with sample.mcap. A matching root means the image bytes were reproduced. It does not mean a flight was safe or compliant."
 }
