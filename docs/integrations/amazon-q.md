@@ -13,7 +13,7 @@ Add the `mcpServers.knolo` entry to `~/.aws/amazonq/mcp.json` (global) or
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -22,7 +22,7 @@ Add the `mcpServers.knolo` entry to `~/.aws/amazonq/mcp.json` (global) or
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Amazon Q Developer
-CLI uses. `@knolo/mcp@0.2.4` is the npm release. The server does not listen on
+CLI uses. `@knolo/mcp@0.2.6` is the npm release. The server does not listen on
 a port. There is no remote URL.
 
 A mount without a `kar` block exposes `knolo_search`, `knolo_get`,
