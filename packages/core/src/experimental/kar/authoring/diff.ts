@@ -18,6 +18,41 @@ export type CegDiff = {
   diagnostics: CegDiagnostic[];
 };
 
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function sameStringArray(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function sameRelation(left: Relation, right: Relation): boolean {
+  return (
+    left.id === right.id &&
+    left.from === right.from &&
+    left.relation === right.relation &&
+    left.to === right.to
+  );
+}
+
+function sameBinding(left: EvidenceBinding, right: EvidenceBinding): boolean {
+  return (
+    left.id === right.id &&
+    left.nodeId === right.nodeId &&
+    left.evidenceId === right.evidenceId &&
+    sameStringArray(left.requirements, right.requirements) &&
+    (left.authority ?? null) === (right.authority ?? null) &&
+    Boolean(left.unauthorized) === Boolean(right.unauthorized) &&
+    (left.validFrom ?? null) === (right.validFrom ?? null) &&
+    (left.validUntil ?? null) === (right.validUntil ?? null) &&
+    (left.provenance ?? null) === (right.provenance ?? null)
+  );
+}
+
 export function diffCegGraphs(beforeInput: unknown, afterInput: unknown): CegDiff {
   const before = graphOf(beforeInput);
   const after = graphOf(afterInput);
@@ -30,15 +65,23 @@ export function diffCegGraphs(beforeInput: unknown, afterInput: unknown): CegDif
   const afterRelations = new Map(after.relations.map((relation) => [relation.id, relation]));
   const beforeBindings = new Map(before.bindings.map((binding) => [binding.id, binding]));
   const afterBindings = new Map(after.bindings.map((binding) => [binding.id, binding]));
-  const removedBindings = [...beforeBindings.values()].filter((binding) => !afterBindings.has(binding.id));
-  const addedBindings = [...afterBindings.values()].filter((binding) => !beforeBindings.has(binding.id));
+  const removedBindings = [...beforeBindings.values()].filter((binding) => {
+    const other = afterBindings.get(binding.id);
+    return !other || !sameBinding(binding, other);
+  });
+  const addedBindings = [...afterBindings.values()].filter((binding) => {
+    const other = beforeBindings.get(binding.id);
+    return !other || !sameBinding(other, binding);
+  });
   const paired = pairBindings(removedBindings, addedBindings);
+  const beforeSemanticRoot = semanticRootOf(before);
+  const afterSemanticRoot = semanticRootOf(after);
   return {
     ok: true,
     semanticRoot: {
-      before: semanticRootOf(before),
-      after: semanticRootOf(after),
-      changed: semanticRootOf(before) !== semanticRootOf(after),
+      before: beforeSemanticRoot,
+      after: afterSemanticRoot,
+      changed: beforeSemanticRoot !== afterSemanticRoot,
     },
     knowledgeRoot: {
       before: before.knowledgeRoot,
@@ -50,8 +93,18 @@ export function diffCegGraphs(beforeInput: unknown, afterInput: unknown): CegDif
       removed: [...beforeNodes].filter((id) => !afterNodes.has(id)).sort(compareText),
     },
     relations: {
-      added: [...afterRelations.values()].filter((relation) => !beforeRelations.has(relation.id)).sort((left, right) => compareText(left.id, right.id)),
-      removed: [...beforeRelations.values()].filter((relation) => !afterRelations.has(relation.id)).sort((left, right) => compareText(left.id, right.id)),
+      added: [...afterRelations.values()]
+        .filter((relation) => {
+          const other = beforeRelations.get(relation.id);
+          return !other || !sameRelation(other, relation);
+        })
+        .sort((left, right) => compareText(left.id, right.id)),
+      removed: [...beforeRelations.values()]
+        .filter((relation) => {
+          const other = afterRelations.get(relation.id);
+          return !other || !sameRelation(relation, other);
+        })
+        .sort((left, right) => compareText(left.id, right.id)),
     },
     bindings: {
       added: addedBindings.sort((left, right) => compareText(left.id, right.id)),
@@ -64,20 +117,17 @@ export function diffCegGraphs(beforeInput: unknown, afterInput: unknown): CegDif
 }
 
 function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pick<Extract<CegDiff, { ok: true }>, 'authority' | 'validity' | 'requirements'> {
-  const addedBySlot = new Map<string, EvidenceBinding[]>();
-  for (const binding of added) {
-    const key = `${binding.nodeId}\0${binding.evidenceId}`;
-    const list = addedBySlot.get(key) ?? [];
-    list.push(binding);
-    addedBySlot.set(key, list);
-  }
+  const addedBySlot = bindingsBySlot(added);
+  // A slot pairs only one-to-one. Two removed bindings and one added binding on
+  // the same node and evidence are a merge, not a change of either binding.
+  const removedBySlot = bindingsBySlot(removed);
   const authority: Extract<CegDiff, { ok: true }>['authority'] = [];
   const validity: Extract<CegDiff, { ok: true }>['validity'] = [];
   const requirements: Extract<CegDiff, { ok: true }>['requirements'] = [];
   for (const before of removed) {
-    const key = `${before.nodeId}\0${before.evidenceId}`;
+    const key = slotKey(before);
     const candidates = addedBySlot.get(key) ?? [];
-    if (candidates.length !== 1) continue;
+    if (candidates.length !== 1 || removedBySlot.get(key)?.length !== 1) continue;
     const after = candidates[0];
     if (!after) continue;
     if ((before.authority ?? null) !== (after.authority ?? null)) {
@@ -100,22 +150,45 @@ function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pic
         after: { validFrom: after.validFrom ?? null, validUntil: after.validUntil ?? null },
       });
     }
-    if (before.requirements.join('\0') !== after.requirements.join('\0')) {
+    if (!sameStringArray(before.requirements, after.requirements)) {
       requirements.push({
         beforeId: before.id,
         afterId: after.id,
         nodeId: before.nodeId,
         evidenceId: before.evidenceId,
-        before: before.requirements,
-        after: after.requirements,
+        before: [...before.requirements],
+        after: [...after.requirements],
       });
     }
   }
   return { authority, validity, requirements };
 }
 
+function slotKey(binding: EvidenceBinding): string {
+  return JSON.stringify([binding.nodeId, binding.evidenceId]);
+}
+
+function bindingsBySlot(bindings: EvidenceBinding[]): Map<string, EvidenceBinding[]> {
+  const bySlot = new Map<string, EvidenceBinding[]>();
+  for (const binding of bindings) {
+    const key = slotKey(binding);
+    const list = bySlot.get(key) ?? [];
+    list.push(binding);
+    bySlot.set(key, list);
+  }
+  return bySlot;
+}
+
 function graphOf(value: unknown): Graph | null {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as { graph?: unknown };
-  return prepareGraph(record.graph ?? value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const hasGraph = hasOwn(record, 'graph');
+  const prepared = prepareGraph(hasGraph ? record.graph : value);
+  if (!prepared) return null;
+  if (hasGraph && hasOwn(record, 'knowledgeRoot')) {
+    if (typeof record.knowledgeRoot !== 'string' || record.knowledgeRoot !== prepared.knowledgeRoot) {
+      return null;
+    }
+  }
+  return prepared;
 }

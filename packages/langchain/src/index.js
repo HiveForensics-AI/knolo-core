@@ -17,7 +17,7 @@ export class KnoLoRetriever {
     this.pack = pack;
     this.imagePath = imagePath;
     this.image = image;
-    this.topK = topK;
+    this.topK = validateTopK(topK);
     this._packPromise = null;
     this._imagePromise = null;
   }
@@ -58,9 +58,10 @@ export class KnoLoRetriever {
   }
 
   async getRelevantDocuments(queryText) {
+    const topK = validateTopK(this.topK);
     if (this.image || this.imagePath) return this._getV5Documents(queryText);
     const pack = await this._getPack();
-    const hits = query(pack, queryText, { topK: this.topK });
+    const hits = query(pack, queryText, { topK });
     return hits.map(
       (hit) =>
         new Document({
@@ -76,11 +77,12 @@ export class KnoLoRetriever {
   }
 
   async _getV5Documents(queryText) {
+    const topK = validateTopK(this.topK);
     if (!queryText.trim()) return [];
     const image = await this._getImage();
     const result = queryKnowledgeImageV5(
       image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(Math.max(this.topK, 1), 1000)}`
+      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
     );
     const objects = new Map(image.objects.map((object) => [object.id, object]));
     return result.hits.map((hit) => {
@@ -104,6 +106,13 @@ export class KnoLoRetriever {
       });
     });
   }
+}
+
+function validateTopK(topK) {
+  if (typeof topK !== 'number' || !Number.isSafeInteger(topK) || topK < 1) {
+    throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
+  }
+  return topK;
 }
 
 function escapeEqlString(value) {

@@ -25,11 +25,12 @@ export type ExchangeConfig = {
 };
 
 const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 export function loadExchangeConfig(configPath: string): ExchangeConfig {
   const absolute = path.resolve(configPath);
   const raw = JSON.parse(
-    readFileSync(absolute, 'utf8').replace(/^\uFEFF/, '')
+    UTF8.decode(readFileSync(absolute)).replace(/^\uFEFF/, '')
   ) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('V5 exchange config must be a JSON object.');
@@ -78,7 +79,7 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     configPath: absolute,
     identity: {
       principal: asPrincipal(identity.principal, 'identity.principal'),
-      keyId: asString(identity.keyId, 'identity.keyId'),
+      keyId: asPrincipal(identity.keyId, 'identity.keyId'),
       privateKeyPath: resolveExisting(
         base,
         asString(identity.privateKeyPath, 'identity.privateKeyPath')
@@ -132,7 +133,7 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
       throw new Error(`V5 exchange peer ${name} url must be https.`);
     peers[name] = {
       principal,
-      keyId: asString(peer.keyId, `peers.${name}.keyId`),
+      keyId: asPrincipal(peer.keyId, `peers.${name}.keyId`),
       url: url.replace(/\/$/, ''),
     };
   }
@@ -162,7 +163,7 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
 }
 
 function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value)
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0'))
     throw new Error(`V5 exchange ${label} must be a string.`);
   return value;
 }
@@ -195,5 +196,12 @@ function isValidHttpsUrl(value: string): boolean {
   } catch {
     return false;
   }
-  return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  return (
+    parsed.protocol === 'https:' &&
+    parsed.hostname.length > 0 &&
+    parsed.username.length === 0 &&
+    parsed.password.length === 0 &&
+    parsed.search.length === 0 &&
+    parsed.hash.length === 0
+  );
 }

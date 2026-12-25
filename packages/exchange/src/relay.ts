@@ -42,7 +42,10 @@ export type RelayServer = {
 
 export function loadRelayConfig(configPath: string): RelayConfig {
   const absolute = path.resolve(configPath);
-  const raw = JSON.parse(readFileSync(absolute, 'utf8')) as unknown;
+  const text = new TextDecoder('utf-8', { fatal: true })
+    .decode(readFileSync(absolute))
+    .replace(/^\uFEFF/, '');
+  const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('V5 exchange relay config must be a JSON object.');
   }
@@ -653,8 +656,18 @@ function asString(value: unknown, label: string): string {
 }
 
 function asStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new Error(`V5 exchange relay ${label} must be an array of strings.`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, i) ||
+      typeof value[i] !== 'string'
+    ) {
+      throw new Error(
+        `V5 exchange relay ${label} must be an array of strings.`
+      );
+    }
   }
   return value as string[];
 }
@@ -663,6 +676,7 @@ function asNonNegative(value: unknown, label: string, minimum: number): number {
   if (
     typeof value !== 'number' ||
     !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
     value < minimum
   ) {
     throw new Error(
