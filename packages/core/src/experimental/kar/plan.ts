@@ -1,5 +1,6 @@
 import { floorMicros } from './cover.js';
 import { isFrontier } from './graph.js';
+import { memberPath } from './problem_text.js';
 import {
   FRONTIERS,
   PROFILES,
@@ -239,26 +240,35 @@ function stringList(value: unknown): string[] | null {
   return out;
 }
 
+const PLAN_FIELDS = [
+  'version',
+  'anchor',
+  'frontierMap',
+  'depth',
+  'cardinalityBound',
+  'coverageMode',
+  'requirements',
+  'floors',
+  'profile',
+  'asOf',
+  'minAuthority',
+  'bounds',
+  'lexical',
+] as const;
+
+const BOUND_NAMES = [
+  'maxAnchorNodes',
+  'maxClosureNodes',
+  'maxClosureEdges',
+  'maxFrontierEvidence',
+  'maxRequirementsPerFrontier',
+  'maxEvidenceBindings',
+  'maxCoverVisits',
+] as const;
+
 export function validatePlan(input: unknown): Plan | null {
   if (!isRecord(input)) return null;
-  if (
-    !onlyKeys(input, [
-      'version',
-      'anchor',
-      'frontierMap',
-      'depth',
-      'cardinalityBound',
-      'coverageMode',
-      'requirements',
-      'floors',
-      'profile',
-      'asOf',
-      'minAuthority',
-      'bounds',
-      'lexical',
-    ])
-  )
-    return null;
+  if (!onlyKeys(input, PLAN_FIELDS)) return null;
   if (ownField(input, 'version') !== 1) return null;
   const depth = ownField(input, 'depth');
   if (!integer(depth) || depth < 0) return null;
@@ -388,18 +398,9 @@ function validateFloors(input: unknown): Record<Frontier, string> | null {
 
 function validateBounds(input: unknown): Bounds | null {
   if (!isRecord(input)) return null;
-  const names = [
-    'maxAnchorNodes',
-    'maxClosureNodes',
-    'maxClosureEdges',
-    'maxFrontierEvidence',
-    'maxRequirementsPerFrontier',
-    'maxEvidenceBindings',
-    'maxCoverVisits',
-  ] as const;
-  if (!onlyKeys(input, names)) return null;
+  if (!onlyKeys(input, BOUND_NAMES)) return null;
   const bounds = {} as Bounds;
-  for (const name of names) {
+  for (const name of BOUND_NAMES) {
     const value = ownField(input, name);
     if (!integer(value) || value < 0) return null;
     bounds[name] = value;
@@ -426,4 +427,266 @@ function validateLexical(input: unknown): Plan['lexical'] | null | undefined {
   }
   if (rawIds.length !== len) return undefined;
   return { frontier, evidenceIds };
+}
+
+export type PlanProblem = { path: string; message: string };
+
+const MAX_PLAN_PROBLEMS = 20;
+
+/**
+ * Names the fields that keep a value from being a KAR plan. validatePlan
+ * decides; this only finds the words, so an empty list does not mean valid.
+ */
+export function describePlanProblems(input: unknown): PlanProblem[] {
+  const problems: PlanProblem[] = [];
+  try {
+    collectPlanProblems(input, (path, message) => {
+      problems.push({ path, message });
+      if (problems.length === MAX_PLAN_PROBLEMS) throw new Error('enough');
+    });
+  } catch {
+    // The list is full, or a field cannot be read. The plan is refused already.
+  }
+  return problems;
+}
+
+/** `report` throws when the list is full, so a long list ends the walk. */
+function collectPlanProblems(
+  plan: unknown,
+  report: (path: string, message: string) => void
+): void {
+  /** Reads a field once, and reports it when `accepts` refuses the value. */
+  function read(
+    record: Record<string, unknown>,
+    prefix: string,
+    name: string,
+    accepts: (value: unknown) => boolean,
+    expected: string
+  ): unknown {
+    const path = `${prefix}${name}`;
+    const value = ownField(record, name);
+    if (!accepts(value)) {
+      const missing = value === undefined ? 'is missing. It ' : '';
+      report(path, `${path} ${missing}must be ${expected}.`);
+    }
+    return value;
+  }
+  function refuseOthers(
+    record: Record<string, unknown>,
+    prefix: string,
+    names: readonly string[]
+  ): void {
+    for (const key of Object.keys(record)) {
+      if (names.includes(key)) continue;
+      const path = memberPath(prefix.slice(0, -1), key);
+      report(path, `${path} is not a field of a KAR plan.`);
+    }
+  }
+  const isCount = (value: unknown) => integer(value) && value >= 0;
+  const isText = (value: unknown) =>
+    typeof value === 'string' && value.length > 0;
+  const isTextList = (value: unknown) => {
+    if (!Array.isArray(value)) return false;
+    // Not every(), which skips holes, and not Array.from(), which fills them.
+    const length = value.length;
+    for (let index = 0; index < length; index += 1)
+      if (value.length !== length || !isText(value[index])) return false;
+    return true;
+  };
+  const count = `a whole number from 0 to ${Number.MAX_SAFE_INTEGER}`;
+  const eachFrontier = `for each of ${FRONTIERS.join(', ')}`;
+
+  if (!isRecord(plan)) {
+    report('', 'A KAR plan must be a plain object.');
+    return;
+  }
+  refuseOthers(plan, '', PLAN_FIELDS);
+  read(plan, '', 'version', (value) => value === 1, '1');
+
+  const anchor = read(plan, '', 'anchor', isRecord, 'an object with a mode');
+  if (isRecord(anchor)) {
+    const mode = read(
+      anchor,
+      'anchor.',
+      'mode',
+      (value) => value === 'supplied' || value === 'recompute',
+      '"supplied" or "recompute"'
+    );
+    if (mode === 'recompute') {
+      refuseOthers(anchor, 'anchor.', ['mode', 'procedure']);
+      read(
+        anchor,
+        'anchor.',
+        'procedure',
+        (value) => value === 'member-id-v1',
+        '"member-id-v1"'
+      );
+    } else if (mode === 'supplied') {
+      refuseOthers(anchor, 'anchor.', ['mode', 'witness']);
+      const row = 'an object with a nodeId';
+      const witness = read(
+        anchor,
+        'anchor.',
+        'witness',
+        Array.isArray,
+        `a list, and each entry ${row}`
+      );
+      const length = Array.isArray(witness) ? witness.length : 0;
+      for (let index = 0; index < length; index += 1) {
+        const path = `anchor.witness[${index}]`;
+        const item: unknown = (witness as unknown[])[index];
+        // isRecord() is slow, and validatePlan may not have come this far.
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          report(path, `${path} must be ${row}.`);
+          continue;
+        }
+        const entry = item as Record<string, unknown>;
+        refuseOthers(entry, `${path}.`, ['nodeId', 'queryTerm']);
+        read(entry, `${path}.`, 'nodeId', isText, 'a non-empty string');
+        read(
+          entry,
+          `${path}.`,
+          'queryTerm',
+          (value) => value === undefined || typeof value === 'string',
+          'a string'
+        );
+      }
+    }
+  }
+
+  const frontierMap = read(
+    plan,
+    '',
+    'frontierMap',
+    isRecord,
+    'an object from relation names to frontiers'
+  );
+  if (isRecord(frontierMap)) {
+    for (const [symbol, label] of Object.entries(frontierMap)) {
+      const path = memberPath('frontierMap', symbol);
+      if (symbol.length === 0) {
+        report('frontierMap', 'frontierMap has an empty relation name.');
+      } else if (!isFrontier(label)) {
+        report(path, `${path} must be one of ${FRONTIERS.join(', ')}.`);
+      }
+    }
+  }
+
+  read(plan, '', 'depth', isCount, count);
+  read(plan, '', 'cardinalityBound', isCount, count);
+  read(
+    plan,
+    '',
+    'coverageMode',
+    (value) => value === 'requirements' || value === 'nonempty',
+    '"requirements" or "nonempty"'
+  );
+
+  const requirements = read(
+    plan,
+    '',
+    'requirements',
+    isRecord,
+    `an object with a list ${eachFrontier}`
+  );
+  const lengths = new Map<Frontier, number>();
+  if (isRecord(requirements)) {
+    refuseOthers(requirements, 'requirements.', FRONTIERS);
+    for (const frontier of FRONTIERS) {
+      const list = read(
+        requirements,
+        'requirements.',
+        frontier,
+        (value) => stringList(value) !== null,
+        'a list of non-empty strings without duplicates'
+      );
+      if (Array.isArray(list)) lengths.set(frontier, list.length);
+    }
+  }
+
+  const floor = 'a decimal string such as "1" or "0.5"';
+  const floors = read(
+    plan,
+    '',
+    'floors',
+    isRecord,
+    `an object with ${floor} ${eachFrontier}`
+  );
+  if (isRecord(floors)) {
+    refuseOthers(floors, 'floors.', FRONTIERS);
+    for (const frontier of FRONTIERS) {
+      read(
+        floors,
+        'floors.',
+        frontier,
+        (value) => typeof value === 'string' && floorMicros(value) !== null,
+        `${floor}, with at most 6 decimals`
+      );
+    }
+  }
+
+  read(
+    plan,
+    '',
+    'profile',
+    (value) => (PROFILES as readonly unknown[]).includes(value),
+    `one of ${PROFILES.join(', ')}`
+  );
+  read(
+    plan,
+    '',
+    'asOf',
+    (value) => typeof value === 'string' && isValidCalendarDate(value),
+    'a calendar date as YYYY-MM-DD'
+  );
+  read(
+    plan,
+    '',
+    'minAuthority',
+    (value) => value === null || integer(value),
+    `a whole number from -${Number.MAX_SAFE_INTEGER} to ${Number.MAX_SAFE_INTEGER}, or null`
+  );
+
+  const bounds = read(plan, '', 'bounds', isRecord, 'an object with the caps');
+  if (isRecord(bounds)) {
+    refuseOthers(bounds, 'bounds.', BOUND_NAMES);
+    for (const name of BOUND_NAMES) {
+      const cap = read(bounds, 'bounds.', name, isCount, count);
+      if (name !== 'maxRequirementsPerFrontier' || !integer(cap) || cap < 0)
+        continue;
+      for (const [frontier, length] of lengths) {
+        if (length <= cap) continue;
+        const path = `requirements.${frontier}`;
+        report(
+          path,
+          `${path} has ${length} entries, and bounds.${name} is ${cap}.`
+        );
+      }
+    }
+  }
+
+  const lexical = read(
+    plan,
+    '',
+    'lexical',
+    (value) => value === null || isRecord(value),
+    'null, or an object with frontier and evidenceIds'
+  );
+  if (isRecord(lexical)) {
+    refuseOthers(lexical, 'lexical.', ['frontier', 'evidenceIds']);
+    read(
+      lexical,
+      'lexical.',
+      'frontier',
+      isFrontier,
+      `one of ${FRONTIERS.join(', ')}`
+    );
+    read(
+      lexical,
+      'lexical.',
+      'evidenceIds',
+      isTextList,
+      'a list of non-empty strings'
+    );
+  }
 }

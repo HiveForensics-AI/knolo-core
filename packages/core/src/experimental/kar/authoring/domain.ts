@@ -1,5 +1,5 @@
 import { canonicalize, digest } from '../canonicalize.js';
-import { validatePlan } from '../plan.js';
+import { describePlanProblems, validatePlan } from '../plan.js';
 import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import { cegNodeId } from './ids.js';
 
@@ -253,21 +253,22 @@ function canonicalRule(rule: DomainRule): unknown {
 }
 
 function planFromTemplate(template: Record<string, unknown>, _path: string): ReturnType<typeof validatePlan> {
+  return validatePlan(planInputOf(template));
+}
+
+function planInputOf(template: Record<string, unknown>): Record<string, unknown> | null {
   if (!isRecord(template.anchor)) return null;
   let anchor: unknown;
   if (template.anchor.mode === 'recompute') {
     anchor = { mode: 'recompute', procedure: template.anchor.procedure };
   } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string' && template.anchor.concept.length > 0) {
-    const witness: { nodeId: string; queryTerm?: string } = { nodeId: cegNodeId(template.anchor.concept) };
-    if (template.anchor.queryTerm !== undefined) {
-      if (typeof template.anchor.queryTerm !== 'string') return null;
-      witness.queryTerm = template.anchor.queryTerm;
-    }
+    const witness: { nodeId: string; queryTerm?: unknown } = { nodeId: cegNodeId(template.anchor.concept) };
+    if (template.anchor.queryTerm !== undefined) witness.queryTerm = template.anchor.queryTerm;
     anchor = { mode: 'supplied', witness: [witness] };
   } else {
     return null;
   }
-  return validatePlan({ ...template, anchor });
+  return { ...template, anchor };
 }
 
 function conceptKindsOf(value: unknown, diagnostics: CegDiagnostic[]): DomainConceptKind[] | null {
@@ -641,8 +642,12 @@ function plansOf(value: unknown, concepts: DomainConcept[] | null, diagnostics: 
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}.anchor`, 'Supplied anchor concept is not in the registry.'));
       continue;
     }
-    if (!planFromTemplate(template, `planTemplates.${name}`)) {
-      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, 'Plan template does not instantiate a frozen KAR plan.'));
+    const planInput = planInputOf(template);
+    if (!validatePlan(planInput)) {
+      const [problem] = describePlanProblems(planInput ?? template);
+      // A template names one concept where the plan has a witness list.
+      const reason = problem ? ` ${problem.message.replace('anchor.witness[0].', 'anchor.')}` : '';
+      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template does not instantiate a frozen KAR plan.${reason}`));
       continue;
     }
     templates[name] = template;
