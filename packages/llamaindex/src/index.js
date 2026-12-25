@@ -122,7 +122,18 @@ export class KnoLoRetriever {
 }
 
 function isPlainRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    // A stripped Error retains its built-in brand. Do not let a custom tag mask it.
+    return (
+      !(Symbol.toStringTag in value) &&
+      Object.prototype.toString.call(value) === '[object Object]'
+    );
+  } catch {
+    // Even Array.isArray throws on a revoked proxy.
+    return false;
+  }
 }
 
 function ownProperty(record, key) {

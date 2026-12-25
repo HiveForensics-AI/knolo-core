@@ -275,3 +275,29 @@ test('KnoLoRetriever fails closed on invalid UTF-8 bytes in V5 image objects', a
     /valid UTF-8/
   );
 });
+
+test('KnoLoRetriever accepts null-prototype options but rejects built-in objects', () => {
+  const options = Object.assign(Object.create(null), { topK: 3 });
+  assert.equal(new KnoLoRetriever(options).topK, 3);
+
+  for (const value of [
+    Object.setPrototypeOf(new Error(), null),
+    new Date(),
+    new Map(),
+    new Uint8Array(),
+  ]) {
+    assert.throws(() => new KnoLoRetriever(value), {
+      name: 'TypeError',
+      message: 'KnoLoRetriever options must be an object.',
+    });
+  }
+});
+
+test('KnoLoRetriever reports its own options error for a revoked proxy', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(() => new KnoLoRetriever(proxy), {
+    name: 'TypeError',
+    message: 'KnoLoRetriever options must be an object.',
+  });
+});
