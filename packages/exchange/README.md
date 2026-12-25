@@ -51,6 +51,91 @@ a verified offer. `attachExchangeCapsule` checks that offer, then checks the
 capsule against the offer's state root. It does not mount a store or adopt
 the image.
 
+## Configuration
+
+Each agent has its own `exchange.json`. The package does not create one. This
+is the file of `agent-a`, which exchanges images with `agent-b`. Relative
+paths start at the folder of the file.
+
+```json
+{
+  "identity": {
+    "principal": "agent-a",
+    "keyId": "agent-a-1",
+    "privateKeyPath": "agent-a.pem",
+    "keyringPath": "keyring.json"
+  },
+  "listen": "127.0.0.1:8443",
+  "tls": { "cert": "tls.crt", "key": "tls.key", "ca": "ca.crt" },
+  "store": "store",
+  "peers": {
+    "agent-b": {
+      "principal": "agent-b",
+      "keyId": "agent-b-1",
+      "url": "https://127.0.0.1:8444"
+    }
+  },
+  "policy": {
+    "receive": {
+      "senders": ["agent-b"],
+      "kinds": ["knowledge-image"],
+      "maxBytes": 50000000,
+      "namespaces": []
+    },
+    "adopt": "deny"
+  }
+}
+```
+
+- `listen`: `127.0.0.1`, `::1`, or `0.0.0.0`, with a port. `0.0.0.0` also
+  needs `adminToken`, a secret string that `offer` sends to the local server.
+- `tls.cert` and `tls.key`: the certificate and key `serve` presents.
+  `tls.ca` is optional. It names the CA file that requests to a peer, a
+  relay, and the local server trust instead of the system CAs. With
+  self-signed certificates, that file holds the certificate of each of them.
+- `store`: directory for `endpoint.json`, the offers, and their images.
+- `peers`: the agents `--to` and `--from` can name. The name must equal
+  `principal`, and `url` must be `https://`.
+- `policy.receive`: the accepted senders, the only artifact kind, the largest
+  image, and the accepted namespaces. An empty `namespaces` list accepts
+  every offer. The CLI signs offers without a namespace, and a list with
+  entries refuses those.
+
+`keyring.json` holds the public key of this agent and of every peer:
+
+```json
+{
+  "keys": [
+    {
+      "principal": "agent-a",
+      "keyId": "agent-a-1",
+      "publicKey": "<public key of agent-a>"
+    },
+    {
+      "principal": "agent-b",
+      "keyId": "agent-b-1",
+      "publicKey": "<public key of agent-b>"
+    }
+  ]
+}
+```
+
+`publicKey` is the raw 32-byte Ed25519 key in base64. A key can also have
+`notBefore`, `notAfter`, and `revokedAt` in Unix milliseconds. The private
+key is an unencrypted PKCS#8 PEM file. This script writes one and prints the
+public key for the keyring:
+
+```js
+import { generateKeyPairSync } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+writeFileSync('agent-a.pem', pem, { flag: 'wx', mode: 0o600 });
+const spki = publicKey.export({ type: 'spki', format: 'der' });
+console.log(spki.subarray(-32).toString('base64'));
+```
+
 ## Relay
 
 `knolo exchange relay --config relay.json` stores an offer and its image so

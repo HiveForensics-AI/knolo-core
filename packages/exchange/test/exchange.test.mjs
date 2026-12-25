@@ -115,6 +115,52 @@ test('config stays on deny, https, and knowledge images', () => {
   assert.throws(() => loadExchangeConfig(file), /senders/);
 });
 
+test('the README exchange.json, keyring.json, and key script work together', async () => {
+  const readme = readFileSync(
+    new URL('../README.md', import.meta.url),
+    'utf8'
+  ).replace(/\r\n/g, '\n');
+  const section = readme.split('\n## Configuration\n')[1].split('\n## ')[0];
+  const [config, keyring] = [
+    ...section.matchAll(/```json\n([\s\S]+?)```/g),
+  ].map((match) => match[1]);
+  const script = /```js\n([\s\S]+?)```/.exec(section)[1];
+
+  const dir = path.join(fixture.root, 'readme agent-a');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'make-key.mjs'), script);
+  const own = execFileSync(process.execPath, ['make-key.mjs'], {
+    cwd: dir,
+    encoding: 'utf8',
+  }).trim();
+  const peer = JSON.parse(readFileSync(fixture.keyring, 'utf8')).keys.find(
+    (key) => key.principal === 'agent-b'
+  );
+  writeFileSync(path.join(dir, 'exchange.json'), config);
+  writeFileSync(
+    path.join(dir, 'keyring.json'),
+    keyring
+      .replace('<public key of agent-a>', own)
+      .replace('<public key of agent-b>', peer.publicKey)
+  );
+
+  const loaded = loadExchangeConfig(path.join(dir, 'exchange.json'));
+  assert.equal(loaded.storePath, path.join(dir, 'store'));
+  assert.equal(loaded.policy.adopt, 'deny');
+  const identity = await loadExchangeIdentity(loaded);
+  assert.deepEqual(
+    identity.keyring.keys.map((key) => key.principal),
+    ['agent-a', ...Object.keys(loaded.peers)]
+  );
+  // The offers of the CLI have no namespace, so the sample has to accept them.
+  const offer = {
+    sender: 'agent-b',
+    artifactKind: 'knowledge-image',
+    sizeBytes: 1_000,
+  };
+  assert.equal(evaluateReceivePolicy(loaded.policy.receive, offer).ok, true);
+});
+
 test('a directory handoff caches a verified image and refuses a bad copy', async () => {
   const dir = path.join(fixture.root, 'filesystem');
   mkdirSync(dir, { recursive: true });
