@@ -288,6 +288,10 @@ function finish(
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
+  if (chunks.length > 1) {
+    const partial = keepWhatFits(tool, chunks, extra);
+    if (partial) return partial;
+  }
   const slim = baseResult(
     tool,
     chunks.map((chunk) => ({ ...chunk, text: '' })),
@@ -304,6 +308,36 @@ function finish(
     'CODE_RESPONSE_TOO_LARGE',
     'The code image response exceeded 16 KiB.'
   );
+}
+
+/**
+ * Keep the text of each hit that still fits, best hit first, and blank the
+ * rest. Returns undefined when no text fits beside the receipt, because text is
+ * never returned without the receipt that covers it.
+ */
+function keepWhatFits(
+  tool: string,
+  chunks: CodeToolChunk[],
+  extra: { packDigest: string; receipt: BlockReceipt | Record<string, unknown> }
+): CodeToolResult | undefined {
+  const kept = chunks.map((chunk) => ({ ...chunk, text: '' }));
+  let best: CodeToolResult | undefined;
+  for (let index = 0; index < chunks.length; index += 1) {
+    kept[index] = chunks[index];
+    const candidate = baseResult(tool, [...kept], {
+      ...extra,
+      truncated: true,
+      note: 'Hits without text did not fit in 16 KiB. Call code_image_expand with one id.',
+    });
+    if (
+      Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= MAX_RESPONSE_BYTES
+    ) {
+      best = candidate;
+    } else {
+      kept[index] = { ...chunks[index], text: '' };
+    }
+  }
+  return best;
 }
 
 function baseResult(
