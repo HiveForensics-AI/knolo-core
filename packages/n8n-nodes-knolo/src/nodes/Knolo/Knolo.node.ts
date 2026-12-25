@@ -44,6 +44,9 @@ const operations = [
   'cortexVerify',
 ] as const;
 
+const fieldsOnly = { show: { configuration: ['fields'] } };
+const fileOnly = { show: { configuration: ['file'] } };
+
 const MAX_KAR_PLAN_BYTES = 65536;
 const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
@@ -124,6 +127,17 @@ type NodeSettings = {
   karGraphSha256: string;
 };
 
+/** A knolo-mcp.json file, as far as this node reads it. */
+type KnoloConfigFile = Omit<KnoloPluginConfig, 'mounts'> & {
+  agentId?: string;
+  mounts: Array<
+    Omit<KnoloPluginConfig['mounts'][number], 'kite'> & {
+      kar?: { graphPath: string; graphSha256: string };
+      kite?: object;
+    }
+  >;
+};
+
 type KarDossierInput = {
   manifest: unknown;
   certificate: unknown;
@@ -181,10 +195,51 @@ export class Knolo implements INodeType {
         default: 'search',
       },
       {
+        displayName: 'Configuration',
+        name: 'configuration',
+        type: 'options',
+        noDataExpression: true,
+        options: [
+          {
+            name: 'Fields',
+            value: 'fields',
+            description: 'Enter the image, its pins, and the caller here',
+          },
+          {
+            name: 'Config File',
+            value: 'file',
+            description:
+              'Read them from a knolo-mcp.json file each time the node runs',
+          },
+        ],
+        default: 'fields',
+      },
+      {
+        displayName: 'Config File',
+        name: 'configFile',
+        type: 'string',
+        noDataExpression: true,
+        displayOptions: fileOnly,
+        default: '',
+        required: true,
+        description:
+          'Absolute path of a knolo-mcp.json file, such as the one that knolo mount or knolo-box writes.',
+      },
+      {
+        displayName: 'Mount ID',
+        name: 'mountId',
+        type: 'string',
+        noDataExpression: true,
+        displayOptions: fileOnly,
+        default: '',
+        description: 'Mount to read. Leave empty when the file has only one.',
+      },
+      {
         displayName: 'Agent ID',
         name: 'agentId',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: 'n8n',
         required: true,
         description:
@@ -195,6 +250,7 @@ export class Knolo implements INodeType {
         name: 'mountId',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: 'image',
         required: true,
       },
@@ -203,6 +259,7 @@ export class Knolo implements INodeType {
         name: 'imagePath',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         required: true,
         description: 'Absolute path of the pinned Knowledge Image.',
@@ -212,6 +269,7 @@ export class Knolo implements INodeType {
         name: 'sha256',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         required: true,
         description: 'Hex SHA-256 of the image file.',
@@ -221,6 +279,7 @@ export class Knolo implements INodeType {
         name: 'stateRoot',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         required: true,
       },
@@ -229,6 +288,7 @@ export class Knolo implements INodeType {
         name: 'policyPath',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         required: true,
       },
@@ -237,6 +297,7 @@ export class Knolo implements INodeType {
         name: 'auditDir',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         required: true,
         description: 'Writable directory for query and evidence receipts.',
@@ -246,6 +307,7 @@ export class Knolo implements INodeType {
         name: 'principal',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: 'n8n:reader',
         required: true,
       },
@@ -254,6 +316,7 @@ export class Knolo implements INodeType {
         name: 'grokHome',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description:
           'Absolute host home used to compare a recorded source tree. Empty omits freshness.',
@@ -263,6 +326,7 @@ export class Knolo implements INodeType {
         name: 'builtAt',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description:
           'Timestamp recorded when the image was built from source roots.',
@@ -272,6 +336,7 @@ export class Knolo implements INodeType {
         name: 'sourceDigest',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description: 'Hex SHA-256 recorded for the source tree.',
       },
@@ -280,6 +345,7 @@ export class Knolo implements INodeType {
         name: 'sourceRoots',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description:
           'Absolute source paths, one per line. Mount ID must be files, skills, memory, or transcripts.',
@@ -289,6 +355,7 @@ export class Knolo implements INodeType {
         name: 'karGraphPath',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description:
           'Absolute path of the pinned KAR graph. Empty leaves KAR disabled.',
@@ -298,6 +365,7 @@ export class Knolo implements INodeType {
         name: 'karGraphSha256',
         type: 'string',
         noDataExpression: true,
+        displayOptions: fieldsOnly,
         default: '',
         description: 'Hex SHA-256 of the KAR graph file.',
       },
@@ -404,10 +472,11 @@ export class Knolo implements INodeType {
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
     const items = this.getInputData();
     const node = this.getNode();
-    const settings = readConfig(this);
+    let settings: NodeSettings;
     let service: KnoloService;
     let pinned: PinnedKar | undefined;
     try {
+      settings = await readConfig(this);
       service = await KnoloOpenClawService.create(settings.plugin);
       pinned = await pinKarGraph(service, settings);
     } catch (error) {
@@ -446,7 +515,67 @@ export class Knolo implements INodeType {
   }
 }
 
-function readConfig(tools: IExecuteFunctions): NodeSettings {
+async function readConfig(tools: IExecuteFunctions): Promise<NodeSettings> {
+  return tools.getNodeParameter('configuration', 0, 'fields') === 'file'
+    ? readConfigFile(
+        required(tools, 'configFile', 0),
+        optional(tools, 'mountId', 0)
+      )
+    : readFields(tools);
+}
+
+async function readConfigFile(
+  file: string,
+  mountId: string
+): Promise<NodeSettings> {
+  if (!path.isAbsolute(file)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo config path must be absolute.'
+    );
+  }
+  let config: KnoloConfigFile;
+  try {
+    config = JSON.parse(await readFile(file, 'utf8')) as KnoloConfigFile;
+  } catch (error) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Could not read Knolo config ${file}: ${errorText(error)}`
+    );
+  }
+  const mounts = Array.isArray(config?.mounts) ? config.mounts : [];
+  if (mounts.length === 0) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Knolo config ${file} has no mounts.`
+    );
+  }
+  const selected =
+    mountId || mounts.length > 1
+      ? mounts.find((mount) => mount?.id === mountId)
+      : mounts[0];
+  if (!selected) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Set Mount ID to a mount of ${file}: ${mounts
+        .map((mount) => mount?.id)
+        .join(', ')}.`
+    );
+  }
+  // The service checks the pins. It has no KAR graph, and this node no KITE.
+  const { kar, kite, ...mount } = selected;
+  return {
+    agentId: config.agentId ?? 'mcp',
+    mountId: mount.id,
+    pin: mount.sha256,
+    stateRoot: mount.stateRoot,
+    karGraphPath: kar?.graphPath ?? '',
+    karGraphSha256: kar?.graphSha256 ?? '',
+    plugin: { ...config, mounts: [mount] },
+  };
+}
+
+function readFields(tools: IExecuteFunctions): NodeSettings {
   const agentId = required(tools, 'agentId', 0);
   const mountId = required(tools, 'mountId', 0);
   const sourceRoots = sourceRootList(optional(tools, 'sourceRoots', 0));
@@ -596,7 +725,7 @@ async function runOperation(
       {
         imageId,
         objectId: required(tools, 'objectId', index),
-        stateRoot: required(tools, 'stateRoot', 0),
+        stateRoot: settings.stateRoot,
       },
       caller
     )) as unknown as IDataObject;
