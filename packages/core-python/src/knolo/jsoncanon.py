@@ -298,6 +298,10 @@ class _Parser:
                 raise JsonError("invalid JSON string escape")
             if ord(char) < 0x20:
                 raise JsonError("raw control character in JSON string")
+            if 0xD800 <= ord(char) <= 0xDFFF:
+                # A str from surrogateescape or json.loads can hold one. It is
+                # not text, and hashing it later raises UnicodeEncodeError.
+                raise JsonError("lone JSON surrogate")
             out.append(char)
             self.index += 1
 
