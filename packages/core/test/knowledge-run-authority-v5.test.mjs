@@ -171,3 +171,134 @@ test('V5 run authority fails closed on omitted keyringRoot when pinned, malforme
     );
   }
 });
+
+test('V5 run authority requires strict boolean verification, non-empty keys, own envelope fields, and non-negative timestamps', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('authority'), meta: {} }],
+  });
+  const run = createKnowledgeRunV1({
+    agentId: 'agent',
+    imageStateRoot: image.stateRoot,
+    input: { task: 'run' },
+    createdAt: 1,
+  });
+  const keyringRoot = 'sha256-' + 'a'.repeat(64);
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'agent',
+    runId: run.runId,
+    runRoot: run.runRoot,
+    imageStateRoot: run.imageStateRoot,
+    keyringRoot,
+    issuedAt: 10,
+    expiresAt: 30,
+    algorithm: 'test',
+    keyId: 'root-1',
+    signature: Uint8Array.from([1]),
+  };
+  const baseOptions = {
+    now: 20,
+    expectedKeyringRoot: keyringRoot,
+    resolveKey: () => Uint8Array.from([1]),
+    verifySignature: () => true,
+  };
+
+  // Async and sync verifiers returning strict `true` must succeed.
+  const asyncVerified = await verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+    ...baseOptions,
+    verifySignature: async () => true,
+  });
+  assert.equal(asyncVerified.valid, true);
+  assert.equal(asyncVerified.envelopeRoot, runAuthorityRootV1(envelope));
+
+  const syncInAsyncVerified = await verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+    ...baseOptions,
+    verifySignature: () => true,
+  });
+  assert.equal(syncInAsyncVerified.valid, true);
+  assert.equal(syncInAsyncVerified.envelopeRoot, runAuthorityRootV1(envelope));
+
+  // Mutating the envelope while async verification is pending must not alter the verified result.
+  const mutableEnvelope = { ...envelope };
+  const snapshotted = await verifyKnowledgeRunAuthorityV5Async(run, mutableEnvelope, {
+    ...baseOptions,
+    verifySignature: async () => {
+      mutableEnvelope.issuer = 'tampered';
+      return true;
+    },
+  });
+  assert.equal(snapshotted.issuer, 'root');
+  assert.equal(snapshotted.envelopeRoot, runAuthorityRootV1(envelope));
+
+  // Non-boolean truthy return (and Promise on sync path) from verifySignature must fail closed.
+  for (const truthy of ['ok', 1, {}, [], Promise.resolve(true)]) {
+    assert.throws(
+      () => verifyKnowledgeRunAuthorityV5(run, envelope, { ...baseOptions, verifySignature: () => truthy }),
+      /signature verification failed/i
+    );
+  }
+  for (const truthy of ['ok', 1, {}, [], false]) {
+    await assert.rejects(
+      () => verifyKnowledgeRunAuthorityV5Async(run, envelope, { ...baseOptions, verifySignature: async () => truthy }),
+      /signature verification failed/i
+    );
+  }
+
+  // Empty resolved key must fail closed before verifying.
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, envelope, { ...baseOptions, resolveKey: () => new Uint8Array() }),
+    /signature verification failed/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(run, envelope, { ...baseOptions, resolveKey: () => new Uint8Array() }),
+    /signature verification failed/i
+  );
+
+  // Prototype-inherited envelope fields must fail closed.
+  const inheritedEnvelope = Object.create(envelope);
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, inheritedEnvelope, baseOptions),
+    /Malformed or expired/i
+  );
+
+  // Array envelopes, negative timestamps, and -0 timestamps must fail closed.
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, Object.assign([], envelope), baseOptions),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: -5 }, { ...baseOptions, now: -1 }),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: -0 }, { ...baseOptions, now: 0 }),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: 0 }, { ...baseOptions, now: -0 }),
+    /Malformed or expired/i
+  );
+});
+
+test('run authority payload omits absent keyId and keyringRoot', () => {
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'agent',
+    runId: 'run-1',
+    runRoot: 'sha256-' + 'b'.repeat(64),
+    imageStateRoot: 'sha256-' + 'c'.repeat(64),
+    issuedAt: 10,
+    expiresAt: 30,
+    algorithm: 'Ed25519',
+    signature: new Uint8Array(),
+  };
+  const decoder = new TextDecoder();
+  const bare = decoder.decode(runAuthorityPayloadV1(envelope));
+  assert.equal(bare.includes('keyId'), false);
+  assert.equal(bare.includes('keyringRoot'), false);
+  const withKey = decoder.decode(runAuthorityPayloadV1({ ...envelope, keyId: 'root-1', keyringRoot: 'sha256-' + 'a'.repeat(64) }));
+  assert.equal(withKey.includes('keyId'), true);
+  assert.equal(withKey.includes('keyringRoot'), true);
+});

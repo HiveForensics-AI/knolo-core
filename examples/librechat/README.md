@@ -2,7 +2,7 @@
 
 LibreChat starts this server from `mcpServers.knolo` in `librechat.yaml`.
 The sample is [`librechat.yaml`](librechat.yaml). It runs
-`npx -y @knolo/mcp@0.2.4` and sets `KNOLO_MCP_CONFIG` to
+`npx -y @knolo/mcp@0.2.6` and sets `KNOLO_MCP_CONFIG` to
 `/absolute/knolo-mcp.json`. Replace that path with the absolute path of
 your config. A missing or relative path fails closed. The server does not
 listen on a port.

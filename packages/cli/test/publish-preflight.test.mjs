@@ -331,3 +331,27 @@ test('--json keeps the V5 preflight report off stdout so the result parses', asy
   assert.deepEqual(JSON.parse(printed[0]), JSON.parse(JSON.stringify(result)));
   assert.match(warned.join('\n'), /^preflight ok /m);
 });
+
+test('normalizeCategories allows empty arrays when min is 0 and validates bounds', async () => {
+  const { normalizeCategories } = await import(
+    '../bin/registry/categories.mjs'
+  );
+  assert.deepEqual(normalizeCategories([], { min: 0 }), []);
+  assert.deepEqual(normalizeCategories('coding', null), ['coding']);
+  assert.throws(
+    () => normalizeCategories([], { min: 1 }),
+    /Choose 1 to 8 categories/
+  );
+  assert.throws(
+    () => normalizeCategories(['coding'], { min: -1 }),
+    RangeError
+  );
+  assert.throws(
+    () => normalizeCategories(['coding'], { min: 3, max: 2 }),
+    RangeError
+  );
+  assert.throws(
+    () => normalizeCategories(['coding'], { min: Number.NaN }),
+    RangeError
+  );
+});

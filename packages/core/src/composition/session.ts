@@ -5,8 +5,6 @@ import { evaluateKnowledgeQueryPolicyV5 } from '../knowledge_policy_v5.js';
 import { queryKnowledgeImageV5, type KnowledgeQueryHitV1 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer } from '../pack.runtime.js';
 import { query, type Hit } from '../query.js';
-import { getTextDecoder } from '../utils/utf8.js';
-import { copyBuffer } from './codec.js';
 import { CompositionError } from './errors.js';
 import {
   parseCompositionRecord,
@@ -61,7 +59,19 @@ export type ComposedQueryInput = {
 };
 
 export function karCompositionBinder(image: Uint8Array, graph: Uint8Array): KarBinding {
-  const session = createKarSession({ image, graph: parseGraph(graph, 'graph') });
+  const imageBytes = copyNonDetachedBytes(image);
+  const graphBytes = copyNonDetachedBytes(graph);
+  if (!imageBytes || !graphBytes) {
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image and graph must be non-detached Uint8Array values.', 'graph');
+  }
+  let session: ReturnType<typeof createKarSession>;
+  try {
+    session = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, 'graph') });
+  } catch (error) {
+    if (error instanceof CompositionError) throw error;
+    if (error instanceof KarError) throw new CompositionError('COMPOSITION_KAR_UNBOUND', error.message, 'graph', error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', error instanceof Error ? error.message : String(error), 'graph', error);
+  }
   const roots = session.roots;
   if (!roots.stateRoot || !roots.objectRoot || !roots.commitDigest) {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR session is missing V5 image roots.', 'graph');
@@ -76,16 +86,23 @@ export function karCompositionBinder(image: Uint8Array, graph: Uint8Array): KarB
 }
 
 export function openComposedSession(record: unknown, material: CompositionVerifyOptions = {}): ComposedSession {
-  const verified = verifyCompositionRecord(record, material);
+  const snapMaterial = snapshotVerifyOptions(material);
+  let parsed: CompositionRecord;
+  try {
+    parsed = parseCompositionRecord(record);
+  } catch (error) {
+    if (error instanceof CompositionError) throw error;
+    throw new CompositionError('COMPOSITION_INVALID', error instanceof Error ? error.message : String(error), undefined, error);
+  }
+  const verified = verifyCompositionRecord(parsed, snapMaterial);
   if (!verified.ok) {
     throw new CompositionError(verified.code, `Composition did not verify: ${verified.code}.`, verified.path);
   }
-  const parsed = parseCompositionRecord(record);
   const statusByAlias = new Map(verified.members.map((member) => [member.alias, member.status]));
   return {
     compositionRoot: parsed.compositionRoot,
     host: parsed.host,
-    ...(material.hostBytes ? { hostBytes: material.hostBytes } : {}),
+    ...(snapMaterial.hostBytes ? { hostBytes: snapMaterial.hostBytes } : {}),
     availability: parsed.availability,
     record: parsed,
     members: parsed.members.map((member) => ({
@@ -93,19 +110,54 @@ export function openComposedSession(record: unknown, material: CompositionVerify
       kind: member.kind,
       status: statusByAlias.get(member.alias) ?? 'digest-bound',
     })),
-    material: material.members ?? {},
+    material: snapMaterial.members ?? (Object.create(null) as Record<string, MemberMaterial>),
   };
 }
 
 export function queryComposedSession(session: ComposedSession, input: ComposedQueryInput): ComposedQueryResult {
-  const eql = typeof input.eql === 'string' && input.eql.length > 0 ? input.eql : undefined;
-  const question = typeof input.question === 'string' && input.question.length > 0 ? input.question : undefined;
+  if (!isPlainObject(session) || !hasOwn(session, 'record') || !isPlainObject(session.record) || !Array.isArray(session.record.members)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+  }
+  if (!isPlainObject(input)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'A composed query input must be an object.', 'query');
+  }
+  const rawEql = ownField(input, 'eql');
+  const rawQuestion = ownField(input, 'question');
+  const rawPrincipal = ownField(input, 'principal');
+  const rawPolicy = ownField(input, 'policy');
+  const rawRequirePolicy = ownField(input, 'requirePolicy');
+  const rawRequireQueryable = ownField(input, 'requireQueryable');
+  if (rawEql !== undefined && (typeof rawEql !== 'string' || !rawEql.trim())) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed query eql must be a non-empty string.', 'query');
+  }
+  if (rawQuestion !== undefined && (typeof rawQuestion !== 'string' || !rawQuestion.trim())) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed query question must be a non-empty string.', 'query');
+  }
+  if (rawRequirePolicy !== undefined && typeof rawRequirePolicy !== 'boolean') {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed query requirePolicy must be a boolean.', 'query');
+  }
+  if (rawRequireQueryable !== undefined && typeof rawRequireQueryable !== 'boolean') {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed query requireQueryable must be a boolean.', 'query');
+  }
+  if (rawPrincipal !== undefined && (typeof rawPrincipal !== 'string' || !rawPrincipal.trim())) {
+    throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Composed query principal must be a non-empty string.', 'query');
+  }
+  const eql = typeof rawEql === 'string' && rawEql.length > 0 ? rawEql : undefined;
+  const question = typeof rawQuestion === 'string' && rawQuestion.length > 0 ? rawQuestion : undefined;
   if (!eql && !question) {
     throw new CompositionError('COMPOSITION_INVALID', 'A composed query needs eql or question.', 'query');
   }
+  const snapInput: ComposedQueryInput = {
+    ...(eql !== undefined ? { eql } : {}),
+    ...(question !== undefined ? { question } : {}),
+    ...(rawPrincipal !== undefined ? { principal: rawPrincipal } : {}),
+    ...(rawPolicy !== undefined ? { policy: rawPolicy as KnowledgePolicyV1 } : {}),
+    ...(rawRequirePolicy !== undefined ? { requirePolicy: rawRequirePolicy } : {}),
+    ...(rawRequireQueryable !== undefined ? { requireQueryable: rawRequireQueryable } : {}),
+  };
   const results: ComposedQueryMemberResult[] = [];
   for (const member of session.record.members) {
-    results.push(queryMember(session, member.alias, member.kind, eql, question, input));
+    results.push(queryMember(session, member.alias, member.kind, eql, question, snapInput));
   }
   return { compositionRoot: session.compositionRoot, results };
 }
@@ -114,17 +166,32 @@ export function evaluateComposedKar(
   session: ComposedSession,
   input: { alias: string; proposition: string; plan: unknown },
 ): { compositionRoot: Digest; alias: string; evaluation: KarEvaluation } {
-  const member = session.record.members.find((item) => item.alias === input.alias);
-  if (!member || member.kind !== 'kar-sidecar') {
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', input.alias);
+  if (!isPlainObject(session) || !hasOwn(session, 'record') || !isPlainObject(session.record) || !Array.isArray(session.record.members)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
   }
-  const graphBytes = bytesOf(session.material[member.alias]);
+  if (!isPlainObject(input)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'KAR evaluation input must be an object.', 'kar');
+  }
+  const alias = ownField(input, 'alias');
+  const proposition = ownField(input, 'proposition');
+  const plan = ownField(input, 'plan');
+  if (typeof alias !== 'string' || !alias) {
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', '');
+  }
+  if (typeof proposition !== 'string' || !proposition.trim()) {
+    throw new CompositionError('COMPOSITION_INVALID', 'KAR proposition must be a non-empty string.', alias);
+  }
+  const member = session.record.members.find((item) => item.alias === alias);
+  if (!member || member.kind !== 'kar-sidecar') {
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', alias);
+  }
+  const graphBytes = bytesOf(ownMaterial(session.material, member.alias));
   if (!graphBytes) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'KAR sidecar bytes are missing.', member.alias);
-  const imageBytes = member.bindsTo === 'host' ? session.hostBytes : bytesOf(session.material[member.bindsTo]);
+  const imageBytes = member.bindsTo === 'host' ? copyNonDetachedBytes(ownField(session, 'hostBytes')) : bytesOf(ownMaterial(session.material, member.bindsTo));
   if (!imageBytes) throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image bytes are missing.', member.alias);
   try {
     const kar = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, member.alias) });
-    const evaluation = evaluateKar(kar, { proposition: input.proposition, plan: input.plan });
+    const evaluation = evaluateKar(kar, { proposition, plan });
     return { compositionRoot: session.compositionRoot, alias: member.alias, evaluation };
   } catch (error) {
     if (error instanceof CompositionError) throw error;
@@ -141,7 +208,7 @@ function queryMember(
   question: string | undefined,
   input: ComposedQueryInput,
 ): ComposedQueryMemberResult {
-  const bytes = bytesOf(session.material[alias]);
+  const bytes = bytesOf(ownMaterial(session.material, alias));
   if (kind === 'v5-image' && eql && bytes) return queryImage(alias, bytes, eql, input);
   if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question);
   if (input.requireQueryable) {
@@ -162,10 +229,17 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
       hits: result.hits,
     };
     if (input.requirePolicy) {
-      if (!input.policy || !input.principal) {
+      if (!input.policy || typeof input.policy !== 'object' || Array.isArray(input.policy) || !input.principal) {
         throw new CompositionError('COMPOSITION_POLICY_INVALID', 'requirePolicy needs a policy and a principal.', alias);
       }
-      const authorization = evaluateKnowledgeQueryPolicyV5(bytes, result, input.policy, input.principal, 'query');
+      let authorization: ReturnType<typeof evaluateKnowledgeQueryPolicyV5>;
+      try {
+        authorization = evaluateKnowledgeQueryPolicyV5(bytes, result, input.policy, input.principal, 'query');
+      } catch (error) {
+        if (error instanceof CompositionError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        throw new CompositionError('COMPOSITION_POLICY_INVALID', message, alias, error);
+      }
       if (authorization.decision !== 'allow') {
         throw new CompositionError('COMPOSITION_POLICY_DENIED', `Policy decision for ${alias} is ${authorization.decision}.`, alias);
       }
@@ -175,16 +249,15 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
   } catch (error) {
     if (error instanceof CompositionError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('policy root')) {
-      throw new CompositionError('COMPOSITION_POLICY_INVALID', message, alias, error);
-    }
     throw new CompositionError('COMPOSITION_INVALID', message, alias, error);
   }
 }
 
 function queryPack(alias: string, bytes: Uint8Array, question: string): ComposedQueryMemberResult {
   try {
-    const pack = mountPackFromBuffer(copyBuffer(bytes));
+    const owned = new Uint8Array(bytes.byteLength);
+    owned.set(bytes);
+    const pack = mountPackFromBuffer(owned.buffer);
     const hits = query(pack, question);
     return { alias, kind: 'v4-pack', status: 'queried', hits };
   } catch (error) {
@@ -193,15 +266,167 @@ function queryPack(alias: string, bytes: Uint8Array, question: string): Composed
   }
 }
 
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLength =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: Record<string, unknown>, key: string): unknown {
+  return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyNonDetachedBytes(value: unknown): Uint8Array | undefined {
+  if (!isUint8Array(value)) return undefined;
+  try {
+    const buffer = value.buffer;
+    let isShared = false;
+    if (sharedArrayBufferByteLength) {
+      try {
+        sharedArrayBufferByteLength.call(buffer);
+        isShared = true;
+      } catch {
+        isShared = false;
+      }
+    }
+    if (!isShared) {
+      arrayBufferSlice.call(buffer, 0, 0);
+    }
+    return Uint8Array.from(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function snapshotVerifyOptions(material: unknown): CompositionVerifyOptions {
+  if (!isPlainObject(material)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composition material options must be an object.', 'material');
+  }
+  const out: CompositionVerifyOptions = {};
+  const rawHostBytes = ownField(material, 'hostBytes');
+  if (rawHostBytes !== undefined) {
+    const copied = copyNonDetachedBytes(rawHostBytes);
+    if (!copied) {
+      throw new CompositionError('COMPOSITION_INVALID', 'Composition hostBytes must be a non-detached Uint8Array.', 'host');
+    }
+    out.hostBytes = copied;
+  }
+  const rawMembers = ownField(material, 'members');
+  if (rawMembers !== undefined) {
+    out.members = snapshotMembersMap(rawMembers, 'members');
+  }
+  const rawNested = ownField(material, 'nested');
+  if (rawNested !== undefined) {
+    if (!isPlainObject(rawNested)) {
+      throw new CompositionError('COMPOSITION_INVALID', 'Composition nested material must be an object.', 'nested');
+    }
+    const nestedOut = Object.create(null) as NonNullable<CompositionVerifyOptions['nested']>;
+    for (const alias of Object.keys(rawNested)) {
+      nestedOut[alias] = snapshotMemberEntry(rawNested[alias], alias) as NonNullable<CompositionVerifyOptions['nested']>[string];
+    }
+    out.nested = nestedOut;
+  }
+  const requireMaterial = ownField(material, 'requireMaterial');
+  if (requireMaterial !== undefined) out.requireMaterial = requireMaterial as boolean;
+  const domainPackRoot = ownField(material, 'domainPackRoot');
+  if (domainPackRoot !== undefined) out.domainPackRoot = domainPackRoot as CompositionVerifyOptions['domainPackRoot'];
+  const karBinder = ownField(material, 'karBinder');
+  if (karBinder !== undefined) out.karBinder = karBinder as CompositionVerifyOptions['karBinder'];
+  return out;
+}
+
+function snapshotMembersMap(rawMembers: unknown, path: string): Record<string, MemberMaterial> {
+  if (!isPlainObject(rawMembers)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composition members material must be an object.', path);
+  }
+  const out = Object.create(null) as Record<string, MemberMaterial>;
+  for (const alias of Object.keys(rawMembers)) {
+    out[alias] = snapshotMemberEntry(rawMembers[alias], alias);
+  }
+  return out;
+}
+
+function snapshotMemberEntry(entry: unknown, path: string): MemberMaterial {
+  if (!isPlainObject(entry)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composition member material must be an object.', path);
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(entry)) {
+    const val = entry[key];
+    if (key === 'bytes' || key === 'hostBytes' || key === 'parentBytes') {
+      if (val !== undefined) {
+        const copied = copyNonDetachedBytes(val);
+        if (!copied) {
+          throw new CompositionError('COMPOSITION_INVALID', `Composition ${key} must be a non-detached Uint8Array.`, path);
+        }
+        out[key] = copied;
+      }
+    } else if (key === 'members' && val !== undefined) {
+      out[key] = snapshotMembersMap(val, path);
+    } else if (key === 'files' && Array.isArray(val)) {
+      const filesCopy: { path: string; bytes: Uint8Array }[] = [];
+      for (let i = 0; i < val.length; i += 1) {
+        if (!hasOwn(val, i) || !isPlainObject(val[i])) {
+          throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
+        }
+        const fPath = ownField(val[i], 'path');
+        const fBytes = copyNonDetachedBytes(ownField(val[i], 'bytes'));
+        if (typeof fPath !== 'string' || !fBytes) {
+          throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
+        }
+        filesCopy.push({ path: fPath, bytes: fBytes });
+      }
+      out[key] = filesCopy;
+    } else {
+      Object.defineProperty(out, key, { value: val, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  return out as unknown as MemberMaterial;
+}
+
+function ownMaterial(
+  material: Record<string, MemberMaterial> | undefined,
+  alias: string
+): MemberMaterial | undefined {
+  if (!material || typeof material !== 'object' || Array.isArray(material) || !hasOwn(material, alias)) {
+    return undefined;
+  }
+  return material[alias];
+}
+
 function bytesOf(material: MemberMaterial | undefined): Uint8Array | undefined {
-  if (!material || !('bytes' in material)) return undefined;
-  return material.bytes;
+  if (!isPlainObject(material)) return undefined;
+  return copyNonDetachedBytes(ownField(material, 'bytes'));
 }
 
 function parseGraph(bytes: Uint8Array, path: string): unknown {
   try {
-    return JSON.parse(getTextDecoder().decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch (error) {
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR sidecar is not JSON.', path, error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR sidecar is not valid UTF-8 JSON.', path, error);
   }
 }

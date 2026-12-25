@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { isHubAddInvocation } from '../bin/registry/commands.mjs';
 import {
   LOCKFILE_NAME,
   readLockfile,
@@ -72,4 +75,161 @@ test('validateLockfileUpdate ignores inherited Object.prototype keys in packs', 
     delete Object.prototype[protoKey];
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('isHubAddInvocation routes flag-first Hub add invocations without corrupting knolo.config.json', async () => {
+  assert.equal(
+    isHubAddInvocation(['--out', './docs', 'acme/guide@1.0.0']),
+    true
+  );
+  assert.equal(isHubAddInvocation(['--force', 'acme/guide@1.0.0']), true);
+  assert.equal(isHubAddInvocation(['--json', 'acme/guide@1.0.0']), true);
+  assert.equal(
+    isHubAddInvocation(['--out', '--json', 'acme/guide@1.0.0']),
+    true
+  );
+  assert.equal(isHubAddInvocation(['docs', './knowledge-base']), false);
+
+  const cliPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../bin/knolo.mjs'
+  );
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-hub-add-flags-'));
+  try {
+    const init = spawnSync(process.execPath, [cliPath, 'init'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(init.status, 0, init.stderr || init.stdout);
+    const beforeConfig = await readFile(
+      path.join(dir, 'knolo.config.json'),
+      'utf8'
+    );
+
+    const bad = spawnSync(
+      process.execPath,
+      [cliPath, 'add', '--out', '--json', 'acme/guide@1.0.0'],
+      { cwd: dir, encoding: 'utf8' }
+    );
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /Missing value for --out/);
+    assert.equal(
+      await readFile(path.join(dir, 'knolo.config.json'), 'utf8'),
+      beforeConfig
+    );
+
+    const flagFirst = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'add',
+        '--out',
+        './docs',
+        '--registry',
+        'http://127.0.0.1:1',
+        'acme/guide@1.0.0',
+      ],
+      { cwd: dir, encoding: 'utf8' }
+    );
+    assert.equal(flagFirst.status, 1);
+    assert.equal(
+      await readFile(path.join(dir, 'knolo.config.json'), 'utf8'),
+      beforeConfig
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('validatePackManifest enforces plain own fields, safe options, clean identifiers, non-negative-zero sizeBytes, and sha256 stateRoot', async () => {
+  const { validatePackManifest } = await import('../bin/registry/manifest.mjs');
+  const valid = {
+    name: 'acme/guide',
+    version: '1.0.0',
+    sha256: 'a'.repeat(64),
+    url: 'https://blob.example/pack.knolo',
+    sizeBytes: 128,
+    format: 'V5',
+    stateRoot: `sha256-${'b'.repeat(64)}`,
+  };
+
+  assert.deepEqual(validatePackManifest(valid, null), {
+    ...valid,
+    yanked: false,
+  });
+
+  // Inherited prototype fields must be ignored.
+  const inherited = Object.create(valid);
+  assert.throws(
+    () => validatePackManifest(inherited),
+    /invalid pack manifest|missing name/
+  );
+
+  // Non-plain objects must be rejected.
+  assert.throws(
+    () => validatePackManifest(new Date()),
+    /invalid pack manifest/
+  );
+
+  // Blank, padded, control-char, or reserved name/version must be rejected.
+  for (const bad of [
+    '   ',
+    ' acme/guide',
+    'acme/guide\n',
+    '__proto__',
+    'constructor',
+  ]) {
+    assert.throws(
+      () => validatePackManifest({ ...valid, name: bad }),
+      /name is invalid/
+    );
+    assert.throws(
+      () => validatePackManifest({ ...valid, version: bad }),
+      /version is invalid/
+    );
+  }
+
+  // -0 sizeBytes must be rejected.
+  assert.throws(
+    () => validatePackManifest({ ...valid, sizeBytes: -0 }),
+    /sizeBytes/
+  );
+
+  // Malformed stateRoot must be rejected while preserving missing V5 error wording.
+  assert.throws(
+    () => validatePackManifest({ ...valid, stateRoot: '' }),
+    /stateRoot is required for V5 manifests/
+  );
+  assert.throws(
+    () => validatePackManifest({ ...valid, stateRoot: 'not-a-digest' }),
+    /stateRoot must be a sha256 digest/
+  );
+
+  // Control characters in url must be rejected while empty url remains allowed.
+  assert.throws(
+    () => validatePackManifest({ ...valid, url: 'https://blob.example/\r\n' }),
+    /control characters/
+  );
+  assert.equal(validatePackManifest({ ...valid, url: '' }).url, '');
+
+  // Own __proto__ keys, control chars in license, and non-string options fail closed.
+  const protoManifest = JSON.parse(
+    `${JSON.stringify(valid).slice(0, -1)},"__proto__":{"polluted":true}}`
+  );
+  assert.throws(
+    () => validatePackManifest(protoManifest),
+    /invalid pack manifest/
+  );
+  assert.throws(
+    () => validatePackManifest({ ...valid, license: 'MIT\r\nInjected' }),
+    /license contains control characters/
+  );
+  assert.throws(
+    () => validatePackManifest(valid, { expectedName: 123 }),
+    /expectedName must be a string/
+  );
+  assert.throws(
+    () => validatePackManifest(valid, { requestedVersion: {} }),
+    /requestedVersion must be a string/
+  );
 });
