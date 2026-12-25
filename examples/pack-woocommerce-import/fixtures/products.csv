@@ -1,0 +1,9 @@
+sku,name,regular_price,stock_quantity,gtin
+SKU-001,Widget A,19.99,10,5901234123457
+SKU-002,Widget B,5.50,0,
+SKU-003,Widget C,12.00,3,5901234123458
+SKU-004,Widget D,0,7,036000291452
+SKU-005,Widget E,8.25,-2,96385074
+SKU-002,Widget B restock,5.50,4,
+SKU-006,Widget F,abc,2,12345
+SKU-007,Widget G,9.99,2.5,4006381333931
