@@ -1,3 +1,4 @@
+import { refusePendingPack } from './utils/pending_pack.js';
 import type { Pack } from './pack.js';
 import type { QueryOptions } from './query.js';
 import { validateQueryOptions } from './query.js';
@@ -396,6 +397,7 @@ function validateAgentDefinitionInternal(agent: unknown): string {
 }
 
 function getOwnAgentList(pack: Pack): unknown[] | undefined {
+  refusePendingPack(pack);
   if (!isRecordObject(pack)) return undefined;
   const meta = ownField(pack, 'meta');
   if (!isRecordObject(meta)) return undefined;
