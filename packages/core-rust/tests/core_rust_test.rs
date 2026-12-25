@@ -373,3 +373,51 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+fn build_pack_with_meta(meta: &str) -> Vec<u8> {
+    let lexicon = b"[[\"alpha\",1]]";
+    let blocks = b"[{\"text\":\"alpha\",\"len\":1},{\"text\":\"beta\",\"len\":1}]";
+    let mut out = Vec::new();
+    push_section(&mut out, meta.as_bytes());
+    push_section(&mut out, lexicon);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    push_section(&mut out, blocks);
+    out
+}
+
+#[test]
+fn rejects_malformed_or_unsupported_legacy_version() {
+    // TS mountPackFromBuffer only accepts an integer version in 1..=3.
+    // The old digit-scanning parser dropped signs/quotes/fractions and, for
+    // null, borrowed the next numeric field (docs:7) as the version.
+    for version in ["-3", "\"3\"", "3.9", "null", "true", "[3]", "0", "4", "99"] {
+        let meta = format!(
+            "{{\"version\":{version},\"stats\":{{\"docs\":7,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1.0}}}}"
+        );
+        assert!(
+            mount_pack_from_bytes(&build_pack_with_meta(&meta)).is_err(),
+            "version {version} must be rejected"
+        );
+    }
+    // Missing version must not borrow stats.docs either.
+    let meta = "{\"stats\":{\"docs\":7,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1.0}}";
+    assert!(mount_pack_from_bytes(&build_pack_with_meta(meta)).is_err());
+    // A nested analyzer.version is not the pack version.
+    let meta = "{\"analyzer\":{\"id\":\"x\",\"version\":1},\"stats\":{\"docs\":7,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1.0}}";
+    assert!(mount_pack_from_bytes(&build_pack_with_meta(meta)).is_err());
+
+    for version in ["1", "2", "3", "3.0"] {
+        let meta = format!(
+            "{{\"version\":{version},\"stats\":{{\"docs\":7,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1.0}}}}"
+        );
+        let pack = mount_pack_from_bytes(&build_pack_with_meta(&meta))
+            .unwrap_or_else(|_| panic!("version {version} must mount"));
+        assert_eq!(pack.meta.version.to_string(), version.trim_end_matches(".0"));
+    }
+    // JSON whitespace around the colon is valid and TS accepts it.
+    let meta = "{\"version\": 3,\"stats\":{\"docs\":7,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1.0}}";
+    assert_eq!(
+        mount_pack_from_bytes(&build_pack_with_meta(meta)).expect("spaced meta").meta.version,
+        3
+    );
+}
