@@ -155,7 +155,10 @@ function produceRun(pack: DomainPackV1, catalog: EvidenceCatalog, limits: Produc
   const observations: CegObservation[] = [];
   const proposals: CegProposal[] = [];
   for (const hit of hits.sort(compareHits)) {
-    const excerpt = hit.excerpt.slice(0, limits.maxSpanLength);
+    // The budget counts UTF-16 units. Back up only if the cut splits a pair.
+    const limit = limits.maxSpanLength;
+    const splitsPair = (hit.excerpt.codePointAt(limit - 1) ?? 0) > 0xffff;
+    const excerpt = hit.excerpt.slice(0, splitsPair ? limit - 1 : limit);
     const digest = textDigestOf(excerpt);
     const span = { start: hit.start, end: hit.end };
     const built = buildFragment(hit, conceptsByName, dates.get(hit.evidence.id));

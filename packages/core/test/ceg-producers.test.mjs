@@ -81,6 +81,29 @@ test('exact phrases skip excluded lines before counting matches', () => {
   assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
+test('a rule excerpt keeps whole code points without shortening its evidence span', () => {
+  const pattern = 'A🚀B';
+  const pack = {
+    format: 'ceg-domain-1',
+    id: 'excerpt-boundary',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{ id: 'record.v1', kind: 'phrase', pattern, autoAccept: true, concept: 'record' }],
+    planTemplates: {},
+  };
+  const image = imageFrom('ceg-producers', [{ source: 'doc.md', text: 'See ' + pattern }]).bytes;
+  for (const [maxSpanLength, expected] of [[0, ''], [1, 'A'], [2, 'A'], [3, 'A🚀'], [4, pattern]]) {
+    const result = runRuleProducer({ pack, image, limits: { maxSpanLength } });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const [observation] = result.run.observations;
+    assert.equal(observation.excerpt, expected);
+    assert.deepEqual(observation.span, { start: 4, end: 8 });
+    assert.equal(authoring.renderProducerReview(result.run).isWellFormed(), true);
+  }
+});
+
 test('an exact rule over its match cap fails the run instead of truncating', () => {
   const pack = (count) => interpretDomainPack({
     format: 'ceg-domain-1',
