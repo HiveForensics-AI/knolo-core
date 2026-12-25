@@ -67,12 +67,23 @@ function kiteRequest(value: {
   };
 }
 
-async function run<T>(work: () => Promise<T> | T): Promise<T> {
+async function run<T>(
+  signal: AbortSignal | undefined,
+  work: (assertCurrent: () => void) => Promise<T> | T
+): Promise<T> {
+  const assertCurrent = () => signal?.throwIfAborted();
+  assertCurrent();
+  let result: T;
   try {
-    return await work();
+    result = await work(assertCurrent);
   } catch (error) {
+    // The audit queue wraps a cancelled write as AUDIT_UNAVAILABLE.
+    // Preserve the host's cancellation reason instead of remapping it.
+    assertCurrent();
     throw toolFailure(error);
   }
+  assertCurrent();
+  return result;
 }
 
 function knoloToolSet(
@@ -89,8 +100,8 @@ function knoloToolSet(
         imageIds: z.array(z.string().min(1)).optional(),
         limit: z.number().int().min(1).optional(),
       }),
-      execute: async ({ query, imageIds, limit }) =>
-        run(() =>
+      execute: async ({ query, imageIds, limit }, options) =>
+        run(options?.abortSignal, (assertCurrent) =>
           service.search(
             {
               query,
@@ -99,7 +110,8 @@ function knoloToolSet(
                 ? {}
                 : { limit: Math.min(limit, config.maxHits) }),
             },
-            caller
+            caller,
+            assertCurrent
           )
         ),
     }),
@@ -113,8 +125,8 @@ function knoloToolSet(
         start: z.number().int().min(0).optional(),
         end: z.number().int().min(0).optional(),
       }),
-      execute: async ({ imageId, objectId, stateRoot, start, end }) =>
-        run(() =>
+      execute: async ({ imageId, objectId, stateRoot, start, end }, options) =>
+        run(options?.abortSignal, () =>
           service.get(
             {
               imageId,
@@ -133,8 +145,8 @@ function knoloToolSet(
       inputSchema: z.object({
         imageId: z.string().min(1).optional(),
       }),
-      execute: async ({ imageId }) =>
-        run(async () => ({
+      execute: async ({ imageId }, options) =>
+        run(options?.abortSignal, async () => ({
           results: await service.verify(imageId, caller),
         })),
     }),
@@ -142,8 +154,8 @@ function knoloToolSet(
       description:
         'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
       inputSchema: z.object({}),
-      execute: async () =>
-        run(async () => ({
+      execute: async (_input, options) =>
+        run(options?.abortSignal, async () => ({
           mounts: await service.statusWithFreshness(caller),
         })),
     }),
@@ -170,14 +182,16 @@ function knoloToolSet(
     tools.knolo_kite_evaluate = tool({
       description: KNOLO_KITE_EVALUATE_DESCRIPTION,
       inputSchema: z.object(kiteSchema),
-      execute: async (input) =>
-        run(() => service.evaluateKite(kiteRequest(input), caller)),
+      execute: async (input, options) =>
+        run(options?.abortSignal, () =>
+          service.evaluateKite(kiteRequest(input), caller)
+        ),
     });
     tools.knolo_kite_verify = tool({
       description: KNOLO_KITE_VERIFY_DESCRIPTION,
       inputSchema: z.object({ ...kiteSchema, certificate: jsonObject }),
-      execute: async (input) =>
-        run(() =>
+      execute: async (input, options) =>
+        run(options?.abortSignal, () =>
           service.verifyKite(
             { ...kiteRequest(input), certificate: input.certificate },
             caller
@@ -195,8 +209,8 @@ function knoloToolSet(
       proposition: z.string().min(1),
       plan: planSchema,
     }),
-    execute: async ({ mountId, proposition, plan }) =>
-      run(() =>
+    execute: async ({ mountId, proposition, plan }, options) =>
+      run(options?.abortSignal, () =>
         evaluateEvidence({
           service,
           graphs,
@@ -237,8 +251,8 @@ function knoloToolSet(
           });
         }
       }),
-    execute: async ({ mountId, proposition, plan, result, dossier }) =>
-      run(() =>
+    execute: async ({ mountId, proposition, plan, result, dossier }, options) =>
+      run(options?.abortSignal, () =>
         verifyEvidence({
           service,
           graphs,
@@ -259,8 +273,8 @@ function knoloToolSet(
       question: z.string().min(1).optional(),
       answer: z.record(z.string(), z.unknown()),
     }),
-    execute: async ({ mountId, question, answer }) =>
-      run(() =>
+    execute: async ({ mountId, question, answer }, options) =>
+      run(options?.abortSignal, () =>
         verifyCortexEvidence({
           service,
           graphs,
