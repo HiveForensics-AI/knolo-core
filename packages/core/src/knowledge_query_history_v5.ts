@@ -24,6 +24,29 @@ export function createKnowledgeQueryHistoryV5(): KnowledgeQueryHistoryV1 {
 
 export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
   verifyKnowledgeQueryHistoryV5(history);
+  return rebuild({ version: 1, entries: [...history.entries, createEntry(history, result, at)] });
+}
+
+/**
+ * Internal. Appends to a history that was verified before and that nobody but
+ * the caller can reach, such as the one a durable store holds. Only the new
+ * entry is checked. It is read back from its canonical bytes, so it shares no
+ * object with `result`.
+ */
+export function appendToOwnedKnowledgeQueryHistoryV5(
+  history: KnowledgeQueryHistoryV1,
+  result: KnowledgeQueryResultV1,
+  at: number
+): KnowledgeQueryHistoryV1 {
+  const bytes = canonicalCbor(entryToCbor(createEntry(history, result, at)));
+  const entry = asEntry(normalizeCbor(decodeCanonicalCbor(bytes)));
+  // Reading drops plan fields that the format does not know, and a getter in
+  // `result` can answer differently on each read. So check what was read back.
+  verifyEntryRoots(entry);
+  return rebuild({ version: 1, entries: [...history.entries, entry] });
+}
+
+function createEntry(history: KnowledgeQueryHistoryV1, result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryEntryV1 {
   validateAt(at);
   if (
     !isPlainObject(result) ||
@@ -42,8 +65,7 @@ export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, 
   const previous = history.entries[history.entries.length - 1];
   if (previous && at < previous.at) throw new Error('V5 query history time cannot move backwards.');
   const body = { at, plan, planRoot: result.planRoot, resultRoot: result.resultRoot, sequence: history.entries.length + 1, stateRoot: result.stateRoot, version: 1 as const };
-  const entry: KnowledgeQueryHistoryEntryV1 = { ...body, entryRoot: digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) };
-  return rebuild({ version: 1, entries: [...history.entries, entry] });
+  return { ...body, entryRoot: digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) };
 }
 
 export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1): void {
@@ -76,16 +98,27 @@ export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1):
       throw new Error('Malformed V5 query history entry.');
     }
     validatePlan(entry.plan);
-    if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
-    const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
-    if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
+    verifyEntryRoots(entry);
     previousAt = entry.at;
   }
   if (history.historyRoot !== computeHistoryRoot(history)) throw new Error('V5 query history root mismatch.');
 }
 
+function verifyEntryRoots(entry: KnowledgeQueryHistoryEntryV1): void {
+  if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
+  const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
+  if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
+}
+
 export function serializeKnowledgeQueryHistoryV1(history: KnowledgeQueryHistoryV1): Uint8Array {
   verifyKnowledgeQueryHistoryV5(history);
+  return encodeOwnedKnowledgeQueryHistoryV1(history);
+}
+
+/** Internal. The bytes of a history that was verified before and that nobody but the caller can reach. */
+export function encodeOwnedKnowledgeQueryHistoryV1(
+  history: KnowledgeQueryHistoryV1
+): Uint8Array {
   return canonicalCbor(historyToCbor(history));
 }
 
@@ -97,7 +130,7 @@ export function deserializeKnowledgeQueryHistoryV1(bytes: Uint8Array): Knowledge
   if (!isDenseArray(entriesValue)) throw new Error('Malformed V5 query history entries.');
   const history: KnowledgeQueryHistoryV1 = { version: asNumber(own(record, 'version')) as 1, entries: entriesValue.map(asEntry), historyRoot: asDigest(own(record, 'historyRoot')) };
   verifyKnowledgeQueryHistoryV5(history);
-  if (!bytesEqual(serializeKnowledgeQueryHistoryV1(history), bytes)) throw new Error('Non-canonical V5 query history.');
+  if (!bytesEqual(encodeOwnedKnowledgeQueryHistoryV1(history), bytes)) throw new Error('Non-canonical V5 query history.');
   return history;
 }
 
