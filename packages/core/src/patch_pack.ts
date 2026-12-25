@@ -62,10 +62,73 @@ const sharedArrayBufferByteLength =
         ?.get
     : undefined;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+function slotReader(
+  type: { prototype: object } | undefined,
+  key: string
+): Function | undefined {
+  const field = type && Object.getOwnPropertyDescriptor(type.prototype, key);
+  return field?.get ?? field?.value;
+}
+
+const noop = (): void => {};
+
+function readsSlot(reader: Function, value: object): boolean {
+  try {
+    Reflect.apply(reader, value, [noop, noop]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Each of these throws unless the value is that built-in, whatever its
+// prototype is. The filter drops the Promise of React Native: its `then`
+// accepts every object.
+const builtinSlotReaders = [
+  slotReader(Map, 'size'),
+  slotReader(Set, 'size'),
+  slotReader(WeakMap, 'has'),
+  slotReader(WeakSet, 'has'),
+  slotReader(Promise, 'then'),
+  slotReader(ArrayBuffer, 'byteLength'),
+  sharedArrayBufferByteLength,
+  slotReader(Symbol, 'valueOf'),
+  slotReader(typeof BigInt === 'function' ? BigInt : undefined, 'valueOf'),
+  slotReader(typeof WeakRef === 'function' ? WeakRef : undefined, 'deref'),
+  slotReader(
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry
+      : undefined,
+    'unregister'
+  ),
+].filter(
+  (reader): reader is Function =>
+    typeof reader === 'function' && !readsSlot(reader, {})
+);
+
+function isBuiltin(value: object): boolean {
+  return (
+    Symbol.toStringTag in value ||
+    // Without a tag this names Date, RegExp, Error, and the boxed primitives.
+    Object.prototype.toString.call(value) !== '[object Object]' ||
+    ArrayBuffer.isView(value) ||
+    builtinSlotReaders.some((reader) => readsSlot(reader, value))
+  );
+}
+
+// A record may be an instance of an application class (an ORM row, a parsed
+// page) or come from another realm, as in LivePack. Only its own fields are
+// read, so the prototype does not matter.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    return (
+      Object.getPrototypeOf(value) === Object.prototype || !isBuiltin(value)
+    );
+  } catch {
+    return false; // A revoked Proxy.
+  }
 }
 
 function readOwnField(record: Record<string, unknown>, key: string): unknown {
@@ -197,7 +260,7 @@ export async function applyPatchPack(
 }
 
 function normalizePatchPack(input: unknown): PatchPack {
-  if (!isPlainRecord(input)) throw new Error('Invalid patch pack.');
+  if (!isRecord(input)) throw new Error('Invalid patch pack.');
   const version = readOwnField(input, 'version');
   const baseFingerprint = readOwnField(input, 'baseFingerprint');
   const rawOps = readOwnField(input, 'ops');
@@ -220,8 +283,9 @@ function normalizePatchPack(input: unknown): PatchPack {
 }
 
 function normalizePatchOp(input: unknown): PatchOpV1 {
-  if (!isPlainRecord(input)) throw new Error('Invalid patch operation.');
+  if (!isRecord(input)) throw new Error('Invalid patch operation.');
   const opKind = readOwnField(input, 'op');
+  if (opKind === undefined) throw new Error('Invalid patch operation.');
   const id = normalizeId(readOwnField(input, 'id'));
   const rawTs = readOwnField(input, 'ts');
   const actor = readOwnField(input, 'actor');
@@ -238,7 +302,7 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
   const ts = Object.is(rawTs, -0) ? 0 : rawTs;
   if (opKind === 'remove') return { op: 'remove', id, ts, actor };
   const rawDoc = readOwnField(input, 'doc');
-  if (opKind !== 'upsert' || !isPlainRecord(rawDoc)) {
+  if (opKind !== 'upsert' || !isRecord(rawDoc)) {
     throw new Error('Invalid patch operation: expected upsert or remove.');
   }
   const docId = readOwnField(rawDoc, 'id');
