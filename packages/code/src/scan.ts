@@ -1,7 +1,9 @@
+import type { Dirent } from 'node:fs';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
+import { isIgnored, parseIgnoreRules, type IgnoreRule } from './ignore.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
@@ -113,7 +115,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
 
 async function collectFiles(root: string, realRoot: string): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, realRoot, root, found);
+  await walk(root, realRoot, root, [], found);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
@@ -122,14 +124,27 @@ async function walk(
   root: string,
   realRoot: string,
   directory: string,
+  inherited: readonly IgnoreRule[],
   found: string[]
 ): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true });
+  // A Python virtual environment holds installed packages, whatever its name is.
+  if (directory !== root && hasFile(entries, 'pyvenv.cfg')) return;
+  const segments = toPosix(path.relative(root, directory))
+    .split('/')
+    .filter(Boolean);
+  let rules = inherited;
+  if (hasFile(entries, '.gitignore')) {
+    const text = await readFile(path.join(directory, '.gitignore'), 'utf8');
+    rules = [...inherited, ...parseIgnoreRules(text, segments)];
+  }
   entries.sort((left, right) =>
     left.name < right.name ? -1 : left.name > right.name ? 1 : 0
   );
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
+    if (isIgnored(rules, [...segments, entry.name], entry.isDirectory()))
+      continue;
     if (entry.isSymbolicLink()) {
       let target: string;
       try {
@@ -153,7 +168,7 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, realRoot, full, found);
+      await walk(root, realRoot, full, rules, found);
       continue;
     }
     if (!entry.isFile()) continue;
@@ -167,6 +182,10 @@ async function walk(
     }
     found.push(full);
   }
+}
+
+function hasFile(entries: readonly Dirent[], name: string): boolean {
+  return entries.some((entry) => entry.name === name && entry.isFile());
 }
 
 function escapesRoot(relative: string): boolean {

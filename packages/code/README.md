@@ -49,6 +49,8 @@ npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
 ```
 
+`build` reads the source files below the root. It leaves out hidden folders, `node_modules`, `dist`, `coverage`, `__pycache__`, Python virtual environments, and everything that a `.gitignore` at or below the root excludes. To leave out one more file, such as a bundled library over the size limit, add it to `.gitignore`. This also works for a file that git already tracks.
+
 ## Function-calling sketch
 
 ```json
