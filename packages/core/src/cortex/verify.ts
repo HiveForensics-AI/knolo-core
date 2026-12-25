@@ -9,7 +9,7 @@ import {
 } from './snapshot.js';
 import type { CortexTraceV1, CortexVerification } from './types.js';
 import { validateCortexTrace } from './validate.js';
-import { replayHashBeforeSortedPlans } from './replay_compat.js';
+import { isReplayHashOfEarlierCore } from './replay_compat.js';
 import { retrieveHits, type CortexRetrieval } from './retrieve.js';
 
 /**
@@ -143,7 +143,7 @@ function sameImage(actual: CortexTraceV1['image'], expected: CortexTraceV1['imag
 }
 
 function sameReceipt(
-  { receipt: actual, v4Receipt }: CortexRetrieval,
+  { receipt: actual, v4Receipt, query }: CortexRetrieval,
   expected: CortexTraceV1['rounds'][number]['queryReceipt']
 ): boolean {
   // Compare fields directly: JSON.stringify would honour a toJSON supplied by
@@ -161,10 +161,11 @@ function sameReceipt(
     return (
       expected.kind === 'v4-receipt' &&
       actual.packDigest === expected.packDigest &&
-      // Core 6.2.6 and earlier wrote another replay hash for the same receipt.
+      // Core 6.2.7 and earlier wrote other replay hashes for the same retrieval.
       (actual.replayHash === expected.replayHash ||
         (v4Receipt !== undefined &&
-          replayHashBeforeSortedPlans(v4Receipt) === expected.replayHash))
+          query !== undefined &&
+          isReplayHashOfEarlierCore(expected.replayHash, v4Receipt, query)))
     );
   }
   if (actual.kind === 'v5-result') {
