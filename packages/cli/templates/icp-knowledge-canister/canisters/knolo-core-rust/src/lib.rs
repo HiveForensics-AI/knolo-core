@@ -115,6 +115,17 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     })
 }
 
+/// Tell whether block ids and positions are stored as they are, not plus one.
+/// Versions before 3.2.4 stored positions as they are, and versions before
+/// 0.3.0 also stored block ids as they are. Term 1 is the first word of the
+/// first block that has words, so its first position is 0: stored as 1 today
+/// and as 0 by the old versions.
+fn postings_form(postings: &[u32], uses_offset_block_ids: bool) -> (bool, bool) {
+    let first = postings.iter().position(|value| *value != 0).unwrap_or(0);
+    let raw_block_ids = !uses_offset_block_ids || postings.get(first + 1) == Some(&0);
+    (raw_block_ids, postings.get(first + 2) == Some(&0))
+}
+
 pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {
     if q.trim().is_empty() {
         return vec![];
@@ -138,6 +149,7 @@ pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {
     let mut candidates: HashMap<usize, HashMap<u32, f64>> = HashMap::new();
     let mut dfs: HashMap<u32, usize> = HashMap::new();
     let uses_offset_block_ids = pack.meta.version >= 3;
+    let (raw_block_ids, raw_positions) = postings_form(&pack.postings, uses_offset_block_ids);
 
     let mut i = 0usize;
     while i < pack.postings.len() {
@@ -153,18 +165,19 @@ pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {
         let mut encoded_bid = pack.postings[i];
         i += 1;
 
-        while encoded_bid != 0 && i < pack.postings.len() {
-            let bid = if uses_offset_block_ids {
-                encoded_bid.saturating_sub(1) as usize
-            } else {
+        // Ids and positions only go up, so a stored 0 value comes first.
+        while (encoded_bid != 0 || (raw_block_ids && term_df == 0)) && i < pack.postings.len() {
+            let bid = if raw_block_ids {
                 encoded_bid as usize
+            } else {
+                encoded_bid.saturating_sub(1) as usize
             };
 
             let mut tf = 0usize;
             while i < pack.postings.len() {
                 let pos = pack.postings[i];
                 i += 1;
-                if pos == 0 {
+                if pos == 0 && !(raw_positions && tf == 0) {
                     break;
                 }
                 tf += 1;
