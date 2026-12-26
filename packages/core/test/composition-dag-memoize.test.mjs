@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import {
   createCompositionRecord,
@@ -50,8 +49,22 @@ function makeParent(children, salt) {
 
 test('verifyCompositionRecord memoizes shared options.nested subtrees on a 22-record depth-6 branching-4 diamond DAG', () => {
   const nested = Object.create(null);
+  const reads = new Map();
+  // Counts how often a record is opened, which does not depend on the machine.
+  const supply = (record) => {
+    reads.set(record.compositionRoot, 0);
+    nested[record.compositionRoot] = {
+      get record() {
+        reads.set(
+          record.compositionRoot,
+          reads.get(record.compositionRoot) + 1
+        );
+        return record;
+      },
+    };
+  };
   const leaf = makeLeaf(1);
-  nested[leaf.compositionRoot] = { record: leaf };
+  supply(leaf);
 
   let prevLayer = [leaf];
   let salt = 100;
@@ -63,7 +76,7 @@ test('verifyCompositionRecord memoizes shared options.nested subtrees on a 22-re
         prevLayer.map((child, idx) => ({ alias: `c-${layer}-${idx}`, record: child })),
         salt,
       );
-      nested[rec.compositionRoot] = { record: rec };
+      supply(rec);
       curLayer.push(rec);
     }
     prevLayer = curLayer;
@@ -75,16 +88,14 @@ test('verifyCompositionRecord memoizes shared options.nested subtrees on a 22-re
 
   assert.equal(1 + Object.keys(nested).length, 22);
 
-  const start = performance.now();
   const verdict = verifyCompositionRecord(root, { nested });
-  const elapsedMs = performance.now() - start;
 
   assert.equal(verdict.ok, true);
   assert.equal(verdict.members.length, 4);
   for (const m of verdict.members) {
     assert.equal(m.status, 'material');
   }
-  assert.ok(elapsedMs < 1000, `Expected memoized diamond DAG verification < 1000ms, took ${elapsedMs.toFixed(2)}ms`);
+  assert.deepEqual([...reads.values()], Array(21).fill(1));
 });
 
 test('verifyCompositionRecord enforces COMPOSITION_DEPTH_EXCEEDED when a memoized shared subtree is referenced at deeper depth', () => {
