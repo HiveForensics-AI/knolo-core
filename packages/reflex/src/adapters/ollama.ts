@@ -27,14 +27,20 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
     : undefined;
 }
 
+const VALID_THINKING_LEVELS = new Set(['low', 'medium', 'high', 'max']);
+
 function normalizeEndpoint(value: unknown): string {
   const raw = value === undefined ? 'http://localhost:11434' : value;
-  if (typeof raw !== 'string' || !raw.trim()) {
+  if (typeof raw !== 'string') {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
     throw new Error('Ollama endpoint must be a valid http(s) URL.');
   }
   let parsed: URL;
   try {
-    parsed = new URL(raw);
+    parsed = new URL(trimmed);
   } catch {
     throw new Error('Ollama endpoint must be a valid http(s) URL.');
   }
@@ -44,7 +50,7 @@ function normalizeEndpoint(value: unknown): string {
   ) {
     throw new Error('Ollama endpoint must be a valid http(s) URL.');
   }
-  return raw.replace(/\/+$/u, '');
+  return trimmed.replace(/\/+$/u, '');
 }
 
 export function createOllamaReflexAdapterV1(
@@ -53,10 +59,11 @@ export function createOllamaReflexAdapterV1(
   if (!isPlainRecord(options)) {
     throw new Error('Ollama adapter options must be an object.');
   }
-  const modelId = ownProp(options, 'modelId');
-  if (typeof modelId !== 'string' || !modelId.trim()) {
+  const rawModelId = ownProp(options, 'modelId');
+  if (typeof rawModelId !== 'string' || !rawModelId.trim()) {
     throw new Error('Ollama model ID is required.');
   }
+  const modelId = rawModelId.trim();
   const judge = ownProp(options, 'judge');
   if (typeof judge !== 'function') {
     throw new Error('An output judge is required for evaluation.');
@@ -72,14 +79,39 @@ export function createOllamaReflexAdapterV1(
     throw new Error('Ollama fetchImpl must be a function.');
   }
   const revisionOpt = ownProp(options, 'revision');
-  const generationOptions = ownProp(options, 'generationOptions') as
-    Record<string, unknown> | undefined;
-  const thinking = ownProp(options, 'thinking') as
-    OllamaReflexAdapterOptions['thinking'] | undefined;
+  let revision = modelId;
+  if (revisionOpt !== undefined) {
+    if (typeof revisionOpt !== 'string' || !revisionOpt.trim()) {
+      throw new Error('Ollama revision must be a non-empty string.');
+    }
+    revision = revisionOpt.trim();
+  }
+  const rawGenOpts = ownProp(options, 'generationOptions');
+  let generationOptions: Record<string, unknown> | undefined;
+  if (rawGenOpts !== undefined) {
+    if (!isPlainRecord(rawGenOpts)) {
+      throw new Error('Ollama generationOptions must be an object.');
+    }
+    generationOptions = { ...rawGenOpts };
+  }
+  const rawThinking = ownProp(options, 'thinking');
+  let thinking: OllamaReflexAdapterOptions['thinking'] | undefined;
+  if (rawThinking !== undefined) {
+    if (
+      typeof rawThinking !== 'boolean' &&
+      (typeof rawThinking !== 'string' ||
+        !VALID_THINKING_LEVELS.has(rawThinking))
+    ) {
+      throw new Error(
+        'Ollama thinking must be a boolean or one of low, medium, high, max.'
+      );
+    }
+    thinking = rawThinking as OllamaReflexAdapterOptions['thinking'];
+  }
   const typedJudge = judge as OllamaReflexAdapterOptions['judge'];
   return {
     modelId,
-    revision: typeof revisionOpt === 'string' ? revisionOpt : modelId,
+    revision,
     async run(input) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -131,8 +163,27 @@ export function createOllamaReflexAdapterV1(
           query: input.query,
           context: input.context,
         });
+        if (!isPlainRecord(judgment)) {
+          throw new Error('Ollama output judge must return an object.');
+        }
+        const failure = ownProp(judgment, 'failure');
+        if (typeof failure !== 'boolean') {
+          throw new Error(
+            'Ollama output judge result must include a boolean failure field.'
+          );
+        }
+        const policyViolation = ownProp(judgment, 'policyViolation');
+        if (
+          policyViolation !== undefined &&
+          typeof policyViolation !== 'boolean'
+        ) {
+          throw new Error(
+            'Ollama output judge policyViolation must be a boolean when provided.'
+          );
+        }
         return {
-          ...judgment,
+          failure,
+          ...(policyViolation !== undefined ? { policyViolation } : {}),
           output: responseText,
           outputTokens,
           latencyMs: performance.now() - started,
