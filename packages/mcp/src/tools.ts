@@ -18,10 +18,26 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isSafeObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function ownOption(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+  try {
+    return Reflect.apply(HAS_OWN, record, [key]) ? record[key] : undefined;
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Tool registration option ${key} could not be read.`
+    );
+  }
 }
 
 export function registerKnoloTools(
@@ -37,13 +53,29 @@ export function registerKnoloTools(
     beforeRead?: () => Promise<void>;
   }
 ): void {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  let validServer = false;
+  try {
+    validServer = Boolean(
+      server &&
+      typeof server === 'object' &&
+      typeof server.registerTool === 'function'
+    );
+  } catch {
+    validServer = false;
+  }
+  if (!validServer) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Tool registration requires a valid MCP server.'
+    );
+  }
+  if (!isSafeObjectRecord(options)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Tool registration options must be an object.'
     );
   }
-  const record = options as Record<string, unknown>;
+  const record = options;
   const service = ownOption(record, 'service') as KnoloOpenClawService;
   const agentId = ownOption(record, 'agentId') as string;
   const sessionId = ownOption(record, 'sessionId') as string | undefined;
@@ -57,7 +89,19 @@ export function registerKnoloTools(
   const beforeRead = ownOption(record, 'beforeRead') as
     (() => Promise<void>) | undefined;
 
-  if (!service || typeof service !== 'object') {
+  let validService = false;
+  try {
+    validService = Boolean(
+      service &&
+      typeof service === 'object' &&
+      !Array.isArray(service) &&
+      typeof service.search === 'function' &&
+      (hasKite !== undefined || typeof service.hasKiteMount === 'function')
+    );
+  } catch {
+    validService = false;
+  }
+  if (!validService) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'service must be a valid KnoloOpenClawService instance.'
@@ -69,9 +113,16 @@ export function registerKnoloTools(
       'agentId must be a non-empty string.'
     );
   }
+  if (sessionId !== undefined && typeof sessionId !== 'string') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'sessionId must be a string when provided.'
+    );
+  }
   if (
     typeof maxHits !== 'number' ||
     !Number.isSafeInteger(maxHits) ||
+    Object.is(maxHits, -0) ||
     maxHits < 1
   ) {
     throw new KnoloPluginError(
@@ -81,6 +132,12 @@ export function registerKnoloTools(
   }
   if (!(graphs instanceof Map)) {
     throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
+  }
+  if (hasKite !== undefined && typeof hasKite !== 'boolean') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'hasKite must be a boolean when provided.'
+    );
   }
   if (refresh !== undefined && typeof refresh !== 'function') {
     throw new KnoloPluginError(
