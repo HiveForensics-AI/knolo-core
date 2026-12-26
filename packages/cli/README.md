@@ -236,6 +236,11 @@ that directory. When `knowledge/` has files, `check` builds a V5 image, runs
 one search, and prints a receipt id. The receipt is an integrity check. It
 does not mean a claim is proven.
 
+Both `check` and `pack` accept `--query` with space-separated words. An
+explicit query and the default search keep combining marks with the preceding
+letter or number, as in `किताब`. Use the same Unicode spelling as the source
+file. The search does not convert between composed and decomposed accents.
+
 `pack` writes `manifest.json`, `SKILL.md`, `policy.json`, and, when
 `knowledge/` has files, `knowledge.v5`. The manifest stores SHA-256 pins and
 the image state root. It does not store a home directory or a computer
