@@ -298,8 +298,7 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
 function snapshotReflexMRSProblemV1(
   problem: ReflexMRSProblemV1
 ): ReflexMRSProblemV1 {
-  if (!isObjectRecord(problem))
-    throw new Error('MRS atoms are required.');
+  if (!isObjectRecord(problem)) throw new Error('MRS atoms are required.');
   const rawAtoms = snapshotDenseArray(
     ownValue(problem, 'atoms'),
     'MRS atoms are required.',
