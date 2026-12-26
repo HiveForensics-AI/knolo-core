@@ -48,3 +48,38 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.13` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## Check a citation you received
+
+Two valid exports can have the same image and receipt ID. For example,
+redacting the caller changes the file bytes. Only the cited export should
+match the pointer you approved.
+
+In this source tree, `verifyKnoloCitationV1` runs in the Core runtime.
+Use the parsed `knolo receipt cite` output or the `answer` field from
+`citeReceiptBundle`. Get that pointer from a trusted source independent
+of the files you are checking. Keep the original UTF-8 bundle bytes.
+Apply your host's file size limits before reading either file. Verification
+is synchronous. For large images, run it in a worker.
+
+```js
+import { verifyKnoloCitationV1 } from '@knolo/core';
+
+async function checkFiles(pointer, bundleFile, imageFile) {
+  return verifyKnoloCitationV1(
+    pointer,
+    await bundleFile.arrayBuffer(),
+    await imageFile.arrayBuffer()
+  );
+}
+```
+
+Try the [Windows CI example](../../examples/windows-node-ci-pack/verification/)
+with `search.cite.json`, `search.receipt.json` and `skills.v5`. The pointer
+can be reformatted. Even a newline added to the **bundle** changes its
+digest. The optional publisher reference must match on both sides.
+
+A mismatch throws. Success returns the [bundle report](receipt-bundle.md).
+Query verification replays the search plan. Evidence verification checks
+the record and pins without rerunning the tool. Neither establishes that
+the accompanying claim is true.
