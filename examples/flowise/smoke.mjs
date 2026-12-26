@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,10 +86,9 @@ class McpClient {
   }
 
   async close() {
+    const closed = new Promise((resolve) => this.child.once('close', resolve));
     this.child.stdin.end();
-    if (this.child.exitCode === null) {
-      await new Promise((resolve) => this.child.once('close', resolve));
-    }
+    if (this.child.exitCode === null) await closed;
   }
 }
 
