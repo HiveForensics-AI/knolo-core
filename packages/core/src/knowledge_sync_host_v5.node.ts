@@ -255,8 +255,36 @@ export async function executeKnowledgeSyncHostFastForwardV5(
   ) {
     throw new Error('V5 fast-forward keyring roots do not match.');
   }
+  if (
+    !store ||
+    typeof store !== 'object' ||
+    Array.isArray(store) ||
+    typeof store.syncPlan !== 'function' ||
+    typeof store.fastForward !== 'function'
+  ) {
+    throw new Error('V5 sync host fast-forward store is required.');
+  }
   // Verify the store is open before invoking transport and admitting replay state.
   void store.stateRoot;
+  if (typeof actor !== 'string' || !actor.trim()) {
+    throw new Error('V5 authorized operation actor is required.');
+  }
+  if (
+    !authorization ||
+    typeof authorization !== 'object' ||
+    Array.isArray(authorization)
+  ) {
+    throw new Error('V5 authorized operation boundary is required.');
+  }
+  const authorize = authorization.authorize;
+  const audit = authorization.audit;
+  if (typeof authorize !== 'function' || typeof audit !== 'function') {
+    throw new Error('V5 authorized operation boundary is required.');
+  }
+  const boundAuthorization: KnowledgeAuthorizedOperationBoundaryV1 = {
+    authorize: (request) => authorize.call(authorization, request),
+    audit: (event) => audit.call(authorization, event),
+  };
   const deployment =
     await executeKnowledgeSyncHostDeploymentV5(deploymentOptions);
   const beforeStateRoot = store.stateRoot;
@@ -265,8 +293,13 @@ export async function executeKnowledgeSyncHostFastForwardV5(
     localKeyringRoot,
     remoteKeyringRoot
   );
+  if (plan.relation !== 'remote-ahead') {
+    throw new Error(
+      `V5 fast-forward requires a direct remote-ahead state, received ${plan.relation}.`
+    );
+  }
   const applied = executeKnowledgeAuthorizedOperationV5(
-    authorization,
+    boundAuthorization,
     {
       operation: 'sync',
       actor,
@@ -274,11 +307,21 @@ export async function executeKnowledgeSyncHostFastForwardV5(
       planRoot: plan.planRoot,
       details: {
         peerId: deployment.peer.peerId,
-        requestId: deploymentOptions.request.requestId,
+        requestId: deployment.request.requestId,
       },
     },
-    () =>
-      store.fastForward(deployment.image, localKeyringRoot, remoteKeyringRoot)
+    () => {
+      if (store.stateRoot !== beforeStateRoot) {
+        throw new Error(
+          'V5 store state root changed after sync authorization.'
+        );
+      }
+      return store.fastForward(
+        deployment.image,
+        localKeyringRoot,
+        remoteKeyringRoot
+      );
+    }
   );
   return {
     deployment,
