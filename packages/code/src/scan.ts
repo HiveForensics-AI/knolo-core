@@ -577,7 +577,40 @@ function nodeName(name: ts.Node | undefined, fallback: string): string {
     return name.text.replace(/^#/u, '');
   }
   if (ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    return computedPropertyName(name.expression) ?? fallback;
+  }
   return fallback;
+}
+
+function computedPropertyName(expression: ts.Expression): string | undefined {
+  const unwrapped = unwrapExpression(expression);
+  if (!unwrapped) return undefined;
+  if (
+    ts.isStringLiteral(unwrapped) ||
+    ts.isNoSubstitutionTemplateLiteral(unwrapped) ||
+    ts.isNumericLiteral(unwrapped)
+  ) {
+    return unwrapped.text;
+  }
+  if (ts.isIdentifier(unwrapped)) return unwrapped.text;
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    const parts: string[] = [];
+    let current: ts.Expression | undefined = unwrapped;
+    while (current && ts.isPropertyAccessExpression(current)) {
+      if (current.questionDotToken || !ts.isIdentifier(current.name)) {
+        return undefined;
+      }
+      parts.push(current.name.text);
+      current = unwrapExpression(current.expression);
+    }
+    if (current && ts.isIdentifier(current)) {
+      parts.push(current.text);
+      parts.reverse();
+      return parts.join('.');
+    }
+  }
+  return undefined;
 }
 
 function hasExport(node: ts.Node): boolean {
