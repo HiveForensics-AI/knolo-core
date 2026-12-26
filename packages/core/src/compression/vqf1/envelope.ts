@@ -83,14 +83,26 @@ function codecBody(
   throw new Error('Unsupported VQF envelope codec kind.');
 }
 
+function isSupportedCodecKind(codecKind: number): boolean {
+  return (
+    codecKind === VQF_OBJECT_CODEC_KIND ||
+    codecKind === VQF_EVENT_CODEC_KIND ||
+    codecKind === VQF_QUERY_INDEX_CODEC_KIND
+  );
+}
+
 function decodeBody(
   codecKind: number,
-  body: Uint8Array
+  body: Uint8Array,
+  maxLogicalBytes: number
 ): { logicalPayload: Uint8Array; statistics: VqfEnvelopeStatistics } {
-  if (codecKind === VQF_OBJECT_CODEC_KIND) return decodeVqfObjectPayload(body);
-  if (codecKind === VQF_EVENT_CODEC_KIND) return decodeVqfEventPayload(body);
+  const options = { limits: { maxLogicalBytes } };
+  if (codecKind === VQF_OBJECT_CODEC_KIND)
+    return decodeVqfObjectPayload(body, options);
+  if (codecKind === VQF_EVENT_CODEC_KIND)
+    return decodeVqfEventPayload(body, options);
   if (codecKind === VQF_QUERY_INDEX_CODEC_KIND)
-    return decodeVqfQueryIndexPayload(body);
+    return decodeVqfQueryIndexPayload(body, options);
   throw new Error('Unsupported VQF envelope codec kind.');
 }
 
@@ -143,6 +155,8 @@ export function decodeVqfEnvelope(
   const codecKind = reader.readByte();
   if (codecKind !== expectedCodecKind)
     throw new Error('VQF envelope codec kind does not match its segment.');
+  if (!isSupportedCodecKind(codecKind))
+    throw new Error('Unsupported VQF envelope codec kind.');
   if (reader.readUint16LE() !== 0)
     throw new Error('Unsupported VQF envelope flags.');
   const logicalLength = reader.readUint64LE();
@@ -159,7 +173,7 @@ export function decodeVqfEnvelope(
   reader.assertFinished();
   if (!equalBytes(declaredDigest, physicalDigest(body)))
     throw new Error('VQF physical body digest mismatch.');
-  const decoded = decodeBody(codecKind, body);
+  const decoded = decodeBody(codecKind, body, Number(logicalLength));
   if (decoded.logicalPayload.length !== Number(logicalLength))
     throw new Error('VQF logical payload length mismatch.');
   return {
