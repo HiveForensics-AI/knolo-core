@@ -72,3 +72,16 @@ test('editing source labels and links after recall leaves the returned snapshot 
   }
   assert.deepEqual(hits, snapshot);
 });
+
+test('recall does not throw when a memory carries a revoked Proxy in links', () => {
+  const { proxy: revokedLinks, revoke } = Proxy.revocable([], {});
+  revoke();
+  const base = deploymentNotes().memories.find((m) =>
+    m.text.includes('Deployment')
+  );
+  const raw = { ...base, links: revokedLinks };
+  const hits = recall([raw], 'deployment');
+  assert.equal(hits.length, 1);
+  assert.deepEqual(hits[0].labels, base.labels);
+});
+

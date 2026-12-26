@@ -118,12 +118,32 @@ export function recall(
   // scoreMemory creates a new hit, but its nested arrays still belong to the
   // caller. Detach only the results that cross the public API boundary.
   for (const hit of selected) {
-    if (Array.isArray(hit.labels)) hit.labels = [...hit.labels];
-    if (Array.isArray(hit.links)) {
-      hit.links = hit.links.map((link) => ({ ...link }));
-    }
+    const detachedLabels = detachLabels(hit.labels);
+    if (detachedLabels !== undefined) hit.labels = detachedLabels;
+    const detachedLinks = detachLinks(hit.links);
+    if (detachedLinks !== undefined) hit.links = detachedLinks;
   }
   return selected;
+}
+
+function detachLabels(value: unknown): string[] | undefined {
+  try {
+    if (!Array.isArray(value)) return undefined;
+    return [...value];
+  } catch {
+    return undefined;
+  }
+}
+
+function detachLinks(value: unknown): MemoryEngramV1['links'] | undefined {
+  try {
+    if (!Array.isArray(value)) return undefined;
+    return value.map((link) =>
+      link && typeof link === 'object' ? { ...link } : link
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 function passesFilters(
