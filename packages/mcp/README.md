@@ -534,6 +534,13 @@ is required. Replace `/absolute/knolo-mcp.json` with the absolute path of
 `knolo-mcp.json`. A missing or invalid config fails closed. The server does
 not listen on a port.
 
+Kiro loads this server from `mcpServers.knolo` in `~/.kiro/settings/mcp.json`
+or `.kiro/settings/mcp.json`. The sample is
+[`examples/kiro/mcp.json`](../../examples/kiro/mcp.json). The integration note
+is [Kiro](../../docs/integrations/kiro.md). `disabled` is `false`. Replace
+`/absolute/knolo-mcp.json` with the absolute path of `knolo-mcp.json`. A
+missing or relative path fails closed. The server does not listen on a port.
+
 AnythingLLM loads this server from `mcpServers.knolo` in
 `plugins/anythingllm_mcp_servers.json`. The sample is
 [`examples/anythingllm/anythingllm_mcp_servers.json`](../../examples/anythingllm/anythingllm_mcp_servers.json).
