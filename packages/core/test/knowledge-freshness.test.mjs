@@ -191,7 +191,7 @@ test('checkKnowledgeImageFreshnessV5 binds pack pin and verifies via image repla
             ],
           })
         ),
-        meta: { path: 'catalog/prices.json' },
+        meta: { path: 'catalog/prices.json', claimId: 'catalog' },
       },
       {
         kind: 'metadata',
@@ -211,6 +211,8 @@ test('checkKnowledgeImageFreshnessV5 binds pack pin and verifies via image repla
   assert.equal(receipt.summary.checked, 3);
   assert.equal(receipt.summary.fresh, 2);
   assert.equal(receipt.summary.expired, 1);
+  assert.equal(receipt.findings[0].claimId, 'c-2');
+  assert.match(receipt.findings[0].subjectId, /#c-2$/);
 
   const verified = verifyKnowledgeFreshnessReceiptV1(receipt, image.bytes);
   assert.equal(verified.ok, true);

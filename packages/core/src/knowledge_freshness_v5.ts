@@ -477,12 +477,11 @@ function entriesFromV5Object(
             ? mergeExtracted(fromMeta, extractFromRecord(parsed))
             : fromMeta;
           return claims.map((claim, idx) => {
-            const claimMeta = mergeExtracted(
-              extractFromRecord(claim),
-              parentMeta
-            );
+            const rowMeta = extractFromRecord(claim);
+            const claimMeta = mergeExtracted(rowMeta, parentMeta);
+            // Match the pre-pack JSON reader. Only the row can supply its ID.
             const claimId =
-              claimMeta.claimId ??
+              rowMeta.claimId ??
               nonEmptyString(ownField(claim, 'id')) ??
               `claim-${idx + 1}`;
             return {
