@@ -107,6 +107,7 @@ export function planKnowledgeSyncMergeV5(
 }
 
 export function verifyKnowledgeMergePlanV5(plan: KnowledgeMergePlanV1): void {
+  if (!isPlainRecord(plan)) throw new Error('V5 merge plan root mismatch.');
   if (plan.version !== 1 || plan.relation !== 'diverged' || !plan.ancestor || !plan.local || !plan.remote || !Array.isArray(plan.conflicts) || plan.planRoot !== digestDomain('merge-plan', canonicalCbor({
     version: 1,
     relation: 'diverged',
@@ -152,20 +153,26 @@ export function applyKnowledgeSyncMergeV5(
   remoteKeyringRoot?: Digest,
   ancestorKeyringRoot?: Digest,
 ): KnowledgeMergeResultV1 {
+  if (!isPlainRecord(options)) throw new Error('Malformed V5 merge apply options.');
+  const suppliedPlan = ownField(options, 'plan') as KnowledgeMergePlanV1;
+  const suppliedResolution = ownField(options, 'resolution') as KnowledgeMergeResolutionV1;
+  const authorize = ownField(options, 'authorize') as KnowledgeMergeApplyOptionsV1['authorize'];
+  const actor = ownField(options, 'actor') as string | undefined;
+  if (typeof authorize !== 'function') throw new Error('V5 merge authorization rejected.');
   const localImage = normalizeImage(localInput);
   const remoteImage = normalizeImage(remoteInput);
   const ancestorImage = normalizeImage(ancestorInput);
-  verifyKnowledgeMergePlanV5(options.plan);
+  verifyKnowledgeMergePlanV5(suppliedPlan);
   const expectedPlan = planKnowledgeSyncMergeV5(localImage, remoteImage, ancestorImage, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
-  if (expectedPlan.planRoot !== options.plan.planRoot) throw new Error(`V5 merge plan does not match the supplied images. ${planMismatch(options, expectedPlan)}`);
-  const resolution = normalizeResolution(options.plan, options.resolution);
-  if (!options.authorize(options.plan, resolution)) throw new Error('V5 merge authorization rejected.');
+  if (expectedPlan.planRoot !== suppliedPlan.planRoot) throw new Error(`V5 merge plan does not match the supplied images. ${planMismatch({ ...options, plan: suppliedPlan }, expectedPlan)}`);
+  const resolution = normalizeResolution(expectedPlan, suppliedResolution);
+  if (authorize(expectedPlan, resolution) !== true) throw new Error('V5 merge authorization rejected.');
 
   const decisions = new Map(resolution.decisions.map((decision) => [`${decision.kind}\0${decision.key}`, decision.choice]));
-  const conflictingLocalEventIds = new Set(options.plan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'remote').flatMap((conflict) => conflict.local));
-  const conflictingRemoteEventIds = new Set(options.plan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'local').flatMap((conflict) => conflict.remote));
-  const localOnlyEventIds = new Set(options.plan.localOnlyEventIds);
-  const remoteOnlyEventIds = new Set(options.plan.remoteOnlyEventIds);
+  const conflictingLocalEventIds = new Set(expectedPlan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'remote').flatMap((conflict) => conflict.local));
+  const conflictingRemoteEventIds = new Set(expectedPlan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'local').flatMap((conflict) => conflict.remote));
+  const localOnlyEventIds = new Set(expectedPlan.localOnlyEventIds);
+  const remoteOnlyEventIds = new Set(expectedPlan.remoteOnlyEventIds);
   const seenEventIds = new Set<Digest>();
   const preservedEvents = [
     ...localImage.events.filter((event) => localOnlyEventIds.has(event.id) && !conflictingLocalEventIds.has(event.id)),
@@ -175,8 +182,8 @@ export function applyKnowledgeSyncMergeV5(
     seenEventIds.add(event.id);
     return true;
   });
-  const localOnlyObjectIds = new Set(options.plan.localOnlyObjectIds);
-  const remoteOnlyObjectIds = new Set(options.plan.remoteOnlyObjectIds);
+  const localOnlyObjectIds = new Set(expectedPlan.localOnlyObjectIds);
+  const remoteOnlyObjectIds = new Set(expectedPlan.remoteOnlyObjectIds);
   const seenObjectIds = new Set<Digest>();
   const objects: KnowledgeObjectInput[] = [...localImage.objects, ...remoteImage.objects]
     .filter((object) => {
@@ -200,10 +207,10 @@ export function applyKnowledgeSyncMergeV5(
     objects,
     events: [],
     preservedEvents,
-    actor: options.actor ?? 'knolo-merge',
+    actor: actor ?? 'knolo-merge',
     commitOverrides,
   });
-  return { image: mountKnowledgeImageV5(merged.bytes), plan: options.plan, resolution };
+  return { image: mountKnowledgeImageV5(merged.bytes), plan: expectedPlan, resolution };
 }
 
 function eventTargetConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestorEventIds: Set<Digest>): KnowledgeMergeConflictV1[] {
@@ -280,30 +287,44 @@ function planMismatch(options: KnowledgeMergeApplyOptionsV1, expected: Knowledge
 }
 
 function normalizeResolution(plan: KnowledgeMergePlanV1, resolution: KnowledgeMergeResolutionV1): KnowledgeMergeResolutionV1 {
-  if (!resolution || !Array.isArray(resolution.decisions)) throw new Error('Malformed V5 merge resolution. decisions must be an array.');
+  if (!isPlainRecord(resolution)) throw new Error('Malformed V5 merge resolution. decisions must be an array.');
+  const rawDecisions = ownField(resolution, 'decisions');
+  if (!Array.isArray(rawDecisions)) throw new Error('Malformed V5 merge resolution. decisions must be an array.');
   const keys = plan.conflicts.map((conflict) => `${conflict.kind}\0${conflict.key}`);
   const expected = new Set(keys);
   const seen = new Set<string>();
-  let index = 0;
-  for (const decision of resolution.decisions) {
-    const key = `${decision?.kind}\0${decision?.key}`;
-    const reason = !expected.has(key)
-      ? 'is not about a conflict of the plan. Take kind and key from plan.conflicts.'
-      : seen.has(key)
-        ? 'is about the same conflict as an earlier decision.'
-        : decision.choice !== 'local' && decision.choice !== 'remote'
-          ? 'must have the choice "local" or "remote".'
-          : undefined;
-    if (reason !== undefined) throw new Error(`V5 merge resolution must decide every conflict exactly once. decisions[${index}] ${reason}`);
+  const snappedDecisions: KnowledgeMergeDecisionV1[] = [];
+  const len = rawDecisions.length;
+  for (let i = 0; i < len; i += 1) {
+    if (!hasOwn(rawDecisions, i)) throw new Error('Malformed V5 merge resolution. decisions must be an array.');
+    const entry = rawDecisions[i];
+    if (!isPlainRecord(entry)) throw new Error(`V5 merge resolution must decide every conflict exactly once. decisions[${i}] is not a plain object.`);
+    const kind = ownField(entry, 'kind');
+    const keyVal = ownField(entry, 'key');
+    const choice = ownField(entry, 'choice');
+    const key = `${typeof kind === 'string' ? kind : ''}\0${typeof keyVal === 'string' ? keyVal : ''}`;
+    const reason =
+      typeof kind !== 'string' || typeof keyVal !== 'string' || !expected.has(key)
+        ? 'is not about a conflict of the plan. Take kind and key from plan.conflicts.'
+        : seen.has(key)
+          ? 'is about the same conflict as an earlier decision.'
+          : choice !== 'local' && choice !== 'remote'
+            ? 'must have the choice "local" or "remote".'
+            : undefined;
+    if (reason !== undefined) throw new Error(`V5 merge resolution must decide every conflict exactly once. decisions[${i}] ${reason}`);
     seen.add(key);
-    index += 1;
+    snappedDecisions.push({
+      kind: kind as KnowledgeMergeConflictV1['kind'],
+      key: keyVal as string,
+      choice: choice as 'local' | 'remote',
+    });
   }
   if (seen.size !== expected.size) {
     const missing = expected.size - seen.size;
     const first = keys.findIndex((key) => !seen.has(key));
     throw new Error(`V5 merge resolution has unresolved conflicts. ${missing} of ${expected.size} ${missing === 1 ? 'has' : 'have'} no decision, the first is plan.conflicts[${first}] with the kind "${keys[first].split('\0')[0]}".`);
   }
-  return { decisions: [...resolution.decisions].sort((left, right) => compareUtf8(`${left.kind}\0${left.key}`, `${right.kind}\0${right.key}`)).map((decision) => ({ ...decision })) };
+  return { decisions: snappedDecisions.sort((left, right) => compareUtf8(`${left.kind}\0${left.key}`, `${right.kind}\0${right.key}`)) };
 }
 
 function resolveCommitField(field: 'schemaRoot' | 'policyRoot' | 'runtimeContract', local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5, decisions: Map<string, 'local' | 'remote'>): Digest {
@@ -347,6 +368,30 @@ function validateSummary(summary: KnowledgeSyncSummaryV1): void {
   if (!summary || summary.version !== 1 || !isDigest(summary.stateRoot) || !isDigest(summary.commitDigest) || !isDigest(summary.objectRoot) || !isDigest(summary.eventRoot) || !isDigest(summary.summaryRoot) || !Number.isSafeInteger(summary.sequence) || !Array.isArray(summary.parents) || summary.parents.some((parent) => !isDigest(parent)) || (summary.keyringRoot !== undefined && !isDigest(summary.keyringRoot)) || syncSummaryRootV1(summary) !== summary.summaryRoot) throw new Error('Malformed V5 merge summary.');
 }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH = typeof SharedArrayBuffer === 'function' ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(Error.prototype, 'stack')?.get;
+function hasIntrinsicSlot(fn: Function | undefined, value: unknown, ...args: unknown[]): boolean { if (!fn) return false; try { Reflect.apply(fn, value, args); return true; } catch { return false; } }
+function hasOwn(value: object, key: string | number): boolean { return Object.prototype.hasOwnProperty.call(value, key); }
+function ownField(value: object, key: string | number): unknown { return hasOwn(value, key) ? (value as Record<string | number, unknown>)[key] : undefined; }
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value) || hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) || hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) || hasIntrinsicSlot(DATE_VALUE_OF, value) || hasIntrinsicSlot(REGEXP_SOURCE, value) || hasIntrinsicSlot(MAP_SIZE, value) || hasIntrinsicSlot(SET_SIZE, value) || hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) || hasIntrinsicSlot(WEAK_SET_HAS, value, {}) || hasIntrinsicSlot(STRING_VALUE_OF, value) || hasIntrinsicSlot(NUMBER_VALUE_OF, value) || hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) || hasIntrinsicSlot(BIGINT_VALUE_OF, value) || hasIntrinsicSlot(SYMBOL_VALUE_OF, value) || hasIntrinsicSlot(PROMISE_THEN, value) || hasIntrinsicSlot(ERROR_STACK, value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 function normalizeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 { return isImage(input) ? mountKnowledgeImageV5(input.bytes) : mountKnowledgeImageV5(input); }
-function isImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'bytes' in input && 'commit' in input; }
+function isImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return isPlainRecord(input) && hasOwn(input, 'bytes') && hasOwn(input, 'commit'); }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
