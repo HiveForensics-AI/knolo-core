@@ -1,0 +1,46 @@
+<script type="text/javascript">
+  RED.nodes.registerType('knolo-search', {
+    category: 'function',
+    color: '#C7E9E4',
+    defaults: {
+      name: { value: '' },
+      imageId: { value: 'support-policy', required: true },
+    },
+    inputs: 1,
+    outputs: 2,
+    outputLabels: ['all terms', 'review'],
+    icon: 'font-awesome/fa-search',
+    label: function () {
+      return this.name || 'Knolo search';
+    },
+  });
+</script>
+
+<script type="text/html" data-template-name="knolo-search">
+  <div class="form-row">
+    <label for="node-input-imageId">Image ID</label>
+    <input id="node-input-imageId" type="text" />
+  </div>
+  <div class="form-row">
+    <label for="node-input-name">Name</label>
+    <input id="node-input-name" type="text" />
+  </div>
+</script>
+
+<script type="text/html" data-help-name="knolo-search">
+  <p>
+    Search a local image from the host's <code>KNOLO_MCP_CONFIG</code>. Send a
+    text query in <code>msg.payload</code>. Both outputs preserve the query and
+    set <code>msg.knolo.receipts</code>.
+  </p>
+  <ol>
+    <li>
+      All search terms matched. Read <code>msg.knolo.hits</code> for excerpts.
+    </li>
+    <li>
+      Partial, OR or empty results. Check the receipt's
+      <code>match</code> before retrying. Excerpts are withheld.
+    </li>
+  </ol>
+  <p>Wire a Catch node for invalid requests or failed lookups.</p>
+</script>
