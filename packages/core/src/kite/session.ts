@@ -77,6 +77,7 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -283,6 +284,59 @@ function safeOwnField(
   }
 }
 
+function hasInvalidUtf16(value: string): boolean {
+  if (value.includes('\u0000')) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function wrapKiteStep<T>(
+  code:
+    | 'KITE_CONTRACT_INVALID'
+    | 'KITE_RULES_INVALID'
+    | 'KITE_GRAPH_INVALID'
+    | 'BOUND_EXCEEDED',
+  message: string,
+  path: string,
+  fn: () => T
+): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
+    throw new KiteError(code, message, path, error);
+  }
+}
+
+function assertCleanSessionText(
+  contract: KiteContract,
+  rules: KiteRules
+): void {
+  if (hasInvalidUtf16(contract.question)) {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'Question must not contain NUL bytes or lone UTF-16 surrogates.',
+      'question'
+    );
+  }
+  if (hasInvalidUtf16(rules.proposition)) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Proposition must not contain NUL bytes or lone UTF-16 surrogates.',
+      'rules.proposition'
+    );
+  }
+}
+
 function snapshotSession(session: KiteSession): KiteSession {
   if (!isPlainRecord(session)) {
     throw new KiteError(
@@ -318,11 +372,37 @@ function snapshotSession(session: KiteSession): KiteSession {
     );
   }
   const image = copyImage(rawImage);
-  const contract = parseKiteContract(rawContract);
-  const rules = parseKiteRules(rawRules, contract);
-  const completeness = parseKiteCompleteness(rawCompleteness, rules);
-  const changes = parseKiteChanges(rawChanges, contract);
-  const bounds = resolveKiteBounds(rawBounds);
+  const contract = wrapKiteStep(
+    'KITE_CONTRACT_INVALID',
+    'Session contract could not be read.',
+    'session.contract',
+    () => parseKiteContract(rawContract)
+  );
+  const rules = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Session rules could not be read.',
+    'session.rules',
+    () => parseKiteRules(rawRules, contract)
+  );
+  assertCleanSessionText(contract, rules);
+  const completeness = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Session completeness could not be read.',
+    'session.completeness',
+    () => parseKiteCompleteness(rawCompleteness, rules)
+  );
+  const changes = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Session changes could not be read.',
+    'session.changes',
+    () => parseKiteChanges(rawChanges, contract)
+  );
+  const bounds = wrapKiteStep(
+    'BOUND_EXCEEDED',
+    'Session bounds could not be read.',
+    'session.bounds',
+    () => resolveKiteBounds(rawBounds)
+  );
   return {
     image,
     contract,
@@ -361,13 +441,45 @@ export function createKiteSession(input: {
   );
   const rawChanges = safeOwnField(input, 'changes', 'input.changes');
   const rawBounds = safeOwnField(input, 'bounds', 'input.bounds');
-  const contract = parseKiteContract(rawContract);
-  const rules = parseKiteRules(rawRules, contract);
-  const completeness = parseKiteCompleteness(rawCompleteness, rules);
-  const changes = parseKiteChanges(rawChanges, contract);
-  const bounds = resolveKiteBounds(rawBounds);
+  const contract = wrapKiteStep(
+    'KITE_CONTRACT_INVALID',
+    'Contract could not be read.',
+    'contract',
+    () => parseKiteContract(rawContract)
+  );
+  const rules = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Rules could not be read.',
+    'rules',
+    () => parseKiteRules(rawRules, contract)
+  );
+  assertCleanSessionText(contract, rules);
+  const completeness = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Completeness could not be read.',
+    'completeness',
+    () => parseKiteCompleteness(rawCompleteness, rules)
+  );
+  const changes = wrapKiteStep(
+    'KITE_RULES_INVALID',
+    'Changes could not be read.',
+    'changes',
+    () => parseKiteChanges(rawChanges, contract)
+  );
+  const bounds = wrapKiteStep(
+    'BOUND_EXCEEDED',
+    'Bounds could not be read.',
+    'bounds',
+    () => resolveKiteBounds(rawBounds)
+  );
   const image = copyImage(rawImage);
   mountKiteImage(image);
+  const semanticRoot = wrapKiteStep(
+    'KITE_GRAPH_INVALID',
+    'Graph could not be read.',
+    'graph',
+    () => parseSemanticRoot(rawGraph)
+  );
   return {
     image,
     contract,
@@ -375,7 +487,7 @@ export function createKiteSession(input: {
     completeness,
     changes,
     bounds,
-    semanticRoot: parseSemanticRoot(rawGraph),
+    semanticRoot,
   };
 }
 
@@ -514,6 +626,9 @@ function copyImage(image: unknown): Uint8Array {
     }
     if (tag === 'Uint8Array') {
       try {
+        if (typeof TYPED_ARRAY_COPY_WITHIN === 'function') {
+          REFLECT_APPLY(TYPED_ARRAY_COPY_WITHIN, image, [0, 0, 0]);
+        }
         const buffer = REFLECT_APPLY(
           TYPED_ARRAY_BUFFER,
           image,
