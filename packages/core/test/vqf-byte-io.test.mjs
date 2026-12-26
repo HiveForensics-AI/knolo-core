@@ -111,3 +111,41 @@ test('VQF buffers enforce limits before allocation and return independent copies
   copy[0] = 255;
   assert.equal(source[0], 1);
 });
+
+test('VQF readUVarintNumber preserves exact bounds and canonicality across 1-to-8 byte boundaries', () => {
+  const values = [
+    0,
+    1,
+    127,
+    128,
+    16383,
+    16384,
+    2 ** 21 - 1,
+    2 ** 28,
+    2 ** 42 - 1,
+    2 ** 49 - 1,
+    2 ** 49,
+    Number.MAX_SAFE_INTEGER,
+  ];
+  const writer = new VqfByteWriter();
+  for (const value of values) writer.writeUVarint(value);
+  const bytes = writer.finish();
+  const reader = new VqfByteReader(bytes);
+  for (const expected of values) {
+    assert.equal(reader.readUVarintNumber(expected), expected);
+  }
+  reader.assertFinished();
+
+  // Reject invalid maximum and non-canonical multi-byte encodings without advancing.
+  const oneByte = new VqfByteReader(Uint8Array.of(7));
+  assert.throws(() => oneByte.readUVarintNumber(-1), /bound/);
+  assert.equal(oneByte.offset, 0);
+  const twoByte = new VqfByteReader(Uint8Array.of(0x80, 0x01));
+  assert.throws(() => twoByte.readUVarintNumber(1.5), /bound/);
+  assert.equal(twoByte.offset, 0);
+  assert.throws(() => twoByte.readUVarintNumber(127), /bound/);
+  assert.equal(twoByte.offset, 0);
+  const nonCanonical = new VqfByteReader(Uint8Array.of(0x81, 0x80, 0x00));
+  assert.throws(() => nonCanonical.readUVarintNumber(), /Non-canonical/);
+  assert.equal(nonCanonical.offset, 0);
+});

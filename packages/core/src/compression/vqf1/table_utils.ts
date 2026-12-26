@@ -20,7 +20,8 @@ export function tableLimits(
 }
 
 export function compareBytes(a: Uint8Array, b: Uint8Array): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
   }
   return a.length - b.length;
@@ -41,28 +42,63 @@ export function checkOrdinal(ordinal: number, count: number): void {
   }
 }
 
+let fatalUtf8DecoderCtor: typeof TextDecoder | undefined;
+let fatalUtf8Decoder: TextDecoder | undefined;
+
+function getFatalUtf8Decoder(): TextDecoder | undefined {
+  const ctor = globalThis.TextDecoder;
+  if (typeof ctor !== 'function') return undefined;
+  if (fatalUtf8Decoder && fatalUtf8DecoderCtor === ctor) {
+    return fatalUtf8Decoder;
+  }
+  fatalUtf8DecoderCtor = ctor;
+  fatalUtf8Decoder = new ctor('utf-8', { fatal: true, ignoreBOM: true });
+  return fatalUtf8Decoder;
+}
+
 /** Validate scalars and count bytes before allocating; never replace surrogates. */
 export function encodeString(value: string, maxBytes: number): Uint8Array {
   if (typeof value !== 'string') throw new Error('Expected VQF string.');
   let length = 0;
+  let ascii = true;
   for (let i = 0; i < value.length; i++) {
     const cp = value.charCodeAt(i);
-    if (cp >= 0xd800 && cp <= 0xdbff) {
-      const next = value.charCodeAt(++i);
-      if (!(next >= 0xdc00 && next <= 0xdfff))
+    if (cp < 0x80) {
+      length += 1;
+    } else {
+      ascii = false;
+      if (cp >= 0xd800 && cp <= 0xdbff) {
+        const next = value.charCodeAt(++i);
+        if (!(next >= 0xdc00 && next <= 0xdfff))
+          throw new Error('Invalid VQF Unicode scalar.');
+        length += 4;
+      } else if (cp >= 0xdc00 && cp <= 0xdfff) {
         throw new Error('Invalid VQF Unicode scalar.');
-      length += 4;
-    } else if (cp >= 0xdc00 && cp <= 0xdfff) {
-      throw new Error('Invalid VQF Unicode scalar.');
-    } else length += cp < 0x80 ? 1 : cp < 0x800 ? 2 : 3;
+      } else {
+        length += cp < 0x800 ? 2 : 3;
+      }
+    }
     if (length > maxBytes)
       throw new RangeError('VQF strings exceed the byte limit.');
+  }
+  if (ascii) {
+    const out = new Uint8Array(length);
+    for (let i = 0; i < length; i++) out[i] = value.charCodeAt(i);
+    return out;
   }
   return getTextEncoder().encode(value);
 }
 
 export function decodeString(bytes: Uint8Array): string {
-  // A prefix prevents native decoders from stripping an initial UTF-8 BOM.
+  const fatalDecoder = getFatalUtf8Decoder();
+  if (fatalDecoder) {
+    try {
+      return fatalDecoder.decode(bytes);
+    } catch {
+      throw new Error('Invalid VQF UTF-8 encoding.');
+    }
+  }
+  // Fallback path when native TextDecoder is unavailable.
   const prefixed = new Uint8Array(bytes.length + 1);
   prefixed[0] = 0x61;
   prefixed.set(bytes, 1);

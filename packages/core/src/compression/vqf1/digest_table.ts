@@ -8,17 +8,34 @@ import {
   type VqfTableLimits,
 } from './table_utils.js';
 
+const HEX_BYTES = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, '0')
+);
+
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
 function digestBytes(digest: string): Uint8Array {
   if (
     typeof digest !== 'string' ||
     digest.length !== 71 ||
-    !/^sha256-[0-9a-f]{64}$/.test(digest)
+    !digest.startsWith('sha256-')
   ) {
     throw new Error('Invalid canonical VQF SHA-256 digest.');
   }
-  return Uint8Array.from({ length: 32 }, (_, i) =>
-    Number.parseInt(digest.slice(7 + i * 2, 9 + i * 2), 16)
-  );
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    const hi = hexNibble(digest.charCodeAt(7 + i * 2));
+    const lo = hexNibble(digest.charCodeAt(8 + i * 2));
+    if (hi < 0 || lo < 0) {
+      throw new Error('Invalid canonical VQF SHA-256 digest.');
+    }
+    out[i] = (hi << 4) | lo;
+  }
+  return out;
 }
 
 export class VqfDigestTable {
@@ -41,8 +58,8 @@ export class VqfDigestTable {
     for (const digest of digests) {
       if (++count > limits.maxEntries)
         throw new RangeError('VQF digest input exceeds the entry limit.');
-      const bytes = digestBytes(digest);
       if (!unique.has(digest)) {
+        const bytes = digestBytes(digest);
         const next = unique.size + 1;
         if (varintSize(next) + next * 32 > limits.maxBytes)
           throw new RangeError('VQF digest table exceeds the byte limit.');
@@ -90,7 +107,13 @@ export class VqfDigestTable {
 
   digestAt(ordinal: number): string {
     checkOrdinal(ordinal, this.count);
-    return `sha256-${Array.from(this.raw.subarray(ordinal * 32, (ordinal + 1) * 32), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    const offset = ordinal * 32;
+    const raw = this.raw;
+    let hex = 'sha256-';
+    for (let i = 0; i < 32; i++) {
+      hex += HEX_BYTES[raw[offset + i]];
+    }
+    return hex;
   }
 
   ordinalOf(digest: string): number {
