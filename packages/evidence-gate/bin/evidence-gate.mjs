@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -76,8 +76,13 @@ function readRequest(file, image) {
 
 function writeOrPrint(value, out) {
   const json = JSON.stringify(value, null, 2);
-  if (out) writeFileSync(path.resolve(process.cwd(), out), `${json}\n`);
-  else console.log(json);
+  if (out) {
+    const target = path.resolve(process.cwd(), out);
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symbolic link: ${out}.`);
+    }
+    writeFileSync(target, `${json}\n`);
+  } else console.log(json);
 }
 
 export function runEvidenceGate(args) {
