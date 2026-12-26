@@ -423,6 +423,7 @@ export class KnoloOpenClawService {
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
+    let parsed: ParsedSearch | undefined;
 
     for (const mount of mounts) {
       if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
@@ -432,7 +433,8 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
+      parsed ??= parseKnoloSearch(query);
+      let plan = textQueryPlan(parsed, limit);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -442,10 +444,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, 'any')
+          textQueryPlan(parsed, limit, 'any')
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
+          plan = textQueryPlan(parsed, limit, 'partial');
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
@@ -1661,12 +1663,16 @@ function escapeEql(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
+interface ParsedSearch {
+  mode: 'all' | 'any';
+  terms: KnowledgeTextQueryTermV1[];
+}
+
 function textQueryPlan(
-  query: string,
+  parsed: ParsedSearch,
   limit: number,
   mode?: KnowledgeTextQueryModeV1
 ): KnowledgeQueryPlanV1 {
-  const parsed = parseKnoloSearch(query);
   return {
     version: 1,
     source: 'knowledge-image-v5',
@@ -1721,10 +1727,7 @@ function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
   return (receipt.match === 'none') === (receipt.hitCount === 0);
 }
 
-function parseKnoloSearch(query: string): {
-  mode: 'all' | 'any';
-  terms: KnowledgeTextQueryTermV1[];
-} {
+function parseKnoloSearch(query: string): ParsedSearch {
   const tokens = tokenizeSearch(query.toLowerCase());
   let mode: 'all' | 'any' = 'all';
   const terms: KnowledgeTextQueryTermV1[] = [];
