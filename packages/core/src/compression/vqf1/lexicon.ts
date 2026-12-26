@@ -82,6 +82,10 @@ export function decodeFrontCodedPage(
   }
   const reader = new VqfByteReader(bytes, maxBytes);
   const firstLength = reader.readUVarintNumber(reader.remaining);
+  if (firstLength > maxBytes) {
+    throw new RangeError('VQF lexicon decoded page exceeds the byte limit.');
+  }
+  let decodedBytes = firstLength;
   let previous = reader.readBytes(firstLength);
   const terms = [decodeString(previous)];
   while (reader.remaining > 0) {
@@ -95,7 +99,12 @@ export function decodeFrontCodedPage(
       );
     }
     const suffix = reader.readBytes(reader.readUVarintNumber(reader.remaining));
-    const current = new Uint8Array(shared + suffix.length);
+    const termLength = shared + suffix.length;
+    if (termLength > maxBytes - decodedBytes) {
+      throw new RangeError('VQF lexicon decoded page exceeds the byte limit.');
+    }
+    decodedBytes += termLength;
+    const current = new Uint8Array(termLength);
     current.set(previous.subarray(0, shared));
     current.set(suffix, shared);
     if (compareBytes(previous, current) >= 0) {
