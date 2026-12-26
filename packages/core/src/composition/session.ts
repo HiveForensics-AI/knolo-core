@@ -184,6 +184,9 @@ export function queryComposedSession(session: ComposedSession, input: ComposedQu
   for (const member of members) {
     results.push(queryMember(material, member.alias, member.kind, eql, question, snapInput));
   }
+  if (rawRequirePolicy === true && (!isPlainObject(rawPolicy) || typeof rawPrincipal !== 'string' || !rawPrincipal.trim())) {
+    throw new CompositionError('COMPOSITION_POLICY_INVALID', 'requirePolicy needs a policy and a principal.', 'query');
+  }
   return { compositionRoot, results };
 }
 
@@ -257,7 +260,7 @@ function queryMember(
 ): ComposedQueryMemberResult {
   const bytes = bytesOf(ownMaterial(material, alias));
   if (kind === 'v5-image' && eql && bytes) return queryImage(alias, bytes, eql, input);
-  if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question);
+  if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question, input);
   if (input.requireQueryable) {
     throw new CompositionError('COMPOSITION_NOT_QUERYABLE', `${alias} cannot answer this query.`, alias);
   }
@@ -276,7 +279,7 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
       hits: result.hits,
     };
     if (input.requirePolicy) {
-      if (!input.policy || typeof input.policy !== 'object' || Array.isArray(input.policy) || !input.principal) {
+      if (!isPlainObject(input.policy) || typeof input.principal !== 'string' || !input.principal.trim()) {
         throw new CompositionError('COMPOSITION_POLICY_INVALID', 'requirePolicy needs a policy and a principal.', alias);
       }
       let authorization: ReturnType<typeof evaluateKnowledgeQueryPolicyV5>;
@@ -300,7 +303,13 @@ function queryImage(alias: string, bytes: Uint8Array, eql: string, input: Compos
   }
 }
 
-function queryPack(alias: string, bytes: Uint8Array, question: string): ComposedQueryMemberResult {
+function queryPack(alias: string, bytes: Uint8Array, question: string, input: ComposedQueryInput): ComposedQueryMemberResult {
+  if (input.requirePolicy) {
+    if (!isPlainObject(input.policy) || typeof input.principal !== 'string' || !input.principal.trim()) {
+      throw new CompositionError('COMPOSITION_POLICY_INVALID', 'requirePolicy needs a policy and a principal.', alias);
+    }
+    throw new CompositionError('COMPOSITION_POLICY_DENIED', `V4 pack ${alias} does not support query policy authorization.`, alias);
+  }
   try {
     const owned = new Uint8Array(bytes.byteLength);
     owned.set(bytes);
