@@ -3,6 +3,7 @@ import { types } from 'node:util';
 import {
   closeSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -36,6 +37,7 @@ const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
 )?.get;
+const typedArrayCopyWithin = Uint8Array.prototype.copyWithin;
 
 /**
  * Replace a file through a flushed exclusive temporary file in the same
@@ -64,7 +66,12 @@ export function writeFileDurablySync(
     filePath.endsWith('/') ||
     filePath.endsWith('\\') ||
     filePath === '.' ||
-    filePath === '..'
+    filePath === '..' ||
+    filePath.endsWith('/.') ||
+    filePath.endsWith('\\.') ||
+    filePath.endsWith('/..') ||
+    filePath.endsWith('\\..') ||
+    /^[A-Za-z]:$/.test(filePath)
   ) {
     throw new Error(
       'writeFileDurablySync: filePath must name a file rather than a directory path.'
@@ -74,6 +81,12 @@ export function writeFileDurablySync(
     throw new Error('writeFileDurablySync: bytes must be a Uint8Array.');
   }
   const snapshot = snapshotUint8Array(bytes);
+  const existing = lstatSync(filePath, { throwIfNoEntry: false });
+  if (existing?.isDirectory()) {
+    throw new Error(
+      'writeFileDurablySync: filePath must name a file rather than a directory path.'
+    );
+  }
 
   tempCounter = (tempCounter + 1) >>> 0;
   const nonce = randomBytes(6).toString('hex');
@@ -120,6 +133,13 @@ function snapshotUint8Array(bytes: Uint8Array): Uint8Array {
   if (isDetachedBuffer(buffer)) {
     throw new Error(
       'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
+    );
+  }
+  try {
+    typedArrayCopyWithin.call(bytes, 0, 0, 0);
+  } catch {
+    throw new Error(
+      'writeFileDurablySync: bytes must not be backed by a detached or out-of-bounds ArrayBuffer.'
     );
   }
   const byteOffset = typedArrayByteOffsetGetter
