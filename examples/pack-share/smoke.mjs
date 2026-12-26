@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -228,6 +228,7 @@ test('the pack guide smoke covers every command', async () => {
   const servers = [];
   try {
     let sawBuild = false;
+    let expectedStateRoot;
     let sawMount = false;
     let sawReceiver = false;
     for (const body of blocks) {
@@ -372,6 +373,9 @@ test('the pack guide smoke covers every command', async () => {
           await readFile(path.join(output, 'pins.json'), 'utf8')
         );
         assert.deepEqual(Object.keys(pins.scopes), ['skills']);
+        // Simulate a trusted channel independent of the transported files.
+        env.KNOLO_PACK_SHA256 = pins.scopes.skills.sha256;
+        expectedStateRoot = pins.scopes.skills.stateRoot;
         assert.equal(pins.scopes.memory, undefined);
         assert.equal(pins.scopes.transcripts, undefined);
         const policy = JSON.parse(
@@ -419,31 +423,34 @@ test('the pack guide smoke covers every command', async () => {
         await assert.rejects(
           readFile(path.join(publisher, 'export/memory.v5'))
         );
+        env.KNOLO_PACK_DIR = path.join(receiver, 'incoming');
+        await rename(path.join(publisher, 'export'), env.KNOLO_PACK_DIR);
       }
-      if (body.includes('image/skills.v5')) {
+      if (body.includes('knolo.mjs mount add')) {
         sawMount = true;
-        const pins = JSON.parse(
-          await readFile(path.join(publisher, '.knolo/box/pins.json'), 'utf8')
-        );
         const config = JSON.parse(
           await readFile(path.join(receiver, 'knolo-mcp.json'), 'utf8')
         );
         assert.equal(config.agentId, 'receiver');
         assert.equal(config.mounts.length, 1);
         assert.equal(config.mounts[0].principal, 'box:reader');
-        assert.equal(config.mounts[0].sha256, pins.scopes.skills.sha256);
-        assert.equal(config.mounts[0].stateRoot, pins.scopes.skills.stateRoot);
-        assert.equal(path.isAbsolute(config.mounts[0].path), true);
+        assert.equal(config.mounts[0].sha256, env.KNOLO_PACK_SHA256);
+        assert.equal(config.mounts[0].stateRoot, expectedStateRoot);
+        assert.equal(
+          config.mounts[0].path,
+          path.join(env.KNOLO_PACK_DIR, 'skills.v5')
+        );
+        assert.equal(
+          config.mounts[0].policyPath,
+          path.join(env.KNOLO_PACK_DIR, 'policy.json')
+        );
         assert.equal(JSON.stringify(config).includes('http'), false);
         assert.match(ran.stdout, /"verified": true/);
       }
       if (body.includes('query-result.json')) {
         const explained = JSON.parse(ran.stdout);
-        const pins = JSON.parse(
-          await readFile(path.join(publisher, '.knolo/box/pins.json'), 'utf8')
-        );
         assert.equal(explained.verified, true);
-        assert.equal(explained.stateRoot, pins.scopes.skills.stateRoot);
+        assert.equal(explained.stateRoot, expectedStateRoot);
       }
     }
     assert.equal(sawBuild, true);
