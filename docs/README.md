@@ -188,6 +188,10 @@ operational guides for Knolo.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
+- [Cloudflare Agents SDK](integrations/cloudflare-agents-sdk.md) — a local
+  stdio MCP bridge for Cloudflare Agents SDK development (`wrangler dev`). The
+  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  command. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
