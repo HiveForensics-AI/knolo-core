@@ -16,8 +16,20 @@ const legacyBytes = await core.buildPack([
 const pack = await core.mountPack({ src: legacyBytes });
 const hits = core.query(pack, 'deterministic migration');
 assert.ok(hits.length > 0, 'legacy query returned no hits');
+assert.match(
+  hits[0].text ?? '',
+  /deterministic migration/i,
+  'legacy hit did not include expected smoke text'
+);
 const receipt = core.queryWithReceipt(pack, 'deterministic migration').receipt;
-core.verifyReceipt(receipt, pack);
+const receiptVerification = core.verifyReceipt(receipt, pack);
+if (receiptVerification && typeof receiptVerification === 'object') {
+  assert.notEqual(
+    receiptVerification.valid,
+    false,
+    'legacy receipt failed verification'
+  );
+}
 
 const migration = await core.migrateV4ToV5(legacyBytes);
 const image = core.mountKnowledgeImageV5(migration.image);
@@ -36,6 +48,11 @@ const v5Query = core.queryKnowledgeImageV5(
   'FROM chunk SEARCH "deterministic" LIMIT 5'
 );
 assert.ok(v5Query.hits.length > 0, 'V5 image query returned no hits');
+assert.equal(
+  v5Query.stateRoot,
+  image.stateRoot,
+  'V5 query result stateRoot mismatch'
+);
 
 console.log(
   'V5 clean-environment smoke passed: create, inspect, query, verify, migrate, and receipt.'
