@@ -9,6 +9,8 @@ returned.
 Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
+Implicit mount selection uses caller-visible mounts in configuration order
+from the last successful load.
 
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
