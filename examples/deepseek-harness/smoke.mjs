@@ -1,51 +1,231 @@
-// DeepSeek Harness (DSH) MCP stdio smoke for @knolo/mcp.
-// Usage:
-//   KNOLO_MCP_CONFIG=/abs/path/knolo-mcp.json node examples/deepseek-harness/smoke.mjs [query]
-// Optional: KNOLO_MCP_BIN=/abs/path/to/knolo-mcp.mjs (avoids needing npm/npx in a sandbox).
-import {spawn} from "node:child_process";
-import readline from "node:readline";
+// Offline smoke test for examples/deepseek-harness.
+// Validates the DeepSeek Harness profile-patch snippet, runs the workspace
+// @knolo/mcp stdio server against the pinned examples/glama image, checks
+// initialize, tools/list, knolo_status, knolo_search + receipt creation, and
+// knolo_verify, and confirms a missing config fails closed.
+// Usage: node examples/deepseek-harness/smoke.mjs
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const config = process.env.KNOLO_MCP_CONFIG;
-if (!config) { console.error("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path"); process.exit(2); }
-const entry = process.env.KNOLO_MCP_BIN;
-const command = entry ? process.execPath : "npx";
-const args = entry ? [entry] : ["-y", "@knolo/mcp@0.2.6", "--config", config];
-const child = spawn(command, args, {env: {...process.env, KNOLO_MCP_CONFIG: config}, stdio: ["pipe", "pipe", "pipe"]});
-let stderr = "";
-child.stderr.on("data", d => { stderr += d.toString(); });
-const rl = readline.createInterface({input: child.stdout});
-let nextId = 0;
-const pending = new Map();
-rl.on("line", line => {
-  let msg; try { msg = JSON.parse(line); } catch { return; }
-  if (msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../..');
+
+test('deepseek-harness profile patch example mounts the pinned demo image over stdio', async () => {
+  const snippet = await readFile(
+    path.join(here, 'dsh-mcp-config.example.yml'),
+    'utf8'
+  );
+  assert.match(
+    snippet,
+    /@deepseek-ai\/dsh-mcp-client/,
+    'snippet must use the DSH MCP client plugin'
+  );
+  assert.match(snippet, /serverName:\s*knolo/, 'snippet must name the server knolo');
+  assert.match(snippet, /transport:\s*stdio/, 'snippet must use the stdio transport');
+  assert.match(
+    snippet,
+    /@knolo\/mcp@0\.2\.6/,
+    'snippet must pin @knolo/mcp@0.2.6'
+  );
+  assert.match(snippet, /--config/, 'snippet must pass --config');
+  assert.match(
+    snippet,
+    /\/absolute\/path\/to\/knolo-mcp\.json/,
+    'snippet must use an absolute config path placeholder'
+  );
+
+  const bin = path.join(repoRoot, 'packages/mcp/bin/knolo-mcp.mjs');
+  const demoDir = path.join(repoRoot, 'examples/glama');
+  const pins = JSON.parse(
+    await readFile(path.join(demoDir, 'pins.json'), 'utf8')
+  );
+
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'knolo-dsh-smoke-'));
+  try {
+    const auditDir = path.join(tmpRoot, 'audit');
+    await mkdir(auditDir, { recursive: true });
+    const configPath = path.join(tmpRoot, 'knolo-mcp.json');
+    const config = {
+      agentId: 'deepseek-harness',
+      auditDir,
+      mounts: [
+        {
+          id: 'glama-demo',
+          path: path.join(demoDir, 'demo.v5'),
+          sha256: pins.sha256,
+          stateRoot: pins.stateRoot,
+          policyPath: path.join(demoDir, 'policy.json'),
+          agents: ['deepseek-harness'],
+          principal: 'mcp:reader',
+        },
+      ],
+    };
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+    // Fail-closed check: a missing config must exit non-zero before serving.
+    const missing = spawnSync(
+      process.execPath,
+      [bin, '--config', path.join(tmpRoot, 'missing-knolo-mcp.json')],
+      { cwd: repoRoot, encoding: 'utf8' }
+    );
+    assert.notEqual(missing.status, 0, 'missing config must fail closed');
+
+    // Drive the local workspace MCP server over stdio.
+    const child = spawn(process.execPath, [bin, '--config', configPath], {
+      cwd: repoRoot,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdoutBuf = '';
+    let stderrBuf = '';
+    const messages = [];
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk;
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('{')) messages.push(JSON.parse(trimmed));
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderrBuf += chunk;
+    });
+
+    const send = (payload) => {
+      child.stdin.write(`${JSON.stringify(payload)}\n`);
+    };
+    const waitForId = (id, timeoutMs = 30000) =>
+      new Promise((resolve, reject) => {
+        const start = Date.now();
+        const timer = setInterval(() => {
+          const found = messages.find((msg) => msg.id === id);
+          if (found) {
+            clearInterval(timer);
+            resolve(found);
+            return;
+          }
+          if (Date.now() - start > timeoutMs) {
+            clearInterval(timer);
+            reject(
+              new Error(
+                `Timed out waiting for MCP response id=${id}. stderr=${stderrBuf}`
+              )
+            );
+          }
+        }, 20);
+      });
+
+    try {
+      send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'dsh-knolo-smoke', version: '0.0.0' },
+        },
+      });
+      const initResp = await waitForId(1);
+      assert.equal(initResp.result?.serverInfo?.name, 'knolo');
+
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      const listResp = await waitForId(2);
+      const toolNames = (listResp.result?.tools ?? [])
+        .map((t) => t.name)
+        .sort();
+      for (const name of [
+        'knolo_get',
+        'knolo_search',
+        'knolo_status',
+        'knolo_verify',
+      ]) {
+        assert.ok(toolNames.includes(name), `missing tool ${name}`);
+      }
+
+      send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'knolo_status', arguments: {} },
+      });
+      const statusResp = await waitForId(3);
+      assert.ok(!statusResp.error, 'knolo_status should succeed');
+
+      send({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'knolo_search',
+          arguments: { imageId: 'glama-demo', query: 'policy', limit: 3 },
+        },
+      });
+      const searchResp = await waitForId(4);
+      assert.ok(!searchResp.error, 'knolo_search should succeed');
+      const searchText = (searchResp.result?.content ?? [])
+        .map((item) => item.text ?? '')
+        .join('\n');
+      assert.match(
+        searchText,
+        /qr_[a-f0-9]{24}/,
+        'search must return a qr_ receipt'
+      );
+
+      send({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'knolo_verify', arguments: {} },
+      });
+      const verifyResp = await waitForId(5);
+      assert.ok(!verifyResp.error, 'knolo_verify should succeed');
+      const verifyText = (verifyResp.result?.content ?? [])
+        .map((item) => item.text ?? '')
+        .join('\n');
+      assert.match(verifyText, /"valid":true/, 'knolo_verify should report valid');
+
+      const auditFiles = (await readdir(auditDir)).filter((name) =>
+        /^qr_[a-f0-9]{24}\.json$/.test(name)
+      );
+      assert.ok(
+        auditFiles.length >= 1,
+        'auditDir must contain a qr_ receipt file'
+      );
+
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            host: 'deepseek-harness',
+            tools: toolNames,
+            receiptsWritten: auditFiles.length,
+            missingConfigFailedClosed: true,
+          },
+          null,
+          2
+        )
+      );
+    } finally {
+      child.stdin.end();
+      child.kill();
+    }
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
 });
-function request(method, params) {
-  return new Promise((resolve, reject) => {
-    const id = ++nextId;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error("timeout: " + method)); }, 60000);
-    pending.set(id, m => { clearTimeout(timer); resolve(m); });
-    child.stdin.write(JSON.stringify({jsonrpc: "2.0", id, method, params: params || {}}) + String.fromCharCode(10));
-  });
-}
-function textOf(result) { const c = (result && result.content) || []; const t = c.find(x => x && x.type === "text"); return t ? t.text : JSON.stringify(result); }
-try {
-  const init = await request("initialize", {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "dsh-knolo-smoke", version: "0.1"}});
-  console.log("INIT", init.result.serverInfo.name, init.result.serverInfo.version);
-  child.stdin.write(JSON.stringify({jsonrpc: "2.0", method: "notifications/initialized"}) + String.fromCharCode(10));
-  const tl = await request("tools/list", {});
-  const tools = (tl.result.tools || []).map(t => t.name);
-  console.log("TOOLS", tools.length, tools.join(","));
-  const status = await request("tools/call", {name: "knolo_status", arguments: {}});
-  console.log("STATUS", textOf(status.result).slice(0, 500));
-  const query = process.argv[2] || "knolo";
-  const search = await request("tools/call", {name: "knolo_search", arguments: {query}});
-  console.log("SEARCH_QUERY", query);
-  console.log("SEARCH", textOf(search.result).slice(0, 700));
-  const verify = await request("tools/call", {name: "knolo_verify", arguments: {}});
-  console.log("VERIFY", textOf(verify.result).slice(0, 500));
-} catch (e) {
-  console.error("KNOLO_SMOKE_FAILED", e.message, stderr.slice(0, 500));
-  process.exitCode = 1;
-}
-child.kill();

@@ -30,33 +30,25 @@ If you already have an MCP entry in the same `insert:` list, merge the `mcp-knol
 
 `knolo_search`, `knolo_get`, `knolo_verify`, `knolo_status` (plus the optional KAR/KITE tools if your config includes those blocks). They are exported to the DSH agent as `mcp__knolo__knolo_search`, etc.
 
-## Build a tiny image and smoke-test
+## Smoke test
 
-Build a pinned image first (this example is a one-line throwaway pack):
-
-```bash
-export HOME=/tmp/knolo-demo-home
-mkdir -p "$HOME/skills/dsh-knolo-demo" "$HOME/managed-skills"
-printf '%s\n' 'The DSH Knolo smoke test says the launch code is kestrel-42.' > "$HOME/skills/dsh-knolo-demo/SKILL.md"
-npx -y @knolo/box@0.1.4 init --config "$HOME/box.config.json" --skills "$HOME/skills" --managed-skills "$HOME/managed-skills" --agent publisher
-npx -y @knolo/box@0.1.4 build --config "$HOME/box.config.json"
-```
-
-That writes `$HOME/.knolo/box/knolo-mcp-shared.json`. Then run the DSH-style MCP stdio smoke:
+From the repository root, after building `@knolo/core` and `@knolo/mcp`:
 
 ```bash
-KNOLO_MCP_CONFIG="$HOME/.knolo/box/knolo-mcp-shared.json" node examples/deepseek-harness/smoke.mjs kestrel-42
+npm run build --workspace @knolo/core
+npm run build --workspace @knolo/mcp
+node examples/deepseek-harness/smoke.mjs
 ```
 
-The script performs `initialize → tools/list → knolo_status → knolo_search → knolo_verify`. If `npx` is not on PATH (for example a minimal sandbox), point `KNOLO_MCP_BIN` at the installed `@knolo/mcp/bin/knolo-mcp.mjs`; the script then runs it with Node directly. This is how the captured output in `smoke-output.txt` was produced: Node 24, `@knolo/mcp@0.2.6`, a one-line `@knolo/box@0.1.4` skills image.
+`smoke.mjs` validates the profile-patch snippet, mounts the pinned demo image in
+[`examples/glama`](../glama/README.md) with a temporary `knolo-mcp.json`, runs
+`initialize`, `tools/list`, `knolo_status`, `knolo_search`, and `knolo_verify`
+over stdio, confirms a `qr_` receipt file is written to `auditDir`, and confirms
+that a missing config fails closed. It does not call `npx` and does not contact
+the network.
 
-Verified result (full capture in `smoke-output.txt`):
-
-- `INIT knolo 0.2.6`
-- `TOOLS 4 knolo_search,knolo_get,knolo_verify,knolo_status`
-- `knolo_status` → one mount `skills` with `stateRoot sha256-0a8c08...`, `status "ready"`
-- `knolo_search` for `kestrel-42` → 1 hit, with `stateRoot`, `planRoot`, `resultRoot` and a receipt id
-- `knolo_verify` → `valid: true`
+To try a live run with your own image, build one with `@knolo/box` and point a
+DSH profile at the resulting `knolo-mcp.json` (see above).
 
 Receipts are integrity checks, not truth claims.
 
