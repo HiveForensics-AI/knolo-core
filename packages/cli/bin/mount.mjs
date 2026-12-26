@@ -357,36 +357,71 @@ const MOUNT_STRING_FIELDS = [
   'principal',
 ];
 
-function mountsOf(config) {
-  if (!Array.isArray(config.mounts)) {
-    throw new Error('Config mounts must be an array. Nothing was written.');
-  }
-  config.mounts.forEach((mount, index) => {
-    if (!mount || typeof mount !== 'object' || Array.isArray(mount)) {
-      throw new Error(
-        `Config mounts[${index}] must be an object. Nothing was written.`
+// Errors mountsOf raises deliberately, so its catch can tell them apart from
+// throws coming out of the config value itself.
+const configErrors = new WeakSet();
+
+function configError(message) {
+  const error = new Error(message);
+  configErrors.add(error);
+  return error;
+}
+
+// Exported for tests: config values can be hostile (e.g. revoked Proxies)
+// when this module is driven programmatically, not only via JSON on disk.
+// Every inspection runs inside the try, so a mount that throws on
+// Array.isArray, a field read, or a getter fails closed with a config error
+// instead of escaping as a raw TypeError. Returns plain copies (extra fields
+// preserved) so callers never touch the original objects again.
+export function mountsOf(config) {
+  let index = -1;
+  try {
+    if (!Array.isArray(config.mounts)) {
+      throw configError(
+        'Config mounts must be an array. Nothing was written.'
       );
     }
-    for (const field of MOUNT_STRING_FIELDS) {
-      if (typeof mount[field] !== 'string' || mount[field].length === 0) {
-        throw new Error(
-          `Config mounts[${index}].${field} must be a non-empty string. Nothing was written.`
+    return [...config.mounts].map((mount, mountIndex) => {
+      index = mountIndex;
+      if (!mount || typeof mount !== 'object' || Array.isArray(mount)) {
+        throw configError(
+          `Config mounts[${index}] must be an object. Nothing was written.`
         );
       }
-    }
-    if (
-      !Array.isArray(mount.agents) ||
-      mount.agents.length === 0 ||
-      mount.agents.some(
-        (agent) => typeof agent !== 'string' || agent.length === 0
-      )
-    ) {
-      throw new Error(
-        `Config mounts[${index}].agents must be a non-empty array of non-empty strings. Nothing was written.`
-      );
-    }
-  });
-  return config.mounts;
+      const copy = { ...mount };
+      for (const field of MOUNT_STRING_FIELDS) {
+        if (typeof copy[field] !== 'string' || copy[field].length === 0) {
+          throw configError(
+            `Config mounts[${index}].${field} must be a non-empty string. Nothing was written.`
+          );
+        }
+      }
+      if (!Array.isArray(copy.agents)) {
+        throw configError(
+          `Config mounts[${index}].agents must be a non-empty array of non-empty strings. Nothing was written.`
+        );
+      }
+      copy.agents = [...copy.agents];
+      if (
+        copy.agents.length === 0 ||
+        copy.agents.some(
+          (agent) => typeof agent !== 'string' || agent.length === 0
+        )
+      ) {
+        throw configError(
+          `Config mounts[${index}].agents must be a non-empty array of non-empty strings. Nothing was written.`
+        );
+      }
+      return copy;
+    });
+  } catch (error) {
+    if (configErrors.has(error)) throw error;
+    throw configError(
+      index >= 0
+        ? `Config mounts[${index}] is invalid. Nothing was written.`
+        : 'Config mounts are invalid. Nothing was written.'
+    );
+  }
 }
 
 async function readPolicy(policyPath) {

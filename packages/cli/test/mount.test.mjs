@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runMountCli } from '../bin/mount.mjs';
+import { mountsOf, runMountCli } from '../bin/mount.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
 const coreUrl = pathToFileURL(
@@ -132,6 +132,64 @@ test('list and remove reject malformed mount entries instead of crashing or repo
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('mountsOf fails closed when a mount throws on inspection', () => {
+  const valid = {
+    id: 'skills',
+    path: '/tmp/skills.v5',
+    sha256: 'a'.repeat(64),
+    stateRoot: `sha256-${'b'.repeat(64)}`,
+    policyPath: '/tmp/policy.json',
+    agents: ['mcp'],
+    principal: 'box:reader',
+    kar: { graphPath: '/tmp/skills.kar.json' },
+  };
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+
+  // Array.isArray on a revoked Proxy throws instead of returning false; the
+  // config error must win over that raw TypeError.
+  assert.throws(
+    () => mountsOf({ mounts: [revoked({ ...valid })] }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf({ mounts: [{ ...valid, agents: revoked(['mcp']) }] }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf({ mounts: revoked([valid]) }),
+    /Config mounts are invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf(revoked({ mounts: [valid] })),
+    /Config mounts are invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () =>
+      mountsOf({
+        mounts: [
+          {
+            ...valid,
+            get agents() {
+              throw new Error('boom');
+            },
+          },
+        ],
+      }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+
+  // Valid mounts come back as plain copies with extra fields preserved, so
+  // callers never inspect the original objects again.
+  const [copy] = mountsOf({ mounts: [valid] });
+  assert.deepEqual(copy, valid);
+  assert.notEqual(copy, valid);
+  assert.notEqual(copy.agents, valid.agents);
 });
 
 test('sha256 and a path write one mount and do not call add', async () => {
