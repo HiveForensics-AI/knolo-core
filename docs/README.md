@@ -141,6 +141,10 @@ operational guides for Knolo.
   Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met. The client is closed
   at the end.
+- [LangGraph4j](../examples/langgraph4j/README.md) — a Java graph checks
+  Box source freshness before search and after reading an excerpt. It asks
+  for clarification when two notices match and records a receipt for a
+  cited passage.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.6` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
