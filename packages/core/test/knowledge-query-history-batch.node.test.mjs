@@ -90,7 +90,14 @@ test('a bad timestamp or incomplete page cannot commit a prefix', (t) => {
   const start = store.append(result('start'), 10);
   const bytes = readFileSync(path);
   const row = { result: result('next'), at: 11 };
+  const pageHandle = Proxy.revocable([], {});
+  pageHandle.revoke();
+  assert.throws(
+    () => appendKnowledgeQueryHistoryBatchV5(start, pageHandle.proxy),
+    /Malformed V5 query history batch/
+  );
   for (const page of [
+    pageHandle.proxy,
     [{ ...row, at: 9 }],
     [row, { ...row, at: 10 }, row],
     [row, { ...row, at: 11.5 }],
