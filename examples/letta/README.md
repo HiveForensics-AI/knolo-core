@@ -34,52 +34,30 @@ Letta Code runtime installed by the pinned example dependency. The test
 creates temporary fixture and Letta state directories and removes them when
 finished.
 
-## Use Knolo in your own session
+## Run the end-to-end example
 
-```ts
-import { LettaAgentClient } from "@letta-ai/letta-agent-sdk";
+The example below creates a local Letta agent, starts a session with Knolo MCP
+tools, asks a question, and prints the final answer. It checks that the answer
+includes the Knolo receipt ID and the pinned image state root.
 
-const client = new LettaAgentClient({ backend: "local" });
+First, configure a Letta model provider in your local Letta Code installation.
+Then run:
 
-try {
-  const agentId = await client.createAgent({
-    name: "knolo-assistant",
-    persona:
-      "Use Knolo search results as evidence and cite the receipt and image state root.",
-  });
-
-  await using session = client.createSession(agentId, {
-    mcpServers: {
-      knolo: {
-        command: "npx",
-        args: [
-          "-y",
-          "@knolo/mcp@0.2.4",
-          "--config",
-          "/absolute/path/to/knolo-mcp.json",
-        ],
-      },
-    },
-  });
-
-  await session.send(
-    "Search the mounted knowledge image for the refund policy and cite the evidence.",
-  );
-
-  for await (const message of session.stream()) {
-    if (message.type === "assistant") {
-      process.stdout.write(message.content);
-    }
-  }
-} finally {
-  await client.close();
-}
+```bash
+node examples/letta/example.mjs /absolute/path/to/knolo-mcp.json
 ```
 
-The `knolo-mcp.json` file must point to a pinned local Knowledge Image and
-must use absolute paths. For a cloud-backed Letta session, set
-`LETTA_API_KEY` and use `backend: "cloud"`; the stdio MCP process still
-runs on the Node.js host machine.
+You can optionally pass a model handle through `LETTA_MODEL` and provide a
+custom question after the config path:
+
+```bash
+LETTA_MODEL="your-model-handle" node examples/letta/example.mjs \
+  /absolute/path/to/knolo-mcp.json \
+  "Find the refund policy and cite the receipt and image state root."
+```
+
+The example requires a working local Letta model provider for the live answer.
+The separate `smoke.mjs` test is model-free and can run offline.
 
 Letta exposes MCP tools with names such as
 `mcp__knolo__knolo_search` and `mcp__knolo__knolo_verify`. The session owns
