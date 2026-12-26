@@ -2,7 +2,6 @@ import {
   closeSync,
   fstatSync,
   fsyncSync,
-  ftruncateSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -399,12 +398,18 @@ function sameFiles(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((v, i) => v === right[i]);
 }
 
+/**
+ * Write the record over the old one. Emptying the file first would leave a
+ * lease that no writer can read or recover when the owner stops right there.
+ * Spaces cover what is left of a longer old record.
+ */
 function writeLeaseRecord(
   recordFd: number,
   record: DurableKnowledgeWriterLeaseRecordV1
 ): void {
-  const bytes = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
-  ftruncateSync(recordFd, 0);
+  const json = JSON.stringify(record);
+  const rest = fstatSync(recordFd).size - Buffer.byteLength(json) - 1;
+  const bytes = Buffer.from(`${json}${' '.repeat(Math.max(0, rest))}\n`);
   writeSync(recordFd, bytes, 0, bytes.length, 0);
   fsyncSync(recordFd);
 }
