@@ -1,5 +1,6 @@
 import type { VqfByteReader } from './byte_reader.js';
 import type { VqfByteWriter } from './byte_writer.js';
+import { writeUVarint } from './varint.js';
 
 /**
  * Strictly increasing unsigned integers: first value plus one, then positive
@@ -10,26 +11,32 @@ export function writeIncreasingUIntList(
   writer: VqfByteWriter
 ): void {
   if (!Array.isArray(values)) throw new Error('Expected VQF integer list.');
-  writer.writeUVarint(values.length);
+  const length = values.length;
+  const encoded: number[] = [];
+  writeUVarint(length, encoded);
   let previous = -1;
-  for (let i = 0; i < values.length; i++) {
+  for (let i = 0; i < length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(values, i)) {
+      throw new RangeError('Invalid VQF integer list value.');
+    }
     const value = values[i];
-    if (!Number.isSafeInteger(value) || value < 0) {
+    if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
       throw new RangeError('Invalid VQF integer list value.');
     }
     if (i === 0) {
       if (value === Number.MAX_SAFE_INTEGER) {
         throw new RangeError('VQF integer list first value overflows.');
       }
-      writer.writeUVarint(value + 1);
+      writeUVarint(value + 1, encoded);
     } else {
       if (value <= previous) {
         throw new Error('VQF integer list is not strictly increasing.');
       }
-      writer.writeUVarint(value - previous);
+      writeUVarint(value - previous, encoded);
     }
     previous = value;
   }
+  writer.writeBytes(Uint8Array.from(encoded));
 }
 
 export function readIncreasingUIntList(
