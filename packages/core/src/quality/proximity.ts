@@ -40,27 +40,61 @@ export function minCoverSpan(posMap?: Map<number, number[]>): number | null {
     cleaned.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     lists.push(cleaned);
   }
-  const idx = new Array(lists.length).fill(0);
+  const k = lists.length;
+  if (k === 1) return 0;
+
+  const idx = new Int32Array(k);
+  const heap = new Int32Array(k);
+  const head = new Float64Array(k);
+  let max = -Infinity;
+  for (let i = 0; i < k; i++) {
+    const val = lists[i][0];
+    heap[i] = i;
+    head[i] = val;
+    if (val > max) max = val;
+  }
+
+  const siftDown = (start: number): void => {
+    let pos = start;
+    const item = heap[pos];
+    const itemVal = head[item];
+    while (true) {
+      let left = (pos << 1) + 1;
+      if (left >= k) break;
+      let smallest = left;
+      const right = left + 1;
+      if (right < k && head[heap[right]] < head[heap[left]]) {
+        smallest = right;
+      }
+      if (itemVal <= head[heap[smallest]]) break;
+      heap[pos] = heap[smallest];
+      pos = smallest;
+    }
+    heap[pos] = item;
+  };
+
+  for (let i = (k >>> 1) - 1; i >= 0; i--) {
+    siftDown(i);
+  }
 
   let best: number | null = null;
   while (true) {
-    let min = Infinity;
-    let max = -Infinity;
-    let minList = 0;
-    for (let i = 0; i < lists.length; i++) {
-      const val = lists[i][idx[i]];
-      if (val === undefined) return best;
-      if (val < min) {
-        min = val;
-        minList = i;
-      }
-      if (val > max) max = val;
-    }
+    const minList = heap[0];
+    const min = head[minList];
     const span = max - min;
-    if (Number.isFinite(span) && (best === null || span < best)) best = span;
+    if (Number.isFinite(span) && (best === null || span < best)) {
+      best = span;
+      if (best === 0) return 0;
+    }
 
-    // advance list with current min
-    idx[minList]++;
+    const nextIdx = idx[minList] + 1;
+    const list = lists[minList];
+    if (nextIdx >= list.length) return best;
+    idx[minList] = nextIdx;
+    const nextVal = list[nextIdx];
+    head[minList] = nextVal;
+    if (nextVal > max) max = nextVal;
+    siftDown(0);
   }
 }
 
