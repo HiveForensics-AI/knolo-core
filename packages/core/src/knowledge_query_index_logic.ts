@@ -28,15 +28,56 @@ export type KnowledgeQueryIndexV1 = {
   indexRoot: Digest;
 };
 
+function snapshotImageForQueryIndex(image: unknown): {
+  stateRoot: Digest;
+  objects: Array<{
+    id: Digest;
+    kind: string;
+    meta: Record<string, unknown>;
+  }>;
+} {
+  if (!isPlainObject(image)) {
+    throw new Error('Malformed V5 knowledge image.');
+  }
+  const stateRoot = ownField(image, 'stateRoot');
+  const rawObjects = ownField(image, 'objects');
+  if (!isDigest(stateRoot) || !Array.isArray(rawObjects)) {
+    throw new Error('Malformed V5 knowledge image.');
+  }
+  const objects: Array<{
+    id: Digest;
+    kind: string;
+    meta: Record<string, unknown>;
+  }> = [];
+  for (let i = 0; i < rawObjects.length; i += 1) {
+    if (!hasOwn(rawObjects, i)) {
+      throw new Error('Malformed V5 knowledge image objects.');
+    }
+    const entry = rawObjects[i];
+    if (!isPlainObject(entry)) {
+      throw new Error('Malformed V5 knowledge image object.');
+    }
+    const id = ownField(entry, 'id');
+    const kind = ownField(entry, 'kind');
+    const meta = ownField(entry, 'meta');
+    if (!isDigest(id) || typeof kind !== 'string' || !isPlainObject(meta)) {
+      throw new Error('Malformed V5 knowledge image object.');
+    }
+    objects.push({ id, kind, meta });
+  }
+  return { stateRoot, objects };
+}
+
 export function createKnowledgeQueryIndexV5(
   image: KnowledgeImageV5
 ): KnowledgeQueryIndexV1 {
-  const objectIds = image.objects
+  const safeImage = snapshotImageForQueryIndex(image);
+  const objectIds = safeImage.objects
     .map((object) => object.id)
     .sort(compareDigest);
   const kindPostings = Object.create(null) as Record<string, Digest[]>;
   const fieldPostings = Object.create(null) as Record<string, Digest[]>;
-  for (const object of image.objects) {
+  for (const object of safeImage.objects) {
     addPosting(kindPostings, object.kind, object.id);
     addFieldPosting(fieldPostings, 'id', object.id, object.id);
     addFieldPosting(fieldPostings, 'kind', object.kind, object.id);
@@ -56,7 +97,7 @@ export function createKnowledgeQueryIndexV5(
     fieldPostings,
     kindPostings,
     objectIds,
-    stateRoot: image.stateRoot,
+    stateRoot: safeImage.stateRoot,
     version: 1 as const,
   };
   return {
@@ -72,7 +113,8 @@ export function verifyKnowledgeQueryIndexV5(
   image: KnowledgeImageV5,
   index: KnowledgeQueryIndexV1
 ): void {
-  const snap = snapshotIndex(index, image.stateRoot);
+  const safeImage = snapshotImageForQueryIndex(image);
+  const snap = snapshotIndex(index, safeImage.stateRoot);
   const body = {
     fieldPostings: snap.fieldPostings,
     kindPostings: snap.kindPostings,
@@ -118,13 +160,50 @@ export function serializeCompressedKnowledgeQueryIndexV1(
 export function queryIndexFromKnowledgeImageV5(
   image: KnowledgeImageV5
 ): KnowledgeQueryIndexV1 | undefined {
-  const segment = image.segments.find(
-    (entry) => entry.kind === V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
-  );
-  if (!segment) return undefined;
-  const payload = image.bytes.slice(
-    segment.offset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE,
-    segment.offset + segment.length
+  const imageRecord: unknown = image;
+  if (!isPlainObject(imageRecord)) {
+    throw new Error('Malformed V5 knowledge image.');
+  }
+  const rawSegments: unknown = ownField(imageRecord, 'segments');
+  const rawBytes = copyNonDetachedBytes(ownField(imageRecord, 'bytes'));
+  if (!Array.isArray(rawSegments) || !rawBytes) {
+    throw new Error('Malformed V5 knowledge image.');
+  }
+  let matchedOffset: number | undefined;
+  let matchedLength: number | undefined;
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    if (!hasOwn(rawSegments, i)) {
+      throw new Error('Malformed V5 knowledge image segments.');
+    }
+    const entry: unknown = rawSegments[i];
+    if (!isPlainObject(entry)) {
+      throw new Error('Malformed V5 knowledge image segment.');
+    }
+    if (ownField(entry, 'kind') === V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX) {
+      const offset = ownField(entry, 'offset');
+      const length = ownField(entry, 'length');
+      if (
+        typeof offset !== 'number' ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        typeof length !== 'number' ||
+        !Number.isSafeInteger(length) ||
+        length < KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE ||
+        offset + length > rawBytes.length
+      ) {
+        throw new Error('Malformed V5 query index segment bounds.');
+      }
+      matchedOffset = offset;
+      matchedLength = length;
+      break;
+    }
+  }
+  if (matchedOffset === undefined || matchedLength === undefined) {
+    return undefined;
+  }
+  const payload = rawBytes.slice(
+    matchedOffset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE,
+    matchedOffset + matchedLength
   );
   const index = deserializeKnowledgeQueryIndexV1(payload);
   verifyKnowledgeQueryIndexV5(image, index);
@@ -555,7 +634,7 @@ function scalarKey(value: unknown): string {
   if (typeof value === 'boolean') return `boolean:${value ? '1' : '0'}`;
   if (typeof value === 'bigint') return `bigint:${value.toString()}`;
   if (typeof value === 'number' && Number.isSafeInteger(value))
-    return `number:${value}`;
+    return `number:${Object.is(value, -0) ? 0 : value}`;
   return `unsupported:${String(value)}`;
 }
 function isScalar(
