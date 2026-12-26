@@ -968,20 +968,38 @@ function validateReceiptShape(value: unknown): KnowledgeFreshnessReceiptV1 {
       throw new Error('v5-image freshness receipt must include pack pin.');
     }
     const packKeys = Object.keys(obj.pack);
-    if (
-      packKeys.length !== 3 ||
-      !packKeys.every((k) => ['sha256', 'stateRoot', 'bytes'].includes(k))
-    ) {
-      throw new Error('Freshness receipt pack pin shape is invalid.');
+    const requiredPackKeys = ['sha256', 'stateRoot', 'bytes'];
+    for (const key of packKeys) {
+      if (!requiredPackKeys.includes(key)) {
+        throw new Error(
+          `Freshness receipt pack pin shape is invalid. pack has unexpected field "${shownKey(key)}".`
+        );
+      }
+    }
+    for (const key of requiredPackKeys) {
+      if (!hasOwn(obj.pack, key)) {
+        throw new Error(
+          `Freshness receipt pack pin shape is invalid. pack is missing "${key}".`
+        );
+      }
+    }
+    if (typeof obj.pack.sha256 !== 'string' || !HEX_64.test(obj.pack.sha256)) {
+      throw new Error(
+        'Freshness receipt pack pin values are invalid. pack.sha256 must be a 64-character lowercase hex string.'
+      );
     }
     if (
-      typeof obj.pack.sha256 !== 'string' ||
-      !HEX_64.test(obj.pack.sha256) ||
       typeof obj.pack.stateRoot !== 'string' ||
-      !STATE_ROOT.test(obj.pack.stateRoot) ||
-      !isNonNegativeSafeInt(obj.pack.bytes)
+      !STATE_ROOT.test(obj.pack.stateRoot)
     ) {
-      throw new Error('Freshness receipt pack pin values are invalid.');
+      throw new Error(
+        'Freshness receipt pack pin values are invalid. pack.stateRoot must be a sha256 digest.'
+      );
+    }
+    if (!isNonNegativeSafeInt(obj.pack.bytes)) {
+      throw new Error(
+        'Freshness receipt pack pin values are invalid. pack.bytes must be a non-negative safe integer.'
+      );
     }
   } else if (hasOwn(obj, 'pack')) {
     throw new Error('pre-pack freshness receipt must not include pack pin.');
@@ -989,8 +1007,15 @@ function validateReceiptShape(value: unknown): KnowledgeFreshnessReceiptV1 {
   if (!isPlainObject(obj.summary)) {
     throw new Error('Freshness receipt summary must be an object.');
   }
-  if (!Array.isArray(obj.entries) || !Array.isArray(obj.findings)) {
-    throw new Error('Freshness receipt entries and findings must be arrays.');
+  if (!Array.isArray(obj.entries)) {
+    throw new Error(
+      'Freshness receipt entries and findings must be arrays. entries must be an array.'
+    );
+  }
+  if (!Array.isArray(obj.findings)) {
+    throw new Error(
+      'Freshness receipt entries and findings must be arrays. findings must be an array.'
+    );
   }
   for (let i = 0; i < obj.entries.length; i += 1) {
     validateEntryReport(obj.entries[i], i);
@@ -1080,23 +1105,43 @@ function validateEntryReport(value: unknown, index: number): void {
       );
     }
   }
+  const prefix = `Freshness receipt entries[${index}] is malformed.`;
+  if (typeof value.subjectId !== 'string' || !value.subjectId) {
+    throw new Error(
+      `${prefix} entries[${index}].subjectId must be a non-empty string.`
+    );
+  }
+  if (typeof value.kind !== 'string' || !value.kind) {
+    throw new Error(
+      `${prefix} entries[${index}].kind must be a non-empty string.`
+    );
+  }
+  for (const field of [
+    'path',
+    'claimId',
+    'reviewBy',
+    'owner',
+    'source',
+  ] as const) {
+    if (value[field] !== null && typeof value[field] !== 'string') {
+      throw new Error(
+        `${prefix} entries[${index}].${field} must be a string or null.`
+      );
+    }
+  }
   if (
-    typeof value.subjectId !== 'string' ||
-    !value.subjectId ||
-    typeof value.kind !== 'string' ||
-    !value.kind ||
-    (value.path !== null && typeof value.path !== 'string') ||
-    (value.claimId !== null && typeof value.claimId !== 'string') ||
-    (value.reviewBy !== null && typeof value.reviewBy !== 'string') ||
-    (value.owner !== null && typeof value.owner !== 'string') ||
-    (value.source !== null && typeof value.source !== 'string') ||
-    (value.daysRemaining !== null &&
-      (typeof value.daysRemaining !== 'number' ||
-        !Number.isSafeInteger(value.daysRemaining))) ||
-    typeof value.status !== 'string' ||
-    !VALID_STATUSES.has(value.status)
+    value.daysRemaining !== null &&
+    (typeof value.daysRemaining !== 'number' ||
+      !Number.isSafeInteger(value.daysRemaining))
   ) {
-    throw new Error(`Freshness receipt entries[${index}] is malformed.`);
+    throw new Error(
+      `${prefix} entries[${index}].daysRemaining must be a safe integer or null.`
+    );
+  }
+  if (typeof value.status !== 'string' || !VALID_STATUSES.has(value.status)) {
+    throw new Error(
+      `${prefix} entries[${index}].status must be "fresh", "expiring", "expired", "invalid-review-by", or "missing-review-by".`
+    );
   }
 }
 
@@ -1121,22 +1166,42 @@ function validateFindingReport(value: unknown, index: number): void {
       );
     }
   }
+  const prefix = `Freshness receipt findings[${index}] is malformed.`;
+  if (typeof value.code !== 'string' || !VALID_FINDING_CODES.has(value.code)) {
+    throw new Error(
+      `${prefix} findings[${index}].code must be "expired", "expiring-soon", "invalid-review-by", "missing-review-by", "missing-owner", or "missing-source".`
+    );
+  }
+  if (value.severity !== 'error' && value.severity !== 'warning') {
+    throw new Error(
+      `${prefix} findings[${index}].severity must be "error" or "warning".`
+    );
+  }
+  if (typeof value.subjectId !== 'string' || !value.subjectId) {
+    throw new Error(
+      `${prefix} findings[${index}].subjectId must be a non-empty string.`
+    );
+  }
+  for (const field of ['path', 'claimId', 'reviewBy'] as const) {
+    if (value[field] !== null && typeof value[field] !== 'string') {
+      throw new Error(
+        `${prefix} findings[${index}].${field} must be a string or null.`
+      );
+    }
+  }
   if (
-    typeof value.code !== 'string' ||
-    !VALID_FINDING_CODES.has(value.code) ||
-    (value.severity !== 'error' && value.severity !== 'warning') ||
-    typeof value.subjectId !== 'string' ||
-    !value.subjectId ||
-    (value.path !== null && typeof value.path !== 'string') ||
-    (value.claimId !== null && typeof value.claimId !== 'string') ||
-    (value.reviewBy !== null && typeof value.reviewBy !== 'string') ||
-    (value.daysRemaining !== null &&
-      (typeof value.daysRemaining !== 'number' ||
-        !Number.isSafeInteger(value.daysRemaining))) ||
-    typeof value.detail !== 'string' ||
-    !value.detail
+    value.daysRemaining !== null &&
+    (typeof value.daysRemaining !== 'number' ||
+      !Number.isSafeInteger(value.daysRemaining))
   ) {
-    throw new Error(`Freshness receipt findings[${index}] is malformed.`);
+    throw new Error(
+      `${prefix} findings[${index}].daysRemaining must be a safe integer or null.`
+    );
+  }
+  if (typeof value.detail !== 'string' || !value.detail) {
+    throw new Error(
+      `${prefix} findings[${index}].detail must be a non-empty string.`
+    );
   }
 }
 
@@ -1311,7 +1376,21 @@ function snapshotInputBytes(input: unknown): Uint8Array {
   throw new Error('Freshness input must be a Uint8Array or ArrayBuffer.');
 }
 
-function snapshotPlainJson(value: unknown, seen: Set<object>): unknown {
+function shownKey(key: string): string {
+  return /^[\w@.:/+-]{1,100}$/.test(key) ? key : '(unprintable)';
+}
+
+function childPath(base: string, key: string): string {
+  return /^[A-Za-z_$][\w$]{0,63}$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key.slice(0, 64))}]`;
+}
+
+function snapshotPlainJson(
+  value: unknown,
+  seen = new Set<object>(),
+  path = 'receipt'
+): unknown {
   if (
     value === null ||
     typeof value === 'string' ||
@@ -1321,15 +1400,21 @@ function snapshotPlainJson(value: unknown, seen: Set<object>): unknown {
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || Object.is(value, -0)) {
-      throw new Error('Freshness receipt contains invalid number.');
+      throw new Error(
+        `Freshness receipt contains invalid number. ${path} must be a finite number (not -0).`
+      );
     }
     return value;
   }
   if (typeof value !== 'object') {
-    throw new Error('Freshness receipt contains non-JSON value.');
+    throw new Error(
+      `Freshness receipt contains non-JSON value. ${path} cannot be ${typeof value}.`
+    );
   }
   if (seen.has(value)) {
-    throw new Error('Freshness receipt contains circular reference.');
+    throw new Error(
+      `Freshness receipt contains circular reference. ${path} is circular.`
+    );
   }
   seen.add(value);
   try {
@@ -1337,9 +1422,11 @@ function snapshotPlainJson(value: unknown, seen: Set<object>): unknown {
       const out: unknown[] = new Array(value.length);
       for (let i = 0; i < value.length; i += 1) {
         if (!hasOwn(value, i)) {
-          throw new Error('Freshness receipt contains sparse array.');
+          throw new Error(
+            `Freshness receipt contains sparse array. ${path}[${i}] must not be a sparse hole.`
+          );
         }
-        out[i] = snapshotPlainJson(value[i], seen);
+        out[i] = snapshotPlainJson(value[i], seen, `${path}[${i}]`);
       }
       return out;
     }
@@ -1347,14 +1434,18 @@ function snapshotPlainJson(value: unknown, seen: Set<object>): unknown {
       !isPlainObject(value) ||
       typeof (value as { toJSON?: unknown }).toJSON === 'function'
     ) {
-      throw new Error('Freshness receipt contains non-plain object.');
+      throw new Error(
+        `Freshness receipt contains non-plain object. ${path} must be a plain object.`
+      );
     }
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
       if (key === '__proto__') {
-        throw new Error('Freshness receipt contains forbidden __proto__ key.');
+        throw new Error(
+          `Freshness receipt contains forbidden __proto__ key. ${path} must not define "__proto__".`
+        );
       }
-      const child = snapshotPlainJson(value[key], seen);
+      const child = snapshotPlainJson(value[key], seen, childPath(path, key));
       Object.defineProperty(out, key, {
         value: child,
         enumerable: true,
