@@ -132,6 +132,14 @@ export function serializeKnowledgeSyncReplayStateV1(state: KnowledgeSyncReplaySt
   return encodeReplayStateSnapshot(snapped);
 }
 
+/**
+ * Internal, for the durable replay store: `state` comes from a KnowledgeSyncReplayCacheV1, which makes a new object for
+ * each entry. So only the slow test for built-in objects is left out. Every value, the order, and the root are checked.
+ */
+export function serializeCachedKnowledgeSyncReplayStateV1(state: KnowledgeSyncReplayStateV1): Uint8Array {
+  return encodeReplayStateSnapshot(validateReplayState(state, isObject));
+}
+
 export function deserializeKnowledgeSyncReplayStateV1(bytes: Uint8Array): KnowledgeSyncReplayStateV1 {
   const rawBytes = asUint8ArrayBytes(bytes);
   const record = asRecord(decodeCanonicalCbor(rawBytes));
@@ -531,7 +539,8 @@ function asTransportBytes(input: unknown): Uint8Array {
   throw new Error('Malformed V5 sync transport bytes.');
 }
 function replayState(maxEntries: number, entries: Map<Digest, number>): KnowledgeSyncReplayStateV1 { const ordered = [...entries].map(([requestId, expiresAt]) => ({ requestId, expiresAt })).sort((left, right) => compareUtf8(left.requestId, right.requestId)); const body = { entries: ordered, maxEntries, version: 1 as const }; return { ...body, cacheRoot: digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) }; }
-function validateReplayState(state: KnowledgeSyncReplayStateV1): KnowledgeSyncReplayStateV1 {
+function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null; }
+function validateReplayState(state: KnowledgeSyncReplayStateV1, isEntry = isRecord): KnowledgeSyncReplayStateV1 {
   if (!isRecord(state)) throw new Error('Malformed V5 sync replay state.');
   const version = ownField(state, 'version');
   const maxEntries = ownField(state, 'maxEntries');
@@ -542,7 +551,7 @@ function validateReplayState(state: KnowledgeSyncReplayStateV1): KnowledgeSyncRe
   for (let i = 0; i < entries.length; i++) {
     if (!hasOwn(entries, i)) throw new Error('Malformed V5 sync replay state entries.');
     const entry = entries[i];
-    if (!isRecord(entry)) throw new Error('Malformed V5 sync replay state entries.');
+    if (!isEntry(entry)) throw new Error('Malformed V5 sync replay state entries.');
     const requestId = ownField(entry, 'requestId');
     const expiresAt = ownField(entry, 'expiresAt');
     if (!isDigest(requestId) || !isNonNegativeSafeInteger(expiresAt) || (i > 0 && compareUtf8(normalizedEntries[i - 1].requestId, requestId) >= 0)) throw new Error('Malformed V5 sync replay state entries.');

@@ -12,7 +12,7 @@ import { writeFileDurablySync } from './durable_write.node.js';
 import {
   deserializeKnowledgeSyncReplayStateV1,
   KnowledgeSyncReplayCacheV1,
-  serializeKnowledgeSyncReplayStateV1,
+  serializeCachedKnowledgeSyncReplayStateV1,
   type KnowledgeSyncReplayStateV1,
 } from './knowledge_sync_exchange_v5.js';
 
@@ -332,7 +332,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
         throw new Error('V5 durable sync replay store is closed.');
       writeFileDurablySync(
         resolvedPath,
-        serializeKnowledgeSyncReplayStateV1(next)
+        serializeCachedKnowledgeSyncReplayStateV1(next)
       );
     };
     try {
