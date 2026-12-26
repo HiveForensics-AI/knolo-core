@@ -58,6 +58,11 @@ export async function createImageRefresh(options: {
     const reloaded = {
       ...options.pluginConfig,
       mounts: next.mounts,
+      maxImageBytes: next.maxImageBytes,
+      maxExcerptBytes: next.maxExcerptBytes,
+      maxQueryBytes: next.maxQueryBytes,
+      maxAuditRecords: next.maxAuditRecords,
+      maxAuditBytes: next.maxAuditBytes,
     };
     if (next.grokHome === undefined) {
       delete reloaded.grokHome;
