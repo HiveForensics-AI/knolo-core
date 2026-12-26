@@ -328,3 +328,4 @@ test('rebuild writes nothing when --previous is missing or unreadable', (t) => {
     build
   );
 });
+import './cli-kar-graph-fatal-utf8.test.mjs';
