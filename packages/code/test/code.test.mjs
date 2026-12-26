@@ -729,3 +729,65 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('codeImageQuery and codeImageStructure normalize Windows backslashes and leading ./ paths', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(path.join(dir, 'src', 'auth'), { recursive: true });
+  await mkdir(path.join(dir, 'src', 'other'), { recursive: true });
+  await writeFile(
+    path.join(dir, 'src', 'auth', 'login.ts'),
+    'export function verifyLoginToken(token: string) { return token.length > 8; }\n'
+  );
+  await writeFile(
+    path.join(dir, 'src', 'other', 'login.ts'),
+    'export function verifyLoginToken(token: string) { return token.startsWith("x"); }\n'
+  );
+  await code.buildCodeImage(dir);
+
+  const canonicalQuery = await code.codeImageQuery({
+    root: dir,
+    query: 'verifyLoginToken',
+    path: 'src/auth/login.ts',
+    topK: 5,
+  });
+  assert.equal(canonicalQuery.ok, true);
+  assert.ok(canonicalQuery.chunks.length >= 1);
+  assert.ok(
+    canonicalQuery.chunks.every((chunk) => chunk.path === 'src/auth/login.ts')
+  );
+
+  for (const variant of [
+    'src\\auth\\login.ts',
+    '.\\src\\auth\\login.ts',
+    './src/auth/login.ts',
+    'src//auth\\login.ts',
+  ]) {
+    const queried = await code.codeImageQuery({
+      root: dir,
+      query: 'verifyLoginToken',
+      path: variant,
+      topK: 5,
+    });
+    assert.equal(queried.ok, true, `query failed for ${variant}`);
+    assert.equal(
+      JSON.stringify(queried),
+      JSON.stringify(canonicalQuery),
+      `query mismatch for ${variant}`
+    );
+
+    const structure = await code.codeImageStructure(variant, dir);
+    assert.equal(structure.ok, true, `structure failed for ${variant}`);
+    assert.equal(structure.chunks.length, 1);
+    assert.equal(structure.chunks[0].path, 'src/auth/login.ts');
+  }
+
+  // './' must not collapse to an unfiltered wildcard query.
+  const dotSlash = await code.codeImageQuery({
+    root: dir,
+    query: 'verifyLoginToken',
+    path: './',
+    topK: 5,
+  });
+  assert.equal(dotSlash.ok, true);
+  assert.equal(dotSlash.chunks.length, 0);
+});
