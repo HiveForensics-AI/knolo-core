@@ -6,6 +6,10 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
+Mounts and KITE checks copy the exact file bytes into an independent snapshot
+before checking the SHA-256 pin. `verify` re-reads the file and checks its pins
+again without replacing the mounted snapshot.
+
 Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
