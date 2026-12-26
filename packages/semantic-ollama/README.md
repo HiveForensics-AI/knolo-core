@@ -27,6 +27,31 @@ available. Semantic reranking is optional; Knolo’s default path remains local,
 lexical, and deterministic. V5 Knowledge Image verification and migration are
 provided by [`@knolo/core`](https://www.npmjs.com/package/@knolo/core).
 
+## Reject overlong inputs
+
+Ollama's [embed API](https://docs.ollama.com/api/embed) truncates long inputs
+by default. Two records that differ only at the end can then yield the same
+vector. To detect this before indexing, set `truncate: false`:
+
+```ts
+const strict = new OllamaEmbeddingProvider({
+  modelId: 'nomic-embed-text',
+  truncate: false,
+});
+const vectors = await strict.embedTexts([
+  'Payment pending',
+  'Package returned',
+]);
+```
+
+The option also applies to `embedQuery`. If Ollama rejects an input, the call
+rejects with the server error, even if earlier batches succeeded. Split the
+long text into shorter passages before retrying.
+
+Setting either boolean selects `/api/embed` even in auto mode. The legacy
+endpoint cannot express this option, so `api: 'embeddings'` rejects it at
+construction. Omit `truncate` to keep the server default and legacy fallback.
+
 ## License
 
 Apache-2.0
