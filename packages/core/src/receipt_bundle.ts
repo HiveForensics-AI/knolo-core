@@ -2,7 +2,6 @@ import { canonicalCbor, digestDomain, type CborValue } from './cbor.js';
 import {
   knowledgePolicyRootV5,
   mountKnowledgeImageV5,
-  verifyKnowledgeImageV5,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
@@ -116,7 +115,7 @@ export function verifyKnoloReceiptBundleV1(
   ) {
     throw new Error('Receipt bundle pack byte digest mismatch.');
   }
-  verifyKnowledgeImageV5(bytes);
+  // mountKnowledgeImageV5 runs the full parseKnowledgeImage verification pass.
   const mounted = mountKnowledgeImageV5(bytes);
   if (
     mounted.stateRoot !== parsed.pack.stateRoot ||
@@ -408,6 +407,12 @@ function checkQueryExtras(
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
   }
+  const allowedObjectIds = new Set(
+    authorization.allowedHits.map((hit) => hit.objectId)
+  );
+  const objectById = new Map(
+    image.objects.map((candidate) => [candidate.id, candidate])
+  );
   for (let index = 0; index < receipt.returned.length; index += 1) {
     if (!own(receipt.returned, index)) {
       throw new Error('Query receipt returned entries are invalid.');
@@ -419,13 +424,13 @@ function checkQueryExtras(
     const start = own(span, 'start') ? span.start : undefined;
     const end = own(span, 'end') ? span.end : undefined;
     if (
-      !authorization.allowedHits.some((hit) => hit.objectId === objectId) ||
+      !allowedObjectIds.has(objectId) ||
       !isNonNegativeSafeInt(start) ||
       !isNonNegativeSafeInt(end)
     ) {
       throw new Error('Receipt bundle returned an unauthorized object.');
     }
-    const object = image.objects.find((candidate) => candidate.id === objectId);
+    const object = objectById.get(objectId);
     if (!object || end < start || end > object.bytes.length) {
       throw new Error('Receipt bundle evidence range is invalid.');
     }
@@ -726,6 +731,22 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 const uint8ArraySet = Uint8Array.prototype.set;
 
+const HOST_IS_ANY_ARRAY_BUFFER: ((value: unknown) => boolean) | undefined = (() => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { isAnyArrayBuffer?: (value: unknown) => boolean } | undefined;
+      };
+    };
+    const fn = host.process?.getBuiltinModule?.('node:util/types')?.isAnyArrayBuffer;
+    return typeof fn === 'function' ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
 function isExoticObject(value: object): boolean {
   return (
     value instanceof Date ||
@@ -734,8 +755,9 @@ function isExoticObject(value: object): boolean {
     value instanceof Set ||
     value instanceof Error ||
     ArrayBuffer.isView(value) ||
-    isArrayBuffer(value) ||
-    isSharedArrayBuffer(value)
+    (HOST_IS_ANY_ARRAY_BUFFER
+      ? HOST_IS_ANY_ARRAY_BUFFER(value)
+      : isArrayBuffer(value) || isSharedArrayBuffer(value))
   );
 }
 
