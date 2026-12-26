@@ -1,8 +1,16 @@
 import fs from 'node:fs/promises';
 
+const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 const sourcePath =
   process.argv[2] ?? '/tmp/knolo-banking77-source/banking_data/test.csv';
 const outputPath = process.argv[3] ?? './tasks-500.json';
+if (sourcePath.includes('\0') || outputPath.includes('\0'))
+  throw new Error('Source and output paths must not contain NUL bytes.');
+const sourceStat = await fs.stat(sourcePath);
+if (!sourceStat.isFile())
+  throw new Error(`BANKING77 source is not a regular file: ${sourcePath}`);
+if (sourceStat.size > MAX_SOURCE_BYTES)
+  throw new Error(`BANKING77 source exceeds 64 MiB limit: ${sourcePath}`);
 const csv = await fs.readFile(sourcePath, 'utf8');
 const rows = parseCsv(csv);
 if (rows.length < 500)
@@ -84,9 +92,15 @@ function parseCsv(value) {
       field += character;
     }
   }
+  if (quoted) {
+    throw new Error('BANKING77 CSV contains an unclosed quoted field.');
+  }
   if (field || record.length) {
     record.push(field.replace(/\r$/u, ''));
     records.push(record);
+  }
+  if (records.length === 0) {
+    return [];
   }
   const [header, ...data] = records;
   return data.map((row) =>
