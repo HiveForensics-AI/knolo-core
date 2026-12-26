@@ -305,6 +305,7 @@ ${describeRegistryListPages('packs')}
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt diff <bundle-a.json> <bundle-b.json> [--json]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -317,6 +318,7 @@ A receipt is an integrity check. It does not mean a claim is proven. SATISFIED m
 --redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
+diff compares two bundles field by field and reports the pack pin, principal, policy, query, plan and hits that differ. It reads files only: it does not verify an image, and it does not contact a registry.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',

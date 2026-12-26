@@ -20,6 +20,7 @@ const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
+const DIFF_VERSION = 'knolo-receipt-diff-v1';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
@@ -30,6 +31,7 @@ export async function runReceiptCli(args, options = {}) {
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
+  if (action === 'diff') return diffBundles(args.slice(1), options);
   throw new Error(usage());
 }
 
@@ -38,8 +40,10 @@ function usage() {
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt diff <bundle-a.json> <bundle-b.json> [--json]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+diff compares two bundles field by field. It reads files only: it does not verify an image, and it does not contact a registry.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
@@ -430,6 +434,188 @@ async function citeBundle(args, options) {
   return answer;
 }
 
+async function diffBundles(args, options) {
+  const { positional, flags } = parseFlags(args);
+  if (positional.length !== 2) throw new Error(usage());
+  const cwd = options.cwd ?? process.cwd();
+  const print = options.print ?? console.log;
+  const [leftArg, rightArg] = positional;
+  const left = await readBundleForDiff(path.resolve(cwd, leftArg));
+  const right = await readBundleForDiff(path.resolve(cwd, rightArg));
+  const changes = compareBundles(left, right);
+  const report = {
+    version: DIFF_VERSION,
+    identical: changes.length === 0,
+    left: leftArg,
+    right: rightArg,
+    changes,
+  };
+  if (flags.json) print(JSON.stringify(report, null, 2));
+  else print(renderDiff(report));
+  return report;
+}
+
+async function readBundleForDiff(absolute) {
+  let raw;
+  try {
+    raw = await readFile(absolute);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`Receipt bundle was not found: ${absolute}`);
+    }
+    throw error;
+  }
+  let bundle;
+  try {
+    // Windows editors often save JSON with a UTF-8 byte order mark.
+    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
+  }
+  assertBundleForDiff(bundle, absolute);
+  return bundle;
+}
+
+function assertBundleForDiff(bundle, absolute) {
+  const isObject = (value) =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const ok =
+    isObject(bundle) &&
+    bundle.version === BUNDLE_VERSION &&
+    (bundle.type === QUERY_VERSION || bundle.type === EVIDENCE_VERSION) &&
+    isObject(bundle.pack) &&
+    typeof bundle.pack.byteSha256 === 'string' &&
+    HEX_64.test(bundle.pack.byteSha256) &&
+    typeof bundle.pack.stateRoot === 'string' &&
+    typeof bundle.principal === 'string' &&
+    bundle.principal.length > 0 &&
+    isObject(bundle.policy) &&
+    (bundle.redacted === null ||
+      (isObject(bundle.redacted) && bundle.redacted.caller === true)) &&
+    isObject(bundle.receipt);
+  if (!ok) throw new Error(`Not a ${BUNDLE_VERSION} file: ${absolute}`);
+}
+
+function compareBundles(left, right) {
+  const changes = [];
+  const record = (field, before, after) => {
+    if (stableText(before) === stableText(after)) return;
+    changes.push({ field, before, after });
+  };
+  record('type', left.type, right.type);
+  record('pack.byteSha256', left.pack.byteSha256, right.pack.byteSha256);
+  record('pack.stateRoot', left.pack.stateRoot, right.pack.stateRoot);
+  record(
+    'pack.reference',
+    left.pack.reference ?? null,
+    right.pack.reference ?? null
+  );
+  record('principal', left.principal, right.principal);
+  record('policy', left.policy, right.policy);
+  record(
+    'redacted.caller',
+    Boolean(left.redacted?.caller),
+    Boolean(right.redacted?.caller)
+  );
+  record('receipt.query', queryText(left), queryText(right));
+  record('receipt.plan', planOf(left), planOf(right));
+  record('receipt.authorization.decision', decisionOf(left), decisionOf(right));
+  record(
+    'receipt.allowedHits',
+    hitIds(left, 'allowedHits'),
+    hitIds(right, 'allowedHits')
+  );
+  record(
+    'receipt.deniedHits',
+    hitIds(left, 'deniedHits'),
+    hitIds(right, 'deniedHits')
+  );
+  record('receipt.returned', returnedSpans(left), returnedSpans(right));
+  record('receipt.recordDigest', recordDigestOf(left), recordDigestOf(right));
+  return changes;
+}
+
+function stableText(value) {
+  return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value) {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      sorted[key] = sortKeys(value[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function queryText(bundle) {
+  return typeof bundle.receipt.query === 'string' ? bundle.receipt.query : null;
+}
+
+function planOf(bundle) {
+  return bundle.receipt.queryResult?.plan ?? null;
+}
+
+function decisionOf(bundle) {
+  return bundle.receipt.authorization?.decision ?? null;
+}
+
+function hitIds(bundle, key) {
+  const hits = bundle.receipt.authorization?.[key];
+  if (!Array.isArray(hits)) return null;
+  return hits.map((hit) => `${hit?.kind ?? ''}:${hit?.objectId ?? ''}`).sort();
+}
+
+function returnedSpans(bundle) {
+  const spans = bundle.receipt.returned;
+  if (!Array.isArray(spans)) return null;
+  return spans
+    .map(
+      (span) =>
+        `${span?.objectId ?? ''}:${span?.start ?? ''}-${span?.end ?? ''}`
+    )
+    .sort();
+}
+
+function recordDigestOf(bundle) {
+  return bundle.receipt.recordDigest ?? null;
+}
+
+function renderDiff(report) {
+  const lines = [`left:  ${report.left}`, `right: ${report.right}`];
+  if (report.identical) {
+    lines.push('identical: yes');
+    lines.push('Same type, pack pin, principal, policy, query and hits.');
+    return lines.join('\n');
+  }
+  const count = report.changes.length;
+  lines.push(`identical: no (${count} field${count === 1 ? '' : 's'} differ)`);
+  for (const change of report.changes) {
+    lines.push(
+      `${change.field}: ${showValue(change.before)} -> ${showValue(change.after)}`
+    );
+  }
+  return lines.join('\n');
+}
+
+function showValue(value) {
+  if (value === null || value === undefined) return 'absent';
+  if (typeof value === 'string') return value.length > 0 ? value : 'empty';
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+    if (value.length === 0) return '[0]';
+    const shown = value.slice(0, 3).join(', ');
+    const rest = value.length - 3;
+    return `[${value.length}] ${shown}${rest > 0 ? `, +${rest} more` : ''}`;
+  }
+  return JSON.stringify(value);
+}
+
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   const resolved = await resolvePack(spec, cwd, homeDir, action);
   if (
@@ -615,7 +801,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +826,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -711,7 +901,7 @@ function overwriteError(filePath) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = { redact: false, all: false, json: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
@@ -720,6 +910,10 @@ function parseFlags(args) {
     }
     if (arg === '--all') {
       flags.all = true;
+      continue;
+    }
+    if (arg === '--json') {
+      flags.json = true;
       continue;
     }
     if (

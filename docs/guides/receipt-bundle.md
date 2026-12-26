@@ -82,6 +82,44 @@ A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
 digest instead of inventing a new one.
 
+## Compare two bundles
+
+`knolo receipt diff` reads two bundles and reports the fields that differ: the
+pack pin, the principal, the policy, the query and its plan, the authorization
+decision, the hits, and the record digest. It reads files only. It does not
+verify an image, and it does not contact a registry.
+
+```bash
+knolo receipt diff refund.receipt.json refund-next.receipt.json
+knolo receipt diff refund.receipt.json refund-next.receipt.json --json
+```
+
+The text form prints one line per changed field, left value first.
+`identical: yes` means every compared field matches. The exit code is 0 whether
+or not the bundles differ, because a difference is a result and not a failure.
+`--json` prints `knolo-receipt-diff-v1`:
+
+```json
+{
+  "version": "knolo-receipt-diff-v1",
+  "identical": false,
+  "left": "refund.receipt.json",
+  "right": "refund-next.receipt.json",
+  "changes": [
+    {
+      "field": "pack.stateRoot",
+      "before": "sha256-0123...",
+      "after": "sha256-89ab..."
+    }
+  ]
+}
+```
+
+Use it to answer the question a receipt cannot answer on its own: when two
+answers were recorded, did the pack pin change, did the policy change, or did
+the question change? A diff does not make either receipt stronger. Each one
+still has to pass `knolo receipt verify`.
+
 ## Evidence receipts
 
 `knolo-mcp-evidence-receipt-v1` uses the same envelope. Verify checks
