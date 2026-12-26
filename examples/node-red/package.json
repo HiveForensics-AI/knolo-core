@@ -1,0 +1,11 @@
+{
+  "name": "knolo-node-red-example",
+  "private": true,
+  "scripts": {
+    "smoke": "node --test smoke.cjs"
+  },
+  "devDependencies": {
+    "node-red": "4.1.20",
+    "node-red-node-test-helper": "0.3.6"
+  }
+}
