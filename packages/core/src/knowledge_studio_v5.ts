@@ -121,10 +121,16 @@ function snapshotInput(
   return out as unknown as KnowledgeStudioManagementInputV1;
 }
 
+const MAX_CBOR_SNAPSHOT_DEPTH = 64;
+
 function snapshotCborTree(
   value: unknown,
-  seen = new WeakSet<object>()
+  seen = new WeakSet<object>(),
+  depth = 0
 ): CborValue {
+  if (depth > MAX_CBOR_SNAPSHOT_DEPTH) {
+    throw new Error('Malformed V5 Studio management snapshot.');
+  }
   if (
     value === null ||
     typeof value === 'boolean' ||
@@ -148,7 +154,7 @@ function snapshotCborTree(
         if (!hasOwn(value, i)) {
           throw new Error('Malformed V5 Studio management snapshot.');
         }
-        out.push(snapshotCborTree(value[i], seen));
+        out.push(snapshotCborTree(value[i], seen, depth + 1));
       }
       return out;
     }
@@ -164,7 +170,7 @@ function snapshotCborTree(
       Object.defineProperty(out, key, {
         configurable: true,
         enumerable: true,
-        value: snapshotCborTree(entry, seen),
+        value: snapshotCborTree(entry, seen, depth + 1),
         writable: true,
       });
     }
