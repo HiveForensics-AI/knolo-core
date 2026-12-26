@@ -1,4 +1,4 @@
-import { KnoloOpenClawService } from '@knolo/tools';
+import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 import { McpServer } from '@modelcontextprotocol/server';
 import {
   knoloPluginConfig,
@@ -58,7 +58,10 @@ export async function createKnoloMcp(input: unknown): Promise<{
   };
 }
 
-export async function openKnoloMcp(configPath: string): Promise<{
+export async function openKnoloMcp(
+  configPath: string,
+  options?: { requireListedAgent?: boolean }
+): Promise<{
   config: KnoloMcpConfig;
   service: KnoloOpenClawService;
   graphs: Map<string, PinnedKarGraph>;
@@ -67,6 +70,15 @@ export async function openKnoloMcp(configPath: string): Promise<{
   server: McpServer;
 }> {
   const config = await loadKnoloMcpConfigFile(configPath);
+  if (
+    options?.requireListedAgent &&
+    !config.mounts.some((mount) => mount.agents.includes(config.agentId))
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `agentId ${config.agentId} is not listed in any mount's agents array.`
+    );
+  }
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
