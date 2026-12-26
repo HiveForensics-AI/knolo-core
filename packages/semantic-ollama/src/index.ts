@@ -11,6 +11,67 @@ export type OllamaProviderOptions = {
   api?: 'embed' | 'embeddings' | 'auto';
 };
 
+const OBJECT_PROTO = Object.prototype;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try { DATE_GET_TIME.call(value); return false; } catch {}
+  try { REGEXP_EXEC.call(value, ''); return false; } catch {}
+  if (MAP_SIZE) { try { MAP_SIZE.call(value); return false; } catch {} }
+  if (SET_SIZE) { try { SET_SIZE.call(value); return false; } catch {} }
+  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return false; } catch {} }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return false; } catch {} }
+  try { WEAK_MAP_HAS.call(value, value); return false; } catch {}
+  try { WEAK_SET_HAS.call(value, value); return false; } catch {}
+  try { PROMISE_THEN.call(value); return false; } catch {}
+  return true;
+}
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
+function normalizeProviderEndpoint(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  return raw.replace(/\/+$/u, '');
+}
+
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly modelId: string;
   readonly endpoint: string;
@@ -21,18 +82,45 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
-    this.endpoint = (opts.endpoint ?? 'http://localhost:11434').replace(
-      /\/$/u,
-      ''
+    if (!isPlainRecord(opts)) {
+      throw new Error('Ollama provider options must be a plain object.');
+    }
+    const rawModelId = ownField(opts, 'modelId');
+    const modelId = rawModelId === undefined ? 'qwen3-embedding:4b' : rawModelId;
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('Ollama modelId must be a non-empty string.');
+    }
+    this.modelId = modelId;
+    const rawEndpoint = ownField(opts, 'endpoint');
+    this.endpoint = normalizeProviderEndpoint(
+      rawEndpoint === undefined ? 'http://localhost:11434' : rawEndpoint
     );
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
-    this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
+    const rawTimeout = ownField(opts, 'timeoutMs');
+    const timeoutMs = rawTimeout === undefined ? 30_000 : rawTimeout;
+    if (
+      typeof timeoutMs !== 'number' ||
+      !Number.isSafeInteger(timeoutMs) ||
+      Object.is(timeoutMs, -0) ||
+      timeoutMs < 1 ||
+      timeoutMs > MAX_TIMEOUT_MS
+    ) {
+      throw new Error(
+        `Ollama timeoutMs must be a positive safe integer up to ${MAX_TIMEOUT_MS}.`
+      );
+    }
+    this.timeoutMs = timeoutMs;
+    const rawBatchSize = ownField(opts, 'batchSize');
+    this.batchSize = validatePositiveInteger(
+      (rawBatchSize === undefined ? 32 : rawBatchSize) as number,
+      'batchSize'
+    );
+    const rawDimensions = ownField(opts, 'dimensions');
     this.dimensions =
-      opts.dimensions === undefined
+      rawDimensions === undefined
         ? undefined
-        : validatePositiveInteger(opts.dimensions, 'dimensions');
-    const api = opts.api ?? 'auto';
+        : validatePositiveInteger(rawDimensions as number, 'dimensions');
+    const rawApi = ownField(opts, 'api');
+    const api = rawApi === undefined ? 'auto' : rawApi;
     if (api !== 'embed' && api !== 'embeddings' && api !== 'auto') {
       throw new Error(`Ollama api must be embed, embeddings, or auto.`);
     }
@@ -204,7 +292,7 @@ export { proposeCegWithOllama } from './ceg-producer.js';
 export type { OllamaCegProposalRequest } from './ceg-producer.js';
 
 function validatePositiveInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0 || Object.is(value, -0)) {
     throw new Error(`Ollama ${name} must be a positive safe integer.`);
   }
   return value;
