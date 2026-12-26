@@ -17,7 +17,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--portable] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
@@ -68,6 +68,7 @@ export async function main(
       );
       return 0;
     }
+    const portable = command === 'export' && portableExport(argv);
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
     if (command === 'build') {
       await buildBox(config);
@@ -96,11 +97,12 @@ export async function main(
         out: flag(argv, '--out'),
         license: flag(argv, '--license'),
         scopes: flags(argv, '--scope'),
+        portable,
         allowPrivate: argv.includes('--allow-private'),
         allowFindings: argv.includes('--allow-findings'),
       });
       if (!report.ok) {
-        console.error(`knolo-box: ${formatExportFailure(report)}`);
+        console.error(`knolo-box: ${formatExportFailure(report, portable)}`);
       }
       console.log(JSON.stringify(report, null, 2));
       return report.ok ? 0 : 1;
@@ -142,6 +144,28 @@ export async function main(
     console.error(`knolo-box: ${message}`);
     return 1;
   }
+}
+
+// An ignored --scope=skills or a misspelled flag would select both public
+// scopes. Keep the existing parser for other commands and ordinary exports.
+function portableExport(argv: readonly string[]): boolean {
+  if (
+    !argv.some((arg) => arg === '--portable' || arg.startsWith('--portable='))
+  )
+    return false;
+  for (let i = 1; i < argv.length; i++) {
+    if (argv[i] === '--portable') continue;
+    if (['--config', '--out', '--license', '--scope'].includes(argv[i])) {
+      // flag() and flags() validate these values, including missing arguments.
+      i++;
+      continue;
+    }
+    throw new BoxError(
+      'BOX_EXPORT',
+      '--portable accepts --config, --out, --license and repeated --scope <name>. Use --scope skills or --scope files. Nothing was written.'
+    );
+  }
+  return true;
 }
 
 async function assertMcpConfig(configPath: string): Promise<void> {
@@ -206,7 +230,10 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
   return Number(value);
 }
 
-function formatExportFailure(report: BoxExportReport): string {
+function formatExportFailure(
+  report: BoxExportReport,
+  portable: boolean
+): string {
   const pin = report.findings.find((finding) => finding.code === 'pin');
   if (pin) {
     return `export blocked (${pin.scope}): ${pin.detail}. Nothing was written.`;
@@ -214,6 +241,9 @@ function formatExportFailure(report: BoxExportReport): string {
   const license = report.findings.find((finding) => finding.code === 'license');
   if (license) {
     return `export blocked: ${license.detail}. Pass a valid SPDX id with --license <SPDX>. Nothing was written.`;
+  }
+  if (portable && report.findings.length) {
+    return `export blocked: ${report.findings[0].detail}. Fix the finding before using --portable. Nothing was written.`;
   }
   const priv = report.findings.find(
     (finding) => finding.code === 'private-scope'
