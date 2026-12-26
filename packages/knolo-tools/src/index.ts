@@ -431,7 +431,7 @@ export class KnoloOpenClawService {
           `Knolo policy denies query access to image ${mount.config.id}.`
         );
       }
-      const started = Date.now();
+      const started = process.hrtime.bigint();
       let plan = textQueryPlan(query, limit);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
@@ -463,7 +463,9 @@ export class KnoloOpenClawService {
           `Knolo policy denies query access to image ${mount.config.id}.`
         );
       }
-      const durationMs = Math.max(0, Date.now() - started);
+      const durationMs = Number(
+        (process.hrtime.bigint() - started) / 1_000_000n
+      );
       const hitCount = authorization.allowedHits.length;
 
       const returned = authorization.allowedHits.map((hit) => {
