@@ -180,6 +180,24 @@ function signedCollectionsById(
   return byId;
 }
 
+function assertConsistentRuleCollections(
+  rules: readonly KiteCompletenessRule[]
+): void {
+  const collectionById = new Map<string, string>();
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i];
+    const existing = collectionById.get(rule.id);
+    if (existing !== undefined && existing !== rule.collection) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Completeness rule id "${rule.id}" maps to conflicting collections.`,
+        `rules.completeness.${i}.collection`
+      );
+    }
+    collectionById.set(rule.id, rule.collection);
+  }
+}
+
 function isRuleSigned(
   rule: KiteCompletenessRule,
   signedById: ReadonlyMap<string, ReadonlySet<string>>
@@ -198,6 +216,7 @@ export function coveredObligationIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   const isUnmet = assertHasLookup(
     unmet,
     'unmet',
@@ -265,6 +284,7 @@ export function completenessGapIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   const signedById = signedCollectionsById(completeness);
   return [
     ...new Set(
@@ -283,5 +303,6 @@ export function negativeCollections(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   return [...new Set(checkedRules.map((rule) => rule.collection))].sort();
 }
