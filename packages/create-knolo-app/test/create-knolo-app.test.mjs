@@ -70,16 +70,6 @@ test(
 
     const coreDir = path.resolve(process.cwd(), '../core');
     const exchangeDir = path.resolve(process.cwd(), '../exchange');
-    execFileSync(
-      'npm',
-      ['run', 'build', '--prefix', coreDir],
-      npmOptions({ stdio: 'inherit' })
-    );
-    execFileSync(
-      'npm',
-      ['run', 'build', '--prefix', exchangeDir],
-      npmOptions({ stdio: 'inherit' })
-    );
     const coreTarball = npmPack(coreDir, packDir);
     const exchangeTarball = npmPack(exchangeDir, packDir);
     const cliTarball = npmPack(path.resolve(process.cwd(), '../cli'), packDir);
