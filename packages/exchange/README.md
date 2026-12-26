@@ -40,6 +40,23 @@ Receive policy is `exchange.json`. An offer outside that policy is refused
 before the image bytes are kept. Shipped configs keep `adopt` at `deny`.
 The command runs only when that field is `allow`.
 
+If the receiver sets `policy.receive.namespaces` to `["team:Runbook.v2"]`,
+the sender must supply that exact name. With a nonempty list, an absent
+or differently cased name is refused. An empty list imposes no namespace
+restriction.
+
+```bash
+knolo exchange offer ./knowledge.knolo --to agent-b --namespace team:Runbook.v2 --config exchange.json
+knolo exchange export ./knowledge.knolo --to agent-b --out ./handoff --namespace team:Runbook.v2 --config exchange.json
+```
+
+The name goes in the signed offer, including when using `--via`. It leaves
+the image bytes unchanged. Use 1 to 128 ASCII letters, digits or `._:-`,
+starting with a letter or digit. The recipient still runs the same `pull`
+or `import` command. All other receive checks still apply. The receiver
+checks the name after the sender uploads to a relay. A namespace does
+not restrict access to the relay.
+
 A later pull of a different offer for a digest already in the cache checks
 the signature, recipient, expiry, and receive policy, then hashes the cached
 file. A match skips the blob route and still writes a receipt for that offer.
