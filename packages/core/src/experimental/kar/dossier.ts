@@ -214,6 +214,93 @@ export function createKarDossier(input: {
 }
 
 export function renderKarDossier(dossier: KarDossier): string {
+  if (!isPlainDossierRecord(dossier)) {
+    throw new KarError(
+      'KAR_RESULT_INVALID',
+      'KAR dossier to render must be a plain object.'
+    );
+  }
+  const hasOwnProp = (obj: object, key: string | number): boolean =>
+    objectHasOwnProperty.call(obj, key);
+  const record = dossier as unknown as Record<string, unknown>;
+  const reqStr = (obj: Record<string, unknown>, key: string): string => {
+    if (!hasOwnProp(obj, key) || typeof obj[key] !== 'string') {
+      throw new KarError(
+        'KAR_RESULT_INVALID',
+        `KAR dossier field "${key}" must be a string.`
+      );
+    }
+    return obj[key] as string;
+  };
+  const reqArray = (obj: Record<string, unknown>, key: string): unknown[] => {
+    if (!hasOwnProp(obj, key) || !Array.isArray(obj[key])) {
+      throw new KarError(
+        'KAR_RESULT_INVALID',
+        `KAR dossier field "${key}" must be an array.`
+      );
+    }
+    const arr = obj[key] as unknown[];
+    for (let i = 0; i < arr.length; i += 1) {
+      if (!hasOwnProp(arr, i)) {
+        throw new KarError(
+          'KAR_RESULT_INVALID',
+          `KAR dossier array "${key}" must not be sparse.`
+        );
+      }
+    }
+    return arr;
+  };
+  const reqFrontierEvidence = (key: string): KarSelectedEvidence[] => {
+    if (!hasOwnProp(record, key) || !isPlainDossierRecord(record[key])) {
+      throw new KarError(
+        'KAR_RESULT_INVALID',
+        `KAR dossier frontier "${key}" must be a plain object.`
+      );
+    }
+    return reqArray(
+      record[key] as Record<string, unknown>,
+      'evidence'
+    ) as KarSelectedEvidence[];
+  };
+  reqStr(record, 'proposition');
+  reqStr(record, 'status');
+  reqStr(record, 'statusStatement');
+  reqArray(record, 'selectedEvidence');
+  reqFrontierEvidence('support');
+  reqFrontierEvidence('opposition');
+  reqFrontierEvidence('qualification');
+  reqFrontierEvidence('temporal');
+  reqFrontierEvidence('authority');
+  const whySelected = reqArray(record, 'whySelected');
+  for (const reason of whySelected) {
+    if (typeof reason !== 'string') {
+      throw new KarError(
+        'KAR_RESULT_INVALID',
+        'KAR dossier whySelected entries must be strings.'
+      );
+    }
+  }
+  if (!hasOwnProp(record, 'roots') || !isPlainDossierRecord(record.roots)) {
+    throw new KarError(
+      'KAR_RESULT_INVALID',
+      'KAR dossier roots must be a plain object.'
+    );
+  }
+  const rootsRec = record.roots as Record<string, unknown>;
+  for (const rootKey of [
+    'knowledgeRoot',
+    'semanticRoot',
+    'planRoot',
+    'anchorRoot',
+    'frontierRoot',
+    'evidenceSetRoot',
+    'decisionRoot',
+    'karRoot',
+    'queryRoot',
+    'frontierWitnessRoot',
+  ]) {
+    reqStr(rootsRec, rootKey);
+  }
   const lines: string[] = [];
   lines.push('PROPOSITION');
   lines.push(dossier.proposition);
