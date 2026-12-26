@@ -33,7 +33,12 @@ import type {
   KnowledgeDelegationV1,
 } from './knowledge_authority_v5.js';
 
-export type KnowledgeAuthorityKeyringProviderV1 = (root: Digest | undefined) => Ed25519AuthorityKeyringV1 | undefined | Promise<Ed25519AuthorityKeyringV1 | undefined>;
+export type KnowledgeAuthorityKeyringProviderV1 = (
+  root: Digest | undefined
+) =>
+  | Ed25519AuthorityKeyringV1
+  | undefined
+  | Promise<Ed25519AuthorityKeyringV1 | undefined>;
 
 export type KnowledgeAuthoritySessionInputV1 = {
   image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array;
@@ -59,44 +64,143 @@ const STRICT_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
-  Symbol.toStringTag,
+  Symbol.toStringTag
 )?.get;
 const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
-  'buffer',
+  'buffer'
 )?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
-  'byteLength',
+  'byteLength'
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
-  'byteLength',
+  'byteLength'
 )?.get;
 const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
-  'detached',
+  'detached'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
+const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
+const EXOTIC_TO_STRING = Object.prototype.toString;
+const EXOTIC_REFLECT_APPLY = Reflect.apply;
+const EXOTIC_NOOP = (): void => {};
+const EXOTIC_WEAK_PROBE: object = {};
+const EXOTIC_ERROR_IS_ERROR = (
+  Error as { isError?: (value: unknown) => boolean }
+).isError;
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (EXOTIC_ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  try {
+    if (EXOTIC_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (
+      EXOTIC_REFLECT_APPLY(EXOTIC_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      EXOTIC_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      EXOTIC_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (
+        EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined
+      ) {
+        return true;
+      }
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 type OwnReadResult =
-  | { present: false; value: undefined }
-  | { present: true; value: unknown };
+  { present: false; value: undefined } | { present: true; value: unknown };
 
-function readOwnProp(record: object, key: string, errorMessage: string): OwnReadResult {
+function readOwnProp(
+  record: object,
+  key: string,
+  errorMessage: string
+): OwnReadResult {
   let desc: PropertyDescriptor | undefined;
   try {
     desc = Object.getOwnPropertyDescriptor(record, key);
@@ -117,11 +221,19 @@ function readOwnProp(record: object, key: string, errorMessage: string): OwnRead
   return { present: true, value: undefined };
 }
 
-function ownProp(record: Record<string, unknown>, key: string, errorMessage: string): unknown {
+function ownProp(
+  record: Record<string, unknown>,
+  key: string,
+  errorMessage: string
+): unknown {
   return readOwnProp(record, key, errorMessage).value;
 }
 
-function readOwnOrRejectInherited(record: object, key: string, errorMessage: string): unknown {
+function readOwnOrRejectInherited(
+  record: object,
+  key: string,
+  errorMessage: string
+): unknown {
   const read = readOwnProp(record, key, errorMessage);
   if (read.present) {
     return read.value;
@@ -143,7 +255,12 @@ function readOwnOrRejectInherited(record: object, key: string, errorMessage: str
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
 }
 
 function assertStrictDigest(value: unknown, label: string): Digest {
@@ -194,7 +311,12 @@ function isArrayBufferLike(value: unknown): value is ArrayBuffer {
 }
 
 function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
-  if (!value || typeof value !== 'object' || typeof SharedArrayBuffer === 'undefined') return false;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    typeof SharedArrayBuffer === 'undefined'
+  )
+    return false;
   if (value instanceof SharedArrayBuffer) return true;
   if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
@@ -208,7 +330,9 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
 function snapshotUint8Array(value: unknown, errorMessage: string): Uint8Array {
   if (!isUint8ArrayLike(value)) throw new Error(errorMessage);
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? TYPED_ARRAY_BUFFER_GETTER.call(value)
+      : value.buffer;
     if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
@@ -224,20 +348,26 @@ function snapshotUint8Array(value: unknown, errorMessage: string): Uint8Array {
 
 function resolveVerifiedSessionImage(raw: unknown): KnowledgeImageV5 {
   if (isUint8ArrayLike(raw)) {
-    const copy = snapshotUint8Array(raw, 'Malformed V5 authority session image.');
+    const copy = snapshotUint8Array(
+      raw,
+      'Malformed V5 authority session image.'
+    );
     return mountKnowledgeImageV5(copy);
   }
   if (isArrayBufferLike(raw)) {
-    if (isDetachedArrayBuffer(raw)) throw new Error('Malformed V5 authority session image.');
+    if (isDetachedArrayBuffer(raw))
+      throw new Error('Malformed V5 authority session image.');
     const view = new Uint8Array(raw);
-    if (view.byteLength === 0) throw new Error('Malformed V5 authority session image.');
+    if (view.byteLength === 0)
+      throw new Error('Malformed V5 authority session image.');
     const copy = new Uint8Array(view.byteLength);
     copy.set(view);
     return mountKnowledgeImageV5(copy);
   }
   if (isSharedArrayBufferLike(raw)) {
     const view = new Uint8Array(raw);
-    if (view.byteLength === 0) throw new Error('Malformed V5 authority session image.');
+    if (view.byteLength === 0)
+      throw new Error('Malformed V5 authority session image.');
     const copy = new Uint8Array(view.byteLength);
     copy.set(view);
     return mountKnowledgeImageV5(copy);
@@ -245,15 +375,34 @@ function resolveVerifiedSessionImage(raw: unknown): KnowledgeImageV5 {
   if (!isPlainRecord(raw)) {
     throw new Error('Malformed V5 authority session image.');
   }
-  const rawBytes = ownProp(raw, 'bytes', 'Malformed V5 authority session image.');
-  const stateRoot = ownProp(raw, 'stateRoot', 'Malformed V5 authority session image.');
-  const objects = ownProp(raw, 'objects', 'Malformed V5 authority session image.');
-  const commitRead = readOwnProp(raw, 'commit', 'Malformed V5 authority session image.');
+  const rawBytes = ownProp(
+    raw,
+    'bytes',
+    'Malformed V5 authority session image.'
+  );
+  const stateRoot = ownProp(
+    raw,
+    'stateRoot',
+    'Malformed V5 authority session image.'
+  );
+  const objects = ownProp(
+    raw,
+    'objects',
+    'Malformed V5 authority session image.'
+  );
+  const commitRead = readOwnProp(
+    raw,
+    'commit',
+    'Malformed V5 authority session image.'
+  );
   const commit = commitRead.value;
   if (objects === undefined || !isUint8ArrayLike(rawBytes)) {
     throw new Error('Malformed V5 authority session image.');
   }
-  const bytesCopy = snapshotUint8Array(rawBytes, 'Malformed V5 authority session image.');
+  const bytesCopy = snapshotUint8Array(
+    rawBytes,
+    'Malformed V5 authority session image.'
+  );
   const mounted = mountKnowledgeImageV5(bytesCopy);
   if (stateRoot !== mounted.stateRoot) {
     throw new Error('V5 authority session image state root mismatch.');
@@ -265,9 +414,12 @@ function resolveVerifiedSessionImage(raw: unknown): KnowledgeImageV5 {
     const policyRootRead = readOwnProp(
       commit,
       'policyRoot',
-      'V5 authority session image policy root mismatch.',
+      'V5 authority session image policy root mismatch.'
     );
-    if (!policyRootRead.present || policyRootRead.value !== mounted.commit.policyRoot) {
+    if (
+      !policyRootRead.present ||
+      policyRootRead.value !== mounted.commit.policyRoot
+    ) {
       throw new Error('V5 authority session image policy root mismatch.');
     }
   }
@@ -278,12 +430,27 @@ function snapshotSessionPolicy(raw: unknown): KnowledgePolicyV1 {
   if (!isPlainRecord(raw)) {
     throw new Error('Malformed V5 authority session policy.');
   }
-  const version = ownProp(raw, 'version', 'Malformed V5 authority session policy.');
-  const defaultEffect = ownProp(raw, 'default', 'Malformed V5 authority session policy.');
-  if (version !== 1 || (defaultEffect !== 'allow' && defaultEffect !== 'deny')) {
+  const version = ownProp(
+    raw,
+    'version',
+    'Malformed V5 authority session policy.'
+  );
+  const defaultEffect = ownProp(
+    raw,
+    'default',
+    'Malformed V5 authority session policy.'
+  );
+  if (
+    version !== 1 ||
+    (defaultEffect !== 'allow' && defaultEffect !== 'deny')
+  ) {
     throw new Error('Malformed V5 authority session policy.');
   }
-  const rawRules = ownProp(raw, 'rules', 'Malformed V5 authority session policy.');
+  const rawRules = ownProp(
+    raw,
+    'rules',
+    'Malformed V5 authority session policy.'
+  );
   if (rawRules === undefined) {
     return { version: 1, default: defaultEffect };
   }
@@ -300,14 +467,31 @@ function snapshotSessionPolicy(raw: unknown): KnowledgePolicyV1 {
     if (!isPlainRecord(rawRule)) {
       throw new Error('Malformed V5 authority session policy.');
     }
-    const effect = ownProp(rawRule, 'effect', 'Malformed V5 authority session policy.');
-    const action = ownProp(rawRule, 'action', 'Malformed V5 authority session policy.');
-    const principal = ownProp(rawRule, 'principal', 'Malformed V5 authority session policy.');
-    const kind = ownProp(rawRule, 'kind', 'Malformed V5 authority session policy.');
+    const effect = ownProp(
+      rawRule,
+      'effect',
+      'Malformed V5 authority session policy.'
+    );
+    const action = ownProp(
+      rawRule,
+      'action',
+      'Malformed V5 authority session policy.'
+    );
+    const principal = ownProp(
+      rawRule,
+      'principal',
+      'Malformed V5 authority session policy.'
+    );
+    const kind = ownProp(
+      rawRule,
+      'kind',
+      'Malformed V5 authority session policy.'
+    );
     if (
       (effect !== 'allow' && effect !== 'deny') ||
       (action !== 'query' && action !== 'read') ||
-      (principal !== undefined && (typeof principal !== 'string' || principal.length === 0)) ||
+      (principal !== undefined &&
+        (typeof principal !== 'string' || principal.length === 0)) ||
       (kind !== undefined && (typeof kind !== 'string' || kind.length === 0))
     ) {
       throw new Error('Malformed V5 authority session policy.');
@@ -327,25 +511,68 @@ function snapshotSessionEnvelope(raw: unknown): {
   subject: string;
   requestedKeyringRoot: Digest | undefined;
 } {
-  if (!isPlainRecord(raw)) throw new Error('Malformed V5 authority session envelope.');
+  if (!isPlainRecord(raw))
+    throw new Error('Malformed V5 authority session envelope.');
   const rawKeyringRoot = readOwnOrRejectInherited(
     raw,
     'keyringRoot',
-    'Malformed V5 authority session keyringRoot.',
+    'Malformed V5 authority session keyringRoot.'
   );
   const requestedKeyringRoot =
-    rawKeyringRoot === undefined ? undefined : assertStrictDigest(rawKeyringRoot, 'keyringRoot');
+    rawKeyringRoot === undefined
+      ? undefined
+      : assertStrictDigest(rawKeyringRoot, 'keyringRoot');
 
-  const version = ownProp(raw, 'version', 'Malformed V5 authority session envelope.');
-  const issuer = ownProp(raw, 'issuer', 'Malformed V5 authority session envelope.');
-  const subject = ownProp(raw, 'subject', 'Malformed V5 authority session envelope.');
-  const authorizationRoot = ownProp(raw, 'authorizationRoot', 'Malformed V5 authority session envelope.');
-  const issuedAt = ownProp(raw, 'issuedAt', 'Malformed V5 authority session envelope.');
-  const expiresAt = ownProp(raw, 'expiresAt', 'Malformed V5 authority session envelope.');
-  const algorithm = ownProp(raw, 'algorithm', 'Malformed V5 authority session envelope.');
-  const keyId = ownProp(raw, 'keyId', 'Malformed V5 authority session envelope.');
-  const rawDelegations = ownProp(raw, 'delegations', 'Malformed V5 authority session envelope.');
-  const rawSignature = ownProp(raw, 'signature', 'Malformed V5 authority session envelope.');
+  const version = ownProp(
+    raw,
+    'version',
+    'Malformed V5 authority session envelope.'
+  );
+  const issuer = ownProp(
+    raw,
+    'issuer',
+    'Malformed V5 authority session envelope.'
+  );
+  const subject = ownProp(
+    raw,
+    'subject',
+    'Malformed V5 authority session envelope.'
+  );
+  const authorizationRoot = ownProp(
+    raw,
+    'authorizationRoot',
+    'Malformed V5 authority session envelope.'
+  );
+  const issuedAt = ownProp(
+    raw,
+    'issuedAt',
+    'Malformed V5 authority session envelope.'
+  );
+  const expiresAt = ownProp(
+    raw,
+    'expiresAt',
+    'Malformed V5 authority session envelope.'
+  );
+  const algorithm = ownProp(
+    raw,
+    'algorithm',
+    'Malformed V5 authority session envelope.'
+  );
+  const keyId = ownProp(
+    raw,
+    'keyId',
+    'Malformed V5 authority session envelope.'
+  );
+  const rawDelegations = ownProp(
+    raw,
+    'delegations',
+    'Malformed V5 authority session envelope.'
+  );
+  const rawSignature = ownProp(
+    raw,
+    'signature',
+    'Malformed V5 authority session envelope.'
+  );
 
   if (
     version !== 1 ||
@@ -359,7 +586,8 @@ function snapshotSessionEnvelope(raw: unknown): {
     !isNonNegativeSafeInteger(expiresAt) ||
     typeof algorithm !== 'string' ||
     algorithm.trim().length === 0 ||
-    (keyId !== undefined && (typeof keyId !== 'string' || keyId.trim().length === 0)) ||
+    (keyId !== undefined &&
+      (typeof keyId !== 'string' || keyId.trim().length === 0)) ||
     !Array.isArray(rawDelegations)
   ) {
     throw new Error(
@@ -405,7 +633,8 @@ function snapshotSessionEnvelope(raw: unknown): {
       !isNonNegativeSafeInteger(delExpiresAt) ||
       typeof delAlgorithm !== 'string' ||
       delAlgorithm.trim().length === 0 ||
-      (delKeyId !== undefined && (typeof delKeyId !== 'string' || delKeyId.trim().length === 0))
+      (delKeyId !== undefined &&
+        (typeof delKeyId !== 'string' || delKeyId.trim().length === 0))
     ) {
       throw new Error(
         'Malformed V5 authority session envelope.' +
@@ -440,7 +669,9 @@ function snapshotSessionEnvelope(raw: unknown): {
     issuer,
     subject,
     authorizationRoot: authorizationRoot as Digest,
-    ...(requestedKeyringRoot === undefined ? {} : { keyringRoot: requestedKeyringRoot }),
+    ...(requestedKeyringRoot === undefined
+      ? {}
+      : { keyringRoot: requestedKeyringRoot }),
     issuedAt,
     expiresAt,
     algorithm,
@@ -465,7 +696,12 @@ function snapshotExpression(raw: unknown): string | KnowledgeQueryPlanV1 {
 }
 
 function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
     return value;
   }
   if (value === undefined) return undefined;
@@ -545,55 +781,75 @@ export function authoritySessionRootV1(input: {
     throw new Error('Malformed V5 authority session root input.');
   }
   const authorizationRoot = assertStrictDigest(
-    ownProp(input, 'authorizationRoot', 'Malformed V5 authority session root input.'),
-    'authorizationRoot',
+    ownProp(
+      input,
+      'authorizationRoot',
+      'Malformed V5 authority session root input.'
+    ),
+    'authorizationRoot'
   );
   const envelopeRoot = assertStrictDigest(
-    ownProp(input, 'envelopeRoot', 'Malformed V5 authority session root input.'),
-    'envelopeRoot',
+    ownProp(
+      input,
+      'envelopeRoot',
+      'Malformed V5 authority session root input.'
+    ),
+    'envelopeRoot'
   );
   const planRoot = assertStrictDigest(
     ownProp(input, 'planRoot', 'Malformed V5 authority session root input.'),
-    'planRoot',
+    'planRoot'
   );
   const resultRoot = assertStrictDigest(
     ownProp(input, 'resultRoot', 'Malformed V5 authority session root input.'),
-    'resultRoot',
+    'resultRoot'
   );
   const stateRoot = assertStrictDigest(
     ownProp(input, 'stateRoot', 'Malformed V5 authority session root input.'),
-    'stateRoot',
+    'stateRoot'
   );
   const rawKeyringRoot = readOwnOrRejectInherited(
     input,
     'keyringRoot',
-    'Malformed V5 authority session keyringRoot.',
+    'Malformed V5 authority session keyringRoot.'
   );
-  const keyringRoot = rawKeyringRoot === undefined ? null : assertStrictDigest(rawKeyringRoot, 'keyringRoot');
-  return digestDomain('authority-session', canonicalCbor({
-    authorizationRoot,
-    envelopeRoot,
-    keyringRoot,
-    planRoot,
-    resultRoot,
-    stateRoot,
-    version: 1,
-  } as unknown as CborValue));
+  const keyringRoot =
+    rawKeyringRoot === undefined
+      ? null
+      : assertStrictDigest(rawKeyringRoot, 'keyringRoot');
+  return digestDomain(
+    'authority-session',
+    canonicalCbor({
+      authorizationRoot,
+      envelopeRoot,
+      keyringRoot,
+      planRoot,
+      resultRoot,
+      stateRoot,
+      version: 1,
+    } as unknown as CborValue)
+  );
 }
 
 export async function verifyKnowledgeAuthoritySessionWithEd25519(
   input: KnowledgeAuthoritySessionInputV1,
   resolveKeyring: KnowledgeAuthorityKeyringProviderV1,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeAuthoritySessionV1> {
-  if (typeof resolveKeyring !== 'function') throw new Error('V5 authority keyring provider is required.');
-  if (!isPlainRecord(input)) throw new Error('Malformed V5 authority session input.');
+  if (typeof resolveKeyring !== 'function')
+    throw new Error('V5 authority keyring provider is required.');
+  if (!isPlainRecord(input))
+    throw new Error('Malformed V5 authority session input.');
   const rawAction = readOwnOrRejectInherited(
     input,
     'action',
-    'Malformed V5 authority session action.',
+    'Malformed V5 authority session action.'
   );
-  if (rawAction !== undefined && rawAction !== 'query' && rawAction !== 'read') {
+  if (
+    rawAction !== undefined &&
+    rawAction !== 'query' &&
+    rawAction !== 'read'
+  ) {
     throw new Error('Malformed V5 authority session action.');
   }
   const action: KnowledgePolicyActionV1 = rawAction ?? 'query';
@@ -605,10 +861,10 @@ export async function verifyKnowledgeAuthoritySessionWithEd25519(
   const now = rawNow;
 
   const { envelope, subject, requestedKeyringRoot } = snapshotSessionEnvelope(
-    ownProp(input, 'envelope', 'Malformed V5 authority session envelope.'),
+    ownProp(input, 'envelope', 'Malformed V5 authority session envelope.')
   );
   const expression = snapshotExpression(
-    ownProp(input, 'expression', 'Malformed V5 authority session expression.'),
+    ownProp(input, 'expression', 'Malformed V5 authority session expression.')
   );
   const rawPolicy = ownProp(input, 'policy', 'Malformed V5 authority session policy.');
   const policy = withPolicyReason(rawPolicy, () => snapshotSessionPolicy(rawPolicy));
@@ -617,13 +873,45 @@ export async function verifyKnowledgeAuthoritySessionWithEd25519(
   const image = resolveVerifiedSessionImage(rawImage);
 
   const query = queryKnowledgeImageV5(image, expression);
-  const authorization = evaluateKnowledgeQueryPolicyV5(image, query, policy, subject, action);
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    query,
+    policy,
+    subject,
+    action
+  );
   const keyring = await resolveKeyring(requestedKeyringRoot);
   if (!keyring) throw new Error('V5 authority keyring root is unavailable.');
-  const authority = await verifyKnowledgeAuthorityEnvelopeWithEd25519(image, query, policy, authorization, envelope, keyring, now, cryptoLike);
+  const authority = await verifyKnowledgeAuthorityEnvelopeWithEd25519(
+    image,
+    query,
+    policy,
+    authorization,
+    envelope,
+    keyring,
+    now,
+    cryptoLike
+  );
   if (authority.keyringRoot !== requestedKeyringRoot) {
     throw new Error('V5 authority session keyring root mismatch.');
   }
-  const sessionRoot = authoritySessionRootV1({ stateRoot: query.stateRoot, planRoot: query.planRoot, resultRoot: query.resultRoot, authorizationRoot: authorization.authorizationRoot, envelopeRoot: authority.envelopeRoot, keyringRoot: authority.keyringRoot });
-  return { version: 1, stateRoot: query.stateRoot, ...(authority.keyringRoot === undefined ? {} : { keyringRoot: authority.keyringRoot }), query, authorization, authority, sessionRoot };
+  const sessionRoot = authoritySessionRootV1({
+    stateRoot: query.stateRoot,
+    planRoot: query.planRoot,
+    resultRoot: query.resultRoot,
+    authorizationRoot: authorization.authorizationRoot,
+    envelopeRoot: authority.envelopeRoot,
+    keyringRoot: authority.keyringRoot,
+  });
+  return {
+    version: 1,
+    stateRoot: query.stateRoot,
+    ...(authority.keyringRoot === undefined
+      ? {}
+      : { keyringRoot: authority.keyringRoot }),
+    query,
+    authorization,
+    authority,
+    sessionRoot,
+  };
 }
