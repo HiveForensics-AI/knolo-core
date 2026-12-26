@@ -7,6 +7,33 @@ import {
 } from './session.js';
 import type { KiteCertificate } from './types.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KiteVerification =
   | { ok: true; invarianceRoot: string; verdict: KiteCertificate['verdict'] }
   | { ok: false; code: string; message: string };
@@ -48,7 +75,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
   } catch {
     return false;
   }
