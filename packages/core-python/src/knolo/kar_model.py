@@ -226,18 +226,22 @@ def prepare_graph(value: Json) -> Graph | None:
     if nodes_json is None or nodes_json.as_array() is None:
         return None
     nodes: list[str] = []
+    seen_nodes: set[str] = set()
     for item in nodes_json.as_array():  # type: ignore[union-attr]
         row = item.as_object()
         if row is None or not only_keys(row, ["id"]):
             return None
         node_id = item.get("id")
-        if node_id is None or not node_id.as_str() or node_id.as_str() in nodes:
+        node_id_str = node_id.as_str() if node_id is not None else None
+        if not node_id_str or node_id_str in seen_nodes:
             return None
-        nodes.append(node_id.as_str())  # type: ignore[arg-type]
+        seen_nodes.add(node_id_str)
+        nodes.append(node_id_str)
     relations_json = value.get("relations")
     if relations_json is None or relations_json.as_array() is None:
         return None
     relations: list[Relation] = []
+    seen_relation_ids: set[str] = set()
     for item in relations_json.as_array():  # type: ignore[union-attr]
         row = item.as_object()
         if row is None or not only_keys(row, ["id", "from", "relation", "to"]):
@@ -249,20 +253,23 @@ def prepare_graph(value: Json) -> Graph | None:
         if (
             not rel_id
             or not relation
-            or any(existing.id == rel_id for existing in relations)
-            or from_id not in nodes
-            or to_id not in nodes
+            or rel_id in seen_relation_ids
+            or from_id not in seen_nodes
+            or to_id not in seen_nodes
         ):
             return None
+        seen_relation_ids.add(rel_id)
         relations.append(Relation(rel_id, from_id, relation, to_id))  # type: ignore[arg-type]
     bindings_json = value.get("bindings")
     if bindings_json is None or bindings_json.as_array() is None:
         return None
     bindings: list[Binding] = []
+    seen_binding_ids: set[str] = set()
     for item in bindings_json.as_array():  # type: ignore[union-attr]
-        binding = _normalize_binding(item, nodes, bindings)
+        binding = _normalize_binding(item, seen_nodes, seen_binding_ids)
         if binding is None:
             return None
+        seen_binding_ids.add(binding.id)
         bindings.append(binding)
     nodes.sort(key=_utf16_key)
     relations.sort(key=lambda item: _utf16_key(item.id))
@@ -285,7 +292,7 @@ def _required_str(item: Json, key: str) -> str | None:
 
 
 def _normalize_binding(
-    item: Json, nodes: list[str], bindings: list[Binding]
+    item: Json, known_nodes: set[str], seen_binding_ids: set[str]
 ) -> Binding | None:
     row = item.as_object()
     if row is None or not only_keys(
@@ -309,18 +316,20 @@ def _normalize_binding(
     if (
         not binding_id
         or not evidence_id
-        or node_id not in nodes
-        or any(existing.id == binding_id for existing in bindings)
+        or node_id not in known_nodes
+        or binding_id in seen_binding_ids
     ):
         return None
     requirements_json = item.get("requirements")
     if requirements_json is None or requirements_json.as_array() is None:
         return None
     requirements: list[str] = []
+    seen_requirements: set[str] = set()
     for requirement in requirements_json.as_array():  # type: ignore[union-attr]
         text = requirement.as_str()
-        if not text or text in requirements:
+        if not text or text in seen_requirements:
             return None
+        seen_requirements.add(text)
         requirements.append(text)
     requirements.sort(key=_utf16_key)
     authority_json = item.get("authority")
@@ -452,27 +461,22 @@ def unresolved_evidence(graph: Graph, texts: list[tuple[str, str]]) -> bool:
 
 
 def build_indexes(graph: Graph) -> Indexes:
-    relations_by_from: list[tuple[str, list[Relation]]] = []
+    rel_buckets: dict[str, list[Relation]] = {}
     for relation in graph.relations:
-        _push_group(relations_by_from, relation.from_id, relation)
-    for _, group in relations_by_from:
-        group.sort(key=lambda item: _utf16_key(item.id))
-    bindings_by_node: list[tuple[str, list[Binding]]] = []
-    bindings_by_evidence: list[tuple[str, list[Binding]]] = []
+        rel_buckets.setdefault(relation.from_id, []).append(relation)
+    for items in rel_buckets.values():
+        items.sort(key=lambda item: _utf16_key(item.id))
+    bind_node_buckets: dict[str, list[Binding]] = {}
+    bind_ev_buckets: dict[str, list[Binding]] = {}
     for binding in graph.bindings:
-        _push_group(bindings_by_node, binding.node_id, binding)
-        _push_group(bindings_by_evidence, binding.evidence_id, binding)
+        bind_node_buckets.setdefault(binding.node_id, []).append(binding)
+        bind_ev_buckets.setdefault(binding.evidence_id, []).append(binding)
     return Indexes(
-        relations_by_from, bindings_by_node, bindings_by_evidence, list(graph.nodes)
+        list(rel_buckets.items()),
+        list(bind_node_buckets.items()),
+        list(bind_ev_buckets.items()),
+        list(graph.nodes),
     )
-
-
-def _push_group(groups: list[tuple[str, list]], key: str, value: object) -> None:
-    for name, items in groups:
-        if name == key:
-            items.append(value)
-            return
-    groups.append((key, [value]))
 
 
 def group(groups: list[tuple[str, list]], key: str) -> list:
@@ -803,10 +807,12 @@ def _string_list(value: Json) -> list[str] | None:
     if items is None:
         return None
     out: list[str] = []
+    seen: set[str] = set()
     for item in items:
         text = item.as_str()
-        if not text or text in out:
+        if not text or text in seen:
             return None
+        seen.add(text)
         out.append(text)
     return out
 
@@ -843,11 +849,14 @@ def resolve_anchor(
         )
     )
     nodes: list[str] = []
+    seen_nodes: set[str] = set()
     for row in rows:
-        if row.node_id not in nodes:
+        if row.node_id not in seen_nodes:
+            seen_nodes.add(row.node_id)
             nodes.append(row.node_id)
     nodes.sort(key=_utf16_key)
-    rejected = any(node not in node_ids for node in nodes)
+    known_nodes = set(node_ids)
+    rejected = any(node not in known_nodes for node in nodes)
     return (
         AnchorCommitment(nodes=nodes, mode="supplied", procedure=None, witness=rows),
         rejected,
@@ -855,12 +864,16 @@ def resolve_anchor(
 
 
 def member_id_anchors(query: str, node_ids: list[str]) -> list[str]:
+    known_nodes = set(node_ids)
     found: list[str] = []
+    seen: set[str] = set()
     token = []
+
     def flush() -> None:
         text = "".join(token)
         token.clear()
-        if text and text in node_ids and text not in found:
+        if text and text in known_nodes and text not in seen:
+            seen.add(text)
             found.append(text)
     for char in query:
         if char.isascii() and (char.isalnum() or char in "_:-"):
