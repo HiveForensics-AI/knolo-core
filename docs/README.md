@@ -112,6 +112,8 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.6` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [mcp2cli](../examples/mcp2cli/README.md) — follow a partial search hit
+  across two CLI processes and MCP protocol modes before quoting a refund.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.6` over stdio.
   A search returns a query receipt and an object id. Verification checks
