@@ -672,7 +672,8 @@ function buildCandidates(
   plan: PlanSnapshot,
   admissions: readonly AdmissionSnapshot[],
   texts: ReadonlyMap<string, string>,
-  label: string
+  label: string,
+  needTokens: boolean
 ): Candidate[] {
   if (!isIntrinsicMap(texts)) {
     throw new TypeError(`${label} texts must be a Map.`);
@@ -690,7 +691,7 @@ function buildCandidates(
         mask: '',
         requirements: new Map(),
         nonempty: new Set(),
-        tokens: asciiTokens(rawText ?? ''),
+        tokens: needTokens ? asciiTokens(rawText ?? '') : [],
         bits: emptyBits(),
       };
       grouped.set(admission.evidenceId, candidate);
@@ -805,7 +806,8 @@ export function inspectCoverShape(
     planSnapshot,
     admissionSnapshot,
     texts,
-    'KAR inspectCoverShape'
+    'KAR inspectCoverShape',
+    false
   );
   const masks = new Set(base.map((candidate) => candidate.mask));
   const pool = minimumCoverPool(planSnapshot, base);
@@ -833,7 +835,8 @@ export function selectCover(
     planSnapshot,
     admissionSnapshot,
     texts,
-    'KAR selectCover'
+    'KAR selectCover',
+    planSnapshot.profile === 'minimum-cover-redundancy-v1'
   );
   const pool = minimumCoverPool(planSnapshot, base);
 
@@ -1020,7 +1023,8 @@ export function coversPlan(
     planSnapshot,
     admissionSnapshot,
     texts,
-    'KAR coversPlan'
+    'KAR coversPlan',
+    false
   );
   const chosen = base.filter((candidate) => idSet.has(candidate.id));
   return coverageOf(planSnapshot, chosen, planSnapshot.floors).ok;
