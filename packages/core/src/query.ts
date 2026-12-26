@@ -96,14 +96,14 @@ export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): Q
     version: 'retrieval-v4.0',
     analyzer: pack.meta.analyzer ? { id: pack.meta.analyzer.id, digest: pack.meta.analyzer.digest } : undefined,
     normalize: 'unicode-nfkd-diacritic-fold-v1',
-    scope: { namespace: [...namespace].sort(), source: [...source].sort(), requiredPhrases },
+    scope: { namespace: [...(namespace ?? [])].sort(), source: [...(source ?? [])].sort(), requiredPhrases },
     generate: ['lexical-postings', ...(opts.queryExpansion?.enabled === false ? [] : ['pseudo-relevance-expansion']), ...(opts.graph?.expand ? ['claim-graph-expansion'] : []), ...(pack.chunks ? ['fielded-chunks'] : [])],
     constrain: ['namespace', 'source', 'required-phrases'],
     expand: { enabled: opts.queryExpansion?.enabled !== false, graph: opts.graph?.expand === true },
     rescore: ['bm25l', 'proximity', 'heading', ...(opts.semantic?.enabled ? ['semantic-grounded-rerank'] : [])],
     semantic: { enabled: opts.semantic?.enabled === true, grounded: true },
     diversify: 'stable-id-mmr-v1',
-    options: normalizePlanOptions(opts, namespace, source, requiredPhrases),
+    options: normalizePlanOptions(opts, namespace ?? [], source ?? [], requiredPhrases),
   });
   const hits = query(pack, q, { ...opts, __planHash: plan.planHash } as QueryOptions & { __planHash?: string });
   return { hits, plan };
@@ -486,20 +486,34 @@ export function applyHardConstraints(
     requiredPhrases?: string[][];
   },
 ): void {
-  const namespaceFilter = constraints.namespace ?? new Set<string>();
-  const sourceFilter = constraints.source ?? new Set<string>();
+  const namespaceFilter = constraints.namespace;
+  const sourceFilter = constraints.source;
   const requiredPhrases = constraints.requiredPhrases ?? [];
 
+  if (
+    (namespaceFilter !== undefined && namespaceFilter.size === 0) ||
+    (sourceFilter !== undefined && sourceFilter.size === 0)
+  ) {
+    candidates.clear();
+    return;
+  }
+
   for (const [bid, data] of [...candidates]) {
-    if (namespaceFilter.size > 0) {
-      const namespace = typeof pack.namespaces?.[bid] === "string" ? normalize(pack.namespaces[bid] as string) : "";
+    if (namespaceFilter !== undefined) {
+      const namespace =
+        typeof pack.namespaces?.[bid] === "string"
+          ? normalize(pack.namespaces[bid] as string).trim()
+          : "";
       if (!namespace || !namespaceFilter.has(namespace)) {
         candidates.delete(bid);
         continue;
       }
     }
-    if (sourceFilter.size > 0) {
-      const source = typeof pack.docIds?.[bid] === "string" ? normalize(pack.docIds[bid] as string) : "";
+    if (sourceFilter !== undefined) {
+      const source =
+        typeof pack.docIds?.[bid] === "string"
+          ? normalize(pack.docIds[bid] as string).trim()
+          : "";
       if (!source || !sourceFilter.has(source)) {
         candidates.delete(bid);
         continue;
@@ -593,6 +607,12 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
   const sourceFilter = normalizeSourceFilter(opts.source);
+  if (
+    (namespaceFilter !== undefined && namespaceFilter.size === 0) ||
+    (sourceFilter !== undefined && sourceFilter.size === 0)
+  ) {
+    return [];
+  }
 
   // --- Term ids for the free (unquoted) tokens in q
   const termIds = normTokens
@@ -1017,16 +1037,16 @@ function containsPhrase(text: string, seq: string[]): boolean {
 }
 
 
-function normalizeNamespaceFilter(input?: string | string[]): Set<string> {
-  if (input === undefined) return new Set();
+function normalizeNamespaceFilter(input?: string | string[]): Set<string> | undefined {
+  if (input === undefined) return undefined;
   const values = Array.isArray(input) ? input : [input];
-  return new Set(values.map((v) => normalize(v)).filter(Boolean));
+  return new Set(values.map((v) => normalize(v).trim()).filter(Boolean));
 }
 
-function normalizeSourceFilter(input?: string | string[]): Set<string> {
-  if (input === undefined) return new Set();
+function normalizeSourceFilter(input?: string | string[]): Set<string> | undefined {
+  if (input === undefined) return undefined;
   const values = Array.isArray(input) ? input : [input];
-  return new Set(values.map((v) => normalize(v)).filter(Boolean));
+  return new Set(values.map((v) => normalize(v).trim()).filter(Boolean));
 }
 
 function validateStringOrStringArrayOption(name: string, value?: string | string[]): void {
