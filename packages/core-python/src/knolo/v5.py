@@ -378,22 +378,18 @@ def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    # The TypeScript reader decodes CBOR integers as bigint, which sorts
-    # before the other scalar types. Python bool is a subclass of int.
+    # Python bool is an int subclass; compare only integer pairs numerically.
     left_integer = isinstance(left, int) and not isinstance(left, bool)
     right_integer = isinstance(right, int) and not isinstance(right, bool)
-    if left_integer != right_integer:
-        return -1 if left_integer else 1
-    if left == right:
+    if left_integer and right_integer:
+        return (left > right) - (left < right)
+    if type(left) is type(right) and left == right:
         return 0
-    if left_integer:
-        return -1 if left < right else 1
     if isinstance(left, str) and isinstance(right, str):
         return _compare_utf8(_normalize_query_text(left), _normalize_query_text(right))
     if isinstance(left, bool) and isinstance(right, bool):
         return 1 if left else -1
     return _compare_utf8(_scalar_key(left), _scalar_key(right))
-
 
 def _is_scalar(value: Any) -> bool:
     return value is None or isinstance(value, (bool, int, str))
