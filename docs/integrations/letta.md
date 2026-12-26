@@ -49,12 +49,23 @@ npm install --prefix examples/letta --no-package-lock
 node examples/letta/smoke.mjs
 ```
 
-The smoke creates a local Letta agent and session, checks the tools reported
-by the SDK session bootstrap, then tests the MCP server against a temporary
-pinned fixture. Since executing a discovered MCP tool through an agent turn
-would require a model turn, the fixture search, receipt check, image
-verification, and missing-config check use a separate direct stdio client.
-The smoke does not send a prompt or invoke a model.
+The offline smoke creates a local Letta agent and session, checks the tools
+reported by the SDK session bootstrap, then tests the MCP server against a
+temporary pinned fixture. The fixture search, receipt check, image verification,
+and missing-config check use a separate direct stdio client, so the smoke does
+not send a prompt or invoke a model.
+
+For a live end-to-end example that sends a question through a Letta session
+and prints an answer with its receipt ID and image state root, install the
+pinned dependencies and run:
+
+```bash
+npm install --prefix examples/letta --no-package-lock
+node examples/letta/example.mjs /absolute/path/to/knolo-mcp.json
+```
+
+The live example uses Letta's local backend and requires a working local model
+provider. Set `LETTA_MODEL` if you want to select a specific model.
 
 Letta memory blocks preserve an agent's own long-term context. Knolo supplies
 retrievable, pinned knowledge and a receipt showing which image and query
