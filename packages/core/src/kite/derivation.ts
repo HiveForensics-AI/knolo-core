@@ -88,8 +88,10 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
   const { maxVariants, maxCounterfactualChanges } = world.bounds;
   if (
     !Number.isSafeInteger(maxVariants) ||
+    Object.is(maxVariants, -0) ||
     maxVariants < 0 ||
     !Number.isSafeInteger(maxCounterfactualChanges) ||
+    Object.is(maxCounterfactualChanges, -0) ||
     maxCounterfactualChanges < 0
   ) {
     throw new KiteError(
