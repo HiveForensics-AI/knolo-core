@@ -12,7 +12,7 @@ const runtimeText = readFileSync(path.join(coreDir, 'dist/index.js'), 'utf8');
 const runtime = await import(pathToFileURL(path.join(coreDir, 'dist/index.js')).href);
 const nodeRuntime = await import(pathToFileURL(path.join(coreDir, 'dist/node.js')).href);
 
-for (const token of ['node:fs', 'node:path', 'node:crypto', 'fs/promises']) assert.equal(runtimeText.includes(token), false, `V5 runtime bundle contains Node-only specifier: ${token}`);
+for (const token of ['node:fs', 'node:fs/promises', 'node:path', 'node:crypto', 'node:os', 'node:child_process', 'node:module', 'fs/promises']) assert.equal(runtimeText.includes(token), false, `V5 runtime bundle contains Node-only specifier: ${token}`);
 for (const file of ['dist/index.js', 'dist/index.d.ts', 'dist/node.js', 'dist/node.d.ts']) assert.equal(existsSync(path.join(coreDir, file)), true, `Missing public core artifact: ${file}`);
 assert.equal(corePackage.exports['.'].import, './dist/index.js');
 assert.equal(corePackage.exports['./node'].import, './dist/node.js');
