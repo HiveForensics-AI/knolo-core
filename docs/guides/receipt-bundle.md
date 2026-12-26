@@ -69,7 +69,8 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 `--pack` is an image file, or `publisher/slug@version` resolved through
 `knolo.lock.json` and the local cache. A missing cache entry stops. Verify
 does not call the registry. The image bytes must match `pack.byteSha256`, and
-the mounted `stateRoot` must match the pin.
+the mounted `stateRoot` must match the pin. For another image, the error names
+the pack reference and the SHA-256 of the image that the bundle was made for.
 
 ## Redaction
 
@@ -99,9 +100,11 @@ outcome is true.
 
 `receipt-v1` is the V4 pack receipt. `knolo explain` and `verifyReceipt` check
 it against a V4 pack. The replay hash is `sha256-` plus the SHA-256 of
-`JSON.stringify` of the receipt without `replayHash` and `verified`. The
-portable bundle does not wrap `receipt-v1`, and this work does not change that
-replay hash. The schema is
+`JSON.stringify` of the receipt without `replayHash` and `verified`, with the
+keys in the order that `queryWithReceipt` writes. `verifyReceipt` puts the keys
+back in that order, so a receipt can be stored in a PostgreSQL `jsonb` column.
+The portable bundle does not wrap `receipt-v1`, and this work does not change
+that replay hash. The schema is
 [`receipt-v1.schema.json`](../../schemas/receipts/receipt-v1.schema.json).
 
 ## Schemas

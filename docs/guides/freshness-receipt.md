@@ -11,8 +11,11 @@ It sits beside `knolo outdated`: `knolo outdated` checks pack-level registry ver
 
 - Markdown YAML frontmatter (`--- ... ---`)
 - Knolo citation headers (`source:`, `owner:`, `review_by:` before the first blank line)
+- The frontmatter of a file behind such a header with a `locator: lines 1-…`, as in the first chunk that `knolo-box build` makes from the file
 - JSON claim objects, JSON arrays of claims, or `{ "owner": "...", "source": "...", "claims": [...] }`
 - V5 Knowledge Image object metadata (`chunk`, `source`, and `claims` objects)
+
+The claim graph that `buildPack()` adds to a pack is not checked in a migrated image. It is derived from the documents, which are checked themselves.
 
 Dates must use strict UTC calendar `YYYY-MM-DD` format. Malformed or impossible dates (such as `2026-02-30`) fail closed as `invalid-review-by`.
 
