@@ -12,7 +12,7 @@ const platformVersion = '5.5.1';
 const pythonVersion = '5.6.0';
 const coreRange = '^6.0.0';
 const cliCoreRange = '^6.2.0';
-const cliKiteCoreRange = '^6.2.3';
+const cliKiteCoreRange = '^6.2.7';
 
 function readJson(relativePath) {
   return JSON.parse(readFileSync(path.join(root, relativePath), 'utf8'));

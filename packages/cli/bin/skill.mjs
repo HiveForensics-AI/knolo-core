@@ -290,6 +290,7 @@ async function publishSkillDirectory(packArg, flags) {
   const packDir = path.resolve(process.cwd(), packArg ?? '');
   if (!packArg) throw new Error('SKILL_HUB: pass the pack directory.');
   const pack = await readVerifiedPack(packDir);
+  await assertSkillPublishSafe(pack);
   const hub = path.resolve(process.cwd(), flags.hub);
   const dest = path.join(hub, pack.manifest.name);
   await rejectHostPath(dest);
@@ -582,6 +583,7 @@ function parseSkill(source) {
 async function inspectSkill(loaded, queryFlag) {
   const files = await listKnowledge(loaded.dir);
   if (files.length === 0) {
+    await assertSkillPublishSafe({ skillBytes: loaded.raw, imageBytes: null });
     return {
       ok: true,
       name: loaded.parsed.name,
@@ -611,13 +613,14 @@ async function buildSkill(loaded, queryFlag) {
 }
 
 async function buildFromFiles(loaded, files, queryFlag) {
+  const core = await loadCore();
+  assertSkillFileSafe('SKILL.md', loaded.raw, core);
   const policy = skillPolicy(loaded.parsed.name);
   const policyBytes = Buffer.from(`${JSON.stringify(policy, null, 2)}\n`);
   let image = null;
   let hits = 0;
   let receiptId = null;
   if (files.length > 0) {
-    const core = await loadCore();
     const objects = [];
     for (const file of files) {
       const bytes = await readFile(file.full);
@@ -632,6 +635,7 @@ async function buildFromFiles(loaded, files, queryFlag) {
       policy,
       objects,
     });
+    assertSkillImageSafe(image.bytes, core);
     const query = queryFlag ?? (await defaultQuery(files));
     assertQuery(query);
     const result = core.queryKnowledgeImageV5(
@@ -936,12 +940,109 @@ function coreLoadDetail(error) {
   return `${code}${error.message}${cause}`;
 }
 
+function collectJsonStringTokens(text, out) {
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"/gu)) {
+    try {
+      const decoded = JSON.parse(match[0]);
+      if (typeof decoded === 'string') out.push(decoded);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+}
+
+function collectSkillFrontmatterValues(text, out) {
+  const normalized = text.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n');
+  if (!normalized.startsWith('---\n')) return;
+  const end = normalized.indexOf('\n---\n', 4);
+  if (end < 0) return;
+  for (const line of normalized.slice(4, end).split('\n')) {
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const value = line.slice(colon + 1).trim();
+    if (!value) continue;
+    out.push(value);
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      out.push(value.slice(1, -1));
+    }
+  }
+}
+
+function assertSkillFileSafe(label, bytes, core) {
+  if (!bytes) return;
+  const text = Buffer.from(bytes).toString('utf8');
+  const candidates = [text];
+  if (label.endsWith('.json')) {
+    // Decode every JSON string token directly so duplicate keys cannot hide
+    // earlier entries and deeply nested payloads cannot overflow the stack.
+    collectJsonStringTokens(text, candidates);
+  } else if (label === 'SKILL.md') {
+    collectSkillFrontmatterValues(text, candidates);
+  }
+  const matchedRules = new Set();
+  for (const candidate of candidates) {
+    for (const ruleId of core.matchKnowledgePublishSecretsV5(candidate)) {
+      matchedRules.add(ruleId);
+    }
+  }
+  if (matchedRules.size > 0) {
+    throw new Error(
+      `SKILL_SECRET: ${label} matched publish secret rule(s): ${[...matchedRules].join(', ')}. Remove secrets before checking, packing, or publishing.`
+    );
+  }
+}
+
+function assertSkillImageSafe(imageBytes, core) {
+  if (!imageBytes) return;
+  const report = core.checkKnowledgePublishV5(imageBytes, {
+    license: 'Apache-2.0',
+  });
+  const blocking = report.findings.filter(
+    (finding) => finding.code === 'secret' || finding.code === 'private-scope'
+  );
+  if (blocking.length > 0) {
+    const safe = (value) =>
+      core.matchKnowledgePublishSecretsV5(value).length > 0
+        ? '[redacted]'
+        : value;
+    const summary = blocking
+      .map((finding) =>
+        finding.path
+          ? `${finding.code} (${safe(finding.path)}: ${safe(finding.detail)})`
+          : `${finding.code} (${safe(finding.detail)})`
+      )
+      .join('; ');
+    throw new Error(
+      `SKILL_SECRET: skill knowledge image failed publish safety checks: ${summary}.`
+    );
+  }
+}
+
+async function assertSkillPublishSafe({
+  skillBytes,
+  policyBytes,
+  manifestBytes,
+  imageBytes,
+}) {
+  const core = await loadCore();
+  assertSkillFileSafe('SKILL.md', skillBytes, core);
+  assertSkillFileSafe('policy.json', policyBytes, core);
+  assertSkillFileSafe('manifest.json', manifestBytes, core);
+  assertSkillImageSafe(imageBytes, core);
+}
+
 function coreModuleReady(loaded) {
   return Boolean(
     loaded?.createKnowledgeImageV5 &&
       loaded.queryKnowledgeImageV5 &&
       loaded.mountKnowledgeImageV5 &&
-      loaded.knowledgePolicyRootV5
+      loaded.knowledgePolicyRootV5 &&
+      loaded.checkKnowledgePublishV5 &&
+      loaded.matchKnowledgePublishSecretsV5
   );
 }
 
@@ -1028,6 +1129,7 @@ export async function publishSkillToRegistry(
     );
   }
   const pack = await readVerifiedPack(packDir);
+  await assertSkillPublishSafe(pack);
   const archive = encodeSkillArchive(pack);
   const archiveSha256 = sha256(archive);
   const auth = { Authorization: `Bearer ${token}` };
