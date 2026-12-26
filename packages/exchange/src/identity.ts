@@ -60,6 +60,101 @@ function copyUint8Array(value: unknown): Uint8Array | null {
   }
 }
 
+
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+function hasExoticBrand(value: object): boolean {
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
+  if (typeof ERROR_IS_ERROR === 'function') {
+    if (ERROR_IS_ERROR(value)) return true;
+  } else {
+    try {
+      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG_PROBE) {
+    try {
+      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
+  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
+    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (BIGINT_VALUE_OF) {
+    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  return false;
+}
+
+function isNonExoticRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 export async function loadExchangeIdentity(
   config: ExchangeConfig
 ): Promise<ExchangeIdentity> {
@@ -68,14 +163,11 @@ export async function loadExchangeIdentity(
     throw new Error(
       'WebCrypto SubtleCrypto is unavailable for Ed25519 signing.'
     );
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+  if (!isNonExoticRecord(config)) {
     throw new Error('V5 exchange config is malformed.');
   }
-  const identity = ownField(
-    config as unknown as Record<string, unknown>,
-    'identity'
-  );
-  if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
+  const identity = ownField(config, 'identity');
+  if (!isNonExoticRecord(identity)) {
     throw new Error('V5 exchange identity config is malformed.');
   }
   const identityRecord = identity as Record<string, unknown>;
