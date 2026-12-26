@@ -352,6 +352,86 @@ test('structure signatures omit class and arrow bodies', async () => {
   assert.equal(classChunk.text.includes('class-body-marker'), true);
 });
 
+test('a large class fits the structure response and methods still expand', async () => {
+  const dir = await mkdirTemp();
+  const methods = Array.from(
+    { length: 160 },
+    (_, i) =>
+      `  async lookupEntry${i}(catalogName: string, pageNumber: number) { return Promise.resolve(pageNumber) }`
+  );
+  await writeFile(
+    path.join(dir, 'many.ts'),
+    ['export class Catalog {', ...methods, '}'].join('\n')
+  );
+  const pin = await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('many.ts', dir);
+  assert.equal(structure.ok, true);
+  assert.notEqual(structure.truncated, true);
+  assert.ok(bytes(JSON.stringify(structure)) <= code.MAX_RESPONSE_BYTES);
+  const text = structure.chunks[0].text;
+  assert.equal(text.match(/lookupEntry\d+\(/gu)?.length, methods.length);
+  assert.doesNotMatch(text, /Promise\.resolve/);
+
+  const query = await code.codeImageQuery({
+    root: dir,
+    query: 'lookupEntry159',
+    type: 'method',
+    topK: 1,
+  });
+  assert.equal(query.ok, true);
+  const [hit] = query.chunks;
+  assert.equal(hit.id, 'chunk/many.ts#L161-L161/method/lookupEntry159');
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, methods[159].trim());
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+});
+
+test('structures keep same-named methods in separate classes and Python headers', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'pair.mjs'),
+    [
+      'class A { constructor() {} ping() {} }',
+      'export const B = class { get active() { return true; } ping() {} };',
+    ].join('\n')
+  );
+  await writeFile(
+    path.join(dir, 'worker.py'),
+    'class Worker:\n    def run(self):\n        return 42\n'
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const js = chunks.find((c) => c.id === 'structure/pair.mjs').text;
+  assert.equal(js.match(/ping\(\)/gu)?.length, 2);
+  assert.equal(js.match(/constructor\(\)/gu)?.length, 1);
+  assert.equal(js.match(/get active\(\)/gu)?.length, 1);
+  const py = chunks.find((c) => c.id === 'structure/worker.py').text;
+  assert.match(py, /class Worker:\ndef run\(self\):/u);
+  assert.doesNotMatch(py, /return 42/u);
+});
+
+test('compact class members stay searchable after stripping bodies', async () => {
+  const dir = await mkdirTemp();
+  const names = [
+    'reset',
+    '#read',
+    '[Symbol.iterator]',
+    '"quoted"',
+    '\u{20bb7}野',
+  ];
+  const methods = names.map((name) => `${name}():number{return 1}`);
+  await writeFile(
+    path.join(dir, 'compact.ts'),
+    `class C{value():number{return 1}${methods.join('')}}`
+  );
+  await code.buildCodeImage(dir);
+  for (const name of names) {
+    const structure = await code.codeImageStructure(name, dir);
+    assert.equal(structure.ok, true, name);
+    assert.ok(structure.chunks[0].text.includes(`number ${name}():number`));
+  }
+});
+
 test('a default arrow is searchable without its body in the structure', async () => {
   const dir = await mkdirTemp();
   const source = [
