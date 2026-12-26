@@ -166,10 +166,10 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     additions: readonly KnowledgeQueryHistoryAppendV5[]
   ): KnowledgeQueryHistoryV1 {
     this.assertOpen();
-    if (Array.isArray(additions) && additions.length === 0)
+    const next = appendKnowledgeQueryHistoryBatchV5(this.current, additions);
+    if (next.entries.length === this.current.entries.length)
       return this.snapshot();
 
-    const next = appendKnowledgeQueryHistoryBatchV5(this.current, additions);
     // The input plans, the store and the returned snapshot have independent lifetimes.
     const bytes = serializeKnowledgeQueryHistoryV1(next);
     const stored = deserializeKnowledgeQueryHistoryV1(bytes);

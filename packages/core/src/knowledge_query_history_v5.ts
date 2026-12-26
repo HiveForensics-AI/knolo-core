@@ -37,9 +37,9 @@ export function appendKnowledgeQueryHistoryBatchV5(
   additions: readonly KnowledgeQueryHistoryAppendV5[]
 ): KnowledgeQueryHistoryV1 {
   verifyKnowledgeQueryHistoryV5(history);
-  if (!isDenseArray(additions)) throw new Error('Malformed V5 query history batch.');
+  const count = batchLength(additions);
   const entries = history.entries.slice();
-  for (let i = 0; i < additions.length; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     const item = additions[i];
     if (!isPlainObject(item) || !hasOwn(item, 'result') || !hasOwn(item, 'at')) {
       throw new Error('Malformed V5 query history batch item.');
@@ -47,6 +47,15 @@ export function appendKnowledgeQueryHistoryBatchV5(
     entries.push(makeEntry(entries, item.result, item.at));
   }
   return rebuild({ version: 1, entries });
+}
+
+function batchLength(value: unknown): number {
+  try {
+    if (isDenseArray(value)) return value.length;
+  } catch {
+    // A revoked proxy can reject even the array check.
+  }
+  throw new Error('Malformed V5 query history batch.');
 }
 
 function makeEntry(
