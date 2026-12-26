@@ -169,6 +169,8 @@ operational guides for Knolo.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [WorkBuddy](../examples/workbuddy/README.md) uses two project-level MCP
+  configs to check the same pickup code against different warehouses.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
