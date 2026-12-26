@@ -1,3 +1,4 @@
+import { refusePendingPack } from './utils/pending_pack.js';
 import type { Pack } from './pack.runtime.js';
 import type { QueryOptions, QueryWithPlanResult } from './query.js';
 import { queryWithPlan } from './query.js';
@@ -205,6 +206,7 @@ function isNonNegativeSafeInt(value: unknown): value is number {
 }
 
 export function packDigest(pack: Pack): string {
+  refusePendingPack(pack);
   // Use the mounted retrieval state rather than trusting the container's
   // stored digest. Packs are mutable in memory, and receipts must not remain
   // valid after postings, chunks, metadata, or other retrieval inputs change.

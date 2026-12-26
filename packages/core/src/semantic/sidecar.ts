@@ -1,3 +1,4 @@
+import { refusePendingPack } from '../utils/pending_pack.js';
 import type { Pack } from '../pack.runtime.js';
 import type { SemanticSidecar } from './types.js';
 
@@ -45,6 +46,7 @@ export function createPackFingerprint(
   pack: Pick<Pack, 'blocks' | 'docIds' | 'meta'>
 ): string {
   if (!isPlainObject(pack)) {
+    refusePendingPack(pack);
     throw new Error('Invalid pack: expected a plain object.');
   }
 

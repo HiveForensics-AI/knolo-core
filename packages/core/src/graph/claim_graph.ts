@@ -1,3 +1,4 @@
+import { refusePendingPack } from '../utils/pending_pack.js';
 import { normalize, tokenize } from '../tokenize.js';
 import type { Pack } from '../pack.runtime.js';
 function cmpStr(a: string, b: string): number {
@@ -348,6 +349,7 @@ export function finalizeGraph(graph: ClaimGraph): ClaimGraph {
 }
 
 export function getClaimGraph(pack: Pack): ClaimGraph | null {
+  refusePendingPack(pack);
   return pack.claimGraph ?? null;
 }
 
