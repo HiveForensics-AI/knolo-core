@@ -28,12 +28,12 @@ const image = chunkImage('ceg-claim-example', [
 }]);
 const read = readImageClaimGraph(image.bytes);
 if (!read.ok) {
-  console.log(JSON.stringify(read.diagnostics, null, 2));
+  console.error(JSON.stringify(read.diagnostics, null, 2));
   process.exit(1);
 }
 const imported = importClaimGraph(read.claim);
 if (!imported.ok) {
-  console.log(JSON.stringify(imported.diagnostics, null, 2));
+  console.error(JSON.stringify(imported.diagnostics, null, 2));
   process.exit(1);
 }
 writeFileSync(path.join(here, 'imported.ceg.yaml'), emitCegSourceYaml(imported.source));
@@ -48,12 +48,12 @@ if (!imported.source.relations.some((relation) => relation.type === 'related')) 
 }
 const edited = parseCegSource(readFileSync(path.join(here, 'knowledge.ceg.yaml'), 'utf8'));
 if (!edited.ok) {
-  console.log(JSON.stringify(edited.diagnostics, null, 2));
+  console.error(JSON.stringify(edited.diagnostics, null, 2));
   process.exit(1);
 }
 const compiled = compileCegSource({ source: edited.source, image: image.bytes });
 if (!compiled.ok) {
-  console.log(JSON.stringify(compiled.diagnostics, null, 2));
+  console.error(JSON.stringify(compiled.diagnostics, null, 2));
   process.exit(1);
 }
 writeKarOutputs(here, image, compiled);
@@ -62,4 +62,10 @@ writeFileSync(path.join(here, 'result.json'), `${JSON.stringify(result, null, 2)
 console.log('IMPORTED related');
 console.log(result.status);
 console.log(verdict.ok ? 'VERIFIED' : verdict.code);
-if (!verdict.ok || result.status !== 'SATISFIED') process.exit(1);
+if (
+  !verdict.ok ||
+  result.status !== 'SATISFIED' ||
+  !/^sha256-[0-9a-f]{64}$/.test(result.certificate?.roots?.semanticRoot ?? '')
+) {
+  process.exit(1);
+}
