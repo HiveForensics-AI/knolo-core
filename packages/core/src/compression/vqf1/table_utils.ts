@@ -3,16 +3,31 @@ import { getTextDecoder, getTextEncoder } from '../../utils/utf8.js';
 
 export type VqfTableLimits = { maxEntries?: number; maxBytes?: number };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
 export function tableLimits(
   options: VqfTableLimits = {}
 ): Required<VqfTableLimits> {
-  const maxEntries = options.maxEntries ?? 1_000_000;
-  const maxBytes = options.maxBytes ?? 64 * 1024 * 1024;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new RangeError('Invalid VQF table limits options.');
+  }
+  const rawEntries = HAS_OWN.call(options, 'maxEntries')
+    ? options.maxEntries
+    : undefined;
+  const rawBytes = HAS_OWN.call(options, 'maxBytes')
+    ? options.maxBytes
+    : undefined;
+  const maxEntries = rawEntries === undefined ? 1_000_000 : rawEntries;
+  const maxBytes = rawBytes === undefined ? 64 * 1024 * 1024 : rawBytes;
+  if (Object.is(maxBytes, -0)) {
+    throw new RangeError('Invalid VQF table byte limit.');
+  }
   checkBufferLimit(maxBytes);
   if (
     !Number.isSafeInteger(maxEntries) ||
     maxEntries < 0 ||
-    maxEntries > 1_000_000
+    maxEntries > 1_000_000 ||
+    Object.is(maxEntries, -0)
   ) {
     throw new RangeError('Invalid VQF table entry limit.');
   }
@@ -36,7 +51,15 @@ export function varintSize(value: number): number {
 }
 
 export function checkOrdinal(ordinal: number, count: number): void {
-  if (!Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= count) {
+  if (
+    !Number.isSafeInteger(ordinal) ||
+    ordinal < 0 ||
+    Object.is(ordinal, -0) ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    Object.is(count, -0) ||
+    ordinal >= count
+  ) {
     throw new RangeError('Invalid VQF table ordinal.');
   }
 }
