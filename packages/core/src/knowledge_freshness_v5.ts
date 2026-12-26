@@ -823,15 +823,21 @@ function mergeExtracted(
 }
 
 function parseFrontmatterBlock(text: string): ExtractedFreshnessMetadataV1 {
-  if (!text.startsWith('---\n')) return {};
-  const end = text.indexOf('\n---', 4);
-  if (end < 0) return {};
-  const after = text.slice(end + 4);
-  if (after.length > 0 && !after.startsWith('\n')) return {};
-  const block = text.slice(4, end);
+  const lines = text.split('\n');
+  if (lines.length < 2 || !/^---[ \t]*$/u.test(lines[0])) return {};
+  let closingLine = -1;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (/^(?:---|\.\.\.)[ \t]*$/u.test(lines[i])) {
+      closingLine = i;
+      break;
+    }
+  }
+  if (closingLine < 0) return {};
   const raw: Record<string, unknown> = Object.create(null);
+  let duplicateReviewByError: string | undefined;
 
-  for (const line of block.split('\n')) {
+  for (let i = 1; i < closingLine; i += 1) {
+    const line = lines[i];
     if (!line || line.startsWith(' ') || line.startsWith('\t')) continue;
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -849,9 +855,27 @@ function parseFrontmatterBlock(text: string): ExtractedFreshnessMetadataV1 {
       continue;
     }
     const rhs = stripYamlScalar(trimmed.slice(colon + 1).trim());
-    if (rhs !== undefined) raw[key] = rhs;
+    if (rhs !== undefined) {
+      if (
+        (key === 'review_by' || key === 'reviewBy') &&
+        hasOwn(raw, key) &&
+        raw[key] !== rhs &&
+        duplicateReviewByError === undefined
+      ) {
+        duplicateReviewByError = `conflicting duplicate ${key} ("${String(raw[key])}" and "${rhs}")`;
+      }
+      raw[key] = rhs;
+    }
   }
-  return extractFromRecord(raw);
+  const extracted = extractFromRecord(raw);
+  if (
+    duplicateReviewByError !== undefined &&
+    extracted.invalidReviewByDetail === undefined
+  ) {
+    const { reviewBy: _ignored, ...rest } = extracted;
+    return { ...rest, invalidReviewByDetail: duplicateReviewByError };
+  }
+  return extracted;
 }
 
 function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
