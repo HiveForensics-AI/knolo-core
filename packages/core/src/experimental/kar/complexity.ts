@@ -163,23 +163,47 @@ function readRealMapEntries(value: unknown): Array<[unknown, unknown]> | null {
   }
 }
 
+const MAX_PLAN_SNAPSHOT_NODES = 25_000;
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function snapshotDenseArray(value: unknown): unknown[] | null {
-  if (!Array.isArray(value)) return null;
-  const len = value.length;
-  const out: unknown[] = [];
-  for (let i = 0; i < len; i += 1) {
-    if (value.length !== len) return null;
-    if (!Object.prototype.hasOwnProperty.call(value, i)) return null;
-    let item: unknown;
-    try {
-      item = value[i];
-    } catch {
+  try {
+    if (!Array.isArray(value)) return null;
+    const len = value.length;
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
       return null;
     }
-    if (value.length !== len) return null;
-    out.push(item);
+    if (len > 10_000 && Object.keys(value).length < len) return null;
+    const out: unknown[] = [];
+    for (let i = 0; i < len; i += 1) {
+      if (value.length !== len) return null;
+      if (!Object.prototype.hasOwnProperty.call(value, i)) return null;
+      const item = value[i];
+      if (value.length !== len) return null;
+      out.push(item);
+    }
+    return value.length === len ? out : null;
+  } catch {
+    return null;
   }
-  return value.length === len ? out : null;
 }
 
 function snapshotIndexMap(value: unknown): Map<string, Record<string, unknown>[]> | null {
@@ -203,58 +227,84 @@ function snapshotIndexMap(value: unknown): Map<string, Record<string, unknown>[]
 function snapshotPlanInput(
   value: unknown,
   active: Set<object>,
-  depth: number
+  depth: number,
+  budget: { remaining: number },
+  verifiedPlain: WeakSet<object>
 ): { ok: true; value: unknown } | { ok: false } {
+  if (budget.remaining <= 0) return { ok: false };
+  budget.remaining -= 1;
   if (value === null || typeof value !== 'object') {
-    if (typeof value === 'number' && Object.is(value, -0)) return { ok: false };
+    if (
+      typeof value === 'number' &&
+      (!Number.isFinite(value) || Object.is(value, -0))
+    ) {
+      return { ok: false };
+    }
     return { ok: true, value };
   }
   if (active.has(value) || depth > MAX_PLAN_DEPTH) return { ok: false };
-  if (Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    return { ok: false };
+  }
+  if (isArr) {
     active.add(value);
-    const len = value.length;
     const copy: unknown[] = [];
     try {
+      const len = (value as unknown[]).length;
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        len < 0 ||
+        Object.is(len, -0) ||
+        len > budget.remaining
+      ) {
+        return { ok: false };
+      }
+      if (len > 1_000 && Object.keys(value).length < len) {
+        return { ok: false };
+      }
       for (let i = 0; i < len; i += 1) {
-        if (value.length !== len) return { ok: false };
+        if ((value as unknown[]).length !== len) return { ok: false };
         if (!Object.prototype.hasOwnProperty.call(value, i)) return { ok: false };
-        let raw: unknown;
-        try {
-          raw = value[i];
-        } catch {
-          return { ok: false };
-        }
-        if (value.length !== len) return { ok: false };
-        const child = snapshotPlanInput(raw, active, depth + 1);
+        const raw = (value as unknown[])[i];
+        if ((value as unknown[]).length !== len) return { ok: false };
+        const child = snapshotPlanInput(raw, active, depth + 1, budget, verifiedPlain);
         if (!child.ok) return child;
         copy.push(child.value);
       }
-      if (value.length !== len) return { ok: false };
+      if ((value as unknown[]).length !== len) return { ok: false };
+    } catch {
+      return { ok: false };
     } finally {
       active.delete(value);
     }
     return { ok: true, value: copy };
   }
-  if (!isPlainObject(value)) return { ok: false };
+  if (!verifiedPlain.has(value)) {
+    if (!isPlainObject(value)) return { ok: false };
+    verifiedPlain.add(value);
+  }
   active.add(value);
   const copy: Record<string, unknown> = {};
   try {
-    for (const key of Object.keys(value)) {
-      let raw: unknown;
-      try {
-        raw = value[key];
-      } catch {
-        return { ok: false };
-      }
-      const child = snapshotPlanInput(raw, active, depth + 1);
+    const keys = Object.keys(value);
+    if (keys.length > budget.remaining) return { ok: false };
+    for (const key of keys) {
+      const raw = (value as Record<string, unknown>)[key];
+      const child = snapshotPlanInput(raw, active, depth + 1, budget, verifiedPlain);
       if (!child.ok) return child;
-      Object.defineProperty(copy, key, {
-        value: child.value,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      const desc = Object.create(null) as PropertyDescriptor;
+      desc.value = child.value;
+      desc.enumerable = true;
+      desc.writable = true;
+      desc.configurable = true;
+      Object.defineProperty(copy, key, desc);
     }
+  } catch {
+    return { ok: false };
   } finally {
     active.delete(value);
   }
@@ -321,10 +371,21 @@ export function inspectKarComplexity(session: KarSession, planInput: unknown, pr
     bindingsByEvidence,
   } as unknown as KarSession['indexes'];
 
-  if (typeof proposition !== 'string' || !isPlainObject(planInput)) {
+  if (
+    typeof proposition !== 'string' ||
+    proposition.includes('\u0000') ||
+    hasLoneSurrogate(proposition) ||
+    !isPlainObject(planInput)
+  ) {
     return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
   }
-  const planSnap = snapshotPlanInput(planInput, new Set(), 0);
+  const planSnap = snapshotPlanInput(
+    planInput,
+    new Set(),
+    0,
+    { remaining: MAX_PLAN_SNAPSHOT_NODES },
+    new WeakSet<object>()
+  );
   if (!planSnap.ok) {
     return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
   }
