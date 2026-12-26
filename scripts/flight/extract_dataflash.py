@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 
 import extract_ulog
@@ -169,7 +170,7 @@ def time_us(fields):
         return None
     try:
         value = int(fields["TimeUS"])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if value < 0:
         return 0
@@ -179,7 +180,7 @@ def time_us(fields):
 def arm_name(value):
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return "armed" if number != 0 else "disarmed"
 
@@ -192,7 +193,7 @@ def mode_token(fields):
         return None
     try:
         number = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if number < 0:
         return None
@@ -207,7 +208,7 @@ def err_edge(fields, err_active):
     try:
         subsys = int(fields["Subsys"])
         code = int(fields["ECode"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if subsys in FAILSAFE_NAMES:
         name = FAILSAFE_NAMES[subsys]
@@ -234,8 +235,9 @@ def remaining_pct(fields):
     try:
         if int(raw) != 0 or "RemPct" not in fields:
             return None
-        return float(fields["RemPct"])
-    except (TypeError, ValueError):
+        pct = float(fields["RemPct"])
+        return pct if math.isfinite(pct) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -245,7 +247,8 @@ def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(log_path, "rb").read()
+    with open(log_path, "rb") as log_handle:
+        raw = log_handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": PARSER_ID, "version": PINNED_VERSION},
