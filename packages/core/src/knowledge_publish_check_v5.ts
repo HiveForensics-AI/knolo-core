@@ -15,13 +15,30 @@ const HOME_PATH =
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
 const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
 const PATH_CONTROLS = /[\u0000-\u001f\u007f]/u;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
@@ -37,46 +54,57 @@ export type KnowledgePublishSecretRuleV5 = {
 /**
  * Shared secret rules enforced at both build time (@knolo/box) and publish/export time.
  */
+const INTERNAL_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSecretRuleV5> =
+  Object.freeze(
+    [
+      {
+        id: 'private-key',
+        pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
+      },
+      // ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server,
+      // ghr_ refresh.
+      { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/u },
+      {
+        id: 'github-fine-grained-pat',
+        pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u,
+      },
+      // AKIA long-lived keys and ASIA temporary STS keys.
+      { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u },
+      { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
+      { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
+      {
+        id: 'stripe-live-key',
+        pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u,
+      },
+      {
+        id: 'bearer-token',
+        pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
+      },
+      { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
+      { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
+      { id: 'gitlab-token', pattern: /\bglpat-[0-9A-Za-z_-]{20,}/u },
+      { id: 'ai-api-key', pattern: /\bsk-(?:ant|proj)-[0-9A-Za-z_-]{20,}/u },
+      {
+        id: 'slack-webhook',
+        pattern:
+          /\bhooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]{20,}/u,
+      },
+      {
+        id: 'env-secret',
+        // A variable whose name says it holds a secret, such as API_KEY,
+        // OPENAI_API_KEY, GITHUB_TOKEN or DB_PASSWORD, set to a non-empty value.
+        // The name must end in the secret word, so TOKEN_LIMIT=5 is not a hit.
+        // A bare TOKEN suffix also names tokenizer special tokens and token
+        // counts (PAD_TOKEN = "<pad>", EOS_TOKEN, MAX_TOKEN = 512), which are
+        // common in ML code samples and are not credentials.
+        pattern:
+          /^[ \t]*(?:export[ \t]+)?(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|(?<!(?:^|[ \t_])(?:PAD|UNK|BOS|EOS|SOS|EOT|SEP|CLS|MASK|START|END|STOP|SPECIAL|MAX|MIN|NUM)_)TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+|^[ \t]*(?:export[ \t]+)?DATABASE_URL[ \t]*=[ \t]*\S+/mu,
+      },
+    ].map((rule) => Object.freeze(rule))
+  );
+
 export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSecretRuleV5> =
-  [
-    {
-      id: 'private-key',
-      pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
-    },
-    // ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server,
-    // ghr_ refresh.
-    { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/u },
-    { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
-    // AKIA long-lived keys and ASIA temporary STS keys.
-    { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u },
-    { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
-    { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
-    { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
-    {
-      id: 'bearer-token',
-      pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
-    },
-    { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
-    { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
-    { id: 'gitlab-token', pattern: /\bglpat-[0-9A-Za-z_-]{20,}/u },
-    { id: 'ai-api-key', pattern: /\bsk-(?:ant|proj)-[0-9A-Za-z_-]{20,}/u },
-    {
-      id: 'slack-webhook',
-      pattern:
-        /\bhooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]{20,}/u,
-    },
-    {
-      id: 'env-secret',
-      // A variable whose name says it holds a secret, such as API_KEY,
-      // OPENAI_API_KEY, GITHUB_TOKEN or DB_PASSWORD, set to a non-empty value.
-      // The name must end in the secret word, so TOKEN_LIMIT=5 is not a hit.
-      // A bare TOKEN suffix also names tokenizer special tokens and token
-      // counts (PAD_TOKEN = "<pad>", EOS_TOKEN, MAX_TOKEN = 512), which are
-      // common in ML code samples and are not credentials.
-      pattern:
-        /^[ \t]*(?:export[ \t]+)?(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|(?<!(?:^|[ \t_])(?:PAD|UNK|BOS|EOS|SOS|EOT|SEP|CLS|MASK|START|END|STOP|SPECIAL|MAX|MIN|NUM)_)TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+|^[ \t]*(?:export[ \t]+)?DATABASE_URL[ \t]*=[ \t]*\S+/mu,
-    },
-  ];
+  INTERNAL_PUBLISH_SECRET_RULES_V5;
 
 /**
  * Returns the rule ids of any publish secret rules that match the supplied text.
@@ -88,7 +116,7 @@ export function matchKnowledgePublishSecretsV5(text: string): string[] {
   }
   const normalized = normalizeControlSeparators(text);
   const matched: string[] = [];
-  for (const rule of KNOWLEDGE_PUBLISH_SECRET_RULES_V5) {
+  for (const rule of INTERNAL_PUBLISH_SECRET_RULES_V5) {
     if (rule.pattern.test(normalized)) {
       matched.push(rule.id);
     }
@@ -130,7 +158,7 @@ export function checkKnowledgePublishV5(
   input: ArrayBufferLike | Uint8Array,
   options: KnowledgePublishCheckOptionsV5 = {}
 ): KnowledgePublishReportV5 {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isOptionsObject(options)) {
     throw new Error('Publish check options must be an object.');
   }
   const rawLicense = ownField(options, 'license');
@@ -333,6 +361,165 @@ function pathFinding(
   };
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BOXED_VALUE_OF_FNS = [
+  String.prototype.valueOf,
+  Number.prototype.valueOf,
+  Boolean.prototype.valueOf,
+  Symbol.prototype.valueOf,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype.valueOf] : []),
+];
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of BOXED_VALUE_OF_FNS) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
+function isOptionsObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      isArrayBuffer(value) ||
+      isSharedArrayBuffer(value)
+    ) {
+      return false;
+    }
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (
+      proto !== Object.prototype &&
+      proto !== null &&
+      REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])
+    ) {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 function ownField<T extends object, K extends keyof T>(
   value: T,
   key: K
@@ -384,8 +571,14 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
-    return true;
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      if (ARRAY_BUFFER_DETACHED.call(buffer) === true) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
   }
   try {
     new Uint8Array(buffer, 0, 0);
@@ -400,8 +593,9 @@ function snapshotInputBytes(input: unknown): Uint8Array {
     ArrayBuffer.isView(input) &&
     TYPED_ARRAY_TO_STRING_TAG?.call(input) === 'Uint8Array'
   ) {
-    const view = input as Uint8Array;
-    const buffer = view.buffer;
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(input) as ArrayBufferLike)
+      : (input as Uint8Array).buffer;
     if (isArrayBuffer(buffer)) {
       if (isDetachedArrayBuffer(buffer)) {
         throw new Error('Publish check input buffer must not be detached.');
@@ -411,8 +605,12 @@ function snapshotInputBytes(input: unknown): Uint8Array {
         'Publish check input must be a Uint8Array or ArrayBuffer.'
       );
     }
-    const byteOffset = view.byteOffset;
-    const byteLength = view.byteLength;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? Number(TYPED_ARRAY_BYTE_OFFSET.call(input))
+      : (input as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? Number(TYPED_ARRAY_BYTE_LENGTH.call(input))
+      : (input as Uint8Array).byteLength;
     const copy = new Uint8Array(byteLength);
     copy.set(new Uint8Array(buffer, byteOffset, byteLength));
     return copy;
