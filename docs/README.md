@@ -188,6 +188,10 @@ operational guides for Knolo.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
+- [Gradio MCP Client](integrations/gradio-mcp.md) — a local Python
+  Gradio interface launching `@knolo/mcp@0.2.6` over stdio and surfacing `qr_`
+  receipt IDs. The Knolo process does not listen on a port. A missing config
+  fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
