@@ -214,16 +214,27 @@ export function verifyKnowledgeAuthorizationResultV5(
   if (JSON.stringify(expected) !== JSON.stringify(resultSnapshot)) throw new Error('V5 authorization result root mismatch.');
 }
 
-function snapshotPlainTree(value: unknown, seen = new WeakSet<object>()): unknown {
+const MAX_POLICY_SNAPSHOT_DEPTH = 64;
+
+function snapshotPlainTree(
+  value: unknown,
+  seen = new WeakSet<object>(),
+  depth = 0
+): unknown {
   if (value === null || typeof value !== 'object') return value;
+  if (depth > MAX_POLICY_SNAPSHOT_DEPTH) {
+    throw new Error('Malformed V5 authorization result.');
+  }
   if (seen.has(value)) throw new Error('Malformed V5 authorization result.');
   seen.add(value);
   try {
     if (Array.isArray(value)) {
       const out: unknown[] = [];
       for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i)) throw new Error('Malformed V5 authorization result.');
-        out.push(snapshotPlainTree(value[i], seen));
+        if (!hasOwn(value, i)) {
+          throw new Error('Malformed V5 authorization result.');
+        }
+        out.push(snapshotPlainTree(value[i], seen, depth + 1));
       }
       return out;
     }
@@ -238,7 +249,7 @@ function snapshotPlainTree(value: unknown, seen = new WeakSet<object>()): unknow
       Object.defineProperty(out, key, {
         configurable: true,
         enumerable: true,
-        value: snapshotPlainTree(value[key], seen),
+        value: snapshotPlainTree(value[key], seen, depth + 1),
         writable: true,
       });
     }
