@@ -833,10 +833,101 @@ function ownValue(record: object, key: string): unknown {
   return hasOwn(record, key) ? (record as Record<string, unknown>)[key] : undefined;
 }
 
+const AUTH_OBJ_TO_STRING = Object.prototype.toString;
+const AUTH_DATE_VALUE_OF = Date.prototype.valueOf;
+const AUTH_MAP_HAS = Map.prototype.has;
+const AUTH_SET_HAS = Set.prototype.has;
+const AUTH_WEAK_MAP_HAS = WeakMap.prototype.has;
+const AUTH_WEAK_SET_HAS = WeakSet.prototype.has;
+const AUTH_REGEXP_EXEC = RegExp.prototype.exec;
+const AUTH_PROMISE_THEN = Promise.prototype.then;
+const AUTH_BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const AUTH_NUMBER_VALUE_OF = Number.prototype.valueOf;
+const AUTH_STRING_VALUE_OF = String.prototype.valueOf;
+const AUTH_SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const AUTH_BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const AUTH_ARRAY_BUFFER_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const AUTH_SHARED_ARRAY_BUFFER_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const AUTH_DATA_VIEW_LEN = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const AUTH_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const AUTH_FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const AUTH_ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const AUTH_SENTINEL = {};
+const AUTH_NOOP = () => {};
+
+function hasExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (AUTH_ERROR_IS_ERROR) {
+    try {
+      if (AUTH_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (AUTH_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  try { AUTH_DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { AUTH_MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { AUTH_SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { AUTH_WEAK_MAP_HAS.call(value, AUTH_SENTINEL); return true; } catch { /* not WeakMap */ }
+  try { AUTH_WEAK_SET_HAS.call(value, AUTH_SENTINEL); return true; } catch { /* not WeakSet */ }
+  try { AUTH_REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { AUTH_PROMISE_THEN.call(value, AUTH_NOOP, AUTH_NOOP); return true; } catch { /* not Promise */ }
+  if (AUTH_ARRAY_BUFFER_LEN) {
+    try { AUTH_ARRAY_BUFFER_LEN.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (AUTH_SHARED_ARRAY_BUFFER_LEN) {
+    try { AUTH_SHARED_ARRAY_BUFFER_LEN.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (AUTH_DATA_VIEW_LEN) {
+    try { AUTH_DATA_VIEW_LEN.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { AUTH_BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { AUTH_NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { AUTH_STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { AUTH_SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (AUTH_BIGINT_VALUE_OF) {
+    try { AUTH_BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  if (AUTH_WEAK_REF_DEREF) {
+    try { AUTH_WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
+  }
+  if (AUTH_FINALIZATION_REGISTRY_UNREGISTER) {
+    try { AUTH_FINALIZATION_REGISTRY_UNREGISTER.call(value, AUTH_SENTINEL); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || isUint8ArrayLike(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || isUint8ArrayLike(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function hasOwn(record: object, key: string): boolean {
