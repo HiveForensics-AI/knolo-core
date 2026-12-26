@@ -131,8 +131,62 @@ export function encodeLegacyLexicalPostings(
 type LegacyPostingsForm = { rawBlockIds: boolean; rawPositions: boolean };
 
 /**
+ * Returns true if the entire stream starting at `start` parses as a valid
+ * V4 posting stream (unique term ids, strictly increasing block ids and
+ * positions, and no zero padding between or after terms).
+ */
+function isValidLegacyPostingsStream(
+  postings: Uint32Array,
+  start: number,
+  rawBlockIds: boolean,
+  rawPositions: boolean
+): boolean {
+  let i = start;
+  const seenTerms = new Set<number>();
+  while (i < postings.length) {
+    const termId = postings[i++];
+    if (termId === 0 || seenTerms.has(termId)) return false;
+    seenTerms.add(termId);
+    let docCount = 0;
+    let prevBlockId = -1;
+    while (true) {
+      if (i >= postings.length) return false;
+      const encodedBid = postings[i++];
+      if (
+        encodedBid === 0 &&
+        !(rawBlockIds && rawPositions && docCount === 0)
+      ) {
+        break;
+      }
+      const blockId = rawBlockIds ? encodedBid : encodedBid - 1;
+      if (docCount > 0 && blockId <= prevBlockId) return false;
+      prevBlockId = blockId;
+      let posCount = 0;
+      let prevPos = -1;
+      while (true) {
+        if (i >= postings.length) return false;
+        const encodedPos = postings[i++];
+        if (encodedPos === 0 && !(rawPositions && posCount === 0)) break;
+        const pos = rawPositions ? encodedPos : encodedPos - 1;
+        if (posCount > 0 && pos <= prevPos) return false;
+        prevPos = pos;
+        posCount++;
+      }
+      docCount++;
+    }
+  }
+  return true;
+}
+
+/**
  * The first term is the first word of the first block that has words, so its
  * first position is 0: stored as 1 today and as 0 by the old versions.
+ * Validate the full stream before treating an ambiguous leading 0 as a legacy
+ * raw position so offset streams with empty document or position lists do not
+ * drop terms or corrupt postings (requires unique terms and ascending block ids
+ * and positions). Byte-identical two-doc or multi-term offset
+ * streams (for example [1,1,0,2,0,0] or [1,1,0,0,2,6,11,0,0]) cannot be told
+ * apart from valid legacy raw-position streams and keep the legacy reading.
  */
 function legacyPostingsForm(
   postings: Uint32Array,
@@ -140,10 +194,32 @@ function legacyPostingsForm(
 ): LegacyPostingsForm {
   let first = 0;
   while (first < postings.length && postings[first] === 0) first++;
-  return {
-    rawBlockIds: !offsetBlockIds || postings[first + 1] === 0,
-    rawPositions: postings[first + 2] === 0,
-  };
+  if (first + 4 >= postings.length || postings[first + 2] !== 0) {
+    // Neither offset nor raw blockId encodings emit [term, 0, 0, ...] for a
+    // short stream; treat it as legacy so truncated inputs fail closed.
+    if (
+      first + 4 >= postings.length &&
+      first + 2 < postings.length &&
+      postings[first + 1] === 0 &&
+      postings[first + 2] === 0
+    ) {
+      return { rawBlockIds: true, rawPositions: true };
+    }
+    return { rawBlockIds: !offsetBlockIds, rawPositions: false };
+  }
+  const rawBlockIds = !offsetBlockIds || postings[first + 1] === 0;
+  if (isValidLegacyPostingsStream(postings, first, rawBlockIds, true)) {
+    return { rawBlockIds, rawPositions: true };
+  }
+  // Prefer offset form only when the whole stream parses as valid offset
+  // postings, so truncated or duplicate legacy streams keep their errors.
+  if (
+    !(offsetBlockIds && rawBlockIds) &&
+    isValidLegacyPostingsStream(postings, first, !offsetBlockIds, false)
+  ) {
+    return { rawBlockIds: !offsetBlockIds, rawPositions: false };
+  }
+  return { rawBlockIds, rawPositions: true };
 }
 
 /**
@@ -193,7 +269,10 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
         if (i >= postings.length) throw new Error('Truncated V4 postings.');
         const encodedBid = postings[i++];
         constructionIntegers++;
-        if (encodedBid === 0 && !(form.rawBlockIds && documents.length === 0)) {
+        if (
+          encodedBid === 0 &&
+          !(form.rawBlockIds && form.rawPositions && documents.length === 0)
+        ) {
           break;
         }
         const blockId = form.rawBlockIds ? encodedBid : encodedBid - 1;
