@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
@@ -10,6 +11,31 @@ export function lockfilePath(cwd = process.cwd()) {
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_LOCKFILE_BYTES = 4 * 1024 * 1024;
+const OPEN_NONBLOCK_RDONLY = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+async function readBoundedLockfileBytes(filePath) {
+  const handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`${LOCKFILE_NAME} must be a regular file.`);
+    if (info.size > MAX_LOCKFILE_BYTES) throw new Error(`${LOCKFILE_NAME} exceeds size limit.`);
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(65_536, MAX_LOCKFILE_BYTES - total + 1);
+      const buf = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buf, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_LOCKFILE_BYTES) throw new Error(`${LOCKFILE_NAME} exceeds size limit.`);
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    return new Uint8Array(Buffer.concat(chunks, total));
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
 
 export function cachePath(homeDir, sha256) {
   if (typeof sha256 !== 'string' || !SHA256_HEX_PATTERN.test(sha256)) {
@@ -101,7 +127,7 @@ export async function readLockfile(filePath, options = {}) {
   );
   let bytes;
   try {
-    bytes = await readFile(filePath);
+    bytes = await readBoundedLockfileBytes(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
       if (required) throw new Error(`${LOCKFILE_NAME} is missing.`);
