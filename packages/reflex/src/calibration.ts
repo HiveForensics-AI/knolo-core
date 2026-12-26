@@ -105,27 +105,29 @@ export function calibrateReflexCapabilityV1(
     throw new Error(
       'Calibration requires both successful and failed observations.'
     );
+  const sortedCandidateAtomIds = cfg.candidateAtomIds
+    .slice()
+    .sort(compareBytes);
   const pairs = normalizePairs(cfg);
-  const features = buildFeatures(cfg.candidateAtomIds, pairs);
+  const features = buildFeatures(sortedCandidateAtomIds, pairs);
   const minObservations =
     cfg.minObservations ?? Math.max(8, features.length + 1);
   if (sorted.length < minObservations)
     throw new Error(
       `Calibration requires at least ${minObservations} observations; received ${sorted.length}.`
     );
-  const matrix = sorted.map((observation) =>
-    featureVector(observation, cfg.candidateAtomIds, pairs)
+  const activeRows = buildActiveFeatureRows(
+    sorted,
+    sortedCandidateAtomIds,
+    pairs
   );
   const labels = sorted.map((observation) => (observation.success ? 1 : 0));
-  const fit = fitLogistic(matrix, labels, cfg);
+  const fit = fitLogistic(activeRows, features.length, labels, cfg);
   const resultFeatures = features.map((feature, index) => ({
     ...feature,
     coefficient: fit.weights[index],
     standardError: fit.standardErrors[index],
   }));
-  const sortedCandidateAtomIds = cfg.candidateAtomIds
-    .slice()
-    .sort(compareBytes);
   const coefficientDigest = digestDomain(
     'reflex-calibration-coefficients',
     canonicalCbor(
@@ -408,13 +410,12 @@ function normalizePairs(
 }
 
 function buildFeatures(
-  atomIds: string[],
+  sortedAtomIds: string[],
   pairs: Array<[string, string]>
 ): Array<Omit<ReflexCalibrationFeatureV1, 'coefficient' | 'standardError'>> {
-  const sorted = atomIds.slice().sort(compareBytes);
   return [
     { name: 'intercept', kind: 'intercept', atomIds: [] },
-    ...sorted.map((atomId) => ({
+    ...sortedAtomIds.map((atomId) => ({
       name: `atom:${atomId}`,
       kind: 'atom' as const,
       atomIds: [atomId],
@@ -427,27 +428,54 @@ function buildFeatures(
   ];
 }
 
-function featureVector(
-  observation: ReflexAblationObservationV1,
-  atomIds: string[],
+function buildActiveFeatureRows(
+  observations: ReflexAblationObservationV1[],
+  sortedAtomIds: string[],
   pairs: Array<[string, string]>
-): number[] {
-  const selected = new Set(observation.atomIds);
-  const sorted = atomIds.slice().sort(compareBytes);
-  return [
-    1,
-    ...sorted.map((atomId) => (selected.has(atomId) ? 1 : 0)),
-    ...pairs.map(([left, right]) =>
-      selected.has(left) && selected.has(right) ? 1 : 0
-    ),
-  ];
+): Int32Array[] {
+  const atomCount = sortedAtomIds.length;
+  const atomIndexById = new Map<string, number>();
+  for (let i = 0; i < atomCount; i += 1) {
+    atomIndexById.set(sortedAtomIds[i], i);
+  }
+  const pairMasks = new Int32Array(pairs.length);
+  for (let k = 0; k < pairs.length; k += 1) {
+    pairMasks[k] =
+      (1 << atomIndexById.get(pairs[k][0])!) |
+      (1 << atomIndexById.get(pairs[k][1])!);
+  }
+  const cacheByMask = new Map<number, Int32Array>();
+  const rows = new Array<Int32Array>(observations.length);
+  for (let row = 0; row < observations.length; row += 1) {
+    const atomIds = observations[row].atomIds;
+    let atomMask = 0;
+    for (let i = 0; i < atomIds.length; i += 1) {
+      atomMask |= 1 << atomIndexById.get(atomIds[i])!;
+    }
+    let active = cacheByMask.get(atomMask);
+    if (!active) {
+      const indices: number[] = [0];
+      for (let i = 0; i < atomCount; i += 1) {
+        if ((atomMask & (1 << i)) !== 0) indices.push(1 + i);
+      }
+      const pairBase = 1 + atomCount;
+      for (let k = 0; k < pairMasks.length; k += 1) {
+        const pairMask = pairMasks[k];
+        if ((atomMask & pairMask) === pairMask) indices.push(pairBase + k);
+      }
+      active = Int32Array.from(indices);
+      cacheByMask.set(atomMask, active);
+    }
+    rows[row] = active;
+  }
+  return rows;
 }
 
 const SINGULAR_HESSIAN_ERROR =
   'Calibration Hessian is singular or ill-conditioned; increase l2 or remove collinear/unobserved atoms.';
 
 function buildHessianAndGradient(
-  matrix: number[][],
+  activeRows: Int32Array[],
   labels: number[],
   weights: number[],
   l2: number
@@ -458,17 +486,32 @@ function buildHessianAndGradient(
     { length: dimension },
     () => new Array(dimension).fill(0) as number[]
   );
-  for (let row = 0; row < matrix.length; row++) {
-    const probability = sigmoid(dot(matrix[row], weights));
+  for (let row = 0; row < activeRows.length; row += 1) {
+    const active = activeRows[row];
+    const activeLen = active.length;
+    let linearPredictor = 0;
+    for (let a = 0; a < activeLen; a += 1) {
+      linearPredictor += weights[active[a]];
+    }
+    const probability = sigmoid(linearPredictor);
     const variance = Math.max(probability * (1 - probability), 1e-8);
     const residual = probability - labels[row];
-    for (let i = 0; i < dimension; i++) {
-      gradient[i] += matrix[row][i] * residual;
-      for (let j = 0; j < dimension; j++)
-        hessian[i][j] += matrix[row][i] * variance * matrix[row][j];
+    for (let a = 0; a < activeLen; a += 1) {
+      const i = active[a];
+      gradient[i] += residual;
+      const hessRow = hessian[i];
+      for (let b = a; b < activeLen; b += 1) {
+        hessRow[active[b]] += variance;
+      }
     }
   }
-  for (let i = 1; i < dimension; i++) {
+  for (let i = 0; i < dimension; i += 1) {
+    const hessRow = hessian[i];
+    for (let j = i + 1; j < dimension; j += 1) {
+      hessian[j][i] = hessRow[j];
+    }
+  }
+  for (let i = 1; i < dimension; i += 1) {
     gradient[i] += l2 * weights[i];
     hessian[i][i] += l2;
   }
@@ -480,7 +523,8 @@ function normalizeZero(value: number): number {
 }
 
 function fitLogistic(
-  matrix: number[][],
+  activeRows: Int32Array[],
+  dimension: number,
   labels: number[],
   config: ReflexCalibrationConfigV1
 ): {
@@ -489,7 +533,6 @@ function fitLogistic(
   iterations: number;
   converged: boolean;
 } {
-  const dimension = matrix[0].length;
   const weights = new Array(dimension).fill(0) as number[];
   const l2 = config.l2 ?? 0.01;
   const maxIterations = config.maxIterations ?? 100;
@@ -499,7 +542,7 @@ function fitLogistic(
   for (let iter = 1; iter <= maxIterations; iter++) {
     iterations = iter;
     const { hessian, gradient } = buildHessianAndGradient(
-      matrix,
+      activeRows,
       labels,
       weights,
       l2
@@ -517,7 +560,7 @@ function fitLogistic(
       break;
     }
   }
-  const { hessian } = buildHessianAndGradient(matrix, labels, weights, l2);
+  const { hessian } = buildHessianAndGradient(activeRows, labels, weights, l2);
   const inverse = invertMatrix(hessian);
   const standardErrors = inverse.map((row, index) => {
     const diagonal = row[index];
@@ -606,11 +649,11 @@ function invertMatrix(matrix: number[][]): number[][] {
       augmented[column],
     ];
     const divisor = augmented[column][column];
-    for (let j = 0; j < size * 2; j++) augmented[column][j] /= divisor;
+    for (let j = column; j < size * 2; j++) augmented[column][j] /= divisor;
     for (let row = 0; row < size; row++) {
       if (row === column) continue;
       const factor = augmented[row][column];
-      for (let j = 0; j < size * 2; j++)
+      for (let j = column; j < size * 2; j++)
         augmented[row][j] -= factor * augmented[column][j];
     }
   }
@@ -629,9 +672,7 @@ function sigmoid(value: number): number {
     : Math.exp(value) / (1 + Math.exp(value));
 }
 
-function dot(left: number[], right: number[]): number {
-  return left.reduce((sum, value, index) => sum + value * right[index], 0);
-}
+const UTF8_ENCODER = new TextEncoder();
 
 function numberToken(value: number): string {
   if (!Number.isFinite(value)) {
@@ -641,12 +682,22 @@ function numberToken(value: number): string {
 }
 
 function compareBytes(left: string, right: string): number {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  const length = Math.min(leftBytes.length, rightBytes.length);
-  for (let index = 0; index < length; index++) {
-    if (leftBytes[index] !== rightBytes[index])
-      return leftBytes[index] - rightBytes[index];
+  const minLen = Math.min(left.length, right.length);
+  for (let index = 0; index < minLen; index += 1) {
+    const leftCode = left.charCodeAt(index);
+    const rightCode = right.charCodeAt(index);
+    if (leftCode >= 0x80 || rightCode >= 0x80) {
+      const leftBytes = UTF8_ENCODER.encode(left);
+      const rightBytes = UTF8_ENCODER.encode(right);
+      const length = Math.min(leftBytes.length, rightBytes.length);
+      for (let byteIndex = 0; byteIndex < length; byteIndex += 1) {
+        if (leftBytes[byteIndex] !== rightBytes[byteIndex]) {
+          return leftBytes[byteIndex] - rightBytes[byteIndex];
+        }
+      }
+      return leftBytes.length - rightBytes.length;
+    }
+    if (leftCode !== rightCode) return leftCode - rightCode;
   }
-  return leftBytes.length - rightBytes.length;
+  return left.length - right.length;
 }
