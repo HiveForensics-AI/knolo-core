@@ -93,25 +93,16 @@ function completenessRulesById(
   const rawRules = hasOwn(record, 'completeness')
     ? record.completeness
     : undefined;
-  if (!Array.isArray(rawRules)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Rules completeness must be an array.',
-      'rules.completeness'
-    );
-  }
+  const snap = snapshotDenseArray(
+    rawRules,
+    'rules.completeness',
+    'KITE_RULES_INVALID',
+    'Rules completeness must be an array.'
+  );
   const byId = new Map<string, { id: string; collection: string }>();
-  const length = rawRules.length;
-  for (let index = 0; index < length; index += 1) {
+  for (let index = 0; index < snap.length; index += 1) {
     const path = `rules.completeness.${index}`;
-    if (!hasOwn(rawRules, index)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'Completeness rule must be an object.',
-        path
-      );
-    }
-    const item = objectRecord(rawRules[index], path, 'KITE_RULES_INVALID');
+    const item = objectRecord(snap[index], path, 'KITE_RULES_INVALID');
     const id = hasOwn(item, 'id') ? item.id : undefined;
     const collection = hasOwn(item, 'collection') ? item.collection : undefined;
     if (typeof id !== 'string' || id.length === 0 || byId.has(id)) {
@@ -200,26 +191,17 @@ export function parseKiteCompleteness(
     );
   }
   const rawDeclarations = record.declarations;
-  if (!Array.isArray(rawDeclarations)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Completeness declarations must be an array.',
-      'completeness.declarations'
-    );
-  }
+  const snapDeclarations = snapshotDenseArray(
+    rawDeclarations,
+    'completeness.declarations',
+    'KITE_RULES_INVALID',
+    'Completeness declarations must be an array.'
+  );
   const seen = new Set<string>();
   const declarations: KiteCompleteness['declarations'] = [];
-  const length = rawDeclarations.length;
-  for (let index = 0; index < length; index += 1) {
+  for (let index = 0; index < snapDeclarations.length; index += 1) {
     const path = `completeness.declarations.${index}`;
-    if (!hasOwn(rawDeclarations, index)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'A declaration must have id, collection, and signed.',
-        path
-      );
-    }
-    const item = rawDeclarations[index];
+    const item = snapDeclarations[index];
     const row = objectKeys(
       item,
       ['collection', 'id', 'signed'],
@@ -277,25 +259,16 @@ export function parseKiteChanges(
     );
   }
   const rawChanges = record.changes;
-  if (!Array.isArray(rawChanges)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Changes must be an array.',
-      'changes.changes'
-    );
-  }
+  const snapChanges = snapshotDenseArray(
+    rawChanges,
+    'changes.changes',
+    'KITE_RULES_INVALID',
+    'Changes must be an array.'
+  );
   const seen = new Set<string>();
   const changes: KiteChange[] = [];
-  const length = rawChanges.length;
-  for (let index = 0; index < length; index += 1) {
-    if (!hasOwn(rawChanges, index)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'A change must have id, kind, and obligationId.',
-        `changes.changes.${index}`
-      );
-    }
-    changes.push(parseChange(rawChanges[index], index, known, seen));
+  for (let index = 0; index < snapChanges.length; index += 1) {
+    changes.push(parseChange(snapChanges[index], index, known, seen));
   }
   changes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { format: KITE_CHANGES_FORMAT, changes };
@@ -376,7 +349,7 @@ export function parseAsOf(input: unknown): string | null {
 export function parseSemanticRoot(graph: unknown): string | null {
   if (graph === undefined) return null;
   const value = decodeGraph(graph);
-  const record = objectRecord(value, 'graph', 'KITE_GRAPH_INVALID');
+  const record = graphRecord(value, 'graph', 'KITE_GRAPH_INVALID');
   const root = Object.prototype.hasOwnProperty.call(record, 'semanticRoot')
     ? record.semanticRoot
     : undefined;
@@ -447,25 +420,17 @@ function completenessRules(
   input: unknown,
   known: Set<string>
 ): KiteCompletenessRule[] {
-  if (!Array.isArray(input)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Rules completeness must be an array.',
-      'rules.completeness'
-    );
-  }
+  const snap = snapshotDenseArray(
+    input,
+    'rules.completeness',
+    'KITE_RULES_INVALID',
+    'Rules completeness must be an array.'
+  );
   const seen = new Set<string>();
   const rules: KiteCompletenessRule[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  for (let index = 0; index < snap.length; index += 1) {
     const path = `rules.completeness.${index}`;
-    if (!Object.prototype.hasOwnProperty.call(input, index)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'A completeness rule must have id, collection, and obligationId.',
-        path
-      );
-    }
-    const item = input[index];
+    const item = snap[index];
     const record = objectKeys(
       item,
       ['collection', 'id', 'obligationId'],
@@ -519,25 +484,17 @@ function conflictsOf(
   input: unknown,
   known: Set<string>
 ): { left: string; right: string }[] {
-  if (!Array.isArray(input)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Rules conflicts must be an array.',
-      'rules.conflicts'
-    );
-  }
+  const snap = snapshotDenseArray(
+    input,
+    'rules.conflicts',
+    'KITE_RULES_INVALID',
+    'Rules conflicts must be an array.'
+  );
   const seen = new Set<string>();
   const conflicts: { left: string; right: string }[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  for (let index = 0; index < snap.length; index += 1) {
     const path = `rules.conflicts.${index}`;
-    if (!Object.prototype.hasOwnProperty.call(input, index)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'A conflict must have left and right.',
-        path
-      );
-    }
-    const item = input[index];
+    const item = snap[index];
     const record = objectKeys(
       item,
       ['left', 'right'],
@@ -601,16 +558,16 @@ function tokenList(
   path: string,
   code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID'
 ): string[] {
-  if (!Array.isArray(input)) {
-    throw new KiteError(code, 'Expected an array of tokens.', path);
-  }
+  const snap = snapshotDenseArray(
+    input,
+    path,
+    code,
+    'Expected an array of tokens.'
+  );
   const seen = new Set<string>();
   const values: string[] = [];
-  for (let index = 0; index < input.length; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(input, index)) {
-      throw new KiteError(code, 'Tokens must be short and unique.', path);
-    }
-    const item = input[index];
+  for (let index = 0; index < snap.length; index += 1) {
+    const item = snap[index];
     if (typeof item !== 'string' || !ID.test(item) || seen.has(item)) {
       throw new KiteError(code, 'Tokens must be short and unique.', path);
     }
@@ -626,20 +583,22 @@ function stringList(
   path: string,
   code: 'KITE_DELTA_INVALID'
 ): string[] {
-  if (!Array.isArray(input)) {
-    throw new KiteError(code, 'Expected an array of strings.', path);
-  }
+  const snap = snapshotDenseArray(
+    input,
+    path,
+    code,
+    'Expected an array of strings.'
+  );
   const seen = new Set<string>();
   const values: string[] = [];
-  for (let index = 0; index < input.length; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(input, index)) {
-      throw new KiteError(code, 'Source names must be short and unique.', path);
-    }
-    const item = input[index];
+  for (let index = 0; index < snap.length; index += 1) {
+    const item = snap[index];
     if (
       typeof item !== 'string' ||
       item.length === 0 ||
       item.length > 200 ||
+      item.includes('\u0000') ||
+      hasLoneSurrogate(item) ||
       seen.has(item)
     ) {
       throw new KiteError(code, 'Source names must be short and unique.', path);
@@ -652,10 +611,14 @@ function stringList(
 }
 
 function normalizeProposition(input: unknown): string {
-  if (typeof input !== 'string') {
+  if (
+    typeof input !== 'string' ||
+    input.includes('\u0000') ||
+    hasLoneSurrogate(input)
+  ) {
     throw new KiteError(
       'KITE_RULES_INVALID',
-      'Proposition must be a string.',
+      'Proposition must be a valid UTF-16 string without NUL bytes.',
       'rules.proposition'
     );
   }
@@ -689,7 +652,12 @@ function objectKeys(
   code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID'
 ): Record<string, unknown> {
   const record = objectRecord(input, path, code);
-  const keys = Object.keys(record).sort();
+  let keys: string[];
+  try {
+    keys = Object.keys(record).sort();
+  } catch (error) {
+    throw new KiteError(code, message, path, error);
+  }
   if (
     keys.length !== expected.length ||
     !expected.every((key, index) => keys[index] === key)
@@ -697,8 +665,12 @@ function objectKeys(
     throw new KiteError(code, message, path);
   }
   const snapshot: Record<string, unknown> = Object.create(null);
-  for (const key of expected) {
-    snapshot[key] = record[key];
+  try {
+    for (const key of expected) {
+      snapshot[key] = record[key];
+    }
+  } catch (error) {
+    throw new KiteError(code, message, path, error);
   }
   return snapshot;
 }
@@ -708,10 +680,35 @@ function objectRecord(
   path: string,
   code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID' | 'KITE_GRAPH_INVALID'
 ): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new KiteError(code, 'Expected an object.', path);
+  if (!isPlainRecord(input)) {
+    throw new KiteError(code, 'Expected a plain object.', path);
   }
-  return input as Record<string, unknown>;
+  return input;
+}
+
+function graphRecord(
+  input: unknown,
+  path: string,
+  code: 'KITE_GRAPH_INVALID'
+): Record<string, unknown> {
+  if (isPlainRecord(input)) {
+    return input;
+  }
+  if (
+    input &&
+    typeof input === 'object' &&
+    !ARRAY_IS_ARRAY(input) &&
+    !hasBuiltinBrand(input)
+  ) {
+    try {
+      if (OBJ_GET_PROTOTYPE_OF(input) === Uint8Array.prototype) {
+        return input as Record<string, unknown>;
+      }
+    } catch {
+      // fall through to throw KiteError
+    }
+  }
+  throw new KiteError(code, 'Expected a plain object.', path);
 }
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
@@ -799,4 +796,273 @@ function parseJson(text: string, path: string): unknown {
       error
     );
   }
+}
+
+const HAS_OWN_PROP = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN_PROP, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (TYPED_ARRAY_TAG_GETTER) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG_GETTER, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    let proto: unknown = OBJ_GET_PROTOTYPE_OF(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (
+        REFLECT_APPLY(HAS_OWN_PROP, proto as object, [Symbol.toStringTag]) ||
+        REFLECT_APPLY(HAS_OWN_PROP, proto as object, ['constructor'])
+      ) {
+        const parent = OBJ_GET_PROTOTYPE_OF(proto as object);
+        if (
+          parent !== null ||
+          REFLECT_APPLY(HAS_OWN_PROP, proto as object, [Symbol.toStringTag]) ||
+          typeof (proto as { constructor?: unknown }).constructor !==
+            'function' ||
+          (proto as { constructor: Function }).constructor.name !== 'Object'
+        ) {
+          return false;
+        }
+        break;
+      }
+      proto = OBJ_GET_PROTOTYPE_OF(proto as object);
+    }
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function snapshotDenseArray(
+  input: unknown,
+  path: string,
+  code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID',
+  message: string
+): unknown[] {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(input);
+  } catch (error) {
+    throw new KiteError(code, message, path, error);
+  }
+  if (!isArr) {
+    throw new KiteError(code, message, path);
+  }
+  const arr = input as unknown[];
+  let length: number;
+  try {
+    length = arr.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0) ||
+      Object.keys(arr).length < length
+    ) {
+      throw new KiteError(code, message, path);
+    }
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
+    throw new KiteError(code, message, path, error);
+  }
+  const out: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    try {
+      if (!hasOwn(arr, index)) {
+        throw new KiteError(code, message, `${path}.${index}`);
+      }
+      const item = arr[index];
+      if (arr.length !== length) {
+        throw new KiteError(code, 'Array mutated during parsing.', path);
+      }
+      out.push(item);
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      throw new KiteError(code, message, `${path}.${index}`, error);
+    }
+  }
+  return out;
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
