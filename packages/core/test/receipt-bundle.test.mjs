@@ -14,6 +14,7 @@ import {
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
+  verifyKnoloCitationV1,
   verifyKnoloReceiptBundleV1,
 } from '../dist/index.js';
 
@@ -428,6 +429,124 @@ test('the verified answer schema accepts a pointer and rejects an extra field', 
     matches(schema, { ...pointer, sentence: 'paid' }, schema, file),
     false
   );
+});
+
+function citation(bundle, bytes) {
+  return {
+    version: 'knolo-verified-answer-v1',
+    bundleSha256: `sha256-${sha256(bytes)}`,
+    pack: { ...bundle.pack },
+  };
+}
+
+test('a saved Windows citation binds the original bytes, including whitespace', () => {
+  const folder = path.resolve(
+    here,
+    '../../../examples/windows-node-ci-pack/verification'
+  );
+  const load = (name) => readFileSync(path.join(folder, name));
+  const pointer = JSON.parse(load('search.cite.json'));
+  const raw = load('search.receipt.json');
+  const image = load('skills.v5');
+  const view = Buffer.concat([Buffer.from('x'), raw]).subarray(1);
+  assert.deepEqual(
+    verifyKnoloCitationV1(pointer, view, image),
+    JSON.parse(load('search.verify.json'))
+  );
+  const reprinted = Buffer.from(JSON.stringify(JSON.parse(raw)));
+  assert.ok(verifyKnoloReceiptBundleV1(JSON.parse(reprinted), image).ok);
+  assert.throws(
+    () => verifyKnoloCitationV1(pointer, reprinted, image),
+    /bundle digest/
+  );
+});
+
+test('original and caller-redacted exports share a receipt ID but require different citations', () => {
+  const image = imageWith('billing note');
+  const { bytes } = image;
+  const original = queryBundle(image);
+  const redacted = redact(original);
+  const raw = new TextEncoder().encode(JSON.stringify(original));
+  const other = Buffer.from(JSON.stringify(redacted));
+  const pointer = citation(original, raw);
+  assert.ok(verifyKnoloCitationV1(pointer, raw.buffer, bytes).ok);
+  assert.ok(
+    verifyKnoloCitationV1(citation(redacted, other), other, bytes)
+      .redactedCaller
+  );
+  assert.throws(
+    () => verifyKnoloCitationV1(pointer, other, bytes),
+    /bundle digest/
+  );
+  for (const bad of [
+    { ...pointer, sentence: 'paid' },
+    { ...pointer, version: 'knolo-verified-answer-v2' },
+    { ...pointer, pack: { ...pointer.pack, extra: true } },
+    { ...pointer, pack: { ...pointer.pack, byteSha256: '00'.repeat(32) } },
+    {
+      ...pointer,
+      pack: { ...pointer.pack, stateRoot: 'sha256-' + '00'.repeat(32) },
+    },
+    { ...pointer, pack: { ...pointer.pack, reference: 'team/guide@2' } },
+    {
+      ...pointer,
+      pack: {
+        byteSha256: pointer.pack.byteSha256,
+        stateRoot: pointer.pack.stateRoot,
+      },
+    },
+  ]) {
+    assert.throws(() => verifyKnoloCitationV1(bad, raw, bytes), /[Cc]itation/);
+  }
+});
+
+test('a matching citation cannot replace verification of the image and query', () => {
+  const image = imageWith('billing note');
+  const bundle = redact(queryBundle(image));
+  const check = (raw, pack = image.bytes) =>
+    verifyKnoloCitationV1(citation(bundle, raw), raw, pack);
+  assert.throws(
+    () => check(Buffer.from(JSON.stringify(bundle)), imageWith('other').bytes),
+    /byte digest/
+  );
+  const invalid = Buffer.from(JSON.stringify(bundle));
+  const at = invalid.indexOf('"skills"');
+  assert.notEqual(at, -1);
+  invalid[at + 1] = 255;
+  // A permissive decoder would produce a valid receipt with a different name.
+  assert.ok(verifyKnoloReceiptBundleV1(JSON.parse(invalid), image.bytes).ok);
+  assert.throws(() => check(invalid), /UTF-8 JSON/);
+  assert.throws(() => check(Buffer.from('{')), /UTF-8 JSON/);
+  assert.throws(
+    () => verifyKnoloCitationV1(citation(bundle, invalid), bundle, image.bytes),
+    /receipt bundle bytes/
+  );
+  bundle.receipt.queryResult.plan.search = 'shipping';
+  assert.throws(
+    () => check(Buffer.from(JSON.stringify(bundle))),
+    /query result mismatch/
+  );
+});
+
+test('evidence citations check the pins without replaying the tool', () => {
+  const image = imageWith('billing note');
+  const evidence = evidenceBundle(image);
+  for (const bundle of [evidence, redact(evidence)]) {
+    const raw = Buffer.from('\uFEFF' + JSON.stringify(bundle));
+    const pointer = citation(bundle, raw);
+    const report = verifyKnoloCitationV1(pointer, raw, image.bytes);
+    assert.deepEqual(report, verifyKnoloReceiptBundleV1(bundle, image.bytes));
+    assert.equal(report.toolReplayed, false);
+    assert.throws(
+      () => verifyKnoloCitationV1(pointer, raw.subarray(3), image.bytes),
+      /bundle digest/
+    );
+    pointer.pack.reference = 'team/guide@1';
+    assert.throws(
+      () => verifyKnoloCitationV1(pointer, raw, image.bytes),
+      /reference/
+    );
+  }
 });
 
 test('the runtime entry exports bundle verify without node file APIs', async () => {
