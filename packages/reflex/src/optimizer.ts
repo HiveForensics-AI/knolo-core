@@ -45,60 +45,37 @@ export type ReflexMRSEnumerationV1 = {
   reason?: string;
 };
 
-/**
- * Solve the finite surrogate MRS problem exactly by exhaustive enumeration.
- * `optimal` means every subset in the declared candidate pool was searched;
- * it is not a claim about real-model quality or global behavior outside that
- * pool. Larger research problems should use a separately verified solver.
- */
-export function optimizeMinimumReflexSetV1(
-  problem: ReflexMRSProblemV1
-): ReflexMRSResultV1 {
-  const enumeration = enumerateReflexMRSSubsetsV1(problem);
-  if (enumeration.status === 'search_limit') {
-    return {
-      schema: 'knolo.reflex.mrs-result/v1',
-      status: 'search_limit',
-      selectedAtomIds: [],
-      tokenCost: null,
-      predictedSuccess: null,
-      threshold: problem.successThreshold,
-      enumeratedSubsets: 0,
-      reason: enumeration.reason,
+type PreparedReflexMRSSearch =
+  | {
+      status: 'search_limit';
+      reason: string;
+    }
+  | {
+      status: 'ready';
+      atomIds: string[];
+      subsetCount: number;
+      infeasible: boolean;
+      forcedIncludeMask: number;
+      fixedMask: number;
+      constrainedBits: Int32Array;
+      constrainedRequires: Int32Array;
+      constrainedConflicts: Int32Array;
+      useFastTokenCost: boolean;
+      atomTokenCosts: Float64Array;
+      tokenCostMinShift: number;
+      atomTokenCostScaled: bigint[];
+      maxTokenCost: number | undefined;
+      logitMinShift: number;
+      interceptScaled: bigint;
+      atomContribScaled: bigint[];
+      interactionPairMasks: Int32Array;
+      interactionContribScaled: bigint[];
+      successThreshold: number;
     };
-  }
-  const best = enumeration.subsets.reduce<ReflexMRSSubsetV1 | null>(
-    (current, candidate) =>
-      current === null || isBetter(candidate, current) ? candidate : current,
-    null
-  );
 
-  return best
-    ? {
-        schema: 'knolo.reflex.mrs-result/v1',
-        status: 'optimal',
-        selectedAtomIds: best.selectedAtomIds,
-        tokenCost: best.tokenCost,
-        predictedSuccess: best.predictedSuccess,
-        threshold: problem.successThreshold,
-        enumeratedSubsets: enumeration.enumeratedSubsets,
-      }
-    : {
-        schema: 'knolo.reflex.mrs-result/v1',
-        status: 'infeasible',
-        selectedAtomIds: [],
-        tokenCost: null,
-        predictedSuccess: null,
-        threshold: problem.successThreshold,
-        enumeratedSubsets: enumeration.enumeratedSubsets,
-        reason: 'No feasible subset in the declared candidate pool.',
-      };
-}
-
-/** Enumerate every feasible subset in the declared finite candidate pool. */
-export function enumerateReflexMRSSubsetsV1(
+function prepareReflexMRSSearch(
   problem: ReflexMRSProblemV1
-): ReflexMRSEnumerationV1 {
+): PreparedReflexMRSSearch {
   validateReflexMRSProblemV1(problem);
   const atoms = problem.atoms
     .slice()
@@ -110,100 +87,523 @@ export function enumerateReflexMRSSubsetsV1(
   if (atoms.length > maxSearchAtoms) {
     return {
       status: 'search_limit',
-      subsets: [],
-      enumeratedSubsets: 0,
       reason: `Candidate pool has ${atoms.length} atoms; exact search limit is ${maxSearchAtoms}.`,
     };
   }
 
-  const subsetCount = 2 ** atoms.length;
-  const subsets: ReflexMRSSubsetV1[] = [];
-  let enumeratedSubsets = 0;
-  for (let mask = 0; mask < subsetCount; mask++) {
-    enumeratedSubsets++;
-    const selected = atoms.filter((_, index) => (mask & (1 << index)) !== 0);
-    const evaluated = evaluateSubset(problem, selected);
-    if (evaluated) subsets.push(evaluated);
+  const atomCount = atoms.length;
+  const subsetCount = 2 ** atomCount;
+  const atomIds = new Array<string>(atomCount);
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < atomCount; i += 1) {
+    atomIds[i] = atoms[i].id;
+    indexById.set(atoms[i].id, i);
   }
-  return { status: 'complete', subsets, enumeratedSubsets };
-}
 
-function evaluateSubset(
-  problem: ReflexMRSProblemV1,
-  selected: ReflexMRSAtomV1[]
-): ReflexMRSSubsetV1 | null {
-  const selectedIds = new Set(selected.map((atom) => atom.id));
+  let requiredMask = 0;
   const requiredAtomIds = own(problem, 'requiredAtomIds')
     ? (problem.requiredAtomIds ?? [])
     : [];
-  if (requiredAtomIds.some((id) => !selectedIds.has(id))) return null;
-  if (
-    selected.some((atom) => {
-      const requires = own(atom, 'requires') ? (atom.requires ?? []) : [];
-      return requires.some((dependency) => !selectedIds.has(dependency));
-    })
-  )
-    return null;
-  if (
-    selected.some((atom) => {
-      const conflicts = own(atom, 'conflicts') ? (atom.conflicts ?? []) : [];
-      return conflicts.some((conflict) => selectedIds.has(conflict));
-    })
-  )
-    return null;
-  const tokenCost = exactSum(selected.map((atom) => atom.tokenCost));
-  const maxTokenCost = own(problem, 'maxTokenCost')
-    ? problem.maxTokenCost
-    : undefined;
-  if (maxTokenCost !== undefined && tokenCost > maxTokenCost) return null;
+  for (let i = 0; i < requiredAtomIds.length; i += 1) {
+    requiredMask |= 1 << indexById.get(requiredAtomIds[i])!;
+  }
+
+  const requiresMasks = new Int32Array(atomCount);
+  const conflictsMasks = new Int32Array(atomCount);
+  for (let i = 0; i < atomCount; i += 1) {
+    const atom = atoms[i];
+    const requires = own(atom, 'requires') ? (atom.requires ?? []) : [];
+    let reqMask = 0;
+    for (let j = 0; j < requires.length; j += 1) {
+      reqMask |= 1 << indexById.get(requires[j])!;
+    }
+    requiresMasks[i] = reqMask;
+
+    const conflicts = own(atom, 'conflicts') ? (atom.conflicts ?? []) : [];
+    let confMask = 0;
+    for (let j = 0; j < conflicts.length; j += 1) {
+      confMask |= 1 << indexById.get(conflicts[j])!;
+    }
+    conflictsMasks[i] = confMask;
+  }
+
+  // Propagate forced inclusions (transitive requires of requiredAtomIds) and
+  // forced exclusions (atoms that conflict with themselves or forced atoms, or
+  // require an excluded atom) without changing subset enumeration order.
+  let forcedIncludeMask = requiredMask;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < atomCount; i += 1) {
+      if ((forcedIncludeMask & (1 << i)) !== 0) {
+        const next = forcedIncludeMask | requiresMasks[i];
+        if (next !== forcedIncludeMask) {
+          forcedIncludeMask = next;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  let forcedExcludeMask = 0;
+  for (let i = 0; i < atomCount; i += 1) {
+    const bit = 1 << i;
+    if ((conflictsMasks[i] & (bit | forcedIncludeMask)) !== 0) {
+      forcedExcludeMask |= bit;
+    }
+    if ((forcedIncludeMask & bit) !== 0) {
+      forcedExcludeMask |= conflictsMasks[i];
+    }
+  }
+  changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < atomCount; i += 1) {
+      const bit = 1 << i;
+      if (
+        (forcedExcludeMask & bit) === 0 &&
+        (requiresMasks[i] & forcedExcludeMask) !== 0
+      ) {
+        forcedExcludeMask |= bit;
+        changed = true;
+      }
+    }
+  }
+
+  const infeasible = (forcedIncludeMask & forcedExcludeMask) !== 0;
+  const fixedMask = forcedIncludeMask | forcedExcludeMask;
+
+  // Keep only non-redundant relation checks for free atoms.
+  const constrainedBitsList: number[] = [];
+  const constrainedRequiresList: number[] = [];
+  const constrainedConflictsList: number[] = [];
+  for (let i = 0; i < atomCount; i += 1) {
+    const bit = 1 << i;
+    if ((fixedMask & bit) !== 0) continue;
+    const reqMask = requiresMasks[i] & ~forcedIncludeMask;
+    const confMask = conflictsMasks[i] & ~forcedExcludeMask;
+    if (reqMask !== 0 || confMask !== 0) {
+      constrainedBitsList.push(bit);
+      constrainedRequiresList.push(reqMask);
+      constrainedConflictsList.push(confMask);
+    }
+  }
+
+  const atomTokenCosts = new Float64Array(atomCount);
+  let useFastTokenCost = true;
+  let safeTokenTotal = 0;
+  let tokenCostMinShift = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < atomCount; i += 1) {
+    const cost = atoms[i].tokenCost;
+    atomTokenCosts[i] = cost;
+    if (
+      useFastTokenCost &&
+      (!Number.isSafeInteger(cost) ||
+        safeTokenTotal > Number.MAX_SAFE_INTEGER - cost)
+    ) {
+      useFastTokenCost = false;
+    } else if (useFastTokenCost) {
+      safeTokenTotal += cost;
+    }
+    if (cost !== 0) {
+      const shift = finiteExactShift(cost);
+      if (shift < tokenCostMinShift) tokenCostMinShift = shift;
+    }
+  }
+  if (!Number.isFinite(tokenCostMinShift)) tokenCostMinShift = 0;
+  const atomTokenCostScaled = new Array<bigint>(atomCount);
+  if (!useFastTokenCost) {
+    for (let i = 0; i < atomCount; i += 1) {
+      atomTokenCostScaled[i] = finiteToScaledBigInt(
+        atomTokenCosts[i],
+        tokenCostMinShift
+      );
+    }
+  }
+
   const interactions = own(problem, 'interactions')
     ? (problem.interactions ?? [])
     : [];
-  const logitTerms = [problem.intercept];
-  for (const atom of selected) logitTerms.push(atom.contribution);
-  for (const interaction of interactions) {
-    if (
-      selectedIds.has(interaction.atomIds[0]) &&
-      selectedIds.has(interaction.atomIds[1])
-    ) {
-      logitTerms.push(interaction.contribution);
+  const interactionCount = interactions.length;
+  const interactionPairMasks = new Int32Array(interactionCount);
+
+  let logitMinShift =
+    problem.intercept !== 0
+      ? finiteExactShift(problem.intercept)
+      : Number.POSITIVE_INFINITY;
+  for (let i = 0; i < atomCount; i += 1) {
+    const c = atoms[i].contribution;
+    if (c !== 0) {
+      const shift = finiteExactShift(c);
+      if (shift < logitMinShift) logitMinShift = shift;
     }
   }
-  const logit = exactSum(logitTerms);
-  const predictedSuccess = sigmoid(logit);
-  if (
-    !Number.isFinite(predictedSuccess) ||
-    predictedSuccess + Number.EPSILON < problem.successThreshold
-  )
-    return null;
+  for (let k = 0; k < interactionCount; k += 1) {
+    const interaction = interactions[k];
+    interactionPairMasks[k] =
+      (1 << indexById.get(interaction.atomIds[0])!) |
+      (1 << indexById.get(interaction.atomIds[1])!);
+    if (interaction.contribution !== 0) {
+      const shift = finiteExactShift(interaction.contribution);
+      if (shift < logitMinShift) logitMinShift = shift;
+    }
+  }
+  if (!Number.isFinite(logitMinShift)) logitMinShift = 0;
+
+  const interceptScaled = finiteToScaledBigInt(
+    problem.intercept,
+    logitMinShift
+  );
+  const atomContribScaled = new Array<bigint>(atomCount);
+  for (let i = 0; i < atomCount; i += 1) {
+    atomContribScaled[i] = finiteToScaledBigInt(
+      atoms[i].contribution,
+      logitMinShift
+    );
+  }
+  const interactionContribScaled = new Array<bigint>(interactionCount);
+  for (let k = 0; k < interactionCount; k += 1) {
+    interactionContribScaled[k] = finiteToScaledBigInt(
+      interactions[k].contribution,
+      logitMinShift
+    );
+  }
+
+  const maxTokenCost = own(problem, 'maxTokenCost')
+    ? problem.maxTokenCost
+    : undefined;
+
   return {
-    selectedAtomIds: selected.map((atom) => atom.id),
-    tokenCost,
-    predictedSuccess,
+    status: 'ready',
+    atomIds,
+    subsetCount,
+    infeasible,
+    forcedIncludeMask,
+    fixedMask,
+    constrainedBits: Int32Array.from(constrainedBitsList),
+    constrainedRequires: Int32Array.from(constrainedRequiresList),
+    constrainedConflicts: Int32Array.from(constrainedConflictsList),
+    useFastTokenCost,
+    atomTokenCosts,
+    tokenCostMinShift,
+    atomTokenCostScaled,
+    maxTokenCost,
+    logitMinShift,
+    interceptScaled,
+    atomContribScaled,
+    interactionPairMasks,
+    interactionContribScaled,
+    successThreshold: problem.successThreshold,
   };
 }
 
-function isBetter(
-  candidate: ReflexMRSSubsetV1,
-  current: ReflexMRSSubsetV1
+function maskSatisfiesRelations(
+  mask: number,
+  constrainedBits: Int32Array,
+  constrainedRequires: Int32Array,
+  constrainedConflicts: Int32Array
 ): boolean {
-  return (
-    candidate.tokenCost < current.tokenCost ||
-    (candidate.tokenCost === current.tokenCost &&
-      (candidate.selectedAtomIds.length < current.selectedAtomIds.length ||
-        (candidate.selectedAtomIds.length === current.selectedAtomIds.length &&
-          compareIdLists(candidate.selectedAtomIds, current.selectedAtomIds) <
-            0)))
-  );
+  for (let k = 0; k < constrainedBits.length; k += 1) {
+    if ((mask & constrainedBits[k]) === 0) continue;
+    const req = constrainedRequires[k];
+    if ((mask & req) !== req) return false;
+    if ((mask & constrainedConflicts[k]) !== 0) return false;
+  }
+  return true;
 }
 
-function compareIdLists(left: string[], right: string[]): number {
-  const length = Math.min(left.length, right.length);
-  for (let index = 0; index < length; index++) {
-    const order = compareBytes(left[index], right[index]);
-    if (order !== 0) return order;
+function computeMaskTokenCost(
+  mask: number,
+  useFastTokenCost: boolean,
+  atomTokenCosts: Float64Array,
+  tokenCostMinShift: number,
+  atomTokenCostScaled: bigint[]
+): number {
+  if (useFastTokenCost) {
+    let total = 0;
+    let rem = mask;
+    while (rem !== 0) {
+      const bit = rem & -rem;
+      total += atomTokenCosts[31 - Math.clz32(bit)];
+      rem ^= bit;
+    }
+    return total;
   }
-  return left.length - right.length;
+  let total = 0n;
+  let rem = mask;
+  while (rem !== 0) {
+    const bit = rem & -rem;
+    total += atomTokenCostScaled[31 - Math.clz32(bit)];
+    rem ^= bit;
+  }
+  return exactScaledBigIntToFloat64(total, tokenCostMinShift);
+}
+
+function computeMaskPopcount(mask: number): number {
+  let count = 0;
+  let rem = mask;
+  while (rem !== 0) {
+    rem &= rem - 1;
+    count += 1;
+  }
+  return count;
+}
+
+function computeMaskPredictedSuccess(
+  mask: number,
+  interceptScaled: bigint,
+  atomContribScaled: bigint[],
+  interactionPairMasks: Int32Array,
+  interactionContribScaled: bigint[],
+  logitMinShift: number
+): number {
+  let total = interceptScaled;
+  let rem = mask;
+  while (rem !== 0) {
+    const bit = rem & -rem;
+    total += atomContribScaled[31 - Math.clz32(bit)];
+    rem ^= bit;
+  }
+  for (let k = 0; k < interactionPairMasks.length; k += 1) {
+    const pairMask = interactionPairMasks[k];
+    if ((mask & pairMask) === pairMask) {
+      total += interactionContribScaled[k];
+    }
+  }
+  return sigmoid(exactScaledBigIntToFloat64(total, logitMinShift));
+}
+
+function maskToAtomIds(mask: number, atomIds: string[]): string[] {
+  const out: string[] = [];
+  let rem = mask;
+  while (rem !== 0) {
+    const bit = rem & -rem;
+    out.push(atomIds[31 - Math.clz32(bit)]);
+    rem ^= bit;
+  }
+  return out;
+}
+
+function isMaskLexSmaller(candidateMask: number, currentMask: number): boolean {
+  const diff = candidateMask ^ currentMask;
+  if (diff === 0) return false;
+  const lowestDiffBit = diff & -diff;
+  return (candidateMask & lowestDiffBit) !== 0;
+}
+
+/**
+ * Solve the finite surrogate MRS problem exactly by exhaustive enumeration.
+ * `optimal` means every subset in the declared candidate pool was searched;
+ * it is not a claim about real-model quality or global behavior outside that
+ * pool. Larger research problems should use a separately verified solver.
+ */
+export function optimizeMinimumReflexSetV1(
+  problem: ReflexMRSProblemV1
+): ReflexMRSResultV1 {
+  const prepared = prepareReflexMRSSearch(problem);
+  if (prepared.status === 'search_limit') {
+    return {
+      schema: 'knolo.reflex.mrs-result/v1',
+      status: 'search_limit',
+      selectedAtomIds: [],
+      tokenCost: null,
+      predictedSuccess: null,
+      threshold: problem.successThreshold,
+      enumeratedSubsets: 0,
+      reason: prepared.reason,
+    };
+  }
+
+  let bestMask = -1;
+  let bestCost = Number.POSITIVE_INFINITY;
+  let bestPopcount = Number.POSITIVE_INFINITY;
+  let bestPredictedSuccess = 0;
+
+  if (!prepared.infeasible) {
+    const {
+      subsetCount,
+      forcedIncludeMask,
+      fixedMask,
+      constrainedBits,
+      constrainedRequires,
+      constrainedConflicts,
+      useFastTokenCost,
+      atomTokenCosts,
+      tokenCostMinShift,
+      atomTokenCostScaled,
+      maxTokenCost,
+      logitMinShift,
+      interceptScaled,
+      atomContribScaled,
+      interactionPairMasks,
+      interactionContribScaled,
+      successThreshold,
+    } = prepared;
+    const freeBitsMask = ~fixedMask;
+
+    for (
+      let mask = forcedIncludeMask;
+      mask < subsetCount;
+      mask = (((mask | fixedMask) + 1) & freeBitsMask) | forcedIncludeMask
+    ) {
+      if (
+        !maskSatisfiesRelations(
+          mask,
+          constrainedBits,
+          constrainedRequires,
+          constrainedConflicts
+        )
+      ) {
+        continue;
+      }
+      const tokenCost = computeMaskTokenCost(
+        mask,
+        useFastTokenCost,
+        atomTokenCosts,
+        tokenCostMinShift,
+        atomTokenCostScaled
+      );
+      if (maxTokenCost !== undefined && tokenCost > maxTokenCost) continue;
+      const popcount = computeMaskPopcount(mask);
+      if (bestMask !== -1) {
+        if (tokenCost > bestCost) continue;
+        if (tokenCost === bestCost) {
+          if (popcount > bestPopcount) continue;
+          if (popcount === bestPopcount && !isMaskLexSmaller(mask, bestMask)) {
+            continue;
+          }
+        }
+      }
+      const predictedSuccess = computeMaskPredictedSuccess(
+        mask,
+        interceptScaled,
+        atomContribScaled,
+        interactionPairMasks,
+        interactionContribScaled,
+        logitMinShift
+      );
+      if (
+        !Number.isFinite(predictedSuccess) ||
+        predictedSuccess + Number.EPSILON < successThreshold
+      ) {
+        continue;
+      }
+      bestMask = mask;
+      bestCost = tokenCost;
+      bestPopcount = popcount;
+      bestPredictedSuccess = predictedSuccess;
+    }
+  }
+
+  return bestMask !== -1
+    ? {
+        schema: 'knolo.reflex.mrs-result/v1',
+        status: 'optimal',
+        selectedAtomIds: maskToAtomIds(bestMask, prepared.atomIds),
+        tokenCost: bestCost,
+        predictedSuccess: bestPredictedSuccess,
+        threshold: prepared.successThreshold,
+        enumeratedSubsets: prepared.subsetCount,
+      }
+    : {
+        schema: 'knolo.reflex.mrs-result/v1',
+        status: 'infeasible',
+        selectedAtomIds: [],
+        tokenCost: null,
+        predictedSuccess: null,
+        threshold: prepared.successThreshold,
+        enumeratedSubsets: prepared.subsetCount,
+        reason: 'No feasible subset in the declared candidate pool.',
+      };
+}
+
+/** Enumerate every feasible subset in the declared finite candidate pool. */
+export function enumerateReflexMRSSubsetsV1(
+  problem: ReflexMRSProblemV1
+): ReflexMRSEnumerationV1 {
+  const prepared = prepareReflexMRSSearch(problem);
+  if (prepared.status === 'search_limit') {
+    return {
+      status: 'search_limit',
+      subsets: [],
+      enumeratedSubsets: 0,
+      reason: prepared.reason,
+    };
+  }
+
+  const subsets: ReflexMRSSubsetV1[] = [];
+  if (!prepared.infeasible) {
+    const {
+      atomIds,
+      subsetCount,
+      forcedIncludeMask,
+      fixedMask,
+      constrainedBits,
+      constrainedRequires,
+      constrainedConflicts,
+      useFastTokenCost,
+      atomTokenCosts,
+      tokenCostMinShift,
+      atomTokenCostScaled,
+      maxTokenCost,
+      logitMinShift,
+      interceptScaled,
+      atomContribScaled,
+      interactionPairMasks,
+      interactionContribScaled,
+      successThreshold,
+    } = prepared;
+    const freeBitsMask = ~fixedMask;
+
+    for (
+      let mask = forcedIncludeMask;
+      mask < subsetCount;
+      mask = (((mask | fixedMask) + 1) & freeBitsMask) | forcedIncludeMask
+    ) {
+      if (
+        !maskSatisfiesRelations(
+          mask,
+          constrainedBits,
+          constrainedRequires,
+          constrainedConflicts
+        )
+      ) {
+        continue;
+      }
+      const tokenCost = computeMaskTokenCost(
+        mask,
+        useFastTokenCost,
+        atomTokenCosts,
+        tokenCostMinShift,
+        atomTokenCostScaled
+      );
+      if (maxTokenCost !== undefined && tokenCost > maxTokenCost) continue;
+      const predictedSuccess = computeMaskPredictedSuccess(
+        mask,
+        interceptScaled,
+        atomContribScaled,
+        interactionPairMasks,
+        interactionContribScaled,
+        logitMinShift
+      );
+      if (
+        !Number.isFinite(predictedSuccess) ||
+        predictedSuccess + Number.EPSILON < successThreshold
+      ) {
+        continue;
+      }
+      subsets.push({
+        selectedAtomIds: maskToAtomIds(mask, atomIds),
+        tokenCost,
+        predictedSuccess,
+      });
+    }
+  }
+  return {
+    status: 'complete',
+    subsets,
+    enumeratedSubsets: prepared.subsetCount,
+  };
 }
 
 function own(value: object, key: string | number): boolean {
@@ -361,6 +761,7 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
 }
 
 const FLOAT64_VIEW = new DataView(new ArrayBuffer(8));
+const UTF8_ENCODER = new TextEncoder();
 
 function bitLength(value: bigint): number {
   let length = 0;
@@ -377,53 +778,57 @@ function bitLength(value: bigint): number {
   return length;
 }
 
+function finiteExactShift(value: number): number {
+  FLOAT64_VIEW.setFloat64(0, value, false);
+  const bits = FLOAT64_VIEW.getBigUint64(0, false);
+  const biasedExp = Number((bits >> 52n) & 0x7ffn);
+  return biasedExp === 0 ? 0 : biasedExp - 1;
+}
+
+function finiteToScaledBigInt(value: number, baseShift: number): bigint {
+  if (value === 0) return 0n;
+  FLOAT64_VIEW.setFloat64(0, value, false);
+  const bits = FLOAT64_VIEW.getBigUint64(0, false);
+  const biasedExp = Number((bits >> 52n) & 0x7ffn);
+  const frac = bits & 0xfffffffffffffn;
+  const mantissa = biasedExp === 0 ? frac : 0x10000000000000n | frac;
+  const shift = biasedExp === 0 ? 0 : biasedExp - 1;
+  const term = mantissa << BigInt(shift - baseShift);
+  return bits >> 63n !== 0n ? -term : term;
+}
+
 /**
- * Sum IEEE-754 binary64 numbers exactly before rounding once to the nearest
- * representable number, preventing intermediate overflow/cancellation to
- * Infinity or NaN.
+ * Round an exact shifted binary64 sum once to the nearest representable
+ * IEEE-754 binary64 number, matching full-precision summation without
+ * intermediate overflow or cancellation to Infinity/NaN.
  */
-function exactSum(values: number[]): number {
-  let total = 0n;
-  let infSign = 0;
-  for (let index = 0; index < values.length; index += 1) {
-    const value = values[index];
-    if (!Number.isFinite(value)) {
-      if (Number.isNaN(value)) return Number.NaN;
-      const sign = value > 0 ? 1 : -1;
-      if (infSign !== 0 && infSign !== sign) return Number.NaN;
-      infSign = sign;
-      continue;
-    }
-    if (value === 0) continue;
-    FLOAT64_VIEW.setFloat64(0, value, false);
-    const bits = FLOAT64_VIEW.getBigUint64(0, false);
-    const biasedExp = Number((bits >> 52n) & 0x7ffn);
-    const frac = bits & 0xfffffffffffffn;
-    const mantissa = biasedExp === 0 ? frac : 0x10000000000000n | frac;
-    const shift = biasedExp === 0 ? 0 : biasedExp - 1;
-    const term = mantissa << BigInt(shift);
-    total = bits >> 63n !== 0n ? total - term : total + term;
-  }
-  if (infSign !== 0) return infSign > 0 ? Infinity : -Infinity;
+function exactScaledBigIntToFloat64(total: bigint, baseShift: number): number {
   if (total === 0n) return 0;
   const negative = total < 0n;
-  const abs = negative ? -total : total;
-  const length = bitLength(abs);
+  const absScaled = negative ? -total : total;
+  const scaledLength = bitLength(absScaled);
+  const length = scaledLength + baseShift;
   if (length <= 53) {
-    const value = Number(abs) * 2 ** -1074;
+    const value = Number(absScaled << BigInt(baseShift)) * 2 ** -1074;
     return negative ? -value : value;
   }
   let drop = length - 53;
-  const dropBig = BigInt(drop);
-  let significand = abs >> dropBig;
-  const remainder = abs & ((1n << dropBig) - 1n);
-  const half = 1n << BigInt(drop - 1);
-  if (remainder > half || (remainder === half && (significand & 1n) === 1n)) {
-    significand += 1n;
-  }
-  if (significand === 0x20000000000000n) {
-    significand >>= 1n;
-    drop += 1;
+  let significand: bigint;
+  if (scaledLength <= 53) {
+    significand = absScaled << BigInt(53 - scaledLength);
+  } else {
+    const dropScaled = scaledLength - 53;
+    const dropBig = BigInt(dropScaled);
+    significand = absScaled >> dropBig;
+    const remainder = absScaled & ((1n << dropBig) - 1n);
+    const half = 1n << BigInt(dropScaled - 1);
+    if (remainder > half || (remainder === half && (significand & 1n) === 1n)) {
+      significand += 1n;
+    }
+    if (significand === 0x20000000000000n) {
+      significand >>= 1n;
+      drop += 1;
+    }
   }
   const biasedExp = drop + 1;
   if (biasedExp >= 2047) return negative ? -Infinity : Infinity;
@@ -442,12 +847,22 @@ function sigmoid(value: number): number {
 }
 
 function compareBytes(left: string, right: string): number {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  const length = Math.min(leftBytes.length, rightBytes.length);
-  for (let index = 0; index < length; index++) {
-    if (leftBytes[index] !== rightBytes[index])
-      return leftBytes[index] - rightBytes[index];
+  const minLen = Math.min(left.length, right.length);
+  for (let index = 0; index < minLen; index += 1) {
+    const leftCode = left.charCodeAt(index);
+    const rightCode = right.charCodeAt(index);
+    if (leftCode >= 0x80 || rightCode >= 0x80) {
+      const leftBytes = UTF8_ENCODER.encode(left);
+      const rightBytes = UTF8_ENCODER.encode(right);
+      const length = Math.min(leftBytes.length, rightBytes.length);
+      for (let byteIndex = 0; byteIndex < length; byteIndex += 1) {
+        if (leftBytes[byteIndex] !== rightBytes[byteIndex]) {
+          return leftBytes[byteIndex] - rightBytes[byteIndex];
+        }
+      }
+      return leftBytes.length - rightBytes.length;
+    }
+    if (leftCode !== rightCode) return leftCode - rightCode;
   }
-  return leftBytes.length - rightBytes.length;
+  return left.length - right.length;
 }
