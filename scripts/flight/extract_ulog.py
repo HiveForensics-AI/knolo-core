@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 
 PINNED_VERSION = "1.2.4"
@@ -86,7 +87,8 @@ def main() -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(args.log, "rb").read()
+    with open(args.log, "rb") as log_handle:
+        raw = log_handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": "pyulog", "version": PINNED_VERSION},
@@ -177,12 +179,17 @@ def changes(dataset, field: str, kind: str, render) -> list[dict]:
         return []
     events = []
     for timestamp, value in pairs:
-        if int(value) < 0:
+        try:
+            int_value = int(value)
+            int_ts = int(timestamp)
+        except (TypeError, ValueError, OverflowError):
             continue
-        fields = render(int(value))
+        if int_value < 0:
+            continue
+        fields = render(int_value)
         if fields is None:
             continue
-        events.append(make_event(kind, int(timestamp), fields))
+        events.append(make_event(kind, int_ts, fields))
     return events
 
 
@@ -197,16 +204,20 @@ def flag_edges(dataset, field: str, rising: str, falling: str, fields: dict) -> 
     events = []
     previous = None
     for timestamp, value in pairs:
-        current = int(value)
+        try:
+            current = int(value)
+            int_ts = int(timestamp)
+        except (TypeError, ValueError, OverflowError):
+            continue
         if previous is None:
             previous = current
             if current != 0:
-                events.append(make_event(rising, int(timestamp), dict(fields)))
+                events.append(make_event(rising, int_ts, dict(fields)))
             continue
         if previous == 0 and current != 0:
-            events.append(make_event(rising, int(timestamp), dict(fields)))
+            events.append(make_event(rising, int_ts, dict(fields)))
         elif previous != 0 and current == 0:
-            events.append(make_event(falling, int(timestamp), dict(fields)))
+            events.append(make_event(falling, int_ts, dict(fields)))
         previous = current
     return events
 
@@ -222,11 +233,14 @@ def battery_changes(dataset) -> list[dict]:
     for stamp, value in zip(stamps, remaining):
         try:
             level = float(value)
-        except (TypeError, ValueError):
+            int_stamp = int(stamp)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(level):
             continue
         now = level < 0.2
         if now and not below:
-            events.append(make_event("battery-threshold", int(stamp), {"level": "low"}))
+            events.append(make_event("battery-threshold", int_stamp, {"level": "low"}))
         below = now
     return events
 
@@ -289,13 +303,15 @@ def render_text(event: dict) -> str:
 
 
 def token_of(field: str) -> str:
+    if not isinstance(field, str):
+        return "failsafe"
     cleaned = "".join(char if char.isalnum() or char in "._-" else "-" for char in field)
     cleaned = cleaned.strip("-._") or "failsafe"
     return cleaned[:64]
 
 
 def token_ok(value: str) -> bool:
-    if not value or len(value) > 64:
+    if not isinstance(value, str) or not value or len(value) > 64:
         return False
     return value[0].isalnum() and all(char.isalnum() or char in "._-" for char in value)
 
