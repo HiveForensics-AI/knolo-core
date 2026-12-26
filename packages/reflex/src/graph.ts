@@ -30,6 +30,73 @@ const arrayBufferDetached = Object.getOwnPropertyDescriptor(
   'detached'
 )?.get;
 
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try {
+    DATE_GET_TIME.call(value);
+    return false;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return false;
+  } catch {}
+  if (MAP_SIZE) {
+    try {
+      MAP_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (SET_SIZE) {
+    try {
+      SET_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
 type SnappedMeta = {
   reflex_role?: unknown;
   reflex_namespace?: unknown;
@@ -54,7 +121,7 @@ export function validateReflexLogicalGraphV1(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+  if (!isPlainRecord(manifest)) {
     throw new Error('Reflex manifest must be an object with ID arrays.');
   }
   const atomIds = snapshotIdArray(ownField(manifest, 'atomIds'), 'atom');
@@ -74,11 +141,7 @@ export function validateReflexLogicalGraphV1(
       throw new Error('Reflex objects must be a dense array of objects.');
     }
     const rawObject = objects[index];
-    if (
-      !rawObject ||
-      typeof rawObject !== 'object' ||
-      Array.isArray(rawObject)
-    ) {
+    if (!isPlainRecord(rawObject)) {
       throw new Error('Reflex objects must be a dense array of objects.');
     }
     const id = ownField(rawObject, 'id');
@@ -97,16 +160,15 @@ export function validateReflexLogicalGraphV1(
       bytesValid = bytes !== null;
     }
     const rawMeta = ownField(rawObject, 'meta');
-    const meta: SnappedMeta | null =
-      rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
-        ? {
-            reflex_role: ownField(rawMeta, 'reflex_role'),
-            reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
-            reflex_type: ownField(rawMeta, 'reflex_type'),
-            reflex_schema: ownField(rawMeta, 'reflex_schema'),
-            reflex_atom: ownField(rawMeta, 'reflex_atom'),
-          }
-        : null;
+    const meta: SnappedMeta | null = isPlainRecord(rawMeta)
+      ? {
+          reflex_role: ownField(rawMeta, 'reflex_role'),
+          reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
+          reflex_type: ownField(rawMeta, 'reflex_type'),
+          reflex_schema: ownField(rawMeta, 'reflex_schema'),
+          reflex_atom: ownField(rawMeta, 'reflex_atom'),
+        }
+      : null;
     byId.set(id, { id, kind, bytes, bytesValid, meta });
   }
   const manifestSourceIds = new Set(sourceIds);
