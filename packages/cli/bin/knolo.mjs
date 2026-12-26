@@ -1862,9 +1862,10 @@ function parseScalar(value) {
 
 function parseSimpleYaml(content) {
   const rawLines = content
+    .replace(/^\uFEFF/, '')
     .split(/\n/)
     .map((line) => line.replace(/\r$/, '').replace(/\t/g, '  '));
-  const lines = rawLines.map((line) => line.replace(/\s+#.*$/, ''));
+  const lines = rawLines.map((line) => line.replace(/(?:^|\s+)#.*$/, ''));
 
   const root = {};
   const stack = [{ indent: -1, value: root }];
@@ -1992,7 +1993,7 @@ function parseSimpleYaml(content) {
 
 function parseAgentFileContent(content, filePath) {
   const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.json') return JSON.parse(content);
+  if (ext === '.json') return JSON.parse(content.replace(/^\uFEFF/, ''));
   if (ext === '.yaml' || ext === '.yml') return parseSimpleYaml(content);
   throw createError(`Unsupported agent file extension: ${filePath}`);
 }
