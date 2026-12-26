@@ -202,8 +202,9 @@ Successful installs are cached by SHA-256 and recorded in
 `--force`; digest and artifact validation cannot be bypassed.
 
 `knolo outdated` compares those pins with the registry and reports a newer
-version. It uses the registry recorded in the lockfile. It does not download
-bytes or change the lockfile.
+version. It checks up to four packs at a time against the registry recorded in
+the lockfile and lists results by pack name. It does not download pack bytes
+or change the lockfile.
 
 ```bash
 knolo outdated
