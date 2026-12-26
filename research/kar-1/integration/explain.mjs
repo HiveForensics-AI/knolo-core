@@ -26,12 +26,18 @@ function requirementHits(admissions, evidenceId) {
       hits.push({ frontier: admission.frontier, requirement });
     }
   }
-  hits.sort((left, right) => compareText(left.frontier, right.frontier) || compareText(left.requirement, right.requirement));
+  hits.sort(
+    (left, right) =>
+      compareText(left.frontier, right.frontier) ||
+      compareText(left.requirement, right.requirement)
+  );
   return hits;
 }
 
 function applicableEvidence(admissions, evidenceId) {
-  const rows = admissions.filter((admission) => admission.evidenceId === evidenceId);
+  const rows = admissions.filter(
+    (admission) => admission.evidenceId === evidenceId
+  );
   if (rows.length === 0) return null;
   return rows.some((admission) => admission.applicable);
 }
@@ -41,15 +47,39 @@ function applicableEvidence(admissions, evidenceId) {
  * `envelope` is a Knolo integration result or a bare KarResult.
  */
 export function explainKarResult(envelope, context) {
-  const kar = envelope.kar ?? envelope;
-  const plan = context.plan;
-  const graph = context.graph;
-  const query = context.query;
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    throw new TypeError('KAR result envelope must be an object.');
+  }
+  if (!context || typeof context !== 'object' || Array.isArray(context)) {
+    throw new TypeError('KAR explain context must be an object.');
+  }
+  const kar =
+    Object.prototype.hasOwnProperty.call(envelope, 'kar') &&
+    envelope.kar &&
+    typeof envelope.kar === 'object' &&
+    !Array.isArray(envelope.kar)
+      ? envelope.kar
+      : envelope;
+  const plan = Object.prototype.hasOwnProperty.call(context, 'plan')
+    ? context.plan
+    : undefined;
+  const graph = Object.prototype.hasOwnProperty.call(context, 'graph')
+    ? context.graph
+    : undefined;
+  const query = Object.prototype.hasOwnProperty.call(context, 'query')
+    ? context.query
+    : undefined;
   const admissions = admissionsFor(graph, plan, query);
   const selected = new Set(kar.evidenceIds ?? []);
-  const choiceById = new Map((kar.choices ?? []).map((choice) => [choice.evidenceId, choice]));
+  const choiceById = new Map(
+    (kar.choices ?? []).map((choice) => [choice.evidenceId, choice])
+  );
   const witnesses = [...(kar.witnesses ?? [])].sort((left, right) => {
-    return compareText(left.frontier, right.frontier) || compareText(left.evidenceId, right.evidenceId) || compareText(left.anchorId ?? '', right.anchorId ?? '');
+    return (
+      compareText(left.frontier, right.frontier) ||
+      compareText(left.evidenceId, right.evidenceId) ||
+      compareText(left.anchorId ?? '', right.anchorId ?? '')
+    );
   });
 
   const evidence = [];
@@ -59,7 +89,9 @@ export function explainKarResult(envelope, context) {
     if (seen.has(key)) continue;
     seen.add(key);
     const choice = choiceById.get(witness.evidenceId);
-    const relations = (witness.path ?? []).filter((step) => step.relation).map((step) => step.relation);
+    const relations = (witness.path ?? [])
+      .filter((step) => step.relation)
+      .map((step) => step.relation);
     evidence.push({
       evidenceId: witness.evidenceId,
       frontier: witness.frontier,
@@ -67,7 +99,9 @@ export function explainKarResult(envelope, context) {
       anchorId: witness.anchorId,
       relations,
       applicable: applicableEvidence(admissions, witness.evidenceId),
-      requirements: requirementHits(admissions, witness.evidenceId).filter((hit) => hit.frontier === witness.frontier),
+      requirements: requirementHits(admissions, witness.evidenceId).filter(
+        (hit) => hit.frontier === witness.frontier
+      ),
       satisfiedFrontiers: choice?.frontiers ?? [],
     });
   }
@@ -77,7 +111,8 @@ export function explainKarResult(envelope, context) {
     .map((row) => ({
       evidenceId: row.evidenceId,
       frontier: row.frontier,
-      reason: 'minimum-cover left this frontier member out because a smaller or lexicographically earlier set already met the floors',
+      reason:
+        'minimum-cover left this frontier member out because a smaller or lexicographically earlier set already met the floors',
     }));
 
   const coverage = kar.decision?.coverage ?? {};
@@ -86,17 +121,28 @@ export function explainKarResult(envelope, context) {
     return pair && pair.required > 0 && pair.covered < pair.required;
   });
 
-  const abstention = kar.status === 'SATISFIED' ? null : {
-    status: kar.status,
-    evidenceIds: kar.evidenceIds ?? [],
-    unmet,
-    reason: abstentionReason(kar.status, unmet, kar.frontiers, kar.evidenceIds ?? []),
-  };
+  const abstention =
+    kar.status === 'SATISFIED'
+      ? null
+      : {
+          status: kar.status,
+          evidenceIds: kar.evidenceIds ?? [],
+          unmet,
+          reason: abstentionReason(
+            kar.status,
+            unmet,
+            kar.frontiers,
+            kar.evidenceIds ?? []
+          ),
+        };
 
   const lines = [];
   lines.push(`status ${kar.status}`);
   if (plan?.anchor?.mode === 'supplied') {
-    const witness = [...(plan.anchor.witness ?? [])].map((row) => `${row.nodeId}${row.queryTerm ? `:${row.queryTerm}` : ''}`).sort().join(',');
+    const witness = [...(plan.anchor.witness ?? [])]
+      .map((row) => `${row.nodeId}${row.queryTerm ? `:${row.queryTerm}` : ''}`)
+      .sort()
+      .join(',');
     lines.push(`grounding supplied ${witness}`);
   } else if (plan?.anchor?.mode === 'recompute') {
     lines.push(`grounding recompute ${plan.anchor.procedure}`);
@@ -116,12 +162,24 @@ export function explainKarResult(envelope, context) {
         `relations ${row.relations.join(',') || 'none'}`,
         `applicable ${row.applicable === null ? 'unknown' : row.applicable}`,
         `requirements ${row.requirements.map((hit) => hit.requirement).join(',') || 'none'}`,
-      ].join(' | '),
+      ].join(' | ')
     );
   }
-  for (const row of unnecessary) lines.push(`unnecessary ${row.evidenceId} ${row.frontier} ${row.reason}`);
+  for (const row of unnecessary)
+    lines.push(`unnecessary ${row.evidenceId} ${row.frontier} ${row.reason}`);
   if (abstention) lines.push(`abstention ${abstention.reason}`);
-  for (const name of ['knowledgeRoot', 'semanticRoot', 'queryRoot', 'planRoot', 'anchorRoot', 'frontierRoot', 'frontierWitnessRoot', 'evidenceSetRoot', 'decisionRoot', 'karRoot']) {
+  for (const name of [
+    'knowledgeRoot',
+    'semanticRoot',
+    'queryRoot',
+    'planRoot',
+    'anchorRoot',
+    'frontierRoot',
+    'frontierWitnessRoot',
+    'evidenceSetRoot',
+    'decisionRoot',
+    'karRoot',
+  ]) {
     if (kar.roots?.[name]) lines.push(`root ${name} ${kar.roots[name]}`);
   }
 
@@ -139,14 +197,21 @@ export function explainKarResult(envelope, context) {
 function abstentionReason(status, unmet, frontiers, evidenceIds) {
   if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS') {
     const which = unmet.length > 0 ? unmet.join(',') : 'requirements';
-    const populated = FRONTIERS.filter((frontier) => (frontiers?.[frontier] ?? []).length > 0);
+    const populated = FRONTIERS.filter(
+      (frontier) => (frontiers?.[frontier] ?? []).length > 0
+    );
     return `unsatisfied ${which}; returned evidence count ${evidenceIds.length}; populated frontiers ${populated.join(',') || 'none'}; no top-k fallback`;
   }
-  if (status === 'GRAPH_NOT_BOUND') return 'the committed evidence graph is not bound to this knowledge image';
-  if (status === 'ANCHOR_REJECTED') return 'the supplied anchor names a node outside the committed graph';
-  if (status === 'CLOSURE_BOUND_EXCEEDED') return 'closure exceeded a plan resource bound and the frontiers were emptied';
-  if (status === 'SEARCH_BOUND_EXCEEDED') return 'exact cover exceeded maxCoverVisits before a minimum set was proven';
+  if (status === 'GRAPH_NOT_BOUND')
+    return 'the committed evidence graph is not bound to this knowledge image';
+  if (status === 'ANCHOR_REJECTED')
+    return 'the supplied anchor names a node outside the committed graph';
+  if (status === 'CLOSURE_BOUND_EXCEEDED')
+    return 'closure exceeded a plan resource bound and the frontiers were emptied';
+  if (status === 'SEARCH_BOUND_EXCEEDED')
+    return 'exact cover exceeded maxCoverVisits before a minimum set was proven';
   if (status === 'PLAN_INVALID') return 'the plan is not a valid KAR plan';
-  if (status === 'GRAPH_INVALID') return 'the image or committed evidence graph is not valid';
+  if (status === 'GRAPH_INVALID')
+    return 'the image or committed evidence graph is not valid';
   return status;
 }
