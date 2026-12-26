@@ -108,14 +108,23 @@ export const SEED_STOP = new Set([
   'that', 'with', 'from', 'this', 'under', 'when', 'only', 'same', 'text', 'copy', 'into', 'than', 'then',
   'them', 'they', 'have', 'been', 'were', 'will', 'would', 'could', 'should', 'about', 'after', 'before',
   'there', 'their', 'which', 'where', 'while', 'must', 'shall', 'days', 'upon', 'such', 'other', 'also',
-  'over', 'into', 'does', 'each', 'very', 'more', 'most', 'some', 'than', 'what', 'your', 'ours', 'itself',
+  'over', 'does', 'each', 'very', 'more', 'most', 'some', 'what', 'your', 'ours', 'itself',
   'cannot', 'until', 'unless', 'except', 'effective', 'during', 'within', 'without', 'across', 'throughout',
 ]);
 
-export const RELATIONS = [
+export const RELATIONS = Object.freeze([
   'supports', 'contradicts', 'qualifies', 'excepts', 'overrides', 'supersedes', 'applies_to',
   'valid_before', 'valid_after', 'requires', 'permits', 'prohibits', 'equivalent',
-];
+]);
+
+Object.freeze(CONCEPTS);
+for (const entry of Object.values(CONCEPTS)) {
+  Object.freeze(entry.phrases);
+  Object.freeze(entry.aliases);
+  Object.freeze(entry);
+}
+Object.freeze(CUE_PHRASES);
+Object.freeze(NEGATION_PREFIXES);
 
 const CONCEPT_PRIORITY = ['terminate', 'supersede', 'require', 'permit', 'prohibit'];
 
