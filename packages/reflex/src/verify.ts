@@ -46,7 +46,9 @@ export function verifyReflexImageV1(
     throw new Error('Reflex image input must be a Uint8Array or ArrayBuffer.');
   }
   if (!isPlainLimitsRecord(limits)) {
-    throw new Error('Invalid Reflex verification limits.');
+    throw new Error(
+      'Invalid Reflex verification limits. limits must be a plain object.'
+    );
   }
   const limitRecord = limits as Record<string, unknown>;
   for (const key of Object.keys(limitRecord)) {
@@ -82,32 +84,47 @@ export function verifyReflexImageV1(
   const reader = openKnowledgeImageV5(input);
   const image = reader.materialize();
   if (image.objects.length > maxObjects)
-    throw new Error('Reflex object limit exceeded.');
-  if (image.objects.some((object) => object.bytes.length > maxObjectBytes)) {
-    throw new Error('Reflex object byte limit exceeded.');
+    throw new Error(
+      `Reflex object limit exceeded. Found ${image.objects.length} objects (limit ${maxObjects}).`
+    );
+  const oversized = image.objects.find(
+    (object) => object.bytes.length > maxObjectBytes
+  );
+  if (oversized) {
+    throw new Error(
+      `Reflex object byte limit exceeded. Object ${shownId(oversized.id)} is ${oversized.bytes.length} bytes (limit ${maxObjectBytes}).`
+    );
   }
   const objectIds = new Set(image.objects.map((object) => object.id));
   const manifests = image.objects.filter(
     (object) => ownMeta(object, 'reflex_role') === 'manifest'
   );
   if (manifests.length !== 1)
-    throw new Error('Reflex image must contain exactly one manifest.');
+    throw new Error(
+      `Reflex image must contain exactly one manifest. Found ${manifests.length} manifests.`
+    );
   const manifestObject = manifests[0];
   if (manifestObject.kind !== 'metadata')
-    throw new Error('Reflex manifest object has an invalid kind.');
+    throw new Error(
+      `Reflex manifest object has an invalid kind. Manifest ${shownId(manifestObject.id)} has kind "${shownId(manifestObject.kind)}" (expected "metadata").`
+    );
   const manifestSchema = ownMeta(manifestObject, 'reflex_schema');
   if (
     manifestSchema !== undefined &&
     manifestSchema !== REFLEX_SCHEMA_VERSIONS.manifest
   ) {
-    throw new Error('Reflex manifest schema metadata mismatch.');
+    throw new Error(
+      `Reflex manifest schema metadata mismatch. Expected "${REFLEX_SCHEMA_VERSIONS.manifest}".`
+    );
   }
   const manifestNamespace = ownMeta(manifestObject, 'reflex_namespace');
   if (
     manifestNamespace !== undefined &&
     (typeof manifestNamespace !== 'string' || !manifestNamespace.trim())
   ) {
-    throw new Error('Reflex manifest namespace metadata is invalid.');
+    throw new Error(
+      'Reflex manifest namespace metadata is invalid. reflex_namespace must be a non-empty string.'
+    );
   }
   const manifestValue = decodeCanonicalCbor(manifestObject.bytes);
   validateReflexManifestV1(manifestValue);
@@ -275,44 +292,60 @@ function resolveLimit(value: unknown, fallback: number, name: string): number {
   return value;
 }
 
+function shownId(value: unknown): string {
+  return typeof value === 'string' && /^[\w@.:/+-]{1,100}$/.test(value)
+    ? value
+    : '(unprintable)';
+}
+
 function validateObjectRoles(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
   const byId = new Map(objects.map((object) => [object.id, object]));
-  for (const id of manifest.atomIds) {
+  for (let i = 0; i < manifest.atomIds.length; i += 1) {
+    const id = manifest.atomIds[i];
     const object = byId.get(id);
     if (
       object?.kind !== 'metadata' ||
       ownMeta(object, 'reflex_role') !== 'atom'
     )
-      throw new Error('Reflex atom reference has an invalid object role.');
+      throw new Error(
+        `Reflex atom reference has an invalid object role. manifest.atomIds[${i}] (${shownId(id)}) must have kind "metadata" and reflex_role "atom".`
+      );
   }
-  for (const id of manifest.bundleIds) {
+  for (let i = 0; i < manifest.bundleIds.length; i += 1) {
+    const id = manifest.bundleIds[i];
     const object = byId.get(id);
     if (
       object?.kind !== 'metadata' ||
       ownMeta(object, 'reflex_role') !== 'bundle'
     )
-      throw new Error('Reflex bundle reference has an invalid object role.');
+      throw new Error(
+        `Reflex bundle reference has an invalid object role. manifest.bundleIds[${i}] (${shownId(id)}) must have kind "metadata" and reflex_role "bundle".`
+      );
   }
-  for (const id of manifest.projectionIds) {
+  for (let i = 0; i < manifest.projectionIds.length; i += 1) {
+    const id = manifest.projectionIds[i];
     const object = byId.get(id);
     if (
       object?.kind !== 'chunk' ||
       ownMeta(object, 'reflex_role') !== 'projection'
     )
       throw new Error(
-        'Reflex projection reference has an invalid object role.'
+        `Reflex projection reference has an invalid object role. manifest.projectionIds[${i}] (${shownId(id)}) must have kind "chunk" and reflex_role "projection".`
       );
   }
-  for (const id of manifest.sourceIds) {
+  for (let i = 0; i < manifest.sourceIds.length; i += 1) {
+    const id = manifest.sourceIds[i];
     const object = byId.get(id);
     if (
       object?.kind !== 'source' ||
       ownMeta(object, 'reflex_role') !== 'evidence'
     )
-      throw new Error('Reflex source reference has an invalid object role.');
+      throw new Error(
+        `Reflex source reference has an invalid object role. manifest.sourceIds[${i}] (${shownId(id)}) must have kind "source" and reflex_role "evidence".`
+      );
   }
 }
 
@@ -327,16 +360,24 @@ function validateDeclaredReflexObjects(
   for (const object of objects) {
     const role = ownMeta(object, 'reflex_role');
     if (role === 'atom' && !atomIds.has(object.id)) {
-      throw new Error('Reflex image contains an undeclared atom object.');
+      throw new Error(
+        `Reflex image contains an undeclared atom object. Object ${shownId(object.id)} is not listed in manifest.atomIds.`
+      );
     }
     if (role === 'bundle' && !bundleIds.has(object.id)) {
-      throw new Error('Reflex image contains an undeclared bundle object.');
+      throw new Error(
+        `Reflex image contains an undeclared bundle object. Object ${shownId(object.id)} is not listed in manifest.bundleIds.`
+      );
     }
     if (role === 'projection' && !projectionIds.has(object.id)) {
-      throw new Error('Reflex image contains an undeclared projection object.');
+      throw new Error(
+        `Reflex image contains an undeclared projection object. Object ${shownId(object.id)} is not listed in manifest.projectionIds.`
+      );
     }
     if (role === 'evidence' && !sourceIds.has(object.id)) {
-      throw new Error('Reflex image contains an undeclared evidence object.');
+      throw new Error(
+        `Reflex image contains an undeclared evidence object. Object ${shownId(object.id)} is not listed in manifest.sourceIds.`
+      );
     }
   }
 }
@@ -350,29 +391,43 @@ function validateReferences(
   maxProjections: number
 ): void {
   if (manifest.atomIds.length > maxAtoms)
-    throw new Error('Reflex atom limit exceeded.');
+    throw new Error(
+      `Reflex atom limit exceeded. Found ${manifest.atomIds.length} atoms (limit ${maxAtoms}).`
+    );
   if (manifest.bundleIds.length > maxBundles)
-    throw new Error('Reflex bundle limit exceeded.');
+    throw new Error(
+      `Reflex bundle limit exceeded. Found ${manifest.bundleIds.length} bundles (limit ${maxBundles}).`
+    );
   if (manifest.projectionIds.length > maxProjections)
-    throw new Error('Reflex projection limit exceeded.');
-  const allReferences = [
-    ...manifest.atomIds,
-    ...manifest.bundleIds,
-    ...manifest.projectionIds,
-    ...manifest.sourceIds,
-    ...manifest.profileIds,
-    ...manifest.evaluationIds,
+    throw new Error(
+      `Reflex projection limit exceeded. Found ${manifest.projectionIds.length} projections (limit ${maxProjections}).`
+    );
+  const referenceLists: Array<[string, readonly string[]]> = [
+    ['atomIds', manifest.atomIds],
+    ['bundleIds', manifest.bundleIds],
+    ['projectionIds', manifest.projectionIds],
+    ['sourceIds', manifest.sourceIds],
+    ['profileIds', manifest.profileIds],
+    ['evaluationIds', manifest.evaluationIds],
   ];
-  if (allReferences.some((id) => !objectIds.has(id))) {
-    throw new Error('Reflex manifest contains a dangling object reference.');
+  for (const [field, ids] of referenceLists) {
+    for (let i = 0; i < ids.length; i += 1) {
+      if (!objectIds.has(ids[i])) {
+        throw new Error(
+          `Reflex manifest contains a dangling object reference. manifest.${field}[${i}] (${shownId(ids[i])}) is not in the image.`
+        );
+      }
+    }
   }
   const seen = new Set<string>([manifestId]);
-  for (const id of allReferences) {
-    if (seen.has(id)) {
-      throw new Error(
-        'Reflex manifest contains overlapping object references.'
-      );
+  for (const [field, ids] of referenceLists) {
+    for (let i = 0; i < ids.length; i += 1) {
+      if (seen.has(ids[i])) {
+        throw new Error(
+          `Reflex manifest contains overlapping object references. manifest.${field}[${i}] (${shownId(ids[i])}) is referenced more than once.`
+        );
+      }
+      seen.add(ids[i]);
     }
-    seen.add(id);
   }
 }
