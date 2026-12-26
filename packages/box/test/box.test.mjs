@@ -335,6 +335,131 @@ function run(args) {
   });
 }
 
+test('captions makes a WebVTT quote searchable at its own timestamps only on request', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { config, grok, output } = await writeComputer(home);
+  const input = path.join(grok, 'notes', 'edit.VTT');
+  const out = path.join(grok, 'notes', 'edit.md');
+  const vtt = [
+    '\uFEFFWEBVTT hidden heading',
+    'Language: ja',
+    '',
+    'NOTE internal',
+    'PrivateEditorNote',
+    '',
+    'STYLE',
+    '::cue { color: red }',
+    '',
+    'REGION',
+    'id:ignored',
+    '',
+    'unpublished-id',
+    '00:01.100 --> 00:02.200 align:start',
+    'FirstLineOnly',
+    '',
+    '00:00:02.100 --> 00:00:04.510',
+    'FindThisCaption  こんにちは',
+    '# keep in this cue',
+    '~~~',
+    'LastWords',
+  ].join('\r\n');
+  await writeFile(input, vtt);
+  await buildBox(config);
+  assert.doesNotMatch(await indexedText(output), /FindThisCaption/);
+  const args = [binPath, 'captions', input, '--out', out];
+  const made = await run(args);
+  assert.equal(made.code, 0, made.stderr);
+  assert.deepEqual(JSON.parse(made.stdout), { cues: 2 });
+  const md = await readFile(out, 'utf8');
+  assert.doesNotMatch(
+    md,
+    /PrivateEditorNote|hidden heading|unpublished-id|color: red|ignored|align:start/
+  );
+  assert.match(md, /こんにちは/);
+  assert.equal((await run(args)).code, 1);
+  assert.equal(await readFile(out, 'utf8'), md);
+  await buildBox(config);
+  const service = await openService(output);
+  const result = await service.search(
+    { query: 'FindThisCaption', imageIds: ['files'], limit: 3 },
+    { agentId: 'box' }
+  );
+  const hit = result.hits.find((h) => h.excerpt.includes('FindThisCaption'));
+  assert.ok(hit);
+  assert.ok(result.receipts.some((r) => r.receiptId === hit.receiptId));
+  assert.match(hit.excerpt, /edit\.md/);
+  assert.match(hit.excerpt, /00:00:02\.100 .+ 00:00:04\.510/);
+  assert.match(hit.excerpt, /VTT lines 17-21/);
+  assert.match(hit.excerpt, /LastWords/);
+  assert.doesNotMatch(hit.excerpt, /FirstLineOnly|PrivateEditorNote/);
+});
+
+test('captions validates the whole track before creating a file', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const input = path.join(home, 'clip.vtt');
+  const out = path.join(home, 'clip.md');
+  const runCaption = () => run([binPath, 'captions', input, '--out', out]);
+  const start = 'WEBVTT\n\n00:01.000 --> 00:02.000\nUnpublishedLine\n\n';
+  for (const bad of [
+    '00:01.000 --> 00:02.000\nmissing header',
+    start + '00:03.000 --> 00:02.000\nbackwards',
+    start + '00:00.999 --> 00:02.000\nunsorted',
+    start + '00:60.000 --> 01:03.000\nbad seconds',
+    start + 'bad block',
+    start +
+      '00:10.000 --> 00:11.000\nmissing blank\n00:12.000 --> 00:13.000\nnext',
+    'WEBVTT\n\nNOTE no caption',
+    Buffer.concat([Buffer.from(start), Buffer.from([0xff])]),
+    'x'.repeat(256 * 1024 + 1),
+    start + '00:03.000 --> 00:04.000\n' + 'line\n'.repeat(80),
+  ]) {
+    await writeFile(input, bad);
+    const r = await runCaption();
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /BOX_CONFIG/);
+    assert.equal(r.stdout, '');
+    assert.doesNotMatch(r.stderr, /UnpublishedLine/);
+    await assert.rejects(stat(out), { code: 'ENOENT' });
+  }
+  await writeFile(
+    input,
+    start + '00:03.000 --> 00:04.000\n-----BEGIN PRIVATE KEY-----'
+  );
+  const r = await runCaption();
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /BOX_SECRET/);
+  await assert.rejects(stat(out), { code: 'ENOENT' });
+});
+
+test('captions respects output limits, paths and cue window boundaries', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, 'class.vtt');
+  const out = path.join(home, 'class.md');
+  const render = (target) => run([binPath, 'captions', file, '--out', target]);
+  await writeFile(
+    file,
+    'WEBVTT\n\n' + '00:00.000 --> 00:01.000\n字\n\n'.repeat(4800)
+  );
+  const tooLarge = await render(out);
+  assert.match(tooLarge.stderr, /Markdown exceeds/);
+  await assert.rejects(stat(out), { code: 'ENOENT' });
+  await writeFile(
+    file,
+    'WEBVTT\n\n123:01:09.002 --> 123:02:10.003\n' +
+      'line\n'.repeat(77) +
+      '<v Alice>boundary'
+  );
+  assert.equal((await render(path.join(home, 'MEMORY.md'))).code, 1);
+  assert.equal((await render(path.join(home, 'class.txt'))).code, 1);
+  assert.equal((await render(out)).code, 0);
+  const md = await readFile(out, 'utf8');
+  assert.match(md, /123:01:09\.002/);
+  assert.match(md, /    <v Alice>boundary\n$/);
+});
+
 test('indexes Grok files and keeps secrets out of every image', async () => {
   const home = await tempHome();
   try {

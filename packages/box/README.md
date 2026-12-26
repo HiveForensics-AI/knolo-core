@@ -32,6 +32,32 @@ The builder refuses the build before it writes a new image when kept text contai
 
 Each chunk starts with `source` and `locator`, plus `when` and `agent` when the source has them. Search excerpts include that header. `locator` is `lines N-M` or `turn N`. `knolo_search` matches whole words and can label a hit `partial`. EQL `SEARCH` still matches every term as a substring. A search receipt records `caller.agentId`, `hitCount`, and `durationMs`. `agentId` comes from `box.config.json` when that field is set, otherwise from `KNOLO_BOX_AGENT_ID`, and otherwise it is `box`. `sessionId` uses the config field, then `KNOLO_BOX_SESSION_ID`. When `sessionId` is unset, the MCP client name remains the session fallback. The client name does not become the agent id. Tool arguments cannot set either value. One shared server process cannot see a different session id per chat. The rules and the stopword list are in [the box doc](../../docs/box/README.md).
 
+## Search a video by its captions
+
+For a track you have permission to index, make a Markdown copy in an existing
+`files` root. For example, with `notes` in your `files` roots, run
+
+```sh
+knolo-box captions lesson.vtt --out notes/lesson.md
+knolo-box build --config box.json
+```
+
+The first command creates a new file and prints the cue count. The second
+indexes each cue as a section. A search hit for a spoken phrase can now show
+`Cue 2 | 00:00:02.100 → 00:00:04.510 | VTT lines 17-21`. Use those timestamps
+on the track's own clock. The usual `locator` refers to the Markdown copy.
+
+Only the named UTF-8 WebVTT track is read. Cue text (including inline tags)
+is kept literally. Header metadata, comments, cue IDs, positioning settings,
+styles and regions are omitted. Cues may overlap and must start in time order.
+Both files must fit the 256 KiB file limit. Each cue has room for 78 text
+lines. Split longer tracks or cues first. Existing destinations are protected.
+
+This is a one-time conversion. Box continues to ignore `.vtt` files during
+builds. **Only convert captions you can share with readers of the files
+scope.** Review the copy before building. Files in this scope are included
+by default in `knolo-box export`.
+
 ## Files
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).

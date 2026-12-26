@@ -8,6 +8,7 @@ import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
+import { importCaptions } from './captions.js';
 
 export async function main(
   argv: readonly string[],
@@ -19,9 +20,14 @@ export async function main(
     console.error(
       'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
+    console.error('knolo-box captions <track.vtt> --out <new-file.md>');
     return command ? 0 : 1;
   }
   try {
+    if (command === 'captions') {
+      console.log(JSON.stringify(await importCaptions(argv.slice(1))));
+      return 0;
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
