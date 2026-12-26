@@ -60,6 +60,7 @@ async function runAction(inputs, label) {
       INPUTS_JSON: JSON.stringify(inputs),
     },
   });
+  assert.ifError(proc.error);
   const outputRaw = await readFile(outputFile, 'utf8');
   const outputs = Object.fromEntries(
     outputRaw
@@ -142,6 +143,7 @@ try {
     [cliBin, 'receipt', 'cite', bundleRel, '--pack', imageRel],
     { cwd: repoRoot, encoding: 'utf8' }
   );
+  assert.ifError(cited.error);
   assert.equal(
     cited.status,
     0,
