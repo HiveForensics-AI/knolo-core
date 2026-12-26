@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { binCandidates } from '../bin/setup.mjs';
+import { binCandidates, findOnPath, resolveGrokHome, runKnoloSetup } from '../bin/setup.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -500,4 +500,99 @@ exit 0
   assert.match(lines[0], /^init /);
   assert.match(lines[1], /^build --config /);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('setup findOnPath unquotes Windows PATH entries and runKnoloSetup resolves Path/PathExt case-insensitively', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    const spacedBin = path.join(root, 'Program Files', 'knolo bin');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(spacedBin, { recursive: true });
+    const shim = path.join(spacedBin, 'knolo-box.CMD');
+    writeFileSync(shim, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform !== 'win32') chmodSync(shim, 0o755);
+
+    const found = await findOnPath('knolo-box', `"${spacedBin}";C:\\missing\\dir`, {
+      platform: 'win32',
+      pathExt: '.CMD',
+    });
+    assert.equal(found, shim);
+
+    const spawned = [];
+    const errors = [];
+    const result = await runKnoloSetup(['--registry', 'https://hub.example.test'], {
+      env: { Path: `"${spacedBin}"`, PathExt: '.CMD' },
+      homeDir: home,
+      platform: 'win32',
+      spawnImpl: async (cmd, args) => {
+        spawned.push({ cmd, args });
+        return 0;
+      },
+      print: () => {},
+      printError: (line) => errors.push(line),
+    });
+    assert.equal(result.built, true);
+    assert.equal(spawned.length, 2);
+    assert.equal(spawned[0].cmd, shim);
+    assert.equal(spawned[0].args[0], 'init');
+    assert.equal(spawned[1].args[0], 'build');
+    assert.equal(
+      errors.some((line) => /knolo-box is not on PATH/.test(line)),
+      false
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('setup expands Windows backslash tilde paths in GROK_HOME and existing box config', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    const customGrok = path.join(home, 'custom', 'grok');
+    const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+    const bin = path.join(root, 'bin');
+    mkdirSync(customGrok, { recursive: true });
+    mkdirSync(path.dirname(configPath), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+
+    assert.equal(
+      resolveGrokHome({ GROK_HOME: '~\\custom\\grok' }, home),
+      path.resolve(customGrok)
+    );
+
+    // Existing config storing Windows tilde hub path should be recognized without forcing --merge.
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        scopes: {
+          skills: {
+            roots: ['~\\.knolo\\skills'],
+          },
+        },
+      })
+    );
+    const shim = path.join(bin, 'knolo-box.CMD');
+    writeFileSync(shim, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform !== 'win32') chmodSync(shim, 0o755);
+
+    const spawned = [];
+    const result = await runKnoloSetup(['--registry', 'https://hub.example.test'], {
+      env: { Path: bin, PathExt: '.CMD' },
+      homeDir: home,
+      platform: 'win32',
+      spawnImpl: async (cmd, args) => {
+        spawned.push({ cmd, args });
+        return 0;
+      },
+      print: () => {},
+      printError: () => {},
+    });
+    assert.equal(result.built, true);
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].args[0], 'build');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
