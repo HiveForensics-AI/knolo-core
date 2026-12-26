@@ -1,5 +1,5 @@
 import { canonicalize } from '../canonicalize.js';
-import type { EvidenceCatalog } from './catalog.js';
+import type { EvidenceCatalog, EvidenceObject } from './catalog.js';
 import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import {
   CEG_MODEL_PROPOSALS_FORMAT,
@@ -56,6 +56,7 @@ export function validateModelProposals(input: {
     return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   }
   const vocabulary = new Set(input.domainPack?.relations ?? []);
+  const objectsById = input.catalog ? indexCatalogObjects(input.catalog) : undefined;
   const knownConcepts = new Set<string>();
   const proposals: CegProposal[] = [];
   const observations: CegObservation[] = [];
@@ -71,9 +72,9 @@ export function validateModelProposals(input: {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `concepts[${index}]`, 'Model concept identifiers must not use reserved keys.'));
       continue;
     }
-    if (!grounded(evidenceId, item, input.catalog, diagnostics, `concepts[${index}]`)) continue;
+    if (!grounded(evidenceId, item, objectsById, diagnostics, `concepts[${index}]`)) continue;
     knownConcepts.add(name);
-    const observation = observe(evidenceId, item, `model.concept.${name}`, input.catalog);
+    const observation = observe(evidenceId, item, `model.concept.${name}`, objectsById);
     observations.push(observation);
     proposals.push(propose({ concepts: { [name]: {} } }, observation, evidenceId, undefined));
   }
@@ -94,10 +95,10 @@ export function validateModelProposals(input: {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RELATION_UNKNOWN', `relations[${index}]`, `Relation "${type}" is outside the domain vocabulary.`));
       continue;
     }
-    if (!grounded(evidenceId, item, input.catalog, diagnostics, `relations[${index}]`)) continue;
+    if (!grounded(evidenceId, item, objectsById, diagnostics, `relations[${index}]`)) continue;
     knownConcepts.add(from);
     knownConcepts.add(to);
-    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`, input.catalog);
+    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`, objectsById);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [from]: {}, [to]: {} },
@@ -117,13 +118,13 @@ export function validateModelProposals(input: {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `bindings[${index}]`, 'Model binding identifiers must not use reserved keys.'));
       continue;
     }
-    if (!grounded(evidenceId, item, input.catalog, diagnostics, `bindings[${index}]`)) continue;
+    if (!grounded(evidenceId, item, objectsById, diagnostics, `bindings[${index}]`)) continue;
     const binding: { concept: string; evidence: string; requirements: string[]; validFrom?: string; validUntil?: string } = {
       concept,
       evidence: evidenceId,
       requirements,
     };
-    const quote = quoteText(item, input.catalog, evidenceId);
+    const quote = quoteText(item, objectsById, evidenceId);
     if (typeof item.validFrom === 'string') {
       if (!isRealDate(item.validFrom) || !quote.includes(item.validFrom)) {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `bindings[${index}].validFrom`, 'A model date was not present in the quoted evidence.'));
@@ -140,7 +141,7 @@ export function validateModelProposals(input: {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AUTHORITY_UNGROUNDED', `bindings[${index}].authority`, 'Model authority was not copied. It is not evidence authority.'));
       }
     }
-    const observation = observe(evidenceId, item, `model.binding.${concept}`, input.catalog);
+    const observation = observe(evidenceId, item, `model.binding.${concept}`, objectsById);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [concept]: {} },
@@ -210,9 +211,19 @@ function propose(fragment: CegProposal['fragment'], observation: CegObservation,
   return proposal;
 }
 
-function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string, catalog: EvidenceCatalog | undefined): CegObservation {
+function indexCatalogObjects(catalog: EvidenceCatalog): Map<string, EvidenceObject> {
+  const objectsById = new Map<string, EvidenceObject>();
+  for (const object of catalog.objects) {
+    if (!objectsById.has(object.id)) {
+      objectsById.set(object.id, object);
+    }
+  }
+  return objectsById;
+}
+
+function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string, objectsById: ReadonlyMap<string, EvidenceObject> | undefined): CegObservation {
   const span = spanOf(item);
-  const excerpt = quoteText(item, catalog, evidenceId);
+  const excerpt = quoteText(item, objectsById, evidenceId);
   const observation: CegObservation = {
     id: '',
     evidenceId,
@@ -229,7 +240,7 @@ function observe(evidenceId: string, item: Record<string, unknown>, ruleId: stri
   return observation;
 }
 
-function grounded(evidenceId: string, item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, diagnostics: CegDiagnostic[], path: string): boolean {
+function grounded(evidenceId: string, item: Record<string, unknown>, objectsById: ReadonlyMap<string, EvidenceObject> | undefined, diagnostics: CegDiagnostic[], path: string): boolean {
   const rawSpan = ownProp(item, 'span');
   const span = spanOf(item);
   if (rawSpan !== undefined && !span) {
@@ -242,7 +253,7 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
     return false;
   }
   const rawDigest = ownProp(item, 'quoteDigest');
-  if (!catalog) {
+  if (!objectsById) {
     if (span && typeof rawQuote === 'string' && span.end - span.start !== rawQuote.length) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The quoted evidence does not match the span.'));
       return false;
@@ -253,7 +264,7 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
     }
     return true;
   }
-  const object = catalog.objects.find((candidate) => candidate.id === evidenceId);
+  const object = objectsById.get(evidenceId);
   if (!object) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', path, 'Model output names evidence that is not in the image.'));
     return false;
@@ -283,10 +294,10 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
   return true;
 }
 
-function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, evidenceId: string): string {
+function quoteText(item: Record<string, unknown>, objectsById: ReadonlyMap<string, EvidenceObject> | undefined, evidenceId: string): string {
   const quote = ownProp(item, 'quote');
   if (typeof quote === 'string') return quote;
-  const object = catalog?.objects.find((candidate) => candidate.id === evidenceId);
+  const object = objectsById?.get(evidenceId);
   const span = spanOf(item);
   if (object && span) return object.text.slice(span.start, span.end);
   return '';
