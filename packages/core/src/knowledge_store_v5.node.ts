@@ -266,11 +266,93 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+const STORE_OBJ_TO_STRING = Object.prototype.toString;
+const STORE_DATE_VALUE_OF = Date.prototype.valueOf;
+const STORE_MAP_HAS = Map.prototype.has;
+const STORE_SET_HAS = Set.prototype.has;
+const STORE_WEAK_MAP_HAS = WeakMap.prototype.has;
+const STORE_WEAK_SET_HAS = WeakSet.prototype.has;
+const STORE_REGEXP_EXEC = RegExp.prototype.exec;
+const STORE_PROMISE_THEN = Promise.prototype.then;
+const STORE_BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const STORE_NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STORE_STRING_VALUE_OF = String.prototype.valueOf;
+const STORE_SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const STORE_BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const STORE_DATA_VIEW_LEN = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const STORE_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const STORE_FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STORE_ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const STORE_SENTINEL = {};
+const STORE_NOOP = () => {};
+
+function hasExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (STORE_ERROR_IS_ERROR) {
+    try {
+      if (STORE_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (STORE_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  try { STORE_DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { STORE_MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { STORE_SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { STORE_WEAK_MAP_HAS.call(value, STORE_SENTINEL); return true; } catch { /* not WeakMap */ }
+  try { STORE_WEAK_SET_HAS.call(value, STORE_SENTINEL); return true; } catch { /* not WeakSet */ }
+  try { STORE_REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { STORE_PROMISE_THEN.call(value, STORE_NOOP, STORE_NOOP); return true; } catch { /* not Promise */ }
+  if (arrayBufferByteLengthGetter) {
+    try { arrayBufferByteLengthGetter.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (sharedArrayBufferByteLengthGetter) {
+    try { sharedArrayBufferByteLengthGetter.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (STORE_DATA_VIEW_LEN) {
+    try { STORE_DATA_VIEW_LEN.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { STORE_BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { STORE_NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STORE_STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { STORE_SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (STORE_BIGINT_VALUE_OF) {
+    try { STORE_BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  if (STORE_WEAK_REF_DEREF) {
+    try { STORE_WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
+  }
+  if (STORE_FINALIZATION_REGISTRY_UNREGISTER) {
+    try { STORE_FINALIZATION_REGISTRY_UNREGISTER.call(value, STORE_SENTINEL); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (ArrayBuffer.isView(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
