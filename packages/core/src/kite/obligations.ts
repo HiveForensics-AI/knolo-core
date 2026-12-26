@@ -44,6 +44,34 @@ function ownField(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
+function safeOwnField(
+  record: Record<string, unknown>,
+  key: string,
+  code: 'KITE_CONTRACT_INVALID' | 'BOUND_EXCEEDED' | 'KITE_IMAGE_INVALID',
+  path: string
+): unknown {
+  try {
+    return ownField(record, key);
+  } catch (error) {
+    throw new KiteError(code, `Failed to read ${path}.`, path, error);
+  }
+}
+
+function hasInvalidUtf16(value: string): boolean {
+  if (value.includes('\u0000')) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasErrorBrand(value: object): boolean {
   if (typeof ERROR_IS_ERROR === 'function') {
     return ERROR_IS_ERROR(value);
@@ -289,6 +317,7 @@ const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin;
 const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -367,6 +396,9 @@ function snapshotImageBytes(input: unknown): Uint8Array {
       ) {
         throw new Error('TypedArray intrinsic getters are unavailable.');
       }
+      if (typeof TYPED_ARRAY_COPY_WITHIN === 'function') {
+        TYPED_ARRAY_COPY_WITHIN.call(input, 0, 0, 0);
+      }
       buffer = TYPED_ARRAY_BUFFER_GETTER.call(input) as ArrayBufferLike;
       byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER.call(input) as number;
       byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER.call(input) as number;
@@ -434,12 +466,22 @@ export async function evaluateKite(input: {
   contract: unknown;
   bounds?: unknown;
 }): Promise<KiteEvaluation> {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    Array.isArray(input) ||
-    hasExoticBrand(input)
-  ) {
+  let validInput = false;
+  try {
+    validInput =
+      Boolean(input) &&
+      typeof input === 'object' &&
+      !Array.isArray(input) &&
+      !hasExoticBrand(input);
+  } catch (error) {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'KITE evaluation input must be an object.',
+      'input',
+      error
+    );
+  }
+  if (!validInput) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       'KITE evaluation input must be an object.',
@@ -448,12 +490,27 @@ export async function evaluateKite(input: {
   }
   const record = input as Record<string, unknown>;
   const contract = parseKiteContract(
-    snapshotContractInput(ownField(record, 'contract'))
+    snapshotContractInput(
+      safeOwnField(record, 'contract', 'KITE_CONTRACT_INVALID', 'input.contract')
+    )
   );
+  if (hasInvalidUtf16(contract.question)) {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'Question must not contain NUL bytes or lone UTF-16 surrogates.',
+      'question'
+    );
+  }
   const bounds = resolveKiteBounds(
-    snapshotBoundsInput(ownField(record, 'bounds'))
+    snapshotBoundsInput(
+      safeOwnField(record, 'bounds', 'BOUND_EXCEEDED', 'input.bounds')
+    )
   );
-  const mounted = mountKiteImage(snapshotImageBytes(ownField(record, 'image')));
+  const mounted = mountKiteImage(
+    snapshotImageBytes(
+      safeOwnField(record, 'image', 'KITE_IMAGE_INVALID', 'input.image')
+    )
+  );
   if (!mounted.v5) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
