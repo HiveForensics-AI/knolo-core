@@ -334,6 +334,10 @@ V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
 
+`knolo explain` verifies every V5 receipt, including empty results. With no
+hits it skips the extra image mount for display. Otherwise it looks up sources
+only for the requested hits and prints them in receipt order.
+
 V5 runtime diagnostics:
 
 ```bash
