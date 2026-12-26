@@ -134,6 +134,8 @@ def test_v5_query_rejects_invalid_bounds(image_bytes: bytes):
         query_knowledge_image_v5(image, "FROM metadata LIMIT 0")
     with pytest.raises(ValueError):
         query_knowledge_image_v5(image, "FROM metadata WHERE bytes = \"x\"")
+    with pytest.raises(ValueError):
+        query_knowledge_image_v5(image, 'FROM metadata WHERE meta. = "x"')
 
 
 def test_v5_rejects_unsupported_required_segment_flags(image_bytes: bytes):
