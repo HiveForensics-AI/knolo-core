@@ -197,10 +197,20 @@ function isPlainLimitsRecord(value: unknown): value is Record<string, unknown> {
     return false;
   }
   if (WEAK_REF_DEREF) {
-    try { WEAK_REF_DEREF.call(value); return false; } catch { /* not WeakRef */ }
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { FINALIZATION_REGISTRY_UNREGISTER.call(value, {}); return false; } catch { /* not FinalizationRegistry */ }
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   if (Object.prototype.toString.call(value) !== '[object Object]') return false;
   if (
