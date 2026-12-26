@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createKnowledgeImageV5 } from '@knolo/core';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
@@ -76,7 +77,7 @@ async function session(configPath, run) {
   }
 }
 
-test('a new session reopens the pinned refund passage', async (t) => {
+test('a bookmark survives restarts but detects a replaced image', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'nanocoder knolo-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const auditDir = path.join(dir, 'audit');
@@ -99,22 +100,21 @@ test('a new session reopens the pinned refund passage', async (t) => {
     principal: 'mcp:reader',
     agents: [agentId],
   };
-  await writeFile(
-    configPath,
-    JSON.stringify({ agentId, auditDir, mounts: [mount] })
-  );
+  const configure = (entry) =>
+    writeFile(
+      configPath,
+      JSON.stringify({ agentId, auditDir, mounts: [entry] })
+    );
+  await configure(mount);
 
+  const search = { query: 'enterprise refunds', imageIds: [imageId], limit: 1 };
   const { hits, receipts } = await session(configPath, async (client) => {
     const { mounts } = await call(client, 'knolo_status', {});
     assert.equal(mounts.length, 1);
     assert.equal(mounts[0].imageId, imageId);
     assert.equal(mounts[0].stateRoot, stateRoot);
     assert.equal(mounts[0].status, 'ready');
-    return call(client, 'knolo_search', {
-      query: 'enterprise refunds',
-      imageIds: [imageId],
-      limit: 1,
-    });
+    return call(client, 'knolo_search', search);
   });
   assert.equal(hits.length, 1);
   const [hit] = hits;
@@ -148,4 +148,49 @@ test('a new session reopens the pinned refund passage', async (t) => {
     return call(client, 'knolo_get', bookmark);
   });
   assert.equal(passage.content, hit.excerpt);
+
+  // Keep the logical image ID. Only the temporary mount changes, never the
+  // checked-in Glama fixture or the bookmark the user saved.
+  const revised = 'Enterprise refunds are available within 14 days.';
+  const next = createKnowledgeImageV5({
+    policy: await readJson(mount.policyPath),
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(revised),
+        meta: { namespace: 'support', source: 'refunds.md' },
+      },
+    ],
+  });
+  assert.notEqual(next.stateRoot, stateRoot);
+  const replacement = path.join(dir, 'revised.v5');
+  await writeFile(replacement, next.bytes);
+  await configure({
+    ...mount,
+    path: replacement,
+    sha256: createHash('sha256').update(next.bytes).digest('hex'),
+    stateRoot: next.stateRoot,
+  });
+
+  await session(configPath, async (client) => {
+    const old = await client.callTool({
+      name: 'knolo_get',
+      arguments: bookmark,
+    });
+    assert.equal(old.isError, true);
+    assert.match(old.content[0].text, /^STATE_ROOT_MISMATCH:/);
+
+    const fresh = await call(client, 'knolo_search', search);
+    assert.equal(fresh.hits.length, 1);
+    const [updated] = fresh.hits;
+    assert.equal(updated.imageId, imageId);
+    assert.equal(updated.stateRoot, next.stateRoot);
+    assert.equal(updated.excerpt, revised);
+    const reopened = await call(client, 'knolo_get', {
+      imageId,
+      objectId: updated.objectId,
+      stateRoot: updated.stateRoot,
+    });
+    assert.equal(reopened.content, revised);
+  });
 });

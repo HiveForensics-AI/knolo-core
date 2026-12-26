@@ -1,6 +1,6 @@
 # Reopen a pinned passage in Nanocoder
 
-Keep a reference to a source across two sessions without saving the chat.
+Keep a reference to a source across sessions without saving the chat.
 The [integration guide](../../docs/integrations/nanocoder.md) explains how to
 connect Nanocoder using the [project entry](./mcp.json).
 
@@ -25,6 +25,9 @@ Nanocoder, call a model, download packages or read your project's MCP settings.
 3. Start a fresh server, verify the image and try a bookmark with a different
    state root. Expect `STATE_ROOT_MISMATCH`. Reopen the original bookmark and
    compare its text with the first search result.
+4. Mount a temporary image with a 14-day refund window under the same image ID.
+   Restart the server. The original, unedited bookmark must now fail with
+   `STATE_ROOT_MISMATCH`. Search again and reopen the new 14-day passage.
 
 The test reads the text blocks Nanocoder uses and checks them against the
-structured results. It removes its temporary config and receipts on exit.
+structured results. It removes the temporary image, config and receipts on exit.
