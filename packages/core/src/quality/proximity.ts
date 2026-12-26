@@ -61,6 +61,53 @@ export function minCoverSpan(posMap?: Map<number, number[]>): number | null {
 
     // advance list with current min
     idx[minList]++;
+    // Skip heap setup for narrow queries and one-step windows.
+    if (lists.length >= 16) {
+      if (idx[minList] === lists[minList].length) return best;
+      return minCoverSpanWide(lists, idx, best);
+    }
+  }
+}
+
+// Each list is sorted and nonempty. Only the minimum advances, so the
+// maximum never decreases. Restore heap order along one path per step.
+function minCoverSpanWide(
+  lists: number[][],
+  idx: number[],
+  best: number | null
+): number | null {
+  const heap = lists.map((positions, i) => ({
+    positions,
+    index: idx[i],
+    value: positions[idx[i]],
+  }));
+  let max = -Infinity;
+  for (const head of heap) max = Math.max(max, head.value);
+
+  function siftDown(i: number) {
+    const head = heap[i];
+    while (2 * i + 1 < heap.length) {
+      let child = 2 * i + 1;
+      if (child + 1 < heap.length && heap[child + 1].value < heap[child].value) {
+        child++;
+      }
+      if (head.value <= heap[child].value) break;
+      heap[i] = heap[child];
+      i = child;
+    }
+    heap[i] = head;
+  }
+
+  for (let i = Math.floor(heap.length / 2) - 1; i >= 0; i--) siftDown(i);
+  while (true) {
+    const head = heap[0];
+    const span = max - head.value;
+    if (Number.isFinite(span) && (best === null || span < best)) best = span;
+    const next = head.positions[++head.index];
+    if (next === undefined) return best;
+    head.value = next;
+    max = Math.max(max, next);
+    siftDown(0);
   }
 }
 
