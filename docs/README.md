@@ -188,6 +188,9 @@ operational guides for Knolo.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
+- [Jan](integrations/jan.md) — a local stdio server in `mcp_config.json` for
+  Jan Desktop and Jan Agent CLI. The server does not listen on a port.
+  `@knolo/mcp@0.2.6` is the published command. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
