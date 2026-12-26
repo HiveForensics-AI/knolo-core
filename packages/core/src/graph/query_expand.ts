@@ -1,11 +1,29 @@
 import { normalize, tokenize } from '../tokenize.js';
 import type { Pack } from '../pack.runtime.js';
-import { expandLabelToTerms } from './claim_graph.js';
+import {
+  expandLabelToTerms,
+  type ClaimEdge,
+  type ClaimGraph,
+  type ClaimNode,
+} from './claim_graph.js';
 
 export type GraphQueryExpandOptions = {
   maxExtraTerms?: number;
   predicates?: string[];
 };
+
+type GraphLookupCache = {
+  nodesRef: ClaimNode[];
+  nodesLen: number;
+  edgesRef: ClaimEdge[];
+  edgesLen: number;
+  labelToIdRef: Record<string, string> | undefined;
+  nodeById: Map<string, ClaimNode>;
+  edgeById: Map<string, ClaimEdge>;
+  labelEntries: [string, string][];
+};
+
+const graphLookupCache = new WeakMap<ClaimGraph, GraphLookupCache>();
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -13,6 +31,77 @@ function compareCodeUnits(a: string, b: string): number {
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function lowerBound(entries: [string, string][], target: string): number {
+  let lo = 0;
+  let hi = entries.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (entries[mid][0] < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function getGraphLookup(graph: ClaimGraph): GraphLookupCache {
+  const rawLabelToId = graph.index?.labelToId;
+  const labelToIdRef =
+    rawLabelToId && typeof rawLabelToId === 'object' ? rawLabelToId : undefined;
+  const cached = graphLookupCache.get(graph);
+  if (
+    cached &&
+    cached.nodesRef === graph.nodes &&
+    cached.nodesLen === graph.nodes.length &&
+    cached.edgesRef === graph.edges &&
+    cached.edgesLen === graph.edges.length &&
+    cached.labelToIdRef === labelToIdRef
+  ) {
+    return cached;
+  }
+
+  const labelEntries: [string, string][] = [];
+  if (labelToIdRef) {
+    const keys = Object.keys(labelToIdRef);
+    for (let i = 0; i < keys.length; i++) {
+      const labelNorm = keys[i];
+      const nodeId = labelToIdRef[labelNorm];
+      if (typeof nodeId === 'string') labelEntries.push([labelNorm, nodeId]);
+    }
+    labelEntries.sort((a, b) => compareCodeUnits(a[0], b[0]));
+  }
+
+  const nodeById = new Map<string, ClaimNode>();
+  for (let i = 0; i < graph.nodes.length; i++) {
+    const node = graph.nodes[i];
+    if (node && !nodeById.has(node.id)) {
+      nodeById.set(node.id, node);
+    }
+  }
+
+  const edgeById = new Map<string, ClaimEdge>();
+  for (let i = 0; i < graph.edges.length; i++) {
+    const edge = graph.edges[i];
+    if (edge) {
+      edgeById.set(edge.id, edge);
+    }
+  }
+
+  const entry: GraphLookupCache = {
+    nodesRef: graph.nodes,
+    nodesLen: graph.nodes.length,
+    edgesRef: graph.edges,
+    edgesLen: graph.edges.length,
+    labelToIdRef,
+    nodeById,
+    edgeById,
+    labelEntries,
+  };
+  graphLookupCache.set(graph, entry);
+  return entry;
 }
 
 export function expandQueryWithGraph(
@@ -39,28 +128,35 @@ export function expandQueryWithGraph(
 
   const qSet = new Set(qTokens);
   const candidateNodeIds = new Set<string>();
-  const rawLabelToId = graph.index?.labelToId;
-  const labelEntries: [string, string][] = [];
-  if (rawLabelToId && typeof rawLabelToId === 'object') {
-    for (const labelNorm of Object.keys(rawLabelToId)) {
-      const nodeId = rawLabelToId[labelNorm];
-      if (typeof nodeId === 'string') labelEntries.push([labelNorm, nodeId]);
+  const candidateCap = maxExtraTerms * 4;
+  const { labelToIdRef, labelEntries, nodeById, edgeById } =
+    getGraphLookup(graph);
+
+  if (labelToIdRef) {
+    for (const token of qSet) {
+      if (hasOwn(labelToIdRef, token)) {
+        const nodeId = labelToIdRef[token];
+        if (typeof nodeId === 'string') candidateNodeIds.add(nodeId);
+      }
     }
-    labelEntries.sort((a, b) => compareCodeUnits(a[0], b[0]));
   }
 
-  for (const [labelNorm, nodeId] of labelEntries) {
-    if (qSet.has(labelNorm)) candidateNodeIds.add(nodeId);
-  }
-  for (const token of [...qTokens].sort(compareCodeUnits)) {
-    for (const [labelNorm, nodeId] of labelEntries) {
-      if (labelNorm.startsWith(token)) candidateNodeIds.add(nodeId);
-      if (candidateNodeIds.size >= maxExtraTerms * 4) break;
+  if (labelEntries.length > 0 && candidateNodeIds.size < candidateCap) {
+    const sortedTokens = [...qSet].sort(compareCodeUnits);
+    for (let t = 0; t < sortedTokens.length; t++) {
+      const token = sortedTokens[t];
+      let idx = lowerBound(labelEntries, token);
+      while (idx < labelEntries.length) {
+        const [labelNorm, nodeId] = labelEntries[idx];
+        if (!labelNorm.startsWith(token)) break;
+        candidateNodeIds.add(nodeId);
+        if (candidateNodeIds.size >= candidateCap) break;
+        idx += 1;
+      }
+      if (candidateNodeIds.size >= candidateCap) break;
     }
-    if (candidateNodeIds.size >= maxExtraTerms * 4) break;
   }
 
-  const edgeById = new Map(graph.edges.map((e) => [e.id, e]));
   const rawOutIdx = graph.index?.out;
   const outIdx = rawOutIdx && typeof rawOutIdx === 'object' ? rawOutIdx : null;
   const extraTerms = new Set<string>();
@@ -81,7 +177,7 @@ export function expandQueryWithGraph(
     for (const edgeId of edgeIds) {
       const edge = edgeById.get(edgeId);
       if (!edge || !predicates.has(normalize(edge.p))) continue;
-      const target = graph.nodes.find((n) => n.id === edge.to);
+      const target = nodeById.get(edge.to);
       if (!target) continue;
       for (const term of expandLabelToTerms(target.label)) {
         if (!qSet.has(term)) extraTerms.add(term);
