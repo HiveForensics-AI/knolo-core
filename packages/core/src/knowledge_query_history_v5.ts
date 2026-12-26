@@ -23,7 +23,37 @@ export function createKnowledgeQueryHistoryV5(): KnowledgeQueryHistoryV1 {
 }
 
 export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
+  return appendKnowledgeQueryHistoryBatchV5(history, [{ result, at }]);
+}
+
+export type KnowledgeQueryHistoryAppendV5 = {
+  readonly result: KnowledgeQueryResultV1;
+  readonly at: number;
+};
+
+/** Append a page of query results in order. Only the final history needs a root. */
+export function appendKnowledgeQueryHistoryBatchV5(
+  history: KnowledgeQueryHistoryV1,
+  additions: readonly KnowledgeQueryHistoryAppendV5[]
+): KnowledgeQueryHistoryV1 {
   verifyKnowledgeQueryHistoryV5(history);
+  if (!isDenseArray(additions)) throw new Error('Malformed V5 query history batch.');
+  const entries = history.entries.slice();
+  for (let i = 0; i < additions.length; i += 1) {
+    const item = additions[i];
+    if (!isPlainObject(item) || !hasOwn(item, 'result') || !hasOwn(item, 'at')) {
+      throw new Error('Malformed V5 query history batch item.');
+    }
+    entries.push(makeEntry(entries, item.result, item.at));
+  }
+  return rebuild({ version: 1, entries });
+}
+
+function makeEntry(
+  entries: readonly KnowledgeQueryHistoryEntryV1[],
+  result: KnowledgeQueryResultV1,
+  at: number
+): KnowledgeQueryHistoryEntryV1 {
   validateAt(at);
   if (
     !isPlainObject(result) ||
@@ -39,11 +69,10 @@ export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, 
   validatePlan(plan);
   const expectedPlanRoot = digestDomain('query-plan', canonicalCbor(plan as unknown as CborValue));
   if (result.planRoot !== expectedPlanRoot) throw new Error('V5 query history plan root mismatch.');
-  const previous = history.entries[history.entries.length - 1];
+  const previous = entries[entries.length - 1];
   if (previous && at < previous.at) throw new Error('V5 query history time cannot move backwards.');
-  const body = { at, plan, planRoot: result.planRoot, resultRoot: result.resultRoot, sequence: history.entries.length + 1, stateRoot: result.stateRoot, version: 1 as const };
-  const entry: KnowledgeQueryHistoryEntryV1 = { ...body, entryRoot: digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) };
-  return rebuild({ version: 1, entries: [...history.entries, entry] });
+  const body = { at, plan, planRoot: result.planRoot, resultRoot: result.resultRoot, sequence: entries.length + 1, stateRoot: result.stateRoot, version: 1 as const };
+  return { ...body, entryRoot: digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) };
 }
 
 export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1): void {
