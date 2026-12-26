@@ -244,64 +244,195 @@ export function validateReflexBundleV1(
   validateReflexOutputSchemaV1(value.outputSchema);
 }
 
+const MAX_OUTPUT_SCHEMA_DEPTH = 64;
+const OUTPUT_SCHEMA_ALLOWED_KEYS = new Set([
+  'type',
+  'required',
+  'properties',
+  'additionalProperties',
+  'items',
+  'enum',
+  'const',
+]);
+const OUTPUT_SCHEMA_TYPES = new Set([
+  'object',
+  'array',
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'null',
+]);
+
+function assertFiniteJsonValue(
+  value: unknown,
+  label: string,
+  ancestors: Set<object>,
+  depth: number
+): void {
+  if (depth > MAX_OUTPUT_SCHEMA_DEPTH) {
+    throw new Error(`Reflex output ${label} exceeds maximum nesting depth.`);
+  }
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error(`Invalid Reflex output ${label}.`);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (ancestors.has(value)) {
+      throw new Error(`Reflex output ${label} cannot be circular.`);
+    }
+    ancestors.add(value);
+    try {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) {
+          throw new Error(`Invalid Reflex output ${label}.`);
+        }
+        assertFiniteJsonValue(value[i], label, ancestors, depth + 1);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+    return;
+  }
+  if (isRecord(value)) {
+    if (ancestors.has(value)) {
+      throw new Error(`Reflex output ${label} cannot be circular.`);
+    }
+    ancestors.add(value);
+    try {
+      for (const key of Object.keys(value)) {
+        assertFiniteJsonValue(value[key], label, ancestors, depth + 1);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+    return;
+  }
+  throw new Error(`Invalid Reflex output ${label}.`);
+}
+
+function validateOutputSchemaNode(
+  schema: unknown,
+  ancestors: Set<object>,
+  depth: number
+): void {
+  if (!isRecord(schema)) {
+    throw new Error('Invalid Reflex output schema.');
+  }
+  if (ancestors.has(schema)) {
+    throw new Error('Reflex output schema cannot be circular.');
+  }
+  if (depth > MAX_OUTPUT_SCHEMA_DEPTH) {
+    throw new Error('Reflex output schema exceeds maximum nesting depth.');
+  }
+  ancestors.add(schema);
+  try {
+    for (const key of Object.keys(schema)) {
+      if (!OUTPUT_SCHEMA_ALLOWED_KEYS.has(key))
+        throw new Error(`Unsupported Reflex output schema keyword: ${key}.`);
+    }
+    const schemaType = Object.prototype.hasOwnProperty.call(schema, 'type')
+      ? schema.type
+      : undefined;
+    if (schemaType !== undefined) {
+      if (
+        typeof schemaType !== 'string' ||
+        !OUTPUT_SCHEMA_TYPES.has(schemaType)
+      )
+        throw new Error('Invalid Reflex output schema type.');
+    }
+    const required = Object.prototype.hasOwnProperty.call(schema, 'required')
+      ? schema.required
+      : undefined;
+    if (required !== undefined) {
+      if (!Array.isArray(required))
+        throw new Error('Invalid Reflex output schema required fields.');
+      const seenRequired = new Set<string>();
+      for (let i = 0; i < required.length; i += 1) {
+        if (
+          !Object.prototype.hasOwnProperty.call(required, i) ||
+          typeof required[i] !== 'string'
+        ) {
+          throw new Error('Invalid Reflex output schema required fields.');
+        }
+        if (seenRequired.has(required[i])) {
+          throw new Error('Duplicate Reflex output schema required field.');
+        }
+        seenRequired.add(required[i]);
+      }
+    }
+    const properties = Object.prototype.hasOwnProperty.call(
+      schema,
+      'properties'
+    )
+      ? schema.properties
+      : undefined;
+    if (properties !== undefined) {
+      if (!isRecord(properties))
+        throw new Error('Invalid Reflex output schema properties.');
+      for (const child of Object.values(properties)) {
+        if (!isRecord(child))
+          throw new Error('Invalid Reflex output property schema.');
+        validateOutputSchemaNode(child, ancestors, depth + 1);
+      }
+    }
+    const additionalProperties = Object.prototype.hasOwnProperty.call(
+      schema,
+      'additionalProperties'
+    )
+      ? schema.additionalProperties
+      : undefined;
+    if (
+      additionalProperties !== undefined &&
+      typeof additionalProperties !== 'boolean'
+    )
+      throw new Error('Invalid Reflex output additionalProperties flag.');
+    const items = Object.prototype.hasOwnProperty.call(schema, 'items')
+      ? schema.items
+      : undefined;
+    if (items !== undefined) {
+      if (!isRecord(items))
+        throw new Error('Invalid Reflex output array item schema.');
+      validateOutputSchemaNode(items, ancestors, depth + 1);
+    }
+    const enumValues = Object.prototype.hasOwnProperty.call(schema, 'enum')
+      ? schema.enum
+      : undefined;
+    if (enumValues !== undefined) {
+      if (!Array.isArray(enumValues) || enumValues.length === 0)
+        throw new Error('Invalid Reflex output enum.');
+      for (let i = 0; i < enumValues.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(enumValues, i)) {
+          throw new Error('Invalid Reflex output enum.');
+        }
+        assertFiniteJsonValue(enumValues[i], 'enum', new Set(), depth + 1);
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(schema, 'const') &&
+      schema.const !== undefined
+    ) {
+      assertFiniteJsonValue(schema.const, 'const', new Set(), depth + 1);
+    }
+  } finally {
+    ancestors.delete(schema);
+  }
+}
+
 /** Validate the deliberately small, fail-closed output-schema subset. */
 export function validateReflexOutputSchemaV1(
   schema: Record<string, unknown>
 ): void {
-  const allowed = new Set([
-    'type',
-    'required',
-    'properties',
-    'additionalProperties',
-    'items',
-    'enum',
-    'const',
-  ]);
-  for (const key of Object.keys(schema)) {
-    if (!allowed.has(key))
-      throw new Error(`Unsupported Reflex output schema keyword: ${key}.`);
-  }
-  if (schema.type !== undefined) {
-    const types = new Set([
-      'object',
-      'array',
-      'string',
-      'number',
-      'integer',
-      'boolean',
-      'null',
-    ]);
-    if (typeof schema.type !== 'string' || !types.has(schema.type))
-      throw new Error('Invalid Reflex output schema type.');
-  }
-  if (schema.required !== undefined) {
-    if (
-      !Array.isArray(schema.required) ||
-      schema.required.some((field) => typeof field !== 'string')
-    )
-      throw new Error('Invalid Reflex output schema required fields.');
-  }
-  if (schema.properties !== undefined) {
-    if (!isRecord(schema.properties))
-      throw new Error('Invalid Reflex output schema properties.');
-    for (const child of Object.values(schema.properties)) {
-      if (!isRecord(child))
-        throw new Error('Invalid Reflex output property schema.');
-      validateReflexOutputSchemaV1(child);
-    }
-  }
-  if (
-    schema.additionalProperties !== undefined &&
-    typeof schema.additionalProperties !== 'boolean'
-  )
-    throw new Error('Invalid Reflex output additionalProperties flag.');
-  if (schema.items !== undefined) {
-    if (!isRecord(schema.items))
-      throw new Error('Invalid Reflex output array item schema.');
-    validateReflexOutputSchemaV1(schema.items);
-  }
-  if (schema.enum !== undefined && !Array.isArray(schema.enum))
-    throw new Error('Invalid Reflex output enum.');
+  validateOutputSchemaNode(schema, new Set(), 0);
 }
 
 function assertKnownFields(
