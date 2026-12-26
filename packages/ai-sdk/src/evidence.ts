@@ -23,28 +23,137 @@ const errorIsError =
   typeof errorConstructor.isError === 'function'
     ? errorConstructor.isError
     : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(
+  Uint8Array.prototype
+) as Record<PropertyKey, unknown> | null;
+const typedArrayTagGetter = typedArrayPrototype
+  ? Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)
+      ?.get
+  : undefined;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const weakProbe = {};
+const noop = (): void => {};
+
+function hasInternalSlot(
+  fn: ((this: unknown) => unknown) | undefined,
+  value: object
+): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isExoticOrBuiltin(value: object): boolean {
-  if (errorIsError?.(value)) return true;
-  if (
-    value instanceof Error ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof WeakMap ||
-    value instanceof WeakSet ||
-    value instanceof Promise ||
-    ArrayBuffer.isView(value) ||
-    value instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer !== 'undefined' &&
-      value instanceof SharedArrayBuffer)
-  ) {
+  try {
+    if (errorIsError?.(value)) return true;
+    if (
+      value instanceof Error ||
+      value instanceof Date ||
+      value instanceof RegExp ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof WeakMap ||
+      value instanceof WeakSet ||
+      value instanceof Promise ||
+      ArrayBuffer.isView(value) ||
+      value instanceof ArrayBuffer ||
+      (typeof SharedArrayBuffer !== 'undefined' &&
+        value instanceof SharedArrayBuffer)
+    ) {
+      return true;
+    }
+    if (typedArrayTagGetter) {
+      try {
+        if (typedArrayTagGetter.call(value) !== undefined) return true;
+      } catch {
+        /* not a TypedArray */
+      }
+    }
+    if (
+      hasInternalSlot(dataViewByteLengthGetter, value) ||
+      hasInternalSlot(arrayBufferByteLengthGetter, value) ||
+      hasInternalSlot(sharedArrayBufferByteLengthGetter, value) ||
+      hasInternalSlot(mapSizeGetter, value) ||
+      hasInternalSlot(setSizeGetter, value) ||
+      hasInternalSlot(dateValueOf, value) ||
+      hasInternalSlot(regExpSourceGetter, value) ||
+      hasInternalSlot(numberValueOf, value) ||
+      hasInternalSlot(stringValueOf, value) ||
+      hasInternalSlot(booleanValueOf, value) ||
+      hasInternalSlot(symbolValueOf, value) ||
+      hasInternalSlot(bigIntValueOf, value)
+    ) {
+      return true;
+    }
+    try {
+      weakMapHas.call(value, weakProbe);
+      return true;
+    } catch {
+      /* not a WeakMap */
+    }
+    try {
+      weakSetHas.call(value, weakProbe);
+      return true;
+    } catch {
+      /* not a WeakSet */
+    }
+    try {
+      promiseThen.call(value, noop, noop);
+      return true;
+    } catch {
+      /* not a Promise */
+    }
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    const proto = Object.getPrototypeOf(value);
+    if (
+      proto !== null &&
+      proto !== Object.prototype &&
+      Symbol.toStringTag in value
+    ) {
+      return true;
+    }
+    return objectToString.call(value) !== '[object Object]';
+  } catch {
     return true;
   }
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  const tag = objectToString.call(value);
-  return tag !== '[object Object]';
 }
 
 function cloneJsonValue(

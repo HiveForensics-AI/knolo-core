@@ -17,6 +17,18 @@ test('assertPlanSize and snapshotJsonObject reject exotics, own __proto__, custo
   const strippedError = new Error('boom');
   Object.setPrototypeOf(strippedError, null);
 
+  const strippedPromise = Promise.resolve(1);
+  Object.setPrototypeOf(strippedPromise, null);
+
+  const strippedMap = new Map([['a', 1]]);
+  Object.setPrototypeOf(strippedMap, null);
+
+  const strippedSet = new Set([1]);
+  Object.setPrototypeOf(strippedSet, null);
+
+  const strippedDate = new Date();
+  Object.setPrototypeOf(strippedDate, null);
+
   const spoofedTag = {};
   Object.defineProperty(spoofedTag, Symbol.toStringTag, { value: 'Error' });
 
@@ -34,6 +46,12 @@ test('assertPlanSize and snapshotJsonObject reject exotics, own __proto__, custo
     undefined,
     new Error('err'),
     strippedError,
+    strippedPromise,
+    strippedMap,
+    strippedSet,
+    strippedDate,
+    { nested: strippedPromise },
+    { nested: strippedMap },
     spoofedTag,
     new Date(),
     new RegExp('a'),
