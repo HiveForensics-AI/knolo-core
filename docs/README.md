@@ -188,6 +188,9 @@ operational guides for Knolo.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
+- [Official C# MCP SDK](integrations/csharp-mcp-sdk.md) — a .NET
+  `StdioClientTransport` integration launching `@knolo/mcp@0.2.6` over stdio.
+  The server does not listen on a port. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
