@@ -1,0 +1,10 @@
+[
+  {"id":"support","type":"tab","label":"Knolo review"},
+  {"z":"support","id":"ask","type":"inject","name":"Refund window","props":[{"p":"payload"}],"payload":"enterprise refunds","payloadType":"str","x":130,"y":100,"wires":[["lookup"]]},
+  {"z":"support","id":"weak","type":"inject","name":"Partial terms","props":[{"p":"payload"}],"payload":"enterprise customs","payloadType":"str","x":130,"y":160,"wires":[["lookup"]]},
+  {"z":"support","id":"lookup","type":"knolo-search","imageId":"support-policy","x":350,"y":130,"wires":[["matched"],["review"]]},
+  {"z":"support","id":"matched","type":"debug","name":"All terms","complete":"knolo","active":true,"x":590,"y":100,"wires":[]},
+  {"z":"support","id":"review","type":"debug","name":"Review","complete":"knolo","active":true,"x":590,"y":160,"wires":[]},
+  {"z":"support","id":"errors","type":"catch","scope":["lookup"],"x":360,"y":230,"wires":[["failed"]]},
+  {"z":"support","id":"failed","type":"debug","name":"Lookup failed","complete":"error.message","active":true,"x":610,"y":230,"wires":[]}
+]
