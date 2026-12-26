@@ -10,6 +10,25 @@ export type DiversifyOptions = {
   sim?: (a: HitLike, b: HitLike) => number;
 };
 
+function safeIsArray(value: unknown): boolean {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainCandidateObject(value: unknown): value is object {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.prototype.hasOwnProperty.call(value, 'score');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasOwn(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -24,20 +43,20 @@ export function diversifyAndDedupe(
   hits: HitLike[],
   opts: DiversifyOptions
 ): HitLike[] {
-  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) return [];
+  if (!isPlainCandidateObject(opts)) return [];
   const k = ownField(opts, 'k');
   const rawLambda = ownField(opts, 'lambda');
   const rawThreshold = ownField(opts, 'simThreshold');
   const rawSim = ownField(opts, 'sim');
-  const sim: (a: HitLike, b: HitLike) => number =
-    typeof rawSim === 'function'
-      ? (rawSim as (a: HitLike, b: HitLike) => number)
-      : (a, b) => jaccard5(a.text, b.text);
+  const useDefaultSim = typeof rawSim !== 'function';
+  const sim: (a: HitLike, b: HitLike) => number = useDefaultSim
+    ? (a, b) => jaccard5(a.text, b.text)
+    : (rawSim as (a: HitLike, b: HitLike) => number);
   const limit =
     typeof k === 'number' && Number.isFinite(k) && !Object.is(k, -0)
       ? Math.max(0, Math.floor(k))
       : 0;
-  if (limit === 0 || !Array.isArray(hits) || hits.length === 0) return [];
+  if (limit === 0 || !safeIsArray(hits) || hits.length === 0) return [];
   const safeLambda =
     typeof rawLambda === 'number' &&
     Number.isFinite(rawLambda) &&
@@ -56,14 +75,16 @@ export function diversifyAndDedupe(
   for (let i = 0; i < hitsLen; i += 1) {
     if (!hasOwn(hits, i)) continue;
     const h = hits[i];
-    if (!h || typeof h !== 'object' || Array.isArray(h)) continue;
+    if (!isPlainCandidateObject(h)) continue;
     const score = ownField(h, 'score');
     const blockId = ownField(h, 'blockId');
+    const text = useDefaultSim ? ownField(h, 'text') : undefined;
     if (
       typeof score !== 'number' ||
       !Number.isFinite(score) ||
       typeof blockId !== 'number' ||
-      !Number.isFinite(blockId)
+      !Number.isFinite(blockId) ||
+      (useDefaultSim && typeof text !== 'string')
     ) {
       continue;
     }
