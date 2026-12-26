@@ -628,7 +628,7 @@ function endpointHost(host: string): string {
 }
 
 function parseListen(value: string): { host: string; port: number } {
-  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(\d+)$/.exec(value);
+  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(0|[1-9]\d*)$/.exec(value);
   if (!match) {
     throw new Error(
       'V5 exchange relay listen must be 127.0.0.1, ::1, or 0.0.0.0 with a port.'
