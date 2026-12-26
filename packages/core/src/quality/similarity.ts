@@ -36,9 +36,11 @@ export function ngramSet(s: string, n = 5): Set<string> {
   ) {
     throw new RangeError('n-gram size must be a positive integer.');
   }
-  const t = normalize(s).trim();
+  const t = normalize(s);
   const out = new Set<string>();
-  if (!t) return out;
+  // Only blank text has no n-grams. Outer spaces stay: normalize() turns a final
+  // period into one, and stored V4 receipts replay a ranking that counts it.
+  if (!t.trim()) return out;
   const chars = Array.from(t);
   if (chars.length < n) {
     out.add(t);
