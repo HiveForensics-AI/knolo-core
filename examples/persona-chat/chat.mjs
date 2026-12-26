@@ -5,10 +5,24 @@
  */
 import { answerPersona } from '../../packages/cli/bin/persona.mjs';
 
+function formatError(error) {
+  if (error instanceof Error && typeof error.message === 'string') {
+    return error.message;
+  }
+  if (typeof error === 'symbol') return error.toString();
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
 try {
   const result = await answerPersona(process.argv.slice(2));
-  if (result?.exitCode) process.exit(result.exitCode);
+  if (Number.isInteger(result?.exitCode) && result.exitCode !== 0) {
+    process.exitCode = result.exitCode;
+  }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
+  console.error(formatError(error));
+  process.exitCode = 1;
 }
