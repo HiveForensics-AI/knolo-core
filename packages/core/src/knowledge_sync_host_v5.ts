@@ -220,6 +220,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     });
 
     let exchanged: KnowledgeSyncImageTransportExchangeResultV1;
+    let received = false;
     try {
       exchanged = await exchangeKnowledgeSyncImageOverTransportV5(
         options.request,
@@ -227,8 +228,15 @@ export async function executeKnowledgeSyncHostDeploymentV5(
           ...options.verification,
           now: typeof options.now === 'function' ? options.now() : options.now,
           transport: {
-            requestImage: (requestBytes) =>
-              options.transport.requestImage(peer, requestBytes, checkpoint),
+            requestImage: async (requestBytes) => {
+              const transfer = await options.transport.requestImage(
+                peer,
+                requestBytes,
+                checkpoint
+              );
+              received = true;
+              return transfer;
+            },
           },
         }
       );
@@ -261,15 +269,11 @@ export async function executeKnowledgeSyncHostDeploymentV5(
           { requestId: options.request.requestId, peerId: peer.peerId },
           checkpoint
         );
-      } else if (
-        checkpoint &&
-        checkpoint.offset > 0 &&
-        !isReplayStoreError(error)
-      ) {
-        checkpoint = {
-          requestId: options.request.requestId,
-          offset: 0,
-        };
+      } else if (received && checkpoint?.offset && !isReplayStoreError(error)) {
+        // The whole image arrived and was refused, so the bytes before the
+        // checkpoint cannot be trusted: the peer can have a new image since
+        // then. Resuming after them would fail the same way every time.
+        checkpoint = { requestId: options.request.requestId, offset: 0 };
         await options.checkpointStore?.save(
           { requestId: options.request.requestId, peerId: peer.peerId },
           checkpoint
