@@ -196,69 +196,122 @@ export async function evaluateReflexPolicyV1(
   }
   const policyId = rawPolicyId ?? 'reflex-finite-policy-v1';
   if (!Array.isArray(tasks)) {
-    throw new Error('Evaluation tasks require IDs and families.');
+    throw new Error(
+      'Evaluation tasks require IDs and families. tasks must be an array.'
+    );
   }
   for (let i = 0; i < tasks.length; i += 1) {
     if (!own(tasks, i)) {
-      throw new Error('Evaluation tasks require IDs and families.');
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}] must not be a sparse hole.`
+      );
     }
     const task = tasks[i];
+    if (!task || typeof task !== 'object' || Array.isArray(task)) {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}] must be an object.`
+      );
+    }
+    if (!own(task, 'id') || typeof task.id !== 'string' || !task.id.trim()) {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].id must be a non-empty string.`
+      );
+    }
     if (
-      !task ||
-      typeof task !== 'object' ||
-      Array.isArray(task) ||
-      !own(task, 'id') ||
-      typeof task.id !== 'string' ||
-      !task.id.trim() ||
       !own(task, 'family') ||
       typeof task.family !== 'string' ||
-      !task.family.trim() ||
-      !own(task, 'query') ||
-      typeof task.query !== 'string'
+      !task.family.trim()
     ) {
-      throw new Error('Evaluation tasks require IDs and families.');
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].family must be a non-empty string.`
+      );
+    }
+    if (!own(task, 'query') || typeof task.query !== 'string') {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].query must be a string.`
+      );
     }
   }
+  if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    throw new Error(
+      'Evaluation session is invalid. session must be an object.'
+    );
+  }
   if (
-    !session ||
-    typeof session !== 'object' ||
-    Array.isArray(session) ||
     !own(session, 'config') ||
     !session.config ||
     typeof session.config !== 'object' ||
-    Array.isArray(session.config) ||
+    Array.isArray(session.config)
+  ) {
+    throw new Error(
+      'Evaluation session is invalid. session.config must be an object.'
+    );
+  }
+  if (
     !own(session.config, 'tokenizerId') ||
     typeof session.config.tokenizerId !== 'string' ||
-    !session.config.tokenizerId.trim() ||
+    !session.config.tokenizerId.trim()
+  ) {
+    throw new Error(
+      'Evaluation session is invalid. session.config.tokenizerId must be a non-empty string.'
+    );
+  }
+  if (
     !own(session.config, 'maxInputTokens') ||
     typeof session.config.maxInputTokens !== 'number' ||
     !Number.isSafeInteger(session.config.maxInputTokens) ||
     session.config.maxInputTokens < 0 ||
-    Object.is(session.config.maxInputTokens, -0) ||
+    Object.is(session.config.maxInputTokens, -0)
+  ) {
+    throw new Error(
+      'Evaluation session is invalid. session.config.maxInputTokens must be a non-negative safe integer (not -0).'
+    );
+  }
+  if (
     !own(session, 'manifest') ||
     !session.manifest ||
     typeof session.manifest !== 'object' ||
-    Array.isArray(session.manifest) ||
+    Array.isArray(session.manifest)
+  ) {
+    throw new Error(
+      'Evaluation session is invalid. session.manifest must be an object.'
+    );
+  }
+  if (
     !own(session.manifest, 'behaviorRoot') ||
     typeof session.manifest.behaviorRoot !== 'string' ||
     !session.manifest.behaviorRoot.trim()
   ) {
-    throw new Error('Evaluation session is invalid.');
+    throw new Error(
+      'Evaluation session is invalid. session.manifest.behaviorRoot must be a non-empty string.'
+    );
+  }
+  if (!model || typeof model !== 'object' || Array.isArray(model)) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model must be an object.'
+    );
   }
   if (
-    !model ||
-    typeof model !== 'object' ||
-    Array.isArray(model) ||
     !own(model, 'modelId') ||
     typeof model.modelId !== 'string' ||
-    !model.modelId.trim() ||
-    !own(model, 'revision') ||
-    typeof model.revision !== 'string' ||
-    !model.revision.trim() ||
-    typeof model.run !== 'function'
+    !model.modelId.trim()
   ) {
     throw new Error(
-      'Evaluation model must provide modelId, revision, and run.'
+      'Evaluation model must provide modelId, revision, and run. model.modelId must be a non-empty string.'
+    );
+  }
+  if (
+    !own(model, 'revision') ||
+    typeof model.revision !== 'string' ||
+    !model.revision.trim()
+  ) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model.revision must be a non-empty string.'
+    );
+  }
+  if (typeof model.run !== 'function') {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model.run must be a function.'
     );
   }
   const byFamily: ReflexEvaluationReportV1['byFamily'] = Object.create(null);
@@ -516,15 +569,28 @@ export function clopperPearsonUpper(
 ): number {
   if (
     typeof failures !== 'number' ||
-    typeof trials !== 'number' ||
     !Number.isSafeInteger(failures) ||
-    !Number.isSafeInteger(trials) ||
     Object.is(failures, -0) ||
-    Object.is(trials, -0) ||
-    failures < 0 ||
-    failures > trials
+    failures < 0
   ) {
-    throw new Error('Invalid binomial counts.');
+    throw new Error(
+      'Invalid binomial counts. failures must be a non-negative safe integer (not -0).'
+    );
+  }
+  if (
+    typeof trials !== 'number' ||
+    !Number.isSafeInteger(trials) ||
+    Object.is(trials, -0) ||
+    trials < 0
+  ) {
+    throw new Error(
+      'Invalid binomial counts. trials must be a non-negative safe integer (not -0).'
+    );
+  }
+  if (failures > trials) {
+    throw new Error(
+      `Invalid binomial counts. failures (${failures}) exceeds trials (${trials}).`
+    );
   }
   if (typeof alpha !== 'number' || !(alpha > 0 && alpha < 1))
     throw new Error('Alpha must be between 0 and 1.');
