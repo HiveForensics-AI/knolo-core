@@ -278,13 +278,20 @@ export function decodeCanonicalCbor(bytes: Uint8Array): CborValue {
   const reader = new CborReader(snapshot);
   const value = reader.read();
   if (!reader.done) throw new Error('Trailing bytes in V5 CBOR payload.');
-  if (!bytesEqual(canonicalCbor(value), snapshot))
-    throw new Error('Non-canonical V5 CBOR payload.');
   return value;
 }
 export function decodeCbor(bytes: Uint8Array): CborValue {
   return decodeCanonicalCbor(bytes);
 }
+
+function compareByteSlices(a: Uint8Array, b: Uint8Array): number {
+  const len = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
 class CborReader {
   private offset = 0;
   constructor(private readonly bytes: Uint8Array) {}
@@ -302,8 +309,9 @@ class CborReader {
     if (major === 1) return -1n - this.readLength(ai);
     if (major === 2) return this.readBytes(this.readLength(ai));
     if (major === 3) {
+      const textBytes = this.readBytesView(this.readLength(ai));
       try {
-        return CBOR_UTF8_DECODER.decode(this.readBytes(this.readLength(ai)));
+        return CBOR_UTF8_DECODER.decode(textBytes);
       } catch {
         throw new Error('Invalid UTF-8 in V5 CBOR text string.');
       }
@@ -317,12 +325,30 @@ class CborReader {
     if (major === 5) {
       const length = this.readCollectionLength(ai, 2);
       const out: Record<string, CborValue> = {};
+      let prevKeyBytes: Uint8Array | undefined;
       for (let i = 0; i < length; i++) {
-        const key = this.read(depth + 1);
-        if (typeof key !== 'string')
+        const keyInitial = this.peekByte();
+        if (keyInitial >> 5 !== 3) {
+          this.read(depth + 1);
           throw new Error('V5 CBOR map key must be text.');
+        }
+        this.offset++;
+        const keyBytes = this.readBytesView(this.readLength(keyInitial & 31));
+        let key: string;
+        try {
+          key = CBOR_UTF8_DECODER.decode(keyBytes);
+        } catch {
+          throw new Error('Invalid UTF-8 in V5 CBOR text string.');
+        }
         if (Object.prototype.hasOwnProperty.call(out, key))
           throw new Error('Duplicate V5 CBOR map key.');
+        if (
+          prevKeyBytes !== undefined &&
+          compareByteSlices(prevKeyBytes, keyBytes) > 0
+        ) {
+          throw new Error('Non-canonical V5 CBOR payload.');
+        }
+        prevKeyBytes = keyBytes;
         Object.defineProperty(out, key, {
           value: this.read(depth + 1),
           enumerable: true,
@@ -351,6 +377,11 @@ class CborReader {
       throw new Error('Truncated V5 CBOR collection.');
     return Number(length);
   }
+  private peekByte(): number {
+    if (this.offset >= this.bytes.length)
+      throw new Error('Truncated V5 CBOR value.');
+    return this.bytes[this.offset];
+  }
   private readByte(): number {
     if (this.offset >= this.bytes.length)
       throw new Error('Truncated V5 CBOR value.');
@@ -358,22 +389,42 @@ class CborReader {
   }
   private readLength(ai: number): bigint {
     if (ai < 24) return BigInt(ai);
-    if (ai === 24) return BigInt(this.readByte());
-    if (ai === 25) return BigInt(this.readByte() * 256 + this.readByte());
-    if (ai === 26)
-      return BigInt(
+    if (ai === 24) {
+      const value = this.readByte();
+      if (value < 24) throw new Error('Non-canonical V5 CBOR payload.');
+      return BigInt(value);
+    }
+    if (ai === 25) {
+      const value = this.readByte() * 256 + this.readByte();
+      if (value <= 0xff) throw new Error('Non-canonical V5 CBOR payload.');
+      return BigInt(value);
+    }
+    if (ai === 26) {
+      const value =
         this.readByte() * 0x1000000 +
-          this.readByte() * 0x10000 +
-          this.readByte() * 0x100 +
-          this.readByte()
-      );
+        this.readByte() * 0x10000 +
+        this.readByte() * 0x100 +
+        this.readByte();
+      if (value <= 0xffff) throw new Error('Non-canonical V5 CBOR payload.');
+      return BigInt(value);
+    }
     if (ai === 27) {
       let value = 0n;
       for (let i = 0; i < 8; i++)
         value = (value << 8n) | BigInt(this.readByte());
+      if (value <= 0xffffffffn)
+        throw new Error('Non-canonical V5 CBOR payload.');
       return value;
     }
     throw new Error('Indefinite-length V5 CBOR is not allowed.');
+  }
+  private readBytesView(length: bigint): Uint8Array {
+    if (length > BigInt(this.bytes.length - this.offset))
+      throw new Error('Truncated V5 CBOR byte string.');
+    const n = Number(length);
+    const out = this.bytes.subarray(this.offset, this.offset + n);
+    this.offset += n;
+    return out;
   }
   private readBytes(length: bigint): Uint8Array {
     if (length > BigInt(this.bytes.length - this.offset))
@@ -403,7 +454,4 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a);
   out.set(b, a.length);
   return out;
-}
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
