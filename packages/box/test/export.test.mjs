@@ -764,3 +764,34 @@ test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('refuses --out pointing to the box output directory so live pinned images are not overwritten', async () => {
+  const { home, configPath, output } = await builtBox();
+  try {
+    const beforeFiles = (await readdir(output)).sort();
+    const beforeSkillBytes = await readFile(path.join(output, 'skills.v5'));
+
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      output,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /BOX_EXPORT/);
+    assert.match(result.stderr, /box output directory/);
+
+    const afterFiles = (await readdir(output)).sort();
+    assert.deepEqual(afterFiles, beforeFiles);
+    assert.equal(afterFiles.includes('export-report.json'), false);
+    assert.deepEqual(
+      await readFile(path.join(output, 'skills.v5')),
+      beforeSkillBytes
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

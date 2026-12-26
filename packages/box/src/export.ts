@@ -1,5 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -57,9 +65,15 @@ export async function exportBox(input: {
       'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and rerun knolo-box export. Nothing was written.'
     );
   }
+  const out = path.resolve(input.out);
+  if (await isSameOutputDirectory(out, input.config.output)) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      '--out must be a different directory from the box output directory. Nothing was written.'
+    );
+  }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();
@@ -249,6 +263,35 @@ async function writeExportTemp(
   }
   await handle.close();
   return temp;
+}
+
+async function canonicalDirectoryPath(dirPath: string): Promise<string> {
+  const resolved = path.resolve(dirPath);
+  let canonical: string;
+  try {
+    canonical = await realpath(resolved);
+  } catch {
+    canonical = resolved;
+  }
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? canonical.toLowerCase()
+    : canonical;
+}
+
+async function isSameOutputDirectory(
+  out: string,
+  boxOutput: string
+): Promise<boolean> {
+  try {
+    // Preserve symlink refusal in checkExportDirectory if --out itself is a symlink.
+    if ((await lstat(out)).isSymbolicLink()) return false;
+  } catch {
+    // Missing or unreadable --out falls through to canonical comparison.
+  }
+  return (
+    (await canonicalDirectoryPath(out)) ===
+    (await canonicalDirectoryPath(boxOutput))
+  );
 }
 
 function isEnoent(error: unknown): boolean {
