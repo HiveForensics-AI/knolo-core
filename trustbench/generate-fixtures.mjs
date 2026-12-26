@@ -13,6 +13,11 @@ const docs = [
 ];
 const v3 = await buildPack(docs, { format: 3 });
 const v4 = await buildPack(docs);
+const mountedV3 = await mountPack({ src: v3 });
+const mountedV4 = await mountPack({ src: v4 });
+if (mountedV3.blocks.length !== docs.length || mountedV4.blocks.length !== docs.length) {
+  throw new Error('Generated trustbench fixture failed mount verification.');
+}
 await writeFile(path.join(packs, 'standard-v3.knolo'), v3);
 await writeFile(path.join(packs, 'verified-v4.knolo'), v4);
 await writeFile(path.join(packs, 'minimal-v1.knolo'), await buildLegacyV1());
