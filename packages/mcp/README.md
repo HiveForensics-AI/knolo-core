@@ -42,6 +42,14 @@ text, then object id. The stopword list is in the
 different matcher: every space-separated term is a substring, in object id
 order.
 
+Set `allowPartial` to `false` when every retained term must occur in the
+same chunk. For example, `{"query":"monthly refunds","allowPartial":false}`
+skips a chunk about annual refunds and another about monthly plans. Each
+mount without a full match returns no hits and a receipt with `match: "none"`.
+Omitting the option keeps partial matches. Explicit `OR` still selects any term.
+If an older `@knolo/tools` returns partial results despite this setting, the
+server reports `QUERY_INVALID` and asks you to update that package.
+
 Every search writes an `openclaw-knolo-query-v1` receipt before it returns
 hits. The receipt records `match`, `hitCount`, `durationMs`, and the plan.
 `hitCount` is the number of allowed hits. `durationMs` times the query and
