@@ -51,9 +51,10 @@ node examples/letta/smoke.mjs
 
 The smoke creates a local Letta agent and session, checks the tools reported
 by the SDK session bootstrap, then tests the MCP server against a temporary
-pinned fixture. The MCP check searches the fixture, checks the persisted
-query receipt, verifies the image, and confirms that a missing config fails
-closed. It does not send a prompt or invoke a model.
+pinned fixture. Since executing a discovered MCP tool through an agent turn
+would require a model turn, the fixture search, receipt check, image
+verification, and missing-config check use a separate direct stdio client.
+The smoke does not send a prompt or invoke a model.
 
 Letta memory blocks preserve an agent's own long-term context. Knolo supplies
 retrievable, pinned knowledge and a receipt showing which image and query
