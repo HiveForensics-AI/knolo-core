@@ -122,7 +122,8 @@ export async function runSkillCli(argv) {
   if (sub === 'pack') return packSkill(positionals[1], flags);
   if (sub === 'publish') return publishSkill(positionals[1], flags);
   if (sub === 'install') return installSkill(positionals[1], flags);
-  if (sub === 'search') return searchSkills(positionals.slice(1).join(' '), flags);
+  if (sub === 'search')
+    return searchSkills(positionals.slice(1).join(' '), flags);
   if (sub === 'info') return infoSkill(positionals[1], flags);
   return listSkills(flags);
 }
@@ -157,7 +158,9 @@ export function guidanceError(body) {
     for (const match of body.matchAll(pattern)) {
       const start = Math.max(0, match.index - 20);
       const prefix = body.slice(start, match.index).toLowerCase();
-      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(prefix);
+      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(
+        prefix
+      );
       const tellsYouToDropTheReceipt = /\b(?:cite|include|return)\b/iu.test(
         match[0]
       );
@@ -441,7 +444,9 @@ async function indexInstalledSkill(destRoot, flags) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
   }
-  const status = await spawnBox(box, ['build', '--config', configPath], { env });
+  const status = await spawnBox(box, ['build', '--config', configPath], {
+    env,
+  });
   if (status !== 0) {
     printError(
       `knolo-box build exited with status ${status}. The install was not indexed.`
@@ -459,11 +464,15 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   }
   const next = { ...config };
   const scopes =
-    next.scopes && typeof next.scopes === 'object' && !Array.isArray(next.scopes)
+    next.scopes &&
+    typeof next.scopes === 'object' &&
+    !Array.isArray(next.scopes)
       ? { ...next.scopes }
       : {};
   const skills =
-    scopes.skills && typeof scopes.skills === 'object' && !Array.isArray(scopes.skills)
+    scopes.skills &&
+    typeof scopes.skills === 'object' &&
+    !Array.isArray(scopes.skills)
       ? { ...scopes.skills }
       : {};
   const hadRoots = Array.isArray(skills.roots);
@@ -474,7 +483,9 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   scopes.skills = skills;
   next.scopes = scopes;
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, {
+    mode: 0o600,
+  });
   await chmod(configPath, 0o600);
   return true;
 }
@@ -939,9 +950,9 @@ function coreLoadDetail(error) {
 function coreModuleReady(loaded) {
   return Boolean(
     loaded?.createKnowledgeImageV5 &&
-      loaded.queryKnowledgeImageV5 &&
-      loaded.mountKnowledgeImageV5 &&
-      loaded.knowledgePolicyRootV5
+    loaded.queryKnowledgeImageV5 &&
+    loaded.mountKnowledgeImageV5 &&
+    loaded.knowledgePolicyRootV5
   );
 }
 
@@ -961,8 +972,98 @@ function loadCore() {
 }
 
 const SKILL_ARCHIVE_FORMAT = 'knolo-skill-archive-v1';
-const ARCHIVE_SECTIONS = ['manifest.json', 'SKILL.md', 'policy.json', 'knowledge.v5'];
+const ARCHIVE_SECTIONS = [
+  'manifest.json',
+  'SKILL.md',
+  'policy.json',
+  'knowledge.v5',
+];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTOTYPE,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isArrayBufferLike(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // Not an ArrayBuffer; check SharedArrayBuffer below.
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function toArchiveBuffer(value, label) {
+  const invalid = () =>
+    new TypeError(
+      `SKILL_PIN: ${label} must be a non-detached Uint8Array or ArrayBuffer.`
+    );
+  if (
+    TYPED_ARRAY_TO_STRING_TAG &&
+    TYPED_ARRAY_BUFFER &&
+    TYPED_ARRAY_BYTE_OFFSET &&
+    TYPED_ARRAY_BYTE_LENGTH &&
+    TYPED_ARRAY_TO_STRING_TAG.call(value) === 'Uint8Array'
+  ) {
+    let buffer;
+    let byteOffset;
+    let byteLength;
+    try {
+      buffer = TYPED_ARRAY_BUFFER.call(value);
+      byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value);
+      byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value);
+      // DataView throws on detached ArrayBuffers on Node 20/22 without ArrayBuffer.prototype.detached.
+      new DataView(buffer);
+    } catch {
+      throw invalid();
+    }
+    return Buffer.from(buffer, byteOffset, byteLength);
+  }
+  if (isArrayBufferLike(value)) {
+    try {
+      new DataView(value);
+      return Buffer.from(value);
+    } catch {
+      throw invalid();
+    }
+  }
+  throw invalid();
+}
 
 function resolveSkillRegistry(requested, stored) {
   const storedUrl = normalizeRegistryUrl(stored);
@@ -977,11 +1078,38 @@ function resolveSkillRegistry(requested, stored) {
 }
 
 export function encodeSkillArchive(pack) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(pack);
+  } catch {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  if (!pack || typeof pack !== 'object' || isArr) {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  let rawManifest;
+  let rawSkill;
+  let rawPolicy;
+  try {
+    rawManifest = pack.manifestBytes;
+    rawSkill = pack.skillBytes;
+    rawPolicy = pack.policyBytes;
+  } catch {
+    throw new TypeError('SKILL_PIN: skill pack must be an object.');
+  }
+  const manifestBytes = toArchiveBuffer(rawManifest, 'manifestBytes');
+  const skillBytes = toArchiveBuffer(rawSkill, 'skillBytes');
+  const policyBytes = toArchiveBuffer(rawPolicy, 'policyBytes');
+  const rawImageBytes = pack.imageBytes;
+  const imageBytes =
+    rawImageBytes === null || rawImageBytes === undefined
+      ? Buffer.alloc(0)
+      : toArchiveBuffer(rawImageBytes, 'imageBytes');
   const sections = [
-    ['manifest.json', Buffer.from(pack.manifestBytes)],
-    ['SKILL.md', Buffer.from(pack.skillBytes)],
-    ['policy.json', Buffer.from(pack.policyBytes)],
-    ['knowledge.v5', Buffer.from(pack.imageBytes ?? Buffer.alloc(0))],
+    ['manifest.json', manifestBytes],
+    ['SKILL.md', skillBytes],
+    ['policy.json', policyBytes],
+    ['knowledge.v5', imageBytes],
   ];
   const parts = [Buffer.from(`${SKILL_ARCHIVE_FORMAT}\n`)];
   for (const [name, bytes] of sections) {
@@ -992,12 +1120,14 @@ export function encodeSkillArchive(pack) {
 }
 
 export function decodeSkillArchive(bytes) {
-  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  const buffer = toArchiveBuffer(bytes, 'archiveBytes');
   let offset = 0;
   const header = readArchiveLine(buffer, offset);
   offset = header.next;
   if (header.line !== SKILL_ARCHIVE_FORMAT) {
-    throw new Error('SKILL_PIN: skill archive format is not a Knolo skill pack.');
+    throw new Error(
+      'SKILL_PIN: skill archive format is not a Knolo skill pack.'
+    );
   }
   const files = {};
   for (const name of ARCHIVE_SECTIONS) {
@@ -1059,7 +1189,12 @@ export async function publishSkillToRegistry(
   try {
     listed = await postJson(
       registryApiUrl(registry, ['skills']),
-      { archiveSha256, url: blobUrl, sizeBytes: archive.length, categories: shelf },
+      {
+        archiveSha256,
+        url: blobUrl,
+        sizeBytes: archive.length,
+        categories: shelf,
+      },
       { fetchImpl, headers: auth }
     );
   } catch (error) {
@@ -1179,20 +1314,28 @@ function assertSkillBlobUrl(value, digest) {
     url.pathname.includes('..') ||
     url.pathname.includes('\\')
   ) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.'
+    );
   }
   const host = url.hostname.toLowerCase();
   const blobHost =
-    host === 'blob.vercel-storage.com' || host.endsWith('.blob.vercel-storage.com');
+    host === 'blob.vercel-storage.com' ||
+    host.endsWith('.blob.vercel-storage.com');
   const privateHost =
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
     host.includes('.private.');
   if (!blobHost || privateHost) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public Vercel Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public Vercel Blob URL.'
+    );
   }
   const pathname = `sha256/${digest}.knolo-skill`;
-  if (url.pathname !== `/${pathname}` && !url.pathname.endsWith(`/${pathname}`)) {
+  if (
+    url.pathname !== `/${pathname}` &&
+    !url.pathname.endsWith(`/${pathname}`)
+  ) {
     throw new Error(`SKILL_HUB: skill pack URL is not locked to ${pathname}.`);
   }
   return url.toString();
@@ -1455,7 +1598,12 @@ export async function infoSkill(id, flags = {}) {
 }
 
 function skillMatches(skill, terms) {
-  const haystack = [skill?.name, skill?.slug, skill?.publisher, skill?.description]
+  const haystack = [
+    skill?.name,
+    skill?.slug,
+    skill?.publisher,
+    skill?.description,
+  ]
     .filter((value) => typeof value === 'string')
     .join('\n')
     .toLowerCase();
