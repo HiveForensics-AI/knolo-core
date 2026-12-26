@@ -56,7 +56,7 @@ export function compileCegSource(input: {
   const interpreted = interpretCegSource(input.source, limits);
   if (!interpreted.ok) return { ok: false, diagnostics: interpreted.diagnostics };
   const source = interpreted.source;
-  const opened = input.catalog ? { ok: true as const, catalog: input.catalog } : openEvidenceCatalog(input.image);
+  const opened = input.catalog !== undefined ? validateProvidedCatalog(input.catalog) : openEvidenceCatalog(input.image);
   if (!opened.ok) return { ok: false, diagnostics: opened.diagnostics };
   const diagnostics = lintCegSource(source, { catalog: opened.catalog, plan: input.plan });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
@@ -71,11 +71,20 @@ export function compileCegSource(input: {
   }
 
   const nodeIdByName = new Map<string, string>();
-  const nodes = Object.keys(source.concepts).sort(compareText).map((name) => {
+  const nodes: Array<{ id: string }> = [];
+  for (const name of Object.keys(source.concepts).sort(compareText)) {
+    if (hasInvalidIdChars(name)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${name}`, 'Concept name must not contain NUL bytes or lone UTF-16 surrogates.'),
+        ],
+      };
+    }
     const id = cegNodeId(name);
     nodeIdByName.set(name, id);
-    return { id };
-  });
+    nodes.push({ id });
+  }
   const relations: Relation[] = [];
   const relationIds = new Set<string>();
   for (const relation of source.relations) {
@@ -83,6 +92,14 @@ export function compileCegSource(input: {
     const to = nodeIdByName.get(relation.to);
     if (!from || !to) {
       return { ok: false, diagnostics: [diagnostic('error', 'CEG_DANGLING_RELATION', 'relations', 'Relation endpoint was not compiled.')] };
+    }
+    if (hasInvalidIdChars(relation.type)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_INVALID_RELATION', 'relations', 'Relation type must not contain NUL bytes or lone UTF-16 surrogates.'),
+        ],
+      };
     }
     const id = cegRelationId(from, relation.type, to);
     if (relationIds.has(id)) {
@@ -101,13 +118,41 @@ export function compileCegSource(input: {
     if (!nodeId || !evidenceId) {
       return { ok: false, diagnostics: [diagnostic('error', 'CEG_UNKNOWN_EVIDENCE', 'bindings', 'Binding could not be resolved.')] };
     }
+    if (hasInvalidIdChars(evidenceId)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_UNKNOWN_EVIDENCE', 'bindings', 'Resolved evidence id must not contain NUL bytes or lone UTF-16 surrogates.'),
+        ],
+      };
+    }
     const requirements = [...binding.requirements].sort(compareText);
+    if (requirements.some(hasInvalidIdChars)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_INVALID_IDENTIFIER', 'bindings', 'Binding requirement must not contain NUL bytes or lone UTF-16 surrogates.'),
+        ],
+      };
+    }
     const authority = binding.authority ?? null;
     const unauthorized = binding.unauthorized === true ? true : null;
     const validFrom = binding.validFrom ?? null;
     const validUntil = binding.validUntil ?? null;
-    if (binding.provenance !== undefined && binding.provenance.length === 0) {
-      return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'bindings', 'Binding provenance must be a non-empty string.')] };
+    if (binding.provenance !== undefined && (binding.provenance.length === 0 || hasInvalidIdChars(binding.provenance))) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            'bindings',
+            binding.provenance.length === 0
+              ? 'Binding provenance must be a non-empty string.'
+              : 'Binding provenance must not contain NUL bytes or lone UTF-16 surrogates.',
+          ),
+        ],
+      };
     }
     const provenance = binding.provenance ?? null;
     const id = cegBindingId({ nodeId, evidenceId, requirements, authority, unauthorized, validFrom, validUntil, provenance });
@@ -181,4 +226,57 @@ export function compileCegSource(input: {
 
 export function serializeCegBuild(record: CegBuildRecord): string {
   return `${canonicalize(record)}\n`;
+}
+
+const SHA256_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasInvalidIdChars(value: string): boolean {
+  return value.includes('\u0000') || hasLoneSurrogate(value);
+}
+
+function validateProvidedCatalog(
+  catalog: unknown,
+): { ok: true; catalog: EvidenceCatalog } | { ok: false; diagnostics: CegDiagnostic[] } {
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_IMAGE_REJECTED', 'image', 'Evidence catalog must be an object.')],
+    };
+  }
+  const record = catalog as Record<string, unknown>;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const objects = hasOwn.call(record, 'objects') ? record.objects : undefined;
+  if (!Array.isArray(objects)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_IMAGE_REJECTED', 'image', 'Evidence catalog must provide an objects array.')],
+    };
+  }
+  for (const field of ['stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot'] as const) {
+    const value = hasOwn.call(record, field) ? record[field] : undefined;
+    if (typeof value !== 'string' || !SHA256_DIGEST_RE.test(value)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_IMAGE_REJECTED', `image.${field}`, `Evidence catalog ${field} must be a valid sha256 digest.`),
+        ],
+      };
+    }
+  }
+  return { ok: true, catalog: catalog as EvidenceCatalog };
 }
