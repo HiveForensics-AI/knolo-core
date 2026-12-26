@@ -85,8 +85,9 @@ export function createBoundedExcerpt(input: { image: Uint8Array | KnowledgeImage
     seen.add(id);
     ids.push(id);
   }
+  const objectsById = new Map(image.objects.map((item) => [item.id, item]));
   const objects: ExcerptObject[] = ids.map((id) => {
-    const object = image.objects.find((item) => item.id === id);
+    const object = objectsById.get(id);
     if (!object || !OBJECT_KINDS.includes(object.kind)) {
       throw new CompositionError('EXCERPT_NOT_INCLUDED', `Object ${id} is not in the parent image.`, id);
     }
@@ -136,8 +137,9 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
     if (image.stateRoot !== parsed.parent.stateRoot || image.commit.objectRoot !== parsed.parent.objectRoot || image.commitDigest !== parsed.parent.commitDigest) {
       return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'parent' };
     }
+    const objectsById = new Map(image.objects.map((item) => [item.id, item]));
     for (const object of parsed.objects) {
-      const found = image.objects.find((item) => item.id === object.id);
+      const found = objectsById.get(object.id);
       if (!found || found.kind !== object.kind) return { ok: false, code: 'EXCERPT_NOT_INCLUDED', path: object.id };
     }
     if (parsed.inclusion === 'digest-bound') return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'inclusion' };
