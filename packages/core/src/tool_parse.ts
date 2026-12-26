@@ -134,11 +134,15 @@ function parseFromJsonObjects(
     invalidOuterInnerCandidates.sort(
       (a, b) => a.start - b.start || b.end - a.end
     );
+    let skipUntil = 0;
     for (const candidate of invalidOuterInnerCandidates) {
-      const parsed = parseToolCallCandidate(
-        text.slice(candidate.start, candidate.end)
-      );
-      if (parsed) return parsed;
+      if (candidate.start < skipUntil) continue;
+      const value = tryParseJson(text.slice(candidate.start, candidate.end));
+      if (value !== null) {
+        if (isToolCallV1(value)) return value;
+        // Valid JSON object inside invalid outer braces must not leak nested tool calls.
+        skipUntil = Math.max(skipUntil, candidate.end);
+      }
     }
   }
 
