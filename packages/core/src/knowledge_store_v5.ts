@@ -152,50 +152,58 @@ function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): Kno
 
 function cloneCborValue(value: unknown): unknown {
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Uint8Array) return value.slice();
-  if (Array.isArray(value)) return value.map((item) => cloneCborValue(item));
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value as Record<string, unknown>)) {
-    Object.defineProperty(out, key, {
-      value: cloneCborValue((value as Record<string, unknown>)[key]),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  try {
+    if (value instanceof Uint8Array) return value.slice();
+    if (Array.isArray(value)) return value.map((item) => cloneCborValue(item));
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      Object.defineProperty(out, key, {
+        value: cloneCborValue((value as Record<string, unknown>)[key]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } catch {
+    throw new Error('Failed to clone verified V5 snapshot value.');
   }
-  return out;
 }
 
 function cloneVerifiedImage(image: KnowledgeImageV5): KnowledgeImageV5 {
-  const views: Record<string, Digest> = {};
-  for (const key of Object.keys(image.commit.views)) {
-    Object.defineProperty(views, key, {
-      value: image.commit.views[key],
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  try {
+    const views: Record<string, Digest> = {};
+    for (const key of Object.keys(image.commit.views)) {
+      Object.defineProperty(views, key, {
+        value: image.commit.views[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return {
+      bytes: image.bytes.slice(),
+      stateRoot: image.stateRoot,
+      commitDigest: image.commitDigest,
+      activeSuperblock: image.activeSuperblock,
+      commit: {
+        ...image.commit,
+        parents: [...image.commit.parents],
+        views,
+      },
+      objects: image.objects.map((object) => ({
+        ...object,
+        bytes: object.bytes.slice(),
+        meta: cloneCborValue(object.meta) as Record<string, unknown>,
+      })),
+      events: image.events.map((event) => ({
+        ...event,
+        parents: [...event.parents],
+        provenance: cloneCborValue(event.provenance) as Record<string, unknown>,
+      })),
+      segments: image.segments.map((segment) => ({ ...segment })),
+    };
+  } catch {
+    return cloneImage(image);
   }
-  return {
-    bytes: image.bytes.slice(),
-    stateRoot: image.stateRoot,
-    commitDigest: image.commitDigest,
-    activeSuperblock: image.activeSuperblock,
-    commit: {
-      ...image.commit,
-      parents: [...image.commit.parents],
-      views,
-    },
-    objects: image.objects.map((object) => ({
-      ...object,
-      bytes: object.bytes.slice(),
-      meta: cloneCborValue(object.meta) as Record<string, unknown>,
-    })),
-    events: image.events.map((event) => ({
-      ...event,
-      parents: [...event.parents],
-      provenance: cloneCborValue(event.provenance) as Record<string, unknown>,
-    })),
-    segments: image.segments.map((segment) => ({ ...segment })),
-  };
 }
