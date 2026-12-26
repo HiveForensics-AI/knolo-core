@@ -5,7 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -86,8 +86,9 @@ if (!existsSync(cliPath)) {
   process.exit(1);
 }
 
+const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 log('Building @knolo/core');
-execFileSync('npm', ['run', 'build', '--workspace', '@knolo/core'], {
+execFileSync(npmBin, ['run', 'build', '--workspace', '@knolo/core'], {
   cwd: repoRoot,
   stdio: 'inherit',
 });
@@ -99,8 +100,8 @@ execFileSync(
   { cwd: repoRoot, stdio: 'inherit' }
 );
 
-if (!existsSync(packPath)) {
-  console.error(`Expected pack at ${packPath}`);
+if (!existsSync(packPath) || !statSync(packPath).isFile() || statSync(packPath).size === 0) {
+  console.error(`Expected non-empty regular pack file at ${packPath}`);
   process.exit(1);
 }
 
