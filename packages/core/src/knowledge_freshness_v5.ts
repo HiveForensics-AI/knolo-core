@@ -889,13 +889,35 @@ function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
   return extractFromRecord(raw);
 }
 
+function findClosingYamlQuote(raw: string, quote: '"' | "'"): number {
+  for (let i = 1; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote === '"' && ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === quote) {
+      if (quote === "'" && raw[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+  }
+  return -1;
+}
+
 function stripYamlScalar(raw: string): string | undefined {
   if (!raw || raw === 'null' || raw === '~') return undefined;
-  if (
-    (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
-    (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
-  ) {
-    return raw.slice(1, -1).trim() || undefined;
+  if (raw.startsWith('"') || raw.startsWith("'")) {
+    const quote = raw[0] as '"' | "'";
+    const closingIdx = findClosingYamlQuote(raw, quote);
+    if (closingIdx > 0) {
+      const trailing = raw.slice(closingIdx + 1).trim();
+      if (trailing.length === 0 || trailing.startsWith('#')) {
+        return raw.slice(1, closingIdx).trim() || undefined;
+      }
+    }
   }
   const commentIdx = raw.indexOf(' #');
   const unquoted = (commentIdx >= 0 ? raw.slice(0, commentIdx) : raw).trim();
@@ -910,8 +932,9 @@ export function parseIsoCalendarDate(value: string): number | null {
   const month = Number(match[2]);
   const day = Number(match[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const utcMs = Date.UTC(year, month - 1, day);
-  const check = new Date(utcMs);
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
+  const utcMs = check.getTime();
   if (
     check.getUTCFullYear() !== year ||
     check.getUTCMonth() !== month - 1 ||
