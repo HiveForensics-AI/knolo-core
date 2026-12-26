@@ -1118,18 +1118,34 @@ function parseIpv6Section(section) {
   return words;
 }
 
+function normalizeExtractedId(value) {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  ) {
+    return String(value);
+  }
+  return undefined;
+}
+
 function extractId(body, keys) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return undefined;
+  }
   for (const key of keys) {
-    const value = body?.[key];
-    if (typeof value === 'string' && value) return value;
-    if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
-    if (value && typeof value === 'object') {
-      if (typeof value.id === 'string' && value.id) return value.id;
-      if (typeof value.id === 'number' && Number.isSafeInteger(value.id))
-        return value.id;
-      if (typeof value.jobId === 'string' && value.jobId) return value.jobId;
-      if (typeof value.draftId === 'string' && value.draftId)
-        return value.draftId;
+    if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+    const value = body[key];
+    const direct = normalizeExtractedId(value);
+    if (direct !== undefined) return direct;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const nestedKey of ['id', 'jobId', 'draftId']) {
+        if (!Object.prototype.hasOwnProperty.call(value, nestedKey)) continue;
+        const nested = normalizeExtractedId(value[nestedKey]);
+        if (nested !== undefined) return nested;
+      }
     }
   }
   return undefined;
