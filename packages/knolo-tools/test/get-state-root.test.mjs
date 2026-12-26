@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -65,6 +66,34 @@ async function createServiceFixture(mountPolicy = policy) {
   });
   return { root, image, service };
 }
+
+test('mount reads only the file view and keeps an independent V5 snapshot', async (t) => {
+  const { root, image, service } = await createServiceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const imagePath = path.join(root, 'support.v5');
+  const frame = Buffer.alloc(image.bytes.length + 16, 0xff);
+  const file = frame.subarray(8, -8);
+  file.set(image.bytes);
+  const readFile = fs.readFile;
+  try {
+    fs.readFile = async (name, ...args) =>
+      name === imagePath ? file : readFile(name, ...args);
+    syncBuiltinESMExports();
+    await service.reload();
+    const caller = { agentId: 'mcp' };
+    const mounted = service.readAuthorizedMount('support', caller);
+    assert.equal(mounted.byteSha256, sha256(image.bytes));
+    assert.equal(Buffer.isBuffer(mounted.image.bytes), false);
+    file.fill(0);
+    assert.deepEqual(mounted.image.bytes, image.bytes);
+    await assert.rejects(service.verify('support', caller), {
+      code: 'IMAGE_INVALID',
+    });
+  } finally {
+    fs.readFile = readFile;
+    syncBuiltinESMExports();
+  }
+});
 
 test('get rejects malformed stateRoot with QUERY_INVALID before checking mount equality', async () => {
   const { root, image, service } = await createServiceFixture();

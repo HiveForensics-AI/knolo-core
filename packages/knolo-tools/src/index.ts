@@ -1371,6 +1371,12 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   };
 }
 
+async function readImageBytes(filePath: string): Promise<Uint8Array> {
+  const file = await readFile(filePath);
+  // Keep the exact file range and Uint8Array.slice() copy semantics, not Buffer.slice().
+  return new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
+}
+
 async function loadMount(
   config: KnoloMountConfig,
   maxImageBytes: number
@@ -1387,7 +1393,7 @@ async function loadMount(
     }
     size = metadata.size;
     mtimeNs = metadata.mtimeNs;
-    bytes = new Uint8Array(await readFile(config.path));
+    bytes = await readImageBytes(config.path);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
@@ -1986,7 +1992,7 @@ async function readPinnedImage(
         `image must be a file no larger than ${maxImageBytes} bytes`
       );
     }
-    bytes = new Uint8Array(await readFile(mount.config.path));
+    bytes = await readImageBytes(mount.config.path);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
