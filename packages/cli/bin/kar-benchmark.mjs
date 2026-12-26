@@ -42,6 +42,11 @@ const FORBIDDEN_FLAGS = ['proposals', 'gold', 'graph', 'domain', 'pack', 'other'
 
 export function runKarBenchmark(args, flags) {
   if (!Array.isArray(args)) throw new Error('Benchmark arguments must be an array.');
+  for (let i = 0; i < args.length; i += 1) {
+    if (!Object.hasOwn(args, i) || typeof args[i] !== 'string' || args[i].includes('\0')) {
+      throw new Error('Benchmark arguments must be dense NUL-free strings.');
+    }
+  }
   if (!isRecord(flags)) throw new Error('Benchmark flags must be an object.');
   for (const name of FORBIDDEN_FLAGS) {
     if (Object.hasOwn(flags, name) && flags[name] !== undefined) {
@@ -329,7 +334,15 @@ function isToken(value) {
 }
 
 function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  try { Date.prototype.getTime.call(value); return false; } catch {}
+  try { RegExp.prototype.exec.call(value, ''); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value); return false; } catch {}
+  return true;
 }
 
 function readDecisions(file) {
