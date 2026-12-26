@@ -412,14 +412,24 @@ test('structures keep same-named methods in separate classes and Python headers'
 
 test('compact class members stay searchable after stripping bodies', async () => {
   const dir = await mkdirTemp();
+  const names = [
+    'reset',
+    '#read',
+    '[Symbol.iterator]',
+    '"quoted"',
+    '\u{20bb7}野',
+  ];
+  const methods = names.map((name) => `${name}():number{return 1}`);
   await writeFile(
     path.join(dir, 'compact.ts'),
-    'class C{value():number{return 1}reset():void{}}'
+    `class C{value():number{return 1}${methods.join('')}}`
   );
   await code.buildCodeImage(dir);
-  const structure = await code.codeImageStructure('reset', dir);
-  assert.equal(structure.ok, true);
-  assert.match(structure.chunks[0].text, /value\(\):number reset\(\):void/u);
+  for (const name of names) {
+    const structure = await code.codeImageStructure(name, dir);
+    assert.equal(structure.ok, true, name);
+    assert.ok(structure.chunks[0].text.includes(`number ${name}():number`));
+  }
 });
 
 test('a default arrow is searchable without its body in the structure', async () => {
