@@ -372,3 +372,32 @@ test('collectRegistryList and describeRegistryListPages reject path traversal se
   assert.deepEqual(ok.items, []);
   assert.equal(fetchCalls, 1);
 });
+
+test('parsePackSpec bounds publisher/slug length and rejects hyphen edges, reserved keys, and trailing-dot versions', async () => {
+  const { parsePackName, parsePackSpec } = await import('../bin/registry/specs.mjs');
+  assert.deepEqual(parsePackSpec('a/b@1.0.0'), {
+    publisher: 'a',
+    slug: 'b',
+    version: '1.0.0',
+    name: 'a/b',
+  });
+  const max64 = 'a'.repeat(64);
+  assert.equal(parsePackName(`${max64}/${max64}`).name, `${max64}/${max64}`);
+
+  const tooLong = 'a'.repeat(65);
+  assert.throws(() => parsePackSpec(`${tooLong}/slug`), /Invalid pack spec/);
+  assert.throws(() => parsePackSpec(`pub/${tooLong}`), /Invalid pack spec/);
+
+  for (const bad of ['-a/b', 'a-/b', 'a/-b', 'a/b-', '-/-', '--/--']) {
+    assert.throws(() => parsePackSpec(bad), /Invalid pack spec/);
+  }
+  for (const bad of [
+    'constructor/pack',
+    'acme/prototype',
+    'acme/pack@constructor',
+    'acme/pack@prototype',
+  ]) {
+    assert.throws(() => parsePackSpec(bad), /Invalid pack spec/);
+  }
+  assert.throws(() => parsePackSpec('acme/pack@1.0.'), /Invalid pack spec/);
+});
