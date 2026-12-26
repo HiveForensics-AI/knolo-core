@@ -162,7 +162,9 @@ function parseSequence(
       throw new YamlError('CEG_PARSE', String(line.number), 'YAML indentation does not match an open list.');
     }
     if (!(line.text === '-' || line.text.startsWith('- '))) break;
-    const rest = line.text === '-' ? '' : line.text.slice(2).trim();
+    const afterDash = line.text === '-' ? '' : line.text.slice(1);
+    const spacesAfterDash = leadingSpaces(afterDash);
+    const rest = afterDash.slice(spacesAfterDash);
     if (rest.length === 0) {
       const next = lines[cursor + 1];
       if (!next || next.indent <= indent) {
@@ -178,7 +180,7 @@ function parseSequence(
     if (isKeyLine(rest)) {
       const inline = splitKey(rest, line.number);
       const item: Record<string, unknown> = {};
-      const itemIndent = indent + 2;
+      const itemIndent = indent + 1 + spacesAfterDash;
       if (inline.rest === undefined) {
         const next = lines[cursor + 1];
         if (
@@ -283,7 +285,41 @@ function unquoteKey(key: string, line: number): string {
 }
 
 function isKeyLine(text: string): boolean {
-  if (text.startsWith('"') || text.startsWith("'")) return false;
+  if (text.startsWith('"')) {
+    for (let index = 1; index < text.length; index += 1) {
+      const ch = text[index];
+      if (ch === '\\') {
+        index += 1;
+        continue;
+      }
+      if (ch === '"') {
+        let after = index + 1;
+        while (after < text.length && text[after] === ' ') after += 1;
+        return (
+          text[after] === ':' &&
+          (after + 1 === text.length || text[after + 1] === ' ')
+        );
+      }
+    }
+    return false;
+  }
+  if (text.startsWith("'")) {
+    for (let index = 1; index < text.length; index += 1) {
+      if (text[index] === "'") {
+        if (text[index + 1] === "'") {
+          index += 1;
+          continue;
+        }
+        let after = index + 1;
+        while (after < text.length && text[after] === ' ') after += 1;
+        return (
+          text[after] === ':' &&
+          (after + 1 === text.length || text[after + 1] === ' ')
+        );
+      }
+    }
+    return false;
+  }
   const colon = text.indexOf(':');
   return colon > 0 && (text.length === colon + 1 || text[colon + 1] === ' ');
 }
