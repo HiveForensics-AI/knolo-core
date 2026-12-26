@@ -26,7 +26,14 @@ import { fileURLToPath } from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '../..');
 
-const PORT = Number.parseInt(process.env.KNOLO_REST_PORT || '8787', 10);
+const RAW_PORT = (process.env.KNOLO_REST_PORT || '8787').trim();
+if (!/^[1-9]\d*$/.test(RAW_PORT) || Number(RAW_PORT) > 65535) {
+  console.error(`KNOLO_REST_PORT must be an integer between 1 and 65535, got: ${RAW_PORT}`);
+  process.exit(1);
+}
+const PORT = Number(RAW_PORT);
+const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_NAT32 = 0xffffffff;
 const CANISTER = process.env.KNOLO_CANISTER || 'knolo_knowledge';
 const DFX_BIN = process.env.DFX_BIN || 'dfx';
 const DFX_CWD =
@@ -77,17 +84,39 @@ function runDfx(args, { argument } = {}) {
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
+    let totalBytes = 0;
+    let settled = false;
+    req.on('data', (c) => {
+      if (settled) return;
+      totalBytes += c.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        settled = true;
+        req.destroy();
+        reject(new Error(`Request body exceeds ${MAX_BODY_BYTES} bytes`));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
       try {
-        resolve(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return reject(new Error('JSON body must be an object'));
+        }
+        resolve(parsed);
       } catch (error) {
         reject(new Error(`Invalid JSON body: ${error.message}`));
       }
     });
-    req.on('error', reject);
+    req.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
   });
 }
 
@@ -148,10 +177,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/search') {
       const q = url.searchParams.get('q') || '';
-      const k = Number.parseInt(url.searchParams.get('k') || '5', 10);
+      const rawK = (url.searchParams.get('k') ?? '5').trim();
+      const k = /^[1-9]\d*$/.test(rawK) ? Number(rawK) : Number.NaN;
       if (!q.trim()) return json(res, 400, { error: 'Missing q query parameter' });
-      if (!Number.isInteger(k) || k <= 0) {
-        return json(res, 400, { error: 'k must be a positive integer' });
+      if (!Number.isInteger(k) || k <= 0 || k > MAX_NAT32) {
+        return json(res, 400, { error: 'k must be a positive uint32 integer' });
       }
       const result = runDfx(
         ['canister', 'call', CANISTER, 'search', '--query', '--output', 'json'],
@@ -173,8 +203,8 @@ const server = http.createServer(async (req, res) => {
           ? 5
           : Number(body.k ?? body.top_k);
       if (!q.trim()) return json(res, 400, { error: 'Body must include string field q' });
-      if (!Number.isInteger(k) || k <= 0) {
-        return json(res, 400, { error: 'k must be a positive integer' });
+      if (!Number.isInteger(k) || k <= 0 || k > MAX_NAT32) {
+        return json(res, 400, { error: 'k must be a positive uint32 integer' });
       }
       const result = runDfx(
         ['canister', 'call', CANISTER, 'search', '--query', '--output', 'json'],
