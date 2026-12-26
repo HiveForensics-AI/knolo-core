@@ -23,6 +23,10 @@ const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
   'buffer'
 )?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
 const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
   'byteLength'
@@ -85,7 +89,19 @@ function isNonEmptyFloat32Array(value: unknown): value is Float32Array {
     const byteLength = typedArrayByteLengthGetter
       ? Number(typedArrayByteLengthGetter.call(value))
       : (value as Float32Array).byteLength;
-    return byteLength > 0;
+    if (byteLength <= 0) return false;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Float32Array).byteOffset;
+    const view = new Float32Array(
+      buffer,
+      byteOffset,
+      byteLength / Float32Array.BYTES_PER_ELEMENT
+    );
+    for (let i = 0; i < view.length; i += 1) {
+      if (!Number.isFinite(view[i])) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -245,6 +261,14 @@ export function assertProviderCompatible(
     if (typeof providerModelId !== 'string' || !providerModelId.trim()) {
       throw new Error(
         'Semantic EmbeddingProvider must expose a non-empty string modelId.'
+      );
+    }
+    if (
+      !hasEmbedding &&
+      typeof (provider as { embedQuery?: unknown }).embedQuery !== 'function'
+    ) {
+      throw new Error(
+        'Semantic EmbeddingProvider must expose an embedQuery function.'
       );
     }
   }
