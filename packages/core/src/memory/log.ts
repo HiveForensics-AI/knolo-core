@@ -55,7 +55,7 @@ export function appendMemoryOp(log: MemoryLogV1, op: MemoryOpV1): MemoryLogV1 {
 }
 
 export function mergeMemoryLogs(a: MemoryLogV1, b: MemoryLogV1): MemoryLogV1 {
-  return { version: 1, ops: [...a.ops, ...b.ops].sort(compareMemoryOps) };
+  return { version: 1, ops: sortMemoryOps([...a.ops, ...b.ops]) };
 }
 
 export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {
@@ -76,12 +76,12 @@ export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   const memories = new Map<string, MemoryEngramV1>();
   const tombstones = new Set<string>();
-  // Labels and links from their own ops. Keep them after the memory exists:
-  // merged logs can repeat its remember op, which rebuilds the memory.
+  // Labels and links from their own ops. Accumulate in per-memory sets/maps
+  // and materialize once per surviving memory instead of re-sorting on each op.
   const addedLabels = new Map<string, Set<string>>();
   const addedLinks = new Map<string, Map<string, MemoryLinkV1>>();
 
-  for (const op of [...log.ops].sort(compareMemoryOps)) {
+  for (const op of sortMemoryOps(log.ops)) {
     if (op.op === 'remember') {
       if (tombstones.has(op.memory.id)) continue;
 
@@ -89,21 +89,7 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         actor: op.actor,
         ts: op.ts,
       });
-      const mergedLabels = mergeLabels(
-        memory.labels,
-        addedLabels.get(memory.id)
-      );
-      const mergedLinks = mergeLinks(
-        memory.id,
-        memory.links,
-        addedLinks.get(memory.id)
-      );
-
-      memories.set(memory.id, {
-        ...memory,
-        labels: mergedLabels,
-        links: mergedLinks,
-      });
+      memories.set(memory.id, memory);
       continue;
     }
 
@@ -117,42 +103,31 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
 
     if (op.op === 'label') {
       if (tombstones.has(op.id)) continue;
-      const labels = validateMemoryLabelsInCodeUnitOrder(op.labels);
-      const added = addedLabels.get(op.id) ?? new Set<string>();
-      for (const label of labels) added.add(label);
-      addedLabels.set(op.id, added);
-      const memory = memories.get(op.id);
-      if (memory) {
-        memories.set(op.id, {
-          ...memory,
-          labels: validateMemoryLabelsInCodeUnitOrder([
-            ...memory.labels,
-            ...labels,
-          ]),
-        });
+      const labels = validateMemoryLabelsInHostOrder(op.labels);
+      let added = addedLabels.get(op.id);
+      if (!added) {
+        added = new Set<string>();
+        addedLabels.set(op.id, added);
       }
+      for (const label of labels) added.add(label);
       continue;
     }
 
     if (tombstones.has(op.from)) continue;
     const link = createLink(op);
-    const added = addedLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
-    added.set(link.id, link);
-    addedLinks.set(op.from, added);
-    const memory = memories.get(op.from);
-    if (memory) {
-      memories.set(op.from, {
-        ...memory,
-        links: mergeLinks(memory.id, memory.links, new Map([[link.id, link]])),
-      });
+    let added = addedLinks.get(op.from);
+    if (!added) {
+      added = new Map<string, MemoryLinkV1>();
+      addedLinks.set(op.from, added);
     }
+    added.set(link.id, link);
   }
 
   return [...memories.values()]
     .map((memory) => ({
       ...memory,
-      labels: [...memory.labels].sort(compareCodeUnits),
-      links: [...memory.links].sort((a, b) => compareCodeUnits(a.id, b.id)),
+      labels: mergeLabels(memory.labels, addedLabels.get(memory.id)),
+      links: mergeLinks(memory.id, memory.links, addedLinks.get(memory.id)),
     }))
     .sort((a, b) => a.ts - b.ts || compareCodeUnits(a.id, b.id));
 }
@@ -167,7 +142,7 @@ function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
   }
   return {
     version: 1,
-    ops: ops.sort(compareMemoryOps),
+    ops: sortMemoryOps(ops),
   };
 }
 
@@ -260,14 +235,19 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
     if (typeof from !== 'string' || typeof to !== 'string') {
       throw new Error('Memory link endpoints must be strings.');
     }
-    const relation = normalizeMemoryKind(ownField(record, 'relation') as string);
+    const relation = normalizeMemoryKind(
+      ownField(record, 'relation') as string
+    );
     if (!relation) {
       throw new Error('Memory link relation must be a non-empty string.');
     }
     const rawConfidence = ownField(record, 'confidence');
     let confidence: number | undefined;
     if (rawConfidence !== undefined) {
-      if (typeof rawConfidence !== 'number' || !Number.isFinite(rawConfidence)) {
+      if (
+        typeof rawConfidence !== 'number' ||
+        !Number.isFinite(rawConfidence)
+      ) {
         throw new Error('Memory link confidence must be a finite number.');
       }
       const clamped = clamp01(rawConfidence);
@@ -303,22 +283,30 @@ function validateMemoryLabelsInCodeUnitOrder(
   return [...validateMemoryLabelsInHostOrder(labels)].sort(compareCodeUnits);
 }
 
-function compareMemoryOps(a: MemoryOpV1, b: MemoryOpV1): number {
-  const tsA = a.ts;
-  const tsB = b.ts;
-  if (tsA !== tsB) return tsA - tsB;
+function sortMemoryOps(ops: readonly MemoryOpV1[]): MemoryOpV1[] {
+  const copy = [...ops];
+  if (copy.length <= 1) return copy;
+  const serialized = new Map<MemoryOpV1, string>();
+  const keyOf = (op: MemoryOpV1): string => {
+    let key = serialized.get(op);
+    if (key === undefined) {
+      key = stableSerializeMemoryOp(op);
+      serialized.set(op, key);
+    }
+    return key;
+  };
+  return copy.sort((a, b) => {
+    if (a.ts !== b.ts) return a.ts - b.ts;
 
-  const actorCmp = compareCodeUnits(a.actor, b.actor);
-  if (actorCmp !== 0) return actorCmp;
+    const actorCmp = compareCodeUnits(a.actor, b.actor);
+    if (actorCmp !== 0) return actorCmp;
 
-  const rankA = memoryOpRank(a.op);
-  const rankB = memoryOpRank(b.op);
-  if (rankA !== rankB) return rankA - rankB;
+    const rankA = memoryOpRank(a.op);
+    const rankB = memoryOpRank(b.op);
+    if (rankA !== rankB) return rankA - rankB;
 
-  return compareCodeUnits(
-    stableSerializeMemoryOp(a),
-    stableSerializeMemoryOp(b)
-  );
+    return compareCodeUnits(keyOf(a), keyOf(b));
+  });
 }
 
 function memoryOpRank(op: MemoryOpV1['op']): number {
@@ -369,7 +357,9 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
 
 function mergeLabels(labels: string[], pending?: Set<string>): string[] {
   if (!pending || pending.size === 0) return [...labels].sort(compareCodeUnits);
-  return validateMemoryLabelsInCodeUnitOrder([...labels, ...pending]);
+  const merged = new Set<string>(labels);
+  for (const label of pending) merged.add(label);
+  return [...merged].sort(compareCodeUnits);
 }
 
 function mergeLinks(
