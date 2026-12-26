@@ -6,26 +6,219 @@ import {
 import { KiteError } from './errors.js';
 import type { KiteWorld } from './types.js';
 
+const NOOP = (): void => {};
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
 function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
+  return HAS_OWN.call(record, key);
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (
+    proto !== null &&
+    proto !== Object.prototype &&
+    Symbol.toStringTag in value
+  ) {
+    return false;
+  }
+  try {
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  if (hasErrorBrand(value)) return true;
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    MAP_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    SET_HAS.call(value, undefined);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {
+    /* not RegExp */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try {
+      DATA_VIEW_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  return false;
 }
 
 function assertRecord(value: unknown, path: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new KiteError('KITE_GRAPH_INVALID', `${path} must be an object.`, path);
   }
+  const proto = Object.getPrototypeOf(value);
+  if ((proto !== Object.prototype && proto !== null) || hasExoticBrand(value)) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      `${path} must be a plain object.`,
+      path
+    );
+  }
   return value as Record<string, unknown>;
 }
 
 function ownField(record: Record<string, unknown>, key: string, path: string): unknown {
-  if (!hasOwn(record, key)) {
+  try {
+    if (!hasOwn(record, key)) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `${path} must be an own property.`,
+        path
+      );
+    }
+    return record[key];
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
     throw new KiteError(
       'KITE_GRAPH_INVALID',
-      `${path} must be an own property.`,
-      path
+      `${path} could not be read.`,
+      path,
+      error
     );
   }
-  return record[key];
 }
 
 function hasLoneSurrogate(value: string): boolean {
@@ -47,10 +240,10 @@ function assertString(value: unknown, path: string): string {
   if (typeof value !== 'string') {
     throw new KiteError('KITE_GRAPH_INVALID', `${path} must be a string.`, path);
   }
-  if (hasLoneSurrogate(value)) {
+  if (value.includes('\u0000') || hasLoneSurrogate(value)) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
-      `${path} must not contain lone surrogates.`,
+      `${path} must not contain NUL bytes or lone surrogates.`,
       path
     );
   }
@@ -118,6 +311,13 @@ function assertDenseArray(value: unknown, path: string): unknown[] {
   const length = value.length;
   const snapshot = new Array<unknown>(length);
   for (let i = 0; i < length; i += 1) {
+    if (value.length !== length) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `${path} array length changed during validation.`,
+        path
+      );
+    }
     if (!hasOwn(value, i)) {
       throw new KiteError(
         'KITE_GRAPH_INVALID',
@@ -126,11 +326,26 @@ function assertDenseArray(value: unknown, path: string): unknown[] {
       );
     }
     snapshot[i] = value[i];
+    if (value.length !== length) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `${path} array length changed during validation.`,
+        path
+      );
+    }
+  }
+  if (value.length !== length) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      `${path} array length changed during validation.`,
+      path
+    );
   }
   return snapshot;
 }
 
 function assertStringList(value: unknown, path: string): string[] {
+  guardArray(value, path);
   return assertDenseArray(value, path).map((item, i) =>
     assertString(item, `${path}.${i}`)
   );
@@ -154,7 +369,7 @@ export function invarianceValue(world: KiteWorld): CborValue {
   const rulesRecord = assertRecord(ownField(w, 'rules', 'world.rules'), 'world.rules');
 
   const rawObligations = assertDenseArray(
-    ownField(w, 'obligations', 'world.obligations'),
+    guardArray(ownField(w, 'obligations', 'world.obligations'), 'world.obligations'),
     'world.obligations'
   ).map((raw, i) => {
     const p = `world.obligations.${i}`;
@@ -179,7 +394,10 @@ export function invarianceValue(world: KiteWorld): CborValue {
       compareStringArrays(a.hitIds, b.hitIds)
   );
 
-  const changes = assertDenseArray(ownField(w, 'changes', 'world.changes'), 'world.changes').map(
+  const changes = assertDenseArray(
+    guardArray(ownField(w, 'changes', 'world.changes'), 'world.changes'),
+    'world.changes'
+  ).map(
     (raw, i) => {
       const p = `world.changes.${i}`;
       const change = assertRecord(raw, p);
@@ -195,7 +413,10 @@ export function invarianceValue(world: KiteWorld): CborValue {
   );
 
   const completeness = assertDenseArray(
-    ownField(completenessRecord, 'declarations', 'world.completeness.declarations'),
+    guardArray(
+      ownField(completenessRecord, 'declarations', 'world.completeness.declarations'),
+      'world.completeness.declarations'
+    ),
     'world.completeness.declarations'
   ).map((raw, i) => {
     const p = `world.completeness.declarations.${i}`;
@@ -217,7 +438,10 @@ export function invarianceValue(world: KiteWorld): CborValue {
   );
 
   const rulesCompleteness = assertDenseArray(
-    ownField(rulesRecord, 'completeness', 'world.rules.completeness'),
+    guardArray(
+      ownField(rulesRecord, 'completeness', 'world.rules.completeness'),
+      'world.rules.completeness'
+    ),
     'world.rules.completeness'
   ).map((raw, i) => {
     const p = `world.rules.completeness.${i}`;
@@ -242,7 +466,10 @@ export function invarianceValue(world: KiteWorld): CborValue {
   );
 
   const rulesConflicts = assertDenseArray(
-    ownField(rulesRecord, 'conflicts', 'world.rules.conflicts'),
+    guardArray(
+      ownField(rulesRecord, 'conflicts', 'world.rules.conflicts'),
+      'world.rules.conflicts'
+    ),
     'world.rules.conflicts'
   ).map((raw, i) => {
     const p = `world.rules.conflicts.${i}`;
@@ -305,4 +532,40 @@ export function invarianceValue(world: KiteWorld): CborValue {
     ),
     stateRoot: assertString(ownField(w, 'stateRoot', 'world.stateRoot'), 'world.stateRoot'),
   };
+}
+
+function guardArray(value: unknown, path: string): unknown {
+  if (!Array.isArray(value)) return value;
+  let len: number;
+  try {
+    len = value.length;
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `${path} length must be a non-negative safe integer.`,
+        path
+      );
+    }
+    if (len > 10_000 && Object.keys(value).length < len) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `${path}[0] must not be a sparse hole.`,
+        `${path}.0`
+      );
+    }
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      `${path} could not be inspected.`,
+      path,
+      error
+    );
+  }
+  return value;
 }

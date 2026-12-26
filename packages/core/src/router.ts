@@ -16,29 +16,148 @@ export interface RouteDecisionV1 {
   risk?: 'low' | 'med' | 'high';
 }
 
-export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
-  if (!x || typeof x !== 'object') return false;
+const RISK_LEVELS = new Set(['low', 'med', 'high']);
 
-  const v = x as Partial<RouteDecisionV1>;
-  if (v.type !== 'route_decision') return false;
-  if (typeof v.selected !== 'string' || !v.selected.trim()) return false;
-  if (!Array.isArray(v.candidates) || v.candidates.length < 1) return false;
-  if (
-    v.needsTools !== undefined &&
-    (!Array.isArray(v.needsTools) ||
-      v.needsTools.some((toolId) => typeof toolId !== 'string'))
-  ) {
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
     return false;
   }
+}
 
-  for (const candidate of v.candidates) {
-    if (!candidate || typeof candidate !== 'object') return false;
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  );
+}
 
-    const c = candidate as Partial<RouteCandidateV1>;
-    if (typeof c.agentId !== 'string' || !c.agentId.trim()) return false;
-    if (typeof c.score !== 'number' || !Number.isFinite(c.score)) return false;
-    if (c.score < 0 || c.score > 1) return false;
-    if (c.why !== undefined && typeof c.why !== 'string') return false;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (isExoticBuiltinObject(value)) return false;
+  return true;
+}
+
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
+export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
+  if (!isPlainRecord(x)) return false;
+
+  const typeVal = ownField(x, 'type');
+  if (typeVal !== 'route_decision') return false;
+  const selected = ownField(x, 'selected');
+  if (typeof selected !== 'string' || !selected.trim()) {
+    return false;
+  }
+  const intent = ownField(x, 'intent');
+  if (intent !== undefined && typeof intent !== 'string') {
+    return false;
+  }
+  const entities = ownField(x, 'entities');
+  if (entities !== undefined && !isPlainRecord(entities)) {
+    return false;
+  }
+  const risk = ownField(x, 'risk');
+  if (risk !== undefined && (typeof risk !== 'string' || !RISK_LEVELS.has(risk))) {
+    return false;
+  }
+  const candidates = ownField(x, 'candidates');
+  if (!Array.isArray(candidates) || candidates.length < 1) {
+    return false;
+  }
+  const needsTools = ownField(x, 'needsTools');
+  if (needsTools !== undefined) {
+    if (!Array.isArray(needsTools)) return false;
+    const toolsLen = needsTools.length;
+    for (let i = 0; i < toolsLen; i += 1) {
+      if (!own(needsTools, i) || typeof needsTools[i] !== 'string') {
+        return false;
+      }
+    }
+  }
+
+  const candLen = candidates.length;
+  for (let i = 0; i < candLen; i += 1) {
+    if (!own(candidates, i)) return false;
+    const candidate = candidates[i];
+    if (!isPlainRecord(candidate)) return false;
+
+    const agentId = ownField(candidate, 'agentId');
+    if (typeof agentId !== 'string' || !agentId.trim()) {
+      return false;
+    }
+    const score = ownField(candidate, 'score');
+    if (
+      typeof score !== 'number' ||
+      !Number.isFinite(score) ||
+      Object.is(score, -0) ||
+      score < 0 ||
+      score > 1
+    ) {
+      return false;
+    }
+    const why = ownField(candidate, 'why');
+    if (why !== undefined && typeof why !== 'string') {
+      return false;
+    }
   }
 
   return true;
@@ -51,7 +170,8 @@ function isRegisteredAgent(
   agentId: string
 ): boolean {
   return (
-    Object.prototype.hasOwnProperty.call(agentRegistry, agentId) &&
+    isPlainRecord(agentRegistry) &&
+    own(agentRegistry, agentId) &&
     Boolean(agentRegistry[agentId])
   );
 }

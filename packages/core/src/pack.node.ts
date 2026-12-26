@@ -23,6 +23,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
@@ -31,6 +35,10 @@ const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
   typeof SharedArrayBuffer !== 'undefined'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
@@ -38,13 +46,27 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
     : undefined;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 function isDetachedArrayBuffer(buffer: unknown): boolean {
   if (!buffer || typeof buffer !== 'object') return false;
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      if (ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
   try {
     new DataView(buffer as ArrayBufferLike);
     return false;
@@ -55,7 +77,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -65,9 +86,9 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 }
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
-  if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+    return false;
+  }
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -80,12 +101,11 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
   if (
     !value ||
     typeof value !== 'object' ||
-    typeof SharedArrayBuffer === 'undefined'
+    typeof SharedArrayBuffer === 'undefined' ||
+    !SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER
   ) {
     return false;
   }
-  if (value instanceof SharedArrayBuffer) return true;
-  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -97,16 +117,19 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
 function copyBinaryToArrayBuffer(src: unknown): ArrayBuffer {
   if (isUint8ArrayLike(src)) {
     const backing = TYPED_ARRAY_BUFFER_GETTER
-      ? TYPED_ARRAY_BUFFER_GETTER.call(src)
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(src) as ArrayBufferLike)
       : src.buffer;
     if (isDetachedArrayBuffer(backing)) {
       throw new TypeError('mountPack src buffer is detached.');
     }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(src))
+      : src.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(src))
       : src.byteLength;
     const copy = new Uint8Array(byteLength);
-    copy.set(src);
+    copy.set(new Uint8Array(backing, byteOffset, byteLength));
     return copy.buffer;
   }
   if (isArrayBufferLike(src)) {
@@ -136,8 +159,9 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
   ) {
     throw new TypeError('mountPack options must be a plain object with src.');
   }
-  const buf = await resolveToBuffer(opts.src);
-  return mountPackFromBuffer(buf);
+  const src = opts.src;
+  const buf = await resolveToBuffer(src);
+  return withPackSource(src, () => mountPackFromBuffer(buf));
 }
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
@@ -161,7 +185,7 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
           'mountPack src path or URL must be a non-empty string without NUL bytes.'
         );
       }
-      const data = await readFile(filePath);
+      const data = await withPackSource(src, () => readFile(filePath));
       return data.buffer.slice(
         data.byteOffset,
         data.byteOffset + data.byteLength
@@ -182,14 +206,18 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
     if (parsed.username || parsed.password) {
       throw new Error('mountPack URL must not include embedded credentials.');
     }
-    const res = await fetch(src);
+    const res = await withPackSource(src, () => fetch(src));
     if (!res.ok) {
       const status = res.statusText
         ? `${res.status} ${res.statusText}`
         : String(res.status);
-      throw new Error(`Failed to fetch pack: HTTP ${status}.`);
+      throw new Error(
+        `Failed to fetch pack: HTTP ${status}. The address is ${packSourceName(src)}.`
+      );
     }
-    return copyBinaryToArrayBuffer(await res.arrayBuffer());
+    return copyBinaryToArrayBuffer(
+      await withPackSource(src, () => res.arrayBuffer())
+    );
   }
   return copyBinaryToArrayBuffer(src);
 }
@@ -205,4 +233,46 @@ function isLikelyLocalPath(value: string): boolean {
   if (/^[A-Za-z]:(?!\/\/)/.test(value)) return true;
   if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(value)) return false;
   return true;
+}
+
+/**
+ * Runs one step of opening a pack. An app often has several packs, and neither
+ * the decoder nor `fetch` says which one it was working on, so an error of the
+ * step also names the file or the address.
+ */
+async function withPackSource<T>(
+  src: MountOptions['src'],
+  step: () => T | Promise<T>
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    throw typeof src === 'string' ? packSourceError(error, src) : error;
+  }
+}
+
+function packSourceError(error: unknown, src: string): unknown {
+  try {
+    if (!(error instanceof Error)) return error;
+    const { code, path } = error as NodeJS.ErrnoException;
+    // An error about a file that cannot be opened names the file already.
+    if (typeof path === 'string') return error;
+    const named = new Error(
+      `${error.message.replace(/\.?$/, '.')} The pack could not be opened from ${packSourceName(src)}.`
+    );
+    Object.defineProperty(named, 'cause', { configurable: true, value: error });
+    return typeof code === 'string' ? Object.assign(named, { code }) : named;
+  } catch {
+    return error;
+  }
+}
+
+/** The path as it was given, or the address without its query and hash. */
+function packSourceName(src: string): string {
+  if (isLikelyLocalPath(src)) return src;
+  if (/^file:\//i.test(src)) return src.replace(/[?#].*$/s, '');
+  const url = new URL(src);
+  url.search = '';
+  url.hash = '';
+  return url.href;
 }

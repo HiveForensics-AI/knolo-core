@@ -95,6 +95,11 @@ console.log(
 );
 ```
 
+`checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions
+such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
+parentheses: removing them can change the license terms. The check validates
+expression structure, not membership in the SPDX license list.
+
 Single-writer transactions with detached snapshot readers are available through
 `KnowledgeImageStoreV5`:
 
@@ -205,7 +210,10 @@ framing, peer discovery, and deployment remain host-owned. The
 `exchangeKnowledgeSyncImageOverTransportV5` variant additionally verifies a
 complete transferred image before replay admission, and
 `DurableKnowledgeSyncReplayStoreV5` persists replay state atomically through
-the Node entry point.
+the Node entry point. A full store refuses new requests until old ones expire;
+open it with a larger `maxEntries` to raise its capacity. A smaller value than
+the stored one is refused. Its file can have up to 16 MiB, which is about
+160,000 requests.
 
 For host-owned deployment orchestration, `executeKnowledgeSyncHostDeploymentV5`
 combines explicit peer discovery, bounded retries, resumable transfer
@@ -410,6 +418,14 @@ const snapshot = await live.serialize();
 ```
 
 `LivePack.serializePatchPack()` exports the mutations made since the overlay was created. Each upsert is a complete document replacement and each remove is a tombstone; replay rejects a patch whose base fingerprint does not match.
+
+After `applyPatchPack()`, exporting the live patch preserves each original
+actor, timestamp and tombstone, including removals of documents absent from
+this base. You can forward that patch to another client and merge it with
+older edits without undoing a newer deletion. Local edits append after the
+imported timestamps. If an imported timestamp is already `Number.MAX_VALUE`,
+you can still read and forward the patch. Start a new overlay from a full
+snapshot before making further edits.
 
 For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
 

@@ -139,7 +139,7 @@ export function describeKnowledgeExchangeArtifactV1(imageBytes: Uint8Array): {
 export function createKnowledgeExchangeOfferV1(
   input: KnowledgeExchangeOfferDraftV1
 ): KnowledgeExchangeOfferV1 {
-  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange offer.');
+  if (!isPlainObject(input)) throw malformed('offer', NOT_PLAIN);
   const namespace = ownField(input, 'namespace');
   const keyId = ownField(input, 'keyId');
   const keyringRoot = ownField(input, 'keyringRoot');
@@ -189,7 +189,7 @@ export function createKnowledgeExchangeDecisionV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeDecisionV1 {
-  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange decision.');
+  if (!isPlainObject(input)) throw malformed('decision', NOT_PLAIN);
   const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
   const keyId = ownField(input, 'keyId');
   const keyringRoot = ownField(input, 'keyringRoot');
@@ -242,7 +242,7 @@ export function createKnowledgeExchangeReceiptV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeReceiptV1 {
-  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange receipt.');
+  if (!isPlainObject(input)) throw malformed('receipt', NOT_PLAIN);
   const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
   const verification = ownField(input, 'verification');
   const decision = ownField(input, 'decision');
@@ -394,19 +394,23 @@ export function claimKnowledgeExchangeReplayV1(
   }
   if (typeof id !== 'string') throw new Error('Malformed V5 exchange digest.');
   digestBytes(id);
-  if (!isNonNegativeSafeInt(expiresAt) || !isNonNegativeSafeInt(now)) {
-    throw new Error('V5 exchange message is outside its validity window.');
-  }
+  if (!isNonNegativeSafeInt(expiresAt))
+    throw outsideWindow(`expiresAt ${TIME_RULE}`);
+  if (!isNonNegativeSafeInt(now)) throw outsideWindow(`now ${TIME_RULE}`);
   try {
     if (cache.has(id, now)) throw new Error('V5 exchange replay detected.');
     cache.acceptVerifiedRequest({ requestId: id, expiresAt }, now);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('V5 exchange '))
       throw error;
-    if (error instanceof Error && /replay/i.test(error.message))
+    // Not just /replay/: the full-cache error also names the replay cache.
+    if (error instanceof Error && /replay detected/i.test(error.message))
       throw new Error('V5 exchange replay detected.');
     if (error instanceof Error && /validity window/i.test(error.message)) {
-      throw new Error('V5 exchange message is outside its validity window.');
+      // Another object with these two methods can have its own reason.
+      if (now < expiresAt)
+        throw new Error('V5 exchange message is outside its validity window.');
+      throw outsideWindow(`It expires at ${expiresAt}, and now is ${now}.`);
     }
     if (error instanceof Error && /capacity/i.test(error.message))
       throw new Error('V5 exchange replay cache capacity exhausted.');
@@ -480,9 +484,14 @@ export function decodeKnowledgeExchangeOfferV1(
     sha256: asSha256(record.sha256),
     stateRoot: asDigest(record.stateRoot),
     sizeBytes: asSize(record.sizeBytes),
-    ...asOptionalLabel('namespace', record.namespace, NAMESPACE),
+    ...asOptionalLabel(
+      'namespace',
+      record.namespace,
+      NAMESPACE,
+      NAMESPACE_RULE
+    ),
     algorithm: asAlgorithm(record.algorithm),
-    ...asOptionalLabel('keyId', record.keyId, KEY_ID),
+    ...asOptionalLabel('keyId', record.keyId, KEY_ID, KEY_ID_RULE),
     ...asOptionalDigest('keyringRoot', record.keyringRoot),
     nonce: asNonce(record.nonce),
     issuedAt: asSafeNumber(record.issuedAt),
@@ -514,7 +523,7 @@ export function decodeKnowledgeExchangeDecisionV1(
     sender: asPrincipal(record.sender, 'sender'),
     recipient: asPrincipal(record.recipient, 'recipient'),
     algorithm: asAlgorithm(record.algorithm),
-    ...asOptionalLabel('keyId', record.keyId, KEY_ID),
+    ...asOptionalLabel('keyId', record.keyId, KEY_ID, KEY_ID_RULE),
     ...asOptionalDigest('keyringRoot', record.keyringRoot),
     nonce: asNonce(record.nonce),
     issuedAt: asSafeNumber(record.issuedAt),
@@ -551,7 +560,7 @@ export function decodeKnowledgeExchangeReceiptV1(
     verification: asVerification(record.verification),
     policy: asPolicy(record.policy),
     algorithm: asAlgorithm(record.algorithm),
-    ...asOptionalLabel('keyId', record.keyId, KEY_ID),
+    ...asOptionalLabel('keyId', record.keyId, KEY_ID, KEY_ID_RULE),
     ...asOptionalDigest('keyringRoot', record.keyringRoot),
     nonce: asNonce(record.nonce),
     issuedAt: asSafeNumber(record.issuedAt),
@@ -567,6 +576,29 @@ const KEY_ID = /^[\x21-\x7e]{1,128}$/;
 const ALGORITHM = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$/;
 const POLICY = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+// The second sentence of an error. The HTTP server of @knolo/exchange picks the
+// status from words such as "signature", "replay", "expired" and "keyring" in the
+// message, so these sentences must not contain them.
+const NOT_PLAIN = 'It must be a plain object.';
+const PRINCIPAL_RULE =
+  'must be 1 to 256 visible ASCII characters without spaces.';
+const NAMESPACE_RULE =
+  'namespace must be 1 to 128 ASCII letters, digits or ._:- and start with a letter or digit.';
+const KEY_ID_RULE =
+  'keyId must be 1 to 128 visible ASCII characters without spaces.';
+const ALGORITHM_RULE =
+  'algorithm must be 1 to 32 ASCII letters, digits or .+- and start with a letter or digit.';
+const POLICY_RULE =
+  'policy must be 1 to 64 lowercase ASCII letters, digits or ._:- and start with a letter or digit.';
+const SHA256_RULE = 'sha256 must be 64 lowercase hex digits without a prefix.';
+const SIZE_RULE = `sizeBytes must be a whole number from 1 to ${Number.MAX_SAFE_INTEGER}.`;
+const NONCE_RULE = 'nonce must be a Uint8Array with 1 to 64 bytes.';
+const TIME_RULE = `must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER}.`;
+const DECISION_RULE = 'decision must be "accept" or "reject".';
+const ROLE_RULE = 'role must be "sender" or "recipient".';
+const VERIFICATION_RULE =
+  'verification must be one of KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.';
 
 const OFFER_KEYS = [
   'algorithm',
@@ -773,6 +805,18 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
 function hasOwn(value: object, key: string): boolean {
@@ -783,10 +827,115 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const NOOP_BRAND = (): void => {};
+const WEAK_PROBE_BRAND: object = {};
+const ERROR_IS_ERROR_BRAND = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
+const MAP_HAS_BRAND = Map.prototype.has;
+const SET_HAS_BRAND = Set.prototype.has;
+const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
+const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
+const WEAK_REF_DEREF_BRAND =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN_BRAND = Promise.prototype.then;
+const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG_BRAND = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
+const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
+const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF_BRAND =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (
+    typeof ERROR_IS_ERROR_BRAND === 'function' &&
+    ERROR_IS_ERROR_BRAND(value)
+  ) {
+    return true;
+  }
+  if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return true;
+  if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]')
+    return true;
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG_BRAND) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  const calls: Array<[Function | undefined, unknown[]]> = [
+    [DATE_VALUE_OF_BRAND, []],
+    [MAP_HAS_BRAND, [undefined]],
+    [SET_HAS_BRAND, [undefined]],
+    [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_REF_DEREF_BRAND, []],
+    [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
+    [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
+    [REGEXP_SOURCE_BRAND, []],
+    [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [DATA_VIEW_BYTE_LENGTH_BRAND, []],
+    [BOOLEAN_VALUE_OF_BRAND, []],
+    [NUMBER_VALUE_OF_BRAND, []],
+    [STRING_VALUE_OF_BRAND, []],
+    [SYMBOL_VALUE_OF_BRAND, []],
+    [BIGINT_VALUE_OF_BRAND, []],
+  ];
+  for (const [fn, args] of calls) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -800,7 +949,6 @@ function isNonNegativeSafeInt(value: unknown): value is number {
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
     return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
   } catch {
@@ -816,12 +964,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -831,7 +973,7 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value)) return false;
   try {
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
@@ -846,13 +988,24 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
 function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isArrayBuffer(buffer)) {
       assertAttachedArrayBuffer(buffer);
     } else if (!isSharedArrayBuffer(buffer)) {
       return null;
     }
-    return Uint8Array.from(value);
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   } catch {
     return null;
   }
@@ -864,20 +1017,33 @@ function copyBinaryInput(value: unknown): Uint8Array | null {
   if (isArrayBuffer(value)) {
     try {
       assertAttachedArrayBuffer(value);
-      return Uint8Array.from(new Uint8Array(value));
+      const view = new Uint8Array(value);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
   }
   if (isSharedArrayBuffer(value)) {
-    return Uint8Array.from(new Uint8Array(value));
+    const view = new Uint8Array(value);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
   }
   return null;
 }
 
+function malformed(label: string, reason: string): Error {
+  return new Error(`Malformed V5 exchange ${label}. ${reason}`);
+}
+
 function requireDigestString(value: unknown, label = 'digest'): Digest {
   if (typeof value !== 'string') {
-    throw new Error(`Malformed V5 exchange ${label}.`);
+    throw malformed(
+      label,
+      `${label} must be "sha256-" and 64 lowercase hex digits.`
+    );
   }
   digestBytes(value);
   return value;
@@ -1003,17 +1169,15 @@ function snapshotOffer(
   requireSignature: boolean,
   requireSignatureType: boolean
 ): KnowledgeExchangeOfferV1 {
-  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange offer.');
+  if (!isPlainObject(raw)) throw malformed('offer', NOT_PLAIN);
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const artifactKind = ownField(raw, 'artifactKind');
-  if (
-    version !== 1 ||
-    kind !== 'exchange-offer' ||
-    artifactKind !== 'knowledge-image'
-  ) {
-    throw new Error('Malformed V5 exchange offer.');
-  }
+  if (version !== 1) throw malformed('offer', 'version must be 1.');
+  if (kind !== 'exchange-offer')
+    throw malformed('offer', 'kind must be "exchange-offer".');
+  if (artifactKind !== 'knowledge-image')
+    throw malformed('offer', 'artifactKind must be "knowledge-image".');
   const sender = ownField(raw, 'sender');
   const recipient = ownField(raw, 'recipient');
   const sha256 = ownField(raw, 'sha256');
@@ -1032,21 +1196,21 @@ function snapshotOffer(
   asPrincipalValue(sender, 'sender');
   asPrincipalValue(recipient, 'recipient');
   if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256))
-    throw new Error('Malformed V5 exchange sha256.');
+    throw malformed('sha256', SHA256_RULE);
   const validStateRoot = requireDigestString(stateRoot, 'stateRoot');
   asSizeValue(sizeBytes);
   if (
     namespace !== undefined &&
     (typeof namespace !== 'string' || !NAMESPACE.test(namespace))
   ) {
-    throw new Error('Malformed V5 exchange namespace.');
+    throw malformed('namespace', NAMESPACE_RULE);
   }
   asAlgorithmValue(algorithm);
   if (
     keyId !== undefined &&
     (typeof keyId !== 'string' || !KEY_ID.test(keyId))
   ) {
-    throw new Error('Malformed V5 exchange keyId.');
+    throw malformed('keyId', KEY_ID_RULE);
   }
   const validKeyringRoot =
     keyringRoot !== undefined
@@ -1054,7 +1218,7 @@ function snapshotOffer(
       : undefined;
   const nonce = copyNonDetachedUint8Array(rawNonce);
   if (!nonce || nonce.length < 1 || nonce.length > 64) {
-    throw new Error('Malformed V5 exchange nonce.');
+    throw malformed('nonce', NONCE_RULE);
   }
   validateWindow(issuedAt, expiresAt);
 
@@ -1105,7 +1269,7 @@ function snapshotOffer(
       throw new Error('V5 exchange offer ID mismatch.');
     }
   } else if (offerId !== undefined && typeof offerId !== 'string') {
-    throw new Error('Malformed V5 exchange offer.');
+    throw malformed('offer', 'offerId must be a string.');
   }
   return snap;
 }
@@ -1115,17 +1279,15 @@ function snapshotDecision(
   requireSignature: boolean,
   requireSignatureType: boolean
 ): KnowledgeExchangeDecisionV1 {
-  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange decision.');
+  if (!isPlainObject(raw)) throw malformed('decision', NOT_PLAIN);
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const decision = ownField(raw, 'decision');
-  if (
-    version !== 1 ||
-    kind !== 'exchange-decision' ||
-    (decision !== 'accept' && decision !== 'reject')
-  ) {
-    throw new Error('Malformed V5 exchange decision.');
-  }
+  if (version !== 1) throw malformed('decision', 'version must be 1.');
+  if (kind !== 'exchange-decision')
+    throw malformed('decision', 'kind must be "exchange-decision".');
+  if (decision !== 'accept' && decision !== 'reject')
+    throw malformed('decision', DECISION_RULE);
   const offerId = requireDigestString(ownField(raw, 'offerId'), 'offerId');
   const offerRoot = requireDigestString(
     ownField(raw, 'offerRoot'),
@@ -1149,7 +1311,7 @@ function snapshotDecision(
     keyId !== undefined &&
     (typeof keyId !== 'string' || !KEY_ID.test(keyId))
   ) {
-    throw new Error('Malformed V5 exchange keyId.');
+    throw malformed('keyId', KEY_ID_RULE);
   }
   const validKeyringRoot =
     keyringRoot !== undefined
@@ -1157,7 +1319,7 @@ function snapshotDecision(
       : undefined;
   const nonce = copyNonDetachedUint8Array(rawNonce);
   if (!nonce || nonce.length < 1 || nonce.length > 64) {
-    throw new Error('Malformed V5 exchange nonce.');
+    throw malformed('nonce', NONCE_RULE);
   }
   validateWindow(issuedAt, expiresAt);
 
@@ -1209,7 +1371,7 @@ function snapshotDecision(
       throw new Error('V5 exchange decision ID mismatch.');
     }
   } else if (decisionId !== undefined && typeof decisionId !== 'string') {
-    throw new Error('Malformed V5 exchange decision.');
+    throw malformed('decision', 'decisionId must be a string.');
   }
   return snap;
 }
@@ -1219,23 +1381,26 @@ function snapshotReceipt(
   requireSignature: boolean,
   requireSignatureType: boolean
 ): KnowledgeExchangeReceiptV1 {
-  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange receipt.');
+  if (!isPlainObject(raw)) throw malformed('receipt', NOT_PLAIN);
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const role = ownField(raw, 'role');
   const decision = ownField(raw, 'decision');
   const verification = ownField(raw, 'verification');
+  if (version !== 1) throw malformed('receipt', 'version must be 1.');
+  if (kind !== 'exchange-receipt')
+    throw malformed('receipt', 'kind must be "exchange-receipt".');
+  if (role !== 'sender' && role !== 'recipient')
+    throw malformed('receipt', ROLE_RULE);
+  if (decision !== 'accept' && decision !== 'reject')
+    throw malformed('receipt', DECISION_RULE);
   if (
-    version !== 1 ||
-    kind !== 'exchange-receipt' ||
-    (role !== 'sender' && role !== 'recipient') ||
-    (decision !== 'accept' && decision !== 'reject') ||
     typeof verification !== 'string' ||
     !KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.includes(
       verification as KnowledgeExchangeVerificationCodeV1
     )
   ) {
-    throw new Error('Malformed V5 exchange receipt.');
+    throw malformed('receipt', VERIFICATION_RULE);
   }
   if (verification === 'verified' && decision !== 'accept') {
     throw new Error('V5 exchange receipt cannot record a verified rejection.');
@@ -1243,7 +1408,7 @@ function snapshotReceipt(
   const offerId = requireDigestString(ownField(raw, 'offerId'), 'offerId');
   const sha256 = ownField(raw, 'sha256');
   if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
-    throw new Error('Malformed V5 exchange sha256.');
+    throw malformed('sha256', SHA256_RULE);
   }
   const stateRoot = requireDigestString(
     ownField(raw, 'stateRoot'),
@@ -1271,7 +1436,7 @@ function snapshotReceipt(
     keyId !== undefined &&
     (typeof keyId !== 'string' || !KEY_ID.test(keyId))
   ) {
-    throw new Error('Malformed V5 exchange keyId.');
+    throw malformed('keyId', KEY_ID_RULE);
   }
   const validKeyringRoot =
     keyringRoot !== undefined
@@ -1279,7 +1444,7 @@ function snapshotReceipt(
       : undefined;
   const nonce = copyNonDetachedUint8Array(rawNonce);
   if (!nonce || nonce.length < 1 || nonce.length > 64) {
-    throw new Error('Malformed V5 exchange nonce.');
+    throw malformed('nonce', NONCE_RULE);
   }
   validateWindow(issuedAt, expiresAt);
 
@@ -1336,7 +1501,7 @@ function snapshotReceipt(
       throw new Error('V5 exchange receipt ID mismatch.');
     }
   } else if (receiptId !== undefined && typeof receiptId !== 'string') {
-    throw new Error('Malformed V5 exchange receipt.');
+    throw malformed('receipt', 'receiptId must be a string.');
   }
   return snap;
 }
@@ -1428,13 +1593,13 @@ function assertKeyring(
 }
 
 function validateWindow(issuedAt: unknown, expiresAt: unknown): void {
-  if (
-    !isNonNegativeSafeInt(issuedAt) ||
-    !isNonNegativeSafeInt(expiresAt) ||
-    issuedAt >= expiresAt
-  ) {
-    throw new Error('Invalid V5 exchange message window.');
-  }
+  let reason: string;
+  if (!isNonNegativeSafeInt(issuedAt)) reason = `issuedAt ${TIME_RULE}`;
+  else if (!isNonNegativeSafeInt(expiresAt)) reason = `expiresAt ${TIME_RULE}`;
+  else if (issuedAt >= expiresAt)
+    reason = 'expiresAt must be later than issuedAt.';
+  else return;
+  throw new Error(`Invalid V5 exchange message window. ${reason}`);
 }
 
 function validateMessageTime(
@@ -1442,9 +1607,18 @@ function validateMessageTime(
   expiresAt: number,
   now: unknown
 ): void {
-  if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) {
-    throw new Error('V5 exchange message is outside its validity window.');
+  if (!isNonNegativeSafeInt(now)) throw outsideWindow(`now ${TIME_RULE}`);
+  if (issuedAt > now || now >= expiresAt) {
+    throw outsideWindow(
+      `It was issued at ${issuedAt} and expires at ${expiresAt}, and now is ${now}.`
+    );
   }
+}
+
+function outsideWindow(reason: string): Error {
+  return new Error(
+    `V5 exchange message is outside its validity window. ${reason}`
+  );
 }
 
 function boundedEncode(value: CborValue): Uint8Array {
@@ -1541,12 +1715,12 @@ function asPrincipal(value: CborValue | undefined, label: string): string {
 
 function asPrincipalValue(value: unknown, label: string): void {
   if (typeof value !== 'string' || !PRINCIPAL.test(value))
-    throw new Error(`Malformed V5 exchange ${label}.`);
+    throw malformed(label, `${label} ${PRINCIPAL_RULE}`);
 }
 
 function asSha256(value: CborValue | undefined): string {
   const text = asText(value, 'sha256');
-  if (!SHA256_HEX.test(text)) throw new Error('Malformed V5 exchange sha256.');
+  if (!SHA256_HEX.test(text)) throw malformed('sha256', SHA256_RULE);
   return text;
 }
 
@@ -1564,7 +1738,7 @@ function asSize(value: CborValue | undefined): number {
 
 function asSizeValue(value: unknown): void {
   if (!isNonNegativeSafeInt(value) || value < 1) {
-    throw new Error('Malformed V5 exchange size.');
+    throw malformed('size', SIZE_RULE);
   }
 }
 
@@ -1576,13 +1750,13 @@ function asAlgorithm(value: CborValue | undefined): string {
 
 function asAlgorithmValue(value: unknown): void {
   if (typeof value !== 'string' || !ALGORITHM.test(value))
-    throw new Error('Malformed V5 exchange algorithm.');
+    throw malformed('algorithm', ALGORITHM_RULE);
 }
 
 function asNonce(value: CborValue | undefined): Uint8Array {
   const copied = copyNonDetachedUint8Array(value);
   if (!copied || copied.length < 1 || copied.length > 64)
-    throw new Error('Malformed V5 exchange nonce.');
+    throw malformed('nonce', NONCE_RULE);
   return copied;
 }
 
@@ -1597,14 +1771,14 @@ function asSignature(value: CborValue | undefined): Uint8Array {
 function asDecision(value: CborValue | undefined): 'accept' | 'reject' {
   const text = asText(value, 'decision');
   if (text !== 'accept' && text !== 'reject')
-    throw new Error('Malformed V5 exchange decision.');
+    throw malformed('decision', DECISION_RULE);
   return text;
 }
 
 function asRole(value: CborValue | undefined): 'sender' | 'recipient' {
   const text = asText(value, 'role');
   if (text !== 'sender' && text !== 'recipient')
-    throw new Error('Malformed V5 exchange receipt.');
+    throw malformed('receipt', ROLE_RULE);
   return text;
 }
 
@@ -1617,7 +1791,7 @@ function asVerification(
       text as KnowledgeExchangeVerificationCodeV1
     )
   ) {
-    throw new Error('Malformed V5 exchange receipt.');
+    throw malformed('receipt', VERIFICATION_RULE);
   }
   return text as KnowledgeExchangeVerificationCodeV1;
 }
@@ -1630,18 +1804,19 @@ function asPolicy(value: CborValue | undefined): string {
 
 function asPolicyValue(value: unknown): void {
   if (typeof value !== 'string' || !POLICY.test(value))
-    throw new Error('Malformed V5 exchange policy.');
+    throw malformed('policy', POLICY_RULE);
 }
 
 function asOptionalLabel(
   key: string,
   value: CborValue | undefined,
-  pattern: RegExp
+  pattern: RegExp,
+  rule: string
 ): Record<string, string | undefined> {
   if (value === null) return {};
-  const text = asText(value, key);
-  if (!pattern.test(text)) throw new Error(`Malformed V5 exchange ${key}.`);
-  return { [key]: text };
+  if (typeof value !== 'string' || !pattern.test(value))
+    throw malformed(key, rule);
+  return { [key]: value };
 }
 
 function asOptionalDigest(

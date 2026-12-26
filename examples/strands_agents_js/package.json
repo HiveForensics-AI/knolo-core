@@ -1,0 +1,12 @@
+{
+  "name": "strands-agents-js-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --experimental-strip-types smoke.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@strands-agents/sdk": "1.29.0"
+  }
+}

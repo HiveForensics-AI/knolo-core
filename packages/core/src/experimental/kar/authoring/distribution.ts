@@ -27,8 +27,102 @@ export type KarDistributionManifest = {
   };
 };
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag,
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer',
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength',
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength',
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function copyIntrinsicUint8Array(raw: unknown): Uint8Array | null {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    !TYPED_ARRAY_TAG_GETTER ||
+    !TYPED_ARRAY_BUFFER_GETTER ||
+    !TYPED_ARRAY_BYTE_OFFSET_GETTER ||
+    !TYPED_ARRAY_BYTE_LENGTH_GETTER
+  ) {
+    return null;
+  }
+  try {
+    if (Reflect.apply(TYPED_ARRAY_TAG_GETTER, raw, []) !== 'Uint8Array') return null;
+    const buffer = Reflect.apply(TYPED_ARRAY_BUFFER_GETTER, raw, []) as ArrayBufferLike;
+    const byteOffset = Reflect.apply(TYPED_ARRAY_BYTE_OFFSET_GETTER, raw, []);
+    const byteLength = Reflect.apply(TYPED_ARRAY_BYTE_LENGTH_GETTER, raw, []);
+    if (
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      !Number.isSafeInteger(byteOffset) ||
+      !Number.isSafeInteger(byteLength) ||
+      byteOffset < 0 ||
+      byteLength < 0 ||
+      Object.is(byteOffset, -0) ||
+      Object.is(byteLength, -0)
+    ) {
+      return null;
+    }
+    if (ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+      try {
+        const backingLen = Reflect.apply(ARRAY_BUFFER_BYTE_LENGTH_GETTER, buffer, []);
+        if ((buffer as { detached?: unknown }).detached === true) return null;
+        if (backingLen === 0) {
+          try {
+            new Uint8Array(buffer as ArrayBuffer);
+          } catch {
+            return null;
+          }
+        }
+        if (byteOffset + byteLength > backingLen) return null;
+      } catch {
+        if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+          const sharedLen = Reflect.apply(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER, buffer, []);
+          if (byteOffset + byteLength > sharedLen) return null;
+        } else {
+          return null;
+        }
+      }
+    }
+    return new Uint8Array(new Uint8Array(buffer, byteOffset, byteLength));
+  } catch {
+    return null;
+  }
+}
+
+function safeReadOwn(input: unknown, key: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    if (!isPlain(input)) return { ok: false };
+    return { ok: true, value: own(input, key) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function hashBytes(bytes: Uint8Array): string {
-  return `sha256-${sha256Hex(bytes)}`;
+  const copy = copyIntrinsicUint8Array(bytes);
+  if (!copy) {
+    throw new TypeError('hashBytes requires a non-detached Uint8Array.');
+  }
+  return `sha256-${sha256Hex(copy)}`;
 }
 
 export function buildDistributionFiles(input: {
@@ -36,9 +130,23 @@ export function buildDistributionFiles(input: {
   graphBytes: Uint8Array;
   graph: unknown;
 }): { ok: true; manifest: KarDistributionManifest; files: Record<string, Uint8Array> } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  const imageField = safeReadOwn(input, 'image');
+  const graphBytesField = safeReadOwn(input, 'graphBytes');
+  const graphField = safeReadOwn(input, 'graph');
+  if (!imageField.ok || !graphBytesField.ok || !graphField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Distribution input must be a plain object.')] };
+  }
+  const imageBytes = copyIntrinsicUint8Array(imageField.value);
+  if (!imageBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image must be a non-detached Uint8Array.')] };
+  }
+  const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
+  if (!graphBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'Distribution graphBytes must be a non-detached Uint8Array.')] };
+  }
+  const opened = openEvidenceCatalog(imageBytes);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -53,12 +161,12 @@ export function buildDistributionFiles(input: {
       objectRoot: opened.catalog.objectRoot,
       commitDigest: opened.catalog.commitDigest,
       knowledgeRoot: opened.catalog.knowledgeRoot,
-      sha256: hashBytes(input.image),
+      sha256: `sha256-${sha256Hex(imageBytes)}`,
     },
     kar: {
       file: 'knowledge.kar.json',
       semanticRoot,
-      sha256: hashBytes(input.graphBytes),
+      sha256: `sha256-${sha256Hex(graphBytes)}`,
     },
   };
   const encoder = new TextEncoder();
@@ -66,8 +174,8 @@ export function buildDistributionFiles(input: {
     ok: true,
     manifest,
     files: {
-      'knowledge.knolo': input.image,
-      'knowledge.kar.json': input.graphBytes,
+      'knowledge.knolo': imageBytes,
+      'knowledge.kar.json': graphBytes,
       'kar-manifest.json': encoder.encode(`${canonicalize(manifest)}\n`),
     },
   };
@@ -79,16 +187,30 @@ export function loadKarBundle(input: {
   manifest: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string; manifest: KarDistributionManifest } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const manifest = interpretManifest(input.manifest);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  const manifestField = safeReadOwn(input, 'manifest');
+  const graphBytesField = safeReadOwn(input, 'graphBytes');
+  if (!imageField.ok || !graphField.ok || !manifestField.ok || !graphBytesField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Bundle input must be a plain object.')] };
+  }
+  const manifest = interpretManifest(manifestField.value);
   if (!manifest.ok) return manifest;
-  if (hashBytes(input.image) !== manifest.value.image.sha256) {
+  const imageBytes = copyIntrinsicUint8Array(imageField.value);
+  if (!imageBytes) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Bundle image must be a non-detached Uint8Array.')] };
+  }
+  if (`sha256-${sha256Hex(imageBytes)}` !== manifest.value.image.sha256) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image.sha256', 'Image bytes do not match the distribution manifest.')] };
   }
-  if (input.graphBytes && hashBytes(input.graphBytes) !== manifest.value.kar.sha256) {
-    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
+  if (graphBytesField.value !== undefined) {
+    const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
+    if (!graphBytes || `sha256-${sha256Hex(graphBytes)}` !== manifest.value.kar.sha256) {
+      return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
+    }
   }
   try {
-    const session = createKarSession({ image: input.image, graph: input.graph });
+    const session = createKarSession({ image: imageBytes, graph: graphField.value });
     if (session.image.stateRoot !== manifest.value.image.stateRoot
       || session.image.objectRoot !== manifest.value.image.objectRoot
       || session.image.commitDigest !== manifest.value.image.commitDigest
@@ -115,9 +237,14 @@ export function loadKarBundle(input: {
 }
 
 export function checkCegFreshness(input: { image: KarImageInput; graph: unknown }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  if (!imageField.ok || !graphField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', '', 'Freshness input must be a plain object.')] };
+  }
+  const opened = openEvidenceCatalog(imageField.value as KarImageInput);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -141,11 +268,20 @@ export function validateCegBuild(input: {
   build: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const fresh = checkCegFreshness(input);
+  const imageField = safeReadOwn(input, 'image');
+  const graphField = safeReadOwn(input, 'graph');
+  const buildField = safeReadOwn(input, 'build');
+  if (!imageField.ok || !graphField.ok || !buildField.ok) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', '', 'Build validation input must be a plain object.')] };
+  }
+  const fresh = checkCegFreshness({
+    image: imageField.value as KarImageInput,
+    graph: graphField.value,
+  });
   if (!fresh.ok) return fresh;
-  const build = interpretBuild(input.build);
+  const build = interpretBuild(buildField.value);
   if (!build.ok) return build;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graphField.value);
   if (!sidecar.ok) return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   const diagnostics: CegDiagnostic[] = [];
   if (build.value.identity.semanticRoot !== fresh.semanticRoot) {
@@ -198,36 +334,162 @@ function interpretManifest(value: unknown): { ok: true; value: KarDistributionMa
   if (extraKeys(kar, ['file', 'semanticRoot', 'sha256'])) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record has an unknown field.')] };
   }
-  if (own(image, 'file') !== 'knowledge.knolo'
-    || !isDigest(own(image, 'stateRoot'))
-    || !isDigest(own(image, 'objectRoot'))
-    || !isDigest(own(image, 'commitDigest'))
-    || !isDigest(own(image, 'knowledgeRoot'))
-    || !isDigest(own(image, 'sha256'))) {
+  const imageFile = own(image, 'file');
+  const stateRoot = own(image, 'stateRoot');
+  const objectRoot = own(image, 'objectRoot');
+  const commitDigest = own(image, 'commitDigest');
+  const knowledgeRoot = own(image, 'knowledgeRoot');
+  const imageSha256 = own(image, 'sha256');
+  if (imageFile !== 'knowledge.knolo'
+    || !isDigest(stateRoot)
+    || !isDigest(objectRoot)
+    || !isDigest(commitDigest)
+    || !isDigest(knowledgeRoot)
+    || !isDigest(imageSha256)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image record is missing required fields or has invalid digests.')] };
   }
-  if (own(kar, 'file') !== 'knowledge.kar.json'
-    || !isDigest(own(kar, 'semanticRoot'))
-    || !isDigest(own(kar, 'sha256'))) {
+  const karFile = own(kar, 'file');
+  const semanticRoot = own(kar, 'semanticRoot');
+  const karSha256 = own(kar, 'sha256');
+  if (karFile !== 'knowledge.kar.json'
+    || !isDigest(semanticRoot)
+    || !isDigest(karSha256)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record is missing required fields or has invalid digests.')] };
   }
-  return { ok: true, value: value as unknown as KarDistributionManifest };
+  return {
+    ok: true,
+    value: {
+      format: KAR_DISTRIBUTION_FORMAT,
+      image: {
+        file: 'knowledge.knolo',
+        stateRoot,
+        objectRoot,
+        commitDigest,
+        knowledgeRoot,
+        sha256: imageSha256,
+      },
+      kar: {
+        file: 'knowledge.kar.json',
+        semanticRoot,
+        sha256: karSha256,
+      },
+    },
+  };
 }
 
 function own(value: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isDigest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_DIGEST.test(value);
 }
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
+const WEAK_PROBE: object = {};
+
+const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
+
+function hasErrorBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  // Error.isError is missing on Node 20 and Node 22. Check toString first and
+  // only fall back to structuredClone when Symbol.toStringTag is present so we
+  // do not invoke enumerable getters (e.g. sha256) on ordinary manifest objects.
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (
+    ERROR_IS_ERROR ||
+    !STRUCTURED_CLONE ||
+    !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+  ) {
+    return false;
+  }
+  try {
+    return STRUCTURED_CLONE(value) instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (hasErrorBrand(value)) return true;
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [REGEXP_SOURCE, ARRAY_BUFFER_BYTE_LENGTH, SHARED_ARRAY_BUFFER_BYTE_LENGTH]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
 function isPlain(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function extraKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).some((key) => !keys.includes(key));
+  try {
+    return Reflect.ownKeys(value).some((key) => typeof key !== 'string' || !keys.includes(key));
+  } catch {
+    return true;
+  }
 }
 
 function interpretBuild(value: unknown): { ok: true; value: CegBuildRecord } | { ok: false; diagnostics: CegDiagnostic[] } {

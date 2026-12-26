@@ -218,6 +218,13 @@ export function packDigest(pack: Pack): string {
     chunks: pack.chunks ?? [],
     lexicon: Array.from(pack.lexicon.entries()),
     postings: Array.from(pack.postings),
+    // query() prefers the VQF lexical index over the legacy postings when
+    // one is attached, so it is a retrieval input like the postings.
+    // Omit the field when absent so digests of packs without an index
+    // stay unchanged.
+    ...(pack.vqfLexicalIndex
+      ? { vqfLexicalIndex: Array.from(pack.vqfLexicalIndex) }
+      : {}),
     semantic: pack.semantic
       ? {
           ...pack.semantic,
@@ -247,17 +254,20 @@ function makeEvidenceSpan(
 ): EvidenceSpan {
   const text = pack.blocks[blockId] ?? '';
   const terms = normalize(query).split(/\s+/).filter(Boolean);
-  const lower = text.toLocaleLowerCase();
   const needle = terms[0] ?? '';
-  const start = needle ? lower.indexOf(needle) : -1;
-  const safeStart = start >= 0 ? start : 0;
-  const end =
-    start >= 0 ? Math.min(text.length, safeStart + needle.length) : text.length;
+  // Match case-insensitively on the block itself so offsets index `text`. Lowercasing first
+  // shifts offsets when a character changes length (U+0130 becomes two code units) and
+  // toLocaleLowerCase() makes the span depend on the host locale.
+  const match = needle
+    ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text)
+    : null;
+  const start = match ? match.index : 0;
+  const end = match ? start + match[0].length : text.length;
   return {
     blockId,
     source: pack.docIds?.[blockId] ?? undefined,
-    start: safeStart,
+    start,
     end,
-    text: text.slice(safeStart, end),
+    text: text.slice(start, end),
   };
 }

@@ -164,7 +164,7 @@ function append(run: KnowledgeRunV1, kind: KnowledgeRunEventKindV1, payload: Rec
   verifyKnowledgeRunV1(run);
   validateAt(at);
   if (at < run.updatedAt) throw new Error('V5 run event time cannot move backwards.');
-  const allowed = run.status === 'pending' && kind === 'run.started' || run.status === 'running' && ['run.checkpointed', 'run.completed', 'run.failed'].includes(kind) || run.status === 'paused' && ['run.resumed', 'run.failed'].includes(kind);
+  const allowed = run.status === 'pending' && kind === 'run.started' || run.status === 'running' && ['run.checkpointed', 'run.completed', 'run.failed'].includes(kind) || run.status === 'paused' && ['run.resumed', 'run.completed', 'run.failed'].includes(kind);
   if (!allowed) throw new Error(`Invalid V5 run transition: ${run.status} -> ${kind}.`);
   const eventBody = { at, kind, payload, runId: run.runId, sequence: run.sequence + 1, version: 1 as const };
   const event: KnowledgeRunEventV1 = { ...eventBody, id: digestDomain('run-event', canonicalCbor(eventBody as unknown as CborValue)) };

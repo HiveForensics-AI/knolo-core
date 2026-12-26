@@ -7,7 +7,13 @@ import {
   type Digest,
   type KnowledgeImageV5,
 } from './knowledge_image_v5.js';
+import { withPolicyReason } from './policy_problem.js';
 import { verifyKnowledgeAuthorizationResultV5, type KnowledgeAuthorizationResultV1, type KnowledgePolicyActionV1 } from './knowledge_policy_v5.js';
+import {
+  authorityProblem,
+  authorityWindowProblem,
+  SIGNATURE_PROBLEM,
+} from './utils/authority_problem.js';
 import type { KnowledgePolicyRuleV1, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 
@@ -22,6 +28,10 @@ const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
 const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer',
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
 )?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -137,7 +147,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
   const querySnapshot = snapshotQueryResult(queryResult);
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   const authSnapshot = snapshotAuthorizationResult(authorization);
   verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
@@ -145,7 +155,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
 
   for (let index = 0; index < snapshot.delegations.length; index += 1) {
-    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error('V5 delegation is invalid for this action or time.');
+    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error(`V5 delegation is invalid for this action or time. delegations[${index}].action must be "${authSnapshot.action}", as in the authorization.`);
   }
   verifyPrincipalSignature(snapshot.envelope.issuer, snapshot.envelope.algorithm, snapshot.envelope.keyId, snapshot.envelopePayload, snapshot.envelope.signature, opts);
   let previous = snapshot.envelope.issuer;
@@ -171,7 +181,7 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
   const querySnapshot = snapshotQueryResult(queryResult);
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   const authSnapshot = snapshotAuthorizationResult(authorization);
   verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
@@ -179,7 +189,7 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
 
   for (let index = 0; index < snapshot.delegations.length; index += 1) {
-    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error('V5 delegation is invalid for this action or time.');
+    if (snapshot.delegations[index].delegation.action !== authSnapshot.action) throw new Error(`V5 delegation is invalid for this action or time. delegations[${index}].action must be "${authSnapshot.action}", as in the authorization.`);
   }
   await verifyPrincipalSignatureAsync(snapshot.envelope.issuer, snapshot.envelope.algorithm, snapshot.envelope.keyId, snapshot.envelopePayload, snapshot.envelope.signature, opts);
   let previous = snapshot.envelope.issuer;
@@ -224,6 +234,7 @@ function encodeDelegationPayload(delegation: KnowledgeDelegationV1): Uint8Array 
 function snapshotDelegationForPayload(
   raw: unknown,
   requireSignature: boolean,
+  at = '',
 ): KnowledgeDelegationV1 {
   if (!isPlainRecord(raw)) throw new Error('Malformed V5 delegation.');
   const version = ownValue(raw, 'version');
@@ -261,13 +272,16 @@ function snapshotDelegationForPayload(
     typeof algorithm !== 'string' ||
     (keyId !== undefined && typeof keyId !== 'string')
   ) {
-    throw new Error('Malformed V5 delegation.');
+    throw new Error(
+      'Malformed V5 delegation.' +
+        authorityProblem({ version, delegator, delegatee, action, issuedAt, expiresAt, algorithm, keyId }, at),
+    );
   }
   const signature = requireSignature
-    ? snapshotUint8Array(rawSig, 'Malformed V5 delegation.', true)
+    ? snapshotUint8Array(rawSig, `Malformed V5 delegation. ${at}signature must be a Uint8Array.`, true)
     : rawSig === undefined
       ? new Uint8Array(0)
-      : snapshotUint8Array(rawSig, 'Malformed V5 delegation.', true);
+      : snapshotUint8Array(rawSig, `Malformed V5 delegation. ${at}signature must be a Uint8Array.`, true);
   return {
     version: 1,
     delegator,
@@ -313,19 +327,24 @@ function snapshotEnvelopeForPayload(
     (keyId !== undefined && typeof keyId !== 'string') ||
     !Array.isArray(rawDelegations)
   ) {
-    throw new Error('Malformed V5 authority envelope.');
+    throw new Error(
+      'Malformed V5 authority envelope.' +
+        authorityProblem({
+          version, issuer, subject, authorizationRoot, keyringRoot, issuedAt, expiresAt, algorithm, keyId, delegations: rawDelegations,
+        }),
+    );
   }
   const delegations: KnowledgeDelegationV1[] = [];
   const length = rawDelegations.length;
   for (let index = 0; index < length; index += 1) {
     if (!hasOwn(rawDelegations, String(index))) throw new Error('Malformed V5 delegation.');
-    delegations.push(snapshotDelegationForPayload(rawDelegations[index], false));
+    delegations.push(snapshotDelegationForPayload(rawDelegations[index], false, `delegations[${index}].`));
   }
   const signature = requireSignature
-    ? snapshotUint8Array(rawSig, 'Malformed V5 authority envelope.', true)
+    ? snapshotUint8Array(rawSig, 'Malformed V5 authority envelope. signature must be a Uint8Array.', true)
     : rawSig === undefined
       ? new Uint8Array(0)
-      : snapshotUint8Array(rawSig, 'Malformed V5 authority envelope.', true);
+      : snapshotUint8Array(rawSig, 'Malformed V5 authority envelope. signature must be a Uint8Array.', true);
   return {
     version: 1,
     issuer,
@@ -557,9 +576,14 @@ function snapshotAuthorityEnvelope(
     (keyringRoot !== undefined && !isStrictDigest(keyringRoot)) ||
     !Array.isArray(rawDelegations)
   ) {
-    throw new Error('Malformed V5 authority envelope.');
+    throw new Error(
+      'Malformed V5 authority envelope.' +
+        authorityProblem({
+          version, issuer, subject, authorizationRoot, algorithm, keyId, keyringRoot, delegations: rawDelegations,
+        }),
+    );
   }
-  const signature = snapshotUint8Array(rawSignature, 'Malformed V5 authority envelope.', false);
+  const signature = snapshotUint8Array(rawSignature, `Malformed V5 authority envelope. ${SIGNATURE_PROBLEM}`, false);
   if (keyringRoot !== undefined) digestBytes(keyringRoot);
 
   const issuedAt = ownValue(envelope, 'issuedAt');
@@ -571,7 +595,10 @@ function snapshotAuthorityEnvelope(
     issuedAt > now ||
     now >= expiresAt
   ) {
-    throw new Error('V5 authority envelope is outside its validity window.');
+    throw new Error(
+      'V5 authority envelope is outside its validity window.' +
+        authorityWindowProblem(now, issuedAt, expiresAt),
+    );
   }
 
   const delegationCount = rawDelegations.length;
@@ -582,6 +609,7 @@ function snapshotAuthorityEnvelope(
     if (!hasOwn(rawDelegations, String(index))) throw new Error('Malformed V5 delegation.');
     const raw = rawDelegations[index];
     if (!isPlainRecord(raw)) throw new Error('Malformed V5 delegation.');
+    const at = `delegations[${index}].`;
     const delVersion = ownValue(raw, 'version');
     const delegator = ownValue(raw, 'delegator');
     const delegatee = ownValue(raw, 'delegatee');
@@ -595,9 +623,16 @@ function snapshotAuthorityEnvelope(
       !isNonBlankString(delAlgorithm) ||
       (delKeyId !== undefined && !isNonBlankString(delKeyId))
     ) {
-      throw new Error('Malformed V5 delegation.');
+      throw new Error(
+        'Malformed V5 delegation.' +
+          authorityProblem({ version: delVersion, delegator, delegatee, algorithm: delAlgorithm, keyId: delKeyId }, at),
+      );
     }
-    const delSignature = snapshotUint8Array(delRawSignature, 'Malformed V5 delegation.', false);
+    const delSignature = snapshotUint8Array(
+      delRawSignature,
+      `Malformed V5 delegation. ${at}${SIGNATURE_PROBLEM}`,
+      false,
+    );
     const delAction = ownValue(raw, 'action');
     const delIssuedAt = ownValue(raw, 'issuedAt');
     const delExpiresAt = ownValue(raw, 'expiresAt');
@@ -608,7 +643,10 @@ function snapshotAuthorityEnvelope(
       delIssuedAt > now ||
       now >= delExpiresAt
     ) {
-      throw new Error('V5 delegation is invalid for this action or time.');
+      throw new Error(
+        'V5 delegation is invalid for this action or time.' +
+          (authorityProblem({ action: delAction }, at) || authorityWindowProblem(now, delIssuedAt, delExpiresAt, at)),
+      );
     }
     const copy: KnowledgeDelegationV1 = {
       version: 1,
@@ -703,7 +741,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -714,7 +751,6 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
@@ -727,14 +763,20 @@ function isArrayBufferLike(value: unknown): value is ArrayBuffer {
 function snapshotUint8Array(value: unknown, errorMessage: string, allowEmpty: boolean): Uint8Array {
   if (!isUint8ArrayLike(value)) throw new Error(errorMessage);
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
       : value.byteLength;
     if (!allowEmpty && byteLength === 0) throw new Error(errorMessage);
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(slice);
     return copy;
   } catch {
     throw new Error(errorMessage);
@@ -744,14 +786,20 @@ function snapshotUint8Array(value: unknown, errorMessage: string, allowEmpty: bo
 function trySnapshotNonEmptyUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8ArrayLike(value)) return null;
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isDetachedArrayBuffer(backing)) return null;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
       : value.byteLength;
     if (byteLength === 0) return null;
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(slice);
     return copy;
   } catch {
     return null;

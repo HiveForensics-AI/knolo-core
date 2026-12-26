@@ -64,7 +64,7 @@ export function createKnowledgeSyncRequestV1(input: Omit<KnowledgeSyncRequestV1,
 }
 
 export function createKnowledgeSyncResponseV1(input: Omit<KnowledgeSyncResponseV1, 'requestRoot' | 'signature'> & { request: KnowledgeSyncRequestV1 }): KnowledgeSyncResponseV1 {
-  if (!isPlainObject(input)) throw new Error('Malformed V5 sync response.');
+  if (!isPlainObject(input)) throw malformed('response', 'It must be a plain object.');
   const rawRequest = ownField(input, 'request');
   const requestRoot = syncRequestRootV1(rawRequest as KnowledgeSyncRequestV1);
   const snap = snapshotResponse(input, false, false, requestRoot);
@@ -162,6 +162,10 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
@@ -179,6 +183,12 @@ const regExpSourceGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
+const weakRefDeref = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const finalizationRegistryUnregister =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
@@ -190,7 +200,7 @@ const errorIsError = (Error as { isError?: (value: unknown) => boolean }).isErro
 const noop = (): void => {};
 
 function hasErrorBrand(value: object): boolean {
-  if (errorIsError?.(value)) return true;
+  if (errorIsError?.(value) || value instanceof Error) return true;
   if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
   try {
     const proto = Object.getPrototypeOf(value);
@@ -232,8 +242,15 @@ function isBuiltInExotic(value: object): boolean {
   if (hasInternalSlot(booleanValueOf, value)) return true;
   if (hasInternalSlot(symbolValueOf, value)) return true;
   if (hasInternalSlot(bigIntValueOf, value)) return true;
+  if (value instanceof Array || value instanceof Date || value instanceof RegExp) return true;
   try { weakMapHas.call(value, value); return true; } catch { /* not a WeakMap */ }
   try { weakSetHas.call(value, value); return true; } catch { /* not a WeakSet */ }
+  if (weakRefDeref) {
+    try { weakRefDeref.call(value); return true; } catch { /* not a WeakRef */ }
+  }
+  if (finalizationRegistryUnregister) {
+    try { finalizationRegistryUnregister.call(value, SENTINEL_TARGET); return true; } catch { /* not a FinalizationRegistry */ }
+  }
   try { promiseThen.call(value, noop, noop); return true; } catch { /* not a Promise */ }
   if (hasErrorBrand(value)) return true;
   const tag = objectToString.call(value);
@@ -272,6 +289,13 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
     const buffer = typedArrayBufferGetter
       ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
       : value.buffer;
+    if (arrayBufferDetachedGetter) {
+      try {
+        if (arrayBufferDetachedGetter.call(buffer) === true) return null;
+      } catch {
+        /* SharedArrayBuffer has no detached getter */
+      }
+    }
     const byteOffset = typedArrayByteOffsetGetter
       ? (typedArrayByteOffsetGetter.call(value) as number)
       : value.byteOffset;
@@ -347,8 +371,18 @@ function syncResponseRootFromSnapshot(response: KnowledgeSyncResponseV1): Digest
   return digestDomain('sync-response', canonicalCbor({ payload: syncResponsePayloadFromSnapshot(response), signature: response.signature } as unknown as CborValue));
 }
 
+const TEXT = 'a string that is not blank.';
+const DIGEST = '"sha256-" and 64 lowercase hex digits.';
+const TIME = `a whole number from 0 to ${Number.MAX_SAFE_INTEGER}.`;
+const RELATIONS = ['equal', 'local-ahead', 'remote-ahead', 'diverged'];
+const SUMMARY = 'It must come from createKnowledgeSyncSummaryV1().';
+
+function malformed(record: 'request' | 'response' | 'summary', reason: string): Error {
+  return new Error(`Malformed V5 sync ${record}. ${reason}`);
+}
+
 function snapshotRequest(request: unknown, requireSignature: boolean, requireRequestId: boolean, requireSignatureType: boolean): KnowledgeSyncRequestV1 {
-  if (!isPlainObject(request)) throw new Error('Malformed V5 sync request.');
+  if (!isPlainObject(request)) throw malformed('request', 'It must be a plain object.');
   const version = ownField(request, 'version');
   const kind = ownField(request, 'kind');
   const requestId = ownField(request, 'requestId');
@@ -367,35 +401,27 @@ function snapshotRequest(request: unknown, requireSignature: boolean, requireReq
   let signature: Uint8Array;
   if (requireSignature || requireSignatureType) {
     const copied = copyNonDetachedBytes(rawSignature);
-    if (!copied || (requireSignature && copied.length === 0)) throw new Error('Malformed V5 sync request.');
+    if (!copied || (requireSignature && copied.length === 0)) throw malformed('request', `signature must be ${requireSignature ? 'a Uint8Array that is not empty' : 'a Uint8Array'}.`);
     signature = copied;
   } else if (rawSignature !== undefined) {
     const copied = copyNonDetachedBytes(rawSignature);
-    if (!copied) throw new Error('Malformed V5 sync request.');
+    if (!copied) throw malformed('request', 'signature must be a Uint8Array.');
     signature = copied;
   } else {
     signature = new Uint8Array();
   }
-  if (
-    version !== 1 ||
-    kind !== 'sync-request' ||
-    (requireRequestId && (typeof requestId !== 'string' || !requestId)) ||
-    typeof sender !== 'string' ||
-    !sender ||
-    typeof algorithm !== 'string' ||
-    !algorithm ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) ||
-    !nonce ||
-    nonce.length === 0 ||
-    nonce.length > 64
-  ) {
-    throw new Error('Malformed V5 sync request.');
-  }
+  if (version !== 1) throw malformed('request', 'version must be 1.');
+  if (kind !== 'sync-request') throw malformed('request', 'kind must be "sync-request".');
+  if (requireRequestId && (typeof requestId !== 'string' || !requestId)) throw malformed('request', `requestId must be ${DIGEST}`);
+  if (typeof sender !== 'string' || !sender.trim()) throw malformed('request', `sender must be ${TEXT}`);
+  if (typeof algorithm !== 'string' || !algorithm.trim()) throw malformed('request', `algorithm must be ${TEXT}`);
+  if (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim())) throw malformed('request', `keyId must be ${TEXT}`);
+  if (!nonce || nonce.length === 0 || nonce.length > 64) throw malformed('request', 'nonce must be a Uint8Array with 1 to 64 bytes.');
   const summary = snapshotSummary(rawSummary);
-  const wantObjectIds = snapshotIds(rawWantObjectIds as Digest[]);
-  const wantEventIds = snapshotIds(rawWantEventIds as Digest[]);
+  const wantObjectIds = snapshotIds(rawWantObjectIds as Digest[], 'wantObjectIds');
+  const wantEventIds = snapshotIds(rawWantEventIds as Digest[], 'wantEventIds');
   validateWindow(issuedAt as number, expiresAt as number);
-  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
+  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest, 'keyringRoot');
   const snap: KnowledgeSyncRequestV1 = {
     version: 1,
     kind: 'sync-request',
@@ -413,14 +439,14 @@ function snapshotRequest(request: unknown, requireSignature: boolean, requireReq
     signature,
   };
   if (requireRequestId) {
-    validateDigest(requestId as Digest);
+    validateDigest(requestId as Digest, 'requestId');
     if (requestId !== expectedRequestId(snap)) throw new Error('V5 sync request ID mismatch.');
   }
   return snap;
 }
 
 function snapshotResponse(response: unknown, requireSignature: boolean, requireSignatureType: boolean, overrideRequestRoot?: Digest): KnowledgeSyncResponseV1 {
-  if (!isPlainObject(response)) throw new Error('Malformed V5 sync response.');
+  if (!isPlainObject(response)) throw malformed('response', 'It must be a plain object.');
   const version = ownField(response, 'version');
   const kind = ownField(response, 'kind');
   const requestRoot = overrideRequestRoot !== undefined ? overrideRequestRoot : ownField(response, 'requestRoot');
@@ -438,36 +464,28 @@ function snapshotResponse(response: unknown, requireSignature: boolean, requireS
   let signature: Uint8Array;
   if (requireSignature || requireSignatureType) {
     const copied = copyNonDetachedBytes(rawSignature);
-    if (!copied || (requireSignature && copied.length === 0)) throw new Error('Malformed V5 sync response.');
+    if (!copied || (requireSignature && copied.length === 0)) throw malformed('response', `signature must be ${requireSignature ? 'a Uint8Array that is not empty' : 'a Uint8Array'}.`);
     signature = copied;
   } else if (rawSignature !== undefined) {
     const copied = copyNonDetachedBytes(rawSignature);
-    if (!copied) throw new Error('Malformed V5 sync response.');
+    if (!copied) throw malformed('response', 'signature must be a Uint8Array.');
     signature = copied;
   } else {
     signature = new Uint8Array();
   }
-  if (
-    version !== 1 ||
-    kind !== 'sync-response' ||
-    typeof requestRoot !== 'string' ||
-    !requestRoot ||
-    typeof responder !== 'string' ||
-    !responder ||
-    typeof algorithm !== 'string' ||
-    !algorithm ||
-    typeof relation !== 'string' ||
-    !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation) ||
-    (keyId !== undefined && (typeof keyId !== 'string' || !keyId))
-  ) {
-    throw new Error('Malformed V5 sync response.');
-  }
+  if (version !== 1) throw malformed('response', 'version must be 1.');
+  if (kind !== 'sync-response') throw malformed('response', 'kind must be "sync-response".');
+  if (typeof requestRoot !== 'string' || !requestRoot) throw malformed('response', `requestRoot must be ${DIGEST}`);
+  if (typeof responder !== 'string' || !responder.trim()) throw malformed('response', `responder must be ${TEXT}`);
+  if (typeof algorithm !== 'string' || !algorithm.trim()) throw malformed('response', `algorithm must be ${TEXT}`);
+  if (typeof relation !== 'string' || !RELATIONS.includes(relation)) throw malformed('response', `relation must be one of ${RELATIONS.join(', ')}.`);
+  if (keyId !== undefined && (typeof keyId !== 'string' || !keyId.trim())) throw malformed('response', `keyId must be ${TEXT}`);
   const summary = snapshotSummary(rawSummary);
-  validateDigest(requestRoot as Digest);
-  const objectIds = snapshotIds(rawObjectIds as Digest[]);
-  const eventIds = snapshotIds(rawEventIds as Digest[]);
+  validateDigest(requestRoot as Digest, 'requestRoot');
+  const objectIds = snapshotIds(rawObjectIds as Digest[], 'objectIds');
+  const eventIds = snapshotIds(rawEventIds as Digest[], 'eventIds');
   validateWindow(issuedAt as number, expiresAt as number);
-  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
+  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest, 'keyringRoot');
   return {
     version: 1,
     kind: 'sync-response',
@@ -487,7 +505,7 @@ function snapshotResponse(response: unknown, requireSignature: boolean, requireS
 }
 
 function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
-  if (!isPlainObject(summary)) throw new Error('Malformed V5 sync summary.');
+  if (!isPlainObject(summary)) throw malformed('summary', SUMMARY);
   const version = ownField(summary, 'version');
   const sequence = ownField(summary, 'sequence');
   const rawParents = ownField(summary, 'parents');
@@ -497,7 +515,7 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
   const eventRoot = ownField(summary, 'eventRoot');
   const summaryRoot = ownField(summary, 'summaryRoot');
   const keyringRoot = ownField(summary, 'keyringRoot');
-  if (version !== 1 || !isNonNegativeSafeInt(sequence) || sequence < 1 || !Array.isArray(rawParents)) throw new Error('Malformed V5 sync summary.');
+  if (version !== 1 || !isNonNegativeSafeInt(sequence) || sequence < 1 || !Array.isArray(rawParents)) throw malformed('summary', SUMMARY);
   const parents: Digest[] = [];
   try {
     validateDigest(stateRoot as Digest);
@@ -506,8 +524,10 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
     validateDigest(eventRoot as Digest);
     validateDigest(summaryRoot as Digest);
     if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
+    const parentCount = rawParents.length;
+    if (!isNonNegativeSafeInt(parentCount)) throw new Error('Malformed V5 sync summary parents.');
     const seenParents = new Set<string>();
-    for (let index = 0; index < rawParents.length; index += 1) {
+    for (let index = 0; index < parentCount; index += 1) {
       if (!hasOwn(rawParents, String(index))) throw new Error('Sparse V5 sync summary parents.');
       const parent = rawParents[index];
       validateDigest(parent);
@@ -516,7 +536,7 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
       parents.push(parent);
     }
   } catch {
-    throw new Error('Malformed V5 sync summary.');
+    throw malformed('summary', SUMMARY);
   }
   const snap: KnowledgeSyncSummaryV1 = {
     version: 1,
@@ -529,28 +549,40 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
     summaryRoot: summaryRoot as Digest,
     ...(keyringRoot !== undefined ? { keyringRoot: keyringRoot as Digest } : {}),
   };
-  if (syncSummaryRootV1(snap) !== summaryRoot) throw new Error('Malformed V5 sync summary.');
+  if (syncSummaryRootV1(snap) !== summaryRoot) throw malformed('summary', 'Its summaryRoot does not fit the other fields.');
   return snap;
 }
-function snapshotIds(ids: Digest[]): Digest[] {
-  if (!Array.isArray(ids)) throw new Error('Invalid V5 sync digest list.');
+function snapshotIds(ids: Digest[], name: string): Digest[] {
+  const invalid = (reason: string): Error => new Error(`Invalid V5 sync digest list. ${name}${reason}`);
+  if (!Array.isArray(ids)) throw invalid(' must be an array.');
+  const length = ids.length;
+  if (!isNonNegativeSafeInt(length)) throw invalid(' must be an array.');
   const copied: Digest[] = [];
-  for (let index = 0; index < ids.length; index += 1) {
-    if (!hasOwn(ids, String(index))) throw new Error('Invalid V5 sync digest list.');
+  for (let index = 0; index < length; index += 1) {
+    if (!hasOwn(ids, String(index))) throw invalid(`[${index}] is missing.`);
     const item = ids[index];
     try {
       validateDigest(item);
     } catch {
-      throw new Error('Invalid V5 sync digest list.');
+      throw invalid(`[${index}] must be ${DIGEST}`);
     }
-    if (index > 0 && compareUtf8(copied[index - 1], item) >= 0) throw new Error('Invalid V5 sync digest list.');
+    if (index > 0) {
+      const order = compareUtf8(copied[index - 1], item);
+      if (order === 0) throw invalid(`[${index}] is the same as the one before it.`);
+      if (order > 0) throw invalid(` must be sorted: entry ${index} must come before entry ${index - 1}.`);
+    }
     copied.push(item);
   }
   return copied;
 }
-function validateDigest(digest: Digest): void {
-  if (typeof digest !== 'string') throw new Error('Invalid V5 sync digest.');
-  digestBytes(digest);
+function validateDigest(digest: Digest, name?: string): void {
+  try {
+    // digestBytes calls String() on a wrong value for its own message.
+    if (typeof digest !== 'string') throw new Error('Not a string.');
+    digestBytes(digest);
+  } catch {
+    throw new Error(`Invalid V5 sync digest.${name === undefined ? '' : ` ${name} must be ${DIGEST}`}`);
+  }
 }
 function expectedRequestId(request: KnowledgeSyncRequestV1): Digest {
   return digestDomain('sync-request-id', canonicalCbor({
@@ -564,6 +596,15 @@ function expectedRequestId(request: KnowledgeSyncRequestV1): Digest {
     version: 1,
   } as unknown as CborValue));
 }
-function validateWindow(issuedAt: number, expiresAt: number): void { if (!isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt >= expiresAt) throw new Error('Invalid V5 sync message window.'); }
-function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void { if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) throw new Error('V5 sync message is outside its validity window.'); }
+function validateWindow(issuedAt: number, expiresAt: number): void {
+  const invalid = (reason: string): Error => new Error(`Invalid V5 sync message window. ${reason}`);
+  if (!isNonNegativeSafeInt(issuedAt)) throw invalid(`issuedAt must be ${TIME}`);
+  if (!isNonNegativeSafeInt(expiresAt)) throw invalid(`expiresAt must be ${TIME}`);
+  if (issuedAt >= expiresAt) throw invalid('expiresAt must be later than issuedAt.');
+}
+function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void {
+  const outside = (reason: string): Error => new Error(`V5 sync message is outside its validity window. ${reason}`);
+  if (!isNonNegativeSafeInt(now)) throw outside(`now must be ${TIME}`);
+  if (issuedAt > now || now >= expiresAt) throw outside(`It was issued at ${issuedAt} and expires at ${expiresAt}, and now is ${now}.`);
+}
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
