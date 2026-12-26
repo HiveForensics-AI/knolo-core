@@ -56,8 +56,14 @@ export class CortexError extends Error {
         `Unknown CortexError code: ${describeInvalidCode(code)}.`
       );
     }
-    if (typeof message !== 'string' || !message.trim()) {
-      throw new TypeError('CortexError message must be a non-empty string.');
+    if (
+      typeof message !== 'string' ||
+      !message.trim() ||
+      message.includes('\0')
+    ) {
+      throw new TypeError(
+        'CortexError message must be a non-empty string without NUL bytes.'
+      );
     }
     if (
       path !== undefined &&
