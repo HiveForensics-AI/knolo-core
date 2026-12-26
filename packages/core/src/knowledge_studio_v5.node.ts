@@ -26,6 +26,7 @@ export type KnowledgeStudioServiceV1 = {
 
 const DEFAULT_STUDIO_PATH = '/studio/v5';
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const HTTP_METHOD_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const JSON_HEADERS = {
   'cache-control': 'no-store',
   'content-type': 'application/json; charset=utf-8',
@@ -221,14 +222,31 @@ export function createKnowledgeStudioServiceV5(
       return json({ error: 'invalid_request' }, 400, 'GET');
     }
 
-    const rawMethod: unknown = (request as { method?: unknown }).method;
-    if (typeof rawMethod !== 'string' || rawMethod.trim().length === 0) {
+    let rawMethod: unknown;
+    try {
+      rawMethod = (request as { method?: unknown }).method;
+    } catch {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
+    if (typeof rawMethod !== 'string') {
       return json({ error: 'invalid_request_method' }, 400, 'GET');
     }
     const method = rawMethod.trim().toUpperCase();
+    if (!method || !HTTP_METHOD_TOKEN_RE.test(method)) {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
 
-    const rawUrl: unknown = (request as { url?: unknown }).url;
-    if (typeof rawUrl !== 'string') {
+    let rawUrl: unknown;
+    try {
+      rawUrl = (request as { url?: unknown }).url;
+    } catch {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
+    if (
+      typeof rawUrl !== 'string' ||
+      rawUrl.trim() !== rawUrl ||
+      CONTROL_CHAR_RE.test(rawUrl)
+    ) {
       return json({ error: 'invalid_request_url' }, 400, method);
     }
 
@@ -238,7 +256,11 @@ export function createKnowledgeStudioServiceV5(
     } catch {
       return json({ error: 'invalid_request_url' }, 400, method);
     }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    if (
+      (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+      parsedUrl.username !== '' ||
+      parsedUrl.password !== ''
+    ) {
       return json({ error: 'invalid_request_url' }, 400, method);
     }
 
