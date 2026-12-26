@@ -101,22 +101,27 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   if (fileSha256 !== pin.fileSha256) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
-      'The code image bytes do not match the pin.'
+      `The code image bytes do not match the pin. Expected ${pin.fileSha256}, got ${fileSha256}.`
     );
   }
   let pack: Pack;
   try {
     pack = mountBytes(packBytes);
-  } catch {
+  } catch (error) {
+    const detail =
+      error instanceof Error && error.message.trim()
+        ? ` ${shownValue(error.message)}`
+        : '';
     throw new CodeImageError(
       'CODE_PACK_INVALID',
-      'The code image could not be mounted.'
+      `The code image could not be mounted.${detail}`
     );
   }
-  if (packDigest(pack) !== pin.packDigest) {
+  const actualPackDigest = packDigest(pack);
+  if (actualPackDigest !== pin.packDigest) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
-      'The code image digest does not match the pin.'
+      `The code image digest does not match the pin. Expected ${pin.packDigest}, got ${actualPackDigest}.`
     );
   }
   return { root: resolved, pack, pin, chunksByHeading: new Map() };
@@ -136,20 +141,54 @@ function mountBytes(bytes: Uint8Array): Pack {
   return mountPackFromBuffer(copy);
 }
 
+const ANSI_ESCAPE = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+function describeType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+function shownValue(value: string): string {
+  const cleaned = value
+    .replace(ANSI_ESCAPE, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .trim();
+  if (cleaned.length === 0) return '(unprintable)';
+  return cleaned.length > 64 ? `${cleaned.slice(0, 64)}...` : cleaned;
+}
+
+function describeScalar(value: unknown): string {
+  if (typeof value === 'number') {
+    return Object.is(value, -0) ? '-0' : String(value);
+  }
+  if (typeof value === 'string') {
+    return `"${shownValue(value)}"`;
+  }
+  if (typeof value === 'boolean') {
+    return String(value);
+  }
+  return describeType(value);
+}
+
 function parsePin(text: string): CodePin {
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch {
+  } catch (error) {
+    const detail =
+      error instanceof Error && error.message.trim()
+        ? ` ${shownValue(error.message)}`
+        : '';
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
-      'The code image pin is not JSON.'
+      `The code image pin is not JSON.${detail}`
     );
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
-      'The code image pin is unreadable.'
+      `The code image pin is unreadable. Pin must be a JSON object, got ${describeType(value)}.`
     );
   }
   const record = value as Record<string, unknown>;
@@ -164,36 +203,88 @@ function parsePin(text: string): CodePin {
   const chunkers = Object.hasOwn(record, 'chunkers')
     ? record.chunkers
     : undefined;
+  if (version !== 1) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      `The code image pin is incomplete. version must be 1, got ${describeScalar(version)}.`
+    );
+  }
+  if (typeof fileSha256 !== 'string') {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      `The code image pin is incomplete. fileSha256 must be a string, got ${describeType(fileSha256)}.`
+    );
+  }
+  if (!SHA256_DIGEST_PATTERN.test(fileSha256)) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is incomplete. fileSha256 must match "sha256-<64 lowercase hex>".'
+    );
+  }
+  if (typeof packDigest !== 'string') {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      `The code image pin is incomplete. packDigest must be a string, got ${describeType(packDigest)}.`
+    );
+  }
+  if (!SHA256_DIGEST_PATTERN.test(packDigest)) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is incomplete. packDigest must match "sha256-<64 lowercase hex>".'
+    );
+  }
   if (
-    version !== 1 ||
-    typeof fileSha256 !== 'string' ||
-    !SHA256_DIGEST_PATTERN.test(fileSha256) ||
-    typeof packDigest !== 'string' ||
-    !SHA256_DIGEST_PATTERN.test(packDigest) ||
     typeof docs !== 'number' ||
     !Number.isSafeInteger(docs) ||
     Object.is(docs, -0) ||
-    docs < 0 ||
-    !Array.isArray(chunkers) ||
-    chunkers.length === 0 ||
-    !chunkers.every(
-      (item, index) =>
-        Object.hasOwn(chunkers, index) &&
-        typeof item === 'string' &&
-        item.trim().length > 0
-    )
+    docs < 0
   ) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
-      'The code image pin is incomplete.'
+      `The code image pin is incomplete. docs must be a non-negative safe integer, got ${describeScalar(docs)}.`
     );
+  }
+  if (!Array.isArray(chunkers)) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      `The code image pin is incomplete. chunkers must be a non-empty array, got ${describeType(chunkers)}.`
+    );
+  }
+  if (chunkers.length === 0) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is incomplete. chunkers must not be empty.'
+    );
+  }
+  const validatedChunkers: string[] = [];
+  for (let index = 0; index < chunkers.length; index += 1) {
+    if (!Object.hasOwn(chunkers, index)) {
+      throw new CodeImageError(
+        'CODE_PIN_MISMATCH',
+        `The code image pin is incomplete. chunkers[${index}] is missing.`
+      );
+    }
+    const item = chunkers[index];
+    if (typeof item !== 'string') {
+      throw new CodeImageError(
+        'CODE_PIN_MISMATCH',
+        `The code image pin is incomplete. chunkers[${index}] must be a string, got ${describeType(item)}.`
+      );
+    }
+    if (item.trim().length === 0) {
+      throw new CodeImageError(
+        'CODE_PIN_MISMATCH',
+        `The code image pin is incomplete. chunkers[${index}] must not be blank.`
+      );
+    }
+    validatedChunkers.push(item);
   }
   return {
     version: 1,
     fileSha256,
     packDigest,
     docs,
-    chunkers: [...chunkers],
+    chunkers: validatedChunkers,
   };
 }
 
