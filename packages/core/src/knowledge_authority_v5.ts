@@ -452,11 +452,15 @@ function snapshotAuthorizationResult(raw: unknown): KnowledgeAuthorizationResult
   return cloned as unknown as KnowledgeAuthorizationResultV1;
 }
 
+const MAX_SNAPSHOT_DEPTH = 64;
+
 function clonePlainJsonValue(
   value: unknown,
   seen: Set<object>,
   errorMessage = 'Malformed V5 authorization result.',
+  depth = 0,
 ): unknown {
+  if (depth > MAX_SNAPSHOT_DEPTH) throw new Error(errorMessage);
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(errorMessage);
@@ -473,7 +477,7 @@ function clonePlainJsonValue(
       const out = new Array<unknown>(length);
       for (let i = 0; i < length; i += 1) {
         if (!hasOwn(value, String(i))) throw new Error(errorMessage);
-        out[i] = clonePlainJsonValue(value[i], seen, errorMessage);
+        out[i] = clonePlainJsonValue(value[i], seen, errorMessage, depth + 1);
       }
       return out;
     }
@@ -482,7 +486,7 @@ function clonePlainJsonValue(
       Object.getPrototypeOf(value) === null ? Object.create(null) : {};
     for (const key of Object.keys(value)) {
       Object.defineProperty(out, key, {
-        value: clonePlainJsonValue(value[key], seen, errorMessage),
+        value: clonePlainJsonValue(value[key], seen, errorMessage, depth + 1),
         enumerable: true,
         writable: true,
         configurable: true,
