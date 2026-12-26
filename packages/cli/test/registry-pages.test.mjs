@@ -662,3 +662,27 @@ test('knolo search subprocess produces zero partial stdout on cursor cycle and i
     }
   }
 });
+
+test('describeRegistryListPages rejects traversal/special chars and collectRegistryList rejects control-char or overlength cursors', async () => {
+  for (const bad of ['..', '.', 'packs/../../admin', 'packs?x=1', 'packs#frag', 'packs\\x']) {
+    assert.throws(() => describeRegistryListPages(bad), /non-empty string/);
+  }
+  assert.match(describeRegistryListPages('packs'), /GET \/api\/v1\/packs/);
+
+  for (const badCursor of ['abc\r\ndef', 'abc\u0000def', 'x'.repeat(4097)]) {
+    await assert.rejects(
+      () =>
+        collectRegistryList({
+          registry: 'https://hub.example',
+          segments: ['packs'],
+          itemKey: 'packs',
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ packs: [{ id: 'a' }], nextCursor: badCursor }),
+          }),
+        }),
+      /invalid list cursor/
+    );
+  }
+});

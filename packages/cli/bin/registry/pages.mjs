@@ -11,6 +11,8 @@ export const REGISTRY_LIST_MAX_PAGES = 100;
 
 const PARTIAL_REFUSAL = 'Refusing to return a partial list.';
 const INVALID_SEGMENT_CHARS = /[\\/?#\u0000-\u001f\u007f]/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const MAX_CURSOR_LENGTH = 4096;
 
 function ownProp(record, key) {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -22,7 +24,9 @@ export function describeRegistryListPages(collection) {
   if (
     typeof collection !== 'string' ||
     collection.trim().length === 0 ||
-    /[\r\n\0]/.test(collection)
+    collection === '.' ||
+    collection === '..' ||
+    INVALID_SEGMENT_CHARS.test(collection)
   ) {
     throw new Error('Registry list collection must be a non-empty string.');
   }
@@ -160,7 +164,15 @@ export async function collectRegistryList(options) {
       firstBody = body;
       url = String(pageUrl);
     }
-    for (const item of pageItems) items.push(item);
+    const pageLen = pageItems.length;
+    for (let idx = 0; idx < pageLen; idx += 1) {
+      if (!Object.prototype.hasOwnProperty.call(pageItems, idx)) {
+        throw new Error(
+          invalidMessage || `Registry returned an invalid ${itemKey} response.`
+        );
+      }
+      items.push(pageItems[idx]);
+    }
 
     const next = Object.prototype.hasOwnProperty.call(body, 'nextCursor')
       ? body.nextCursor
@@ -168,7 +180,11 @@ export async function collectRegistryList(options) {
     if (next === undefined || next === null || next === '') {
       return { items, firstBody, url, pages: page + 1 };
     }
-    if (typeof next !== 'string') {
+    if (
+      typeof next !== 'string' ||
+      next.length > MAX_CURSOR_LENGTH ||
+      CONTROL_CHAR_PATTERN.test(next)
+    ) {
       throw new Error(
         `Registry returned an invalid list cursor. ${PARTIAL_REFUSAL}`
       );
@@ -190,23 +206,20 @@ function isRecord(value) {
 }
 
 function isInvalidCursor(error) {
-  if (!(error instanceof RegistryError) || error.status !== 400) return false;
-  if (error.code === 'invalid_cursor') return true;
-  const body = error.body;
-  if (!isRecord(body)) return false;
-  if (
-    Object.prototype.hasOwnProperty.call(body, 'code') &&
-    body.code === 'invalid_cursor'
-  ) {
-    return true;
+  if (!(error instanceof RegistryError)) return false;
+  try {
+    if (error.status !== 400) return false;
+    if (error.code === 'invalid_cursor') return true;
+    const body = error.body;
+    if (!isRecord(body)) return false;
+    const bodyCode = ownProp(body, 'code');
+    if (bodyCode === 'invalid_cursor') {
+      return true;
+    }
+    const errField = ownProp(body, 'error');
+    if (errField === 'invalid_cursor') return true;
+    return isRecord(errField) && ownProp(errField, 'code') === 'invalid_cursor';
+  } catch {
+    return false;
   }
-  const errField = Object.prototype.hasOwnProperty.call(body, 'error')
-    ? body.error
-    : undefined;
-  if (errField === 'invalid_cursor') return true;
-  return (
-    isRecord(errField) &&
-    Object.prototype.hasOwnProperty.call(errField, 'code') &&
-    errField.code === 'invalid_cursor'
-  );
 }
