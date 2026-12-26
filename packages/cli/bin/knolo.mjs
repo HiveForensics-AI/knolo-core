@@ -111,6 +111,13 @@ function createError(message) {
   return new Error(message);
 }
 
+// Windows editors and PowerShell often write JSON with a UTF-8 BOM, which
+// JSON.parse rejects. The mount, receipt, flight, and box readers already
+// strip it; do the same for every JSON file this entry point reads.
+function parseJsonText(text) {
+  return JSON.parse(text.replace(/^\uFEFF/, ''));
+}
+
 const USAGE_EXIT_CODE = 2;
 const TOP_LEVEL_COMMANDS = ['help', 'version', 'icp', ...SUBCOMMANDS];
 
@@ -202,12 +209,12 @@ async function loadCore() {
 }
 
 function printVersion() {
-  const cli = JSON.parse(
+  const cli = parseJsonText(
     readFileSync(path.join(__dirname, '../package.json'), 'utf8')
   );
   let coreVersion = 'unavailable';
   try {
-    coreVersion = JSON.parse(
+    coreVersion = parseJsonText(
       readFileSync(require.resolve('@knolo/core/package.json'), 'utf8')
     ).version;
   } catch {
@@ -522,7 +529,7 @@ function readConfig(configPath = path.resolve(process.cwd(), CONFIG_FILE)) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    parsed = parseJsonText(readFileSync(configPath, 'utf8'));
   } catch (error) {
     throw createError(`Invalid JSON in ${CONFIG_FILE}: ${error.message}`);
   }
@@ -1392,7 +1399,7 @@ async function cmdExplain(core, args) {
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
     );
   const packPath = path.resolve(process.cwd(), flags.pack);
-  const receipt = JSON.parse(
+  const receipt = parseJsonText(
     readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
   );
   const bytes = Uint8Array.from(readFileSync(packPath));
@@ -1988,7 +1995,7 @@ function parseSimpleYaml(content) {
 
 function parseAgentFileContent(content, filePath) {
   const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.json') return JSON.parse(content);
+  if (ext === '.json') return parseJsonText(content);
   if (ext === '.yaml' || ext === '.yml') return parseSimpleYaml(content);
   throw createError(`Unsupported agent file extension: ${filePath}`);
 }
@@ -2036,7 +2043,7 @@ function loadAgentsFromDir(agentsDir, core) {
 }
 
 function loadEmbeddingsFromJson(filePath, expectedCount) {
-  const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  const parsed = parseJsonText(readFileSync(filePath, 'utf8'));
   const vectors = Array.isArray(parsed?.embeddings)
     ? parsed.embeddings
     : parsed;
@@ -2089,7 +2096,7 @@ async function runDirectMode(core, firstArg, restArgs) {
   const outFile = positional[1] || 'knowledge.knolo';
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
 
-  const docs = JSON.parse(
+  const docs = parseJsonText(
     readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
   );
   if (!Array.isArray(docs))
