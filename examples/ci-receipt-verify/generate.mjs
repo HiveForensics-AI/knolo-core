@@ -50,7 +50,7 @@ try {
   }
   const receiptId = search.receipts[0].receiptId;
 
-  await rm(outPath, { force: true });
+  const stagedOutPath = path.join(tmpRoot, 'query.receipt.json');
   const exported = spawnSync(
     process.execPath,
     [
@@ -62,15 +62,19 @@ try {
       configPath,
       '--redact',
       '--out',
-      outPath,
+      stagedOutPath,
     ],
     { cwd: repoRoot, encoding: 'utf8' }
   );
+  if (exported.error) {
+    throw exported.error;
+  }
   if (exported.status !== 0) {
     throw new Error(
       `knolo receipt export failed: ${exported.stderr || exported.stdout}`
     );
   }
+  await writeFile(outPath, await readFile(stagedOutPath, 'utf8'), 'utf8');
   console.log(
     JSON.stringify(
       {
