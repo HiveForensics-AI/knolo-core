@@ -43,6 +43,11 @@ on_exit() {
 
 trap on_exit EXIT
 
+if ! [[ "$REST_PORT" =~ ^[1-9][0-9]*$ ]] || [ "$REST_PORT" -gt 65535 ]; then
+  echo "KNOLO_REST_PORT must be an integer between 1 and 65535. Received: $REST_PORT" >&2
+  exit 1
+fi
+
 if ! command -v "$DFX_BIN" >/dev/null 2>&1; then
   echo "Missing dfx. Install dfx 0.20+ first." >&2
   exit 1
