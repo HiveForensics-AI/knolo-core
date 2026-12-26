@@ -596,7 +596,7 @@ async function runOperation(
       {
         imageId,
         objectId: required(tools, 'objectId', index),
-        stateRoot: required(tools, 'stateRoot', 0),
+        stateRoot: required(tools, 'stateRoot', index),
       },
       caller
     )) as unknown as IDataObject;
@@ -874,13 +874,22 @@ function assertPlanSize(plan: unknown): void {
 
 function dossierInput(value: unknown): KarDossierInput | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value) || !('manifest' in value) || !('certificate' in value)) {
+  if (
+    !isRecord(value) ||
+    !Object.hasOwn(value, 'manifest') ||
+    !Object.hasOwn(value, 'certificate')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'KAR dossier must be a JSON object with manifest and certificate.'
     );
   }
-  const evidence = value.evidenceMarkdown;
+  const evidence = Object.hasOwn(value, 'evidenceMarkdown')
+    ? value.evidenceMarkdown
+    : undefined;
+  const evaluation = Object.hasOwn(value, 'evaluation')
+    ? value.evaluation
+    : undefined;
   if (
     evidence !== undefined &&
     evidence !== null &&
@@ -894,9 +903,7 @@ function dossierInput(value: unknown): KarDossierInput | undefined {
   return {
     manifest: value.manifest,
     certificate: value.certificate,
-    ...(value.evaluation === undefined || value.evaluation === null
-      ? {}
-      : { evaluation: value.evaluation }),
+    ...(evaluation === undefined || evaluation === null ? {} : { evaluation }),
     ...(typeof evidence === 'string' ? { evidenceMarkdown: evidence } : {}),
   };
 }
