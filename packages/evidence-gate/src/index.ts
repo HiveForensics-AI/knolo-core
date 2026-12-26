@@ -100,27 +100,47 @@ export const DEFAULT_EVIDENCE_GATE_LIMITS_V1: EvidenceGateLimitsV1 = {
   maxClaimTextBytes: 10_000,
 };
 
-export function evaluateEvidenceGateV1(
-  request: EvidenceGateRequestV1
-): EvidenceGateResultV1 {
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function evaluateEvidenceGateWithContext(request: EvidenceGateRequestV1): {
+  result: EvidenceGateResultV1;
+  objectById: Map<string, KnowledgeObjectV1>;
+} {
   if (!isPlainRecord(request))
     throw new Error('Evidence Gate request must be an object.');
   if (!isPlainRecord(request.policy))
     throw new Error('Evidence Gate policy must be an object.');
   const image = resolveImage(request.image);
   const limits = normalizeLimits(request.limits);
-  validateRequest(request, image, limits);
+  const objectById = new Map(
+    image.objects.map((object) => [object.id, object])
+  );
+  validateRequest(request, objectById, limits);
   const policyRoot = knowledgePolicyRootV5(request.policy.knowledge);
   if (policyRoot !== image.commit.policyRoot)
     throw new Error(
       `Evidence Gate policy root mismatch: expected ${image.commit.policyRoot}, got ${policyRoot}.`
     );
 
-  const objectById = new Map(
-    image.objects.map((object) => [object.id, object])
-  );
+  const requireEvidenceSet = new Set(request.policy.requireEvidenceFor);
+  const asOfMs =
+    request.policy.asOf !== undefined
+      ? Date.parse(request.policy.asOf)
+      : undefined;
+  const authorizedCache = new Map<string, boolean>();
+  const applicableCache = new Map<string, boolean>();
   const claimResults = request.claims.map((claim) =>
-    evaluateClaim(claim, objectById, request.policy, request.principal)
+    evaluateClaim(
+      claim,
+      objectById,
+      request.policy,
+      request.principal,
+      requireEvidenceSet,
+      asOfMs,
+      authorizedCache,
+      applicableCache
+    )
   );
   const overall = aggregateDecision(claimResults, request.policy.onConflict);
   const evaluationRoot = digestDomain(
@@ -159,20 +179,30 @@ export function evaluateEvidenceGateV1(
       certificateRoot,
     } as unknown as CborValue)
   );
-  return { ...body, certificateRoot, replayHash };
+  return {
+    result: { ...body, certificateRoot, replayHash },
+    objectById,
+  };
 }
 
-export function verifyEvidenceGateV1(
+export function evaluateEvidenceGateV1(
+  request: EvidenceGateRequestV1
+): EvidenceGateResultV1 {
+  return evaluateEvidenceGateWithContext(request).result;
+}
+
+function verifyEvidenceGateWithContext(
   result: EvidenceGateResultV1,
   request: EvidenceGateRequestV1
-): void {
+): Map<string, KnowledgeObjectV1> {
   if (
     !isPlainRecord(result) ||
     !hasOwn(result, 'version') ||
     result.version !== 'evidence-gate-v1'
   )
     throw new Error('Unsupported Evidence Gate result version.');
-  const expected = evaluateEvidenceGateV1(request);
+  const { result: expected, objectById } =
+    evaluateEvidenceGateWithContext(request);
   if (
     !bytesEqual(
       canonicalCbor(result as unknown as CborValue),
@@ -180,39 +210,44 @@ export function verifyEvidenceGateV1(
     )
   )
     throw new Error('Evidence Gate certificate or replay hash mismatch.');
+  return objectById;
+}
+
+export function verifyEvidenceGateV1(
+  result: EvidenceGateResultV1,
+  request: EvidenceGateRequestV1
+): void {
+  verifyEvidenceGateWithContext(result, request);
 }
 
 export function explainEvidenceGateV1(
   result: EvidenceGateResultV1,
   request: EvidenceGateRequestV1
 ): EvidenceGateExplanationV1 {
-  verifyEvidenceGateV1(result, request);
-  const image = resolveImage(request.image);
-  const objectById = new Map(
-    image.objects.map((object) => [object.id, object])
-  );
+  const objectById = verifyEvidenceGateWithContext(result, request);
   return {
     overall: result.overall,
-    claims: request.claims.map((claim, index) => ({
-      id: claim.id,
-      decision: result.claims[index].decision,
-      reasons: result.claims[index].reasons,
-      evidence: claim.evidence
-        .filter((reference) =>
-          result.claims[index].evidence.includes(evidenceKey(reference))
-        )
-        .map((reference) => {
-          const object = objectById.get(reference.objectId);
-          return {
-            key: evidenceKey(reference),
-            objectId: reference.objectId,
-            text: object
-              ? evidenceSpanTextV1(object, reference.start, reference.end)
-              : '',
-            relation: reference.relation,
-          };
-        }),
-    })),
+    claims: request.claims.map((claim, index) => {
+      const acceptedEvidence = new Set(result.claims[index].evidence);
+      return {
+        id: claim.id,
+        decision: result.claims[index].decision,
+        reasons: result.claims[index].reasons,
+        evidence: claim.evidence
+          .filter((reference) => acceptedEvidence.has(evidenceKey(reference)))
+          .map((reference) => {
+            const object = objectById.get(reference.objectId);
+            return {
+              key: evidenceKey(reference),
+              objectId: reference.objectId,
+              text: object
+                ? evidenceSpanTextV1(object, reference.start, reference.end)
+                : '',
+              relation: reference.relation,
+            };
+          }),
+      };
+    }),
   };
 }
 
@@ -233,9 +268,11 @@ export function evidenceSpanTextV1(
 ): string {
   validateSpan(object.bytes, start, end);
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(
-      object.bytes.slice(start, end)
-    );
+    const view =
+      object.bytes.buffer instanceof ArrayBuffer
+        ? object.bytes.subarray(start, end)
+        : object.bytes.slice(start, end);
+    return UTF8_FATAL_DECODER.decode(view);
   } catch {
     throw new Error('Evidence Gate span bytes must be valid UTF-8.');
   }
@@ -297,7 +334,7 @@ function normalizeLimits(
 
 function validateRequest(
   request: EvidenceGateRequestV1,
-  image: KnowledgeImageV5,
+  objectById: Map<string, KnowledgeObjectV1>,
   limits: EvidenceGateLimitsV1
 ): void {
   if (typeof request.principal !== 'string' || !request.principal.trim())
@@ -342,6 +379,7 @@ function validateRequest(
       'Evidence Gate minAuthority must be a non-negative number.'
     );
   const ids = new Set<string>();
+  const digestCache = new Map<string, string>();
   for (const claim of request.claims) {
     if (!isPlainRecord(claim))
       throw new Error('Evidence Gate claim must be an object.');
@@ -354,7 +392,7 @@ function validateRequest(
       throw new Error(
         `Evidence Gate claim ${claim.id} text must be non-empty.`
       );
-    if (new TextEncoder().encode(claim.text).length > limits.maxClaimTextBytes)
+    if (UTF8_ENCODER.encode(claim.text).length > limits.maxClaimTextBytes)
       throw new Error(
         `Evidence Gate claim ${claim.id} exceeds the text limit.`
       );
@@ -373,13 +411,16 @@ function validateRequest(
       throw new Error(
         `Evidence Gate claim ${claim.id} exceeds the evidence limit.`
       );
-    for (const reference of claim.evidence) validateReference(reference, image);
+    for (const reference of claim.evidence) {
+      validateReference(reference, objectById, digestCache);
+    }
   }
 }
 
 function validateReference(
   reference: EvidenceGateEvidenceReferenceV1,
-  image: KnowledgeImageV5
+  objectById: Map<string, KnowledgeObjectV1>,
+  digestCache: Map<string, string>
 ): void {
   if (
     !reference ||
@@ -391,14 +432,17 @@ function validateReference(
     throw new Error(
       `Unsupported Evidence Gate evidence relation: ${reference.relation}.`
     );
-  const object = image.objects.find(
-    (candidate) => candidate.id === reference.objectId
-  );
+  const object = objectById.get(reference.objectId);
   if (!object)
     throw new Error(
       `Evidence Gate evidence references unknown object ${reference.objectId}.`
     );
-  if (reference.sourceDigest !== sourceDigest(object))
+  let expectedDigest = digestCache.get(object.id);
+  if (expectedDigest === undefined) {
+    expectedDigest = sourceDigest(object);
+    digestCache.set(object.id, expectedDigest);
+  }
+  if (reference.sourceDigest !== expectedDigest)
     throw new Error(
       `Evidence Gate source digest mismatch for object ${reference.objectId}.`
     );
@@ -422,7 +466,11 @@ function evaluateClaim(
   claim: EvidenceGateClaimV1,
   objectById: Map<string, KnowledgeObjectV1>,
   policy: EvidenceGatePolicyV1,
-  principal: string
+  principal: string,
+  requireEvidenceSet: Set<EvidenceGateClaimModalityV1>,
+  asOfMs: number | undefined,
+  authorizedCache: Map<string, boolean>,
+  applicableCache: Map<string, boolean>
 ): EvidenceGateClaimResultV1 {
   const reasons: string[] = [];
   const evidence: string[] = [];
@@ -431,11 +479,25 @@ function evaluateClaim(
   let qualifies = 0;
   for (const reference of claim.evidence) {
     const object = objectById.get(reference.objectId);
-    if (!object || !authorized(object, policy.knowledge, principal)) {
+    if (!object) {
       reasons.push(`evidence-not-authorized:${reference.objectId}`);
       continue;
     }
-    if (!applicable(object, policy)) {
+    let isAllowed = authorizedCache.get(object.id);
+    if (isAllowed === undefined) {
+      isAllowed = authorized(object, policy.knowledge, principal);
+      authorizedCache.set(object.id, isAllowed);
+    }
+    if (!isAllowed) {
+      reasons.push(`evidence-not-authorized:${reference.objectId}`);
+      continue;
+    }
+    let isApplicable = applicableCache.get(object.id);
+    if (isApplicable === undefined) {
+      isApplicable = applicable(object, policy, asOfMs);
+      applicableCache.set(object.id, isApplicable);
+    }
+    if (!isApplicable) {
       reasons.push(`evidence-not-applicable:${reference.objectId}`);
       continue;
     }
@@ -444,7 +506,7 @@ function evaluateClaim(
     else if (reference.relation === 'contradicts') contradicts += 1;
     else qualifies += 1;
   }
-  const requiresEvidence = policy.requireEvidenceFor.includes(claim.modality);
+  const requiresEvidence = requireEvidenceSet.has(claim.modality);
   let decision: EvidenceGateDecisionV1;
   if (contradicts > 0 && supports > 0) {
     decision = 'contested';
@@ -506,11 +568,15 @@ function authorized(
 
 function applicable(
   object: KnowledgeObjectV1,
-  policy: EvidenceGatePolicyV1
+  policy: EvidenceGatePolicyV1,
+  precomputedAsOfMs?: number
 ): boolean {
   const meta = isPlainRecord(object.meta) ? object.meta : {};
   if (policy.asOf) {
-    const asOf = Date.parse(policy.asOf);
+    const asOf =
+      precomputedAsOfMs !== undefined
+        ? precomputedAsOfMs
+        : Date.parse(policy.asOf);
     if (!Number.isFinite(asOf)) return false;
     if (hasOwn(meta, 'validFrom') && meta.validFrom !== undefined) {
       if (!isValidIsoDateOrDateTime(meta.validFrom)) return false;
