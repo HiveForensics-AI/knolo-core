@@ -34,10 +34,31 @@ const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin;
 const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
 )?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function hasInvalidUtf16(value: string): boolean {
+  if (value.includes('\u0000')) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -83,9 +104,23 @@ function isArrayBufferLike(value: unknown): value is ArrayBuffer {
   }
 }
 
+function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  try {
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function snapshotBinaryImage(image: unknown): Uint8Array {
   if (isUint8ArrayLike(image)) {
     try {
+      if (typeof TYPED_ARRAY_COPY_WITHIN === 'function') {
+        TYPED_ARRAY_COPY_WITHIN.call(image, 0, 0, 0);
+      }
       const backingBuffer = TYPED_ARRAY_BUFFER_GETTER
         ? (TYPED_ARRAY_BUFFER_GETTER.call(image) as ArrayBufferLike)
         : image.buffer;
@@ -137,6 +172,21 @@ function snapshotBinaryImage(image: unknown): Uint8Array {
       throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
     }
   }
+  if (isSharedArrayBufferLike(image)) {
+    try {
+      const view = new Uint8Array(image);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'KITE image buffer could not be read.';
+      throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
+    }
+  }
   throw new KiteError(
     'KITE_IMAGE_INVALID',
     'KITE image input must be a Uint8Array or ArrayBuffer.',
@@ -154,14 +204,22 @@ export function namedRetrieval(
   normalizedQuery: string,
   hitIds: readonly string[]
 ): KiteRetrieval {
-  if (typeof obligationId !== 'string' || obligationId.trim().length === 0) {
+  if (
+    typeof obligationId !== 'string' ||
+    obligationId.trim().length === 0 ||
+    hasInvalidUtf16(obligationId)
+  ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval must name an obligation.',
       'obligationId'
     );
   }
-  if (typeof query !== 'string' || query.trim().length === 0) {
+  if (
+    typeof query !== 'string' ||
+    query.trim().length === 0 ||
+    hasInvalidUtf16(query)
+  ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval must provide a non-empty query.',
@@ -170,7 +228,8 @@ export function namedRetrieval(
   }
   if (
     typeof normalizedQuery !== 'string' ||
-    normalizedQuery.trim().length === 0
+    normalizedQuery.trim().length === 0 ||
+    hasInvalidUtf16(normalizedQuery)
   ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
@@ -178,52 +237,100 @@ export function namedRetrieval(
       'normalizedQuery'
     );
   }
-  if (!Array.isArray(hitIds)) {
+  let isArr = false;
+  let length = 0;
+  try {
+    isArr = Array.isArray(hitIds);
+    if (isArr) {
+      length = hitIds.length;
+    }
+  } catch (error) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'A retrieval hitIds list could not be read.',
+      'hitIds',
+      error
+    );
+  }
+  if (!isArr || !Number.isSafeInteger(length) || length < 0) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval hitIds list must be an array of non-empty strings.',
       'hitIds'
     );
   }
-  const length = hitIds.length;
   const copied: string[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < length; i += 1) {
-    if (hitIds.length !== length) {
+    let entry: unknown;
+    try {
+      if (hitIds.length !== length) {
+        throw new KiteError(
+          'KITE_OBLIGATION_UNBOUND',
+          'A retrieval hitIds list length changed during validation.',
+          'hitIds'
+        );
+      }
+      if (!hasOwn(hitIds, i)) {
+        throw new KiteError(
+          'KITE_OBLIGATION_UNBOUND',
+          'A retrieval hitIds list must contain only non-empty strings.',
+          'hitIds'
+        );
+      }
+      entry = hitIds[i];
+      if (hitIds.length !== length) {
+        throw new KiteError(
+          'KITE_OBLIGATION_UNBOUND',
+          'A retrieval hitIds list length changed during validation.',
+          'hitIds'
+        );
+      }
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
-        'A retrieval hitIds list length changed during validation.',
-        'hitIds'
+        'A retrieval hitIds list element could not be read.',
+        'hitIds',
+        error
       );
     }
-    if (!hasOwn(hitIds, i)) {
+    if (
+      typeof entry !== 'string' ||
+      entry.trim().length === 0 ||
+      hasInvalidUtf16(entry)
+    ) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list must contain only non-empty strings.',
         'hitIds'
       );
     }
-    const entry: unknown = hitIds[i];
-    if (hitIds.length !== length) {
+    if (seen.has(entry)) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
-        'A retrieval hitIds list length changed during validation.',
+        'A retrieval hitIds list must not contain duplicate hit ids.',
         'hitIds'
       );
     }
-    if (typeof entry !== 'string' || entry.trim().length === 0) {
-      throw new KiteError(
-        'KITE_OBLIGATION_UNBOUND',
-        'A retrieval hitIds list must contain only non-empty strings.',
-        'hitIds'
-      );
-    }
+    seen.add(entry);
     copied.push(entry);
   }
-  if (hitIds.length !== length) {
+  try {
+    if (hitIds.length !== length) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        'A retrieval hitIds list length changed during validation.',
+        'hitIds'
+      );
+    }
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
-      'A retrieval hitIds list length changed during validation.',
-      'hitIds'
+      'A retrieval hitIds list length could not be read.',
+      'hitIds',
+      error
     );
   }
   return {
@@ -347,7 +454,17 @@ export async function discoverObligation(
     );
   }
   const mountedRecord = mounted as unknown as Record<string, unknown>;
-  const v5 = hasOwn(mountedRecord, 'v5') ? mountedRecord.v5 : undefined;
+  let v5: unknown;
+  try {
+    v5 = hasOwn(mountedRecord, 'v5') ? mountedRecord.v5 : undefined;
+  } catch (error) {
+    throw new KiteError(
+      'KITE_IMAGE_INVALID',
+      'KITE phase 1 reads a V5 Knowledge Image.',
+      'image',
+      error
+    );
+  }
   if (!isPlainObjectRecord(v5)) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
@@ -369,20 +486,45 @@ export async function discoverObligation(
     configurable: true,
   });
   for (const field of ['image', 'bytes', 'ids', 'byId'] as const) {
-    if (hasOwn(mountedRecord, field)) {
+    let hasField = false;
+    let fieldValue: unknown;
+    try {
+      hasField = hasOwn(mountedRecord, field);
+      if (hasField) {
+        fieldValue = mountedRecord[field];
+      }
+    } catch (error) {
+      throw new KiteError(
+        'KITE_IMAGE_INVALID',
+        'KITE phase 1 reads a V5 Knowledge Image.',
+        'image',
+        error
+      );
+    }
+    if (hasField) {
       Object.defineProperty(v5Mounted, field, {
-        value: mountedRecord[field],
+        value: fieldValue,
         enumerable: true,
         writable: true,
         configurable: true,
       });
     }
   }
-  if (
-    !obligation ||
-    typeof obligation !== 'object' ||
-    Array.isArray(obligation)
-  ) {
+  let obligationIsObject = false;
+  try {
+    obligationIsObject =
+      Boolean(obligation) &&
+      typeof obligation === 'object' &&
+      !Array.isArray(obligation);
+  } catch (error) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation must be an object with own id and term.',
+      'obligation',
+      error
+    );
+  }
+  if (!obligationIsObject) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'Obligation must be an object with own id and term.',
@@ -390,18 +532,40 @@ export async function discoverObligation(
     );
   }
   const obligationRecord = obligation as unknown as Record<string, unknown>;
-  const id = hasOwn(obligationRecord, 'id') ? obligationRecord.id : undefined;
-  if (typeof id !== 'string' || id.trim().length === 0) {
+  let id: unknown;
+  try {
+    id = hasOwn(obligationRecord, 'id') ? obligationRecord.id : undefined;
+  } catch (error) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation id could not be read.',
+      'obligation.id',
+      error
+    );
+  }
+  if (typeof id !== 'string' || id.trim().length === 0 || hasInvalidUtf16(id)) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'Obligation id must be a non-empty string.',
       'obligation.id'
     );
   }
-  const term = hasOwn(obligationRecord, 'term')
-    ? obligationRecord.term
-    : undefined;
-  if (typeof term !== 'string' || term.trim().length === 0) {
+  let term: unknown;
+  try {
+    term = hasOwn(obligationRecord, 'term') ? obligationRecord.term : undefined;
+  } catch (error) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation term could not be read.',
+      'obligation.term',
+      error
+    );
+  }
+  if (
+    typeof term !== 'string' ||
+    term.trim().length === 0 ||
+    hasInvalidUtf16(term)
+  ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'Obligation term must be a non-empty string.',
@@ -437,11 +601,21 @@ export async function discoverObligation(
   }
 
   const hitIds = retrieved.hits.map((hit) => hit.id);
-  const sources = [
-    ...new Set(
-      retrieved.hits.flatMap((hit) => (hit.source ? [hit.source] : []))
-    ),
-  ].sort();
+  const sourceSet = new Set<string>();
+  for (const hit of retrieved.hits) {
+    if (typeof hit.source !== 'string' || hit.source.trim().length === 0) {
+      continue;
+    }
+    if (hasInvalidUtf16(hit.source)) {
+      throw new KiteError(
+        'KITE_IMAGE_INVALID',
+        'Retrieved source metadata must not contain NUL bytes or lone UTF-16 surrogates.',
+        'image'
+      );
+    }
+    sourceSet.add(hit.source);
+  }
+  const sources = [...sourceSet].sort();
   return {
     hitIds,
     sources,
