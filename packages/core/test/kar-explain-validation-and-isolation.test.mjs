@@ -105,6 +105,46 @@ test('explainKarResult validates session shape and isolates returned frontiers a
   assert.equal(explainedCert.selectedEvidence.some((row) => row.id === 'ghost'), false);
 });
 
+test('the reasons of a decision without a set do not speak of a selected set', () => {
+  const { session, evaluated } = buildEvaluation();
+  const reasons = (result) => [
+    ...new Set(
+      [
+        explainKarResult(session, result),
+        explainKarCertificate(result.certificate),
+      ].flatMap((explained) => explained.evidence.map((row) => row.reason))
+    ),
+  ];
+
+  // Two distinct records are required, and the graph has one.
+  const unsatisfied = evaluateKar(session, {
+    proposition: 'Can the customer cancel?',
+    plan: {
+      ...evaluated.plan,
+      floors: { ...evaluated.plan.floors, F_S: '2' },
+    },
+  });
+  assert.equal(unsatisfied.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
+  assert.equal(unsatisfied.certificate.frontiers.F_S.length, 1);
+  assert.deepEqual(reasons(unsatisfied), [
+    'listed on a frontier while the decision did not select a set',
+  ]);
+
+  // A satisfied decision still names what it left out.
+  const optional = evaluateKar(session, {
+    proposition: 'Can the customer cancel?',
+    plan: {
+      ...evaluated.plan,
+      requirements: { ...evaluated.plan.requirements, F_S: [] },
+      coverageMode: 'nonempty',
+      floors: { ...evaluated.plan.floors, F_S: '0' },
+    },
+  });
+  assert.equal(optional.status, 'SATISFIED');
+  assert.deepEqual(optional.certificate.evidenceIds, []);
+  assert.deepEqual(reasons(optional), ['left out of the selected set']);
+});
+
 test('renderKarExplanation and renderKarEvaluation validate input objects', () => {
   for (const bad of [null, undefined, {}, [], 'bad']) {
     assert.throws(() => renderKarExplanation(bad), TypeError);

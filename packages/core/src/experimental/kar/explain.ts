@@ -466,9 +466,9 @@ function evidenceReason(
   necessary: boolean | null,
   requirements: string[]
 ): string {
-  if (!selected) return 'left out of the selected set';
   if (status !== 'SATISFIED')
     return 'listed on a frontier while the decision did not select a set';
+  if (!selected) return 'left out of the selected set';
   if (necessary === null) return 'selected; necessity was not recomputed';
   if (necessary) {
     return requirements.length > 0
