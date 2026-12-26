@@ -5,16 +5,43 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
 const TOKEN_PATTERN = /^kno_[A-Za-z0-9_-]+$/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const MAX_TOKEN_STDIN_BYTES = 4096;
 
 export function credentialsPath({ env = process.env, homeDir = homedir() } = {}) {
-  const configHome = env.XDG_CONFIG_HOME ? path.resolve(env.XDG_CONFIG_HOME) : path.join(homeDir, '.config');
+  if (
+    typeof homeDir !== 'string' ||
+    homeDir.trim().length === 0 ||
+    homeDir.includes('\0')
+  ) {
+    throw new Error('Credential homeDir must be a non-empty string without NUL bytes.');
+  }
+  const rawXdg =
+    env && typeof env === 'object' && Object.hasOwn(env, 'XDG_CONFIG_HOME')
+      ? env.XDG_CONFIG_HOME
+      : undefined;
+  if (typeof rawXdg === 'string' && rawXdg.includes('\0')) {
+    throw new Error('XDG_CONFIG_HOME must not contain NUL bytes.');
+  }
+  // Per the XDG Base Directory Specification, relative XDG_CONFIG_HOME values
+  // must be ignored rather than resolving inside the current working directory.
+  const configHome =
+    typeof rawXdg === 'string' && rawXdg.length > 0 && path.isAbsolute(rawXdg)
+      ? path.resolve(rawXdg)
+      : path.join(homeDir, '.config');
   return path.join(configHome, 'knolo', 'credentials.json');
 }
 
 export async function saveCredentials({ registry, token, env = process.env, homeDir = homedir() } = {}) {
   const normalizedToken = typeof token === 'string' ? token.trim() : token;
   validateToken(normalizedToken);
-  if (typeof registry !== 'string' || !registry) throw new Error('Credential registry is required.');
+  if (
+    typeof registry !== 'string' ||
+    registry.trim().length === 0 ||
+    CONTROL_CHAR_PATTERN.test(registry)
+  ) {
+    throw new Error('Credential registry is required.');
+  }
   const targetPath = credentialsPath({ env, homeDir });
   const directory = path.dirname(targetPath);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -27,7 +54,10 @@ export async function saveCredentials({ registry, token, env = process.env, home
   };
   const tempPath = `${targetPath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+      flag: 'wx',
+      mode: 0o600,
+    });
     await chmod(tempPath, 0o600);
     await rename(tempPath, targetPath);
     await chmod(targetPath, 0o600);
@@ -74,8 +104,16 @@ export async function removeCredentials({ env = process.env, homeDir = homedir()
 export async function promptForToken({ input = process.stdin, output = process.stderr, forceStdin = false } = {}) {
   if (forceStdin || !input.isTTY) {
     const chunks = [];
-    for await (const chunk of input) chunks.push(Buffer.from(chunk));
-    return Buffer.concat(chunks).toString('utf8').trim();
+    let total = 0;
+    for await (const chunk of input) {
+      const bytes = Buffer.from(chunk);
+      total += bytes.length;
+      if (total > MAX_TOKEN_STDIN_BYTES) {
+        throw new Error(`Token input exceeds ${MAX_TOKEN_STDIN_BYTES} bytes.`);
+      }
+      chunks.push(bytes);
+    }
+    return Buffer.concat(chunks, total).toString('utf8').trim();
   }
 
   const readline = createInterface({ input, output });

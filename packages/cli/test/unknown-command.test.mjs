@@ -92,3 +92,88 @@ test('a missing path keeps the original file error and exit code 1', () => {
     }
   });
 });
+
+test('credentialsPath ignores relative XDG_CONFIG_HOME, saveCredentials uses wx temp writes, and promptForToken bounds stdin', async () => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { default: pathMod } = await import('node:path');
+  const { Readable } = await import('node:stream');
+  const { credentialsPath, loadCredentials, promptForToken, saveCredentials } =
+    await import('../bin/registry/credentials.mjs');
+
+  const homeDir = pathMod.resolve(tmpdir(), 'knolo-fake-home');
+  assert.equal(
+    credentialsPath({ env: { XDG_CONFIG_HOME: 'relative/xdg/dir' }, homeDir }),
+    pathMod.join(homeDir, '.config', 'knolo', 'credentials.json')
+  );
+  const absXdg = pathMod.resolve(tmpdir(), 'knolo-abs-xdg');
+  assert.equal(
+    credentialsPath({ env: { XDG_CONFIG_HOME: absXdg }, homeDir }),
+    pathMod.join(absXdg, 'knolo', 'credentials.json')
+  );
+  assert.throws(
+    () =>
+      credentialsPath({ env: { XDG_CONFIG_HOME: `${absXdg}\0bad` }, homeDir }),
+    /NUL bytes/
+  );
+  assert.throws(
+    () => credentialsPath({ env: {}, homeDir: 'bad\0home' }),
+    /NUL bytes/
+  );
+  assert.throws(
+    () => credentialsPath({ env: {}, homeDir: '   ' }),
+    /non-empty string/
+  );
+
+  const source = readFileSync(
+    new URL('../bin/registry/credentials.mjs', import.meta.url),
+    'utf8'
+  );
+  assert.equal(source.includes("flag: 'wx'"), true);
+
+  const dir = mkdtempSync(pathMod.join(tmpdir(), 'knolo-cred-test-'));
+  try {
+    await assert.rejects(
+      () =>
+        saveCredentials({
+          registry: '   ',
+          token: 'kno_abcdefgh1234',
+          env: {},
+          homeDir: dir,
+        }),
+      /Credential registry is required/
+    );
+    await assert.rejects(
+      () =>
+        saveCredentials({
+          registry: 'https://hub.example\r\nX-Inject: 1',
+          token: 'kno_abcdefgh1234',
+          env: {},
+          homeDir: dir,
+        }),
+      /Credential registry is required/
+    );
+    const saved = await saveCredentials({
+      registry: 'https://hub.example',
+      token: 'kno_abcdefgh1234',
+      env: {},
+      homeDir: dir,
+    });
+    const loaded = await loadCredentials({ env: {}, homeDir: dir });
+    assert.equal(loaded.registry, saved.registry);
+    assert.equal(loaded.prefix, 'kno_abcdefgh');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const valid = Readable.from(['  kno_valid_token_1234  \n']);
+  assert.equal(
+    await promptForToken({ input: valid, forceStdin: true }),
+    'kno_valid_token_1234'
+  );
+  const huge = Readable.from([Buffer.alloc(5000, 0x61)]);
+  await assert.rejects(
+    () => promptForToken({ input: huge, forceStdin: true }),
+    /exceeds 4096 bytes/
+  );
+});
