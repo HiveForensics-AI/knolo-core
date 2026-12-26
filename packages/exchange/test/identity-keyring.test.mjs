@@ -178,3 +178,26 @@ test('loadExchangeIdentity accepts a UTF-8 BOM keyring and rejects invalid UTF-8
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A missing or unreadable keyring file is a read failure, not a decoding
+// failure: it must keep the filesystem error instead of being reported as
+// invalid UTF-8.
+test('loadExchangeIdentity reports a missing keyring as a read error, not invalid UTF-8', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-missing-'));
+  try {
+    const { pemPriv } = makeEd25519Fixture();
+    const privPath = path.join(dir, 'key.pem');
+    const keyringPath = path.join(dir, 'no-such-keyring.json');
+    writeFileSync(privPath, pemPriv, 'utf8');
+    await assert.rejects(
+      () => loadExchangeIdentity(makeConfig(dir, keyringPath, privPath)),
+      (error) => {
+        assert.equal(error.code, 'ENOENT');
+        assert.doesNotMatch(error.message, /not valid UTF-8/);
+        return true;
+      }
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

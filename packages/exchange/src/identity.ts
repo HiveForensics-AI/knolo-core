@@ -145,10 +145,13 @@ function decodeStrictBase64(raw: string, errorMessage: string): Buffer {
 }
 
 function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
+  // Read failures (missing or unreadable file) keep their filesystem
+  // error; only a decoding failure is reported as invalid UTF-8.
+  const bytes = readFileSync(filePath);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true })
-      .decode(readFileSync(filePath))
+      .decode(bytes)
       .replace(/^\uFEFF/, '');
   } catch {
     throw new Error('V5 exchange keyring is not valid UTF-8.');
