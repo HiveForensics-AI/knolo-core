@@ -551,8 +551,19 @@ function ruleOf(value: unknown, index: number, names: Set<string>, symbols: Set<
   if ((rule.kind === 'date' || rule.kind === 'incomplete') && rule.policyClass === 'AUTO_ACCEPT') {
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, `${rule.kind} rules cannot be AUTO_ACCEPT.`));
   }
-  if (rule.kind === 'clause' && rule.pattern === 'condition-main' && rule.policyClass === 'AUTO_ACCEPT') {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.policyClass`, 'condition-main does not resolve an endpoint and cannot be AUTO_ACCEPT.'));
+  if (
+    rule.kind === 'clause' &&
+    rule.pattern === 'condition-main' &&
+    (rule.policyClass === 'AUTO_ACCEPT' || (rule.policyClass === undefined && rule.autoAccept === true))
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_DOMAIN_INVALID',
+        rule.policyClass === 'AUTO_ACCEPT' ? `${path}.policyClass` : `${path}.autoAccept`,
+        'condition-main does not resolve an endpoint and cannot be AUTO_ACCEPT.',
+      ),
+    );
   }
   if (rule.reason === 'INCOMPLETE_REFERENCE' && (rule.relation || rule.binding)) {
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.reason`, 'INCOMPLETE_REFERENCE cannot invent a relation or binding.'));
