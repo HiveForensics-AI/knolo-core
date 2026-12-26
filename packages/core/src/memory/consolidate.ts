@@ -1,8 +1,7 @@
 import type { BuildInputDoc } from '../builder.js';
 import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
-import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
-import { normalizeMemoryLabel } from './label.js';
+import { normalizeMemoryLabel, validateMemoryLabels } from './label.js';
 import { normalize } from '../tokenize.js';
 
 export type ConsolidateMemoriesOptionsV1 = {
@@ -171,11 +170,18 @@ export function consolidateMemories(
   const labelsFilter = validateMemoryLabels(ownProp(opts, 'labels') as string | readonly string[] | undefined);
   const namespaceFilters = normalizeNamespaceFilters(ownProp(opts, 'namespace'));
 
+  const kindFilterSet = kindFilters.length > 0 ? new Set(kindFilters) : null;
+  const labelFilterSet = labelsFilter.length > 0 ? new Set(labelsFilter) : null;
+  const namespaceFilterSet = namespaceFilters.length > 0 ? new Set(namespaceFilters) : null;
+  const kindMatchCache = kindFilterSet ? new Map<string, boolean>() : null;
+  const labelMatchCache = labelFilterSet ? new Map<string, boolean>() : null;
+  const namespaceMatchCache = namespaceFilterSet ? new Map<string, boolean>() : null;
+
   return memories
     .filter((memory) => {
-      if (kindFilters.length > 0 && !kindFilters.includes(normalizeKind(memory.kind))) return false;
-      if (labelsFilter.length > 0 && !matchesMemoryLabels(memory.labels, labelsFilter)) return false;
-      if (namespaceFilters.length > 0 && !matchesNamespace(memory.namespace, namespaceFilters)) return false;
+      if (kindFilterSet && !matchesKindCached(memory.kind, kindFilterSet, kindMatchCache!)) return false;
+      if (labelFilterSet && !matchesPreparedMemoryLabels(memory.labels, labelFilterSet, labelMatchCache!)) return false;
+      if (namespaceFilterSet && !matchesNamespaceCached(memory.namespace, namespaceFilterSet, namespaceMatchCache!)) return false;
       if (minImportance !== undefined && valueOrDefault(memory.importance, 0.5) < minImportance) return false;
       if (minConfidence !== undefined && valueOrDefault(memory.confidence, 0.5) < minConfidence) return false;
       const ageMs = now - memory.ts;
@@ -233,10 +239,93 @@ function normalizeKind(kind: string): string {
   return normalize(kind).replace(/\s+/g, ' ').trim();
 }
 
-function matchesNamespace(value: string | undefined, filters: string[]): boolean {
+function matchesNormalizedPrefix(
+  normalized: string,
+  filterSet: ReadonlySet<string>
+): boolean {
+  if (!normalized) return false;
+  if (filterSet.has(normalized)) return true;
+  let dot = normalized.lastIndexOf('.');
+  while (dot > 0) {
+    if (filterSet.has(normalized.slice(0, dot))) return true;
+    dot = normalized.lastIndexOf('.', dot - 1);
+  }
+  return false;
+}
+
+function matchesKindCached(
+  kind: string,
+  filterSet: ReadonlySet<string>,
+  cache: Map<string, boolean>
+): boolean {
+  const cached = cache.get(kind);
+  if (cached !== undefined) return cached;
+  const matched = filterSet.has(normalizeKind(kind));
+  cache.set(kind, matched);
+  return matched;
+}
+
+function matchesLabelCached(
+  rawLabel: string,
+  filterSet: ReadonlySet<string>,
+  cache: Map<string, boolean>
+): boolean {
+  const cached = cache.get(rawLabel);
+  if (cached !== undefined) return cached;
+  const matched = matchesNormalizedPrefix(normalizeMemoryLabel(rawLabel), filterSet);
+  cache.set(rawLabel, matched);
+  return matched;
+}
+
+function matchesPreparedMemoryLabels(
+  memoryLabels: unknown,
+  filterSet: ReadonlySet<string>,
+  cache: Map<string, boolean>
+): boolean {
+  if (memoryLabels === undefined || memoryLabels === null) return false;
+  if (typeof memoryLabels === 'string') {
+    return matchesLabelCached(memoryLabels, filterSet, cache);
+  }
+  if (!Array.isArray(memoryLabels)) {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+  const len = memoryLabels.length;
+  let matched = false;
+  for (let i = 0; i < len; i += 1) {
+    if (memoryLabels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
+    if (!Object.prototype.hasOwnProperty.call(memoryLabels, i)) {
+      throw new Error('Memory labels must not contain sparse holes.');
+    }
+    const label = memoryLabels[i];
+    if (memoryLabels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
+    if (typeof label !== 'string') {
+      throw new Error('Memory labels must be strings.');
+    }
+    if (!matched && matchesLabelCached(label, filterSet, cache)) {
+      matched = true;
+    }
+  }
+  if (memoryLabels.length !== len) {
+    throw new Error('Memory labels array length changed during validation.');
+  }
+  return matched;
+}
+
+function matchesNamespaceCached(
+  value: string | undefined,
+  filterSet: ReadonlySet<string>,
+  cache: Map<string, boolean>
+): boolean {
   if (!value) return false;
-  const normalized = normalizeMemoryLabel(value);
-  return filters.some((filter) => normalized === filter || normalized.startsWith(`${filter}.`));
+  const cached = cache.get(value);
+  if (cached !== undefined) return cached;
+  const matched = matchesNormalizedPrefix(normalizeMemoryLabel(value), filterSet);
+  cache.set(value, matched);
+  return matched;
 }
 
 function valueOrDefault(value: number | undefined, fallback: number): number {
