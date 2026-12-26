@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import {
   canonicalCbor,
   decodeCanonicalCbor,
@@ -138,7 +146,7 @@ function parseEvents(
   if (logicalPayload.length > limits.maxLogicalBytes)
     throw new RangeError('VQF logical event payload exceeds its limit.');
   const value = decodeCanonicalCbor(logicalPayload);
-  if (!Array.isArray(value)) throw new Error('Invalid VQF event payload.');
+  if (!safeIsArray(value)) throw new Error('Invalid VQF event payload.');
   if (value.length > limits.maxEvents)
     throw new RangeError('VQF event count exceeds its limit.');
   let parentCount = 0;
