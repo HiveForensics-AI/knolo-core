@@ -16,6 +16,58 @@ import { lintCegSource } from './lint.js';
 import { compareText, interpretCegSource, type CegSourceV1 } from './model.js';
 import type { KarImageInput } from '../v5.js';
 
+const OBJECT_PROTO = Object.prototype;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_TO_STRING = Error.prototype.toString;
+
+function hasExoticBrand(value: object): boolean {
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
+  try { DATE_GET_TIME.call(value); return true; } catch {}
+  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
+  if (MAP_SIZE) { try { MAP_SIZE.call(value); return true; } catch {} }
+  if (SET_SIZE) { try { SET_SIZE.call(value); return true; } catch {} }
+  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
+  try { WEAK_SET_HAS.call(value, value); return true; } catch {}
+  try { PROMISE_THEN.call(value); return true; } catch {}
+  try {
+    if (typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function' && (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)) {
+      return true;
+    }
+  } catch {}
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') {
+      ERROR_TO_STRING.call(value);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  return !hasExoticBrand(value);
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
 export type CegBuildRecord = {
   format: typeof CEG_BUILD_FORMAT;
   identity: {
@@ -52,13 +104,21 @@ export function compileCegSource(input: {
   limits?: Partial<CegLimits>;
   catalog?: EvidenceCatalog;
 }): CegCompilation {
-  const limits = resolveLimits(input.limits);
-  const interpreted = interpretCegSource(input.source, limits);
+  if (!isPlainRecord(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Compile input must be a plain object.')] };
+  }
+  const rawLimits = ownField(input, 'limits') as Partial<CegLimits> | undefined;
+  const rawSource = ownField(input, 'source') as CegSourceV1;
+  const rawCatalog = ownField(input, 'catalog') as EvidenceCatalog | undefined;
+  const rawImage = ownField(input, 'image') as KarImageInput;
+  const rawPlan = ownField(input, 'plan');
+  const limits = resolveLimits(rawLimits);
+  const interpreted = interpretCegSource(rawSource, limits);
   if (!interpreted.ok) return { ok: false, diagnostics: interpreted.diagnostics };
   const source = interpreted.source;
-  const opened = input.catalog ? { ok: true as const, catalog: input.catalog } : openEvidenceCatalog(input.image);
+  const opened = rawCatalog ? { ok: true as const, catalog: rawCatalog } : openEvidenceCatalog(rawImage);
   if (!opened.ok) return { ok: false, diagnostics: opened.diagnostics };
-  const diagnostics = lintCegSource(source, { catalog: opened.catalog, plan: input.plan });
+  const diagnostics = lintCegSource(source, { catalog: opened.catalog, plan: rawPlan });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
   const resolved = new Map<string, string>();
