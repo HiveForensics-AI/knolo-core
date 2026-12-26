@@ -153,3 +153,100 @@ test('KITE tool schemas reject array own __proto__, handle huge sparse arrays wi
     false
   );
 });
+
+test('KITE tool schemas snapshot getter inputs once and reject exotics, custom toJSON, cycles, non-finite numbers, and excessive depth', () => {
+  const srv = fakeServer();
+  registerKiteTools(srv, {
+    service: fakeService(),
+    agentId: 'mcp',
+    prepare: async () => {},
+  });
+  const evalSchema = srv.tools.get('knolo_kite_evaluate').config.inputSchema;
+
+  // TOCTOU getter must be read exactly once during parsing.
+  let reads = 0;
+  const toctouContract = {};
+  Object.defineProperty(toctouContract, 'safe', {
+    enumerable: true,
+    get() {
+      reads += 1;
+      if (reads > 1) {
+        throw new Error('TOCTOU second read');
+      }
+      return 'v1';
+    },
+  });
+  const parsed = evalSchema.safeParse({
+    mountId: 'm1',
+    contract: toctouContract,
+    rules: {},
+  });
+  assert.equal(parsed.success, true);
+  assert.equal(reads, 1);
+  assert.equal(parsed.data.contract.safe, 'v1');
+
+  // Custom toJSON method or getter must be rejected.
+  assert.equal(
+    evalSchema.safeParse({
+      mountId: 'm1',
+      contract: { toJSON: () => ({ spoofed: true }) },
+      rules: {},
+    }).success,
+    false
+  );
+  const getterToJson = {};
+  Object.defineProperty(getterToJson, 'toJSON', {
+    enumerable: true,
+    get: () => () => ({}),
+  });
+  assert.equal(
+    evalSchema.safeParse({
+      mountId: 'm1',
+      contract: getterToJson,
+      rules: {},
+    }).success,
+    false
+  );
+
+  // Exotic / builtin objects must be rejected.
+  for (const exotic of [
+    new Date(),
+    new Map([['a', 1]]),
+    new Uint8Array([1, 2, 3]),
+    new Error('boom'),
+    { [Symbol.toStringTag]: 'Spoofed' },
+  ]) {
+    assert.equal(
+      evalSchema.safeParse({
+        mountId: 'm1',
+        contract: { nested: exotic },
+        rules: {},
+      }).success,
+      false
+    );
+  }
+
+  // Circular references and non-finite numbers must be rejected.
+  const cyc = {};
+  cyc.self = cyc;
+  assert.equal(
+    evalSchema.safeParse({ mountId: 'm1', contract: cyc, rules: {} }).success,
+    false
+  );
+  assert.equal(
+    evalSchema.safeParse({
+      mountId: 'm1',
+      contract: { x: Number.NaN },
+      rules: {},
+    }).success,
+    false
+  );
+
+  // Excessive depth (> 64) must be rejected.
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 70; i += 1) deep = { next: deep };
+  assert.equal(
+    evalSchema.safeParse({ mountId: 'm1', contract: deep, rules: {} }).success,
+    false
+  );
+});
