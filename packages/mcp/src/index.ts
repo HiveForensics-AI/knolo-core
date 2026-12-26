@@ -1,4 +1,5 @@
-import { KnoloOpenClawService } from '@knolo/tools';
+import path from 'node:path';
+import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 import { McpServer } from '@modelcontextprotocol/server';
 import {
   knoloPluginConfig,
@@ -11,9 +12,26 @@ import { createRebuildRunner } from './rebuild-runner.js';
 import { createImageRefresh, type ImageRefresh } from './refresh.js';
 import { registerKnoloTools } from './tools.js';
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
   return config.mounts.some(
-    (mount) => mount.kite !== undefined && mount.agents.includes(config.agentId)
+    (mount) =>
+      Object.prototype.hasOwnProperty.call(mount, 'kite') &&
+      mount.kite !== undefined &&
+      mount.agents.includes(config.agentId)
   );
 }
 
@@ -66,14 +84,26 @@ export async function openKnoloMcp(configPath: string): Promise<{
   createServer: () => McpServer;
   server: McpServer;
 }> {
-  const config = await loadKnoloMcpConfigFile(configPath);
+  if (
+    typeof configPath !== 'string' ||
+    configPath.trim().length === 0 ||
+    configPath.includes('\0') ||
+    hasLoneSurrogate(configPath)
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'MCP configPath must be a non-empty NUL-free path.'
+    );
+  }
+  const resolvedConfigPath = path.resolve(configPath);
+  const config = await loadKnoloMcpConfigFile(resolvedConfigPath);
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
   const refresh = await createImageRefresh({
-    configPath,
+    configPath: resolvedConfigPath,
     agentId: config.agentId,
-    loadConfig: () => loadKnoloMcpConfigFile(configPath),
+    loadConfig: () => loadKnoloMcpConfigFile(resolvedConfigPath),
     service,
     graphs,
     pluginConfig,
@@ -86,7 +116,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
     try {
-      const current = await loadKnoloMcpConfigFile(configPath);
+      const current = await loadKnoloMcpConfigFile(resolvedConfigPath);
       if (current.autoRebuild) {
         await rebuild(current.autoRebuild);
       }
