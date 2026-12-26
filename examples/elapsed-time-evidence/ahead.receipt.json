@@ -1,0 +1,116 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "e60c9ae4ba52e667e1a1781a86d5f5f28b7d335809478d2b2a323430f9bd589f",
+    "stateRoot": "sha256-a02867e950bace8ef4a4d4db7dc2e841c02119a3136ef3dfe7ab2b42c4dce0d2"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_6d3a84b1c2524983aa652ae2",
+    "createdAt": "2026-12-26T09:28:20.609Z",
+    "imageId": "skills",
+    "byteSha256": "e60c9ae4ba52e667e1a1781a86d5f5f28b7d335809478d2b2a323430f9bd589f",
+    "stateRoot": "sha256-a02867e950bace8ef4a4d4db7dc2e841c02119a3136ef3dfe7ab2b42c4dce0d2",
+    "query": "Can a forward jump create a false latency alarm?",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 13,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-a02867e950bace8ef4a4d4db7dc2e841c02119a3136ef3dfe7ab2b42c4dce0d2",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 1,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "forward",
+              "phrase": false
+            },
+            {
+              "text": "jump",
+              "phrase": false
+            },
+            {
+              "text": "create",
+              "phrase": false
+            },
+            {
+              "text": "false",
+              "phrase": false
+            },
+            {
+              "text": "latency",
+              "phrase": false
+            },
+            {
+              "text": "alarm",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-0ca67667c2040bb721ea7ca6310c51032c127ef9758fcad9536dbebfe908dfd5",
+      "hits": [
+        {
+          "objectId": "sha256-0359c0f8220077c782ef24f9f951015a493c5d616cbb70cd5a4ff777b2487bc0",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-985fa2c7e5e6b3b396d13b4619815d2c1fba166d51b113c86874ed5ac08d8892"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-a02867e950bace8ef4a4d4db7dc2e841c02119a3136ef3dfe7ab2b42c4dce0d2",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-0ca67667c2040bb721ea7ca6310c51032c127ef9758fcad9536dbebfe908dfd5",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-0359c0f8220077c782ef24f9f951015a493c5d616cbb70cd5a4ff777b2487bc0",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-249b698221d4a0c88befd7ca81798b9c0270fb0546f8662c9d05eddc4425c16e"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-0359c0f8220077c782ef24f9f951015a493c5d616cbb70cd5a4ff777b2487bc0",
+        "start": 0,
+        "end": 772
+      }
+    ]
+  }
+}
