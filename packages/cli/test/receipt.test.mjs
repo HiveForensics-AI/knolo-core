@@ -727,6 +727,99 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
   assert.match(result.stdout, /does not cover an answer sentence/);
+  assert.match(result.stdout, /--stdin/);
+});
+
+test('verify and cite accept the bytes printed by receipt export on stdin', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const cli = (args, input) =>
+      spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+        cwd,
+        input,
+        timeout: 15000,
+      });
+    const exported = cli(exportArgs);
+    assert.equal(exported.status, 0, String(exported.stderr));
+    const raw = exported.stdout;
+    await writeFile(path.join(cwd, 'same.json'), raw);
+    for (const action of ['verify', 'cite']) {
+      const args = ['--pack', 'skills.v5'];
+      const fromFile = await run([action, 'same.json', ...args]);
+      const piped = cli([action, '--stdin', ...args], raw);
+      assert.equal(piped.status, 0, String(piped.stderr));
+      assert.deepEqual(JSON.parse(String(piped.stdout)), fromFile);
+    }
+    await writeFile(path.join(cwd, 'other.v5'), imageWith('other note').bytes);
+    const wrongPack = cli(
+      ['cite', '--stdin', '--pack', 'other.v5', '--out', 'wrong.json'],
+      raw
+    );
+    assert.equal(wrongPack.status, 1, String(wrongPack.stderr));
+    assert.equal(wrongPack.stdout.length, 0);
+    await assert.rejects(access(path.join(cwd, 'wrong.json')), {
+      code: 'ENOENT',
+    });
+    const split = Buffer.from('\uFEFF' + String(raw).replace(/\n/g, '\r\n'));
+    const answer = await runReceiptCli(
+      ['cite', '--stdin', '--pack', 'skills.v5', '--out', 'answer.json'],
+      {
+        cwd,
+        homeDir: home,
+        core,
+        input: [split.subarray(0, 1), split.subarray(1)],
+        print: () => {},
+      }
+    );
+    assert.equal(answer.bundleSha256, 'sha256-' + sha256(split));
+    assert.deepEqual(
+      JSON.parse(await readFile(path.join(cwd, 'answer.json'), 'utf8')),
+      answer
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('receipt stdin requires one explicit input and one UTF-8 JSON bundle', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const printed = [];
+    const run = (args, input) =>
+      runReceiptCli(args, {
+        core,
+        cwd,
+        homeDir: home,
+        input,
+        print: (line) => printed.push(line),
+      });
+    const cite = [
+      'cite',
+      '--stdin',
+      '--pack',
+      'skills.v5',
+      '--out',
+      'answer.json',
+    ];
+    await assert.rejects(run(['export', '--stdin'], []), /Unknown option/);
+    await assert.rejects(
+      run([...cite, 'bundle.json'], []),
+      /only one receipt input/
+    );
+    await assert.rejects(run([...cite, '--stdin'], []), /only once/);
+    await assert.rejects(run(cite, { isTTY: true }), /[Pp]ipe/);
+    await assert.rejects(run(cite, []), /empty/);
+    await assert.rejects(run(cite, [Buffer.from('{}\n{}')]), /invalid JSON/);
+    await assert.rejects(run(cite, [Buffer.from([0xff])]), /UTF-8/);
+    const chunk = Buffer.alloc(1024 * 1024);
+    await assert.rejects(run(cite, Array(33).fill(chunk)), /larger than/);
+    assert.deepEqual(printed, []);
+    assert.deepEqual(await readdir(cwd), []);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 async function exportQuery(cwd, home, { packRef = true } = {}) {
