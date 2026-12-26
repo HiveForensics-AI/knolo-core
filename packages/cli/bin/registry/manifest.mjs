@@ -13,11 +13,19 @@ function own(record, key) {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
+const MAX_IDENTIFIER_LENGTH = 256;
+
 function isCleanIdentifier(value) {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
+    value.length <= MAX_IDENTIFIER_LENGTH &&
     value.trim() === value &&
+    !/\s/.test(value) &&
+    !value.includes('..') &&
+    !value.includes('\\') &&
+    !value.startsWith('/') &&
+    !value.endsWith('/') &&
     !CONTROL_CHAR_PATTERN.test(value) &&
     !RESERVED_KEYS.has(value)
   );
@@ -68,7 +76,11 @@ export function validatePackManifest(value, options = {}) {
   if (typeof version !== 'string' || !version) {
     throw new Error('Registry manifest is missing version.');
   }
-  if (!isCleanIdentifier(version)) {
+  if (
+    !isCleanIdentifier(version) ||
+    version.includes('/') ||
+    version.endsWith('.')
+  ) {
     throw new Error('Registry manifest version is invalid.');
   }
   if (
@@ -94,6 +106,17 @@ export function validatePackManifest(value, options = {}) {
   }
   if (CONTROL_CHAR_PATTERN.test(url)) {
     throw new Error('Registry manifest url contains control characters.');
+  }
+  if (url.length > 0) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new Error('Registry manifest url must be a valid HTTP(S) URL.');
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('Registry manifest url must use http or https.');
+    }
   }
 
   const sizeBytes = own(value, 'sizeBytes');
