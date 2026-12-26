@@ -32,6 +32,7 @@ export async function runKnoloSetup(
   {
     env = process.env,
     homeDir = homedir(),
+    platform = process.platform,
     spawnImpl = spawnBox,
     print = console.log,
     printError = console.error,
@@ -43,7 +44,10 @@ export async function runKnoloSetup(
     return { ok: true, help: true };
   }
   const registry = resolveRegistryUrl({ value: parsed.registry, env });
-  const box = await findOnPath('knolo-box', env.PATH);
+  const box = await findOnPath('knolo-box', envValue(env, 'PATH', platform), {
+    platform,
+    pathExt: envValue(env, 'PATHEXT', platform),
+  });
   const configPath = path.resolve(
     path.join(homeDir, '.knolo', 'box', 'box.config.json')
   );
@@ -125,9 +129,31 @@ export async function runKnoloSetup(
 export function resolveGrokHome(env, homeDir) {
   const configured = typeof env.GROK_HOME === 'string' ? env.GROK_HOME.trim() : '';
   const raw = configured || path.join(homeDir, '.grok');
-  if (raw === '~') return homeDir;
-  if (raw.startsWith('~/')) return path.resolve(path.join(homeDir, raw.slice(2)));
-  return path.resolve(raw);
+  return path.resolve(expandHome(raw, homeDir));
+}
+
+function envValue(env, name, platform = process.platform) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(env, name)) return env[name];
+  if (platform !== 'win32') return undefined;
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === lower) return env[key];
+  }
+  return undefined;
+}
+
+function unquotePathDir(dir, platform) {
+  const trimmed = dir.trim();
+  if (
+    platform === 'win32' &&
+    trimmed.length >= 2 &&
+    trimmed.startsWith('"') &&
+    trimmed.endsWith('"')
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return dir;
 }
 
 // On Windows an npm-installed bin is a .cmd shim, not a POSIX script, so
@@ -145,11 +171,17 @@ export function binCandidates(
   return [...extensions.map((extension) => `${name}${extension}`), name];
 }
 
-export async function findOnPath(name, pathEnv) {
+export async function findOnPath(
+  name,
+  pathEnv,
+  { platform = process.platform, pathExt = process.env.PATHEXT } = {}
+) {
+  const delimiter = platform === 'win32' ? ';' : ':';
   const dirs = String(pathEnv ?? '')
-    .split(path.delimiter)
+    .split(delimiter)
+    .map((dir) => unquotePathDir(dir, platform))
     .filter(Boolean);
-  const names = binCandidates(name);
+  const names = binCandidates(name, platform, pathExt);
   for (const dir of dirs) {
     for (const candidateName of names) {
       const candidate = path.join(dir, candidateName);
@@ -278,7 +310,9 @@ async function skillRoots(configPath) {
 
 function expandHome(input, homeDir) {
   if (input === '~') return homeDir;
-  if (input.startsWith('~/')) return path.join(homeDir, input.slice(2));
+  if (input.startsWith('~/') || input.startsWith('~\\')) {
+    return path.join(homeDir, ...input.slice(2).split(/[\\/]/));
+  }
   return input;
 }
 
