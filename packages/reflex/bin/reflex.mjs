@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,6 +13,49 @@ const core = await import('@knolo/core');
 const [command, ...args] = process.argv.slice(2);
 const USAGE =
   'Usage: reflex <build|inspect|verify|query|compare|evaluate|calibrate> ...';
+const MAX_CLI_IMAGE_BYTES = 512 * 1024 * 1024;
+const MAX_CLI_JSON_BYTES = 32 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65_536;
+const FATAL_UTF8 = new TextDecoder('utf-8', { fatal: true });
+const OPEN_NONBLOCK_RDONLY =
+  fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+async function readBoundedFile(filePath, maxBytes, label) {
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) {
+    throw new Error(`Invalid ${label} path.`);
+  }
+  const handle = await fs.open(filePath, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`${label} must be a regular file.`);
+    if (info.size > maxBytes) throw new Error(`${label} exceeds size limit (${maxBytes} bytes).`);
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
+      const buf = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buf, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw new Error(`${label} exceeds size limit (${maxBytes} bytes).`);
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    return new Uint8Array(Buffer.concat(chunks, total));
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function readBoundedJson(filePath, label) {
+  const bytes = await readBoundedFile(filePath, MAX_CLI_JSON_BYTES, label);
+  let text;
+  try {
+    text = FATAL_UTF8.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8.`);
+  }
+  return JSON.parse(text);
+}
 
 try {
   if (command === 'build') await build(args);
@@ -39,7 +83,7 @@ async function build(args) {
   );
   const [inputPath, outputPath] = paths;
   const input = normalizeInput(
-    JSON.parse(await fs.readFile(inputPath, 'utf8'))
+    await readBoundedJson(inputPath, 'Reflex build input')
   );
   const result = api.buildReflexImageV1(input);
   await fs.writeFile(outputPath, result.image.bytes);
@@ -57,7 +101,7 @@ async function inspect(args) {
     max: 1,
   });
   const [imagePath] = paths;
-  const bytes = new Uint8Array(await fs.readFile(imagePath));
+  const bytes = await readBoundedFile(imagePath, MAX_CLI_IMAGE_BYTES, 'Reflex image');
   const image = core.openKnowledgeImageV5(bytes).materialize();
   print({
     bytes: bytes.length,
@@ -75,7 +119,7 @@ async function verify(args) {
     max: 1,
   });
   const [imagePath] = paths;
-  const bytes = new Uint8Array(await fs.readFile(imagePath));
+  const bytes = await readBoundedFile(imagePath, MAX_CLI_IMAGE_BYTES, 'Reflex image');
   print(api.verifyReflexImageV1(bytes));
 }
 
@@ -87,7 +131,7 @@ async function query(args) {
   );
   const [imagePath, namespace, ...queryParts] = paths;
   const session = await api.openReflexSessionV1(
-    new Uint8Array(await fs.readFile(imagePath)),
+    await readBoundedFile(imagePath, MAX_CLI_IMAGE_BYTES, 'Reflex image'),
     { namespace }
   );
   print(api.selectReflexContextV1(session, queryParts.join(' ')));
@@ -113,10 +157,10 @@ async function compare(args) {
     );
   }
   const session = await api.openReflexSessionV1(
-    new Uint8Array(await fs.readFile(imagePath)),
+    await readBoundedFile(imagePath, MAX_CLI_IMAGE_BYTES, 'Reflex image'),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = await readBoundedJson(tasksPath, 'Reflex tasks');
   const failure = hasFail;
   const model = {
     modelId: 'mock',
@@ -143,10 +187,10 @@ async function evaluate(args) {
       'evaluate requires explicit --mock-pass for the local smoke adapter.'
     );
   const session = await api.openReflexSessionV1(
-    new Uint8Array(await fs.readFile(imagePath)),
+    await readBoundedFile(imagePath, MAX_CLI_IMAGE_BYTES, 'Reflex image'),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = await readBoundedJson(tasksPath, 'Reflex tasks');
   const report = await api.evaluateReflexPolicyV1(session, tasks, {
     modelId: 'mock',
     revision: 'mock-pass-v1',
@@ -161,8 +205,8 @@ async function calibrate(args) {
     'calibrate <observations.json> <config.json> [output.json]',
     { min: 2, max: 3 }
   );
-  const observations = JSON.parse(await fs.readFile(paths[0], 'utf8'));
-  const config = JSON.parse(await fs.readFile(paths[1], 'utf8'));
+  const observations = await readBoundedJson(paths[0], 'Reflex observations');
+  const config = await readBoundedJson(paths[1], 'Reflex calibration config');
   const result = api.calibrateReflexCapabilityV1(observations, config);
   if (paths[2])
     await fs.writeFile(paths[2], JSON.stringify(result, null, 2) + '\n');
