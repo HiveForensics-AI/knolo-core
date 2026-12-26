@@ -39,7 +39,7 @@
         "inputs": {
           "tools": ["{{customMCP_0.data.instance}}"],
           "model": "",
-          "systemMessage": "Use knolo_search results as your evidence. Cite the receipt ID and state root. A receipt proves integrity, not that a claim is true. If a tool denies access or audit writing fails, explain that instead of guessing."
+          "systemMessage": "Answer only from knolo_search results. Cite the receipt ID and state root for every claim you use. A receipt is an integrity check; it does not prove a claim is true. If search returns ACCESS_DENIED or AUDIT_UNAVAILABLE, say so and do not answer from memory."
         }
       }
     }
