@@ -28,6 +28,29 @@ export type KnowledgeQueryIndexV1 = {
   indexRoot: Digest;
 };
 
+const MAX_EXPECTED_INDEX_ROOT_CACHE = 64;
+const expectedIndexRootCache = new Map<Digest, Digest>();
+
+function getCachedExpectedIndexRoot(stateRoot: Digest): Digest | undefined {
+  const cached = expectedIndexRootCache.get(stateRoot);
+  if (cached !== undefined) {
+    // Refresh LRU order on hit.
+    expectedIndexRootCache.delete(stateRoot);
+    expectedIndexRootCache.set(stateRoot, cached);
+  }
+  return cached;
+}
+
+function cacheExpectedIndexRoot(stateRoot: Digest, indexRoot: Digest): void {
+  if (expectedIndexRootCache.has(stateRoot)) {
+    expectedIndexRootCache.delete(stateRoot);
+  } else if (expectedIndexRootCache.size >= MAX_EXPECTED_INDEX_ROOT_CACHE) {
+    const oldest = expectedIndexRootCache.keys().next().value;
+    if (oldest !== undefined) expectedIndexRootCache.delete(oldest);
+  }
+  expectedIndexRootCache.set(stateRoot, indexRoot);
+}
+
 export function createKnowledgeQueryIndexV5(
   image: KnowledgeImageV5
 ): KnowledgeQueryIndexV1 {
@@ -59,19 +82,21 @@ export function createKnowledgeQueryIndexV5(
     stateRoot: image.stateRoot,
     version: 1 as const,
   };
+  const indexRoot = digestDomain(
+    'query-index',
+    canonicalCbor(body as unknown as CborValue)
+  );
+  cacheExpectedIndexRoot(image.stateRoot, indexRoot);
   return {
     ...body,
-    indexRoot: digestDomain(
-      'query-index',
-      canonicalCbor(body as unknown as CborValue)
-    ),
+    indexRoot,
   };
 }
 
-export function verifyKnowledgeQueryIndexV5(
+export function verifyAndSnapshotKnowledgeQueryIndexV5(
   image: KnowledgeImageV5,
   index: KnowledgeQueryIndexV1
-): void {
+): KnowledgeQueryIndexV1 {
   const snap = snapshotIndex(index, image.stateRoot);
   const body = {
     fieldPostings: snap.fieldPostings,
@@ -85,9 +110,20 @@ export function verifyKnowledgeQueryIndexV5(
     snap.indexRoot
   )
     throw new Error('V5 query index root mismatch.');
-  const expected = createKnowledgeQueryIndexV5(image);
-  if (expected.indexRoot !== snap.indexRoot)
+  let expectedIndexRoot = getCachedExpectedIndexRoot(image.stateRoot);
+  if (expectedIndexRoot === undefined) {
+    expectedIndexRoot = createKnowledgeQueryIndexV5(image).indexRoot;
+  }
+  if (expectedIndexRoot !== snap.indexRoot)
     throw new Error('V5 query index contents do not match the image.');
+  return snap;
+}
+
+export function verifyKnowledgeQueryIndexV5(
+  image: KnowledgeImageV5,
+  index: KnowledgeQueryIndexV1
+): void {
+  verifyAndSnapshotKnowledgeQueryIndexV5(image, index);
 }
 
 export function serializeKnowledgeQueryIndexV1(
