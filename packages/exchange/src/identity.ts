@@ -145,7 +145,18 @@ function decodeStrictBase64(raw: string, errorMessage: string): Buffer {
 }
 
 function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
-  const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+  // Read failures (missing or unreadable file) keep their filesystem
+  // error; only a decoding failure is reported as invalid UTF-8.
+  const bytes = readFileSync(filePath);
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true })
+      .decode(bytes)
+      .replace(/^\uFEFF/, '');
+  } catch {
+    throw new Error('V5 exchange keyring is not valid UTF-8.');
+  }
+  const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('V5 exchange keyring must be a JSON object.');
   const record = raw as Record<string, unknown>;
