@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildPack } from '../../core/dist/index.js';
 
@@ -299,4 +301,74 @@ test('cortex fails closed on non-object --policy and --answer JSON and whitespac
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('icp frontend vite.config.ts pickNetwork and pickCanisterId avoid local fallback on ic, guard own properties, and leave unset network undefined', () => {
+  const viteConfigPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../templates/icp-knowledge-canister/frontend/vite.config.ts'
+  );
+  const req = createRequire(import.meta.url);
+  const ts = req('typescript');
+  const source = readFileSync(viteConfigPath, 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    fileName: 'vite.config.ts',
+    reportDiagnostics: true,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      strict: true,
+      esModuleInterop: true,
+    },
+  });
+  assert.deepEqual(transpiled.diagnostics ?? [], []);
+
+  const moduleObj = { exports: {} };
+  const fakeRequire = (specifier) => {
+    if (specifier === '@vitejs/plugin-react') {
+      return { __esModule: true, default: () => ({}) };
+    }
+    if (specifier === 'vite') {
+      return {
+        defineConfig: (fn) => fn,
+        loadEnv: () => ({}),
+      };
+    }
+    if (specifier === 'node:fs' || specifier === 'node:path') {
+      return req(specifier);
+    }
+    throw new Error(`Unexpected import: ${specifier}`);
+  };
+  const runner = new Function('require', 'exports', 'module', '__dirname', '__filename', transpiled.outputText);
+  runner(
+    fakeRequire,
+    moduleObj.exports,
+    moduleObj,
+    path.dirname(viteConfigPath),
+    viteConfigPath
+  );
+
+  const mod = moduleObj.exports;
+  assert.equal(typeof mod.pickNetwork, 'function');
+  assert.equal(typeof mod.pickCanisterId, 'function');
+
+  // 1. Unset network must stay undefined so runtime isLocalPage() is not shadowed by hardcoded "local".
+  assert.equal(mod.pickNetwork({}), undefined);
+  assert.equal(mod.pickNetwork({ DFX_NETWORK: '  ic  ' }), 'ic');
+
+  const canisterIds = { knolo_knowledge: { local: 'bkyz2-fmaaa-aaaaa-qaaaq-cai' } };
+
+  // 2. Mainnet ic build must not silently fall back to .dfx/local canister ID.
+  assert.equal(mod.pickCanisterId({}, canisterIds, 'ic'), undefined);
+
+  // 3. Local or unset network still falls back to local canister ID.
+  assert.equal(mod.pickCanisterId({}, canisterIds, 'local'), 'bkyz2-fmaaa-aaaaa-qaaaq-cai');
+  assert.equal(mod.pickCanisterId({}, canisterIds, undefined), 'bkyz2-fmaaa-aaaaa-qaaaq-cai');
+
+  // 4. Prototype property names and revoked proxies fail closed without throwing.
+  assert.equal(mod.pickCanisterId({}, canisterIds, 'toString'), undefined);
+  assert.equal(mod.pickCanisterId({}, canisterIds, 'constructor'), undefined);
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.equal(mod.pickCanisterId({}, { knolo_knowledge: revoked.proxy }, 'local'), undefined);
 });
