@@ -1126,64 +1126,12 @@ function parseKnowledgeImage(
   };
 }
 
-function normalizeCborValue(
-  value: unknown,
-  seen: Set<object> = new Set()
-): unknown {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === 'boolean' ||
-    typeof value === 'string' ||
-    typeof value === 'bigint'
-  ) {
-    return value;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
-      throw new Error('V5 CBOR numbers must be safe integers.');
-    }
-    return BigInt(value);
-  }
-  if (value instanceof Uint8Array) return value.slice();
-  if (typeof value !== 'object') return value;
-  if (seen.has(value)) {
-    throw new Error('Circular reference in V5 CBOR value.');
-  }
-  if (Array.isArray(value)) {
-    seen.add(value);
-    try {
-      return value.map((item) => normalizeCborValue(item, seen));
-    } finally {
-      seen.delete(value);
-    }
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
-    return value;
-  }
-  seen.add(value);
-  try {
-    const out: Record<string, unknown> = {};
-    const keys = Object.keys(value as Record<string, unknown>).sort();
-    for (const key of keys) {
-      Object.defineProperty(out, key, {
-        value: normalizeCborValue((value as Record<string, unknown>)[key], seen),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return out;
-  } finally {
-    seen.delete(value);
-  }
-}
-
 function normalizeCborRecord(
   record: Record<string, unknown>
 ): Record<string, unknown> {
-  return normalizeCborValue(record) as Record<string, unknown>;
+  return decodeCanonicalCbor(
+    canonicalCbor(record as unknown as CborValue)
+  ) as Record<string, unknown>;
 }
 
 function validateCreatedEvent(event: KnowledgeEventV1): void {
