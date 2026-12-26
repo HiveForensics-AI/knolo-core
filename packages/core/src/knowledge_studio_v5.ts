@@ -1,5 +1,6 @@
 import {
   canonicalCbor,
+  digestBytes,
   digestDomain,
   type CborValue,
   type Digest,
@@ -9,6 +10,18 @@ import {
   type KnowledgeRuntimeDiagnosticsInputV1,
   type KnowledgeRuntimeDiagnosticsV1,
 } from './knowledge_runtime_diagnostics_v5.js';
+
+const SNAPSHOT_KEYS = [
+  'version',
+  'surface',
+  'valid',
+  'readOnly',
+  'diagnostics',
+  'capabilities',
+  'managementRoot',
+] as const;
+
+const SNAPSHOT_KEY_SET = new Set<string>(SNAPSHOT_KEYS);
 
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
@@ -45,6 +58,10 @@ const ERROR_STACK = Object.getOwnPropertyDescriptor(
   Error.prototype,
   'stack'
 )?.get;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,
@@ -61,44 +78,54 @@ function hasIntrinsicSlot(
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (
-    ArrayBuffer.isView(value) ||
-    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
-    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
-    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
-    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
-    hasIntrinsicSlot(MAP_SIZE, value) ||
-    hasIntrinsicSlot(SET_SIZE, value) ||
-    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
-    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
-    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
-    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
-    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
-    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
-    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
-    hasIntrinsicSlot(PROMISE_THEN, value) ||
-    hasIntrinsicSlot(ERROR_STACK, value) ||
-    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
-    hasIntrinsicSlot(
-      FINALIZATION_REGISTRY_UNREGISTER,
-      value,
-      FINALIZATION_REGISTRY_PROBE
-    )
-  ) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (
+      ArrayBuffer.isView(value) ||
+      hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+      hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+      hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+      hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+      hasIntrinsicSlot(MAP_SIZE, value) ||
+      hasIntrinsicSlot(SET_SIZE, value) ||
+      hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+      hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+      hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+      hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+      hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+      hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+      hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+      hasIntrinsicSlot(PROMISE_THEN, value) ||
+      hasIntrinsicSlot(ERROR_STACK, value) ||
+      hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+      hasIntrinsicSlot(
+        FINALIZATION_REGISTRY_UNREGISTER,
+        value,
+        FINALIZATION_REGISTRY_PROBE
+      ) ||
+      ERROR_IS_ERROR?.(value) === true ||
+      hasOwn(value, Symbol.toStringTag)
+    ) {
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return false;
+    }
+    return OBJECT_TO_STRING.call(value) === '[object Object]';
+  } catch {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
-function hasOwn(value: object, key: string | number): boolean {
+function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function ownField(value: object, key: string | number): unknown {
+function ownField(value: object, key: PropertyKey): unknown {
   return hasOwn(value, key)
-    ? (value as Record<string | number, unknown>)[key]
+    ? (value as Record<PropertyKey, unknown>)[key]
     : undefined;
 }
 
@@ -128,11 +155,18 @@ function snapshotCborTree(
   if (
     value === null ||
     typeof value === 'boolean' ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'bigint'
+    typeof value === 'string'
   ) {
     return value as CborValue;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new Error('Malformed V5 Studio management snapshot.');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint') {
+    throw new Error('Malformed V5 Studio management snapshot.');
   }
   if (!value || typeof value !== 'object') {
     throw new Error('Malformed V5 Studio management snapshot.');
@@ -143,12 +177,16 @@ function snapshotCborTree(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
+      const len = value.length;
       const out: CborValue[] = [];
-      for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i)) {
+      for (let i = 0; i < len; i += 1) {
+        if (value.length !== len || !hasOwn(value, i)) {
           throw new Error('Malformed V5 Studio management snapshot.');
         }
         out.push(snapshotCborTree(value[i], seen));
+        if (value.length !== len) {
+          throw new Error('Malformed V5 Studio management snapshot.');
+        }
       }
       return out;
     }
@@ -227,23 +265,61 @@ export function verifyKnowledgeStudioManagementV5(
     throw new Error('Malformed V5 Studio management snapshot.');
   }
   const snapped = snapshotCborTree(snapshot) as Record<string, CborValue>;
+  const rootDigest = ownField(snapped, 'managementRoot');
   if (
+    !hasExactSnapshotKeys(snapped) ||
     ownField(snapped, 'version') !== 1 ||
     ownField(snapped, 'surface') !== 'studio-management' ||
     ownField(snapped, 'valid') !== true ||
     ownField(snapped, 'readOnly') !== true ||
-    typeof ownField(snapped, 'managementRoot') !== 'string'
+    !isPlainRecord(ownField(snapped, 'diagnostics')) ||
+    !isPlainRecord(ownField(snapped, 'capabilities')) ||
+    typeof rootDigest !== 'string'
   ) {
+    throw new Error('Malformed V5 Studio management snapshot.');
+  }
+  try {
+    digestBytes(rootDigest);
+  } catch {
     throw new Error('Malformed V5 Studio management snapshot.');
   }
   const typedSnapshot = snapped as unknown as KnowledgeStudioManagementV1;
   const expected = inspectKnowledgeStudioManagementV5(input);
+  let computedRoot: Digest;
+  let snapshotBytes: Uint8Array;
+  try {
+    computedRoot = managementRoot(typedSnapshot);
+    snapshotBytes = canonicalCbor(typedSnapshot as unknown as CborValue);
+  } catch {
+    throw new Error('Malformed V5 Studio management snapshot.');
+  }
+  const expectedBytes = canonicalCbor(expected as unknown as CborValue);
   if (
-    managementRoot(typedSnapshot) !== typedSnapshot.managementRoot ||
-    encodeStudioManagement(expected) !== encodeStudioManagement(typedSnapshot)
+    computedRoot !== typedSnapshot.managementRoot ||
+    !bytesEqual(expectedBytes, snapshotBytes)
   ) {
     throw new Error('V5 Studio management root mismatch.');
   }
+}
+
+function hasExactSnapshotKeys(record: Record<string, unknown>): boolean {
+  const keys = Object.keys(record);
+  if (keys.length !== SNAPSHOT_KEYS.length) return false;
+  for (const key of SNAPSHOT_KEYS) {
+    if (!hasOwn(record, key)) return false;
+  }
+  for (const key of keys) {
+    if (!SNAPSHOT_KEY_SET.has(key)) return false;
+  }
+  return true;
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function managementRoot(
@@ -257,10 +333,4 @@ function managementRoot(
     'studio-management',
     canonicalCbor(body as unknown as CborValue)
   );
-}
-
-function encodeStudioManagement(snapshot: KnowledgeStudioManagementV1): string {
-  return Array.from(canonicalCbor(snapshot as unknown as CborValue), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
 }
