@@ -14,7 +14,12 @@ import {
 } from '../dist/compression/vqf1/postings.js';
 
 const script = fileURLToPath(import.meta.url);
-if (process.argv.length !== 4 || process.argv[2] !== '--output') {
+if (
+  process.argv.length !== 4 ||
+  process.argv[2] !== '--output' ||
+  !process.argv[3].trim() ||
+  process.argv[3].includes('\0')
+) {
   throw new Error(
     'Usage: node packages/core/scripts/benchmark-vqf-phrases.mjs --output new-report.json'
   );
