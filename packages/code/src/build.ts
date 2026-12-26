@@ -146,7 +146,16 @@ function parsePin(text: string): CodePin {
       'The code image pin is not JSON.'
     );
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is unreadable.'
+    );
+  }
+  if (!value || typeof value !== 'object' || isArr) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
       'The code image pin is unreadable.'
