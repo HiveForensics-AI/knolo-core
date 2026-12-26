@@ -534,6 +534,14 @@ is required. Replace `/absolute/knolo-mcp.json` with the absolute path of
 `knolo-mcp.json`. A missing or invalid config fails closed. The server does
 not listen on a port.
 
+Mistral Vibe CLI loads this server from `[[mcp_servers]]` in
+`~/.vibe/config.toml` or `.vibe/config.toml`. The sample is
+[`examples/mistral-vibe/config.toml`](../../examples/mistral-vibe/config.toml).
+The integration note is
+[Mistral Vibe CLI](../../docs/integrations/mistral-vibe.md). Replace
+`/absolute/knolo-mcp.json` with the absolute path of `knolo-mcp.json`. A
+missing or relative path fails closed. The server does not listen on a port.
+
 AnythingLLM loads this server from `mcpServers.knolo` in
 `plugins/anythingllm_mcp_servers.json`. The sample is
 [`examples/anythingllm/anythingllm_mcp_servers.json`](../../examples/anythingllm/anythingllm_mcp_servers.json).
