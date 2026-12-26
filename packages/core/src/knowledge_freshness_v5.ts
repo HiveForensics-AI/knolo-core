@@ -157,14 +157,22 @@ export function extractFreshnessMetadataFromText(
   if (typeof text !== 'string') {
     throw new Error('Freshness metadata input must be a string.');
   }
+  const { frontmatter, header } = readTextMetadata(text);
+  return mergeExtracted(frontmatter, header);
+}
+
+function readTextMetadata(text: string): {
+  frontmatter: ExtractedFreshnessMetadataV1;
+  header: ExtractedFreshnessMetadataV1;
+} {
   const normalized = text
     .replace(/^\uFEFF/u, '')
     .replace(/\r\n/gu, '\n')
     .replace(/\r/gu, '\n');
-
-  const frontmatter = parseFrontmatterBlock(normalized);
-  const header = parseCitationHeaderFields(normalized);
-  return mergeExtracted(frontmatter, header);
+  // A Box passage has its citation header above the text of the file, so the
+  // front matter of the file comes after it.
+  const { header, body } = parseCitationHeader(normalized);
+  return { frontmatter: parseFrontmatterBlock(body), header };
 }
 
 /**
@@ -223,48 +231,11 @@ export function checkKnowledgeImageFreshnessV5(
     bytes: bytes.byteLength,
   };
 
-  const sourceMetaById = new Map<string, ExtractedFreshnessMetadataV1>();
-  const docMetaByKey = new Map<string, ExtractedFreshnessMetadataV1>();
-  const relevantObjects: KnowledgeObjectV1[] = [];
-  for (const object of image.objects) {
-    if (
-      object.kind !== 'chunk' &&
-      object.kind !== 'source' &&
-      object.kind !== 'claims'
-    ) {
-      continue;
-    }
-    relevantObjects.push(object);
-    if (object.kind === 'source' || object.kind === 'chunk') {
-      const own = extractV5ObjectDirectMetadata(object);
-      if (object.kind === 'source') {
-        sourceMetaById.set(object.id, own);
-      }
-      if (hasFreshnessMetadata(own)) {
-        const docKey = v5ObjectDocumentKey(object);
-        if (docKey !== undefined) {
-          const existing = docMetaByKey.get(docKey);
-          // Prefer source-object metadata over chunk metadata; otherwise keep
-          // deterministic first-seen metadata merged with any missing fields.
-          docMetaByKey.set(
-            docKey,
-            object.kind === 'source'
-              ? mergeExtracted(own, existing ?? {})
-              : mergeExtracted(existing ?? {}, own)
-          );
-        }
-      }
-    }
-  }
-
-  const candidates: NormalizedEntryInput[] = [];
-  for (const object of relevantObjects) {
-    const inherited =
-      object.kind === 'chunk'
-        ? inheritedMetadataForChunk(object, sourceMetaById, docMetaByKey)
-        : undefined;
-    candidates.push(...entriesFromV5Object(object, inherited));
-  }
+  const passages = image.objects.filter(isReviewedObject).map(readPassage);
+  const documents = collectDocumentMetadata(passages);
+  const candidates = passages.flatMap((passage) =>
+    entriesFromPassage(passage, documentMetadataOf(passage, documents))
+  );
   candidates.sort(compareEntryInputs);
 
   const entries: KnowledgeFreshnessEntryReportV1[] = [];
@@ -486,70 +457,84 @@ function snapshotEntryInput(raw: unknown, index: number): NormalizedEntryInput {
   };
 }
 
-function v5ObjectDocumentKey(object: KnowledgeObjectV1): string | undefined {
-  if (!isPlainObject(object.meta)) return undefined;
-  const pathVal = nonEmptyString(ownField(object.meta, 'path'));
-  if (pathVal !== undefined) return `path:${pathVal}`;
-  const docIdVal = nonEmptyString(ownField(object.meta, 'docId'));
-  if (docIdVal !== undefined) return `docId:${docIdVal}`;
-  return undefined;
-}
+type Passage = {
+  object: KnowledgeObjectV1;
+  path: string | undefined;
+  /** Shared by the passages of one document: its path, or else its docId. */
+  document: string | undefined;
+  text: string | undefined;
+  meta: ExtractedFreshnessMetadataV1;
+  frontmatter: ExtractedFreshnessMetadataV1;
+  header: ExtractedFreshnessMetadataV1;
+};
 
-function hasFreshnessMetadata(meta: ExtractedFreshnessMetadataV1): boolean {
+function isReviewedObject(object: KnowledgeObjectV1): boolean {
   return (
-    meta.reviewBy !== undefined ||
-    meta.invalidReviewByDetail !== undefined ||
-    meta.owner !== undefined ||
-    meta.source !== undefined
+    object.kind === 'chunk' ||
+    object.kind === 'source' ||
+    object.kind === 'claims'
   );
 }
 
-function extractV5ObjectDirectMetadata(
-  object: KnowledgeObjectV1
+function readPassage(object: KnowledgeObjectV1): Passage {
+  const text = decodeUtf8BestEffort(object.bytes);
+  const path = nonEmptyString(ownField(object.meta, 'path'));
+  return {
+    object,
+    path,
+    document: path ?? nonEmptyString(ownField(object.meta, 'docId')),
+    text,
+    meta: extractFromRecord(object.meta),
+    ...(text === undefined
+      ? { frontmatter: {}, header: {} }
+      : readTextMetadata(text)),
+  };
+}
+
+/**
+ * What each document of an image declares about itself, by its path and by the
+ * id of its source object. A document can be split into passages, and then only
+ * the first one holds its front matter.
+ */
+function collectDocumentMetadata(
+  passages: readonly Passage[]
+): Map<string, ExtractedFreshnessMetadataV1> {
+  const documents = new Map<string, ExtractedFreshnessMetadataV1>();
+  for (const { object, document, meta, frontmatter, header } of passages) {
+    if (document !== undefined) {
+      const key = `path:${document}`;
+      const known = documents.get(key) ?? {};
+      documents.set(key, mergeExtracted(known, frontmatter));
+    }
+    if (object.kind === 'source') {
+      documents.set(
+        object.id,
+        mergeExtracted(meta, mergeExtracted(frontmatter, header))
+      );
+    }
+  }
+  return documents;
+}
+
+function documentMetadataOf(
+  { object, document }: Passage,
+  documents: Map<string, ExtractedFreshnessMetadataV1>
 ): ExtractedFreshnessMetadataV1 {
-  const fromMeta = isPlainObject(object.meta)
-    ? extractFromRecord(object.meta)
-    : {};
-  const text = decodeUtf8BestEffort(object.bytes);
-  const fromPayload =
-    text !== undefined ? extractFreshnessMetadataFromText(text) : {};
-  return mergeExtracted(fromMeta, fromPayload);
+  const source = ownField(object.meta, 'sourceObject');
+  const bySource =
+    typeof source === 'string' ? documents.get(source) : undefined;
+  const byPath =
+    document === undefined ? undefined : documents.get(`path:${document}`);
+  return mergeExtracted(bySource ?? {}, byPath ?? {});
 }
 
-function inheritedMetadataForChunk(
-  object: KnowledgeObjectV1,
-  sourceMetaById: Map<string, ExtractedFreshnessMetadataV1>,
-  docMetaByKey: Map<string, ExtractedFreshnessMetadataV1>
-): ExtractedFreshnessMetadataV1 | undefined {
-  const sourceObjectId = isPlainObject(object.meta)
-    ? nonEmptyString(ownField(object.meta, 'sourceObject'))
-    : undefined;
-  const fromSource =
-    sourceObjectId !== undefined
-      ? sourceMetaById.get(sourceObjectId)
-      : undefined;
-  const docKey = v5ObjectDocumentKey(object);
-  const fromDoc = docKey !== undefined ? docMetaByKey.get(docKey) : undefined;
-  if (!fromSource && !fromDoc) return undefined;
-  // Strip claimId from inherited document-level metadata so sibling passages
-  // do not spuriously inherit another passage's claim_id.
-  const merged = mergeExtracted(fromSource ?? {}, fromDoc ?? {});
-  const { claimId: _ignoredClaimId, ...docLevel } = merged;
-  return hasFreshnessMetadata(docLevel) ? docLevel : undefined;
-}
-
-function entriesFromV5Object(
-  object: KnowledgeObjectV1,
-  inherited?: ExtractedFreshnessMetadataV1
+function entriesFromPassage(
+  passage: Passage,
+  document: ExtractedFreshnessMetadataV1
 ): NormalizedEntryInput[] {
-  const fromMeta = isPlainObject(object.meta)
-    ? extractFromRecord(object.meta)
-    : {};
-  const baseMeta = inherited ? mergeExtracted(fromMeta, inherited) : fromMeta;
-  const pathMeta = isPlainObject(object.meta)
-    ? nonEmptyString(ownField(object.meta, 'path'))
-    : undefined;
-  const text = decodeUtf8BestEffort(object.bytes);
+  const { object, text } = passage;
+  const pathMeta = passage.path;
+  const fromMeta = passage.meta;
 
   if (text !== undefined) {
     const trimmed = text.trimStart();
@@ -558,9 +543,12 @@ function entriesFromV5Object(
         const parsed = JSON.parse(trimmed) as unknown;
         const claims = extractClaimArrayFromJson(parsed);
         if (claims !== null) {
-          const parentMeta = isPlainObject(parsed)
-            ? mergeExtracted(baseMeta, extractFromRecord(parsed))
-            : baseMeta;
+          const parentMeta = mergeExtracted(
+            isPlainObject(parsed)
+              ? mergeExtracted(fromMeta, extractFromRecord(parsed))
+              : fromMeta,
+            document
+          );
           return claims.map((claim, idx) => {
             const claimMeta = mergeExtracted(
               extractFromRecord(claim),
@@ -584,8 +572,8 @@ function entriesFromV5Object(
         }
         if (isPlainObject(parsed)) {
           const merged = mergeExtracted(
-            fromMeta,
-            mergeExtracted(extractFromRecord(parsed), inherited ?? {})
+            mergeExtracted(fromMeta, extractFromRecord(parsed)),
+            document
           );
           return [
             {
@@ -606,12 +594,8 @@ function entriesFromV5Object(
     }
   }
 
-  const fromPayload =
-    text !== undefined ? extractFreshnessMetadataFromText(text) : {};
-  const merged = mergeExtracted(
-    fromMeta,
-    mergeExtracted(fromPayload, inherited ?? {})
-  );
+  const fromText = mergeExtracted(passage.frontmatter, passage.header);
+  const merged = mergeExtracted(mergeExtracted(fromMeta, fromText), document);
   return [
     {
       subjectId: object.id,
@@ -945,13 +929,14 @@ function parseFrontmatterBlock(text: string): ExtractedFreshnessMetadataV1 {
   return extractFromRecord(raw);
 }
 
-function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
+function parseCitationHeader(text: string): {
+  header: ExtractedFreshnessMetadataV1;
+  body: string;
+} {
   const splitAt = text.indexOf('\n\n');
-  if (splitAt <= 0) return {};
-  const header = text.slice(0, splitAt);
-  const lines = header.split('\n');
+  if (splitAt <= 0) return { header: {}, body: text };
+  const lines = text.slice(0, splitAt).split('\n');
   if (
-    lines.length === 0 ||
     lines.some(
       (line) =>
         !/^(?:source|locator|when|agent|owner|review_by|reviewBy|claim_id|claimId): \S/u.test(
@@ -959,7 +944,7 @@ function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
         )
     )
   ) {
-    return {};
+    return { header: {}, body: text };
   }
   const raw: Record<string, unknown> = Object.create(null);
   for (const line of lines) {
@@ -977,7 +962,7 @@ function parseCitationHeaderFields(text: string): ExtractedFreshnessMetadataV1 {
       raw[key] = val;
     }
   }
-  return extractFromRecord(raw);
+  return { header: extractFromRecord(raw), body: text.slice(splitAt + 2) };
 }
 
 function stripYamlScalar(raw: string): string | undefined {
