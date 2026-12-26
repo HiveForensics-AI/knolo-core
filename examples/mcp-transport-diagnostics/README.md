@@ -72,8 +72,8 @@ npm run build --workspace @knolo/mcp
 node --test examples/mcp-transport-diagnostics/scripts/smoke.mjs
 ```
 
-`npm ci` downloads packages. After that, nothing here uses a network beyond
-loopback.
+`npm ci` downloads packages. After that, the builds, the smoke test, and the
+lab use no network beyond loopback.
 
 ## Verify the image
 
