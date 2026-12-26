@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 /** Internal VQF-1 unsigned integer primitives; no container integration yet. */
 export const MAX_U64 = (1n << 64n) - 1n;
 
@@ -25,7 +33,7 @@ export function asU64(value: number | bigint): bigint {
 
 /** Appends a shortest-form unsigned LEB128; invalid values leave output intact. */
 export function writeUVarint(value: number | bigint, output: number[]): void {
-  if (!Array.isArray(output)) {
+  if (!safeIsArray(output)) {
     throw new TypeError('VQF varint output must be an array.');
   }
   let remaining = asU64(value);
