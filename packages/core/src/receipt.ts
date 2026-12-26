@@ -97,14 +97,13 @@ export function queryWithReceipt(
 }
 
 export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
-  if (
-    !receipt ||
-    typeof receipt !== 'object' ||
-    Array.isArray(receipt) ||
-    !own(receipt, 'version') ||
-    receipt.version !== 'receipt-v1'
-  ) {
-    throw new Error('Unsupported receipt version.');
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    throw new Error('Unsupported receipt version. receipt must be an object.');
+  }
+  if (!own(receipt, 'version') || receipt.version !== 'receipt-v1') {
+    throw new Error(
+      'Unsupported receipt version. version must be "receipt-v1".'
+    );
   }
   const expectedPackDigest = packDigest(pack);
   if (
@@ -127,11 +126,15 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
   }
   for (let i = 0; i < receipt.hits.length; i += 1) {
     if (!own(receipt.hits, i)) {
-      throw new Error('Receipt hits must not be sparse.');
+      throw new Error(
+        `Receipt hits must not be sparse. hits[${i}] must not be a sparse hole.`
+      );
     }
     const hit = receipt.hits[i];
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) {
-      throw new Error('Receipt hit must be an object.');
+      throw new Error(
+        `Receipt hit must be an object. hits[${i}] must be an object.`
+      );
     }
     if (
       !own(hit, 'blockId') ||
@@ -157,28 +160,41 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
     }
     const block = pack.blocks[hit.blockId];
     for (let j = 0; j < hit.spans.length; j += 1) {
+      const spanPath = `hits[${i}].spans[${j}]`;
+      const spanPrefix = `Receipt evidence span mismatch for block ${hit.blockId}.`;
       if (!own(hit.spans, j)) {
-        throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
-        );
+        throw new Error(`${spanPrefix} ${spanPath} must not be a sparse hole.`);
       }
       const span = hit.spans[j];
-      if (
-        !span ||
-        typeof span !== 'object' ||
-        Array.isArray(span) ||
-        !own(span, 'start') ||
-        !own(span, 'end') ||
-        !own(span, 'text') ||
-        !isNonNegativeSafeInt(span.start) ||
-        !isNonNegativeSafeInt(span.end) ||
-        span.end < span.start ||
-        span.end > block.length ||
-        typeof span.text !== 'string' ||
-        span.text !== block.slice(span.start, span.end)
-      ) {
+      if (!span || typeof span !== 'object' || Array.isArray(span)) {
+        throw new Error(`${spanPrefix} ${spanPath} must be an object.`);
+      }
+      if (!own(span, 'start') || !isNonNegativeSafeInt(span.start)) {
         throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
+          `${spanPrefix} ${spanPath}.start must be a non-negative safe integer.`
+        );
+      }
+      if (!own(span, 'end') || !isNonNegativeSafeInt(span.end)) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.end must be a non-negative safe integer.`
+        );
+      }
+      if (span.end < span.start) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.end (${span.end}) is less than start (${span.start}).`
+        );
+      }
+      if (span.end > block.length) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.end (${span.end}) exceeds block length (${block.length}).`
+        );
+      }
+      if (!own(span, 'text') || typeof span.text !== 'string') {
+        throw new Error(`${spanPrefix} ${spanPath}.text must be a string.`);
+      }
+      if (span.text !== block.slice(span.start, span.end)) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.text does not match the block slice.`
         );
       }
     }
