@@ -672,6 +672,9 @@ const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+const SENTINEL_TARGET = {};
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -728,6 +731,8 @@ function hasExoticBrand(value: object): boolean {
   try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
   try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
   try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (WEAK_REF_DEREF) { try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ } }
+  if (FINALIZATION_REGISTRY_UNREGISTER) { try { FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET); return true; } catch { /* not FinalizationRegistry */ } }
   if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
     try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
   }
