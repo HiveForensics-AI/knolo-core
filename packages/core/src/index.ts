@@ -165,6 +165,7 @@ export {
   verifyKnowledgeQueryIndexV5,
 } from './knowledge_query_index_v5.js';
 export {
+  appendKnowledgeQueryHistoryBatchV5,
   appendKnowledgeQueryHistoryV5,
   createKnowledgeQueryHistoryV5,
   deserializeKnowledgeQueryHistoryV1,
@@ -377,6 +378,7 @@ export type {
 } from './knowledge_query_v5.js';
 export type { KnowledgeQueryIndexV1 } from './knowledge_query_index_v5.js';
 export type {
+  KnowledgeQueryHistoryAppendV5,
   KnowledgeQueryHistoryEntryV1,
   KnowledgeQueryHistoryV1,
 } from './knowledge_query_history_v5.js';

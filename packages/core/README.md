@@ -161,6 +161,35 @@ Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
 
+To record a page of completed queries, use `appendBatch` on the Node history
+store. It validates the whole page and writes one snapshot. A rejected item
+leaves the previous history in place. Use `append` if you need a durable
+checkpoint after every query.
+
+```ts
+import { queryKnowledgeImageV5 } from '@knolo/core';
+import { DurableKnowledgeQueryHistoryStoreV5 } from '@knolo/core/node';
+
+const history = DurableKnowledgeQueryHistoryStoreV5.open('./queries.v5');
+try {
+  const page = [
+    { result: queryKnowledgeImageV5(image, 'FROM source LIMIT 5'), at: 1000 },
+    { result: queryKnowledgeImageV5(image, 'FROM chunk LIMIT 5'), at: 1000 },
+  ];
+  const snapshot = history.appendBatch(page);
+  console.log(snapshot.historyRoot);
+} finally {
+  history.close();
+}
+```
+
+Pass results in recording order. Times must be nondecreasing across pages.
+Equal timestamps keep their input order. An empty page returns the current
+snapshot without writing. For in-memory histories,
+`appendKnowledgeQueryHistoryBatchV5(history, page)` from `@knolo/core` returns
+the same history as appending each result in turn. Choose a page size that
+fits in memory with the current history and the returned snapshot.
+
 V5 policy evaluation is available for committed policy roots. It applies
 deny-precedence rules to query hits and returns an authorization root bound to
 the image state root, query plan root, policy root, principal, and action.

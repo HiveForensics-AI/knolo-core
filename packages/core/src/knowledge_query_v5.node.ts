@@ -22,11 +22,13 @@ import {
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_v5.js';
 import {
+  appendKnowledgeQueryHistoryBatchV5,
   appendKnowledgeQueryHistoryV5,
   createKnowledgeQueryHistoryV5,
   deserializeKnowledgeQueryHistoryV1,
   serializeKnowledgeQueryHistoryV1,
   verifyKnowledgeQueryHistoryV5,
+  type KnowledgeQueryHistoryAppendV5,
   type KnowledgeQueryHistoryV1,
 } from './knowledge_query_history_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
@@ -157,6 +159,24 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   get historyRoot(): string {
     this.assertOpen();
     return this.current.historyRoot;
+  }
+
+  /** Validate a whole page before publishing one durable history snapshot. */
+  appendBatch(
+    additions: readonly KnowledgeQueryHistoryAppendV5[]
+  ): KnowledgeQueryHistoryV1 {
+    this.assertOpen();
+    const next = appendKnowledgeQueryHistoryBatchV5(this.current, additions);
+    if (next.entries.length === this.current.entries.length)
+      return this.snapshot();
+
+    // The input plans, the store and the returned snapshot have independent lifetimes.
+    const bytes = serializeKnowledgeQueryHistoryV1(next);
+    const stored = deserializeKnowledgeQueryHistoryV1(bytes);
+    const snapshot = structuredClone(stored);
+    writeFileDurablySync(this.filePath, bytes);
+    this.current = stored;
+    return snapshot;
   }
 
   append(result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
