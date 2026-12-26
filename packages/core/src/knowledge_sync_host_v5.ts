@@ -316,15 +316,37 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     : new Error('V5 host deployment failed without an error.');
 }
 
+function hasOwnProp(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function selectPeer(
   peers: KnowledgeSyncPeerV1[],
   peerId?: string
 ): KnowledgeSyncPeerV1 {
-  if (!Array.isArray(peers) || peers.some((peer) => !peer?.peerId)) {
+  if (!Array.isArray(peers)) {
     throw new Error('V5 host peer discovery returned malformed peers.');
   }
+  const sanitized: KnowledgeSyncPeerV1[] = [];
+  for (let i = 0; i < peers.length; i += 1) {
+    if (!hasOwnProp(peers, i)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    const peer = peers[i];
+    if (
+      !peer ||
+      typeof peer !== 'object' ||
+      Array.isArray(peer) ||
+      !hasOwnProp(peer, 'peerId') ||
+      typeof peer.peerId !== 'string' ||
+      peer.peerId.length === 0
+    ) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    sanitized.push({ peerId: peer.peerId });
+  }
   const unique = [
-    ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
+    ...new Map(sanitized.map((peer) => [peer.peerId, peer])).values(),
   ].sort((left, right) =>
     left.peerId < right.peerId ? -1 : left.peerId > right.peerId ? 1 : 0
   );
@@ -347,17 +369,34 @@ function validateCheckpoint(
   requestId: Digest
 ): KnowledgeSyncTransferCheckpointV1 {
   if (
+    !checkpoint ||
+    typeof checkpoint !== 'object' ||
+    Array.isArray(checkpoint) ||
+    !hasOwnProp(checkpoint, 'requestId') ||
+    !hasOwnProp(checkpoint, 'offset')
+  ) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  const totalBytes = hasOwnProp(checkpoint, 'totalBytes')
+    ? checkpoint.totalBytes
+    : undefined;
+  if (
     checkpoint.requestId !== requestId ||
     !Number.isSafeInteger(checkpoint.offset) ||
     checkpoint.offset < 0 ||
     Object.is(checkpoint.offset, -0) ||
-    (checkpoint.totalBytes !== undefined &&
-      (!Number.isSafeInteger(checkpoint.totalBytes) ||
-        checkpoint.totalBytes < checkpoint.offset))
+    (totalBytes !== undefined &&
+      (!Number.isSafeInteger(totalBytes) ||
+        Object.is(totalBytes, -0) ||
+        totalBytes < checkpoint.offset))
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
-  return { ...checkpoint };
+  return {
+    requestId: checkpoint.requestId,
+    offset: checkpoint.offset,
+    ...(totalBytes !== undefined ? { totalBytes } : {}),
+  };
 }
 
 function isExpiredError(error: unknown): boolean {
