@@ -13,9 +13,9 @@ The example pins:
 The smoke test uses Letta's local backend, creates a temporary agent and
 session, and passes Knolo through the session's `mcpServers` option. It calls
 `bootstrapState()` and checks that the SDK discovered the namespaced Knolo
-tools. It does not send a prompt or call a model. A separate local MCP check
-runs search, verifies the mounted image, and checks that the search receipt
-was written.
+tools. It does not send a prompt or call a model. Since executing a discovered MCP
+tool through an agent turn would require a model turn, a separate local stdio
+check runs search, verifies the mounted image, and checks the saved receipt.
 
 ## Install and run
 
