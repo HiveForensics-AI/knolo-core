@@ -16,9 +16,10 @@ function validateEndpoint(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error('Ollama CEG endpoint must be a valid http(s) URL.');
   }
+  const trimmed = raw.trim();
   let parsed: URL;
   try {
-    parsed = new URL(raw);
+    parsed = new URL(trimmed);
   } catch {
     throw new Error('Ollama CEG endpoint must be a valid http(s) URL.');
   }
@@ -32,7 +33,7 @@ function validateEndpoint(raw: unknown): string {
   ) {
     throw new Error('Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.');
   }
-  return raw.replace(/\/+$/u, '');
+  return trimmed.replace(/\/+$/u, '');
 }
 
 export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Promise<{ output: unknown; prompt: string }> {
@@ -40,10 +41,11 @@ export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Pro
     throw new Error('Ollama CEG evidence must be an array.');
   }
   const endpoint = validateEndpoint(input.endpoint ?? 'http://127.0.0.1:11434');
-  const model = input.model ?? 'qwen3:4b';
-  if (typeof model !== 'string' || !model.trim()) {
+  const rawModel = input.model ?? 'qwen3:4b';
+  if (typeof rawModel !== 'string' || !rawModel.trim()) {
     throw new Error('Ollama CEG model must be a non-empty string.');
   }
+  const model = rawModel.trim();
   const prompt = [
     'Return one JSON object. format must be ceg-model-proposals-1.',
     'Keys are format, model, concepts, relations, bindings, and aliases.',
