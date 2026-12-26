@@ -5,15 +5,14 @@
  * and stores avgBlockLen in meta for stable query-time normalization.
  */
 
-import { buildIndex } from './indexer.js';
+import { buildIndexWithTokenLens } from './indexer.js';
 import type { Block } from './indexer.js';
-import { tokenize } from './tokenize.js';
 import { getTextEncoder } from './utils/utf8.js';
 import { encodeScaleF16, quantizeEmbeddingInt8L2Norm } from './semantic.js';
 import type { AgentDefinitionV1, AgentRegistry } from './agent.js';
 import { validateAgentRegistry } from './agent.js';
 import { buildClaimGraph } from './graph/build_claim_graph.js';
-import { mountPackFromBuffer } from './pack.runtime.js';
+import type { Pack } from './pack.runtime.js';
 import { serializePackV4 } from './pack.v4.js';
 import {
   analyzerProfileDigest,
@@ -463,11 +462,13 @@ export async function buildPack(
     heading: d.heading,
   }));
 
-  // Build index
-  const { lexicon, postings } = buildIndex(blocks);
+  // Build index and capture block token lengths in a single tokenization pass.
+  const { lexicon, postings, blockTokenLens } = buildIndexWithTokenLens(blocks);
 
-  const blockTokenLens = blocks.map((b) => tokenize(b.text).length);
-  const totalTokens = blockTokenLens.reduce((sum, len) => sum + len, 0);
+  let totalTokens = 0;
+  for (let i = 0; i < blockTokenLens.length; i++) {
+    totalTokens += blockTokenLens[i];
+  }
   const avgBlockLen = blocks.length ? totalTokens / blocks.length : 1;
 
   const agents = normalizeAgents(
@@ -509,6 +510,39 @@ export async function buildPack(
       : {}),
   };
 
+  const semanticConfig = semanticOpt as
+    NonNullable<BuildPackOptions['semantic']> | undefined;
+  const semanticData =
+    semanticEnabled && semanticConfig
+      ? buildSemanticData(blocks.length, semanticConfig)
+      : undefined;
+
+  if (format !== 3) {
+    const pack: Pack = {
+      meta,
+      lexicon: new Map(lexicon),
+      postings,
+      blocks: normalizedDocs.map((d) => d.text),
+      headings: normalizedDocs.map((d) => d.heading ?? null),
+      docIds: normalizedDocs.map((d) => d.id ?? null),
+      namespaces: normalizedDocs.map((d) => d.namespace ?? null),
+      blockTokenLens,
+      semantic: semanticData
+        ? {
+            version: 1,
+            modelId: semanticData.modelId,
+            dims: semanticData.dims,
+            encoding: 'int8_l2norm',
+            perVectorScale: true,
+            vecs: semanticData.vecs,
+            scales: semanticData.scales,
+          }
+        : undefined,
+      claimGraph: claimGraph ?? undefined,
+    };
+    return serializePackV4(pack, normalizedDocs);
+  }
+
   // Persist blocks as objects to optionally carry heading/docId/token length.
   const blocksPayload = blocks.map((b, i) => ({
     text: b.text,
@@ -524,12 +558,9 @@ export async function buildPack(
   const lexBytes = enc.encode(JSON.stringify(lexicon));
   const blocksBytes = enc.encode(JSON.stringify(blocksPayload));
 
-  const semanticConfig = semanticOpt as
-    NonNullable<BuildPackOptions['semantic']> | undefined;
-  const semanticSection =
-    semanticEnabled && semanticConfig
-      ? buildSemanticSection(blocks.length, semanticConfig)
-      : undefined;
+  const semanticSection = semanticData
+    ? encodeSemanticSectionV3(semanticData)
+    : undefined;
   const semBytes = semanticSection
     ? enc.encode(JSON.stringify(semanticSection.semJson))
     : undefined;
@@ -599,8 +630,7 @@ export async function buildPack(
     out.set(graphBytes, offset);
   }
 
-  if (format === 3) return out;
-  return serializePackV4(mountPackFromBuffer(out.buffer), normalizedDocs);
+  return out;
 }
 
 function normalizeAgents(
@@ -615,10 +645,17 @@ function normalizeAgents(
   return snapshot;
 }
 
-function buildSemanticSection(
+type SemanticData = {
+  modelId: string;
+  dims: number;
+  vecs: Int8Array;
+  scales: Uint16Array;
+};
+
+function buildSemanticData(
   blockCount: number,
   semantic: NonNullable<BuildPackOptions['semantic']>
-): { semJson: object; semBlob: Uint8Array } {
+): SemanticData {
   const modelId = ownOption(semantic, 'modelId');
   if (typeof modelId !== 'string' || !modelId.trim()) {
     throw new Error('semantic.modelId must be a non-empty string.');
@@ -711,6 +748,14 @@ function buildSemanticSection(
     scales[i] = encodeScaleF16(scale);
   }
 
+  return { modelId, dims, vecs, scales };
+}
+
+function encodeSemanticSectionV3(data: SemanticData): {
+  semJson: object;
+  semBlob: Uint8Array;
+} {
+  const { modelId, dims, vecs, scales } = data;
   const vecByteOffset = 0;
   const vecByteLength = vecs.byteLength;
   const scalesByteOffset = vecByteLength;

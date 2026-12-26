@@ -190,7 +190,18 @@ function readSafeArrayLength(
  * streamed sequentially without needing to know the sizes of individual lists
  * ahead of time.
  */
+export type IndexBuildResultWithTokenLens = IndexBuildResult & {
+  blockTokenLens: number[];
+};
+
 export function buildIndex(blocks: Block[]): IndexBuildResult {
+  const { lexicon, postings } = buildIndexWithTokenLens(blocks);
+  return { lexicon, postings };
+}
+
+export function buildIndexWithTokenLens(
+  blocks: Block[]
+): IndexBuildResultWithTokenLens {
   if (!isArraySafe(blocks)) {
     throw new TypeError('Blocks must be an array.');
   }
@@ -202,6 +213,8 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
   if (blockCount > MAX_BLOCKS) {
     throw new RangeError('Blocks length exceeds maximum supported limit.');
   }
+
+  const blockTokenLens = new Array<number>(blockCount);
 
   // Map term to termId and interim map of termId -> blockId -> positions
   const term2id = new Map<string, number>();
@@ -266,6 +279,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
       throw new TypeError('Block text must be a string.');
     }
     const toks = tokenize(text);
+    blockTokenLens[index] = toks.length;
     const perTermPositions = new Map<number, number[]>();
     for (const tk of toks) {
       if (
@@ -320,5 +334,5 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
   }
   // Convert lexicon to array for serialization
   const lexicon = Array.from(term2id.entries());
-  return { lexicon, postings };
+  return { lexicon, postings, blockTokenLens };
 }
