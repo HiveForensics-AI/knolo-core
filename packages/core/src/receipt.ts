@@ -97,102 +97,197 @@ export function queryWithReceipt(
 }
 
 export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
-  if (
-    !receipt ||
-    typeof receipt !== 'object' ||
-    Array.isArray(receipt) ||
-    !own(receipt, 'version') ||
-    receipt.version !== 'receipt-v1'
-  ) {
-    throw new Error('Unsupported receipt version.');
+  if (!isRecordSafe(receipt)) {
+    throw new Error('Unsupported receipt version. receipt must be an object.');
   }
-  const expectedPackDigest = packDigest(pack);
   if (
-    !own(receipt, 'packDigest') ||
-    receipt.packDigest !== expectedPackDigest
+    !own(receipt, 'version') ||
+    ownValue(receipt, 'version') !== 'receipt-v1'
   ) {
     throw new Error(
-      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${receipt.packDigest}.`
+      'Unsupported receipt version. version must be "receipt-v1".'
     );
   }
+  const expectedPackDigest = packDigest(pack);
+  const receiptPackDigest = ownValue(receipt, 'packDigest');
+  if (!own(receipt, 'packDigest') || receiptPackDigest !== expectedPackDigest) {
+    throw new Error(
+      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${formatValueSafe(receiptPackDigest)}.`
+    );
+  }
+  const manifestDigest = ownValue(receipt, 'manifestDigest');
   if (
     own(receipt, 'manifestDigest') &&
-    receipt.manifestDigest !== undefined &&
-    receipt.manifestDigest !== pack.meta.manifestDigest
+    manifestDigest !== undefined &&
+    manifestDigest !== pack.meta.manifestDigest
   ) {
     throw new Error('Receipt manifest digest mismatch.');
   }
-  if (!own(receipt, 'hits') || !Array.isArray(receipt.hits)) {
+  const hits = ownValue(receipt, 'hits');
+  if (!own(receipt, 'hits') || !isArraySafe(hits)) {
     throw new Error('Receipt hits must be an array.');
   }
-  for (let i = 0; i < receipt.hits.length; i += 1) {
-    if (!own(receipt.hits, i)) {
-      throw new Error('Receipt hits must not be sparse.');
+  const hitsLength = arrayLengthSafe(hits);
+  if (hitsLength === null) {
+    throw new Error('Receipt hits must be an array.');
+  }
+  for (let i = 0; i < hitsLength; i += 1) {
+    if (!own(hits, i)) {
+      throw new Error(
+        `Receipt hits must not be sparse. hits[${i}] must not be a sparse hole.`
+      );
     }
-    const hit = receipt.hits[i];
-    if (!hit || typeof hit !== 'object' || Array.isArray(hit)) {
-      throw new Error('Receipt hit must be an object.');
+    const hit = ownValue(hits, i);
+    if (!isRecordSafe(hit)) {
+      throw new Error(
+        `Receipt hit must be an object. hits[${i}] must be an object.`
+      );
     }
+    const blockId = ownValue(hit, 'blockId');
     if (
       !own(hit, 'blockId') ||
-      !isNonNegativeSafeInt(hit.blockId) ||
-      hit.blockId >= pack.blocks.length
+      !isNonNegativeSafeInt(blockId) ||
+      blockId >= pack.blocks.length
     ) {
       throw new Error(
-        `Receipt references invalid block ${String(hit.blockId)}.`
+        `Receipt references invalid block ${formatValueSafe(blockId)}.`
       );
     }
+    const hitSourceDigest = ownValue(hit, 'sourceDigest');
     if (
       !own(hit, 'sourceDigest') ||
-      hit.sourceDigest !== sourceDigest(pack, hit.blockId)
+      hitSourceDigest !== sourceDigest(pack, blockId)
     ) {
-      throw new Error(
-        `Receipt source digest mismatch for block ${hit.blockId}.`
-      );
+      throw new Error(`Receipt source digest mismatch for block ${blockId}.`);
     }
-    if (!own(hit, 'spans') || !Array.isArray(hit.spans)) {
-      throw new Error(
-        `Receipt spans must be an array for block ${hit.blockId}.`
-      );
+    const spans = ownValue(hit, 'spans');
+    if (!own(hit, 'spans') || !isArraySafe(spans)) {
+      throw new Error(`Receipt spans must be an array for block ${blockId}.`);
     }
-    const block = pack.blocks[hit.blockId];
-    for (let j = 0; j < hit.spans.length; j += 1) {
-      if (!own(hit.spans, j)) {
+    const spansLength = arrayLengthSafe(spans);
+    if (spansLength === null) {
+      throw new Error(`Receipt spans must be an array for block ${blockId}.`);
+    }
+    const block = pack.blocks[blockId];
+    for (let j = 0; j < spansLength; j += 1) {
+      const spanPath = `hits[${i}].spans[${j}]`;
+      const spanPrefix = `Receipt evidence span mismatch for block ${blockId}.`;
+      if (!own(spans, j)) {
+        throw new Error(`${spanPrefix} ${spanPath} must not be a sparse hole.`);
+      }
+      const span = ownValue(spans, j);
+      if (!isRecordSafe(span)) {
+        throw new Error(`${spanPrefix} ${spanPath} must be an object.`);
+      }
+      const start = ownValue(span, 'start');
+      if (!own(span, 'start') || !isNonNegativeSafeInt(start)) {
         throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
+          `${spanPrefix} ${spanPath}.start must be a non-negative safe integer.`
         );
       }
-      const span = hit.spans[j];
-      if (
-        !span ||
-        typeof span !== 'object' ||
-        Array.isArray(span) ||
-        !own(span, 'start') ||
-        !own(span, 'end') ||
-        !own(span, 'text') ||
-        !isNonNegativeSafeInt(span.start) ||
-        !isNonNegativeSafeInt(span.end) ||
-        span.end < span.start ||
-        span.end > block.length ||
-        typeof span.text !== 'string' ||
-        span.text !== block.slice(span.start, span.end)
-      ) {
+      const end = ownValue(span, 'end');
+      if (!own(span, 'end') || !isNonNegativeSafeInt(end)) {
         throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
+          `${spanPrefix} ${spanPath}.end must be a non-negative safe integer.`
+        );
+      }
+      if (end < start) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.end (${end}) is less than start (${start}).`
+        );
+      }
+      if (end > block.length) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.end (${end}) exceeds block length (${block.length}).`
+        );
+      }
+      const text = ownValue(span, 'text');
+      if (!own(span, 'text') || typeof text !== 'string') {
+        throw new Error(`${spanPrefix} ${spanPath}.text must be a string.`);
+      }
+      if (text !== block.slice(start, end)) {
+        throw new Error(
+          `${spanPrefix} ${spanPath}.text does not match the block slice.`
         );
       }
     }
   }
-  const { replayHash, verified, ...partial } = receipt;
-  const expected = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
-  if (!own(receipt, 'replayHash') || replayHash !== expected) {
+  let replayHash: unknown;
+  let expected: string;
+  try {
+    if (!own(receipt, 'replayHash')) {
+      throw new Error('Receipt replay hash mismatch.');
+    }
+    const { replayHash: rh, verified, ...partial } = receipt;
+    void verified;
+    replayHash = rh;
+    expected = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
+  } catch {
     throw new Error('Receipt replay hash mismatch.');
   }
-  void verified;
+  if (replayHash !== expected) {
+    throw new Error('Receipt replay hash mismatch.');
+  }
 }
 
-function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function formatValueSafe(value: unknown): string {
+  try {
+    if (typeof value === 'symbol') return value.toString();
+    return String(value);
+  } catch {
+    return '(unprintable)';
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isRecordSafe(value: unknown): value is Record<string, unknown> {
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function own(value: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
+function ownValue(value: object, key: PropertyKey): unknown {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<PropertyKey, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function arrayLengthSafe(value: unknown[]): number | null {
+  try {
+    const length = value.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0)
+    ) {
+      return null;
+    }
+    return length;
+  } catch {
+    return null;
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
