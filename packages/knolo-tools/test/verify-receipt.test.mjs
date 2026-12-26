@@ -104,6 +104,64 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('a partial match does not change the search mode of later mounts', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-terms-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const auditDir = path.join(root, 'audit');
+  const policyPath = path.join(root, 'policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  const mounts = [];
+  for (const [id, text] of [
+    ['first', 'annual refunds'],
+    ['second', 'annual enterprise refunds'],
+    ['third', 'payroll exports'],
+  ]) {
+    const image = createKnowledgeImageV5({
+      policy,
+      objects: [{ kind: 'chunk', bytes: encoder.encode(text), meta: {} }],
+    });
+    const file = path.join(root, `${id}.v5`);
+    await writeFile(file, image.bytes);
+    mounts.push({
+      id,
+      path: file,
+      sha256: createHash('sha256').update(image.bytes).digest('hex'),
+      stateRoot: image.stateRoot,
+      policyPath,
+      agents: [caller.agentId],
+      principal,
+    });
+  }
+  const service = await KnoloOpenClawService.create({ auditDir, mounts });
+  for (const [query, modes] of [
+    ['Refunds enterprise', ['partial', 'all', 'all']],
+    ['Refunds OR enterprise', ['any', 'any', 'any']],
+  ]) {
+    const { hits, receipts } = await service.search({ query }, caller);
+    assert.deepEqual(
+      hits.map((hit) => hit.imageId),
+      ['first', 'second']
+    );
+    assert.deepEqual(
+      receipts.map((item) => item.match),
+      [modes[0], modes[1], 'none']
+    );
+    for (const [i, { receiptId }] of receipts.entries()) {
+      const file = path.join(auditDir, `${receiptId}.json`);
+      const record = JSON.parse(await readFile(file, 'utf8'));
+      assert.deepEqual(record.queryResult.plan.textQuery, {
+        mode: modes[i],
+        terms: [
+          { text: 'refunds', phrase: false },
+          { text: 'enterprise', phrase: false },
+        ],
+        rank: 'relevance',
+      });
+      await service.verifyReceipt(receiptId);
+    }
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {
