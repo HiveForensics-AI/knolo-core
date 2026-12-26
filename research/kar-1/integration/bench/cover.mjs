@@ -10,6 +10,9 @@ const RELATION = { F_S: 'supports', F_O: 'prohibits', F_Q: 'qualifies', F_T: 'co
 const VISIT_LIMIT = 10000;
 
 function combinationSum(candidates, cardinality) {
+  if (!Number.isInteger(candidates) || candidates < 0 || !Number.isInteger(cardinality) || cardinality < 0) {
+    throw new RangeError(`combinationSum requires non-negative integers, got (${candidates}, ${cardinality})`);
+  }
   const limit = Math.min(candidates, cardinality);
   let total = 0;
   let term = 1;
