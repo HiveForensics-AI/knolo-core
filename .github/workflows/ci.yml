@@ -444,6 +444,10 @@ jobs:
           npm run build --workspace @knolo/mcp
       - name: Install the pinned Letta Agent SDK and local runtime
         run: npm install --prefix examples/letta --no-package-lock --no-audit --no-fund
+      - name: Check the runnable Letta example syntax
+        run: node --check examples/letta/example.mjs
+      - name: Check documentation links
+        run: node scripts/check-doc-links.mjs
       - name: Discover Knolo tools in a Letta session and verify a fixture receipt
         run: node examples/letta/smoke.mjs
 
