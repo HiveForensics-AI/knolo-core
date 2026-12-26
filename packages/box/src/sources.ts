@@ -112,17 +112,20 @@ export function scopeRootsAllMissing(
 }
 
 export function isUnreadableSource(error: unknown): boolean {
-  if (error instanceof BoxError && error.code === 'BOX_SECRET') return true;
-  const code =
-    error && typeof error === 'object' && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : '';
-  return (
-    code === 'ENOENT' ||
-    code === 'EACCES' ||
-    code === 'EPERM' ||
-    code === 'ENOTDIR'
-  );
+  if (!error || typeof error !== 'object') return false;
+  try {
+    if (error instanceof BoxError && error.code === 'BOX_SECRET') return true;
+    if (!('code' in error)) return false;
+    const rawCode = (error as { code: unknown }).code;
+    return (
+      rawCode === 'ENOENT' ||
+      rawCode === 'EACCES' ||
+      rawCode === 'EPERM' ||
+      rawCode === 'ENOTDIR'
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function collectCorpora(
