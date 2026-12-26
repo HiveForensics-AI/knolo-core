@@ -40,7 +40,10 @@ def _text_payload(result: object) -> dict | None:
     text = getattr(block, "text", None)
     if not isinstance(text, str):
         return None
-    parsed = json.loads(text)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
     return parsed if isinstance(parsed, dict) else None
 
 
@@ -84,7 +87,13 @@ def assert_search(config_path: Path, body: dict) -> tuple[str, str]:
     if not isinstance(receipt_row, dict):
         raise SystemExit(f"receipt {receipt_row!r}")
     receipt_id = receipt_row.get("receiptId")
-    if not isinstance(receipt_id, str) or not receipt_id.startswith("qr_"):
+    if (
+        not isinstance(receipt_id, str)
+        or not receipt_id.startswith("qr_")
+        or "/" in receipt_id
+        or "\\" in receipt_id
+        or ".." in receipt_id
+    ):
         raise SystemExit(f"receiptId {receipt_id!r}")
     if receipt_row.get("stateRoot") != state_root:
         raise SystemExit(f"receipt stateRoot {receipt_row.get('stateRoot')!r}")
