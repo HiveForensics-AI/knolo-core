@@ -34,9 +34,15 @@ function runCli(args, cwd) {
 }
 
 function parseToolResult(result) {
-  const text = result.content?.find((part) => part.type === 'text')?.text ?? '';
-  const payload = result.structuredContent ?? JSON.parse(text);
-  assert.equal(typeof payload, 'object');
+  const text = result?.content?.find((part) => part.type === 'text')?.text ?? '';
+  let payload = result?.structuredContent;
+  if (payload === undefined) {
+    payload = JSON.parse(text);
+  }
+  assert.ok(
+    payload !== null && typeof payload === 'object' && !Array.isArray(payload),
+    'tool result payload must be a JSON object'
+  );
   return payload;
 }
 
@@ -87,6 +93,18 @@ const child = spawn(process.execPath, [mcpBin, '--config', configPath], {
 const pending = new Map();
 let nextId = 1;
 let stderr = '';
+const failPending = (reason) => {
+  for (const [id, entry] of pending.entries()) {
+    pending.delete(id);
+    entry.reject(new Error(reason));
+  }
+};
+child.on('error', (err) => failPending(err.message));
+child.on('exit', (code, signal) => {
+  if (pending.size > 0) {
+    failPending(`MCP server exited early (code=${code}, signal=${signal})`);
+  }
+});
 child.stderr.setEncoding('utf8');
 child.stderr.on('data', (chunk) => {
   stderr += chunk;
