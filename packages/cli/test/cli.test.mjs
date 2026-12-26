@@ -16,6 +16,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
+import { csvParts } from '../bin/csv-text.mjs';
+import { htmlText } from '../bin/html-text.mjs';
+import { numberFormat } from '../bin/number-format.mjs';
+import { workbookSheets } from '../bin/sheet-text.mjs';
+import { wordText } from '../bin/word-text.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 
@@ -2978,6 +2984,845 @@ test('icp init copies the bundled scaffold', () => {
   assert.ok(
     existsSync(path.join(target, 'canisters/knolo-icp-canister/Cargo.toml'))
   );
+});
+
+test('build and icp build-pack read .mdx and .markdown files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mdx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  mkdirSync(path.join(cwd, 'docs', 'guides'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'guides', 'caching.mdx'),
+    "import { Note } from '../note'\n\n# Caching\n\n<Note>Call revalidatePath to refresh a page.</Note>\n",
+    'utf8'
+  );
+  writeFileSync(
+    path.join(cwd, 'docs', 'Routing.MARKDOWN'),
+    '# Routing\n\nA folder becomes a route segment.\n',
+    'utf8'
+  );
+
+  assert.match(runCli(['build'], cwd), /indexed 2 files/);
+  const mdx = JSON.parse(runCli(['query', 'revalidatePath', '--json'], cwd));
+  assert.equal(mdx.hits[0].source, 'docs/guides/caching.mdx');
+  assert.match(mdx.hits[0].snippet, /Call revalidatePath to refresh a page/);
+  const markdown = JSON.parse(
+    runCli(['query', 'route segment', '--json'], cwd)
+  );
+  assert.equal(markdown.hits[0].source, 'docs/Routing.MARKDOWN');
+
+  assert.match(
+    runCli(['icp', 'build-pack', './docs', '--out', './dist/icp.knolo'], cwd),
+    /indexed 2 files/
+  );
+  assert.match(
+    runCli(
+      ['icp', 'build-pack', './docs/guides/caching.mdx', '--out', './one.knolo'],
+      cwd
+    ),
+    /indexed 1 files/
+  );
+});
+
+function notebook(cells, metadata = {}) {
+  return JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata, cells });
+}
+
+test('build reads the text and code of a notebook, not its outputs', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'tuning.ipynb'),
+    notebook(
+      [
+        {
+          cell_type: 'markdown',
+          metadata: {},
+          source: ['# Tuning\n', '\n', 'Lower the warmup first.'],
+        },
+        {
+          cell_type: 'code',
+          metadata: { secretplan: 'hiddenmetadata' },
+          execution_count: 3,
+          source: 'trainer.fit(\n    model)\n',
+          outputs: [
+            {
+              output_type: 'stream',
+              name: 'stdout',
+              text: ['progressbar 12%'],
+            },
+            {
+              output_type: 'display_data',
+              metadata: {},
+              data: { 'image/png': 'iVBORw0KGgo' },
+            },
+          ],
+        },
+        {
+          cell_type: 'code',
+          metadata: {},
+          execution_count: null,
+          source: [],
+          outputs: [],
+        },
+        { cell_type: 'raw', metadata: {}, source: 'A raw remark.' },
+      ],
+      { language_info: { name: 'python' } }
+    )
+  );
+  writeFileSync(path.join(cwd, 'docs', 'blank.ipynb'), notebook([]));
+
+  const built = runCli(['build'], cwd);
+  assert.match(built, /skipped empty file docs\/blank\.ipynb/);
+  assert.match(built, /indexed 1 files/);
+  const found = JSON.parse(runCli(['query', 'warmup', '--json'], cwd));
+  assert.equal(found.hits[0].source, 'docs/tuning.ipynb');
+  assert.equal(
+    found.hits[0].snippet.replace(/\s+/g, ' ').trim(),
+    '# Tuning Lower the warmup first. ```python trainer.fit( model) ``` A raw remark.'
+  );
+  for (const word of [
+    'progressbar',
+    'iVBORw0KGgo',
+    'hiddenmetadata',
+    'nbformat',
+  ]) {
+    assert.equal(
+      JSON.parse(runCli(['query', word, '--json'], cwd)).hits.length,
+      0,
+      word
+    );
+  }
+});
+
+test('build reads reStructuredText files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-rst-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'signals.rst'),
+    'Signals\n=======\n\nUse :func:`connect` to subscribe.\n'
+  );
+  assert.match(runCli(['build'], cwd), /indexed 1 files/);
+  const found = JSON.parse(runCli(['query', 'connect', '--json'], cwd));
+  assert.equal(found.hits[0].source, 'docs/signals.rst');
+});
+
+test('build names a notebook it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-bad-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const file = path.join(cwd, 'docs', 'broken.ipynb');
+  for (const content of [
+    '{"cells": [',
+    '[]',
+    '{"nbformat": 3, "worksheets": []}',
+    '{"nbformat": 4, "cells": [{"cell_type": "code", "source": 7}]}',
+  ]) {
+    writeFileSync(file, content);
+    assert.throws(
+      () => runCli(['build'], cwd),
+      /docs\/broken\.ipynb is not a version 4 Jupyter notebook/
+    );
+  }
+  assert.equal(existsSync(path.join(cwd, 'dist', 'knowledge.knolo')), false);
+});
+
+test('build reads HTML pages', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-html-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  mkdirSync(path.join(cwd, 'docs', '_build'));
+  writeFileSync(path.join(cwd, 'docs', '_build', 'copy.html'), 'generated');
+  writeFileSync(
+    path.join(cwd, 'docs', 'limits.html'),
+    '<!doctype html><title>Limits</title><script>var tracker = 1</script><p>Uploads stop at 5&nbsp;GB.'
+  );
+  // Older tools write pages in Windows-1252.
+  writeFileSync(
+    path.join(cwd, 'docs', 'fees.HTM'),
+    Buffer.from('<meta charset="iso-8859-1"><p>Geb\u00fchr: 5 GB', 'latin1')
+  );
+  writeFileSync(
+    path.join(cwd, 'docs', 'empty.html'),
+    '<title>Menu</title><nav>Home</nav>'
+  );
+
+  const built = runCli(['build'], cwd);
+  assert.match(built, /skipped empty file docs\/empty\.html/);
+  assert.match(built, /indexed 2 files/);
+  const query = (text) =>
+    JSON.parse(runCli(['query', text, '--json'], cwd)).hits;
+  assert.equal(query('uploads')[0].source, 'docs/limits.html');
+  assert.equal(
+    query('uploads')[0].snippet.replace(/\s+/g, ' ').trim(),
+    '# Limits Uploads stop at 5 GB.'
+  );
+  assert.equal(query('Geb\u00fchr')[0].source, 'docs/fees.HTM');
+  for (const word of ['tracker', 'doctype', 'generated']) {
+    assert.deepEqual(query(word), [], word);
+  }
+});
+
+test('an HTML page becomes its headings, lists, tables, and code', () => {
+  assert.equal(
+    htmlText(`<!DOCTYPE html>
+<html><head><title>Ignored, the page has a heading</title>
+<style>p > a { color: red }</style></head>
+<body>
+<header><a href="/">Site name</a></header>
+<main>
+  <h1>Deploy<a class="headerlink" href="#deploy">\u00b6</a></h1>
+  <p>Run  <code>app deploy</code>
+     from <b>main</b>line, then <a href="x.html">wait</a>.<br>It takes a minute.</p>
+  <h2 id="steps">Steps &amp; checks</h2>
+  <ol>
+    <li>Build
+    <li><p>Upload</p>
+      <ul><li>the bundle</li><li>the <em>map</em></li></ul>
+    <li>Switch
+  </ol>
+  <table>
+    <tr><th>Plan<th>Limit
+    <tr><td>Free<td>5 GB
+  </table>
+  <pre><code class="language-sh">
+app deploy \\
+  --if "a &lt; b"
+</code></pre>
+  <details><summary>Rollback</summary>Deploy the last tag.</details>
+  <img src="flow.png" alt="Three stages">
+  <button>Copy</button><p hidden>Draft<p>java.<wbr>util.Hyphen&shy;ated</p>
+  <nav>Next page</nav>
+</main>
+<footer>All rights reserved</footer>
+</body></html>`),
+    [
+      '# Deploy',
+      'Run app deploy from mainline, then wait.\nIt takes a minute.',
+      '## Steps & checks',
+      '1. Build\n2. Upload\n  - the bundle\n  - the map\n3. Switch',
+      'Plan | Limit\nFree | 5 GB',
+      '```sh\napp deploy \\\n  --if "a < b"\n```',
+      'Rollback\nDeploy the last tag.',
+      'Three stages',
+      'java.util.Hyphenated',
+    ].join('\n\n')
+  );
+});
+
+/** Writes a ZIP file. Text is compressed, except when `store` is true. */
+function zipFile(entries, { store = false, zip64 = false } = {}) {
+  const files = [];
+  const directory = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const content = Buffer.from(text);
+    const data = store ? content : deflateRawSync(content);
+    // Both headers share these fields, from the version to the extra length.
+    const fields = Buffer.alloc(26);
+    fields.writeUInt16LE(20, 0);
+    fields.writeUInt16LE(store ? 0 : 8, 4);
+    fields.writeUInt32LE(data.length, 14);
+    fields.writeUInt32LE(content.length, 18);
+    fields.writeUInt16LE(Buffer.byteLength(name), 22);
+    const local = Buffer.concat([
+      Buffer.from('PK\x03\x04'),
+      fields,
+      Buffer.from(name),
+      data,
+    ]);
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(offset, 10);
+    const extra = Buffer.alloc(zip64 ? 28 : 0);
+    const entry = Buffer.concat([
+      Buffer.from('PK\x01\x02\x14\x00', 'latin1'),
+      fields,
+      place,
+      Buffer.from(name),
+    ]);
+    if (zip64) {
+      extra.writeUInt32LE(0x180001);
+      for (const [index, number] of [
+        content.length,
+        data.length,
+        offset,
+      ].entries())
+        extra.writeUInt32LE(number, 4 + 8 * index);
+      entry.writeUInt16LE(extra.length, 30);
+      entry.fill(0xff, 20, 28).fill(0xff, 42, 46);
+    }
+    directory.push(entry, extra);
+    files.push(local);
+    offset += local.length;
+  }
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06', 'latin1');
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...files, ...directory, end]);
+}
+
+/** Lists the parts that a part of an Office file refers to, as r0, r1, ... */
+function officeRelations(targets) {
+  const office = 'http://schemas.openxmlformats.org/officeDocument/2006';
+  return `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${targets
+    .map(
+      ([type, target], index) =>
+        `<Relationship Id="r${index}" Type="${office}/relationships/${type}" Target="${target}"/>`
+    )
+    .join('')}</Relationships>`;
+}
+
+/** Makes a Word document from the content of its parts. */
+function wordFile({ body, styles = '', numbering = '', notes = '' }, options) {
+  const xml = (name, content) =>
+    `<?xml version="1.0"?><w:${name} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${content}</w:${name}>`;
+  return zipFile(
+    {
+      '_rels/.rels': officeRelations([['officeDocument', '/word/main.xml']]),
+      'word/main.xml': xml('document', `<w:body>${body}</w:body>`),
+      'word/_rels/main.xml.rels': officeRelations([
+        ['styles', 'styles.xml'],
+        ['numbering', 'numbering.xml'],
+        ['footnotes', 'footnotes.xml'],
+      ]),
+      'word/styles.xml': xml('styles', styles),
+      'word/numbering.xml': xml('numbering', numbering),
+      'word/footnotes.xml': xml('footnotes', notes),
+    },
+    options
+  );
+}
+
+test('source text of a Word document has headings, clause numbers, and tables', () => {
+  const run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const p = (content, properties = '') =>
+    `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
+  const style = (id) => `<w:pStyle w:val="${id}"/>`;
+  const list = (id, level) =>
+    `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${id}"/></w:numPr>`;
+  const level = (index, format, text) =>
+    `<w:lvl w:ilvl="${index}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${text}"/></w:lvl>`;
+  const cell = (...content) => `<w:tc>${content.join('')}</w:tc>`;
+
+  const document = wordFile({
+    styles: `
+      <w:style w:styleId="berschrift1"><w:name w:val="heading 1"/><w:pPr>${list(1, 0)}</w:pPr></w:style>
+      <w:style w:styleId="Clause"><w:name w:val="Clause"/><w:basedOn w:val="berschrift1"/><w:pPr><w:outlineLvl w:val="9"/>${list(1, 1)}</w:pPr></w:style>
+      <w:style w:styleId="Verzeichnis1"><w:name w:val="toc 1"/></w:style>`,
+    numbering: `
+      <w:abstractNum w:abstractNumId="7">${level(0, 'decimal', '%1.')}${level(1, 'decimal', '%1.%2')}${level(2, 'lowerRoman', '(%3)')}</w:abstractNum>
+      <w:abstractNum w:abstractNumId="8">${level(0, 'bullet', '\uf0b7')}${level(1, 'bullet', 'o')}</w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>
+      <w:num w:numId="3"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>`,
+    notes: `
+      <w:footnote w:type="separator" w:id="-1">${p('<w:r><w:separator/></w:r>')}</w:footnote>
+      <w:footnote w:id="2">${p(`<w:r><w:footnoteRef/></w:r>${run(' Days are calendar days.')}<w:r><w:footnoteReference w:id="2"/></w:r>`)}</w:footnote>`,
+    body: [
+      p(run('Payment\t3'), style('Verzeichnis1')),
+      p(run('Payment'), style('berschrift1')),
+      p(
+        `${run('Pay in ')}<w:del><w:r><w:delText>60</w:delText></w:r></w:del><w:ins>${run('30')}</w:ins>${run(' days &amp; keep&#160;the receipt.')}<w:r><w:footnoteReference w:id="2"/></w:r>`,
+        style('Clause')
+      ),
+      p(run('by card'), list(1, 2)),
+      p(run('by transfer'), list(1, 2)),
+      p(run('Late payment has a fee.'), style('Clause')),
+      p(run('Refunds'), style('berschrift1')),
+      p(run('Within a year.'), style('Clause')),
+      p(run('No label'), `${style('Clause')}${list(0, 0)}`),
+      p(run('Keep the box'), list(2, 0)),
+      p(run('and the label'), list(2, 1)),
+      p(run('New count'), list(3, 0)),
+      `<w:tbl><w:tr>${cell(p(run('Plan')))}${cell(p(run('Price')))}</w:tr><w:tr>${cell(p(run('Pro')))}${cell(p(run('$20')), p(run('per month')))}</w:tr></w:tbl>`,
+      p(
+        `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r><w:hyperlink>${run('one')}</w:hyperlink><w:r><w:br/><w:t>two</w:t><w:tab/><w:t>three</w:t><w:noBreakHyphen/><w:t>four</w:t></w:r>`
+      ),
+      p(
+        `<w:r><mc:AlternateContent><mc:Choice><w:txbxContent>${p(run('In a box'))}</w:txbxContent></mc:Choice><mc:Fallback><w:txbxContent>${p(run('In a box'))}</w:txbxContent></mc:Fallback></mc:AlternateContent></w:r>${run('Around it')}`
+      ),
+      p(run('O'), '<w:framePr w:dropCap="drop" w:lines="3"/>'),
+      p(
+        `${run('nce the area is ')}<m:oMath><m:r><m:t>a</m:t></m:r><m:r><m:t>b</m:t></m:r></m:oMath><w:r><w:t> or</w:t></w:r><w:r><w:t> more</w:t></w:r>`
+      ),
+      '<w:sectPr/>',
+    ].join(''),
+  });
+  assert.equal(
+    wordText(document),
+    `# 1. Payment
+
+  1.1 Pay in 30 days & keep the receipt.[1]
+    (i) by card
+    (ii) by transfer
+  1.2 Late payment has a fee.
+
+# 2. Refunds
+
+  2.1 Within a year.
+
+No label
+
+- Keep the box
+  - and the label
+5. New count
+
+Plan | Price
+Pro | $20
+per month
+
+one
+two three-four
+
+Around it
+
+In a box
+
+Once the area is a b or more
+
+[1] Days are calendar days.[1]`
+  );
+});
+
+test('build reads Word documents and names one that it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-docx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const paragraph = (text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const write = (name, bytes) =>
+    writeFileSync(path.join(cwd, 'docs', name), bytes);
+  write('leave.docx', wordFile({ body: paragraph('Parental leave is paid.') }));
+  write(
+    'Travel.DOCX',
+    wordFile({ body: paragraph('Hotels need approval.') }, { store: true })
+  );
+  // Word makes this file while a document is open.
+  write('~$leave.docx', 'someone');
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files/);
+  for (const [question, source, snippet] of [
+    ['parental leave', 'docs/leave.docx', 'Parental leave is paid.'],
+    ['hotels', 'docs/Travel.DOCX', 'Hotels need approval.'],
+  ]) {
+    const { hits } = JSON.parse(runCli(['query', question, '--json'], cwd));
+    assert.deepEqual([hits[0].source, hits[0].snippet], [source, snippet]);
+  }
+
+  const good = wordFile({ body: paragraph('Text') });
+  for (const [bytes, message] of [
+    [
+      Buffer.from('d0cf11e0a1b11ae1', 'hex'),
+      /docs\/leave\.docx has a password or is an old \.doc file\./,
+    ],
+    [
+      good.subarray(0, 300),
+      /docs\/leave\.docx is not a readable Word document/,
+    ],
+    [zipFile({ 'a.txt': 'a' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p>' }), /is not a readable Word document/],
+    [wordFile({ body: '<w:p>'.repeat(1e5) }), /is not a readable/],
+  ]) {
+    write('leave.docx', bytes);
+    assert.throws(() => runCli(['build'], cwd), message);
+  }
+});
+
+test('build reads the chapters of an EPUB book', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-epub-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const book = path.join(cwd, 'docs', 'book.epub');
+  const page = (content, title = '<title>Page</title>') =>
+    `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>${title}</head><body>${content}</body></html>`;
+  const files = {
+    mimetype: 'application/epub+zip',
+    'META-INF/container.xml':
+      '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'OPS/book.opf': `<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <metadata><dc:title>Knots &amp; Ropes</dc:title><dc:title>Subtitle</dc:title></metadata>
+      <manifest>
+        <item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
+        <item id="one" href="text/one%20a.xhtml#start" media-type="application/xhtml+xml"/>
+        <item id="part" href="text/part.xhtml" media-type="application/xhtml+xml"/>
+        <item id="contents" href="contents.xhtml" media-type="application/xhtml+xml"/>
+        <item id="cover" href="cover.svg" media-type="image/svg+xml"/>
+        <item id="unused" href="unused.xhtml" media-type="application/xhtml+xml"/>
+      </manifest>
+      <spine><itemref idref="cover"/><itemref idref="contents"/><itemref idref="part"/><itemref idref="one"/><itemref idref="two"/></spine>
+    </package>`,
+    'OPS/cover.svg': '<svg><text>Cover</text></svg>',
+    'OPS/contents.xhtml': page('<nav><ol><li>Bowline</li></ol></nav>'),
+    // In XHTML, `<title/>`, `<a/>` and `<script/>` have no content.
+    'OPS/text/one a.xhtml': page(
+      '<h2><a id="start"/>Bowline</h2><script src="a.js"/><p>Makes a fixed loop.</p>',
+      '<title/>'
+    ),
+    // A page with only a heading has nothing to find.
+    'OPS/text/part.xhtml': page('<h1>Part One</h1>'),
+    'OPS/text/two.xhtml': page('<h2>Sheet bend</h2><p>Joins two ropes.</p>'),
+    'OPS/unused.xhtml': page('<p>Not in the book.</p>'),
+  };
+  writeFileSync(book, zipFile(files));
+  assert.match(runCli(['build'], cwd), /indexed 2 files as 3 documents/);
+  for (const [question, title, source, snippet] of [
+    [
+      'fixed loop',
+      'Knots & Ropes: Bowline',
+      'docs/book.epub#text/one a.xhtml',
+      '## Bowline Makes a fixed loop.',
+    ],
+    [
+      'joins ropes',
+      'Knots & Ropes: Sheet bend',
+      'docs/book.epub#text/two.xhtml',
+      '## Sheet bend Joins two ropes.',
+    ],
+  ]) {
+    const { hits } = JSON.parse(runCli(['query', question, '--json'], cwd));
+    assert.deepEqual(
+      [hits[0].title, hits[0].source, hits[0].snippet],
+      [title, source, snippet]
+    );
+  }
+
+  const encryption = (algorithm, uri) => ({
+    ...files,
+    'META-INF/encryption.xml': `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData></encryption>`,
+  });
+  // Publishers obfuscate fonts. That does not lock the text.
+  const font = encryption('http://www.idpf.org/2008/embedding', 'OPS/a.otf');
+  writeFileSync(book, zipFile(font));
+  assert.match(runCli(['build'], cwd), /as 3 documents/);
+  const locked = encryption(
+    'http://www.w3.org/2001/04/xmlenc#aes256-cbc',
+    'OPS/text/one%20a.xhtml'
+  );
+  writeFileSync(book, zipFile(locked));
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /docs\/book\.epub has copy protection, so its text cannot be read\. Remove it\./
+  );
+  writeFileSync(book, zipFile({ 'a.txt': 'a' }));
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /docs\/book\.epub is not a readable EPUB book/
+  );
+});
+
+test('build splits a long table and repeats the names of its columns', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-csv-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const write = (name, content) =>
+    writeFileSync(path.join(cwd, 'docs', name), content);
+  const rows = Array.from(
+    { length: 300 },
+    (_, index) => `part-${index},"Bolt, size ${index}",${index}.50`
+  );
+  write('parts.csv', ['Prices in EUR', 'Part,Name,Price', ...rows].join('\n'));
+  write('regions.TSV', 'Region\tManager\nNorth\tIngrid Berg\n');
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files as 5 documents/);
+  const search = (question) =>
+    JSON.parse(runCli(['query', question, '--json'], cwd)).hits[0];
+  const manager = search('manager north');
+  assert.equal(manager.source, 'docs/regions.TSV');
+  assert.equal(manager.snippet, 'Region | Manager North | Ingrid Berg');
+  const last = search('part-299');
+  assert.equal(last.title, 'parts.csv');
+  assert.match(last.source, /^docs\/parts\.csv#row=\d+-302$/);
+  assert.match(last.snippet, /^Prices in EUR Part \| Name \| Price part-/);
+
+  // No row is lost, and the parts say which rows they have.
+  const parts = csvParts(readFileSync(path.join(cwd, 'docs', 'parts.csv')));
+  let next = 1;
+  for (const { name, text } of parts) {
+    const [, first, end] = /^row=(\d+)-(\d+)$/.exec(name).map(Number);
+    assert.equal(first, next);
+    const own = text.split('\n').slice(first === 1 ? 0 : 2);
+    assert.equal(own.length, end - first + 1);
+    assert.equal(
+      own.at(-1),
+      `part-${end - 3} | Bolt, size ${end - 3} | ${end - 3}.50`
+    );
+    assert.ok(text.length < 4500);
+    next = end + 1;
+  }
+  assert.equal(next, 303);
+});
+
+test('tables are read with the delimiter, quotes and encoding that they have', () => {
+  const read = (content) => csvParts(Buffer.from(content))[0]?.text;
+  for (const [content, text] of [
+    ['a,b\r\n1,"x ""y"", z"\r\n', 'a | b\n1 | x "y", z'],
+    [
+      'Name;Betrag\nMiete;1.200,50\nStrom;80,10',
+      'Name | Betrag\nMiete | 1.200,50\nStrom | 80,10',
+    ],
+    ['id|note\n1|a, b, c\n2|d', 'id | note\n1 | a, b, c\n2 | d'],
+    ['a,b\n"two\nlines",2\r3,', 'a | b\ntwo lines | 2\n3'],
+    // Spaces before a quote, and a quote that is never closed.
+    ['a, "b, c"\n5" pipe,"6', 'a | b, c\n5" pipe | "6'],
+    // Columns and rows without text are left out. Other gaps stay.
+    [',,\n,name,,city,\n,Ann,,\n,,,Oslo,', 'name | city\nAnn\n | Oslo'],
+    ['only one column\nstays text', 'only one column\nstays text'],
+    ['', undefined],
+  ])
+    assert.equal(read(content), text);
+  assert.equal(
+    read(Buffer.from('Größe,1\nMüller,2', 'latin1')),
+    'Größe | 1\nMüller | 2'
+  );
+  assert.equal(
+    read(Buffer.from('\ufeffa\tб\n1\t2', 'utf16le')),
+    'a | б\n1 | 2'
+  );
+  assert.equal(read('\ufeffa,б\n1,2'), 'a | б\n1 | 2');
+
+  // Numbers alone are not the names of columns.
+  const numbers = Array.from({ length: 2000 }, (_, index) => `${index},7`);
+  const [, second] = csvParts(Buffer.from(numbers.join('\n')));
+  assert.match(second.text, /^(\d+) \| 7\n/);
+  assert.equal(
+    `row=${Number(second.text.split(' ')[0]) + 1}`,
+    second.name.split('-')[0]
+  );
+  // A long text above the table is not in each part, but the names are.
+  const notes = [
+    `${'Read this first. '.repeat(200)},`,
+    'Year,Total',
+    ...numbers,
+  ];
+  const [, afterNotes] = csvParts(Buffer.from(notes.join('\n')));
+  assert.match(afterNotes.text, /^Year \| Total\n\d+ \| 7\n/);
+});
+
+/** Makes an Excel workbook. Each sheet has a name and its rows. */
+function excelFile({ sheets, strings = '', styles = '', settings = '' }) {
+  const xml = (name, content) =>
+    `<?xml version="1.0"?><${name} xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${content}</${name}>`;
+  const files = {
+    '_rels/.rels': officeRelations([['officeDocument', 'xl/workbook.xml']]),
+    'xl/workbook.xml': xml(
+      'workbook',
+      `${settings}<sheets>${sheets
+        .map(
+          ({ name, state = '' }, index) =>
+            `<sheet name="${name}" sheetId="${index + 7}" ${state} r:id="r${index}"/>`
+        )
+        .join('')}</sheets>`
+    ),
+    'xl/_rels/workbook.xml.rels': officeRelations([
+      ...sheets.map(({ type = 'worksheet' }, index) => [
+        type,
+        `sheets/${index}.xml`,
+      ]),
+      ['sharedStrings', 'strings.xml'],
+      ['styles', '/xl/styles.xml'],
+    ]),
+    'xl/strings.xml': xml('sst', strings),
+    'xl/styles.xml': xml('styleSheet', styles),
+  };
+  for (const [index, { rows }] of sheets.entries())
+    files[`xl/sheets/${index}.xml`] = xml(
+      'worksheet',
+      `<sheetData>${rows}</sheetData>`
+    );
+  return files;
+}
+
+test('source text of an Excel workbook has the cells as they look', () => {
+  const files = excelFile({
+    strings:
+      '<si><t>Plan</t></si><si/><si><r><t>Price </t></r><r><rPr><b/></rPr><t>per &lt;seat&gt;</t></r><rPh sb="0" eb="1"><t>reading</t></rPh></si>',
+    styles: `<numFmts count="2"><numFmt numFmtId="0" formatCode=""/><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts>
+      <cellStyleXfs><xf numFmtId="9"/></cellStyleXfs>
+      <cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="14"/><xf numFmtId="999"/></cellXfs>`,
+    sheets: [
+      {
+        name: 'R&amp;D plans',
+        rows: `
+          <row r="2"><c r="B2" t="s"><v>0 </v></c><c r="C2" t="s"><v>2</v></c><c r="AA2" t="inlineStr"><is><t>Since</t></is></c></row>
+          <row r="3" spans="2:3"/>
+          <row r="5"><c r="B5" t="str"><f>A1&amp;"o"</f><v>Pro_x000D_\nTeam</v></c><c r="C5" s="1"><v>1234.5</v></c><c r="AA5" s="2"><v>45366</v></c></row>
+          <row r="6" hidden="1"><c r="C6" t="b"><v>1</v></c><c r="D6" s="1"/><c r="AA6" t="e"><v>#N/A</v></c></row>
+          <row><c/><c t="b"><v>true</v></c><c s="0"><v>0.30000000000000004</v></c><c r="AA7" s="3"><v>7</v></c></row>`,
+      },
+      { name: 'Notes', rows: '' },
+      {
+        name: 'Secret',
+        state: 'state="veryHidden"',
+        rows: '<row><c><v>1</v></c></row>',
+      },
+      { name: 'Chart', type: 'chartsheet', rows: '' },
+    ],
+  });
+  const text = `Plan | Price per <seat> | Since
+Pro Team | $1,234.50 | 2024-03-15
+ | TRUE | #N/A
+TRUE | 0.3 | 7`;
+  const sheets = [
+    { name: 'R&D plans', parts: [{ first: 2, last: 7, text }] },
+    { name: 'Notes', parts: [] },
+  ];
+  assert.deepEqual(workbookSheets(zipFile(files)), sheets);
+  assert.deepEqual(workbookSheets(zipFile(files, { zip64: true })), sheets);
+
+  // Some programs write the names of the files in this way.
+  const other = Object.entries(files).map(([name, content]) => [
+    name.replaceAll('/', '\\'),
+    content,
+  ]);
+  assert.deepEqual(workbookSheets(zipFile(Object.fromEntries(other))), sheets);
+
+  // Excel for the Mac counted the days from 1904.
+  const mac = excelFile({
+    settings: '<workbookPr date1904="1"/>',
+    styles: '<cellXfs><xf numFmtId="0"/><xf numFmtId="22"/></cellXfs>',
+    sheets: [{ name: 'A', rows: '<row><c s="1"><v>43904.75</v></c></row>' }],
+  });
+  const [{ parts }] = workbookSheets(zipFile(mac));
+  assert.equal(parts[0].text, '2024-03-15 18:00');
+});
+
+test('numbers and dates look like in Excel', () => {
+  for (const [code, ...cases] of [
+    ['General', [1234567, '1234567'], [-0.1 - 0.2, '-0.3']],
+    ['0.00', [1.005, '1.01'], [-2, '-2.00']],
+    ['#,##0', [1234567.5, '1,234,568'], [0, '0']],
+    ['#', [0, ''], [12, '12']],
+    ['0.0#%', [0.12345, '12.35%'], [0.5, '50.0%']],
+    ['0.0,,"M"', [12_345_678, '12.3M']],
+    ['00000', [742, '00742']],
+    ['0.00E+00', [12_345, '1.23E+04'], [0.05, '5.00E-02']],
+    ['# ?/?', [1.5, '1.5']],
+    ['#,##0\\ [$€-407];[Red]\\-#,##0\\ [$€-407]', [-1500, '-1,500 €']],
+    [
+      '_($* #,##0.0_);_($* (#,##0.0);_($* "-"??_);_(@_)',
+      [5, ' $5.0 '],
+      [-5, ' $(5.0)'],
+      [0, ' $- '],
+    ],
+    [
+      '[<=9999999]###-####;(###) ###-####',
+      [5_551_234, '555-1234'],
+      [2_125_551_234, '(212) 555-1234'],
+    ],
+    ['"yes";"no";"none"', [3, 'yes'], [-3, 'no'], [0, 'none']],
+    ['d. mmmm yyyy', [45_366, '15. March 2024']],
+    ['ddd mm/dd/yy;@', [45_366, 'Fri 03/15/24'], [59, 'Wed 02/28/00']],
+    ['h:mm:ss AM/PM', [0.999, '11:58:34 PM'], [0, '12:00:00 AM']],
+    ['mm:ss.0', [0.5432109, '02:13.4']],
+    ['[h]:mm', [1.75, '42:00']],
+    ['yyyy-mm-dd', [3_000_000, '3000000']],
+  ])
+    for (const [value, text] of cases)
+      assert.equal(numberFormat(code)(value), text, `${value} as ${code}`);
+});
+
+test('build reads Excel workbooks and names one that it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-xlsx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const write = (name, bytes) =>
+    writeFileSync(path.join(cwd, 'docs', name), bytes);
+  const row = (...cells) =>
+    `<row>${cells.map((cell) => `<c t="str"><v>${cell}</v></c>`).join('')}</row>`;
+  const staff = Array.from({ length: 200 }, (_, index) =>
+    row(`Person ${index}`, `person${index}@example.com`, 'Support')
+  );
+  const sheets = [
+    { name: 'Rooms', rows: row('Room', 'Seats') + row('Oslo', 12) },
+    { name: 'Staff', rows: row('Name', 'Mail', 'Team') + staff.join('') },
+  ];
+  write('office.xlsx', zipFile(excelFile({ sheets })));
+  const desks = [{ name: 'Desks', rows: row('Floor', 'Desk') + row(2, 'A7') }];
+  write('macros.XLSM', zipFile(excelFile({ sheets: desks })));
+
+  assert.match(runCli(['build'], cwd), /indexed 3 files as 6 documents/);
+  const search = (question) =>
+    JSON.parse(runCli(['query', question, '--json'], cwd)).hits;
+  for (const [question, title, source, snippet] of [
+    [
+      'seats in oslo',
+      'office.xlsx: Rooms',
+      'docs/office.xlsx#Rooms',
+      'Room | Seats Oslo | 12',
+    ],
+    [
+      'desk a7',
+      'macros.XLSM: Desks',
+      'docs/macros.XLSM#Desks',
+      'Floor | Desk 2 | A7',
+    ],
+  ]) {
+    const [hit] = search(question);
+    assert.deepEqual(
+      [hit.title, hit.source, hit.snippet],
+      [title, source, snippet]
+    );
+  }
+  const [person] = search('"Person 199"');
+  assert.match(person.source, /^docs\/office\.xlsx#Staff!\d+:201$/);
+  assert.match(person.snippet, /^Name \| Mail \| Team Person 1\d\d \| /);
+
+  const long = '<si><t>'.padEnd(1e6, 'x') + '</t></si>';
+  const uses = '<row><c t="s"><v>0</v></c></row>'.repeat(1000);
+  for (const [bytes, message] of [
+    [
+      Buffer.from('d0cf11e0a1b11ae1', 'hex'),
+      /has a password or is an old \.xls file\. Save it as \.xlsx/,
+    ],
+    [
+      zipFile({ 'a.txt': 'a' }),
+      /office\.xlsx is not a readable Excel workbook\. Save it again in Excel/,
+    ],
+    // One text can be in very many cells.
+    [
+      zipFile(
+        excelFile({ strings: long, sheets: [{ name: 'A', rows: uses }] })
+      ),
+      /office\.xlsx is not a readable Excel workbook/,
+    ],
+  ]) {
+    write('office.xlsx', bytes);
+    assert.throws(() => runCli(['build'], cwd), message);
+  }
+});
+
+test('HTML that is not well formed keeps its text', () => {
+  for (const [html, text] of [
+    ['a < b && c<d>e</d> &lt', 'a < b && ce <'],
+    [
+      '1 &#8211; 2 &#x2F; 3 &#150; 4 &#0; &hellip; &nope; AT&T',
+      '1 \u2013 2 / 3 \u2013 4 \ufffd \u2026 &nope; AT&T',
+    ],
+    ['a<!-- <p>no</p> -->b<!-->c<!bogus>d<?php e ?>f', 'abcdf'],
+    ['<p title="a > b" data-x=\'<i>\'>one</p >two</nope>', 'one\n\ntwo'],
+    ['<script>if (a < b) "</p>"</script >x<script>never closed <p>y', 'x'],
+    ['<h2>Use</h3>one<ul><li>two</ul></p>three', '## Use\n\none\n\n- two\n\nthree'],
+    ['<div><p>one<div>two</div>three', 'one\n\ntwo\nthree'],
+    ['<p>Loading</p><main></main><p>Skip', ''],
+    ['<main hidden>old</main><div role="main">new</div><p>rest', 'new'],
+    [
+      '<pre>\n\n  a\n</pre>b<pre>`c`\n```\n</pre>',
+      '```\n  a\n```\n\nb\n\n````\n`c`\n```\n````',
+    ],
+    ['<i>a: int</i><a href="#b">\u00a7</a><i>b <a href="c">C#</a></i>', 'a: int b C#'],
+    ['cut <a href="off', 'cut'],
+  ]) {
+    assert.equal(htmlText(html), text, html);
+  }
 });
 
 test('icp build-pack produces a pack from a docs directory', () => {
