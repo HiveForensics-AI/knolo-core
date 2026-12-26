@@ -1,5 +1,7 @@
 export const FILE_BYTE_CAP = 256 * 1024;
 export const CHAT_FILE_BYTE_CAP = 8 * 1024 * 1024;
+// The session files of other agents hold tool results too.
+export const AGENT_FILE_BYTE_CAP = 64 * 1024 * 1024;
 export const TURN_BYTE_CAP = 8 * 1024;
 export const SESSION_BYTE_CAP = 64 * 1024;
 export const SESSION_COUNT_CAP = 2000;

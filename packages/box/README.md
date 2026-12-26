@@ -32,6 +32,41 @@ The builder refuses the build before it writes a new image when kept text contai
 
 Each chunk starts with `source` and `locator`, plus `when` and `agent` when the source has them. Search excerpts include that header. `locator` is `lines N-M` or `turn N`. `knolo_search` matches whole words and can label a hit `partial`. EQL `SEARCH` still matches every term as a substring. A search receipt records `caller.agentId`, `hitCount`, and `durationMs`. `agentId` comes from `box.config.json` when that field is set, otherwise from `KNOLO_BOX_AGENT_ID`, and otherwise it is `box`. `sessionId` uses the config field, then `KNOLO_BOX_SESSION_ID`. When `sessionId` is unset, the MCP client name remains the session fallback. The client name does not become the agent id. Tool arguments cannot set either value. One shared server process cannot see a different session id per chat. The rules and the stopword list are in [the box doc](../../docs/box/README.md).
 
+## Claude Code
+
+`transcripts` also reads the session files of Claude Code, and `memory` reads its notes. Point the roots at its folders:
+
+```bash
+node packages/box/bin/knolo-box.mjs init --config box.config.json --tolerant \
+  --skills ~/.claude/skills --memory ~/.claude/projects --transcripts ~/.claude/projects
+node packages/box/bin/knolo-box.mjs build --config box.config.json
+claude mcp add knolo-box -- node "$PWD/packages/box/bin/knolo-box.mjs" mcp --config "$PWD/box.config.json"
+```
+
+- `<project>/<session id>.jsonl` gives one entry with the title, times, and `cwd` of the session, and one entry for each text that the user or the agent wrote. `agent` is `claude`. `locator` is the line in that file, so `sed -n 23p <file>` prints the original.
+- Thinking, tool calls, tool results, skill bodies, compaction summaries, editor context, shell output, API errors, and subagent files are left out. A slash command is kept when it has arguments, as `/deploy staging`.
+- A resumed or forked session can start with a copy of earlier turns. Such a turn is indexed once, in the newest session.
+- The first 64 MiB of a file are read, because it also holds the tool results. The limits for a turn, a session, and the number of sessions are the same as above.
+- `<project>/memory/*.md` is indexed under `memory`. `MEMORY.md` is not.
+
+To index both Grok and Claude Code, list the folders of both in the `roots` of the config.
+
+## Codex
+
+`transcripts` also reads the session files of Codex, from the CLI, the IDE extension, and `codex exec`:
+
+```bash
+node packages/box/bin/knolo-box.mjs init --config box.config.json --tolerant \
+  --transcripts ~/.codex/sessions
+node packages/box/bin/knolo-box.mjs build --config box.config.json
+codex mcp add knolo-box -- node "$PWD/packages/box/bin/knolo-box.mjs" mcp --config "$PWD/box.config.json"
+```
+
+- `<year>/<month>/<day>/rollout-<time>-<id>.jsonl` gives one entry with the times and `cwd` of the session, and one entry for each message of the user or the agent and for each proposed plan. `agent` is `codex`, and `locator` is the line in that file. For archived sessions, add `~/.codex/archived_sessions` to the `roots`. For your skills, add `--skills ~/.agents/skills`.
+- Reasoning, tool calls, tool results, `AGENTS.md`, the environment, the editor context, and the sessions of subagents are left out. Tool calls in a session that Codex imported from another agent are left out too.
+- A fork can start with a copy of earlier turns. Such a turn is indexed once, in the oldest session.
+- Codex keeps the name of a session in another file, so the entry has no title. Compressed files (`.jsonl.zst`) are not read.
+
 ## Files
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).

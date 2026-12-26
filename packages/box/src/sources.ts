@@ -5,6 +5,11 @@ import {
   matchKnowledgePublishSecretsV5,
   openKnowledgeImageV5,
 } from '@knolo/core';
+import {
+  readAgentSession,
+  type AgentSession,
+  type AgentTurn,
+} from './agent-sessions.js';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
@@ -360,6 +365,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     dir: string;
     root: string;
     updatedAt: string;
+    agentSession?: AgentSession;
   }> = [];
   const seenSessions = new Set<string>();
   for (const root of config.scopes.transcripts.roots) {
@@ -376,7 +382,20 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
       continue;
     }
     await walk(realRoot, async (abs) => {
-      if (path.basename(abs) !== 'summary.json') return;
+      if (path.basename(abs) !== 'summary.json') {
+        if (seenSessions.has(abs)) return;
+        seenSessions.add(abs);
+        // The agent may delete an old session between the walk and the read.
+        const agentSession = await readAgentSession(abs).catch(() => null);
+        if (!agentSession) return;
+        found.push({
+          dir: abs,
+          root: realRoot,
+          updatedAt: agentSession.updatedAt ?? '',
+          agentSession,
+        });
+        return;
+      }
       const dir = path.dirname(abs);
       if (seenSessions.has(dir)) return;
       seenSessions.add(dir);
@@ -398,7 +417,21 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   const seenChats = new Set<string>();
+  const keptTurns = turnsWithoutCopies(
+    selected.flatMap(({ agentSession }) => agentSession ?? [])
+  );
   for (const session of selected) {
+    if (session.agentSession) {
+      chunks.push(
+        ...agentSessionChunks(
+          displayPath(session.dir, config, session.root),
+          session.agentSession,
+          keptTurns.get(session.agentSession) ?? [],
+          digest
+        )
+      );
+      continue;
+    }
     const summaryPath = path.join(session.dir, 'summary.json');
     const summary = await readSummary(summaryPath);
     const source = displayPath(summaryPath, config, session.root);
@@ -482,6 +515,70 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     sourceDigest: digest.digest('hex'),
     skipped,
   };
+}
+
+/** The turns of each session that fit the limits and are not in another one. */
+function turnsWithoutCopies(
+  sessions: AgentSession[]
+): Map<AgentSession, AgentTurn[]> {
+  // A resumed or forked session can start with a copy of the earlier turns. The
+  // session that started first keeps them. Claude Code also copies the times, so
+  // there the newest session keeps them.
+  const oldestFirst = [...sessions].sort((left, right) =>
+    (left.createdAt ?? '').localeCompare(right.createdAt ?? '')
+  );
+  const seen = new Set<string>();
+  const kept = new Map<AgentSession, AgentTurn[]>();
+  for (const session of oldestFirst) {
+    const turns: AgentTurn[] = [];
+    let keptBytes = 0;
+    for (const turn of session.turns) {
+      if (turnTooLarge(turn.text)) continue;
+      if (turn.id && seen.has(turn.id)) continue;
+      keptBytes += Buffer.byteLength(turn.text);
+      if (keptBytes > SESSION_BYTE_CAP) break;
+      if (turn.id) seen.add(turn.id);
+      turns.push(turn);
+    }
+    kept.set(session, turns);
+  }
+  return kept;
+}
+
+function agentSessionChunks(
+  source: string,
+  session: AgentSession,
+  turns: AgentTurn[],
+  digest: Hash
+): IndexedChunk[] {
+  const { agent } = session;
+  const body = summaryText({
+    agent_name: agent,
+    generated_title: session.title,
+    created_at: session.createdAt,
+    updated_at: session.updatedAt,
+    info: { cwd: session.cwd },
+  });
+  const chunks = [
+    chunk({
+      source,
+      locator: `lines 1-${session.turns.at(-1)?.line ?? 1}`,
+      when: session.updatedAt,
+      agent,
+      body,
+    }),
+    ...turns.map((turn) =>
+      chunk({
+        source,
+        locator: `lines ${turn.line}-${turn.line}`,
+        when: turn.when,
+        agent,
+        body: turn.text,
+      })
+    ),
+  ];
+  for (const { text } of chunks) digest.update(text).update('\0');
+  return chunks;
 }
 
 function chunk(input: {
@@ -594,7 +691,8 @@ function wantedFile(
     const relative = path.relative(root, abs).split(path.sep).join('/');
     return (
       /(?:^|\/)topics\/[^/]+\.md$/u.test(relative) ||
-      /(?:^|\/)observations\/_inbox\/[^/]+\.md$/u.test(relative)
+      /(?:^|\/)observations\/_inbox\/[^/]+\.md$/u.test(relative) ||
+      /(?:^|\/)memory\/[^/]+\.md$/u.test(relative)
     );
   }
   return FILE_EXTENSIONS.has(path.extname(name).toLowerCase());
