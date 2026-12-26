@@ -8,7 +8,7 @@
  * It does not mean a flight was safe, legal, or compliant.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,6 +198,8 @@ const otherImage = await verifyCortexAnswer({ image: armingOnly.bytes, question:
 if (otherImage.ok) throw new Error('cortex trace verified against a different image');
 
 const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-'));
+let ingestDir;
+try {
 writeFileSync(path.join(dir, 'flight.knolo'), flight.bytes);
 writeFileSync(path.join(dir, 'flight.kar.json'), flightGraph.bytes);
 const mission = createKnowledgeImageV5({
@@ -228,7 +230,7 @@ writeFileSync(path.join(dir, 'composition/members/flight.knolo'), flipped);
 const mismatch = runCli(['compose', 'verify', 'composition'], dir);
 if (mismatch.status === 0) throw new Error('tampered flight image verified');
 
-const ingestDir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-ingest-'));
+ingestDir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-ingest-'));
 writeFileSync(path.join(ingestDir, 'events.json'), readFileSync(path.join(here, 'events.json')));
 writeFileSync(path.join(ingestDir, 'sample.log'), readFileSync(path.join(here, 'sample.log')));
 const ingested = runCli(['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'flight.knolo'], ingestDir);
@@ -241,6 +243,10 @@ badLog[0] ^= 1;
 writeFileSync(path.join(ingestDir, 'bad.log'), badLog);
 const refused = runCli(['flight', 'ingest', '--events', 'events.json', '--log', 'bad.log', '--out', 'refused.knolo'], ingestDir);
 if (refused.status === 0) throw new Error('mismatched log was ingested');
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+  if (ingestDir) rmSync(ingestDir, { recursive: true, force: true });
+}
 
 console.log(flight.stateRoot);
 console.log('VERIFIED');
