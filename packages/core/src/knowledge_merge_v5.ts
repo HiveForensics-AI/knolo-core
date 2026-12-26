@@ -349,4 +349,55 @@ function validateSummary(summary: KnowledgeSyncSummaryV1): void {
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function normalizeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 { return isImage(input) ? mountKnowledgeImageV5(input.bytes) : mountKnowledgeImageV5(input); }
 function isImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'bytes' in input && 'commit' in input; }
-function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
+function compareUtf8(left: string, right: string): number {
+  if (left === right) return 0;
+  let i = 0;
+  let j = 0;
+  const leftLen = left.length;
+  const rightLen = right.length;
+  while (i < leftLen && j < rightLen) {
+    let lc = left.charCodeAt(i);
+    let rc = right.charCodeAt(j);
+    if (lc === rc && (lc < 0xd800 || lc > 0xdfff)) {
+      i++;
+      j++;
+      continue;
+    }
+    if (lc >= 0xd800 && lc <= 0xdfff) {
+      if (lc <= 0xdbff && i + 1 < leftLen) {
+        const low = left.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          lc = ((lc - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+          i += 2;
+        } else {
+          lc = 0xfffd;
+          i++;
+        }
+      } else {
+        lc = 0xfffd;
+        i++;
+      }
+    } else {
+      i++;
+    }
+    if (rc >= 0xd800 && rc <= 0xdfff) {
+      if (rc <= 0xdbff && j + 1 < rightLen) {
+        const low = right.charCodeAt(j + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          rc = ((rc - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+          j += 2;
+        } else {
+          rc = 0xfffd;
+          j++;
+        }
+      } else {
+        rc = 0xfffd;
+        j++;
+      }
+    } else {
+      j++;
+    }
+    if (lc !== rc) return lc < rc ? -1 : 1;
+  }
+  return i < leftLen ? 1 : j < rightLen ? -1 : 0;
+}
