@@ -7,6 +7,8 @@ import test from 'node:test';
 const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
+const { BoxError } = await import('../dist/errors.js');
+const { defaultBoxConfig, loadBoxConfig } = await import('../dist/config.js');
 
 async function setup({ autoRebuild } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-verify-'));
@@ -284,4 +286,268 @@ test('deny path filters strip NTFS alternate data streams and avoid quadratic tr
   assert.equal(isDeniedPath(adversarial), false);
   assert.equal(isDeniedInitPath(adversarial), false);
   assert.ok(performance.now() - started < 500);
+});
+
+async function withConfigReasonDir(fn) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-cfg-reason-'));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function writeConfigReasonFile(dir, name, content) {
+  const file = path.join(dir, name);
+  await writeFile(file, content, 'utf8');
+  return file;
+}
+
+test('loadBoxConfig names the offending scope, root index, agent index, and failure reason', async () => {
+  await withConfigReasonDir(async (dir) => {
+    await assert.rejects(
+      () => loadBoxConfig('   ', {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Box config path must be a valid path\. Must not be blank\./.test(
+          err.message
+        )
+    );
+    await assert.rejects(
+      () => loadBoxConfig('bad\0path', {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Box config path must be a valid path\. Must not contain NUL bytes\./.test(
+          err.message
+        )
+    );
+    await assert.rejects(
+      () => loadBoxConfig(123, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Box config path must be a valid path\. Got number\./.test(err.message)
+    );
+
+    const badJson = await writeConfigReasonFile(dir, 'bad.json', '{not json');
+    await assert.rejects(
+      () => loadBoxConfig(badJson, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Could not read .*\. Invalid JSON\./.test(err.message)
+    );
+
+    const arrayJson = await writeConfigReasonFile(dir, 'array.json', '[]');
+    await assert.rejects(
+      () => loadBoxConfig(arrayJson, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Box config must be a JSON object\. Got array\./.test(err.message)
+    );
+
+    const badScopes = await writeConfigReasonFile(
+      dir,
+      'bad-scopes.json',
+      JSON.stringify({ scopes: [] })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(badScopes, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /scopes must be an object\. Got array\./.test(err.message)
+    );
+
+    const unknownScope = await writeConfigReasonFile(
+      dir,
+      'unknown-scope.json',
+      JSON.stringify({ scopes: { notes: { roots: [] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(unknownScope, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Unknown scope "notes"\. Expected one of: files, skills, memory, transcripts\./.test(
+          err.message
+        )
+    );
+
+    const nonObjScope = await writeConfigReasonFile(
+      dir,
+      'non-obj-scope.json',
+      JSON.stringify({ scopes: { memory: 'bad' } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nonObjScope, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Each scope must be an object\. scopes\.memory got string\./.test(
+          err.message
+        )
+    );
+
+    const nonArrRoots = await writeConfigReasonFile(
+      dir,
+      'non-arr-roots.json',
+      JSON.stringify({ scopes: { skills: { roots: 'docs' } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nonArrRoots, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Each scope needs a roots list\. scopes\.skills\.roots must be an array, got string\./.test(
+          err.message
+        )
+    );
+
+    const badRootItem = await writeConfigReasonFile(
+      dir,
+      'bad-root-item.json',
+      JSON.stringify({ scopes: { files: { roots: ['./ok', 42] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(badRootItem, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Scope roots must be paths\. scopes\.files\.roots\[1\] is invalid: Got number\./.test(
+          err.message
+        )
+    );
+
+    const blankRootItem = await writeConfigReasonFile(
+      dir,
+      'blank-root-item.json',
+      JSON.stringify({ scopes: { transcripts: { roots: ['  '] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(blankRootItem, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /Scope roots must be paths\. scopes\.transcripts\.roots\[0\] is invalid: Must not be blank\./.test(
+          err.message
+        )
+    );
+
+    const emptyAgents = await writeConfigReasonFile(
+      dir,
+      'empty-agents.json',
+      JSON.stringify({ agents: [] })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(emptyAgents, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /agents must be a non-empty list\. Received an empty array\./.test(
+          err.message
+        )
+    );
+
+    const badAgentItem = await writeConfigReasonFile(
+      dir,
+      'bad-agent-item.json',
+      JSON.stringify({ agents: ['box', '..'] })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(badAgentItem, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /agents\[1\] must not be "\.\."\./.test(err.message)
+    );
+
+    const badAgentType = await writeConfigReasonFile(
+      dir,
+      'bad-agent-type.json',
+      JSON.stringify({ agents: ['box', 7] })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(badAgentType, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /agents\[1\] must be a string, got number\./.test(err.message)
+    );
+
+    const badAutoRebuild = await writeConfigReasonFile(
+      dir,
+      'bad-auto.json',
+      JSON.stringify({ autoRebuild: 'yes' })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(badAutoRebuild, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /autoRebuild must be true or false\. Got string\./.test(err.message)
+    );
+
+    const longSession = await writeConfigReasonFile(
+      dir,
+      'long-session.json',
+      JSON.stringify({ sessionId: 's'.repeat(300) })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(longSession, {}, dir),
+      (err) =>
+        err instanceof BoxError &&
+        err.code === 'BOX_CONFIG' &&
+        /sessionId must be 1 to 256 characters\. Got 300 characters\./.test(
+          err.message
+        )
+    );
+  });
+});
+
+test('defaultBoxConfig and loadBoxConfig report env failures and sanitize hostile strings', async () => {
+  assert.throws(
+    () => defaultBoxConfig({ KNOLO_BOX_AUTO_REBUILD: 'maybe' }, '/tmp/home'),
+    (err) =>
+      err instanceof BoxError &&
+      err.code === 'BOX_CONFIG' &&
+      /KNOLO_BOX_AUTO_REBUILD must be true or false\. Got "maybe"\./.test(
+        err.message
+      )
+  );
+  assert.throws(
+    () => defaultBoxConfig({ GROK_HOME: 42 }, '/tmp/home'),
+    (err) =>
+      err instanceof BoxError &&
+      err.code === 'BOX_CONFIG' &&
+      /GROK_HOME must be a string\. Got number\./.test(err.message)
+  );
+
+  await withConfigReasonDir(async (dir) => {
+    const hostileScope = `\n\x1b[31mBOOM\x1b[0m${'s'.repeat(50000)}`;
+    const file = await writeConfigReasonFile(
+      dir,
+      'hostile-scope.json',
+      JSON.stringify({ scopes: { [hostileScope]: { roots: [] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(file, {}, dir),
+      (err) => {
+        assert.ok(err instanceof BoxError);
+        assert.equal(err.code, 'BOX_CONFIG');
+        assert.match(err.message, /Unknown scope "/);
+        assert.match(
+          err.message,
+          /Expected one of: files, skills, memory, transcripts\./
+        );
+        assert.equal(err.message.includes('\n'), false);
+        assert.equal(err.message.includes('\x1b'), false);
+        assert.ok(err.message.length < 300);
+        return true;
+      }
+    );
+  });
 });
