@@ -1,0 +1,26 @@
+{
+  "name": "pi-knolo",
+  "displayName": "Knolo for Pi Coding Agent",
+  "version": "0.1.0",
+  "description": "Read-only Knolo search and receipt verification over a pinned local Knowledge Image for the Pi coding agent",
+  "author": {
+    "name": "Hive Forensics AI"
+  },
+  "homepage": "https://github.com/HiveForensics-AI/knolo-core",
+  "repository": "https://github.com/HiveForensics-AI/knolo-core",
+  "license": "Apache-2.0",
+  "keywords": ["knolo", "pi", "mcp", "knowledge", "receipts"],
+  "skills": "./skills/",
+  "mcpConfig": "./mcp.json",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "KNOLO_MCP_CONFIG": {
+        "type": "string",
+        "title": "Knolo config path",
+        "description": "Absolute path of knolo-mcp.json. A missing file fails closed."
+      }
+    },
+    "required": ["KNOLO_MCP_CONFIG"]
+  }
+}
