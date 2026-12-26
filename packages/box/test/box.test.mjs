@@ -72,6 +72,34 @@ async function tempHome() {
   return mkdtemp(path.join(os.tmpdir(), 'knolo-box-'));
 }
 
+const FILE_SYMLINK_SKIP =
+  'file symlinks require Windows Developer Mode or elevation';
+
+// Windows allows directory junctions without elevation, whereas directory
+// symlinks require Developer Mode or administrator privileges. Junction
+// targets must be absolute paths.
+async function symlinkDir(target, dest) {
+  if (process.platform === 'win32') {
+    await symlink(path.resolve(path.dirname(dest), target), dest, 'junction');
+    return;
+  }
+  await symlink(target, dest, 'dir');
+}
+
+// Attempt a real file symlink first so POSIX and elevated Windows CI run 100%
+// of assertions. Only return false on unprivileged Windows EPERM.
+async function trySymlinkFile(target, dest) {
+  try {
+    await symlink(target, dest, 'file');
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') {
+      return false;
+    }
+    throw error;
+  }
+}
+
 async function indexedText(output) {
   const names = (await readdir(output)).filter((name) => name.endsWith('.v5'));
   const parts = [];
@@ -820,7 +848,7 @@ test('a grokHome reached through a symlink labels sources like the real path', a
     await mkdir(skillDir, { recursive: true });
     await writeFile(path.join(skillDir, 'SKILL.md'), 'linked home note\n');
     const link = path.join(home, 'link');
-    await symlink(grok, link, 'dir');
+    await symlinkDir(grok, link);
     const digest = (grokHome) =>
       box.digestScopeSources({
         scope: 'skills',
@@ -941,8 +969,11 @@ test('a symlink into a denied directory is not indexed', async () => {
     const logs = path.join(notes, 'logs');
     await mkdir(logs, { recursive: true });
     await writeFile(path.join(logs, 'secret.md'), 'SYMLINK_LOG_SECRET\n');
-    await symlink('logs', path.join(notes, 'archive'));
-    await symlink(path.join(logs, 'secret.md'), path.join(notes, 'alias.md'));
+    await symlinkDir('logs', path.join(notes, 'archive'));
+    await trySymlinkFile(
+      path.join(logs, 'secret.md'),
+      path.join(notes, 'alias.md')
+    );
     await writeFile(path.join(notes, 'ok.md'), 'SYMLINK_OK_PHRASE\n');
     const config = {
       output: path.join(home, 'out'),
@@ -1402,8 +1433,11 @@ async function writeSkillTree(root) {
 async function linkSkillTree(home, name, target) {
   const parent = path.join(home, name);
   await mkdir(parent, { recursive: true });
-  await symlink(path.join(target, 'workflows'), path.join(parent, 'workflows'));
-  await symlink(
+  await symlinkDir(
+    path.join(target, 'workflows'),
+    path.join(parent, 'workflows')
+  );
+  await symlinkDir(
     path.join(target, 'managed-skills'),
     path.join(parent, 'managed-skills')
   );
@@ -1815,7 +1849,7 @@ test('init does not mount a memory directory that resolves to a denied path', as
     await writeSkillTree(path.join(home, 'agent-data'));
     const hidden = path.join(home, 'secrets', 'memory-v2');
     await mkdir(hidden, { recursive: true });
-    await symlink(hidden, path.join(home, 'agent-data', 'memory-v2'));
+    await symlinkDir(hidden, path.join(home, 'agent-data', 'memory-v2'));
     const result = await initBox({
       configPath: path.join(home, 'box.json'),
       roots: [home],
@@ -2376,7 +2410,7 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
     const linkedHome = await tempHome();
     const store = path.join(linkedHome, 'sand-data');
     await writeSkillTree(store);
-    await symlink(store, path.join(linkedHome, 'agent-data'));
+    await symlinkDir(store, path.join(linkedHome, 'agent-data'));
     const viaLink = await initBox({
       configPath: path.join(linkedHome, 'link.json'),
       roots: [path.join(linkedHome, 'agent-data')],
@@ -2797,7 +2831,7 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
-test('an intra-root file symlink and overlapping roots index a file once', async () => {
+test('an intra-root file symlink and overlapping roots index a file once', async (t) => {
   const home = await tempHome();
   try {
     const notes = path.join(home, 'notes');
@@ -2821,7 +2855,15 @@ test('an intra-root file symlink and overlapping roots index a file once', async
       new Date('2026-11-12T00:00:00.000Z')
     );
 
-    await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    if (
+      !(await trySymlinkFile(
+        path.join('sub', 'note.md'),
+        path.join(notes, 'alias.md')
+      ))
+    ) {
+      t.skip(FILE_SYMLINK_SKIP);
+      return;
+    }
     const dupOutput = path.join(home, 'out-dup');
     const dupPins = await buildBox(
       {
@@ -2927,7 +2969,7 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
-test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+test('overlapping transcript roots and a symlinked summary index a session once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -2945,7 +2987,15 @@ test('overlapping transcript roots and a symlinked summary index a session once'
       path.join(sessionDir, 'chat_history.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'DEDUPE_SESSION_TURN' })}\n`
     );
-    await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+    if (
+      !(await trySymlinkFile(
+        'summary.json',
+        path.join(sessionDir, 'summary-link.json')
+      ))
+    ) {
+      t.skip(FILE_SYMLINK_SKIP);
+      return;
+    }
 
     const output = path.join(home, 'out');
     await buildBox(
@@ -3043,7 +3093,7 @@ function makeTestSkillImage(phrase, scope) {
   });
 }
 
-test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async (t) => {
   const home = await tempHome();
   try {
     const skillsRoot = path.join(home, 'skills');
@@ -3089,10 +3139,15 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
       path.join(outsideEscapeSkill, 'SKILL.md'),
       '# Outside escape\n\nOUTSIDE_ESCAPE_SKILL_MD\n'
     );
-    await symlink(
-      path.join(outsideDir, 'outside.v5'),
-      path.join(outsideEscapeSkill, 'knowledge.v5')
-    );
+    if (
+      !(await trySymlinkFile(
+        path.join(outsideDir, 'outside.v5'),
+        path.join(outsideEscapeSkill, 'knowledge.v5')
+      ))
+    ) {
+      t.skip(FILE_SYMLINK_SKIP);
+      return;
+    }
     await writeFile(
       path.join(outsideEscapeSkill, 'policy.json'),
       '{"version":1}\n'
@@ -3105,7 +3160,8 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
     );
     await symlink(
       path.join('..', 'logs', 'denied.v5'),
-      path.join(deniedImageSkill, 'knowledge.v5')
+      path.join(deniedImageSkill, 'knowledge.v5'),
+      'file'
     );
     await writeFile(
       path.join(deniedImageSkill, 'policy.json'),
@@ -3125,7 +3181,11 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
       path.join(deniedPolicySkill, 'auth.json'),
       '{"version":1}\n'
     );
-    await symlink('auth.json', path.join(deniedPolicySkill, 'policy.json'));
+    await symlink(
+      'auth.json',
+      path.join(deniedPolicySkill, 'policy.json'),
+      'file'
+    );
 
     // 4. policy.json symlinked outside skillsRoot
     await writeFile(
@@ -3138,7 +3198,8 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
     );
     await symlink(
       path.join(outsideDir, 'policy.json'),
-      path.join(outsidePolicySkill, 'policy.json')
+      path.join(outsidePolicySkill, 'policy.json'),
+      'file'
     );
 
     // 5. Two skills intra-root symlinking to the same allowed bundle.v5
@@ -3149,7 +3210,8 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
       await writeFile(path.join(dir, 'SKILL.md'), `# Shared\n\n${label}\n`);
       await symlink(
         path.join('..', 'shared', 'bundle.v5'),
-        path.join(dir, 'knowledge.v5')
+        path.join(dir, 'knowledge.v5'),
+        'file'
       );
       await writeFile(path.join(dir, 'policy.json'), '{"version":1}\n');
     }
@@ -3241,7 +3303,7 @@ test('a bundled skill image carrying private memory or transcripts chunks is ref
   }
 });
 
-test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -3296,29 +3358,38 @@ test('transcript chat_history.jsonl symlinks outside the scope root or into deni
       );
     }
 
-    await symlink(
-      path.join(outsideDir, 'outside.jsonl'),
-      path.join(sOutside, 'chat_history.jsonl')
-    );
+    if (
+      !(await trySymlinkFile(
+        path.join(outsideDir, 'outside.jsonl'),
+        path.join(sOutside, 'chat_history.jsonl')
+      ))
+    ) {
+      t.skip(FILE_SYMLINK_SKIP);
+      return;
+    }
     await writeFile(
       path.join(sDeniedFile, 'updates.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'UPDATES_JSONL_SYMLINK_SECRET' })}\n`
     );
     await symlink(
       'updates.jsonl',
-      path.join(sDeniedFile, 'chat_history.jsonl')
+      path.join(sDeniedFile, 'chat_history.jsonl'),
+      'file'
     );
     await symlink(
       path.join('..', 'logs', 'denied.jsonl'),
-      path.join(sDeniedDir, 'chat_history.jsonl')
+      path.join(sDeniedDir, 'chat_history.jsonl'),
+      'file'
     );
     await symlink(
       path.join('..', 'shared', 'common.jsonl'),
-      path.join(sSharedA, 'chat_history.jsonl')
+      path.join(sSharedA, 'chat_history.jsonl'),
+      'file'
     );
     await symlink(
       path.join('..', 'shared', 'common.jsonl'),
-      path.join(sSharedB, 'chat_history.jsonl')
+      path.join(sSharedB, 'chat_history.jsonl'),
+      'file'
     );
 
     const output = path.join(home, 'out');
