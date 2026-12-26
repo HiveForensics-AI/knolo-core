@@ -190,27 +190,31 @@ def _next_combination(index: list[int], count: int) -> bool:
 def _build_candidates(
     plan: Plan, admissions: list[Admission], texts: list[tuple[str, str]]
 ) -> list[_Candidate]:
-    grouped: list[_Candidate] = []
-    text_by_id = {row_id: text for row_id, text in texts}
+    need_tokens = plan.profile == "minimum-cover-redundancy-v1"
+    grouped_by_id: dict[str, _Candidate] = {}
+    req_by_id: dict[str, dict[str, set[str]]] = {}
+    text_by_id = {row_id: text for row_id, text in texts} if need_tokens else {}
     for admission in admissions:
         if not admission.applicable:
             continue
-        candidate = next((item for item in grouped if item.id == admission.evidence_id), None)
+        candidate = grouped_by_id.get(admission.evidence_id)
         if candidate is None:
             candidate = _Candidate(
                 id=admission.evidence_id,
-                tokens=_ascii_tokens(text_by_id.get(admission.evidence_id, "")),
+                tokens=_ascii_tokens(text_by_id.get(admission.evidence_id, "")) if need_tokens else [],
             )
-            grouped.append(candidate)
+            grouped_by_id[admission.evidence_id] = candidate
+            req_by_id[admission.evidence_id] = {}
         candidate.nonempty.add(admission.frontier)
-        bucket = next(
-            (items for frontier, items in candidate.requirements if frontier == admission.frontier),
-            None,
-        )
+        req_buckets = req_by_id[admission.evidence_id]
+        bucket = req_buckets.get(admission.frontier)
         if bucket is None:
-            candidate.requirements.append((admission.frontier, set(admission.requirements)))
+            req_buckets[admission.frontier] = set(admission.requirements)
         else:
             bucket.update(admission.requirements)
+    grouped = list(grouped_by_id.values())
+    for candidate in grouped:
+        candidate.requirements = list(req_by_id[candidate.id].items())
     candidates = [
         candidate
         for candidate in grouped
@@ -327,9 +331,10 @@ def _finish(
     redundant: _Rat | None,
 ) -> CoverOutcome:
     evidence_ids = sorted((candidate.id for candidate in combo), key=utf16_units)
+    by_id = {item.id: item for item in combo}
     choices: list[Choice] = []
     for evidence_id in evidence_ids:
-        candidate = next(item for item in combo if item.id == evidence_id)
+        candidate = by_id[evidence_id]
         frontiers = sorted(candidate.nonempty, key=utf16_units)
         choices.append(Choice(evidence_id, frontiers))
     recorded = (
