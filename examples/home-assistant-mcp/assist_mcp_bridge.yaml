@@ -1,0 +1,18 @@
+# Home Assistant Assist local MCP sidecar configuration for pinned Knolo Knowledge Images.
+# Mounts read-only local device manuals, safety runbooks, or offline checklists
+# via @knolo/mcp@0.2.6 without sending home automation queries to external vector stores.
+
+knolo_mcp:
+  transport: stdio
+  command: npx
+  args:
+    - -y
+    - '@knolo/mcp@0.2.6'
+    - --config
+    - /absolute/knolo-mcp.json
+  read_only: true
+  allowed_tools:
+    - knolo_status
+    - knolo_verify
+    - knolo_search
+    - knolo_get
