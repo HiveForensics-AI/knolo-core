@@ -238,9 +238,13 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
+  const objects = candidates?.size === 0 ? [] : image.objects;
+  const matched = objects
+    .filter(
+      (object) =>
+        (candidates === undefined || candidates.has(object.id)) &&
+        matchesPlan(object, plan)
+    )
     .map((object) => ({
       object,
       joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
