@@ -115,15 +115,21 @@ pub fn select_cover(
             return finish(plan, "SEARCH_BOUND_EXCEEDED", &[], &zero_pairs(plan), None);
         }
         if plan.profile == "minimum-cover-redundancy-v1" && !feasible.is_empty() {
-            feasible.sort_by(|left, right| {
-                let order = compare_rat(&redundancy(&left.combo), &redundancy(&right.combo));
+            let mut scored_feasible: Vec<(ScoredCombo, Rat)> = feasible
+                .into_iter()
+                .map(|entry| {
+                    let red = redundancy(&entry.combo);
+                    (entry, red)
+                })
+                .collect();
+            scored_feasible.sort_by(|(left, left_red), (right, right_red)| {
+                let order = compare_rat(left_red, right_red);
                 if order != std::cmp::Ordering::Equal {
                     return order;
                 }
-                utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo))
+                compare_id_tuples(&left.combo, &right.combo)
             });
-            let winner = &feasible[0];
-            let redundant = redundancy(&winner.combo);
+            let (winner, redundant) = scored_feasible.into_iter().next().unwrap();
             return finish(
                 plan,
                 "SATISFIED",
@@ -661,12 +667,14 @@ fn compare_rat(left: &Rat, right: &Rat) -> std::cmp::Ordering {
     (left.n * right.d).cmp(&(right.n * left.d))
 }
 
-fn join_ids(combo: &[Candidate]) -> String {
-    combo
-        .iter()
-        .map(|item| item.id.as_str())
-        .collect::<Vec<_>>()
-        .join("\0")
+fn compare_id_tuples(left: &[Candidate], right: &[Candidate]) -> std::cmp::Ordering {
+    for (left_item, right_item) in left.iter().zip(right.iter()) {
+        let order = utf16_cmp(&left_item.id, &right_item.id);
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+    }
+    left.len().cmp(&right.len())
 }
 
 fn better_exp1(left: &ScoredCombo, right: &ScoredCombo) -> bool {
@@ -680,7 +688,7 @@ fn better_exp1(left: &ScoredCombo, right: &ScoredCombo) -> bool {
     if left.combo.len() != right.combo.len() {
         return left.combo.len() < right.combo.len();
     }
-    utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo)) == std::cmp::Ordering::Less
+    compare_id_tuples(&left.combo, &right.combo) == std::cmp::Ordering::Less
 }
 
 fn count_of(counts: &[(String, i64)], frontier: &str) -> i64 {
@@ -689,4 +697,194 @@ fn count_of(counts: &[(String, i64)], frontier: &str) -> i64 {
         .find(|(name, _)| name == frontier)
         .map(|(_, value)| *value)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kar::model::{AnchorSpec, Bounds};
+
+    fn test_plan(profile: &str, requirements: &[&str]) -> Plan {
+        Plan {
+            anchor: AnchorSpec::Recompute {
+                procedure: "member-id-v1".into(),
+            },
+            frontier_map: Vec::new(),
+            depth: 1,
+            cardinality_bound: 2,
+            coverage_mode: "requirements".into(),
+            requirements: vec![
+                (
+                    "F_S".into(),
+                    requirements.iter().map(|item| (*item).to_string()).collect(),
+                ),
+                ("F_O".into(), Vec::new()),
+                ("F_Q".into(), Vec::new()),
+                ("F_T".into(), Vec::new()),
+                ("F_A".into(), Vec::new()),
+            ],
+            floors: vec![
+                ("F_S".into(), "1".into()),
+                ("F_O".into(), "0".into()),
+                ("F_Q".into(), "0".into()),
+                ("F_T".into(), "0".into()),
+                ("F_A".into(), "0".into()),
+            ],
+            profile: profile.into(),
+            as_of: "2026-12-26".into(),
+            min_authority: None,
+            bounds: Bounds {
+                max_anchor_nodes: 64,
+                max_closure_nodes: 64,
+                max_closure_edges: 64,
+                max_frontier_evidence: 64,
+                max_requirements_per_frontier: 64,
+                max_evidence_bindings: 64,
+                max_cover_visits: 1024,
+            },
+            lexical: None,
+        }
+    }
+
+    fn admission(evidence_id: &str, reqs: &[&str]) -> Admission {
+        Admission {
+            evidence_id: evidence_id.into(),
+            frontier: "F_S".into(),
+            applicable: true,
+            requirements: reqs.iter().map(|item| (*item).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn select_cover_tie_breaks_tuples_element_by_element_without_nul_inversion() {
+        // Only {a, z} and {a\0, b} cover {r1, r2, r3, r4}. Element 0 satisfies
+        // "a" < "a\0", matching @knolo/core compareIdTuples. Joining with "\0"
+        // would compare "a\0\0b" < "a\0z" and pick the wrong pair and karRoot.
+        let admissions = vec![
+            admission("a", &["r1", "r3"]),
+            admission("z", &["r2", "r4"]),
+            admission("a\0", &["r1", "r4"]),
+            admission("b", &["r2", "r3"]),
+        ];
+        let texts = vec![
+            ("a".into(), "alpha".into()),
+            ("z".into(), "zeta".into()),
+            ("a\0".into(), "gamma".into()),
+            ("b".into(), "delta".into()),
+        ];
+
+        for (profile, expected_decision_root) in [
+            (
+                "minimum-cover-redundancy-v1",
+                "sha256-c5ee83c84da84951ad6241fe73f5a860a1c2c2e76e5551b90d14ca9f8a7c8e7f",
+            ),
+            (
+                "exp1-lexicographic",
+                "sha256-77f4fc11ae0eaaf20dd92a456ba8c51452b30a1dca468ba6fd8cc68dc1c09ff6",
+            ),
+        ] {
+            let plan = test_plan(profile, &["r1", "r2", "r3", "r4"]);
+            let outcome = select_cover(&plan, &admissions, &texts);
+            assert_eq!(outcome.status, "SATISFIED", "{profile}");
+            assert_eq!(
+                outcome.evidence_ids,
+                vec!["a".to_string(), "z".to_string()],
+                "{profile} must match @knolo/core tuple order"
+            );
+            assert_eq!(
+                evidence_set_root(&outcome.choices),
+                "sha256-9f7ebf60d4e593d4065508598d3215d9e78876b12805c9acce5926273774eeb1",
+                "{profile} evidenceSetRoot must match @knolo/core"
+            );
+            assert_eq!(
+                decision_root(&outcome.decision),
+                expected_decision_root,
+                "{profile} decisionRoot must match @knolo/core"
+            );
+        }
+    }
+
+    #[test]
+    fn select_cover_resolves_exact_nul_join_collision_independently_of_order() {
+        // ["a", "b\0c"] and ["a\0b", "c"] both join to "a\0b\0c" under NUL joining,
+        // but element-by-element comparison strictly orders "a" < "a\0b".
+        let forward = vec![
+            admission("a", &["r1", "r3"]),
+            admission("b\0c", &["r2", "r4"]),
+            admission("a\0b", &["r1", "r4"]),
+            admission("c", &["r2", "r3"]),
+        ];
+        let mut reversed = forward.clone();
+        reversed.reverse();
+        let texts = vec![
+            ("a".into(), "one".into()),
+            ("b\0c".into(), "two".into()),
+            ("a\0b".into(), "three".into()),
+            ("c".into(), "four".into()),
+        ];
+
+        for profile in ["minimum-cover-redundancy-v1", "exp1-lexicographic"] {
+            let plan = test_plan(profile, &["r1", "r2", "r3", "r4"]);
+            for admissions in [&forward, &reversed] {
+                let outcome = select_cover(&plan, admissions, &texts);
+                assert_eq!(outcome.status, "SATISFIED", "{profile}");
+                assert_eq!(
+                    outcome.evidence_ids,
+                    vec!["a".to_string(), "b\0c".to_string()],
+                    "{profile} must pick [\"a\", \"b\\0c\"]"
+                );
+                assert_eq!(
+                    evidence_set_root(&outcome.choices),
+                    "sha256-5e7c171610f893c4a94ebc24b466745c8b4a375bc80354d983fc5aaa863d4bef",
+                    "{profile} evidenceSetRoot must match @knolo/core"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compare_id_tuples_orders_exact_nul_join_collision_strictly() {
+        let mk = |id: &str| Candidate {
+            id: id.into(),
+            mask: String::new(),
+            requirements: Vec::new(),
+            nonempty: BTreeSet::new(),
+            tokens: Vec::new(),
+            bits: Vec::new(),
+        };
+        let left = vec![mk("a"), mk("b\0c")];
+        let right = vec![mk("a\0b"), mk("c")];
+        assert_eq!(compare_id_tuples(&left, &right), std::cmp::Ordering::Less);
+        assert_eq!(compare_id_tuples(&right, &left), std::cmp::Ordering::Greater);
+
+        let shorter = vec![mk("a")];
+        assert_eq!(compare_id_tuples(&shorter, &left), std::cmp::Ordering::Less);
+        assert_eq!(compare_id_tuples(&left, &shorter), std::cmp::Ordering::Greater);
+        assert_eq!(compare_id_tuples(&left, &left), std::cmp::Ordering::Equal);
+    }
+
+    #[test]
+    fn select_cover_tie_breaks_non_bmp_ids_in_utf16_code_unit_order() {
+        // U+10000 encodes as surrogate pair [0xD800, 0xDC00] in UTF-16, which sorts
+        // before U+E000 [0xE000] in JS/UTF-16 order (opposite of UTF-8 / char order).
+        let admissions = vec![
+            admission("\u{10000}", &["r1"]),
+            admission("\u{e000}", &["r1"]),
+        ];
+        let texts = vec![
+            ("\u{10000}".into(), "alpha".into()),
+            ("\u{e000}".into(), "beta".into()),
+        ];
+
+        for profile in ["minimum-cover-redundancy-v1", "exp1-lexicographic"] {
+            let plan = test_plan(profile, &["r1"]);
+            let outcome = select_cover(&plan, &admissions, &texts);
+            assert_eq!(outcome.status, "SATISFIED", "{profile}");
+            assert_eq!(
+                outcome.evidence_ids,
+                vec!["\u{10000}".to_string()],
+                "{profile} must preserve UTF-16 code-unit order"
+            );
+        }
+    }
 }
