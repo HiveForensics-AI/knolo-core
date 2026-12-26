@@ -13,7 +13,7 @@ const SPDX_LICENSE =
 const EMAIL_ADDRESS = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/u;
 
 const HOME_PATH =
-  /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
+  /(?:^|[\s"'`=(])(?:~[\\/]|\/home\/|\/Users\/|(?:\\\\[?.]\\)?[A-Za-z]:[\\/][Uu][Ss][Ee][Rr][Ss][\\/])/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
 const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
@@ -197,11 +197,13 @@ export function checkKnowledgePublishV5(
     const chunkPath = stringField(chunk.meta, 'path');
     const chunkText = getTextDecoder().decode(chunk.bytes);
     const header = citationHeader(chunkText);
-    const source = header
-      ?.split('\n')
-      .find((line) => line.startsWith('source: '))
-      ?.slice('source: '.length);
-    const located = safeReportValue(chunkPath ?? source);
+    const headerSources = header
+      ? header.split('\n').flatMap((line) => {
+          const match = /^source:[ \t]+(.*)$/u.exec(line);
+          return match ? [match[1]] : [];
+        })
+      : [];
+    const located = safeReportValue(chunkPath ?? headerSources[0]);
     if (boxImage && !chunkPath) {
       findings.push(
         pathFinding(reportScope, undefined, 'chunk path is missing')
@@ -211,18 +213,19 @@ export function checkKnowledgePublishV5(
         pathFinding(reportScope, located, 'chunk path is not relative')
       );
     }
-    if (
-      source !== undefined &&
-      source !== chunkPath &&
-      relativePathProblem(source)
-    ) {
-      findings.push(
-        pathFinding(
-          reportScope,
-          safeReportValue(source),
-          'chunk path is not relative'
-        )
-      );
+    const checkedSources = new Set<string>();
+    for (const source of headerSources) {
+      if (source === chunkPath || checkedSources.has(source)) continue;
+      checkedSources.add(source);
+      if (relativePathProblem(source)) {
+        findings.push(
+          pathFinding(
+            reportScope,
+            safeReportValue(source),
+            'chunk path is not relative'
+          )
+        );
+      }
     }
     const headers = [...stringsIn(chunk.meta, true)];
     if (header) headers.push(header);
@@ -441,7 +444,7 @@ function citationHeader(text: string): string | undefined {
   const lines = header.split('\n');
   if (
     lines.length === 0 ||
-    lines.some((line) => !/^(?:source|locator|when|agent): \S/u.test(line))
+    lines.some((line) => !/^(?:source|locator|when|agent):[ \t]+\S/u.test(line))
   ) {
     return undefined;
   }
