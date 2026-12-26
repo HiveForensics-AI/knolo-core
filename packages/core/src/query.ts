@@ -150,45 +150,104 @@ function normalizePlanOptions(opts: QueryOptions, namespace: Iterable<string>, s
   };
 }
 
+const QUERY_TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const QUERY_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  QUERY_TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const QUERY_TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  QUERY_TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const QUERY_ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isDenseStringArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, i) || typeof value[i] !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isNonNegFiniteNoNegZero(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && !Object.is(value, -0);
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+function isLiveFloat32Array(value: unknown): value is Float32Array {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) return false;
+  try {
+    if (QUERY_TYPED_ARRAY_TAG?.call(value) !== 'Float32Array') return false;
+    if (QUERY_TYPED_ARRAY_BUFFER && QUERY_ARRAY_BUFFER_DETACHED) {
+      const buf = QUERY_TYPED_ARRAY_BUFFER.call(value);
+      try {
+        if (QUERY_ARRAY_BUFFER_DETACHED.call(buf) === true) return false;
+      } catch {
+        // SharedArrayBuffer has no detached getter.
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function validateQueryOptions(opts?: QueryOptions): void {
-  if (!opts) return;
-  if (opts.topK !== undefined && (!Number.isInteger(opts.topK) || opts.topK < 1)) {
+  if (opts === undefined) return;
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new Error("query(...): options must be an object.");
+  }
+  if (opts.topK !== undefined && !isPositiveSafeInt(opts.topK)) {
     throw new Error("query(...): topK must be a positive integer.");
   }
-  if (opts.minScore !== undefined && (!Number.isFinite(opts.minScore) || opts.minScore < 0)) {
+  if (opts.minScore !== undefined && !isNonNegFiniteNoNegZero(opts.minScore)) {
     throw new Error("query(...): minScore must be a finite number >= 0.");
   }
-  if (opts.requirePhrases !== undefined && (!Array.isArray(opts.requirePhrases) || opts.requirePhrases.some((p) => typeof p !== "string"))) {
+  if (opts.requirePhrases !== undefined && !isDenseStringArray(opts.requirePhrases)) {
     throw new Error("query(...): requirePhrases must be an array of strings when provided.");
   }
   validateStringOrStringArrayOption("namespace", opts.namespace);
   validateStringOrStringArrayOption("source", opts.source);
-  if (opts.queryExpansion) {
+  if (opts.queryExpansion !== undefined) {
     const qe = opts.queryExpansion;
+    if (!qe || typeof qe !== 'object' || Array.isArray(qe)) {
+      throw new Error("query(...): queryExpansion must be an object when provided.");
+    }
     if (qe.enabled !== undefined && typeof qe.enabled !== "boolean") {
       throw new Error("query(...): queryExpansion.enabled must be a boolean when provided.");
     }
-    if (qe.docs !== undefined && (!Number.isInteger(qe.docs) || qe.docs < 1)) {
+    if (qe.docs !== undefined && !isPositiveSafeInt(qe.docs)) {
       throw new Error("query(...): queryExpansion.docs must be a positive integer.");
     }
-    if (qe.terms !== undefined && (!Number.isInteger(qe.terms) || qe.terms < 1)) {
+    if (qe.terms !== undefined && !isPositiveSafeInt(qe.terms)) {
       throw new Error("query(...): queryExpansion.terms must be a positive integer.");
     }
-    if (qe.weight !== undefined && (!Number.isFinite(qe.weight) || qe.weight < 0)) {
+    if (qe.weight !== undefined && !isNonNegFiniteNoNegZero(qe.weight)) {
       throw new Error("query(...): queryExpansion.weight must be a finite number >= 0.");
     }
-    if (qe.minTermLength !== undefined && (!Number.isInteger(qe.minTermLength) || qe.minTermLength < 1)) {
+    if (qe.minTermLength !== undefined && !isPositiveSafeInt(qe.minTermLength)) {
       throw new Error("query(...): queryExpansion.minTermLength must be a positive integer.");
     }
   }
-  if (opts.graph) {
+  if (opts.graph !== undefined) {
+    if (!opts.graph || typeof opts.graph !== 'object' || Array.isArray(opts.graph)) {
+      throw new Error("query(...): graph must be an object when provided.");
+    }
     if (opts.graph.expand !== undefined && typeof opts.graph.expand !== "boolean") {
       throw new Error("query(...): graph.expand must be a boolean when provided.");
     }
-    if (opts.graph.maxExtraTerms !== undefined && (!Number.isInteger(opts.graph.maxExtraTerms) || opts.graph.maxExtraTerms < 1)) {
+    if (opts.graph.maxExtraTerms !== undefined && !isPositiveSafeInt(opts.graph.maxExtraTerms)) {
       throw new Error("query(...): graph.maxExtraTerms must be a positive integer.");
     }
-    if (opts.graph.predicates !== undefined && (!Array.isArray(opts.graph.predicates) || opts.graph.predicates.some((p) => typeof p !== "string"))) {
+    if (opts.graph.predicates !== undefined && !isDenseStringArray(opts.graph.predicates)) {
       throw new Error("query(...): graph.predicates must be an array of strings when provided.");
     }
   }
@@ -390,18 +449,18 @@ export function validateSemanticQueryOptions(options?: QueryOptions["semantic"])
     throw new Error('query(...): semantic.mode currently only supports "rerank".');
   }
   const topN = ownOptionField(options, "topN", "semantic");
-  if (topN !== undefined && (typeof topN !== "number" || !Number.isInteger(topN) || topN < 1)) {
+  if (topN !== undefined && !isPositiveSafeInt(topN)) {
     throw new Error("query(...): semantic.topN must be a positive integer.");
   }
   const minLexConfidence = ownOptionField(options, "minLexConfidence", "semantic");
   if (
     minLexConfidence !== undefined &&
-    (typeof minLexConfidence !== "number" || !Number.isFinite(minLexConfidence) || minLexConfidence < 0 || minLexConfidence > 1)
+    (!isNonNegFiniteNoNegZero(minLexConfidence) || minLexConfidence > 1)
   ) {
     throw new Error("query(...): semantic.minLexConfidence must be a finite number between 0 and 1.");
   }
   const queryEmbedding = ownOptionField(options, "queryEmbedding", "semantic");
-  if (queryEmbedding !== undefined && !(queryEmbedding instanceof Float32Array)) {
+  if (queryEmbedding !== undefined && !isLiveFloat32Array(queryEmbedding)) {
     throw new Error("query(...): semantic.queryEmbedding must be a Float32Array.");
   }
   const sidecarPath = ownOptionField(options, "sidecarPath", "semantic");
@@ -411,7 +470,7 @@ export function validateSemanticQueryOptions(options?: QueryOptions["semantic"])
   const minSemanticScore = ownOptionField(options, "minSemanticScore", "semantic");
   if (
     minSemanticScore !== undefined &&
-    (typeof minSemanticScore !== "number" || !Number.isFinite(minSemanticScore) || minSemanticScore < 0 || minSemanticScore > 1)
+    (!isNonNegFiniteNoNegZero(minSemanticScore) || minSemanticScore > 1)
   ) {
     throw new Error("query(...): semantic.minSemanticScore must be a finite number between 0 and 1.");
   }
@@ -439,11 +498,11 @@ export function validateSemanticQueryOptions(options?: QueryOptions["semantic"])
       throw new Error("query(...): semantic.blend.enabled must be a boolean when provided.");
     }
     const wLex = ownOptionField(blend, "wLex", "semantic.blend");
-    if (wLex !== undefined && (typeof wLex !== "number" || !Number.isFinite(wLex) || wLex < 0)) {
+    if (wLex !== undefined && !isNonNegFiniteNoNegZero(wLex)) {
       throw new Error("query(...): semantic.blend.wLex must be a finite number >= 0.");
     }
     const wSem = ownOptionField(blend, "wSem", "semantic.blend");
-    if (wSem !== undefined && (typeof wSem !== "number" || !Number.isFinite(wSem) || wSem < 0)) {
+    if (wSem !== undefined && !isNonNegFiniteNoNegZero(wSem)) {
       throw new Error("query(...): semantic.blend.wSem must be a finite number >= 0.");
     }
   }
