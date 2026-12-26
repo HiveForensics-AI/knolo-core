@@ -234,9 +234,21 @@ export function queryKnowledgeImageV5(
   const candidates = index
     ? candidateObjectIdsForKnowledgeQueryIndexV1(index, plan)
     : undefined;
+  const canonicalPlan = plan.filters.some(
+    (filter) => typeof filter.value === 'number' && Object.is(filter.value, -0)
+  )
+    ? {
+        ...plan,
+        filters: plan.filters.map((filter) =>
+          typeof filter.value === 'number' && Object.is(filter.value, -0)
+            ? { ...filter, value: 0 }
+            : filter
+        ),
+      }
+    : plan;
   const planRoot = digestDomain(
     'query-plan',
-    canonicalCbor(plan as unknown as CborValue)
+    canonicalCbor(canonicalPlan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
   const matched = image.objects
@@ -293,9 +305,28 @@ export function verifyKnowledgeQueryResultV5(
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
-  if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
+  if (!isPlainRecord(result)) {
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, result.plan);
+  }
+  const version = ownField(result, 'version');
+  const stateRoot = ownField(result, 'stateRoot');
+  const plan = ownField(result, 'plan');
+  const planRoot = ownField(result, 'planRoot');
+  const resultRoot = ownField(result, 'resultRoot');
+  const rawHits = ownField(result, 'hits');
+  if (version !== 1 || stateRoot !== image.stateRoot) {
+    throw new Error('V5 query result state root mismatch.');
+  }
+  const hitsSnap = snapshotDenseArray(
+    rawHits,
+    'Malformed V5 query result hits.'
+  );
+  for (const hit of hitsSnap) {
+    if (!isPlainRecord(hit)) {
+      throw new Error('Malformed V5 query result hit.');
+    }
+  }
+  const expected = queryKnowledgeImageV5(image, plan as KnowledgeQueryPlanV1);
   // Undefined values are omitted, matching a missing field. Every other
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
@@ -307,13 +338,13 @@ export function verifyKnowledgeQueryResultV5(
       return normalized;
     });
   const expectedHits = canonicalCbor(normalizeHits(expected.hits));
-  const actualHits = canonicalCbor(normalizeHits(result.hits));
+  const actualHits = canonicalCbor(normalizeHits(hitsSnap as object[]));
   const hitsMatch =
     expectedHits.length === actualHits.length &&
     expectedHits.every((byte, index) => byte === actualHits[index]);
   if (
-    expected.planRoot !== result.planRoot ||
-    expected.resultRoot !== result.resultRoot ||
+    expected.planRoot !== planRoot ||
+    expected.resultRoot !== resultRoot ||
     !hitsMatch
   ) {
     throw new Error('V5 query result root mismatch.');
@@ -426,52 +457,127 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
 }
 
 function checkPlan(plan: KnowledgeQueryPlanV1): void {
-  if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
+  if (
+    !isPlainRecord(plan) ||
+    ownField(plan, 'version') !== 1 ||
+    ownField(plan, 'source') !== 'knowledge-image-v5'
+  ) {
     throw new Error('Malformed V5 query plan.');
+  }
+  const limit = ownField(plan, 'limit');
   // A caller can pass a plan object directly, so check what the EQL parser would have checked.
   if (
-    !Number.isSafeInteger(plan.limit) ||
-    Object.is(plan.limit, -0) ||
-    plan.limit < 1 ||
-    plan.limit > 1000
-  )
+    typeof limit !== 'number' ||
+    !Number.isSafeInteger(limit) ||
+    Object.is(limit, -0) ||
+    limit < 1 ||
+    limit > 1000
+  ) {
     throw new Error('V5 query plan limit must be between 1 and 1000.');
+  }
+  const kind = ownField(plan, 'kind');
+  const rawFilters = ownField(plan, 'filters');
+  const search = ownField(plan, 'search');
   if (
-    (plan.kind !== null && typeof plan.kind !== 'string') ||
-    !Array.isArray(plan.filters) ||
-    (plan.search !== null &&
-      (typeof plan.search !== 'string' || plan.search.length === 0))
-  )
+    (kind !== null && typeof kind !== 'string') ||
+    !isArraySafe(rawFilters) ||
+    (search !== null && (typeof search !== 'string' || search.length === 0))
+  ) {
     throw new Error('Malformed V5 query plan.');
-  if (
-    plan.orderBy !== undefined &&
-    (!plan.orderBy ||
-      typeof plan.orderBy.field !== 'string' ||
-      (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
-  )
-    throw new Error('Malformed V5 query plan ordering.');
-  if (plan.textQuery === undefined) return;
-  if (plan.search !== null)
+  }
+  const filters = snapshotDenseArray(
+    rawFilters,
+    'Malformed V5 query plan filters.'
+  );
+  for (const filter of filters) {
+    if (!isPlainRecord(filter)) {
+      throw new Error('Malformed V5 query plan filter.');
+    }
+    const field = ownField(filter, 'field');
+    const op = ownField(filter, 'op');
+    const val = ownField(filter, 'value');
+    if (
+      typeof field !== 'string' ||
+      !isSupportedField(field) ||
+      op !== '=' ||
+      !isScalar(val) ||
+      (typeof val === 'number' && !Number.isFinite(val))
+    ) {
+      throw new Error('Malformed V5 query plan filter.');
+    }
+  }
+  const orderBy = ownField(plan, 'orderBy');
+  if (orderBy !== undefined) {
+    if (
+      !isPlainRecord(orderBy) ||
+      typeof ownField(orderBy, 'field') !== 'string' ||
+      !isSupportedField(ownField(orderBy, 'field') as string) ||
+      (ownField(orderBy, 'direction') !== 'asc' &&
+        ownField(orderBy, 'direction') !== 'desc')
+    ) {
+      throw new Error('Malformed V5 query plan ordering.');
+    }
+  }
+  const rawJoins = ownField(plan, 'joins');
+  if (rawJoins !== undefined) {
+    const joins = snapshotDenseArray(
+      rawJoins,
+      'Malformed V5 query plan joins.'
+    );
+    if (joins.length > 4) {
+      throw new Error('V5 EQL JOIN is limited to 4 clauses.');
+    }
+    for (const join of joins) {
+      if (!isPlainRecord(join)) {
+        throw new Error('Malformed V5 query plan join.');
+      }
+      const joinKind = ownField(join, 'kind');
+      const leftField = ownField(join, 'leftField');
+      const rightField = ownField(join, 'rightField');
+      if (
+        (joinKind !== null &&
+          (typeof joinKind !== 'string' || joinKind.length === 0)) ||
+        typeof leftField !== 'string' ||
+        !isSupportedField(leftField) ||
+        typeof rightField !== 'string' ||
+        !isSupportedField(rightField)
+      ) {
+        throw new Error('Malformed V5 query plan join.');
+      }
+    }
+  }
+  const textQuery = ownField(plan, 'textQuery');
+  if (textQuery === undefined) return;
+  if (search !== null) {
     throw new Error('V5 query plan cannot set search and textQuery together.');
-  const textQuery = plan.textQuery;
+  }
+  if (!isPlainRecord(textQuery)) {
+    throw new Error('Malformed V5 text query.');
+  }
+  const mode = ownField(textQuery, 'mode');
+  const rank = ownField(textQuery, 'rank');
+  const rawTerms = ownField(textQuery, 'terms');
   if (
-    !textQuery ||
-    (textQuery.mode !== 'all' &&
-      textQuery.mode !== 'any' &&
-      textQuery.mode !== 'partial') ||
-    (textQuery.rank !== 'id' && textQuery.rank !== 'relevance') ||
-    !Array.isArray(textQuery.terms)
+    (mode !== 'all' && mode !== 'any' && mode !== 'partial') ||
+    (rank !== 'id' && rank !== 'relevance') ||
+    !isArraySafe(rawTerms)
   ) {
     throw new Error('Malformed V5 text query.');
   }
-  for (const term of textQuery.terms) {
-    if (
-      !term ||
-      typeof term.text !== 'string' ||
-      term.text.length === 0 ||
-      typeof term.phrase !== 'boolean'
-    )
+  const terms = snapshotDenseArray(rawTerms, 'Malformed V5 text query terms.');
+  for (const term of terms) {
+    if (!isPlainRecord(term)) {
       throw new Error('Malformed V5 text query term.');
+    }
+    const text = ownField(term, 'text');
+    const phrase = ownField(term, 'phrase');
+    if (
+      typeof text !== 'string' ||
+      text.length === 0 ||
+      typeof phrase !== 'boolean'
+    ) {
+      throw new Error('Malformed V5 text query term.');
+    }
   }
 }
 
@@ -692,4 +798,262 @@ function isKnowledgeImage(
     'stateRoot' in input &&
     'objects' in input
   );
+}
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function snapshotDenseArray(value: unknown, message: string): unknown[] {
+  let isArr = false;
+  let len = 0;
+  let keyCount = 0;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+    if (isArr) {
+      len = (value as unknown[]).length;
+      if (
+        typeof len === 'number' &&
+        Number.isSafeInteger(len) &&
+        len >= 0 &&
+        !Object.is(len, -0)
+      ) {
+        keyCount = Object.keys(value as object).length;
+      }
+    }
+  } catch {
+    throw new Error(message);
+  }
+  if (
+    !isArr ||
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0) ||
+    keyCount < len
+  ) {
+    throw new Error(message);
+  }
+  const arr = value as unknown[];
+  const out: unknown[] = [];
+  for (let index = 0; index < len; index += 1) {
+    let present = false;
+    let item: unknown;
+    let afterLen = -1;
+    try {
+      present = REFLECT_APPLY(HAS_OWN, arr, [index]);
+      if (present) {
+        item = arr[index];
+        afterLen = arr.length;
+      }
+    } catch {
+      throw new Error(message);
+    }
+    if (!present || afterLen !== len) {
+      throw new Error(message);
+    }
+    out.push(item);
+  }
+  return out;
 }
