@@ -372,8 +372,16 @@ export function verifyKnowledgeExchangeArtifactV1(
   imageBytes: Uint8Array
 ): KnowledgeImageV5 {
   const offerSnap = snapshotOffer(offer, true, true);
-  const bytes = copyNonDetachedUint8Array(imageBytes);
-  if (!bytes) throw new Error('V5 exchange artifact bytes are required.');
+  const bytes = copyNonDetachedUint8ArrayWithExactLength(
+    imageBytes,
+    offerSnap.sizeBytes
+  );
+  if (bytes === null) {
+    throw new Error('V5 exchange artifact bytes are required.');
+  }
+  if (bytes === 'size_mismatch') {
+    throw new Error('V5 exchange artifact size mismatch.');
+  }
   return verifySnapshottedArtifact(offerSnap, bytes);
 }
 
@@ -443,11 +451,35 @@ export async function acceptKnowledgeExchangeTransferV1(
     throw new Error('V5 exchange replay cache is required.');
   }
   const offerSnap = snapshotOffer(offer, true, true);
-  const bytes = copyNonDetachedUint8Array(imageBytes);
-  await verifySnapshottedOffer(offerSnap, opts);
-  if (replayCache.has(offerSnap.offerId, opts.now as number))
+  verifySnapshottedOfferSync(offerSnap, opts);
+  const key = prepareVerificationKey(
+    offerSnap.sender,
+    offerSnap.algorithm,
+    offerSnap.keyId,
+    opts,
+    'V5 exchange offer signature verification failed.'
+  );
+  if (replayCache.has(offerSnap.offerId, opts.now as number)) {
     throw new Error('V5 exchange replay detected.');
-  if (!bytes) throw new Error('V5 exchange artifact bytes are required.');
+  }
+  const bytes = copyNonDetachedUint8ArrayWithExactLength(
+    imageBytes,
+    offerSnap.sizeBytes
+  );
+  await verifyPreparedSignatureWithKey(
+    offerSnap.algorithm,
+    key,
+    offerSnap.signature,
+    { payload: offerPayloadFromSnapshot(offerSnap) },
+    opts,
+    'V5 exchange offer signature verification failed.'
+  );
+  if (bytes === null) {
+    throw new Error('V5 exchange artifact bytes are required.');
+  }
+  if (bytes === 'size_mismatch') {
+    throw new Error('V5 exchange artifact size mismatch.');
+  }
   const image = verifySnapshottedArtifact(offerSnap, bytes);
   claimKnowledgeExchangeReplayV1(
     replayCache,
@@ -985,10 +1017,17 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
   arrayBufferSlice.call(buf, 0, 0);
 }
 
-function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+function copyNonDetachedUint8Array(
+  value: unknown,
+  maxBytes?: number,
+  sizeError?: string
+): Uint8Array | null {
   if (!isUint8Array(value)) return null;
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
   try {
-    const buffer = typedArrayBufferGetter
+    buffer = typedArrayBufferGetter
       ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
       : value.buffer;
     if (isArrayBuffer(buffer)) {
@@ -996,12 +1035,21 @@ function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
     } else if (!isSharedArrayBuffer(buffer)) {
       return null;
     }
-    const byteOffset = typedArrayByteOffsetGetter
+    byteOffset = typedArrayByteOffsetGetter
       ? Number(typedArrayByteOffsetGetter.call(value))
       : value.byteOffset;
-    const byteLength = typedArrayByteLengthGetter
+    byteLength = typedArrayByteLengthGetter
       ? Number(typedArrayByteLengthGetter.call(value))
       : value.byteLength;
+  } catch {
+    return null;
+  }
+  if (maxBytes !== undefined && byteLength > maxBytes) {
+    throw new Error(
+      sizeError ?? 'V5 exchange wire message exceeds the size limit.'
+    );
+  }
+  try {
     const view = new Uint8Array(buffer, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
     copy.set(view);
@@ -1011,14 +1059,70 @@ function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   }
 }
 
-function copyBinaryInput(value: unknown): Uint8Array | null {
-  const fromU8 = copyNonDetachedUint8Array(value);
+function copyNonDetachedUint8ArrayWithExactLength(
+  value: unknown,
+  expectedBytes: number
+): Uint8Array | 'size_mismatch' | null {
+  if (!isUint8Array(value)) return null;
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+  try {
+    buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
+    if (isArrayBuffer(buffer)) {
+      assertAttachedArrayBuffer(buffer);
+    } else if (!isSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+  } catch {
+    return null;
+  }
+  if (byteLength !== expectedBytes) {
+    return 'size_mismatch';
+  }
+  try {
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
+function copyBinaryInput(
+  value: unknown,
+  maxBytes?: number,
+  sizeError?: string
+): Uint8Array | null {
+  const fromU8 = copyNonDetachedUint8Array(value, maxBytes, sizeError);
   if (fromU8) return fromU8;
   if (isArrayBuffer(value)) {
+    let byteLength: number;
     try {
       assertAttachedArrayBuffer(value);
-      const view = new Uint8Array(value);
-      const copy = new Uint8Array(view.byteLength);
+      byteLength = arrayBufferByteLengthGetter
+        ? Number(arrayBufferByteLengthGetter.call(value))
+        : value.byteLength;
+    } catch {
+      return null;
+    }
+    if (maxBytes !== undefined && byteLength > maxBytes) {
+      throw new Error(
+        sizeError ?? 'V5 exchange wire message exceeds the size limit.'
+      );
+    }
+    try {
+      const view = new Uint8Array(value, 0, byteLength);
+      const copy = new Uint8Array(byteLength);
       copy.set(view);
       return copy;
     } catch {
@@ -1026,8 +1130,16 @@ function copyBinaryInput(value: unknown): Uint8Array | null {
     }
   }
   if (isSharedArrayBuffer(value)) {
-    const view = new Uint8Array(value);
-    const copy = new Uint8Array(view.byteLength);
+    const byteLength = sharedArrayBufferByteLengthGetter
+      ? Number(sharedArrayBufferByteLengthGetter.call(value))
+      : value.byteLength;
+    if (maxBytes !== undefined && byteLength > maxBytes) {
+      throw new Error(
+        sizeError ?? 'V5 exchange wire message exceeds the size limit.'
+      );
+    }
+    const view = new Uint8Array(value, 0, byteLength);
+    const copy = new Uint8Array(byteLength);
     copy.set(view);
     return copy;
   }
@@ -1506,10 +1618,10 @@ function snapshotReceipt(
   return snap;
 }
 
-async function verifySnapshottedOffer(
+function verifySnapshottedOfferSync(
   offerSnap: KnowledgeExchangeOfferV1,
   opts: SnapshottedVerificationOptions
-): Promise<void> {
+): void {
   validateMessageTime(offerSnap.issuedAt, offerSnap.expiresAt, opts.now);
   if (
     opts.expectedRecipient !== undefined &&
@@ -1518,6 +1630,13 @@ async function verifySnapshottedOffer(
     throw new Error('V5 exchange recipient mismatch.');
   }
   assertKeyring(offerSnap.keyringRoot, opts.expectedKeyringRoot, 'offer');
+}
+
+async function verifySnapshottedOffer(
+  offerSnap: KnowledgeExchangeOfferV1,
+  opts: SnapshottedVerificationOptions
+): Promise<void> {
+  verifySnapshottedOfferSync(offerSnap, opts);
   await verifyPreparedSignature(
     offerSnap.sender,
     offerSnap.algorithm,
@@ -1550,15 +1669,13 @@ function verifySnapshottedArtifact(
   return image;
 }
 
-async function verifyPreparedSignature(
+function prepareVerificationKey(
   principal: string,
   algorithm: string,
   keyId: string | undefined,
-  signature: Uint8Array,
-  prepared: PreparedExchange,
   options: SnapshottedVerificationOptions,
   failure: string
-): Promise<void> {
+): Uint8Array {
   if (
     typeof options.resolveKey !== 'function' ||
     typeof options.verifySignature !== 'function'
@@ -1568,9 +1685,22 @@ async function verifyPreparedSignature(
   const key = copyNonDetachedUint8Array(
     options.resolveKey(principal, algorithm, keyId)
   );
+  if (!key || key.length === 0) {
+    throw new Error(failure);
+  }
+  return key;
+}
+
+async function verifyPreparedSignatureWithKey(
+  algorithm: string,
+  key: Uint8Array,
+  signature: Uint8Array,
+  prepared: PreparedExchange,
+  options: SnapshottedVerificationOptions,
+  failure: string
+): Promise<void> {
   if (
-    !key ||
-    key.length === 0 ||
+    typeof options.verifySignature !== 'function' ||
     (await options.verifySignature(
       algorithm,
       key,
@@ -1580,6 +1710,32 @@ async function verifyPreparedSignature(
   ) {
     throw new Error(failure);
   }
+}
+
+async function verifyPreparedSignature(
+  principal: string,
+  algorithm: string,
+  keyId: string | undefined,
+  signature: Uint8Array,
+  prepared: PreparedExchange,
+  options: SnapshottedVerificationOptions,
+  failure: string
+): Promise<void> {
+  const key = prepareVerificationKey(
+    principal,
+    algorithm,
+    keyId,
+    options,
+    failure
+  );
+  await verifyPreparedSignatureWithKey(
+    algorithm,
+    key,
+    signature,
+    prepared,
+    options,
+    failure
+  );
 }
 
 function assertKeyring(
@@ -1630,7 +1786,11 @@ function boundedEncode(value: CborValue): Uint8Array {
 }
 
 function decodeBounded(input: ArrayBufferLike | Uint8Array): CborValue {
-  const bytes = copyBinaryInput(input);
+  const bytes = copyBinaryInput(
+    input,
+    KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
+    'V5 exchange wire message exceeds the size limit.'
+  );
   if (!bytes) {
     throw new Error('Malformed V5 exchange wire bytes.');
   }
