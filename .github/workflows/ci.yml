@@ -202,6 +202,24 @@ jobs:
           export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
           python examples/pydantic_ai/smoke.py
 
+  flowise-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build the local MCP server
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Test the Flowise integration offline
+        run: node --test examples/flowise/smoke.mjs
+
   langflow-smoke:
     runs-on: ubuntu-latest
     permissions:
