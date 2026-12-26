@@ -425,7 +425,9 @@ function currentLeaseRecordPath(leasePath: string): string | undefined {
     dirname(recordPath) !== leaseDirectory ||
     basename(recordPath) !== target
   ) {
-    throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. Link target must stay in the lease directory.`
+    );
   }
   return recordPath;
 }
@@ -436,28 +438,50 @@ function readLeaseRecord(
   const parsed: unknown = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(leasePath))
   );
-  if (!isRecord(parsed))
-    throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
+  if (!isRecord(parsed)) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. Record must be a JSON object.`
+    );
+  }
   const version = parsed.version;
   const ownerId = parsed.ownerId;
   const token = parsed.token;
   const issuedAt = parsed.issuedAt;
   const expiresAt = parsed.expiresAt;
+  if (version !== 1) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. version must be 1.`
+    );
+  }
+  if (typeof ownerId !== 'string' || ownerId.length === 0) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. ownerId must be a non-empty string.`
+    );
+  }
+  if (typeof token !== 'string' || token.length === 0) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. token must be a non-empty string.`
+    );
+  }
   if (
-    version !== 1 ||
-    typeof ownerId !== 'string' ||
-    ownerId.length === 0 ||
-    typeof token !== 'string' ||
-    token.length === 0 ||
     typeof issuedAt !== 'number' ||
     !Number.isSafeInteger(issuedAt) ||
-    typeof expiresAt !== 'number' ||
-    !Number.isSafeInteger(expiresAt) ||
     issuedAt < 0 ||
-    Object.is(issuedAt, -0) ||
-    expiresAt <= issuedAt
+    Object.is(issuedAt, -0)
   ) {
-    throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. issuedAt must be a non-negative safe integer (not -0).`
+    );
+  }
+  if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. expiresAt must be a safe integer.`
+    );
+  }
+  if (expiresAt <= issuedAt) {
+    throw new Error(
+      `Malformed V5 writer lease: ${leasePath}. expiresAt must be greater than issuedAt.`
+    );
   }
   return { version: 1, ownerId, token, issuedAt, expiresAt };
 }
