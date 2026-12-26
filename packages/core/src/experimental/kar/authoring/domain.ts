@@ -716,6 +716,8 @@ export function regexIsSafe(pattern: string): boolean {
     const after = pattern[group.end + 1];
     const quantified = after === '*' || after === '+' || after === '?' || after === '{';
     if (quantified && hasQuantifier(group.body)) return false;
+    const repeated = after === '*' || after === '+' || after === '{';
+    if (repeated && hasUnsafeAlternation(group.body)) return false;
   }
   try {
     new RegExp(pattern, 'g');
@@ -761,6 +763,101 @@ function hasQuantifier(body: string): boolean {
     else if (ch === ']' && inClass) inClass = false;
     else if (!inClass && ch === '(' && body[index + 1] === '?') index += 1;
     else if (!inClass && (ch === '*' || ch === '+' || ch === '?' || ch === '{')) return true;
+  }
+  return false;
+}
+
+function stripGroupHeader(body: string): string {
+  if (body.startsWith('?:')) return body.slice(2);
+  if (body.startsWith('?<')) {
+    const close = body.indexOf('>');
+    if (close > 2) return body.slice(close + 1);
+  }
+  return body;
+}
+
+function splitTopLevelAlternation(body: string): string[] {
+  const branches: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let inClass = false;
+  for (let index = 0; index < body.length; index += 1) {
+    const ch = body[index];
+    if (ch === '\\') {
+      index += 1;
+      continue;
+    }
+    if (ch === '[') inClass = true;
+    else if (ch === ']' && inClass) inClass = false;
+    else if (!inClass && ch === '(') depth += 1;
+    else if (!inClass && ch === ')') depth -= 1;
+    else if (!inClass && depth === 0 && ch === '|') {
+      branches.push(body.slice(start, index));
+      start = index + 1;
+    }
+  }
+  branches.push(body.slice(start));
+  return branches;
+}
+
+function leadingLiteralChar(branch: string): string | null {
+  if (branch.length === 0) return null;
+  const ch = branch[0];
+  if (ch === '\\') {
+    if (branch.length < 2) return null;
+    const esc = branch[1];
+    // Reject character-class/boundary/unicode/control/hex escapes as non-literal.
+    if (/[dDwWsSbBpPxuUc0-9k]/.test(esc)) return null;
+    if (esc === 't') return '\t';
+    if (esc === 'n') return '\n';
+    if (esc === 'r') return '\r';
+    if (esc === 'f') return '\f';
+    if (esc === 'v') return '\v';
+    return esc;
+  }
+  if (ch === '.' || ch === '[' || ch === '(' || ch === '^' || ch === '$') {
+    return null;
+  }
+  return ch;
+}
+
+function unwrapSingleGroup(expr: string): string | null {
+  if (!expr.startsWith('(') || !expr.endsWith(')')) return null;
+  let depth = 0;
+  let inClass = false;
+  for (let index = 0; index < expr.length; index += 1) {
+    const ch = expr[index];
+    if (ch === '\\') {
+      index += 1;
+      continue;
+    }
+    if (ch === '[') inClass = true;
+    else if (ch === ']' && inClass) inClass = false;
+    else if (!inClass && ch === '(') depth += 1;
+    else if (!inClass && ch === ')') {
+      depth -= 1;
+      if (depth === 0 && index < expr.length - 1) return null;
+    }
+  }
+  return depth === 0 ? expr.slice(1, -1) : null;
+}
+
+function hasUnsafeAlternation(rawBody: string): boolean {
+  let body = stripGroupHeader(rawBody);
+  let branches = splitTopLevelAlternation(body);
+  while (branches.length === 1) {
+    const unwrapped = unwrapSingleGroup(branches[0]);
+    if (unwrapped === null) return false;
+    body = stripGroupHeader(unwrapped);
+    branches = splitTopLevelAlternation(body);
+  }
+  const seenFirst = new Set<string>();
+  for (const branch of branches) {
+    const lead = leadingLiteralChar(branch);
+    if (lead === null) return true;
+    const key = lead.toLowerCase();
+    if (seenFirst.has(key)) return true;
+    seenFirst.add(key);
   }
   return false;
 }
