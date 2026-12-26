@@ -25,6 +25,7 @@ const typedArrayBuffer = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
   'buffer'
 )!.get!;
+const typedArrayCopyWithin = typedArrayPrototype.copyWithin;
 const arrayBufferDetached = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
@@ -145,6 +146,21 @@ export function validateReflexLogicalGraphV1(
   }
 
   const requires = new Map<string, string[]>();
+  const conflictGraph = new Map<string, Set<string>>();
+  const addConflictEdge = (left: string, right: string): void => {
+    let leftSet = conflictGraph.get(left);
+    if (!leftSet) {
+      leftSet = new Set<string>();
+      conflictGraph.set(left, leftSet);
+    }
+    leftSet.add(right);
+    let rightSet = conflictGraph.get(right);
+    if (!rightSet) {
+      rightSet = new Set<string>();
+      conflictGraph.set(right, rightSet);
+    }
+    rightSet.add(left);
+  };
   const resolveAtomRelation = (
     owner: ReflexAtomV1,
     relation: string
@@ -182,6 +198,7 @@ export function validateReflexLogicalGraphV1(
         );
       }
       conflictSet.add(targetId);
+      addConflictEdge(atomId, targetId);
     }
     requires.set(atomId, dependencies);
   }
@@ -211,6 +228,42 @@ export function validateReflexLogicalGraphV1(
         visited.add(frame.id);
         stack.pop();
       }
+    }
+  }
+
+  const closureCache = new Map<string, Set<string>>();
+  const requiredClosureOf = (startId: string): Set<string> => {
+    const cached = closureCache.get(startId);
+    if (cached) return cached;
+    const closure = new Set<string>([startId]);
+    const queue = [startId];
+    for (let i = 0; i < queue.length; i += 1) {
+      const current = queue[i];
+      for (const dep of requires.get(current) ?? []) {
+        if (!closure.has(dep)) {
+          closure.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    closureCache.set(startId, closure);
+    return closure;
+  };
+  const hasInternalConflict = (atomSet: Set<string>): boolean => {
+    for (const id of atomSet) {
+      const conflicts = conflictGraph.get(id);
+      if (!conflicts) continue;
+      for (const target of conflicts) {
+        if (atomSet.has(target)) return true;
+      }
+    }
+    return false;
+  };
+  for (const [atomId, atom] of atoms) {
+    if (hasInternalConflict(requiredClosureOf(atomId))) {
+      throw new Error(
+        `Reflex atom has conflicting required dependencies: ${atom.key}`
+      );
     }
   }
 
@@ -323,6 +376,9 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   let byteOffset: number;
   let byteLength: number;
   try {
+    if (typeof typedArrayCopyWithin === 'function') {
+      typedArrayCopyWithin.call(value, 0, 0, 0);
+    }
     buffer = typedArrayBuffer.call(value) as ArrayBufferLike;
     byteOffset = typedArrayByteOffset.call(value) as number;
     byteLength = typedArrayByteLength.call(value) as number;
@@ -331,9 +387,10 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   }
   if (isDetachedArrayBuffer(buffer)) return null;
   try {
-    return Uint8Array.prototype.slice.call(
-      new Uint8Array(buffer, byteOffset, byteLength)
-    );
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const out = new Uint8Array(byteLength);
+    out.set(view);
+    return out;
   } catch {
     return null;
   }
