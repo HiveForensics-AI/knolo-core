@@ -383,10 +383,14 @@ function signatureOf(source: ts.SourceFile, node: ts.Node): string {
   for (const range of ranges) {
     if (range.start < cursor || range.end > end) continue;
     text += source.text.slice(cursor, range.start);
-    // Keep a return type and the next member searchable in compact classes.
+    // Keep compact members searchable, including #private and [computed]
+    // names. The preceding identifier can end in a UTF-16 surrogate pair.
     if (
-      /[\p{ID_Continue}$]/u.test(source.text[range.start - 1] ?? '') &&
-      /[\p{ID_Continue}$]/u.test(source.text[range.end] ?? '')
+      range.end < end &&
+      /[^\s;,}]/u.test(source.text[range.end] ?? '') &&
+      /[\p{ID_Continue}$\u200c\u200d]$/u.test(
+        source.text.slice(Math.max(start, range.start - 2), range.start)
+      )
     ) {
       text += ' ';
     }
