@@ -121,6 +121,43 @@ test('a model answer is cited only from selected evidence', async () => {
   assert.equal(verified.ok, true, verified.message);
 });
 
+test('a question without evidence abstains when the model answers that it found nothing', async () => {
+  const image = await packBytes();
+  const model = {
+    synthesizeAnswer({ evidence }) {
+      return {
+        text: evidence.length > 0 ? 'The valve inspection passed.' : 'The documents do not say.',
+        citations: evidence.map((item) => ({ evidenceId: item.id })),
+      };
+    },
+  };
+  const session = await createCortexSession({ image, model });
+  const found = await askCortex(session, { question: 'valve inspection' });
+  assert.equal(found.answer.status, 'ANSWERED');
+
+  const missed = await askCortex(session, { question: 'kubernetes ingress' });
+  assert.equal(missed.answer.status, 'INSUFFICIENT_EVIDENCE');
+  assert.equal(missed.answer.text, '');
+  assert.deepEqual(missed.answer.gaps, [{ subquestion: 'kubernetes ingress', reason: 'no-evidence' }]);
+  const verified = await verifyCortexAnswer({ image, question: missed.question, result: missed });
+  assert.equal(verified.ok, true, verified.message);
+
+  // The model may also reject every hit.
+  const picky = await createCortexSession({
+    image,
+    model: { ...model, selectEvidence: () => ({ selectedIds: [], reason: 'off topic' }) },
+  });
+  const rejected = await askCortex(picky, { question: 'valve inspection' });
+  assert.equal(rejected.answer.status, 'INSUFFICIENT_EVIDENCE');
+  assert.deepEqual(rejected.answer.gaps, [{ subquestion: 'valve inspection', reason: 'no-evidence' }]);
+
+  // Without required citations the text of the model is still kept.
+  const free = await createCortexSession({ image, model, policy: { requireCitations: false } });
+  const told = await askCortex(free, { question: 'kubernetes ingress' });
+  assert.equal(told.answer.status, 'INSUFFICIENT_EVIDENCE');
+  assert.equal(told.answer.text, 'The documents do not say.');
+});
+
 test('compare_sources with one source stays partial', async () => {
   const bytes = await packBytes();
   const session = await createCortexSession({ image: bytes });
