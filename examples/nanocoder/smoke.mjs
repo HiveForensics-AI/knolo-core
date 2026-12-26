@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const demo = path.join(root, 'examples/glama');
@@ -18,50 +19,47 @@ test('Nanocoder pins stdio without pre-approving tools', async () => {
   assert.deepEqual(config.mcpServers.knolo, {
     transport: 'stdio',
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.6', '--config', '/absolute/knolo-mcp.json'],
+    args: ['-y', '@knolo/mcp@0.2.6', '--config', '$KNOLO_MCP_CONFIG'],
   });
 });
 
-// Exercise the workspace server directly. Never execute npx or a command
-// supplied by a user's .mcp.json during the offline check.
-async function session(configPath, run) {
-  const child = spawn(process.execPath, [bin, '--config', configPath], {
-    cwd: root,
-    stdio: ['pipe', 'pipe', 'inherit'],
-    timeout: 30000,
+test('an empty config path fails before the server starts', () => {
+  // Nanocoder substitutes an empty string for an unset environment variable.
+  const result = spawnSync(process.execPath, [bin, '--config', ''], {
+    encoding: 'utf8',
+    timeout: 10000,
   });
-  const closed = new Promise((resolve) => child.once('close', resolve));
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  const replies = lines[Symbol.asyncIterator]();
-  let id = 0;
-  function send(message) {
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-  }
-  async function request(method, params) {
-    send({ id: ++id, method, params });
-    for (;;) {
-      const { done, value } = await replies.next();
-      assert.ok(!done, `Server stopped before replying to ${method}`);
-      const reply = JSON.parse(value);
-      if (reply.id === undefined) continue;
-      assert.equal(reply.id, id);
-      assert.ifError(reply.error);
-      return reply.result;
-    }
-  }
-  async function call(name, args) {
-    const result = await request('tools/call', { name, arguments: args });
-    assert.notEqual(result.isError, true, result.content?.[0]?.text);
-    return result.structuredContent;
-  }
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /QUERY_INVALID: --config requires an absolute path/
+  );
+  assert.equal(result.stdout, '');
+});
+
+// Nanocoder presents text blocks to the model. Exercise that path even when
+// the same result is also available as structured data.
+async function call(client, name, args) {
+  const result = await client.callTool({ name, arguments: args });
+  assert.notEqual(result.isError, true, result.content[0]?.text);
+  assert.equal(result.content[0].type, 'text');
+  const text = JSON.parse(result.content[0].text);
+  assert.deepEqual(text, result.structuredContent);
+  return text;
+}
+
+async function session(configPath, run) {
+  const client = new Client({ name: 'nanocoder-smoke', version: '1.0.0' });
+  // Launch the local workspace build without executing npx or user commands.
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [bin, '--config', configPath],
+    cwd: root,
+  });
   try {
-    await request('initialize', {
-      protocolVersion: '2025-11-25',
-      capabilities: {},
-      clientInfo: { name: 'nanocoder-smoke', version: '1.0.0' },
-    });
-    send({ method: 'notifications/initialized' });
-    const { tools } = await request('tools/list', {});
+    await client.connect(transport);
+    const { tools } = await client.listTools();
     // Nanocoder only exposes tools annotated read-only in plan mode.
     for (const name of [
       'knolo_search',
@@ -72,16 +70,14 @@ async function session(configPath, run) {
       const tool = tools.find((entry) => entry.name === name);
       assert.equal(tool?.annotations?.readOnlyHint, true, name);
     }
-    return await run(call);
+    return await run(client);
   } finally {
-    child.stdin.end();
-    child.kill();
-    await closed;
+    await client.close();
   }
 }
 
 test('a new session reopens the pinned refund passage', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'nanocoder-knolo-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'nanocoder knolo-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const auditDir = path.join(dir, 'audit');
   await mkdir(auditDir);
@@ -108,13 +104,18 @@ test('a new session reopens the pinned refund passage', async (t) => {
     JSON.stringify({ agentId, auditDir, mounts: [mount] })
   );
 
-  const { hits, receipts } = await session(configPath, (call) =>
-    call('knolo_search', {
+  const { hits, receipts } = await session(configPath, async (client) => {
+    const { mounts } = await call(client, 'knolo_status', {});
+    assert.equal(mounts.length, 1);
+    assert.equal(mounts[0].imageId, imageId);
+    assert.equal(mounts[0].stateRoot, stateRoot);
+    assert.equal(mounts[0].status, 'ready');
+    return call(client, 'knolo_search', {
       query: 'enterprise refunds',
       imageIds: [imageId],
       limit: 1,
-    })
-  );
+    });
+  });
   assert.equal(hits.length, 1);
   const [hit] = hits;
   assert.equal(hit.imageId, imageId);
@@ -130,13 +131,21 @@ test('a new session reopens the pinned refund passage', async (t) => {
   assert.ok(receipt.returned.some((item) => item.objectId === hit.objectId));
 
   const bookmark = { imageId, objectId: hit.objectId, stateRoot };
-  const passage = await session(configPath, async (call) => {
-    const { results } = await call('knolo_verify', { imageId });
+  const passage = await session(configPath, async (client) => {
+    const { results } = await call(client, 'knolo_verify', { imageId });
     assert.equal(results.length, 1);
     assert.equal(results[0].valid, true);
     assert.equal(results[0].stateRoot, stateRoot);
     assert.equal(results[0].byteSha256, sha256);
-    return call('knolo_get', bookmark);
+    // A well-formed root for a different image state must not silently
+    // resolve to the passage in the current mount.
+    const stale = await client.callTool({
+      name: 'knolo_get',
+      arguments: { ...bookmark, stateRoot: 'sha256-' + '0'.repeat(64) },
+    });
+    assert.equal(stale.isError, true);
+    assert.match(stale.content[0].text, /^STATE_ROOT_MISMATCH:/);
+    return call(client, 'knolo_get', bookmark);
   });
   assert.equal(passage.content, hit.excerpt);
 });
