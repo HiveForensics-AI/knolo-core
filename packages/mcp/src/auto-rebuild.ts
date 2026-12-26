@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
 
 export const DEFAULT_REBUILD_TIMEOUT_MS = 60_000;
 export const MAX_REBUILD_TIMEOUT_MS = 600_000;
@@ -12,7 +13,61 @@ export type RebuildSpec = {
   timeoutMs?: number;
 };
 
+export type RebuildSpawnTarget = {
+  command: string;
+  args: string[];
+  windowsVerbatimArguments?: boolean;
+};
+
 const WINDOWS = process.platform === 'win32';
+
+function windowsComspec(env: NodeJS.ProcessEnv): string {
+  return (
+    env.ComSpec ||
+    env.COMSPEC ||
+    path.win32.join(
+      env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows',
+      'System32',
+      'cmd.exe'
+    )
+  );
+}
+
+function quoteForCmd(value: string): string {
+  if (value.length === 0) return '""';
+  return /[\s"&|<>^()!%]/u.test(value)
+    ? `"${value.replace(/"/gu, '""')}"`
+    : value;
+}
+
+export function resolveRebuildSpawn(
+  spec: Pick<RebuildSpec, 'command' | 'args'>,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): RebuildSpawnTarget {
+  if (platform === 'win32' && /\.(?:cmd|bat)$/iu.test(spec.command)) {
+    if (
+      /[\r\n\0]/u.test(spec.command) ||
+      spec.args.some((arg) => /[\r\n\0]/u.test(arg))
+    ) {
+      throw new Error(
+        'Windows batch rebuild hooks cannot contain CR, LF, or NUL bytes.'
+      );
+    }
+    const line = [
+      quoteForCmd(spec.command),
+      ...spec.args.map(quoteForCmd),
+    ].join(' ');
+    return {
+      command: windowsComspec(env),
+      // cmd /s /c strips the first and last quote around the command line,
+      // so wrapping the joined line preserves quoting for paths with spaces.
+      args: ['/d', '/s', '/c', `"${line}"`],
+      windowsVerbatimArguments: true,
+    };
+  }
+  return { command: spec.command, args: [...spec.args] };
+}
 
 // Resolves on exit, on a spawn error, and on timeout. It never rejects, so
 // the caller always refreshes from whatever files are installed and the pin
@@ -25,14 +80,24 @@ export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
     let childDone = false;
     let killDone = false;
     let grace: ReturnType<typeof setTimeout> | undefined;
-    // On POSIX the hook leads its own process group, so a timeout also kills
-    // the processes it started (npm run, npx) and none of them can write the
-    // image after the call has moved on.
-    const child = spawn(spec.command, [...spec.args], {
-      stdio: 'ignore',
-      detached: !WINDOWS,
-      windowsHide: true,
-    });
+    let child: ChildProcess;
+    try {
+      const target = resolveRebuildSpawn(spec);
+      // On POSIX the hook leads its own process group, so a timeout also kills
+      // the processes it started (npm run, npx) and none of them can write the
+      // image after the call has moved on.
+      child = spawn(target.command, target.args, {
+        stdio: 'ignore',
+        detached: !WINDOWS,
+        windowsHide: true,
+        ...(target.windowsVerbatimArguments
+          ? { windowsVerbatimArguments: true }
+          : {}),
+      });
+    } catch {
+      resolve();
+      return;
+    }
     // After a timeout, wait until the kill has finished and the hook has
     // exited. Resolving earlier lets the caller refresh, and the runner start
     // the next rebuild, while the killed hook can still write the image.
