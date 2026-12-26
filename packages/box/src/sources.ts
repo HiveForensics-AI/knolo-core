@@ -40,6 +40,7 @@ export type ScopeCorpus = {
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
+const SCOPE_CONTROLS = /[\u0000-\u001f\u007f]/gu;
 const encoder = new TextEncoder();
 
 export async function digestScopeSources(input: {
@@ -324,8 +325,12 @@ async function bundledSkillChunks(
   }
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
-    const objectScope =
+    const rawScope =
       typeof object.meta?.scope === 'string' ? object.meta.scope : '';
+    const objectScope = rawScope
+      .replace(SCOPE_CONTROLS, '')
+      .trim()
+      .toLowerCase();
     if (PRIVATE_BUNDLED_SCOPES.has(objectScope)) {
       throw new BoxError(
         'BOX_SECRET',

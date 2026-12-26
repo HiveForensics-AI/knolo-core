@@ -15,6 +15,7 @@ const HOME_PATH =
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
 const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
 const PATH_CONTROLS = /[\u0000-\u001f\u007f]/u;
+const SCOPE_CONTROLS = /[\u0000-\u001f\u007f]/gu;
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
@@ -168,7 +169,10 @@ export function checkKnowledgePublishV5(
     const scope = stringField(object.meta, 'scope');
     const reportScope = safeReportValue(scope);
     if (reportScope) scopes.add(reportScope);
-    if (scope && PRIVATE_SCOPES.has(scope)) privateScopes.add(scope);
+    const normalizedScope = normalizeScopeName(scope);
+    if (normalizedScope && PRIVATE_SCOPES.has(normalizedScope)) {
+      privateScopes.add(normalizedScope);
+    }
 
     if (object.kind !== 'chunk') {
       const matches = new Set<string>();
@@ -348,6 +352,12 @@ function stringField(
 ): string | undefined {
   const value = ownField(meta, key);
   return typeof value === 'string' ? value : undefined;
+}
+
+function normalizeScopeName(scope: string | undefined): string | undefined {
+  if (scope === undefined) return undefined;
+  const normalized = scope.replace(SCOPE_CONTROLS, '').trim().toLowerCase();
+  return normalized || undefined;
 }
 
 function normalizeControlSeparators(text: string): string {
