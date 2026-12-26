@@ -350,9 +350,9 @@ When more than one skill folder matches, pass --skills or --managed-skills.`,
     exchange: `Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>
 
   knolo exchange serve --config exchange.json
-  knolo exchange offer <image.knolo> --to <peer> [--via <https-url>] --config exchange.json
+  knolo exchange offer <image.knolo> --to <peer> [--namespace <name>] [--via <https-url>] --config exchange.json
   knolo exchange pull <offer-id> --from <peer-or-https-url> --config exchange.json
-  knolo exchange export <image.knolo> --to <peer> --out <dir> --config exchange.json
+  knolo exchange export <image.knolo> --to <peer> --out <dir> [--namespace <name>] --config exchange.json
   knolo exchange import <dir> --config exchange.json
   knolo exchange adopt <receipt-id> --store <file> --home <dir> --config exchange.json
   knolo exchange discover <handle> [--registry <url>]
