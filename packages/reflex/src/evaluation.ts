@@ -121,8 +121,63 @@ export type ReflexEvaluationReportV1 = {
   >;
 };
 
-function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isRecordSafe(value: unknown): value is Record<string, unknown> {
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function own(value: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
+function ownValue(value: object, key: PropertyKey): unknown {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<PropertyKey, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownEntriesSafe(value: object): Array<[string, unknown]> | null {
+  try {
+    return Object.entries(value);
+  } catch {
+    return null;
+  }
+}
+
+function arrayLengthSafe(value: unknown[]): number | null {
+  try {
+    const length = value.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0)
+    ) {
+      return null;
+    }
+    return length;
+  } catch {
+    return null;
+  }
 }
 
 export async function evaluateReflexPolicyV1(
@@ -131,32 +186,28 @@ export async function evaluateReflexPolicyV1(
   model: ReflexModelAdapterV1,
   config: ReflexEvaluationConfig = {}
 ): Promise<ReflexEvaluationReportV1> {
-  if (!config || typeof config !== 'object' || Array.isArray(config))
+  if (!isRecordSafe(config))
     throw new Error('Evaluation config must be an object.');
-  const alpha =
-    own(config, 'alpha') && config.alpha !== undefined ? config.alpha : 0.05;
-  const riskCeiling =
-    own(config, 'riskCeiling') && config.riskCeiling !== undefined
-      ? config.riskCeiling
-      : 0.05;
-  const minCoverage =
-    own(config, 'minCoverage') && config.minCoverage !== undefined
-      ? config.minCoverage
-      : 1;
-  const rawMinFamilyCoverage = own(config, 'minFamilyCoverage')
-    ? config.minFamilyCoverage
-    : undefined;
+  const rawAlpha = ownValue(config, 'alpha');
+  const alpha = rawAlpha !== undefined ? rawAlpha : 0.05;
+  const rawRiskCeiling = ownValue(config, 'riskCeiling');
+  const riskCeiling = rawRiskCeiling !== undefined ? rawRiskCeiling : 0.05;
+  const rawMinCoverage = ownValue(config, 'minCoverage');
+  const minCoverage = rawMinCoverage !== undefined ? rawMinCoverage : 1;
+  const rawMinFamilyCoverage = ownValue(config, 'minFamilyCoverage');
   if (
     rawMinFamilyCoverage !== undefined &&
-    (!rawMinFamilyCoverage ||
-      typeof rawMinFamilyCoverage !== 'object' ||
-      Array.isArray(rawMinFamilyCoverage))
+    !isRecordSafe(rawMinFamilyCoverage)
   ) {
     throw new Error('Evaluation minFamilyCoverage must be an object.');
   }
   const minFamilyCoverage: Record<string, number> = Object.create(null);
   if (rawMinFamilyCoverage) {
-    for (const [family, floor] of Object.entries(rawMinFamilyCoverage)) {
+    const familyEntries = ownEntriesSafe(rawMinFamilyCoverage);
+    if (!familyEntries) {
+      throw new Error('Evaluation minFamilyCoverage must be an object.');
+    }
+    for (const [family, floor] of familyEntries) {
       if (
         typeof floor !== 'number' ||
         !(floor >= 0 && floor <= 1) ||
@@ -178,16 +229,14 @@ export async function evaluateReflexPolicyV1(
     Object.is(minCoverage, -0)
   )
     throw new Error('Evaluation minimum coverage must be between 0 and 1.');
-  const datasetSplitDigest = own(config, 'datasetSplitDigest')
-    ? config.datasetSplitDigest
-    : undefined;
+  const datasetSplitDigest = ownValue(config, 'datasetSplitDigest');
   if (
     datasetSplitDigest !== undefined &&
     (typeof datasetSplitDigest !== 'string' ||
       !/^sha256-[0-9a-f]{64}$/.test(datasetSplitDigest))
   )
     throw new Error('Evaluation datasetSplitDigest must be a SHA-256 digest.');
-  const rawPolicyId = own(config, 'policyId') ? config.policyId : undefined;
+  const rawPolicyId = ownValue(config, 'policyId');
   if (
     rawPolicyId !== undefined &&
     (typeof rawPolicyId !== 'string' || !rawPolicyId.trim())
@@ -195,70 +244,116 @@ export async function evaluateReflexPolicyV1(
     throw new Error('Evaluation policyId must be a non-empty string.');
   }
   const policyId = rawPolicyId ?? 'reflex-finite-policy-v1';
-  if (!Array.isArray(tasks)) {
-    throw new Error('Evaluation tasks require IDs and families.');
+  if (!isArraySafe(tasks)) {
+    throw new Error(
+      'Evaluation tasks require IDs and families. tasks must be an array.'
+    );
   }
-  for (let i = 0; i < tasks.length; i += 1) {
+  const tasksLength = arrayLengthSafe(tasks);
+  if (tasksLength === null) {
+    throw new Error(
+      'Evaluation tasks require IDs and families. tasks must be an array.'
+    );
+  }
+  const snappedTasks: ReflexEvaluationTaskV1[] = [];
+  for (let i = 0; i < tasksLength; i += 1) {
     if (!own(tasks, i)) {
-      throw new Error('Evaluation tasks require IDs and families.');
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}] must not be a sparse hole.`
+      );
     }
-    const task = tasks[i];
-    if (
-      !task ||
-      typeof task !== 'object' ||
-      Array.isArray(task) ||
-      !own(task, 'id') ||
-      typeof task.id !== 'string' ||
-      !task.id.trim() ||
-      !own(task, 'family') ||
-      typeof task.family !== 'string' ||
-      !task.family.trim() ||
-      !own(task, 'query') ||
-      typeof task.query !== 'string'
-    ) {
-      throw new Error('Evaluation tasks require IDs and families.');
+    const task = ownValue(tasks, i);
+    if (!isRecordSafe(task)) {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}] must be an object.`
+      );
     }
+    const taskId = ownValue(task, 'id');
+    if (typeof taskId !== 'string' || !taskId.trim()) {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].id must be a non-empty string.`
+      );
+    }
+    const taskFamily = ownValue(task, 'family');
+    if (typeof taskFamily !== 'string' || !taskFamily.trim()) {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].family must be a non-empty string.`
+      );
+    }
+    const taskQuery = ownValue(task, 'query');
+    if (typeof taskQuery !== 'string') {
+      throw new Error(
+        `Evaluation tasks require IDs and families. tasks[${i}].query must be a string.`
+      );
+    }
+    snappedTasks.push({ id: taskId, family: taskFamily, query: taskQuery });
   }
-  if (
-    !session ||
-    typeof session !== 'object' ||
-    Array.isArray(session) ||
-    !own(session, 'config') ||
-    !session.config ||
-    typeof session.config !== 'object' ||
-    Array.isArray(session.config) ||
-    !own(session.config, 'tokenizerId') ||
-    typeof session.config.tokenizerId !== 'string' ||
-    !session.config.tokenizerId.trim() ||
-    !own(session.config, 'maxInputTokens') ||
-    typeof session.config.maxInputTokens !== 'number' ||
-    !Number.isSafeInteger(session.config.maxInputTokens) ||
-    session.config.maxInputTokens < 0 ||
-    Object.is(session.config.maxInputTokens, -0) ||
-    !own(session, 'manifest') ||
-    !session.manifest ||
-    typeof session.manifest !== 'object' ||
-    Array.isArray(session.manifest) ||
-    !own(session.manifest, 'behaviorRoot') ||
-    typeof session.manifest.behaviorRoot !== 'string' ||
-    !session.manifest.behaviorRoot.trim()
-  ) {
-    throw new Error('Evaluation session is invalid.');
+  if (!isRecordSafe(session)) {
+    throw new Error(
+      'Evaluation session is invalid. session must be an object.'
+    );
   }
+  const sessionConfig = ownValue(session, 'config');
+  if (!isRecordSafe(sessionConfig)) {
+    throw new Error(
+      'Evaluation session is invalid. session.config must be an object.'
+    );
+  }
+  const tokenizerId = ownValue(sessionConfig, 'tokenizerId');
+  if (typeof tokenizerId !== 'string' || !tokenizerId.trim()) {
+    throw new Error(
+      'Evaluation session is invalid. session.config.tokenizerId must be a non-empty string.'
+    );
+  }
+  const maxInputTokens = ownValue(sessionConfig, 'maxInputTokens');
   if (
-    !model ||
-    typeof model !== 'object' ||
-    Array.isArray(model) ||
-    !own(model, 'modelId') ||
-    typeof model.modelId !== 'string' ||
-    !model.modelId.trim() ||
-    !own(model, 'revision') ||
-    typeof model.revision !== 'string' ||
-    !model.revision.trim() ||
-    typeof model.run !== 'function'
+    typeof maxInputTokens !== 'number' ||
+    !Number.isSafeInteger(maxInputTokens) ||
+    maxInputTokens < 0 ||
+    Object.is(maxInputTokens, -0)
   ) {
     throw new Error(
-      'Evaluation model must provide modelId, revision, and run.'
+      'Evaluation session is invalid. session.config.maxInputTokens must be a non-negative safe integer (not -0).'
+    );
+  }
+  const sessionManifest = ownValue(session, 'manifest');
+  if (!isRecordSafe(sessionManifest)) {
+    throw new Error(
+      'Evaluation session is invalid. session.manifest must be an object.'
+    );
+  }
+  const behaviorRoot = ownValue(sessionManifest, 'behaviorRoot');
+  if (typeof behaviorRoot !== 'string' || !behaviorRoot.trim()) {
+    throw new Error(
+      'Evaluation session is invalid. session.manifest.behaviorRoot must be a non-empty string.'
+    );
+  }
+  if (!isRecordSafe(model)) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model must be an object.'
+    );
+  }
+  const modelId = ownValue(model, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim()) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model.modelId must be a non-empty string.'
+    );
+  }
+  const revision = ownValue(model, 'revision');
+  if (typeof revision !== 'string' || !revision.trim()) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model.revision must be a non-empty string.'
+    );
+  }
+  let runFn: unknown;
+  try {
+    runFn = (model as Record<string, unknown>).run;
+  } catch {
+    runFn = undefined;
+  }
+  if (typeof runFn !== 'function') {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run. model.run must be a function.'
     );
   }
   const byFamily: ReflexEvaluationReportV1['byFamily'] = Object.create(null);
@@ -270,7 +365,7 @@ export async function evaluateReflexPolicyV1(
   let totalOutputTokens = 0;
   const latencies: number[] = [];
   let runningMeanLatency = 0;
-  for (const task of tasks) {
+  for (const task of snappedTasks) {
     const family = (byFamily[task.family] ??= {
       total: 0,
       answered: 0,
@@ -281,35 +376,31 @@ export async function evaluateReflexPolicyV1(
     const selection = selectReflexContextV1(session, task.query);
     if (selection.disposition !== 'ready') continue;
     const started = performance.now();
-    const result = await model.run({
+    const result = await (runFn as ReflexModelAdapterV1['run']).call(model, {
       taskId: task.id,
       query: task.query,
       context: selection.context,
       selectedAtomIds: selection.selectedAtomIds,
     });
     const elapsed = Math.max(0, performance.now() - started);
-    if (
-      !result ||
-      typeof result !== 'object' ||
-      Array.isArray(result) ||
-      !own(result, 'failure') ||
-      typeof result.failure !== 'boolean'
-    ) {
+    if (!isRecordSafe(result)) {
       throw new Error(
         `Model result for task ${task.id} must be an object with a boolean failure field.`
       );
     }
-    const policyViolation = own(result, 'policyViolation')
-      ? result.policyViolation
-      : undefined;
+    const failure = ownValue(result, 'failure');
+    if (typeof failure !== 'boolean') {
+      throw new Error(
+        `Model result for task ${task.id} must be an object with a boolean failure field.`
+      );
+    }
+    const policyViolation = ownValue(result, 'policyViolation');
     if (policyViolation !== undefined && typeof policyViolation !== 'boolean') {
       throw new Error(
         `Model result policyViolation for task ${task.id} must be a boolean.`
       );
     }
-    const outputTokens = own(result, 'outputTokens')
-      ? result.outputTokens
-      : undefined;
+    const outputTokens = ownValue(result, 'outputTokens');
     if (
       outputTokens !== undefined &&
       (typeof outputTokens !== 'number' ||
@@ -321,7 +412,7 @@ export async function evaluateReflexPolicyV1(
         `Model result outputTokens for task ${task.id} must be a non-negative safe integer.`
       );
     }
-    const latencyMs = own(result, 'latencyMs') ? result.latencyMs : undefined;
+    const latencyMs = ownValue(result, 'latencyMs');
     if (
       latencyMs !== undefined &&
       (typeof latencyMs !== 'number' ||
@@ -345,14 +436,14 @@ export async function evaluateReflexPolicyV1(
     runningMeanLatency +=
       (resolvedLatency - runningMeanLatency) / latencies.length;
     family.answered++;
-    const output = own(result, 'output') ? result.output : undefined;
+    const output = ownValue(result, 'output');
     const outputInvalid =
       output !== undefined &&
       !validateReflexOutputV1(output, { schema: selection.outputSchema }).valid;
     if (outputInvalid) {
       outputValidationFailures++;
     }
-    if (result.failure || outputInvalid) {
+    if (failure || outputInvalid) {
       failures++;
       family.failures++;
     }
@@ -364,7 +455,9 @@ export async function evaluateReflexPolicyV1(
   const upperFailureBound = answeredTasks
     ? clopperPearsonUpper(failures, answeredTasks, alpha)
     : null;
-  const coverage = tasks.length ? answeredTasks / tasks.length : 0;
+  const coverage = snappedTasks.length
+    ? answeredTasks / snappedTasks.length
+    : 0;
   const meanLatencyMs = latencies.length ? runningMeanLatency : null;
   const p95LatencyMs = latencies.length ? percentile(latencies, 0.95) : null;
   const policyDigest = digestDomain(
@@ -385,18 +478,18 @@ export async function evaluateReflexPolicyV1(
   );
   const profileBase = {
     schema: 'knolo.reflex.profile/v1' as const,
-    modelId: model.modelId,
-    revision: model.revision,
-    tokenizerId: session.config.tokenizerId,
+    modelId,
+    revision,
+    tokenizerId,
     renderer: 'reflex-renderer-v1',
-    behaviorRoot: session.manifest.behaviorRoot,
+    behaviorRoot,
     policyId,
     policyDigest,
     selectionPolicyDigest: computeReflexSelectionPolicyDigestV1(session),
     datasetSplitDigest: datasetSplitDigest ?? null,
     metricScale: REFLEX_PROFILE_SCALE_V1 as typeof REFLEX_PROFILE_SCALE_V1,
     metrics: {
-      totalTasks: tasks.length,
+      totalTasks: snappedTasks.length,
       answeredTasks,
       failures,
       policyViolations,
@@ -434,7 +527,7 @@ export async function evaluateReflexPolicyV1(
       ])
     ),
     contextBudget: {
-      maxInputTokens: session.config.maxInputTokens,
+      maxInputTokens,
       meanInputTokensMicros: answeredTasks
         ? fixedNearest(totalInputTokens / answeredTasks)
         : null,
@@ -461,9 +554,9 @@ export async function evaluateReflexPolicyV1(
   return {
     schema: 'knolo.reflex.evaluation/v1',
     profile,
-    totalTasks: tasks.length,
+    totalTasks: snappedTasks.length,
     answeredTasks,
-    abstainedTasks: tasks.length - answeredTasks,
+    abstainedTasks: snappedTasks.length - answeredTasks,
     failures,
     policyViolations,
     outputValidationFailures,
@@ -516,15 +609,28 @@ export function clopperPearsonUpper(
 ): number {
   if (
     typeof failures !== 'number' ||
-    typeof trials !== 'number' ||
     !Number.isSafeInteger(failures) ||
-    !Number.isSafeInteger(trials) ||
     Object.is(failures, -0) ||
-    Object.is(trials, -0) ||
-    failures < 0 ||
-    failures > trials
+    failures < 0
   ) {
-    throw new Error('Invalid binomial counts.');
+    throw new Error(
+      'Invalid binomial counts. failures must be a non-negative safe integer (not -0).'
+    );
+  }
+  if (
+    typeof trials !== 'number' ||
+    !Number.isSafeInteger(trials) ||
+    Object.is(trials, -0) ||
+    trials < 0
+  ) {
+    throw new Error(
+      'Invalid binomial counts. trials must be a non-negative safe integer (not -0).'
+    );
+  }
+  if (failures > trials) {
+    throw new Error(
+      `Invalid binomial counts. failures (${failures}) exceeds trials (${trials}).`
+    );
   }
   if (typeof alpha !== 'number' || !(alpha > 0 && alpha < 1))
     throw new Error('Alpha must be between 0 and 1.');
