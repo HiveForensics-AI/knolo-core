@@ -498,10 +498,15 @@ function matchesTextQuery(
   textQuery: KnowledgeTextQueryV1
 ): boolean {
   if (textQuery.terms.length === 0) return false;
-  const matched = termHits(decodedLower(object), textQuery.terms).matched;
-  return textQuery.mode === 'all'
-    ? matched === textQuery.terms.length
-    : matched > 0;
+  const text = decodedLower(object);
+  const all = textQuery.mode === 'all';
+  // Filtering only needs presence. Title and body scores count every hit.
+  for (const term of textQuery.terms) {
+    const found = wholeWordCount(text, term.text, 1) > 0;
+    if (all && !found) return false;
+    if (!all && found) return true;
+  }
+  return all;
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
@@ -515,9 +520,9 @@ function relevanceScore(
   const lines = raw.split(/\r?\n/u);
   const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
   return {
-    matched: termHits(raw, terms).matched,
-    title: termHits(title, terms).occurrences,
-    body: termHits(lines.slice(1).join('\n'), terms).occurrences,
+    matched: termHits(raw, terms, 1),
+    title: termHits(title, terms),
+    body: termHits(lines.slice(1).join('\n'), terms),
   };
 }
 
@@ -563,25 +568,23 @@ function pathSegment(object: KnowledgeObjectV1): string {
 
 function termHits(
   text: string,
-  terms: KnowledgeTextQueryTermV1[]
-): { matched: number; occurrences: number } {
-  let matched = 0;
-  let occurrences = 0;
+  terms: KnowledgeTextQueryTermV1[],
+  perTermLimit = Infinity
+): number {
+  let hits = 0;
   for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
-    if (count > 0) matched += 1;
-    occurrences += count;
+    hits += wholeWordCount(text, term.text, perTermLimit);
   }
-  return { matched, occurrences };
+  return hits;
 }
 
-function wholeWordCount(text: string, term: string): number {
+function wholeWordCount(text: string, term: string, limit: number): number {
   const needle = normalizeQueryText(term);
   const haystack = normalizeQueryText(text);
   if (!needle) return 0;
   let count = 0;
   let from = 0;
-  while (from <= haystack.length - needle.length) {
+  while (count < limit && from <= haystack.length - needle.length) {
     const index = haystack.indexOf(needle, from);
     if (index < 0) break;
     const before = index === 0 ? '' : (haystack[index - 1] ?? '');
