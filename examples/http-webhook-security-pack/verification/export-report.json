@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "license": "Apache-2.0",
+  "overrides": [],
+  "confirmations": [],
+  "images": [
+    {
+      "scope": "skills",
+      "sha256": "979c293cba4842d93bcf1b2b3d9082bc6531422a005c536a353a63308dd95262",
+      "stateRoot": "sha256-ad03f2321fff062cb4ad2c48655c56c377ba2980bb4d7446071f9cacaf0cb038",
+      "bytes": 26931,
+      "chunks": 20,
+      "path": "/workspace/bounties/knolo-core/examples/http-webhook-security-pack/verification/skills.v5"
+    }
+  ],
+  "findings": []
+}
