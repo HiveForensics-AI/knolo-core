@@ -13,6 +13,20 @@ export type KiteCode = (typeof KITE_CODES)[number];
 
 const KITE_CODE_SET = new Set<string>(KITE_CODES);
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function describeInvalidCode(code: unknown): string {
   if (typeof code === 'symbol') return code.toString();
   try {
@@ -53,18 +67,21 @@ export class KiteError extends Error {
     if (
       typeof message !== 'string' ||
       !message.trim() ||
-      message.includes('\0')
+      message.includes('\u0000') ||
+      hasLoneSurrogate(message)
     ) {
       throw new TypeError(
-        'KiteError message must be a non-empty string without NUL bytes.'
+        'KiteError message must be a non-empty string without NUL bytes or lone UTF-16 surrogates.'
       );
     }
     if (
       path !== undefined &&
-      (typeof path !== 'string' || path.includes('\0'))
+      (typeof path !== 'string' ||
+        path.includes('\u0000') ||
+        hasLoneSurrogate(path))
     ) {
       throw new TypeError(
-        'KiteError path must be a string without NUL bytes when provided.'
+        'KiteError path must be a string without NUL bytes or lone UTF-16 surrogates when provided.'
       );
     }
     super(message);
