@@ -169,27 +169,46 @@ export function createKnowledgeCapsuleV1(input: {
   image: KnowledgeImageV5;
   objectIds: readonly Digest[];
 }): KnowledgeCapsuleV1 {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    !input.image ||
-    typeof input.image !== 'object' ||
-    !Array.isArray(input.objectIds)
-  ) {
-    throw new Error('Malformed V5 exchange capsule input.');
+  if (!input || typeof input !== 'object') {
+    throw new Error(
+      'Malformed V5 exchange capsule input. Input must be an object with image and objectIds.'
+    );
   }
-  if (input.objectIds.length > MAX_SELECTED)
-    throw new Error('V5 exchange capsule selects at most 64 objects.');
-  const wanted = new Set(input.objectIds);
-  if (wanted.size !== input.objectIds.length)
-    throw new Error('V5 exchange capsule object id is repeated.');
+  if (!input.image || typeof input.image !== 'object') {
+    throw new Error(
+      'Malformed V5 exchange capsule input. image must be a mounted V5 knowledge image.'
+    );
+  }
+  if (!Array.isArray(input.objectIds)) {
+    throw new Error(
+      'Malformed V5 exchange capsule input. objectIds must be an array of digests.'
+    );
+  }
+  if (input.objectIds.length > MAX_SELECTED) {
+    throw new Error(
+      `V5 exchange capsule selects at most 64 objects. Received ${input.objectIds.length} objectIds.`
+    );
+  }
+  const wanted = new Set<Digest>();
+  for (let i = 0; i < input.objectIds.length; i += 1) {
+    const id = input.objectIds[i];
+    if (wanted.has(id)) {
+      throw new Error(
+        `V5 exchange capsule object id is repeated. objectIds[${i}] is duplicated.`
+      );
+    }
+    wanted.add(id);
+  }
   const byId = new Map(
     input.image.objects.map((object) => [object.id, object])
   );
   const objects = [...input.objectIds].sort(compareDigests).map((id) => {
     const object = byId.get(id);
-    if (!object)
-      throw new Error('V5 exchange capsule object is not in the image.');
+    if (!object) {
+      throw new Error(
+        `V5 exchange capsule object is not in the image. ${shownName(id, 'The requested object id')} was not found in image.objects.`
+      );
+    }
     return {
       id: object.id,
       kind: object.kind,
@@ -214,7 +233,9 @@ export function encodeKnowledgeCapsuleV1(
   capsule: KnowledgeCapsuleV1
 ): Uint8Array {
   if (!isPlainRecord(capsule)) {
-    throw new Error('Malformed V5 exchange capsule.');
+    throw new Error(
+      'Malformed V5 exchange capsule. Capsule must be a plain object.'
+    );
   }
   const snapshot = copyOwnRecord(
     capsule as unknown as Record<string, CborValue>
@@ -231,20 +252,28 @@ export function decodeKnowledgeCapsuleV1(
 ): KnowledgeCapsuleV1 {
   const copied = copyNonDetachedUint8Array(bytes);
   if (!copied) {
-    throw new Error('Malformed V5 exchange capsule bytes.');
+    throw new Error(
+      'Malformed V5 exchange capsule bytes. Input must be a non-detached Uint8Array.'
+    );
   }
-  const record = asRecord(decodeCanonicalCbor(copied));
-  assertKeys(record, CAPSULE_KEYS);
-  if (asNumber(record.version) !== 1)
-    throw new Error('Unsupported V5 exchange capsule version.');
-  if (record.kind !== 'exchange-capsule')
-    throw new Error('Malformed V5 exchange capsule kind.');
+  const record = asRecord(decodeCanonicalCbor(copied), 'capsule');
+  assertKeys(record, CAPSULE_KEYS, 'capsule');
+  if (asNumber(record.version, 'version') !== 1) {
+    throw new Error(
+      'Unsupported V5 exchange capsule version. version must be 1.'
+    );
+  }
+  if (record.kind !== 'exchange-capsule') {
+    throw new Error(
+      'Malformed V5 exchange capsule kind. kind must be "exchange-capsule".'
+    );
+  }
   return {
     version: 1,
     kind: 'exchange-capsule',
-    stateRoot: asDigest(record.stateRoot),
+    stateRoot: asDigest(record.stateRoot, 'stateRoot'),
     commit: asCommit(record.commit),
-    objectIds: asDigestList(record.objectIds),
+    objectIds: asDigestList(record.objectIds, 'objectIds'),
     objects: asObjects(record.objects),
   };
 }
@@ -254,57 +283,93 @@ export function verifyKnowledgeCapsuleV1(
   expectedStateRoot: Digest
 ): KnowledgeCapsuleV1 {
   if (!isPlainRecord(capsule)) {
-    throw new Error('Malformed V5 exchange capsule.');
+    throw new Error(
+      'Malformed V5 exchange capsule. Capsule must be a plain object.'
+    );
   }
   const record = copyOwnRecord(capsule as unknown as Record<string, CborValue>);
-  if (record.version !== 1 || record.kind !== 'exchange-capsule') {
-    throw new Error('Malformed V5 exchange capsule.');
+  if (record.version !== 1) {
+    throw new Error('Malformed V5 exchange capsule. version must be 1.');
   }
-  assertKeys(record, CAPSULE_KEYS);
-  if (!Array.isArray(record.objectIds))
-    throw new Error('Malformed V5 exchange capsule digest list.');
-  if (!Array.isArray(record.objects))
-    throw new Error('Malformed V5 exchange capsule objects.');
+  if (record.kind !== 'exchange-capsule') {
+    throw new Error(
+      'Malformed V5 exchange capsule. kind must be "exchange-capsule".'
+    );
+  }
+  assertKeys(record, CAPSULE_KEYS, 'capsule');
+  if (!Array.isArray(record.objectIds)) {
+    throw new Error(
+      'Malformed V5 exchange capsule digest list. objectIds must be an array.'
+    );
+  }
+  if (!Array.isArray(record.objects)) {
+    throw new Error(
+      'Malformed V5 exchange capsule objects. objects must be an array.'
+    );
+  }
   const objectCount = record.objects.length;
-  if (objectCount > MAX_SELECTED)
-    throw new Error('V5 exchange capsule selects at most 64 objects.');
-  const stateRoot = asDigest(record.stateRoot);
-  const expected = asDigest(expectedStateRoot);
+  if (objectCount > MAX_SELECTED) {
+    throw new Error(
+      `V5 exchange capsule selects at most 64 objects. Received ${objectCount} objects.`
+    );
+  }
+  const stateRoot = asDigest(record.stateRoot, 'stateRoot');
+  const expected = asDigest(expectedStateRoot, 'expectedStateRoot');
   const commit = asCommit(record.commit);
-  const objectIds = asDigestList(record.objectIds);
-  if (!isStrictlySorted(objectIds))
-    throw new Error('V5 exchange capsule object ids must be sorted.');
+  const objectIds = asDigestList(record.objectIds, 'objectIds');
+  const unsortedIndex = firstUnsortedIndex(objectIds);
+  if (unsortedIndex !== -1) {
+    throw new Error(
+      `V5 exchange capsule object ids must be sorted. objectIds[${unsortedIndex}] is out of order or duplicated.`
+    );
+  }
   const known = new Set(objectIds);
   const seenObjects = new Set<Digest>();
   const objects: KnowledgeCapsuleObjectV1[] = [];
   let previousObjectId: Digest | undefined;
   for (let i = 0; i < objectCount; i += 1) {
+    const objectPath = `objects[${i}]`;
     if (!Object.prototype.hasOwnProperty.call(record.objects, i)) {
-      throw new Error('Malformed V5 exchange capsule object.');
+      throw new Error(
+        `Malformed V5 exchange capsule object. ${objectPath} must not be a sparse hole.`
+      );
     }
     const rawObject = record.objects[i];
-    if (!isPlainRecord(rawObject))
-      throw new Error('Malformed V5 exchange capsule object.');
+    if (!isPlainRecord(rawObject)) {
+      throw new Error(
+        `Malformed V5 exchange capsule object. ${objectPath} must be a plain object.`
+      );
+    }
     const objectRecord = copyOwnRecord(
       rawObject as unknown as Record<string, CborValue>
     );
-    assertKeys(objectRecord, OBJECT_KEYS);
+    assertKeys(objectRecord, OBJECT_KEYS, objectPath);
     const kind = objectRecord.kind;
-    if (typeof kind !== 'string' || !KINDS.has(kind))
-      throw new Error('Malformed V5 exchange capsule object kind.');
+    if (typeof kind !== 'string' || !KINDS.has(kind)) {
+      throw new Error(
+        `Malformed V5 exchange capsule object kind. ${objectPath}.kind must be "source", "chunk", "claims", "agents", or "metadata".`
+      );
+    }
     const bytes = copyNonDetachedUint8Array(objectRecord.bytes);
     if (!bytes) {
-      throw new Error('Malformed V5 exchange capsule object bytes.');
+      throw new Error(
+        `Malformed V5 exchange capsule object bytes. ${objectPath}.bytes must be a non-detached Uint8Array.`
+      );
     }
-    const meta = asMeta(objectRecord.meta as CborValue);
-    const objectId = asDigest(objectRecord.id);
-    if (seenObjects.has(objectId))
-      throw new Error('V5 exchange capsule object id is repeated.');
+    const meta = asMeta(objectRecord.meta as CborValue, `${objectPath}.meta`);
+    const objectId = asDigest(objectRecord.id, `${objectPath}.id`);
+    if (seenObjects.has(objectId)) {
+      throw new Error(
+        `V5 exchange capsule object id is repeated. ${objectPath}.id is duplicated.`
+      );
+    }
     if (
       previousObjectId !== undefined &&
       compareDigests(previousObjectId, objectId) >= 0
     ) {
-      throw new Error('V5 exchange capsule objects must be sorted.');
+      throw new Error(
+        `V5 exchange capsule objects must be sorted. ${objectPath}.id is out of order.`
+      );
     }
     const object: KnowledgeCapsuleObjectV1 = {
       id: objectId,
@@ -313,19 +378,35 @@ export function verifyKnowledgeCapsuleV1(
       meta,
     };
     const id = knowledgeObjectIdV1(object);
-    if (id !== object.id)
-      throw new Error('V5 exchange capsule object id mismatch.');
-    if (!known.has(object.id))
-      throw new Error('V5 exchange capsule object is outside the id list.');
+    if (id !== object.id) {
+      throw new Error(
+        `V5 exchange capsule object id mismatch. ${objectPath}.id does not match the object digest.`
+      );
+    }
+    if (!known.has(object.id)) {
+      throw new Error(
+        `V5 exchange capsule object is outside the id list. ${objectPath}.id is not in objectIds.`
+      );
+    }
     seenObjects.add(object.id);
     previousObjectId = object.id;
     objects.push(object);
   }
-  if (knowledgeObjectRootV1(objectIds) !== commit.objectRoot)
-    throw new Error('V5 exchange capsule object root mismatch.');
+  if (knowledgeObjectRootV1(objectIds) !== commit.objectRoot) {
+    throw new Error(
+      'V5 exchange capsule object root mismatch. commit.objectRoot does not match objectIds.'
+    );
+  }
   const state = knowledgeCommitStateV1(commit);
-  if (state.stateRoot !== stateRoot || stateRoot !== expected) {
-    throw new Error('V5 exchange capsule state root mismatch.');
+  if (state.stateRoot !== stateRoot) {
+    throw new Error(
+      'V5 exchange capsule state root mismatch. stateRoot does not match commit.'
+    );
+  }
+  if (stateRoot !== expected) {
+    throw new Error(
+      'V5 exchange capsule state root mismatch. stateRoot does not match expectedStateRoot.'
+    );
   }
   return {
     version: 1,
@@ -368,59 +449,92 @@ function capsuleToCbor(capsule: KnowledgeCapsuleV1): CborValue {
 }
 
 function asCommit(value: CborValue | undefined): KnowledgeCommitV1 {
-  const record = copyOwnRecord(asRecord(value));
-  assertKeys(record, COMMIT_KEYS);
-  if (asNumber(record.version) !== 1)
-    throw new Error('Unsupported V5 exchange capsule commit version.');
-  const parents = asDigestList(record.parents);
-  if (new Set(parents).size !== parents.length)
-    throw new Error('Malformed V5 exchange capsule commit parents.');
+  const record = copyOwnRecord(asRecord(value, 'commit'));
+  assertKeys(record, COMMIT_KEYS, 'commit');
+  if (asNumber(record.version, 'commit.version') !== 1) {
+    throw new Error(
+      'Unsupported V5 exchange capsule commit version. commit.version must be 1.'
+    );
+  }
+  const parents = asDigestList(record.parents, 'commit.parents');
+  const seenParents = new Set<Digest>();
+  for (let i = 0; i < parents.length; i += 1) {
+    if (seenParents.has(parents[i])) {
+      throw new Error(
+        `Malformed V5 exchange capsule commit parents. commit.parents[${i}] is duplicated.`
+      );
+    }
+    seenParents.add(parents[i]);
+  }
   return {
     version: 1,
     parents,
-    transactionRoot: asDigest(record.transactionRoot),
-    objectRoot: asDigest(record.objectRoot),
-    eventRoot: asDigest(record.eventRoot),
-    views: asDigestRecord(record.views),
-    schemaRoot: asDigest(record.schemaRoot),
-    policyRoot: asDigest(record.policyRoot),
-    runtimeContract: asDigest(record.runtimeContract),
-    sequence: asPositive(record.sequence),
-    actor: asText(record.actor),
-    objectSegmentDigest: asDigest(record.objectSegmentDigest),
-    eventSegmentDigest: asDigest(record.eventSegmentDigest),
+    transactionRoot: asDigest(record.transactionRoot, 'commit.transactionRoot'),
+    objectRoot: asDigest(record.objectRoot, 'commit.objectRoot'),
+    eventRoot: asDigest(record.eventRoot, 'commit.eventRoot'),
+    views: asDigestRecord(record.views, 'commit.views'),
+    schemaRoot: asDigest(record.schemaRoot, 'commit.schemaRoot'),
+    policyRoot: asDigest(record.policyRoot, 'commit.policyRoot'),
+    runtimeContract: asDigest(record.runtimeContract, 'commit.runtimeContract'),
+    sequence: asPositive(record.sequence, 'commit.sequence'),
+    actor: asText(record.actor, 'commit.actor'),
+    objectSegmentDigest: asDigest(
+      record.objectSegmentDigest,
+      'commit.objectSegmentDigest'
+    ),
+    eventSegmentDigest: asDigest(
+      record.eventSegmentDigest,
+      'commit.eventSegmentDigest'
+    ),
   };
 }
 
 function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
-  if (!Array.isArray(value))
-    throw new Error('Malformed V5 exchange capsule objects.');
+  if (!Array.isArray(value)) {
+    throw new Error(
+      'Malformed V5 exchange capsule objects. objects must be an array.'
+    );
+  }
   const out: KnowledgeCapsuleObjectV1[] = [];
   for (let i = 0; i < value.length; i += 1) {
-    const record = asRecord(value[i]);
-    assertKeys(record, OBJECT_KEYS);
-    const kind = asText(record.kind);
-    if (!KINDS.has(kind))
-      throw new Error('Malformed V5 exchange capsule object kind.');
+    const objectPath = `objects[${i}]`;
+    const record = asRecord(value[i], objectPath);
+    assertKeys(record, OBJECT_KEYS, objectPath);
+    const kind = asText(record.kind, `${objectPath}.kind`);
+    if (!KINDS.has(kind)) {
+      throw new Error(
+        `Malformed V5 exchange capsule object kind. ${objectPath}.kind must be "source", "chunk", "claims", "agents", or "metadata".`
+      );
+    }
     const copiedBytes = copyNonDetachedUint8Array(record.bytes);
-    if (!copiedBytes)
-      throw new Error('Malformed V5 exchange capsule object bytes.');
+    if (!copiedBytes) {
+      throw new Error(
+        `Malformed V5 exchange capsule object bytes. ${objectPath}.bytes must be a non-detached Uint8Array.`
+      );
+    }
     out.push({
-      id: asDigest(record.id),
+      id: asDigest(record.id, `${objectPath}.id`),
       kind: kind as KnowledgeObjectV1['kind'],
       bytes: copiedBytes,
-      meta: asMeta(record.meta),
+      meta: asMeta(record.meta, `${objectPath}.meta`),
     });
   }
   return out;
 }
 
-function asMeta(value: CborValue | undefined): Record<string, unknown> {
-  const record = asRecord(value);
-  return snapshotCborValue(record, 1) as Record<string, unknown>;
+function asMeta(
+  value: CborValue | undefined,
+  path: string
+): Record<string, unknown> {
+  const record = asRecord(value, path);
+  return snapshotCborValue(record, 1, path) as Record<string, unknown>;
 }
 
-function snapshotCborValue(value: unknown, depth: number): CborValue {
+function snapshotCborValue(
+  value: unknown,
+  depth: number,
+  path: string
+): CborValue {
   if (
     value === null ||
     typeof value === 'boolean' ||
@@ -431,47 +545,59 @@ function snapshotCborValue(value: unknown, depth: number): CborValue {
   if (isRealUint8Array(value)) {
     const copied = copyNonDetachedUint8Array(value);
     if (!copied) {
-      throw new Error('Malformed V5 exchange capsule metadata.');
+      throw new Error(
+        `Malformed V5 exchange capsule metadata. ${path} must not be a detached Uint8Array.`
+      );
     }
     return copied;
   }
   if (typeof value === 'number') {
     if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
-      throw new Error('Malformed V5 exchange capsule metadata.');
+      throw new Error(
+        `Malformed V5 exchange capsule metadata. ${path} must be a safe integer (not -0).`
+      );
     }
     return value;
   }
   if (typeof value === 'bigint') {
     const magnitude = value >= 0n ? value : -1n - value;
     if (magnitude > 0xffffffffffffffffn) {
-      throw new Error('Malformed V5 exchange capsule metadata.');
+      throw new Error(
+        `Malformed V5 exchange capsule metadata. ${path} bigint exceeds the 64-bit CBOR range.`
+      );
     }
     return value;
   }
   if (Array.isArray(value)) {
     if (depth > V5_MAX_CBOR_DEPTH) {
-      throw new Error('V5 CBOR nesting exceeds the limit.');
+      throw new Error(
+        `V5 CBOR nesting exceeds the limit. ${path} exceeds depth ${V5_MAX_CBOR_DEPTH}.`
+      );
     }
     const len = value.length;
     const out: CborValue[] = [];
     for (let i = 0; i < len; i += 1) {
       if (!Object.prototype.hasOwnProperty.call(value, i)) {
-        throw new Error('Malformed V5 exchange capsule metadata.');
+        throw new Error(
+          `Malformed V5 exchange capsule metadata. ${path}[${i}] must not be a sparse hole.`
+        );
       }
-      out.push(snapshotCborValue(value[i], depth + 1));
+      out.push(snapshotCborValue(value[i], depth + 1, `${path}[${i}]`));
     }
     return out;
   }
   if (isPlainRecord(value)) {
     if (depth > V5_MAX_CBOR_DEPTH) {
-      throw new Error('V5 CBOR nesting exceeds the limit.');
+      throw new Error(
+        `V5 CBOR nesting exceeds the limit. ${path} exceeds depth ${V5_MAX_CBOR_DEPTH}.`
+      );
     }
     const out: Record<string, CborValue> = {};
     const keys = Object.keys(value);
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i];
       Object.defineProperty(out, key, {
-        value: snapshotCborValue(value[key], depth + 1),
+        value: snapshotCborValue(value[key], depth + 1, childPath(path, key)),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -479,15 +605,20 @@ function snapshotCborValue(value: unknown, depth: number): CborValue {
     }
     return out;
   }
-  throw new Error('Malformed V5 exchange capsule metadata.');
+  throw new Error(
+    `Malformed V5 exchange capsule metadata. ${path} must be a CBOR-compatible value.`
+  );
 }
 
-function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
-  const record = asRecord(value);
+function asDigestRecord(
+  value: CborValue | undefined,
+  path: string
+): Record<string, Digest> {
+  const record = asRecord(value, path);
   const views: Record<string, Digest> = {};
   for (const [key, entry] of Object.entries(record)) {
     Object.defineProperty(views, key, {
-      value: asDigest(entry),
+      value: asDigest(entry, childPath(path, key)),
       enumerable: true,
       writable: true,
       configurable: true,
@@ -496,46 +627,70 @@ function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
   return views;
 }
 
-function asDigestList(value: CborValue | undefined): Digest[] {
-  if (!Array.isArray(value))
-    throw new Error('Malformed V5 exchange capsule digest list.');
+function asDigestList(
+  value: CborValue | undefined,
+  path: string
+): Digest[] {
+  if (!Array.isArray(value)) {
+    throw new Error(
+      `Malformed V5 exchange capsule digest list. ${path} must be an array.`
+    );
+  }
   const len = value.length;
   const out: Digest[] = [];
   for (let i = 0; i < len; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(value, i)) {
-      throw new Error('Malformed V5 exchange capsule text.');
+      throw new Error(
+        `Malformed V5 exchange capsule text. ${path}[${i}] must not be a sparse hole.`
+      );
     }
-    out.push(asDigest(value[i]));
+    out.push(asDigest(value[i], `${path}[${i}]`));
   }
   return out;
 }
 
-function asDigest(value: CborValue | undefined): Digest {
-  const text = asText(value);
-  digestBytes(text);
+function asDigest(value: CborValue | undefined, path: string): Digest {
+  const text = asText(value, path);
+  try {
+    digestBytes(text);
+  } catch {
+    throw new Error(
+      `Invalid digest: ${shownName(text, '(unprintable)')}. ${path} must be a sha256 digest.`
+    );
+  }
   return text;
 }
 
-function asText(value: CborValue | undefined): string {
-  if (typeof value !== 'string' || !value)
-    throw new Error('Malformed V5 exchange capsule text.');
+function asText(value: CborValue | undefined, path: string): string {
+  if (typeof value !== 'string' || !value) {
+    throw new Error(
+      `Malformed V5 exchange capsule text. ${path} must be a non-empty string.`
+    );
+  }
   return value;
 }
 
-function asPositive(value: CborValue | undefined): number {
-  const number = asNumber(value);
-  if (number < 1) throw new Error('Malformed V5 exchange capsule integer.');
+function asPositive(value: CborValue | undefined, path: string): number {
+  const number = asNumber(value, path);
+  if (number < 1) {
+    throw new Error(
+      `Malformed V5 exchange capsule integer. ${path} must be at least 1.`
+    );
+  }
   return number;
 }
 
-function asNumber(value: CborValue | undefined): number {
+function asNumber(value: CborValue | undefined, path: string): number {
   const number = typeof value === 'bigint' ? Number(value) : value;
   if (
     typeof number !== 'number' ||
     !Number.isSafeInteger(number) ||
     Object.is(number, -0)
-  )
-    throw new Error('Malformed V5 exchange capsule integer.');
+  ) {
+    throw new Error(
+      `Malformed V5 exchange capsule integer. ${path} must be a safe integer (not -0).`
+    );
+  }
   return number;
 }
 
@@ -653,32 +808,60 @@ function copyOwnRecord(
   return copy;
 }
 
-function asRecord(value: CborValue | undefined): Record<string, CborValue> {
+function asRecord(
+  value: CborValue | undefined,
+  path: string
+): Record<string, CborValue> {
   if (!isPlainRecord(value)) {
-    throw new Error('Malformed V5 exchange capsule map.');
+    throw new Error(
+      `Malformed V5 exchange capsule map. ${path} must be a plain object.`
+    );
   }
   return value;
 }
 
-function assertKeys(record: Record<string, CborValue>, keys: string[]): void {
+function assertKeys(
+  record: Record<string, CborValue>,
+  keys: string[],
+  label: string
+): void {
   const allowed = new Set(keys);
   const present = Object.keys(record);
-  if (
-    present.length !== keys.length ||
-    keys.some((key) => !Object.prototype.hasOwnProperty.call(record, key)) ||
-    present.some((key) => !allowed.has(key))
-  ) {
-    throw new Error('Malformed V5 exchange capsule fields.');
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      throw new Error(
+        `Malformed V5 exchange capsule fields. ${label} is missing "${key}".`
+      );
+    }
   }
+  for (const key of present) {
+    if (!allowed.has(key)) {
+      throw new Error(
+        `Malformed V5 exchange capsule fields. ${label} has unexpected field "${shownName(key, '(unprintable)')}".`
+      );
+    }
+  }
+}
+
+function childPath(base: string, key: string): string {
+  return /^[A-Za-z_$][\w$]{0,63}$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key.slice(0, 64))}]`;
+}
+
+function shownName(name: unknown, fallback: string): string {
+  return typeof name === 'string' && /^[\w@.:/+-]{1,100}$/.test(name)
+    ? name
+    : fallback;
 }
 
 function compareDigests(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function isStrictlySorted(ids: readonly string[]): boolean {
+function firstUnsortedIndex(ids: readonly string[]): number {
   for (let i = 1; i < ids.length; i += 1) {
-    if (compareDigests(ids[i - 1], ids[i]) >= 0) return false;
+    if (compareDigests(ids[i - 1], ids[i]) >= 0) return i;
   }
-  return true;
+  return -1;
 }
