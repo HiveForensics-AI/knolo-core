@@ -484,6 +484,15 @@ function slotsFor(
   );
 }
 
+function passesFloor(
+  covered: number,
+  required: number,
+  micros: number
+): boolean {
+  if (required === 0) return true;
+  return BigInt(covered) * 1_000_000n >= BigInt(micros) * BigInt(required);
+}
+
 function slotFor(
   frontier: Frontier,
   plan: Plan,
@@ -493,29 +502,34 @@ function slotFor(
 ): KarCoverageSlot {
   const required = plan.requirements[frontier];
   const floor = floorMicros(plan.floors[frontier]) ?? 0;
-  // An empty requirements-mode list demands nothing, whatever the floor string says.
+  // A zero floor demands nothing in any mode; an empty requirements list
+  // demands nothing in requirements mode, whatever the floor string says.
   if (
-    required.length === 0 &&
-    (floor === 0 || plan.coverageMode === 'requirements')
+    floor === 0 ||
+    (plan.coverageMode === 'requirements' && required.length === 0)
   ) {
     return { frontier, slot: 'not-required', unadmittedTokens: [] };
   }
   if (disposition === 'met')
     return { frontier, slot: 'met', unadmittedTokens: [] };
-  const unadmittedTokens = missingTokens(
-    required,
-    admittedTokens(admissions, frontier)
-  );
-  if (required.length === 0) {
+  if (plan.coverageMode === 'nonempty') {
     const applicable = admissions.some(
       (admission) =>
         admission.frontier === frontier && admission.applicable === true
     );
-    if (!applicable)
+    if (!passesFloor(applicable ? 1 : 0, 1, floor))
       return { frontier, slot: 'unadmitted', unadmittedTokens: [] };
-    return { frontier, slot: 'admitted-but-uncovered', unadmittedTokens: [] };
+    if (disposition === 'gap' || status === 'SEARCH_BOUND_EXCEEDED') {
+      return { frontier, slot: 'admitted-but-uncovered', unadmittedTokens: [] };
+    }
+    return { frontier, slot: 'not-evaluated', unadmittedTokens: [] };
   }
-  if (unadmittedTokens.length > 0)
+  const admitted = admittedTokens(admissions, frontier);
+  const unadmittedTokens = missingTokens(required, admitted);
+  const admittedRequired = required.filter((token) =>
+    admitted.has(token)
+  ).length;
+  if (!passesFloor(admittedRequired, required.length, floor))
     return { frontier, slot: 'unadmitted', unadmittedTokens };
   if (disposition === 'gap' || status === 'SEARCH_BOUND_EXCEEDED') {
     return { frontier, slot: 'admitted-but-uncovered', unadmittedTokens: [] };
