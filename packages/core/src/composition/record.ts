@@ -184,6 +184,7 @@ type VerifyContext = {
   members?: CachedMap;
   memberMaterials: Record<string, CachedMap>;
   nested?: CachedMap;
+  verifiedNested: Map<string, number>;
 };
 
 function getMemberMaterial(context: VerifyContext, alias: string, raw: unknown): CachedMap {
@@ -510,8 +511,9 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
       members: normalizedOptions.members ? createCachedMap(normalizedOptions.members) : undefined,
       memberMaterials: Object.create(null),
       nested: normalizedOptions.nested ? createCachedMap(normalizedOptions.nested) : undefined,
+      verifiedNested: new Map(),
     };
-    const statuses = walk(
+    const { statuses } = walk(
       parsed,
       [],
       new Set(),
@@ -1226,7 +1228,7 @@ function walk(
   seen: Set<CompositionRecord>,
   context: VerifyContext,
   requireMaterial: boolean,
-): CompositionMemberStatus[] {
+): { statuses: CompositionMemberStatus[]; height: number } {
   if (stack.length >= COMPOSITION_MAX_DEPTH) {
     throw new CompositionError('COMPOSITION_DEPTH_EXCEEDED', 'Composition nesting is deeper than 8.', 'members');
   }
@@ -1240,17 +1242,33 @@ function walk(
   }
   const next = stack.concat(record.compositionRoot);
   const statuses: CompositionMemberStatus[] = [];
+  let maxChildHeight = 0;
   for (const member of record.members) {
     const suppliedEntry = context.members ? readCachedEntry(context.members, member.alias) : undefined;
     if (suppliedEntry && suppliedEntry.present && suppliedEntry.value !== undefined) {
       const material = getMemberMaterial(context, member.alias, suppliedEntry.value);
-      checkMemberMaterial(member, material, record, context, next, seen);
+      const childHeight = checkMemberMaterial(member, material, record, context, next, seen);
+      if (childHeight > maxChildHeight) maxChildHeight = childHeight;
       statuses.push({ alias: member.alias, status: 'material' });
     } else if (requireMaterial || (member.kind === 'excerpt' && member.inclusion === 'included')) {
       throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
     } else if (member.kind === 'composition' && context.nested) {
       const nestedEntry = readCachedEntry(context.nested, member.compositionRoot);
       if (nestedEntry.present && nestedEntry.value !== undefined) {
+        if (next.includes(member.compositionRoot)) {
+          throw new CompositionError('COMPOSITION_CYCLE', 'Composition records form a cycle.', member.alias);
+        }
+        const childRequireMaterial = context.options.requireMaterial === true;
+        const cacheKey = `${member.compositionRoot}\0${childRequireMaterial ? '1' : '0'}`;
+        const cachedHeight = context.verifiedNested.get(cacheKey);
+        if (cachedHeight !== undefined) {
+          if (next.length + cachedHeight > COMPOSITION_MAX_DEPTH) {
+            throw new CompositionError('COMPOSITION_DEPTH_EXCEEDED', 'Composition nesting is deeper than 8.', 'members');
+          }
+          if (cachedHeight > maxChildHeight) maxChildHeight = cachedHeight;
+          statuses.push({ alias: member.alias, status: 'material' });
+          continue;
+        }
         if (!isPlainObject(nestedEntry.value)) {
           throw new CompositionError('COMPOSITION_INVALID', `Nested supply for ${member.alias} must be an object.`, member.alias);
         }
@@ -1261,7 +1279,7 @@ function walk(
         }
         const childHostBytesEntry = readCachedEntry(supplyCache, 'hostBytes');
         const childRecordEntry = readCachedEntry(supplyCache, 'record');
-        checkNested(
+        const childHeight = checkNested(
           member,
           childRecordEntry.present ? childRecordEntry.value : undefined,
           {
@@ -1282,10 +1300,13 @@ function walk(
                 : undefined,
             memberMaterials: Object.create(null),
             nested: context.nested,
+            verifiedNested: context.verifiedNested,
           },
           next,
           seen,
         );
+        context.verifiedNested.set(cacheKey, childHeight);
+        if (childHeight > maxChildHeight) maxChildHeight = childHeight;
         statuses.push({ alias: member.alias, status: 'material' });
       } else {
         statuses.push({ alias: member.alias, status: 'digest-bound' });
@@ -1295,7 +1316,7 @@ function walk(
     }
   }
   seen.delete(record);
-  return statuses;
+  return { statuses, height: 1 + maxChildHeight };
 }
 
 function checkHostBytes(host: CompositionHost, bytes: Uint8Array): void {
@@ -1313,7 +1334,7 @@ function checkMemberMaterial(
   context: VerifyContext,
   stack: string[],
   seen: Set<CompositionRecord>,
-): void {
+): number {
   if (member.kind === 'excerpt') {
     const excerptEntry = readCachedEntry(material, 'excerpt');
     if (!excerptEntry.present) {
@@ -1343,7 +1364,7 @@ function checkMemberMaterial(
     if (verdict.excerptRoot !== member.excerptRoot) {
       throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerptRoot does not match.`, member.alias);
     }
-    return;
+    return 0;
   }
   if (member.kind !== 'domain-pack' && member.kind !== 'composition') {
     const bytes = readCachedBytes(material, 'bytes', member.alias);
@@ -1353,14 +1374,14 @@ function checkMemberMaterial(
         if (fileSha256(bytes) !== member.sha256 || image.stateRoot !== member.stateRoot || image.commit.objectRoot !== member.objectRoot || image.commitDigest !== member.commitDigest) {
           throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} image does not match the record.`, member.alias);
         }
-        return;
+        return 0;
       }
       if (member.kind === 'v4-pack') {
         const inspected = inspectV4(bytes, member.alias);
         if (fileSha256(bytes) !== member.sha256 || inspected.packDigest !== member.packDigest || inspected.manifestDigest !== member.manifestDigest) {
           throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} pack does not match the record.`, member.alias);
         }
-        return;
+        return 0;
       }
       if (member.kind === 'kar-sidecar') {
         if (fileSha256(bytes) !== member.sha256) {
@@ -1387,7 +1408,7 @@ function checkMemberMaterial(
         ) {
           throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} is not bound to its image.`, member.alias);
         }
-        return;
+        return 0;
       }
     }
   }
@@ -1412,7 +1433,7 @@ function checkMemberMaterial(
       ) {
         throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} domain pack identity does not match.`, member.alias);
       }
-      return;
+      return 0;
     }
   }
   if (member.kind === 'composition') {
@@ -1423,7 +1444,7 @@ function checkMemberMaterial(
         throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
       }
       const childHostBytesEntry = readCachedEntry(material, 'hostBytes');
-      checkNested(
+      return checkNested(
         member,
         recordEntry.value,
         {
@@ -1444,11 +1465,11 @@ function checkMemberMaterial(
               : undefined,
           memberMaterials: Object.create(null),
           nested: context.nested,
+          verifiedNested: context.verifiedNested,
         },
         stack,
         seen,
       );
-      return;
     }
   }
   throw new CompositionError('COMPOSITION_INVALID', `Material for ${member.alias} does not match its kind.`, member.alias);
@@ -1460,7 +1481,7 @@ function checkNested(
   context: VerifyContext,
   stack: string[],
   seen: Set<CompositionRecord>,
-): void {
+): number {
   if (stack.includes(member.compositionRoot)) {
     throw new CompositionError('COMPOSITION_CYCLE', 'Composition records form a cycle.', member.alias);
   }
@@ -1471,7 +1492,7 @@ function checkNested(
   if (child.compositionRoot !== member.compositionRoot || compositionRootOf(child) !== member.compositionRoot) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} nested compositionRoot does not match.`, member.alias);
   }
-  walk(child, stack, seen, context, context.options.requireMaterial === true || child.availability === 'material');
+  return walk(child, stack, seen, context, context.options.requireMaterial === true || child.availability === 'material').height;
 }
 
 function sidecarImageBytes(member: KarMember, record: CompositionRecord, context: VerifyContext): Uint8Array | undefined {
