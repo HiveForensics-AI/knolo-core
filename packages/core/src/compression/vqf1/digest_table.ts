@@ -35,9 +35,27 @@ export class VqfDigestTable {
     digests: Iterable<string>,
     options: VqfTableLimits = {}
   ): VqfDigestTable {
+    if (
+      digests === null ||
+      digests === undefined ||
+      typeof digests === 'string' ||
+      typeof (digests as { [Symbol.iterator]?: unknown })[Symbol.iterator] !==
+        'function'
+    ) {
+      throw new TypeError('Expected iterable of VQF SHA-256 digests.');
+    }
     const limits = tableLimits(options);
     const unique = new Map<string, Uint8Array>();
     let count = 0;
+    if (Array.isArray(digests)) {
+      for (let i = 0; i < digests.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(digests, i)) {
+          throw new TypeError(
+            'VQF digest array must not contain sparse holes.'
+          );
+        }
+      }
+    }
     for (const digest of digests) {
       if (++count > limits.maxEntries)
         throw new RangeError('VQF digest input exceeds the entry limit.');
