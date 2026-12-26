@@ -22,9 +22,24 @@ export function rerankCandidates(params: {
 
   const lexNorm = minMax(head.map((h) => h.score));
   const semRaw: number[] = [];
+  const sidecarBlocks = params.sidecar.blocks;
+  // Index sidecar blocks once so reranking stays O(B + H) instead of O(B * H),
+  // keeping the first matching entry to match Array.prototype.find semantics.
+  let blocksById: Map<number, SemanticSidecar['blocks'][number]> | undefined;
+  if (head.length > 1 && sidecarBlocks.length > 1) {
+    blocksById = new Map();
+    for (const block of sidecarBlocks) {
+      if (!blocksById.has(block.blockId)) blocksById.set(block.blockId, block);
+    }
+  }
+  let zeroVec: Float32Array | undefined;
   for (const item of head) {
-    const rec = params.sidecar.blocks.find((b) => b.blockId === item.blockId);
-    const vec = rec ? Float32Array.from(rec.vector) : new Float32Array(q.length);
+    const rec = blocksById
+      ? blocksById.get(item.blockId)
+      : sidecarBlocks.find((b) => b.blockId === item.blockId);
+    const vec = rec
+      ? Float32Array.from(rec.vector)
+      : (zeroVec ??= new Float32Array(q.length));
     semRaw.push(cosineSimilarity(q, vec));
   }
   const semNorm = minMax(semRaw);
