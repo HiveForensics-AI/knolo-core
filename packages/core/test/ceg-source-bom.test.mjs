@@ -78,12 +78,15 @@ test('only one leading mark is dropped, and only for JSON', () => {
 });
 
 test('the source size limit still counts the byte order mark', () => {
+  const bomBytes = new TextEncoder().encode(BOM).byteLength;
+  assert.equal(bomBytes, 3);
   for (const body of ['{"a":1}', 'a: 1\n']) {
-    const maxSourceBytes = body.length;
+    const maxSourceBytes = new TextEncoder().encode(body).byteLength;
     assert.equal(parseAuthoringDocument(body, { maxSourceBytes }).ok, true);
     assert.equal(parseError(parseAuthoringDocument(body + ' ', { maxSourceBytes })), 'CEG_LIMIT_EXCEEDED');
     assert.equal(parseError(parseAuthoringDocument(BOM + body, { maxSourceBytes })), 'CEG_LIMIT_EXCEEDED');
-    assert.equal(parseAuthoringDocument(BOM + body, { maxSourceBytes: maxSourceBytes + 1 }).ok, true);
-    assert.equal(parseError(parseAuthoringDocument(BOM + body + ' ', { maxSourceBytes: maxSourceBytes + 1 })), 'CEG_LIMIT_EXCEEDED');
+    assert.equal(parseError(parseAuthoringDocument(BOM + body, { maxSourceBytes: maxSourceBytes + bomBytes - 1 })), 'CEG_LIMIT_EXCEEDED');
+    assert.equal(parseAuthoringDocument(BOM + body, { maxSourceBytes: maxSourceBytes + bomBytes }).ok, true);
+    assert.equal(parseError(parseAuthoringDocument(BOM + body + ' ', { maxSourceBytes: maxSourceBytes + bomBytes })), 'CEG_LIMIT_EXCEEDED');
   }
 });
