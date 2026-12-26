@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +9,12 @@ mkdirSync(target, { recursive: true });
 const names = readdirSync(source)
   .filter((name) => name.endsWith('.schema.json'))
   .sort();
-for (const name of names)
-  copyFileSync(path.join(source, name), path.join(target, name));
+if (names.length === 0) {
+  throw new Error(`No composition schema files found in ${source}`);
+}
+for (const name of names) {
+  const srcFile = path.join(source, name);
+  JSON.parse(readFileSync(srcFile, 'utf8'));
+  copyFileSync(srcFile, path.join(target, name));
+}
 console.log(`Copied ${names.length} composition schemas into dist/schemas/composition.`);
