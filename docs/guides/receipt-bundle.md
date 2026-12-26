@@ -71,6 +71,23 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+### Pipe a bundle
+
+To check an export without saving an intermediate file, omit `--out` on
+the single-receipt export and pipe its output to `verify` or `cite`.
+
+```bash
+knolo receipt export qr_0123456789abcdef01234567 --config knolo-mcp.json \
+  | knolo receipt verify --stdin --pack ./skills.v5
+knolo receipt cite --stdin --pack ./skills.v5 < refund.receipt.json
+```
+
+Use either a bundle path or `--stdin`. The stream must contain one UTF-8
+JSON bundle (up to 32 MiB) and end at EOF. A batch manifest is a different
+format. The citation's `bundleSha256` covers the bytes received, including
+any byte order mark and trailing newline. Use a byte-preserving pipe or
+redirect when comparing a citation with one made from a file.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
