@@ -101,6 +101,7 @@ export function resolveEvidenceSelector(
   }
   const len = rawObjects.length;
   const matches: Array<{ id: string; text: string }> = [];
+  const differs = quickMismatch(selector);
   for (let i = 0; i < len; i += 1) {
     if (rawObjects.length !== len) {
       return {
@@ -136,7 +137,7 @@ export function resolveEvidenceSelector(
         ),
       };
     }
-    if (selectorMatches(selector, object)) {
+    if (!differs(object) && selectorMatches(selector, object)) {
       if (!isPlainRecord(object)) {
         return {
           ok: false,
@@ -379,6 +380,60 @@ const ALLOWED_SELECTOR_KEYS = new Set([
   'meta',
 ]);
 const SELECTOR_STRATEGIES = ['objectId', 'source', 'locator', 'meta'] as const;
+const QUICK_FIELDS = [
+  ['objectId', 'id'],
+  ['source', 'source'],
+  ['locator', 'locator'],
+] as const;
+
+/**
+ * Compares one string of the selector first. That is much cheaper than the
+ * plain-record checks in selectorMatches(), and nearly every object differs.
+ * It only says "differs" where selectorMatches() returns false.
+ */
+function quickMismatch(
+  selector: CegEvidenceSelector
+): (object: unknown) => boolean {
+  let wanted: ReturnType<typeof quickValue> = null;
+  try {
+    wanted = quickValue(selector);
+  } catch {
+    // A Proxy that throws. selectorMatches() decides.
+  }
+  if (!wanted) return () => false;
+  const { field, metaKey, value } = wanted;
+  return (object) => {
+    try {
+      const record = object as Record<string, unknown>;
+      const actual =
+        metaKey === undefined
+          ? record[field]
+          : (record.meta as Record<string, unknown>)[metaKey];
+      return actual !== value;
+    } catch {
+      return false;
+    }
+  };
+}
+
+function quickValue(
+  selector: unknown
+): { field: string; metaKey?: string; value: string } | null {
+  if (!isPlainRecord(selector)) return null;
+  for (const [key, field] of QUICK_FIELDS) {
+    const value = Object.getOwnPropertyDescriptor(selector, key)?.value;
+    if (typeof value === 'string') return { field, value };
+  }
+  const meta = Object.getOwnPropertyDescriptor(selector, 'meta')?.value;
+  if (!isPlainRecord(meta)) return null;
+  const [key] = Object.keys(meta);
+  const value =
+    key && (Object.getOwnPropertyDescriptor(meta, key)?.value as unknown);
+  if (typeof value !== 'string') return null;
+  return key === 'kind'
+    ? { field: 'kind', value }
+    : { field: 'meta', metaKey: key, value };
+}
 
 function selectorMatches(
   selector: CegEvidenceSelector,
