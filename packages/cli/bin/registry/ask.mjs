@@ -14,8 +14,28 @@ export const ASK_SYSTEM_PROMPT =
   'Answer only from the excerpts and any skill instructions in the prompt. Cite each knowledge claim with publisher/slug@version and the object id. Cite a skill as publisher/name. Do not use outside knowledge.';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function ownField(obj, key) {
+  return obj && typeof obj === 'object' && HAS_OWN.call(obj, key) ? obj[key] : undefined;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  try { Date.prototype.getTime.call(value); return false; } catch {}
+  try { RegExp.prototype.exec.call(value, ''); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value); return false; } catch {}
+  return true;
+}
 
 export function excerptDigest(excerpt) {
+  if (typeof excerpt !== 'string') {
+    throw new TypeError('Excerpt must be a string.');
+  }
   return createHash('sha256').update(excerpt, 'utf8').digest('hex');
 }
 
@@ -138,53 +158,70 @@ async function hubToken(registry, { env, homeDir }) {
 }
 
 function asHit(value) {
-  if (!value || typeof value !== 'object') return null;
-  const hit = value;
-  if (typeof hit.publisher !== 'string' || !hit.publisher.trim()) return null;
-  if (typeof hit.slug !== 'string' || !hit.slug.trim()) return null;
-  if (typeof hit.version !== 'string' || !hit.version.trim()) return null;
-  if (typeof hit.objectId !== 'string' || !hit.objectId.trim()) return null;
-  if (typeof hit.excerpt !== 'string' || !hit.excerpt) return null;
-  if (typeof hit.excerptSha256 !== 'string' || !SHA256_HEX.test(hit.excerptSha256.toLowerCase())) {
+  if (!isPlainObject(value)) return null;
+  const publisher = ownField(value, 'publisher');
+  const slug = ownField(value, 'slug');
+  const version = ownField(value, 'version');
+  const objectId = ownField(value, 'objectId');
+  const excerpt = ownField(value, 'excerpt');
+  const excerptSha256 = ownField(value, 'excerptSha256');
+  const heading = ownField(value, 'heading');
+  if (typeof publisher !== 'string' || !publisher.trim()) return null;
+  if (typeof slug !== 'string' || !slug.trim()) return null;
+  if (typeof version !== 'string' || !version.trim()) return null;
+  if (typeof objectId !== 'string' || !objectId.trim()) return null;
+  if (typeof excerpt !== 'string' || !excerpt) return null;
+  if (typeof excerptSha256 !== 'string' || !SHA256_HEX.test(excerptSha256.toLowerCase())) {
     return null;
   }
-  if (excerptDigest(hit.excerpt) !== hit.excerptSha256.toLowerCase()) return null;
+  if (excerptDigest(excerpt) !== excerptSha256.toLowerCase()) return null;
   return {
-    publisher: hit.publisher,
-    slug: hit.slug,
-    version: hit.version,
-    objectId: hit.objectId,
-    heading: typeof hit.heading === 'string' ? hit.heading : '',
-    excerpt: hit.excerpt,
-    excerptSha256: hit.excerptSha256.toLowerCase(),
+    publisher,
+    slug,
+    version,
+    objectId,
+    heading: typeof heading === 'string' ? heading : '',
+    excerpt,
+    excerptSha256: excerptSha256.toLowerCase(),
   };
 }
 
 export function verifiedHits(hits) {
   if (!Array.isArray(hits)) return [];
-  return hits.map(asHit).filter((hit) => hit !== null);
+  const out = [];
+  for (let i = 0; i < hits.length; i += 1) {
+    if (!HAS_OWN.call(hits, i)) continue;
+    const verified = asHit(hits[i]);
+    if (verified !== null) out.push(verified);
+  }
+  return out;
 }
 
 function asSkill(value) {
-  if (!value || typeof value !== 'object') return null;
-  const skill = value;
-  if (typeof skill.publisher !== 'string' || !skill.publisher.trim()) return null;
-  if (typeof skill.name !== 'string' || !skill.name.trim()) return null;
-  if (typeof skill.excerpt !== 'string' || !skill.excerpt) return null;
-  if (typeof skill.excerptSha256 !== 'string' || !SHA256_HEX.test(skill.excerptSha256.toLowerCase())) {
+  if (!isPlainObject(value)) return null;
+  const publisher = ownField(value, 'publisher');
+  const name = ownField(value, 'name');
+  const excerpt = ownField(value, 'excerpt');
+  const excerptSha256 = ownField(value, 'excerptSha256');
+  const skillSha256 = ownField(value, 'skillSha256');
+  const description = ownField(value, 'description');
+  if (typeof publisher !== 'string' || !publisher.trim()) return null;
+  if (typeof name !== 'string' || !name.trim()) return null;
+  if (typeof excerpt !== 'string' || !excerpt) return null;
+  if (typeof excerptSha256 !== 'string' || !SHA256_HEX.test(excerptSha256.toLowerCase())) {
     return null;
   }
-  if (excerptDigest(skill.excerpt) !== skill.excerptSha256.toLowerCase()) return null;
-  if (typeof skill.skillSha256 !== 'string' || !SHA256_HEX.test(skill.skillSha256.toLowerCase())) {
+  if (excerptDigest(excerpt) !== excerptSha256.toLowerCase()) return null;
+  if (typeof skillSha256 !== 'string' || !SHA256_HEX.test(skillSha256.toLowerCase())) {
     return null;
   }
   return {
-    publisher: skill.publisher,
-    name: skill.name,
-    description: typeof skill.description === 'string' ? skill.description : '',
-    excerpt: skill.excerpt,
-    excerptSha256: skill.excerptSha256.toLowerCase(),
-    skillSha256: skill.skillSha256.toLowerCase(),
+    publisher,
+    name,
+    description: typeof description === 'string' ? description : '',
+    excerpt,
+    excerptSha256: excerptSha256.toLowerCase(),
+    skillSha256: skillSha256.toLowerCase(),
   };
 }
 
