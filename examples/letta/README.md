@@ -54,7 +54,7 @@ try {
         command: "npx",
         args: [
           "-y",
-          "@knolo/mcp@0.2.6",
+          "@knolo/mcp@0.2.4",
           "--config",
           "/absolute/path/to/knolo-mcp.json",
         ],
@@ -85,5 +85,7 @@ Letta exposes MCP tools with names such as
 `mcp__knolo__knolo_search` and `mcp__knolo__knolo_verify`. The session owns
 the MCP connection and closes it when the session is disposed.
 
-A Knolo receipt is an integrity record. It does not prove that a retrieved
-claim is true.
+Letta memory blocks preserve an agent's own long-term context. Knolo supplies
+retrievable, pinned knowledge and a receipt showing which image and query
+produced the evidence. The receipt is an integrity record; it does not prove
+that a retrieved claim is true.
