@@ -86,8 +86,17 @@ for (const filename of markdownFiles) {
     if (isExternalTarget(rawTarget)) continue;
 
     const [rawPath, rawFragment] = rawTarget.split('#', 2);
-    const fragment = rawFragment ? decodeURIComponent(rawFragment) : null;
-    const targetPath = decodeURIComponent(rawPath);
+    let fragment = null;
+    let targetPath = '';
+    try {
+      fragment = rawFragment ? decodeURIComponent(rawFragment) : null;
+      targetPath = decodeURIComponent(rawPath);
+    } catch {
+      failures.push(
+        `${sourceRelative}: malformed percent-encoding in ${rawTarget}`
+      );
+      continue;
+    }
     const resolved = targetPath
       ? path.resolve(path.dirname(filename), targetPath)
       : filename;
@@ -102,11 +111,9 @@ for (const filename of markdownFiles) {
       resolved === filename ? markdown : readFileSync(resolved, 'utf8');
     const targetSlugs =
       resolved === filename ? sourceSlugs : headingSlugs(targetMarkdown);
-    assert.equal(
-      targetSlugs.has(fragment.toLowerCase()),
-      true,
-      `${sourceRelative}: missing anchor ${rawTarget}`
-    );
+    if (!targetSlugs.has(fragment.toLowerCase())) {
+      failures.push(`${sourceRelative}: missing anchor ${rawTarget}`);
+    }
   }
 }
 
