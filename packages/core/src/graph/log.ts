@@ -132,12 +132,21 @@ export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
   if (
     !parsed ||
     typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
     (parsed as { version?: unknown }).version !== 1 ||
     !Array.isArray((parsed as { ops?: unknown }).ops)
   ) {
     throw new Error('Invalid ClaimGraphLog payload');
   }
-  return { version: 1, ops: [...(parsed as { ops: ClaimOp[] }).ops].sort(compareOps) };
+  const rawOps = (parsed as { ops: unknown[] }).ops;
+  const validatedOps: ClaimOp[] = [];
+  for (let i = 0; i < rawOps.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawOps, i)) {
+      throw new Error('Invalid ClaimGraphLog payload');
+    }
+    validatedOps.push(validateClaimOp(rawOps[i]));
+  }
+  return { version: 1, ops: validatedOps.sort(compareOps) };
 }
 
 export function applyClaimGraphLog(
@@ -225,6 +234,70 @@ export function applyClaimGraphLog(
   }
 
   return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+}
+
+function validateClaimOp(raw: unknown): ClaimOp {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+  const rec = raw as Record<string, unknown>;
+  const op = rec.op;
+  const ts = rec.ts;
+  const actor = rec.actor;
+  if (
+    typeof ts !== 'number' ||
+    !Number.isFinite(ts) ||
+    Object.is(ts, -0) ||
+    typeof actor !== 'string'
+  ) {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+  if (op === 'upsert_node') {
+    if (
+      typeof rec.label !== 'string' ||
+      (rec.id !== undefined && typeof rec.id !== 'string')
+    ) {
+      throw new Error('Invalid ClaimGraphLog payload');
+    }
+    if (rec.props !== undefined) {
+      if (!rec.props || typeof rec.props !== 'object' || Array.isArray(rec.props)) {
+        throw new Error('Invalid ClaimGraphLog payload');
+      }
+      for (const v of Object.values(rec.props as Record<string, unknown>)) {
+        if (typeof v !== 'string') {
+          throw new Error('Invalid ClaimGraphLog payload');
+        }
+      }
+    }
+    return rec as ClaimOp;
+  }
+  if (op === 'add_edge') {
+    if (
+      typeof rec.from !== 'string' ||
+      typeof rec.p !== 'string' ||
+      typeof rec.to !== 'string'
+    ) {
+      throw new Error('Invalid ClaimGraphLog payload');
+    }
+    if (rec.evidence !== undefined) {
+      if (!Array.isArray(rec.evidence)) {
+        throw new Error('Invalid ClaimGraphLog payload');
+      }
+      for (const ev of rec.evidence) {
+        if (typeof ev !== 'number' || !Number.isFinite(ev)) {
+          throw new Error('Invalid ClaimGraphLog payload');
+        }
+      }
+    }
+    return rec as ClaimOp;
+  }
+  if (op === 'tombstone_edge') {
+    if (typeof rec.edgeId !== 'string') {
+      throw new Error('Invalid ClaimGraphLog payload');
+    }
+    return rec as ClaimOp;
+  }
+  throw new Error('Invalid ClaimGraphLog payload');
 }
 
 function compareOps(a: ClaimOp, b: ClaimOp): number {
