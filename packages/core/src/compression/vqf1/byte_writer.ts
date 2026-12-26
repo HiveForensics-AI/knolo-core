@@ -1,6 +1,22 @@
 import { asU64, writeUVarint } from './varint.js';
 import { checkBufferLimit, MAX_VQF_BUFFER_BYTES } from './byte_reader.js';
 
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function isRealUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return false;
+  }
+  try {
+    return TYPED_ARRAY_TAG?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
 /** Bounded growable output; values and capacity are checked before mutation. */
 export class VqfByteWriter {
   private bytes: Uint8Array;
@@ -29,7 +45,13 @@ export class VqfByteWriter {
   }
 
   private checkInteger(value: number, maximum: number): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0) ||
+      value > maximum
+    ) {
       throw new RangeError('Invalid VQF fixed-width unsigned integer.');
     }
   }
@@ -41,6 +63,9 @@ export class VqfByteWriter {
   }
 
   writeBytes(bytes: Uint8Array): void {
+    if (!isRealUint8Array(bytes)) {
+      throw new TypeError('VQF writeBytes input must be a Uint8Array.');
+    }
     this.reserve(bytes.length);
     this.bytes.set(bytes, this.cursor);
     this.cursor += bytes.length;
