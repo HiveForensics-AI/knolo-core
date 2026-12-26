@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
 import {
   createPackFingerprint,
   parseSidecar,
@@ -218,9 +217,7 @@ test('rejects prototype-stripped built-ins, own Symbol.toStringTag, and revoked 
 });
 
 test('Node 20/22 simulation (without Error.isError) rejects prototype-stripped and tag-spoofed Errors', () => {
-  const distUrl = pathToFileURL(
-    new URL('../dist/index.js', import.meta.url).pathname
-  ).href;
+  const distUrl = new URL('../dist/index.js', import.meta.url).href;
   const script = `
     import assert from 'node:assert/strict';
     delete Error.isError;
