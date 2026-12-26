@@ -8,7 +8,7 @@ export const WINDOW_LINES = 80;
 export function chatFileTooLarge(size: number): boolean {
   if (
     typeof size !== 'number' ||
-    !Number.isFinite(size) ||
+    !Number.isSafeInteger(size) ||
     size < 0 ||
     Object.is(size, -0)
   ) {
@@ -18,6 +18,6 @@ export function chatFileTooLarge(size: number): boolean {
 }
 
 export function turnTooLarge(text: string): boolean {
-  if (typeof text !== 'string') return true;
+  if (typeof text !== 'string' || text.includes('\0')) return true;
   return Buffer.byteLength(text, 'utf8') > TURN_BYTE_CAP;
 }
