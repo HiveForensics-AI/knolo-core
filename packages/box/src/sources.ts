@@ -289,11 +289,12 @@ async function bundledSkillChunks(
     path.join(dir, 'knowledge.v5'),
     scopeRoot
   );
+  if (!imageFile) return [];
   const policyFile = await resolveAllowedSidecar(
     path.join(dir, 'policy.json'),
     scopeRoot
   );
-  if (!imageFile || !policyFile) return [];
+  if (!policyFile) return [];
   if (seenImages.has(imageFile.realPath)) return [];
   seenImages.add(imageFile.realPath);
   const imageSource = displayPath(imageFile.realPath, config, scopeRoot);

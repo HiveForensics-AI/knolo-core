@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import fsPromises, {
   access,
   chmod,
   mkdir,
@@ -16,6 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -3042,6 +3043,51 @@ function makeTestSkillImage(phrase, scope) {
     ],
   });
 }
+
+test('skills probe policy.json only when knowledge.v5 resolves', async (t) => {
+  const home = await realpath(await tempHome());
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = path.join(home, 'skills');
+  const plain = path.join(root, 'plain');
+  const paired = path.join(root, 'paired');
+  await mkdir(plain, { recursive: true });
+  await mkdir(paired);
+  await writeFile(path.join(plain, 'SKILL.md'), 'Plain skill');
+  await writeFile(path.join(paired, 'SKILL.md'), 'Paired skill');
+  const image = makeTestSkillImage('Public skill notes');
+  await writeFile(path.join(paired, 'knowledge.v5'), image.bytes);
+  await writeFile(path.join(paired, 'policy.json'), '{"version":1}\n');
+
+  const policyProbes = [];
+  const originalRealpath = fsPromises.realpath;
+  let result;
+  try {
+    fsPromises.realpath = (file, ...args) => {
+      if (path.basename(file) === 'policy.json') policyProbes.push(file);
+      return originalRealpath(file, ...args);
+    };
+    syncBuiltinESMExports();
+    result = await box.digestScopeSources({
+      scope: 'skills',
+      roots: [root],
+      grokHome: home,
+    });
+  } finally {
+    fsPromises.realpath = originalRealpath;
+    syncBuiltinESMExports();
+  }
+
+  const expected = createHash('sha256')
+    .update('skills/paired/SKILL.md\0Paired skill\0')
+    .update('skills/paired/knowledge.v5\0')
+    .update(image.bytes)
+    .update('\0skills/plain/SKILL.md\0Plain skill\0');
+  assert.deepEqual(result, {
+    sourceDigest: expected.digest('hex'),
+    missingRoot: false,
+  });
+  assert.deepEqual(policyProbes, [path.join(paired, 'policy.json')]);
+});
 
 test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
   const home = await tempHome();
