@@ -415,6 +415,33 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
+`knolo build` and `knolo icp build-pack` read `.md`, `.mdx`, `.markdown`,
+`.rst`, `.ipynb`, `.html`, `.htm`, `.docx`, `.epub`, `.txt`, and `.json` files. MDX and
+reStructuredText are indexed as text, so imports, component tags, and directives
+stay searchable. Other files are left out.
+
+A Jupyter notebook (`.ipynb`) is indexed as the text of its cells, with code in
+fenced blocks. Outputs and metadata are left out. A notebook that is not valid
+version 4 JSON stops the build with its name.
+
+An HTML page is indexed as its text, with Markdown marks for headings, lists,
+and code blocks. If the page has a `<main>` element or `role="main"`, only that
+part is indexed. Navigation, footers, buttons, scripts, and hidden elements are
+always left out. A page without an `<h1>` starts with its title.
+
+A Word document is indexed as the text that a reader sees, with Markdown marks
+for headings and bullet lists. Clause numbers that Word counts, such as `2.1` or
+`(iv)`, are part of the text. Footnotes go to the end. Tracked changes count as
+accepted. Comments, headers, footers, hidden text, and the table of contents are
+left out.
+
+Each chapter of an EPUB book is a document of its own, with a source such as
+`docs/manual.epub#chapter-3.xhtml`. A book with copy protection stops the build
+with its name.
+
+Folders named `node_modules`, `dist`, and `_build` inside a source are left out.
+To index a built site, use its folder as the source path.
+
 `knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
 IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
 IDs and the order of tied search hits independent of the build machine's
