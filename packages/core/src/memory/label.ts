@@ -89,9 +89,17 @@ export function matchesMemoryLabels(
   const labels = validateMemoryLabels(memoryLabels);
   if (labels.length === 0) return false;
 
-  return filters.some((filter) =>
-    labels.some((label) => label === filter || label.startsWith(`${filter}.`))
-  );
+  const filterSet = new Set(filters);
+  for (let i = 0; i < labels.length; i += 1) {
+    const label = labels[i];
+    if (filterSet.has(label)) return true;
+    let dot = label.lastIndexOf('.');
+    while (dot > 0) {
+      if (filterSet.has(label.slice(0, dot))) return true;
+      dot = label.lastIndexOf('.', dot - 1);
+    }
+  }
+  return false;
 }
 
 export function normalizeMemoryLabelTokens(label: string): string[] {
