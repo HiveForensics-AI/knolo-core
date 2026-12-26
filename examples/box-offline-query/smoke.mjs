@@ -15,5 +15,7 @@ test('the offline query example runs end to end', () => {
     encoding: 'utf8',
     timeout: 120_000,
   });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null, `unexpected signal ${result.signal}`);
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
