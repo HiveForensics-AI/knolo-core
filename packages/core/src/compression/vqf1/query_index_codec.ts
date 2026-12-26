@@ -170,6 +170,15 @@ function asPostings(
   return out;
 }
 
+const QUERY_INDEX_FIELDS = new Set([
+  'version',
+  'stateRoot',
+  'objectIds',
+  'kindPostings',
+  'fieldPostings',
+  'indexRoot',
+]);
+
 function parseIndex(
   logicalPayload: Uint8Array,
   limits: IndexLimits
@@ -180,6 +189,11 @@ function parseIndex(
     decodeCanonicalCbor(logicalPayload),
     'query-index payload'
   );
+  for (const key of Object.keys(record)) {
+    if (!QUERY_INDEX_FIELDS.has(key)) {
+      throw new Error('Unexpected VQF query-index field.');
+    }
+  }
   const version = record.version;
   if (version !== 1 && version !== 1n)
     throw new Error('Unsupported VQF query-index version.');
