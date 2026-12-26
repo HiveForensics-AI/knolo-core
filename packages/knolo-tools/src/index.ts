@@ -1372,9 +1372,8 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
 }
 
 async function readImageBytes(filePath: string): Promise<Uint8Array> {
-  const file = await readFile(filePath);
-  // Keep the exact file range and Uint8Array.slice() copy semantics, not Buffer.slice().
-  return new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
+  // Hash and consume the same snapshot, independent of the read buffer's storage.
+  return new Uint8Array(await readFile(filePath));
 }
 
 async function loadMount(

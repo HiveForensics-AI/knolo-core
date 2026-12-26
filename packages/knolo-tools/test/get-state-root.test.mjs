@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, Hash } from 'node:crypto';
 import fs, { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -33,7 +33,7 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-async function createServiceFixture(mountPolicy = policy) {
+async function createServiceFixture(mountPolicy = policy, kite) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-get-root-'));
   const image = createKnowledgeImageV5({
     actor: 'tools-get-root-test',
@@ -61,39 +61,69 @@ async function createServiceFixture(mountPolicy = policy) {
         policyPath,
         agents: ['mcp'],
         principal: 'mcp:reader',
+        kite,
       },
     ],
   });
   return { root, image, service };
 }
 
-test('mount reads only the file view and keeps an independent V5 snapshot', async (t) => {
-  const { root, image, service } = await createServiceFixture();
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const imagePath = path.join(root, 'support.v5');
-  const frame = Buffer.alloc(image.bytes.length + 16, 0xff);
-  const file = frame.subarray(8, -8);
-  file.set(image.bytes);
-  const readFile = fs.readFile;
-  try {
-    fs.readFile = async (name, ...args) =>
-      name === imagePath ? file : readFile(name, ...args);
-    syncBuiltinESMExports();
-    await service.reload();
+for (const operation of ['reload', 'evaluateKite']) {
+  test(`${operation} checks the pin on an independent copy of the file range`, async (t) => {
+    const { root, image, service } = await createServiceFixture(policy, true);
+    t.after(() => rm(root, { recursive: true, force: true }));
     const caller = { agentId: 'mcp' };
-    const mounted = service.readAuthorizedMount('support', caller);
-    assert.equal(mounted.byteSha256, sha256(image.bytes));
-    assert.equal(Buffer.isBuffer(mounted.image.bytes), false);
-    file.fill(0);
-    assert.deepEqual(mounted.image.bytes, image.bytes);
-    await assert.rejects(service.verify('support', caller), {
-      code: 'IMAGE_INVALID',
-    });
-  } finally {
-    fs.readFile = readFile;
-    syncBuiltinESMExports();
-  }
-});
+    const imagePath = path.join(root, 'support.v5');
+    const frame = Buffer.alloc(image.bytes.length + 16, 0xff);
+    const file = frame.subarray(8, -8);
+    file.set(image.bytes);
+    const readFile = fs.readFile;
+    const update = t.mock.method(Hash.prototype, 'update');
+    try {
+      fs.readFile = async (name, ...args) =>
+        name === imagePath ? file : readFile(name, ...args);
+      syncBuiltinESMExports();
+      if (operation === 'reload') {
+        await service.reload();
+      } else {
+        const example = new URL(
+          '../../../examples/kite-policy/',
+          import.meta.url
+        );
+        const read = async (name) =>
+          JSON.parse(await readFile(new URL(name, example), 'utf8'));
+        await service.evaluateKite(
+          {
+            mountId: 'support',
+            contract: await read('contract.json'),
+            rules: await read('rules.json'),
+            completeness: await read('completeness.json'),
+          },
+          caller
+        );
+      }
+      const pinInput = update.mock.calls.find(
+        ({ arguments: [bytes] }) =>
+          bytes instanceof Uint8Array && file.equals(bytes)
+      )?.arguments[0];
+      assert.ok(pinInput, 'expected a pin check over the exact file bytes');
+      assert.ok(
+        pinInput.buffer !== file.buffer,
+        'pin input aliases the read buffer'
+      );
+      file.fill(0);
+      assert.deepEqual(pinInput, image.bytes);
+      const mounted = service.readAuthorizedMount('support', caller);
+      assert.deepEqual(mounted.image.bytes, image.bytes);
+      await assert.rejects(service.verify('support', caller), {
+        code: 'IMAGE_INVALID',
+      });
+    } finally {
+      fs.readFile = readFile;
+      syncBuiltinESMExports();
+    }
+  });
+}
 
 test('get rejects malformed stateRoot with QUERY_INVALID before checking mount equality', async () => {
   const { root, image, service } = await createServiceFixture();
