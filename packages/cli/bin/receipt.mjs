@@ -82,7 +82,7 @@ async function exportReceipt(args, options) {
     core,
     imageCache: new Map(),
   });
-  const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+  const serialized = serializeBundle(bundle);
   if (!flags.out) {
     (options.print ?? console.log)(serialized.trimEnd());
     return bundle;
@@ -190,7 +190,7 @@ async function exportAllReceipts(flags, options) {
       imageCache,
     });
     const fileName = `${record.receiptId}.receipt.json`;
-    const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+    const serialized = serializeBundle(bundle);
     prepared.push({
       receiptId: record.receiptId,
       fileName,
@@ -258,6 +258,18 @@ async function exportAllReceipts(flags, options) {
     })
   );
   return manifest;
+}
+
+function serializeBundle(bundle) {
+  const pretty = `${JSON.stringify(bundle, null, 2)}\n`;
+  if (Buffer.byteLength(pretty) <= MAX_JSON_BYTES) return pretty;
+  const compact = `${JSON.stringify(bundle)}\n`;
+  if (Buffer.byteLength(compact) > MAX_JSON_BYTES) {
+    throw new Error(
+      `Receipt bundle for ${bundle.receipt.receiptId} is larger than ${MAX_JSON_BYTES} bytes. Nothing was written.`
+    );
+  }
+  return compact;
 }
 
 async function buildAndValidateBundle(
