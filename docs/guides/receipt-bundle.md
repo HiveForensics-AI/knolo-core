@@ -38,6 +38,11 @@ authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
 `knolo` commands; choose a new path or remove the old bundle first.
 
+Single and batch exports use indented JSON unless it would exceed the 32 MiB
+limit for `receipt verify`. In that case export uses compact JSON. If even the
+compact bundle exceeds the limit, including its final newline, export writes
+nothing.
+
 Output files are published without replacement from complete temporary files.
 The output filesystem must support hard links; publication fails if it does
 not. A concurrent export's file is preserved, including when a batch rolls
