@@ -6,7 +6,7 @@ import {
 } from '../../cbor.js';
 import { VqfByteReader, checkBufferLimit } from './byte_reader.js';
 import { VqfByteWriter } from './byte_writer.js';
-import { VqfDigestTable } from './digest_table.js';
+import { assertCanonicalDigest, VqfDigestTable } from './digest_table.js';
 import {
   readIncreasingUIntList,
   writeIncreasingUIntList,
@@ -112,7 +112,7 @@ function asRecord(
 function asDigest(value: CborValue | undefined, label: string): string {
   if (typeof value !== 'string')
     throw new Error(`Invalid VQF query-index ${label}.`);
-  VqfDigestTable.build([value], { maxEntries: 1, maxBytes: 33 });
+  assertCanonicalDigest(value);
   return value;
 }
 
