@@ -278,6 +278,9 @@ const gapVerdict = verifyKar({
   result: gap,
 });
 if (!gapVerdict.ok) throw new Error(gapVerdict.code);
+if (!/^sha256-[0-9a-f]{64}$/.test(gap.certificate?.roots?.karRoot ?? '')) {
+  throw new Error(`Unexpected gap karRoot: ${gap.certificate?.roots?.karRoot}`);
+}
 const gapDir = path.join(here, 'operations', 'gap');
 mkdirSync(gapDir, { recursive: true });
 writeFileSync(path.join(gapDir, 'plan.json'), `${JSON.stringify(gapPlan, null, 2)}\n`);
