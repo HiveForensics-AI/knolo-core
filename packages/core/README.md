@@ -156,6 +156,10 @@ Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
 
+`checkKnowledgePublishV5` recognizes LF, CRLF and CR line endings in citation
+headers. It normalizes only the header up to the first blank line for citation
+checks. The full chunk still goes through the publish secret scan.
+
 V5 policy evaluation is available for committed policy roots. It applies
 deny-precedence rules to query hits and returns an authorization root bound to
 the image state root, query plan root, policy root, principal, and action.
