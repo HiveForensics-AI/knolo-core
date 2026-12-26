@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -140,6 +139,11 @@ test('Flowise export has valid MCP wiring and the pinned Knolo server works offl
       assert.match(searched.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(searched.hits[0].stateRoot, /^sha256-/);
       assert.match(searched.receipts[0].receiptId, /^qr_/);
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const receiptPath = path.join(config.auditDir, `${searched.receipts[0].receiptId}.json`);
+      const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+      assert.equal(receipt.version, 'openclaw-knolo-query-v1');
+      assert.equal(receipt.stateRoot, searched.hits[0].stateRoot);
 
       const fetched = resultJson(await client.request('tools/call', {
         name: 'knolo_get',
