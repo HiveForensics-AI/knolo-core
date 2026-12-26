@@ -50,6 +50,86 @@ function canonicalImageIdentity(image: CortexImageIdentity): CortexImageIdentity
   return out;
 }
 
+function canonicalPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return policy;
+  const proto = Object.getPrototypeOf(policy);
+  if (proto !== Object.prototype && proto !== null) return policy;
+  const out: Record<string, unknown> = {};
+  const keys = [
+    'maxRounds',
+    'maxCandidatesPerRound',
+    'maxEvidenceInAnswer',
+    'requireCitations',
+    'allowSemanticRerank',
+    'allowAbstain',
+  ] as const;
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(policy, key) && policy[key] !== undefined) {
+      out[key] = policy[key];
+    }
+  }
+  return out as unknown as CortexPolicyV1;
+}
+
+function canonicalEvidenceRef(item: CortexEvidenceRefV1): CortexEvidenceRefV1 {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  const proto = Object.getPrototypeOf(item);
+  if (proto !== Object.prototype && proto !== null) return item;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(item)) {
+    const value = (item as Record<string, unknown>)[key];
+    if (value === undefined) continue;
+    Object.defineProperty(out, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out as unknown as CortexEvidenceRefV1;
+}
+
+function omitUndefinedJson(value: unknown, seen = new Set<object>()): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value;
+    seen.add(value);
+    try {
+      const out: unknown[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        const element = Object.prototype.hasOwnProperty.call(value, i) ? value[i] : undefined;
+        out.push(element === undefined ? null : omitUndefinedJson(element, seen));
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    if (seen.has(value)) return value;
+    seen.add(value);
+    try {
+      const record = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(record)) {
+        const entry = record[key];
+        if (entry === undefined) continue;
+        Object.defineProperty(out, key, {
+          value: omitUndefinedJson(entry, seen),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value;
+}
+
 export function cortexTraceRoot(input: {
   questionDigest: string;
   image: CortexImageIdentity;
@@ -67,12 +147,12 @@ export function cortexTraceRoot(input: {
     format: CORTEX_TRACE_FORMAT,
     image: canonicalImageIdentity(input.image),
     karEvaluations: input.karEvaluations ?? [],
-    policy: input.policy,
+    policy: canonicalPolicy(input.policy),
     questionDigest: input.questionDigest,
     rounds: input.rounds,
     selectedIds: [...input.selectedIds],
   };
-  if (input.karPlan !== undefined) body.karPlan = input.karPlan;
+  if (input.karPlan !== undefined) body.karPlan = omitUndefinedJson(input.karPlan);
   return digest(body);
 }
 
@@ -80,16 +160,19 @@ export function sealCortexTrace(
   input: Omit<CortexTraceV1, 'receipt'> & { createdAt?: string },
 ): CortexTraceV1 {
   const image = canonicalImageIdentity(input.image);
+  const policy = canonicalPolicy(input.policy);
+  const selectedEvidence = input.selectedEvidence.map(canonicalEvidenceRef);
+  const karPlan = input.karPlan === undefined ? undefined : omitUndefinedJson(input.karPlan);
   const answerRoot = cortexAnswerRoot(input.answer);
-  const evidenceRoot = cortexEvidenceRoot(input.selectedEvidence);
+  const evidenceRoot = cortexEvidenceRoot(selectedEvidence);
   const traceRoot = cortexTraceRoot({
     questionDigest: input.questionDigest,
     image,
-    policy: input.policy,
+    policy,
     rounds: input.rounds,
-    selectedIds: input.selectedEvidence.map((item) => item.id),
+    selectedIds: selectedEvidence.map((item) => item.id),
     karEvaluations: input.karEvaluations,
-    karPlan: input.karPlan,
+    karPlan,
     answerRoot,
     evidenceRoot,
   });
@@ -100,13 +183,13 @@ export function sealCortexTrace(
     question: input.question,
     questionDigest: input.questionDigest,
     image,
-    policy: input.policy,
+    policy,
     rounds: input.rounds,
-    selectedEvidence: input.selectedEvidence,
+    selectedEvidence,
     answer: input.answer,
     receipt,
   };
   if (input.karEvaluations !== undefined) trace.karEvaluations = input.karEvaluations;
-  if (input.karPlan !== undefined) trace.karPlan = input.karPlan;
+  if (karPlan !== undefined) trace.karPlan = karPlan;
   return trace;
 }
