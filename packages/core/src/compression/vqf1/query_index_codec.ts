@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import {
   canonicalCbor,
   decodeCanonicalCbor,
@@ -101,7 +109,7 @@ function asRecord(
   if (
     !value ||
     typeof value !== 'object' ||
-    Array.isArray(value) ||
+    safeIsArray(value) ||
     value instanceof Uint8Array
   ) {
     throw new Error(`Invalid VQF ${label}.`);
@@ -129,7 +137,7 @@ function asSortedDigests(
   label: string,
   maximum: number
 ): string[] {
-  if (!Array.isArray(value)) throw new Error(`Invalid VQF ${label}.`);
+  if (!safeIsArray(value)) throw new Error(`Invalid VQF ${label}.`);
   if (value.length > maximum)
     throw new RangeError(`VQF ${label} exceed their limit.`);
   const ids = value.map((entry) => asDigest(entry, label));
@@ -393,9 +401,9 @@ function cborLength(value: CborValue, maximum: number): number {
   if (value instanceof Uint8Array)
     return cborHeadLength(value.length) + value.length;
   let length = cborHeadLength(
-    Array.isArray(value) ? value.length : Object.keys(value).length
+    safeIsArray(value) ? value.length : Object.keys(value).length
   );
-  const children = Array.isArray(value)
+  const children = safeIsArray(value)
     ? value
     : Object.entries(value).flatMap(([key, entry]) => [key, entry]);
   for (const child of children) {
