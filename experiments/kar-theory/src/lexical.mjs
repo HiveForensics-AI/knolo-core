@@ -6,6 +6,20 @@
  */
 
 export function createRanker(api) {
+  if (!api || typeof api !== 'object' || Array.isArray(api)) {
+    throw new TypeError('createRanker requires an api object.');
+  }
+  for (const fnName of [
+    'tokenize',
+    'parsePhrases',
+    'normalize',
+    'rankBM25L',
+    'query',
+  ]) {
+    if (typeof api[fnName] !== 'function') {
+      throw new TypeError(`createRanker requires api.${fnName} function.`);
+    }
+  }
   const {
     tokenize,
     parsePhrases,
@@ -40,7 +54,13 @@ export function createRanker(api) {
     return false;
   }
 
-  function deriveExpansionTerms(pack, prelim, baseTermSet, requiredPhrases, opts) {
+  function deriveExpansionTerms(
+    pack,
+    prelim,
+    baseTermSet,
+    requiredPhrases,
+    opts
+  ) {
     if (prelim.length === 0 || opts.weight <= 0) return new Map();
     const forbidden = new Set(baseTermSet);
     for (const seq of requiredPhrases) {
@@ -67,8 +87,15 @@ export function createRanker(api) {
         termScores.set(tid, (termScores.get(tid) ?? 0) + tf * docWeight);
       }
     }
-    const selected = [...termScores.entries()].sort((a, b) => b[1] - a[1]).slice(0, opts.terms);
-    return new Map(selected.map(([tid, score]) => [tid, opts.weight * Math.max(0.5, Math.min(1.5, score))]));
+    const selected = [...termScores.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, opts.terms);
+    return new Map(
+      selected.map(([tid, score]) => [
+        tid,
+        opts.weight * Math.max(0.5, Math.min(1.5, score)),
+      ])
+    );
   }
 
   function rankLexical(pack, q, opts = {}) {
@@ -91,7 +118,7 @@ export function createRanker(api) {
       seq
         .map((token) => normalize(token))
         .flatMap((part) => part.split(/\s+/))
-        .filter(Boolean),
+        .filter(Boolean)
     );
     const extraReq = (opts.requirePhrases ?? [])
       .map((phrase) => tokenize(phrase).map((token) => token.term))
@@ -99,7 +126,9 @@ export function createRanker(api) {
     const requiredPhrases = [...quoted, ...extraReq];
     const namespaceFilter = normalizeFilter(opts.namespace);
     const sourceFilter = normalizeFilter(opts.source);
-    const termIds = normTokens.map((token) => pack.lexicon.get(token)).filter((id) => id !== undefined);
+    const termIds = normTokens
+      .map((token) => pack.lexicon.get(token))
+      .filter((id) => id !== undefined);
     const termSet = new Set(termIds);
     const candidates = new Map();
     const dfs = new Map();
@@ -109,17 +138,24 @@ export function createRanker(api) {
           offsetBlockIds: (pack.meta?.version ?? 1) >= 3,
         });
 
-    function scanForTermIds(idWeights, cfg = { collectPositions: true, createCandidates: true }) {
+    function scanForTermIds(
+      idWeights,
+      cfg = { collectPositions: true, createCandidates: true }
+    ) {
       const requested = [];
       for (const [tid, weight] of idWeights) {
         if (weight > 0 && postings.hasTerm(tid)) requested.push([tid, weight]);
       }
-      requested.sort((a, b) => postings.termOrder(a[0]) - postings.termOrder(b[0]));
+      requested.sort(
+        (a, b) => postings.termOrder(a[0]) - postings.termOrder(b[0])
+      );
       const collectPositions = cfg.collectPositions !== false;
       const createCandidates = cfg.createCandidates !== false;
       for (const [tid, weight] of requested) {
         dfs.set(tid, postings.documentFrequency(tid));
-        for (const posting of postings.read(tid, { positions: collectPositions })) {
+        for (const posting of postings.read(tid, {
+          positions: collectPositions,
+        })) {
           const bid = posting.blockId;
           if (bid < 0) continue;
           let entry = candidates.get(bid);
@@ -135,20 +171,32 @@ export function createRanker(api) {
       }
     }
 
-    if (termSet.size > 0) scanForTermIds(new Map([...termSet].map((tid) => [tid, 1])));
+    if (termSet.size > 0)
+      scanForTermIds(new Map([...termSet].map((tid) => [tid, 1])));
 
     if (pack.chunks) {
       for (const chunk of pack.chunks) {
-        const fieldTokens = tokenize(chunk.fieldedText ?? chunk.text).map((token) => token.term);
-        const matched = normTokens.filter((token) => fieldTokens.includes(token));
+        const fieldTokens = tokenize(chunk.fieldedText ?? chunk.text).map(
+          (token) => token.term
+        );
+        const matched = normTokens.filter((token) =>
+          fieldTokens.includes(token)
+        );
         if (matched.length === 0) continue;
-        const entry = candidates.get(chunk.id) ?? { tf: new Map(), pos: new Map() };
-        entry.fieldScore = new Set(matched).size / Math.max(1, new Set(normTokens).size);
+        const entry = candidates.get(chunk.id) ?? {
+          tf: new Map(),
+          pos: new Map(),
+        };
+        entry.fieldScore =
+          new Set(matched).size / Math.max(1, new Set(normTokens).size);
         for (const token of new Set(matched)) {
           const tid = pack.lexicon.get(token);
           if (tid === undefined) continue;
-          const positions = fieldTokens.flatMap((value, position) => (value === token ? [position] : []));
-          if (!entry.tf.has(tid)) entry.tf.set(tid, Math.max(1, positions.length));
+          const positions = fieldTokens.flatMap((value, position) =>
+            value === token ? [position] : []
+          );
+          if (!entry.tf.has(tid))
+            entry.tf.set(tid, Math.max(1, positions.length));
           if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
         }
         candidates.set(chunk.id, entry);
@@ -168,7 +216,8 @@ export function createRanker(api) {
           if (id !== undefined) phraseTokenIds.add(id);
         }
       }
-      if (phraseTokenIds.size > 0) scanForTermIds(new Map([...phraseTokenIds].map((tid) => [tid, 1])));
+      if (phraseTokenIds.size > 0)
+        scanForTermIds(new Map([...phraseTokenIds].map((tid) => [tid, 1])));
     }
 
     applyHardConstraints(pack, candidates, {
@@ -190,31 +239,58 @@ export function createRanker(api) {
       for (const [bid, data] of candidates) {
         const heading = pack.headings[bid] ?? '';
         const headingTerms = tokenize(heading || '').map((token) => token.term);
-        const overlap = new Set(headingTerms.filter((token) => qset.has(token))).size;
+        const overlap = new Set(headingTerms.filter((token) => qset.has(token)))
+          .size;
         data.headingScore = overlap / qUniqueCount;
       }
     }
 
     const avgLen =
       pack.meta?.stats?.avgBlockLen ??
-      (pack.blocks.length ? pack.blocks.reduce((sum, block) => sum + tokenize(block).length, 0) / pack.blocks.length : 1);
+      (pack.blocks.length
+        ? pack.blocks.reduce((sum, block) => sum + tokenize(block).length, 0) /
+          pack.blocks.length
+        : 1);
     const docCount = pack.meta?.stats?.blocks ?? pack.blocks.length;
     const proximity = {
       proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
     };
-    let prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, proximity);
+    let prelim = rankBM25L(
+      candidates,
+      avgLen,
+      docCount,
+      dfs,
+      pack.blockTokenLens,
+      proximity
+    );
     let expansionTerms = 0;
     if (expansionOpts.enabled && prelim.length > 0) {
-      const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
+      const expansionWeights = deriveExpansionTerms(
+        pack,
+        prelim,
+        termSet,
+        requiredPhrases,
+        expansionOpts
+      );
       expansionTerms = expansionWeights.size;
       if (expansionWeights.size > 0) {
-        scanForTermIds(expansionWeights, { collectPositions: false, createCandidates: true });
+        scanForTermIds(expansionWeights, {
+          collectPositions: false,
+          createCandidates: true,
+        });
         applyHardConstraints(pack, candidates, {
           namespace: namespaceFilter,
           source: sourceFilter,
           requiredPhrases,
         });
-        prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, proximity);
+        prelim = rankBM25L(
+          candidates,
+          avgLen,
+          docCount,
+          dfs,
+          pack.blockTokenLens,
+          proximity
+        );
       }
     }
     return { ranked: prelim, expansionTerms };
@@ -233,11 +309,23 @@ export function createRanker(api) {
   function productionHits(pack, q, topK) {
     return query(pack, q, {
       topK,
-      queryExpansion: { enabled: true, docs: 3, terms: 4, weight: 0.35, minTermLength: 3 },
+      queryExpansion: {
+        enabled: true,
+        docs: 3,
+        terms: 4,
+        weight: 0.35,
+        minTermLength: 3,
+      },
       graph: { expand: false },
       semantic: { enabled: false },
     });
   }
 
-  return { rankLexical, mmrSelect, productionHits, tokenize, diversifyAndDedupe };
+  return {
+    rankLexical,
+    mmrSelect,
+    productionHits,
+    tokenize,
+    diversifyAndDedupe,
+  };
 }
