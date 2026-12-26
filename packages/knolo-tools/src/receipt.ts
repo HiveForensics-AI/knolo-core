@@ -108,6 +108,46 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer, label: string): void {
   }
 }
 
+const SAFE_KEY = /^[A-Za-z_$][A-Za-z0-9_$-]{0,63}$/;
+const ANSI_ESCAPE = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+function describeValueType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value !== 'object') return typeof value;
+  if (value instanceof Date) return 'Date';
+  if (value instanceof RegExp) return 'RegExp';
+  if (value instanceof Map) return 'Map';
+  if (value instanceof Set) return 'Set';
+  if (value instanceof Error) return 'Error';
+  if (ArrayBuffer.isView(value)) {
+    const tag = Object.prototype.toString.call(value);
+    return tag.startsWith('[object ') && tag.endsWith(']')
+      ? tag.slice(8, -1)
+      : 'ArrayBufferView';
+  }
+  if (isArrayBuffer(value)) return 'ArrayBuffer';
+  if (isSharedArrayBuffer(value)) return 'SharedArrayBuffer';
+  return 'object';
+}
+
+function formatPathSegment(parent: string, key: string): string {
+  if (SAFE_KEY.test(key)) {
+    return parent ? `${parent}.${key}` : key;
+  }
+  const cleaned = key
+    .replace(ANSI_ESCAPE, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .trim();
+  const shown =
+    cleaned.length === 0
+      ? '(unprintable)'
+      : cleaned.length > 48
+        ? `${cleaned.slice(0, 48)}...`
+        : cleaned;
+  return `${parent}[${JSON.stringify(shown)}]`;
+}
+
 function copyBytesOf(
   input: ArrayBufferLike | Uint8Array,
   label: string,
@@ -117,27 +157,37 @@ function copyBytesOf(
     if (isArrayBuffer(input.buffer)) {
       assertAttachedArrayBuffer(input.buffer, label);
     } else if (!isSharedArrayBuffer(input.buffer)) {
-      throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
+      throw new Error(
+        `${label} must be a Uint8Array or ArrayBuffer. Backing buffer is ${describeValueType(input.buffer)}.`
+      );
     }
     if (maxBytes !== undefined && input.byteLength > maxBytes) {
-      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+      throw new Error(
+        `${label} exceeds ${maxBytes} bytes (got ${input.byteLength} bytes).`
+      );
     }
     return Uint8Array.from(input);
   }
   if (isArrayBuffer(input)) {
     assertAttachedArrayBuffer(input, label);
     if (maxBytes !== undefined && input.byteLength > maxBytes) {
-      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+      throw new Error(
+        `${label} exceeds ${maxBytes} bytes (got ${input.byteLength} bytes).`
+      );
     }
     return Uint8Array.from(new Uint8Array(input));
   }
   if (isSharedArrayBuffer(input)) {
     if (maxBytes !== undefined && input.byteLength > maxBytes) {
-      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+      throw new Error(
+        `${label} exceeds ${maxBytes} bytes (got ${input.byteLength} bytes).`
+      );
     }
     return Uint8Array.from(new Uint8Array(input));
   }
-  throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
+  throw new Error(
+    `${label} must be a Uint8Array or ArrayBuffer. Got ${describeValueType(input)}.`
+  );
 }
 
 function sha256Hex(input: Uint8Array): string {
@@ -164,10 +214,13 @@ function isExoticObject(value: object): boolean {
 function snapshotJsonLike(
   value: unknown,
   seen: Set<object>,
-  depth = 0
+  depth = 0,
+  path = 'bundle'
 ): unknown {
   if (depth > MAX_JSON_DEPTH) {
-    throw new Error('Raw receipt bundle exceeds maximum nesting depth.');
+    throw new Error(
+      `Raw receipt bundle exceeds maximum nesting depth. ${path} exceeds ${MAX_JSON_DEPTH} levels.`
+    );
   }
   if (
     value === null ||
@@ -179,7 +232,9 @@ function snapshotJsonLike(
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      throw new Error('Knolo receipt bundle contains a non-finite number.');
+      throw new Error(
+        `Knolo receipt bundle contains a non-finite number. ${path} is ${String(value)}.`
+      );
     }
     return value;
   }
@@ -189,10 +244,14 @@ function snapshotJsonLike(
     typeof value === 'bigint' ||
     typeof value !== 'object'
   ) {
-    throw new Error('Knolo receipt bundle contains a non-JSON value.');
+    throw new Error(
+      `Knolo receipt bundle contains a non-JSON value. ${path} has unsupported type ${typeof value}.`
+    );
   }
   if (seen.has(value)) {
-    throw new Error('Knolo receipt bundle contains a circular reference.');
+    throw new Error(
+      `Knolo receipt bundle contains a circular reference. ${path} references an ancestor object.`
+    );
   }
   seen.add(value);
   try {
@@ -200,26 +259,40 @@ function snapshotJsonLike(
       const out: unknown[] = new Array(value.length);
       for (let i = 0; i < value.length; i += 1) {
         if (!hasOwn(value, i)) {
-          throw new Error('Knolo receipt bundle contains a sparse array.');
+          throw new Error(
+            `Knolo receipt bundle contains a sparse array. ${path}[${i}] is missing.`
+          );
         }
-        const item = snapshotJsonLike(value[i], seen, depth + 1);
+        const itemPath = `${path}[${i}]`;
+        const item = snapshotJsonLike(value[i], seen, depth + 1, itemPath);
         if (item === undefined) {
-          throw new Error('Knolo receipt bundle contains a non-JSON value.');
+          throw new Error(
+            `Knolo receipt bundle contains a non-JSON value. ${itemPath} is undefined.`
+          );
         }
         out[i] = item;
       }
       return out;
     }
-    if (
-      isExoticObject(value) ||
-      typeof (value as { toJSON?: unknown }).toJSON === 'function'
-    ) {
-      throw new Error('Knolo receipt bundle contains a non-plain object.');
+    if (isExoticObject(value)) {
+      throw new Error(
+        `Knolo receipt bundle contains a non-plain object. ${path} must be a plain object, got ${describeValueType(value)}.`
+      );
+    }
+    if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+      throw new Error(
+        `Knolo receipt bundle contains a non-plain object. ${path} defines a custom toJSON() method.`
+      );
     }
     const source = value as Record<string, unknown>;
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
-      const child = snapshotJsonLike(source[key], seen, depth + 1);
+      const child = snapshotJsonLike(
+        source[key],
+        seen,
+        depth + 1,
+        formatPathSegment(path, key)
+      );
       if (child !== undefined) {
         Object.defineProperty(out, key, {
           value: child,
@@ -237,63 +310,118 @@ function snapshotJsonLike(
 
 function snapshotBundleObject(bundle: unknown): Record<string, unknown> {
   if (!isRecord(bundle)) {
-    throw new Error('Knolo receipt bundle must be an object with a pack.');
+    throw new Error(
+      `Knolo receipt bundle must be an object with a pack. bundle must be an object, got ${describeValueType(bundle)}.`
+    );
   }
-  return snapshotJsonLike(bundle, new Set(), 0) as Record<string, unknown>;
+  return snapshotJsonLike(bundle, new Set(), 0, 'bundle') as Record<
+    string,
+    unknown
+  >;
 }
 
 function parseRawBundle(rawBytes: Uint8Array): Record<string, unknown> {
   if (rawBytes.byteLength > MAX_RAW_BUNDLE_BYTES) {
     throw new Error(
-      `Raw receipt bundle exceeds ${MAX_RAW_BUNDLE_BYTES} bytes.`
+      `Raw receipt bundle exceeds ${MAX_RAW_BUNDLE_BYTES} bytes (got ${rawBytes.byteLength} bytes).`
     );
   }
   let text: string;
   try {
     text = utf8Decoder.decode(rawBytes);
   } catch {
-    throw new Error('Raw receipt bundle is not valid UTF-8 JSON.');
+    throw new Error(
+      'Raw receipt bundle is not valid UTF-8 JSON. Invalid UTF-8 encoding.'
+    );
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('Raw receipt bundle is not valid UTF-8 JSON.');
+    throw new Error(
+      'Raw receipt bundle is not valid UTF-8 JSON. JSON parse failed.'
+    );
   }
   if (!isRecord(parsed)) {
-    throw new Error('Raw receipt bundle must decode to a JSON object.');
+    throw new Error(
+      `Raw receipt bundle must decode to a JSON object. Got ${describeValueType(parsed)}.`
+    );
   }
   return parsed;
 }
 
-function sameJsonValue(left: unknown, right: unknown, depth = 0): boolean {
+function findJsonMismatch(
+  left: unknown,
+  right: unknown,
+  depth = 0,
+  path = 'bundle'
+): string | null {
   if (depth > MAX_JSON_DEPTH) {
-    throw new Error('Raw receipt bundle exceeds maximum nesting depth.');
+    throw new Error(
+      `Raw receipt bundle exceeds maximum nesting depth. ${path} exceeds ${MAX_JSON_DEPTH} levels.`
+    );
   }
-  if (left === null || right === null) return left === right;
+  if (left === null || right === null) {
+    return left === right
+      ? null
+      : `${path} type differs (raw ${describeValueType(left)} vs parsed ${describeValueType(right)}).`;
+  }
   if (typeof left !== 'object' || typeof right !== 'object') {
-    return typeof left === typeof right && Object.is(left, right);
+    if (typeof left !== typeof right) {
+      return `${path} type differs (raw ${describeValueType(left)} vs parsed ${describeValueType(right)}).`;
+    }
+    if (Object.is(left, right)) return null;
+    if (left === 0 && right === 0) {
+      return `${path} differs between -0 and 0.`;
+    }
+    return `${path} value differs.`;
   }
   if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) return false;
-    if (left.length !== right.length) return false;
-    for (let index = 0; index < left.length; index += 1) {
-      if (!hasOwn(left, index) || !hasOwn(right, index)) return false;
-      if (!sameJsonValue(left[index], right[index], depth + 1)) return false;
+    if (!Array.isArray(left) || !Array.isArray(right)) {
+      return `${path} type differs (raw ${describeValueType(left)} vs parsed ${describeValueType(right)}).`;
     }
-    return true;
+    if (left.length !== right.length) {
+      return `${path} array length differs (raw ${left.length} vs parsed ${right.length}).`;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!hasOwn(left, index) || !hasOwn(right, index)) {
+        return `${path}[${index}] is missing.`;
+      }
+      const diff = findJsonMismatch(
+        left[index],
+        right[index],
+        depth + 1,
+        `${path}[${index}]`
+      );
+      if (diff !== null) return diff;
+    }
+    return null;
   }
-  if (!isRecord(left) || !isRecord(right)) return false;
+  if (!isRecord(left) || !isRecord(right)) {
+    return `${path} type differs (raw ${describeValueType(left)} vs parsed ${describeValueType(right)}).`;
+  }
   const leftKeys = Object.keys(left);
   const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
   for (const key of leftKeys) {
     if (!hasOwn(right, key)) {
-      return false;
+      return `${formatPathSegment(path, key)} is present in raw bytes but missing from parsed bundle.`;
     }
-    if (!sameJsonValue(left[key], right[key], depth + 1)) return false;
   }
-  return true;
+  for (const key of rightKeys) {
+    if (!hasOwn(left, key)) {
+      return `${formatPathSegment(path, key)} is present in parsed bundle but missing from raw bytes.`;
+    }
+  }
+  for (const key of leftKeys) {
+    const diff = findJsonMismatch(
+      left[key],
+      right[key],
+      depth + 1,
+      formatPathSegment(path, key)
+    );
+    if (diff !== null) return diff;
+  }
+  return null;
 }
 
 /**
@@ -341,24 +469,44 @@ function buildVerifiedAnswerFromSnapshot(
 ): KnoloVerifiedAnswerV1 {
   const packValue = ownProperty(bundle, 'pack');
   if (!isRecord(packValue)) {
-    throw new Error('Knolo receipt bundle must be an object with a pack.');
+    throw new Error(
+      `Knolo receipt bundle must be an object with a pack. pack must be an object, got ${describeValueType(packValue)}.`
+    );
   }
   const byteSha256 = ownProperty(packValue, 'byteSha256');
   const stateRoot = ownProperty(packValue, 'stateRoot');
   const reference = ownProperty(packValue, 'reference');
-  if (
-    typeof byteSha256 !== 'string' ||
-    !HEX_64.test(byteSha256) ||
-    typeof stateRoot !== 'string' ||
-    !STATE_ROOT.test(stateRoot)
-  ) {
-    throw new Error('Knolo receipt bundle pack pin is invalid.');
+  if (typeof byteSha256 !== 'string') {
+    throw new Error(
+      `Knolo receipt bundle pack pin is invalid. pack.byteSha256 must be a string, got ${describeValueType(byteSha256)}.`
+    );
   }
-  if (
-    reference !== undefined &&
-    (typeof reference !== 'string' || !PACK_REF.test(reference))
-  ) {
-    throw new Error('Knolo receipt bundle pack reference is invalid.');
+  if (!HEX_64.test(byteSha256)) {
+    throw new Error(
+      'Knolo receipt bundle pack pin is invalid. pack.byteSha256 must be 64 lowercase hex characters.'
+    );
+  }
+  if (typeof stateRoot !== 'string') {
+    throw new Error(
+      `Knolo receipt bundle pack pin is invalid. pack.stateRoot must be a string, got ${describeValueType(stateRoot)}.`
+    );
+  }
+  if (!STATE_ROOT.test(stateRoot)) {
+    throw new Error(
+      'Knolo receipt bundle pack pin is invalid. pack.stateRoot must match "sha256-<64 lowercase hex>".'
+    );
+  }
+  if (reference !== undefined) {
+    if (typeof reference !== 'string') {
+      throw new Error(
+        `Knolo receipt bundle pack reference is invalid. pack.reference must be a string, got ${describeValueType(reference)}.`
+      );
+    }
+    if (!PACK_REF.test(reference)) {
+      throw new Error(
+        'Knolo receipt bundle pack reference is invalid. pack.reference must match "<owner>/<name>@<version>".'
+      );
+    }
   }
   const rawBytes = copyBytesOf(
     rawBundle,
@@ -366,8 +514,11 @@ function buildVerifiedAnswerFromSnapshot(
     MAX_RAW_BUNDLE_BYTES
   );
   const parsedRaw = parseRawBundle(rawBytes);
-  if (!sameJsonValue(parsedRaw, bundle)) {
-    throw new Error('Raw receipt bundle bytes do not match the parsed bundle.');
+  const mismatch = findJsonMismatch(parsedRaw, bundle);
+  if (mismatch !== null) {
+    throw new Error(
+      `Raw receipt bundle bytes do not match the parsed bundle. ${mismatch}`
+    );
   }
   return {
     version: KNOLO_VERIFIED_ANSWER_VERSION,
