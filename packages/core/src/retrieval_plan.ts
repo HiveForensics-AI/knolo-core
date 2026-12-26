@@ -163,18 +163,31 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function childPath(base: string, key: string): string {
+  return /^[A-Za-z_$][\w$]{0,63}$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key.slice(0, 64))}]`;
+}
+
 function canonicalizePlanValue(
   value: unknown,
   seen: Set<object>,
   depth: number,
-  omitKeys?: ReadonlySet<string>,
+  path: string,
+  omitKeys?: ReadonlySet<string>
 ): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return value;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      throw new TypeError('Retrieval plan contains non-finite number.');
+      throw new TypeError(
+        `Retrieval plan contains non-finite number. ${path} must be a finite number.`
+      );
     }
     return Object.is(value, -0) ? 0 : value;
   }
@@ -184,16 +197,24 @@ function canonicalizePlanValue(
     typeof value === 'symbol' ||
     typeof value === 'bigint'
   ) {
-    throw new TypeError(`Retrieval plan contains unsupported ${typeof value} value.`);
+    throw new TypeError(
+      `Retrieval plan contains unsupported ${typeof value} value. ${path} cannot be ${typeof value}.`
+    );
   }
   if (typeof value !== 'object') {
-    throw new TypeError('Retrieval plan contains unsupported value.');
+    throw new TypeError(
+      `Retrieval plan contains unsupported value. ${path} has an unsupported type.`
+    );
   }
   if (depth > MAX_PLAN_DEPTH) {
-    throw new TypeError('Retrieval plan exceeds maximum nesting depth.');
+    throw new TypeError(
+      `Retrieval plan exceeds maximum nesting depth. ${path} exceeds depth ${MAX_PLAN_DEPTH}.`
+    );
   }
   if (seen.has(value)) {
-    throw new TypeError('Retrieval plan contains circular reference.');
+    throw new TypeError(
+      `Retrieval plan contains circular reference. ${path} is circular.`
+    );
   }
   seen.add(value);
   try {
@@ -202,17 +223,28 @@ function canonicalizePlanValue(
       const out: unknown[] = new Array(len);
       for (let i = 0; i < len; i += 1) {
         if (!hasOwn(value, i)) {
-          throw new TypeError('Retrieval plan contains sparse array.');
+          throw new TypeError(
+            `Retrieval plan contains sparse array. ${path}[${i}] must not be a sparse hole.`
+          );
         }
-        out[i] = canonicalizePlanValue(value[i], seen, depth + 1);
+        out[i] = canonicalizePlanValue(
+          value[i],
+          seen,
+          depth + 1,
+          `${path}[${i}]`
+        );
       }
       if (value.length !== len) {
-        throw new TypeError('Retrieval plan array mutated during canonicalization.');
+        throw new TypeError(
+          `Retrieval plan array mutated during canonicalization. ${path} length changed.`
+        );
       }
       return out;
     }
     if (!isPlainRecord(value)) {
-      throw new TypeError('Retrieval plan contains non-plain object.');
+      throw new TypeError(
+        `Retrieval plan contains non-plain object. ${path} must be a plain object.`
+      );
     }
     let hasOwnToJson = false;
     let ownToJsonValue: unknown;
@@ -220,20 +252,30 @@ function canonicalizePlanValue(
       hasOwnToJson = true;
       ownToJsonValue = value.toJSON;
       if (typeof ownToJsonValue === 'function') {
-        throw new TypeError('Retrieval plan contains non-plain object.');
+        throw new TypeError(
+          `Retrieval plan contains non-plain object. ${path}.toJSON must not be a function.`
+        );
       }
     } else if (typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-      throw new TypeError('Retrieval plan contains non-plain object.');
+      throw new TypeError(
+        `Retrieval plan contains non-plain object. ${path}.toJSON must not be a function.`
+      );
     }
     const cloned: Record<string, unknown> = {};
     for (const key of Object.keys(value).sort()) {
       if (omitKeys?.has(key)) {
         continue;
       }
-      const entry = key === 'toJSON' && hasOwnToJson ? ownToJsonValue : value[key];
+      const entry =
+        key === 'toJSON' && hasOwnToJson ? ownToJsonValue : value[key];
       if (entry !== undefined) {
         Object.defineProperty(cloned, key, {
-          value: canonicalizePlanValue(entry, seen, depth + 1),
+          value: canonicalizePlanValue(
+            entry,
+            seen,
+            depth + 1,
+            childPath(path, key)
+          ),
           enumerable: true,
           configurable: true,
           writable: true,
@@ -275,7 +317,8 @@ export function createRetrievalPlan(input: Omit<RetrievalPlan, 'planHash'>): Ret
     input,
     new Set<object>(),
     0,
-    ROOT_OMIT_KEYS,
+    'plan',
+    ROOT_OMIT_KEYS
   ) as Omit<RetrievalPlan, 'planHash'>;
   const canonical = serializeCanonicalJson(snapshot);
   return { ...snapshot, planHash: `sha256-${sha256Hex(getTextEncoder().encode(canonical))}` };
