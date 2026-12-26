@@ -218,6 +218,56 @@ test('query-time reads do not scan unrelated posting lists or microblocks', () =
   assert.equal(stats.microblocksRead < stats.microblockCount, true);
 });
 
+test('microblock counts follow physical order across out-of-order and repeated reads', () => {
+  // Two four-byte lists fit together on each side of an oversized list.
+  // Neither term ids nor stream order match the physical directory.
+  const streams = [
+    [90, 'delta'],
+    [7, 'bravo'],
+    [42, 'echo'],
+    [8, 'charlie'],
+    [11, 'alpha'],
+  ].map(([termId, term], blockId) => ({
+    termId,
+    term,
+    documents: [
+      { blockId, positions: term === 'charlie' ? [0, 1, 2, 3, 4, 5] : [0] },
+    ],
+  }));
+  const encoded = encodeVqfLexicalIndex(streams, { microblockTargetBytes: 8 });
+  const reader = createVqfLexicalPostingsReader(encoded.bytes);
+  assert.equal(reader.stats().microblockCount, 3);
+  const counts = [42, 90, 7, 11, 42, 8].map((termId) => {
+    assert.equal([...reader.read(termId)].length, 1);
+    return reader.stats().microblocksRead;
+  });
+  assert.deepEqual(counts, [1, 1, 2, 2, 2, 3]);
+  reader.resetQueryStats();
+  assert.equal(reader.stats().microblocksRead, 0);
+  assert.equal([...reader.read(8)][0].termFrequency, 6);
+  assert.equal(reader.stats().microblocksRead, 1);
+});
+
+test('literal reads omit empty postings even when positions are not requested', () => {
+  const { bytes } = encodeVqfLexicalIndex([
+    {
+      termId: 9,
+      term: 'alpha',
+      documents: [
+        { blockId: 3, positions: [] },
+        { blockId: 7, positions: [0, 9] },
+      ],
+    },
+  ]);
+  const reader = createVqfLexicalPostingsReader(bytes);
+  assert.deepEqual(
+    [...reader.read(9, { positions: false })],
+    [{ blockId: 7, positions: [], termFrequency: 2 }]
+  );
+  assert.equal(reader.stats().documentsVisited, 1);
+  assert.deepEqual([...reader.read(9)][0].positions, [0, 9]);
+});
+
 test('microblock digest mismatches and truncated bodies fail closed', () => {
   const encoded = encodeVqfLexicalIndex([
     {
