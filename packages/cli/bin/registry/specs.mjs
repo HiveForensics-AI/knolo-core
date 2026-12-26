@@ -1,6 +1,7 @@
 const PACK_SPEC_PATTERN =
-  /^(?<publisher>[a-z0-9-]+)\/(?<slug>[a-z0-9-]+)(?:@(?<version>[^@]+))?$/;
+  /^(?<publisher>[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/(?<slug>[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)(?:@(?<version>[^@]+))?$/;
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const RESERVED_IDENTIFIERS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function parsePackSpec(value) {
   if (typeof value !== 'string' || !value.trim())
@@ -10,10 +11,21 @@ export function parsePackSpec(value) {
     throw new Error(
       `Invalid pack spec: ${value}. Expected publisher/slug[@version].`
     );
-  const version = match.groups.version;
+  const { publisher, slug, version } = match.groups;
+  if (
+    RESERVED_IDENTIFIERS.has(publisher) ||
+    RESERVED_IDENTIFIERS.has(slug) ||
+    (version !== undefined && RESERVED_IDENTIFIERS.has(version))
+  ) {
+    throw new Error(
+      `Invalid pack spec: ${value}. Expected publisher/slug[@version].`
+    );
+  }
   if (
     version !== undefined &&
-    (!VERSION_PATTERN.test(version) || version.includes('..'))
+    (!VERSION_PATTERN.test(version) ||
+      version.includes('..') ||
+      version.endsWith('.'))
   ) {
     throw new Error(
       `Invalid pack spec: ${value}. Expected publisher/slug[@version].`
@@ -21,10 +33,10 @@ export function parsePackSpec(value) {
   }
 
   return {
-    publisher: match.groups.publisher,
-    slug: match.groups.slug,
+    publisher,
+    slug,
     version: version || 'latest',
-    name: `${match.groups.publisher}/${match.groups.slug}`,
+    name: `${publisher}/${slug}`,
   };
 }
 
