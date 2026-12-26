@@ -188,6 +188,10 @@ operational guides for Knolo.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
   config fails closed.
+- [VS Code / GitHub Copilot](integrations/vscode-copilot.md) — a local stdio
+  server in `.vscode/mcp.json` for VS Code and GitHub Copilot Chat. The server
+  does not listen on a port. `@knolo/mcp@0.2.6` is the published command. A
+  missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
