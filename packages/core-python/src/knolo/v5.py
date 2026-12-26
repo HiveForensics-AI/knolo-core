@@ -414,8 +414,15 @@ def _normalize_query_text(value: str) -> str:
 
 
 def _supported_field(field: str) -> bool:
-    return field.lower() in ("id", "kind") or (field.lower().startswith("meta.") and all(char.isalnum() or char in "_-" for char in field[5:]))
-
+    lower = field.lower()
+    return (
+        lower in ("id", "kind")
+        or (
+            lower.startswith("meta.")
+            and bool(field[5:])
+            and all(char.isalnum() or char in "_-" for char in field[5:])
+        )
+    )
 
 def _normalize_field(field: str) -> str:
     lower = field.lower()
