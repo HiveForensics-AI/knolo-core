@@ -1087,3 +1087,64 @@ if (process.platform === 'win32') {
     await consistent(config.output);
   });
 }
+
+test('mcpBinPath resolves canonical realpath, skips directories, and launch.ts enforces shell:false and listener cleanup', async () => {
+  const {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+  } = await import('node:fs');
+  const { mcpBinPath } = await import('../dist/launch.js');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'knolo-launch-test-'));
+  try {
+    const badBinDir = path.join(
+      dir,
+      'child',
+      'node_modules',
+      '@knolo',
+      'mcp',
+      'bin',
+      'knolo-mcp.mjs'
+    );
+    mkdirSync(badBinDir, { recursive: true });
+    const goodBinDir = path.join(dir, 'node_modules', '@knolo', 'mcp', 'bin');
+    mkdirSync(goodBinDir, { recursive: true });
+    const goodBin = path.join(goodBinDir, 'knolo-mcp.mjs');
+    writeFileSync(goodBin, '#!/usr/bin/env node\n', 'utf8');
+
+    const resolved = mcpBinPath(path.join(dir, 'child'));
+    assert.equal(resolved, realpathSync(goodBin));
+
+    const symDir = path.join(dir, 'sym-root');
+    const symBinDir = path.join(symDir, 'node_modules', '@knolo', 'mcp', 'bin');
+    mkdirSync(symBinDir, { recursive: true });
+    const symBin = path.join(symBinDir, 'knolo-mcp.mjs');
+    try {
+      symlinkSync(goodBin, symBin, 'file');
+      assert.equal(mcpBinPath(symDir), realpathSync(goodBin));
+    } catch (error) {
+      if (
+        !error ||
+        typeof error !== 'object' ||
+        !['EPERM', 'EACCES', 'ENOSYS'].includes(error.code)
+      ) {
+        throw error;
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const source = readFileSync(
+    new URL('../src/launch.ts', import.meta.url),
+    'utf8'
+  );
+  assert.equal(source.includes('shell: false'), true);
+  assert.equal(source.includes('MAX_ASCENT_HOPS'), true);
+  assert.equal(source.includes("child.off('exit', onExit)"), true);
+});
