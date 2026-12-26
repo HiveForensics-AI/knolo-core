@@ -41,6 +41,35 @@ test('policy rejects values outside the hard caps', async () => {
   });
 });
 
+test('every planned subquestion keeps evidence when the hits exceed the cap', async () => {
+  const manual = Array.from({ length: 15 }, (_, index) => ({ id: `northwind/step-${index}.md`, text: `Northwind warranty step ${index}: send the warranty form.` }));
+  const docs = [...manual, { id: 'contoso/warranty.md', text: 'Contoso covers parts for two years.' }];
+  const v4 = await buildPack(docs);
+  const v5 = createKnowledgeImageV5({
+    objects: docs.map((doc) => ({ kind: 'chunk', bytes: encoder.encode(doc.text), meta: { source: doc.id } })),
+    actor: 'test',
+    timestamp: 1,
+  }).bytes;
+  const question = 'Compare the Northwind and Contoso warranty';
+  for (const image of [v4, v5]) {
+    const session = await createCortexSession({
+      image,
+      model: {
+        planQuestion: () => ({ subquestions: ['northwind warranty', 'contoso'] }),
+        synthesizeAnswer: ({ evidence }) => ({ text: 'Compared.', citations: evidence.map((item) => ({ evidenceId: item.id })) }),
+      },
+    });
+    const trace = await askCortex(session, { question, mode: 'compare_sources' });
+    assert.equal(trace.rounds[1].selectedIds.length, 1);
+    assert.equal(trace.selectedEvidence.length, 12);
+    assert.equal(trace.selectedEvidence.some((item) => item.source === 'contoso/warranty.md'), true);
+    assert.equal(trace.answer.status, 'ANSWERED');
+    const scores = trace.selectedEvidence.map((item) => item.score);
+    assert.deepEqual(scores, [...scores].sort((left, right) => right - left));
+    assert.equal((await verifyCortexAnswer({ image, question, result: trace })).ok, true);
+  }
+});
+
 test('find_relevant is deterministic and createdAt is outside the roots', async () => {
   const bytes = await packBytes();
   const session = await createCortexSession({ image: bytes });
