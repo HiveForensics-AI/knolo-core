@@ -299,7 +299,9 @@ query(pack, "throttle bridge", {
 });
 ```
 
-Lexical retrieval still runs first. Semantic rerank only touches top-N lexical candidates, and runs before de-dupe/MMR. If `pack.semantic` is missing, rerank is skipped silently; if `queryEmbedding` is omitted while enabled, `query(...)` throws.
+Lexical retrieval still runs first. Semantic rerank only touches top-N lexical candidates, and runs before de-dupe/MMR. If `pack.semantic` is missing, rerank is skipped silently; if `queryEmbedding` is omitted while enabled, `query(...)` throws. It also throws when there are lexical hits and `queryEmbedding` has another length than the vectors of the pack, or of the sidecar when there is one, which happens after a change of the embedding model, or a value that is not finite. This check does not depend on `force` or `minLexConfidence`.
+
+Reranked hits come first. Hits past `topN` follow them with lower scores, which can be negative. `evidence.lexicalScore` keeps the lexical score of every hit.
 
 Example with explicit validation:
 

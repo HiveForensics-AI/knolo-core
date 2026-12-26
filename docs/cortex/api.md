@@ -68,18 +68,24 @@ The question is trimmed, and each run of whitespace becomes one space.
 
 Every hook is optional. A hook may return a value or a promise. Cortex validates each return value. A hook that returns an id it was not given fails with `CORTEX_MODEL_UNBOUND`.
 
+In TypeScript, `CortexModelAdapter` describes the whole adapter. For an adapter in a class or in separate functions, import `CortexPlanOutput`, `CortexSelectInput`, `CortexSelectOutput`, `CortexRefineInput`, `CortexRefineOutput`, `CortexSynthesizeInput`, `CortexSynthesizeOutput`, and `CortexRetrieverResult` from `@knolo/core/cortex`.
+
 | Hook | When it is called | Input | Output |
 | --- | --- | --- | --- |
 | `planQuestion` | Once, in every mode except `find_relevant`. | `{ question, mode }` | `{ subquestions }`, an array of strings. Cortex keeps the first `maxRounds`. An empty array falls back to the question. |
 | `selectEvidence` | Each round in `evidence_answer`, `compare_sources`, and `prove_or_abstain`. | `{ question, round, query, hits }`. Each hit has `id`, `score`, `excerpt`, and `source` when the image has one. | `{ selectedIds, reason, rejected? }`. A hit that is neither selected nor rejected is recorded as `not-selected`. |
-| `refineQuery` | In the same three modes, after a round that added new hit ids, while rounds remain. | `{ question, gaps, previousQueries }` | `{ query, reason }`. An empty or repeated query is skipped. A new query runs next. |
-| `synthesizeAnswer` | Once, in the same three modes. `compare_sources` calls it only when the evidence has at least two sources. | `{ question, mode, evidence }`. Each item has `id`, `excerpt`, and `source` when known. | `{ text, claims?, citations?, gaps? }`. Claims and citations may name only selected evidence. |
+| `refineQuery` | In the same three modes, after a round that added new hit ids, while a refined query still leaves one round for each planned subquestion that waits. | `{ question, gaps, previousQueries }`. `gaps` names each earlier query without a hit as `{ subquestion, reason: 'no-evidence' }`. `previousQueries` holds the `query` of every round so far. | `{ query, reason }`. An empty or repeated query is skipped. A new query runs next. |
+| `synthesizeAnswer` | Once, in the same three modes. `compare_sources` calls it only when the evidence has at least two sources. Without any evidence it is called only when `requireCitations` is false. | `{ question, mode, evidence }`. Each item has `id`, `excerpt`, and `source` when known. | `{ text, claims?, citations?, gaps? }`. Claims and citations may name only selected evidence. |
 
-The model sees excerpts of at most 500 characters. A `reason` longer than 500 characters is cut to 500.
+The model sees excerpts of at most 500 characters. A `reason` longer than 500 characters is cut to 500. An optional list (`rejected`, `claims`, `citations`, `gaps`) that is `null` counts as left out, because models that answer in JSON often write it that way.
 
-Without `selectEvidence`, a round keeps the top `maxEvidenceInAnswer` hits by score, then by id, and records the rest as `over-cap`. Without `synthesizeAnswer`, `evidence_answer` and `prove_or_abstain` return `INSUFFICIENT_EVIDENCE` with a `model-required` gap. `compare_sources` does the same once it has two sources. When `allowAbstain` is false, those three modes fail with `CORTEX_MODEL_REQUIRED` instead.
+Without `selectEvidence`, a round keeps the top `maxEvidenceInAnswer` hits by score, then by id, and records the rest as `over-cap`. Without `synthesizeAnswer`, `evidence_answer` and `prove_or_abstain` return `INSUFFICIENT_EVIDENCE` with a `model-required` gap. `compare_sources` does the same once it has two sources. When `allowAbstain` is false, those three modes fail with `CORTEX_MODEL_REQUIRED` instead. With `synthesizeAnswer`, a question without evidence returns `INSUFFICIENT_EVIDENCE` with a `no-evidence` gap, also when `allowAbstain` is false.
 
-Across rounds, the first selection of an id is kept. The final evidence is sorted by score, then by id, and capped at `maxEvidenceInAnswer`.
+`createCortexSession` checks the names of the hooks. A `model` that has other members but none of the four hooks, such as `synthesiseAnswer` or a plain function, fails with `CORTEX_POLICY_INVALID` and the path `model`. A hook that is not a function fails with its own path, for example `model.selectEvidence`. One hook with a correct name is enough, so a second one with a wrong name is not reported.
+
+Across rounds, the first selection of an id is kept. When the rounds selected more than `maxEvidenceInAnswer` ids, they take turns: first the first id of each round, then the second of each, until the cap is reached. The final evidence is sorted by score, then by id.
+
+A subquestion or refined query that repeats an earlier search is skipped. A V4 pack ignores case, accents, and punctuation other than phrase quotes, so `C#` repeats `C++` there. A V5 image and a host retriever ignore only case and extra spaces, so both queries run.
 
 ## Retrieval
 
@@ -89,7 +95,11 @@ Across rounds, the first selection of an id is kept. The final evidence is sorte
 | V5 Knowledge Image | EQL `FROM chunk SEARCH "<query>" LIMIT <maxCandidatesPerRound>` | Rank position. The first of n hits scores n. | `v5-result` with `planRoot`, `resultRoot`, and `stateRoot` |
 | Host retriever | The host function | The host score, rounded to 6 decimals. A missing score is 0. | `host-retriever` with `retrieverRoot` |
 
-Semantic rerank applies only to a V4 pack that already stores vectors. It needs `allowSemanticRerank: true` and a `queryEmbedding`.
+A round leaves out the words that only phrase a question: `What is a gift card?` searches for `gift card`. This also holds for a subquestion that the model plans and for a refined query. Text that is not in the form of an English question, such as `A record`, is searched as written. In a question, words in quotation marks, negations, the last word, and words with a capital letter inside a sentence (`IT`, `May`) stay. On a V5 image the round searches the whole question when the topic finds more chunks than an answer can hold and a chunk has the whole question. A host retriever gets the whole question, and `runCortexRetrievalRound` keeps every word of its query. `rounds[].query` records the query that ran.
+
+On a V5 image each word of the query must appear in the chunk as a substring. Cortex drops the punctuation around each word first, so `cancel?` searches for `cancel`. Marks inside a word, as in `node.js`, stay.
+
+Semantic rerank applies only to a V4 pack that already stores vectors. It needs `allowSemanticRerank: true` and a `queryEmbedding` of the same length as those vectors.
 
 A host retriever replaces built-in retrieval:
 
@@ -152,7 +162,7 @@ Each digest is `sha256-` plus the lowercase hex SHA-256 of canonical JSON. Objec
 2. The supplied question matches the trace question after whitespace is collapsed. The CLI and MCP default to the trace question.
 3. The mounted image identity matches the trace: `kind`, `stateRoot`, `commitDigest`, and `knowledgeRoot`.
 4. A trace with KAR references has a graph.
-5. Each round replays with the trace policy: the same hit ids in the same order and the same receipt. A V4 `replayHash` also passes in the form that core 6.2.6 and earlier wrote. Each selected id is in that replayed round.
+5. Each round replays with the trace policy: the same hit ids in the same order and the same receipt. A V4 `replayHash` also passes in the form that core 6.2.6 and earlier wrote. A round with a semantic rerank also passes with the hit order of core 6.2.7 and earlier. Each selected id is in that replayed round.
 6. Each selected evidence item matches its replayed hit: excerpt, source, `sourceDigest`, and score.
 7. Each KAR reference matches a fresh evaluation: status, `karRoot`, `evidenceSetRoot`, and plan digest.
 
