@@ -633,6 +633,28 @@ test('an unlisted agentId exits before stdio starts', async () => {
   );
 });
 
+test('the CLI checks agent membership before opening a missing image', async (t) => {
+  const { root, config } = await fixture({ agents: ['other'] });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const configPath = path.join(root, 'agent-before-image.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const opened = await openKnoloMcp(configPath);
+  assert.equal(opened.config.agentId, 'mcp');
+  config.mounts[0].path = path.join(root, 'not-built.v5');
+  await writeFile(configPath, JSON.stringify(config));
+  const unlisted = await runUntilExit([binPath, '--config', configPath]);
+  assert.equal(unlisted.stdout, '');
+  assert.equal(unlisted.code, 1);
+  assert.match(unlisted.stderr, /IMAGE_INVALID: agentId mcp is not listed/);
+
+  config.mounts[0].agents.push('mcp');
+  await writeFile(configPath, JSON.stringify(config));
+  const listed = await runUntilExit([binPath, '--config', configPath]);
+  assert.equal(listed.stdout, '');
+  assert.equal(listed.code, 1);
+  assert.match(listed.stderr, /IMAGE_UNAVAILABLE/);
+});
+
 test('pinned graphs add read-only KAR and Cortex tools', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-'));
   const workspace = await buildKarWorkspace(root);

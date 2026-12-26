@@ -22,9 +22,11 @@ and `status`. A stale source does not make a matching pin invalid.
 
 Caller identity is `agentId` in the config file, default `mcp`. That id must
 be listed in at least one mount's `agents` array. The CLI exits with
-`IMAGE_INVALID` before MCP stdio starts when no mount allows it. Tool
-arguments cannot set it. An optional config `sessionId` is stored on the
-receipt instead of the MCP client name when it is set. Otherwise the client's
+`IMAGE_INVALID` before opening any image or starting MCP stdio when no mount
+allows it. Tool arguments cannot set it. Programmatic callers can request the
+same startup check with `openKnoloMcp(path, { requireListedAgent: true })`.
+An optional config `sessionId` is stored on the receipt instead of the MCP
+client name when it is set. Otherwise the client's
 `clientInfo.name` is stored as `sessionId`. Neither value is used for
 authorization. `sessionId` is captured when the process starts. One shared
 stdio process cannot see a different session id for each chat. One
