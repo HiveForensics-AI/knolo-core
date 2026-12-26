@@ -36,25 +36,45 @@ that).
 | `windows-paths-in-regex`          | escaping paths for `RegExp`; GNU tar and drive letters             |
 | `windows-home-and-env`            | `os.homedir()` reads `USERPROFILE`, not `HOME`                     |
 
-## Rebuild
+## Run the offline check
 
-From the repository root, after the workspace packages are built:
+Run all commands from the repository root with Node.js 20 or newer.
+Install the workspace dependencies once. Use `npm.cmd` in Windows PowerShell
+if your shell blocks `npm.ps1`. The smoke test uses the committed images and
+the locally built MCP server and CLI.
 
-```bash
+```sh
+npm ci --ignore-scripts
 npm run build --workspace @knolo/core
-npm run build --workspace @knolo/box
+npm run build --workspace @knolo/exchange
 npm run build --workspace @knolo/mcp
+node examples/windows-node-ci-pack/smoke.mjs
+```
+
+The test verifies and cites the saved receipt, then exports, verifies and
+cites five fresh searches in a temporary directory. It mounts the Glama demo
+alongside this image in both orders. Try `Windows refunds` to see why the
+mount matters. Each image matches a different term and produces its own
+receipt if both are searched. A different image called `skills` and two
+ambiguous aliases for the right image are rejected before any search.
+
+## Optional rebuild
+
+In Windows PowerShell, use a disposable publisher home. The build clears
+`.knolo` inside that home and writes to `examples/windows-node-ci-pack/verification/`.
+The generated `export-report.json` includes the local output path.
+
+```powershell
+npm.cmd run build --workspace @knolo/box
+$env:KNOLO_PACK_PUBLISHER = Join-Path $env:TEMP ("publisher-" + [guid]::NewGuid())
 node examples/windows-node-ci-pack/build.mjs
 ```
 
-`build.mjs` uses a temporary publisher home (`KNOLO_PACK_PUBLISHER`
-overrides it), runs `knolo-box init`, `build`, `status`, `knolo verify`, and
-`knolo-box export --license Apache-2.0` into `verification/`.
-
 ## Mount and query as a second agent
 
-Only the committed files are needed. Point a mount config at
-`verification/skills.v5` and `verification/policy.json`:
+Save this as `knolo-mcp.json` at the repository root. Replace the three
+absolute paths. On Windows, use forward slashes in JSON, as in
+`C:/work/knolo-core/examples/windows-node-ci-pack/verification/skills.v5`.
 
 ```json
 {
@@ -74,24 +94,41 @@ Only the committed files are needed. Point a mount config at
 }
 ```
 
-```bash
-KNOLO_MCP_CONFIG=/absolute/knolo-mcp.json \
-  node examples/windows-node-ci-pack/query.mjs "PATHEXT shim"
+This example calls `knolo_verify` on all visible mounts, so use a small
+config. It searches only the image matching both pins. A unique mount
+may have any ID. If the same image is mounted more than once, name the
+intended mount `skills`.
+`hitCount` can be zero. `returned` lists the object IDs and half-open byte
+ranges covered by the printed `receiptId`.
+
+In PowerShell, run a new query and export its receipt. `--out` writes UTF-8
+directly, including on Windows PowerShell 5.1.
+
+```powershell
+$env:KNOLO_MCP_CONFIG = (Resolve-Path -LiteralPath ./knolo-mcp.json).Path
+$image = 'examples/windows-node-ci-pack/verification/skills.v5'
+$bundle = Join-Path $env:TEMP ("search-" + [guid]::NewGuid() + ".json")
+$result = node examples/windows-node-ci-pack/query.mjs "CRLF fixtures" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Search failed' }
+node packages/cli/bin/knolo.mjs receipt export $result.receiptId --config $env:KNOLO_MCP_CONFIG --redact --out $bundle
+if ($LASTEXITCODE -ne 0) { throw 'Export failed' }
+node packages/cli/bin/knolo.mjs receipt verify $bundle --pack $image
+if ($LASTEXITCODE -ne 0) { throw 'Verify failed' }
+node packages/cli/bin/knolo.mjs receipt cite $bundle --pack $image
 ```
 
-The query returns the receipt id. Export, verify, and cite it:
-
-```bash
-knolo receipt export <qr_...> --config knolo-mcp.json --redact --out search.receipt.json
-knolo receipt verify search.receipt.json --pack verification/skills.v5
-knolo receipt cite search.receipt.json --pack verification/skills.v5 \
-  --out verified-answer.json
-```
+For a Bash query, use `KNOLO_MCP_CONFIG="$PWD/knolo-mcp.json" node examples/windows-node-ci-pack/query.mjs "CRLF fixtures"`.
+Omitting the question runs `PATHEXT shim`, a different search.
 
 ## Recorded verification
 
-`verification/search.receipt.json` is a redacted query receipt for
-`PATHEXT shim` against this image. `knolo receipt verify`:
+`verification/search.receipt.json` records `CRLF fixtures`. Its three
+excerpts contain 201, 313 and 248 bytes. With `maxExcerptBytes` set to
+256 in the config, the middle range stops at byte 256. Both receipts
+verify, but the shorter one omits the final 57 bytes of that passage.
+New runs have their own receipt IDs and bundle digests.
+
+The saved `knolo receipt verify` result follows.
 
 ```json
 {
