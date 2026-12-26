@@ -35,7 +35,7 @@ export async function createImageRefresh(options: {
   // A rejected reload leaves the previous image loaded and unserved.
   let loaded: LoadedFiles = {
     config: await stampFile(options.configPath),
-    images: options.service.mountedFiles(),
+    images: uniqueImageStamps(options.service.mountedFiles()),
     policies: await stampFiles(
       uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
     ),
@@ -76,7 +76,7 @@ export async function createImageRefresh(options: {
       pinned = new Map();
     }
     await options.service.reload(reloaded);
-    const images = options.service.mountedFiles();
+    const images = uniqueImageStamps(options.service.mountedFiles());
     const policies = policiesBefore ?? (await stampFiles(policyFiles));
     const graphs = graphsBefore ?? (await stampFiles(graphFiles));
     const configStamp = configBefore ?? (await stampFile(options.configPath));
@@ -93,6 +93,20 @@ export async function createImageRefresh(options: {
     );
     return run;
   };
+}
+
+function uniqueImageStamps(files: FileStamp[]): FileStamp[] {
+  if (files.length < 2) return files;
+  const seen = new Map<string, FileStamp>();
+  for (const file of files) {
+    const prior = seen.get(file.path);
+    // A shared file may have changed between mounts. Keep both drift checks.
+    if (prior && (prior.size !== file.size || prior.mtimeNs !== file.mtimeNs)) {
+      return files;
+    }
+    seen.set(file.path, file);
+  }
+  return [...seen.values()];
 }
 
 function uniquePaths(paths: readonly string[]): string[] {
