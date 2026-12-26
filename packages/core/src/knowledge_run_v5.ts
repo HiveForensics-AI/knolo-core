@@ -1,3 +1,30 @@
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 import {
   V5_MAX_CBOR_DEPTH,
   canonicalCbor,
@@ -237,7 +264,7 @@ function validEvent(event: KnowledgeRunEventV1, runId: Digest, sequence: number)
 function validateBase(agentId: string, imageStateRoot: Digest, at: number): void { if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('V5 run agent ID must be non-empty.'); if (!isDigest(imageStateRoot)) throw new Error('V5 run image state root is invalid.'); validateAt(at); }
 function validateAt(at: number): void { if (!isNonNegativeSafeInteger(at)) throw new Error('V5 run time must be a non-negative safe integer.'); }
 function isNonNegativeSafeInteger(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0); }
-function isPlainRecord(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; }
+function isPlainRecord(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value); }
 function hasOwn(record: object, key: string): boolean { return Object.prototype.hasOwnProperty.call(record, key); }
 function hasAllowedKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[]): boolean { const allowed = new Set([...required, ...optional]); const keys = Object.keys(record); return required.every((key) => hasOwn(record, key)) && keys.every((key) => allowed.has(key)); }
 function hasExactKeys(record: Record<string, unknown>, required: readonly string[]): boolean { return hasAllowedKeys(record, required, []); }
