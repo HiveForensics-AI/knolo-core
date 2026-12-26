@@ -267,7 +267,7 @@ function snapshotAgentForGate(agent: unknown): AgentDefinitionV1 {
         `agent ${id} toolPolicy.tools must contain only non-empty strings.`
       );
     }
-    normalizedTools.push(entry);
+    normalizedTools.push(mode === 'deny' ? entry.trim() : entry);
   }
   if (tools.length !== len) {
     throw new Error(
@@ -287,4 +287,10 @@ export function assertToolCallAllowed(
   const callSnapshot = snapshotCallForGate(call);
   const agentSnapshot = snapshotAgentForGate(agent);
   assertToolAllowed(agentSnapshot, callSnapshot.tool);
+  if (agentSnapshot.toolPolicy?.mode === 'deny') {
+    const trimmedTool = callSnapshot.tool.trim();
+    if (trimmedTool !== callSnapshot.tool) {
+      assertToolAllowed(agentSnapshot, trimmedTool);
+    }
+  }
 }
