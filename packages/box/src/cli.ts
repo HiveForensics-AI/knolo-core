@@ -9,6 +9,99 @@ import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
 
+const USAGE =
+  'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]';
+
+type CommandArgSpec = {
+  boolFlags: ReadonlySet<string>;
+  valueFlags: ReadonlySet<string>;
+  msFlags?: ReadonlySet<string>;
+};
+
+const COMMAND_ARG_SPECS: Readonly<Record<string, CommandArgSpec>> = {
+  init: {
+    boolFlags: new Set(['--tolerant', '--auto-rebuild', '--force', '--merge']),
+    valueFlags: new Set([
+      '--config',
+      '--root',
+      '--skills',
+      '--managed-skills',
+      '--memory',
+      '--transcripts',
+      '--files',
+      '--agent',
+      '--hub-skills',
+    ]),
+  },
+  build: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  status: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  verify: {
+    boolFlags: new Set(['--strict']),
+    valueFlags: new Set(['--config']),
+  },
+  'ensure-fresh': {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  export: {
+    boolFlags: new Set(['--allow-private', '--allow-findings']),
+    valueFlags: new Set(['--config', '--out', '--license', '--scope']),
+  },
+  watch: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config', '--debounce', '--interval']),
+    msFlags: new Set(['--debounce', '--interval']),
+  },
+  mcp: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+};
+
+function validateCommandArgs(
+  command: string,
+  argv: readonly string[]
+): 'ok' | 'help' {
+  const spec = Object.prototype.hasOwnProperty.call(COMMAND_ARG_SPECS, command)
+    ? COMMAND_ARG_SPECS[command]
+    : undefined;
+  if (!spec) {
+    throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
+  }
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--help' || arg === '-h') {
+      return 'help';
+    }
+    if (spec.boolFlags.has(arg)) continue;
+    if (spec.valueFlags.has(arg)) {
+      const next = argv[index + 1];
+      if (next === undefined) return 'ok';
+      if (spec.msFlags?.has(arg)) {
+        index += 1;
+        continue;
+      }
+      if (next.startsWith('--')) return 'ok';
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      throw new BoxError('BOX_CONFIG', `Unknown flag ${arg} for ${command}.`);
+    }
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Unexpected argument ${arg} for ${command}.`
+    );
+  }
+  return 'ok';
+}
+
 export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -16,12 +109,14 @@ export async function main(
 ): Promise<number> {
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
-    console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
-    );
+    console.error(USAGE);
     return command ? 0 : 1;
   }
   try {
+    if (validateCommandArgs(command, argv) === 'help') {
+      console.error(USAGE);
+      return 0;
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
@@ -178,7 +273,7 @@ function flag(argv: readonly string[], name: string): string | undefined {
 
 function flags(argv: readonly string[], name: string): string[] {
   const values: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
+  for (let index = 1; index < argv.length; index += 1) {
     if (argv[index] !== name) continue;
     const value = argv[index + 1];
     if (!value || value.startsWith('--')) {
