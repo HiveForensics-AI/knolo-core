@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -456,3 +456,35 @@ test('flight CLI rejects duplicate --json flag and JSON -0 offsets', () => {
   }
 });
 
+test('flight ingest refuses a dangling symlink at --out without writing through it', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-symlink-'));
+  try {
+    const rawLog = readFileSync(path.join(fixture, 'sample.log'));
+    const rawEvents = readFileSync(path.join(fixture, 'events.json'), 'utf8');
+    writeFileSync(path.join(dir, 'sample.log'), rawLog);
+    writeFileSync(path.join(dir, 'events.json'), rawEvents);
+
+    const target = path.join(dir, 'outside-target.knolo');
+    const link = path.join(dir, 'dangling-out.knolo');
+    try {
+      symlinkSync(target, link, 'file');
+    } catch (error) {
+      if (error?.code === 'EPERM' || error?.code === 'EACCES' || error?.code === 'ENOSYS') {
+        t.skip('symlink privilege unavailable');
+        return;
+      }
+      throw error;
+    }
+
+    const res = run(
+      ['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'dangling-out.knolo'],
+      dir
+    );
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /Refusing to overwrite/);
+    assert.equal(existsSync(target), false);
+    assert.equal(lstatSync(link).isSymbolicLink(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

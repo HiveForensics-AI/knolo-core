@@ -6,7 +6,7 @@
  * SATISFIED is not a statement that a flight was safe or compliant.
  */
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, lstatSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -92,7 +92,9 @@ export async function runFlightCli(argv) {
   const logPath = required(flags, 'log');
   const outPath = required(flags, 'out');
   const resolvedOut = path.resolve(process.cwd(), outPath);
-  if (existsSync(resolvedOut)) throw new Error(`Refusing to overwrite ${outPath}. Choose a new --out path.`);
+  if (lstatSync(resolvedOut, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${outPath}. Choose a new --out path.`);
+  }
   const document = readEvents(eventsPath);
   const log = await inspectLog(logPath);
   if (log.byteLength !== document.log.byteLength || log.sha256 !== document.log.sha256) {
