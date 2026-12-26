@@ -51,6 +51,14 @@ A later KAR status of SATISFIED means evidence requirements were met.
 It does not mean a flight was safe, legal, or compliant.`;
 
 export async function runFlightCli(argv) {
+  if (!Array.isArray(argv)) {
+    throw new TypeError('Flight CLI arguments must be an array.');
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string' || argv[i].includes('\0')) {
+      throw new TypeError('Flight CLI arguments must be dense NUL-free strings.');
+    }
+  }
   const { positionals, flags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
   const extraFlags = Object.keys(flags).filter((key) => key !== 'help');
@@ -292,7 +300,19 @@ export async function flightImageFromDocument(document) {
 }
 
 export function hashFile(file) {
+  if (typeof file !== 'string' || !file.trim() || file.includes('\0')) {
+    return Promise.reject(new TypeError('Flight log path must be a non-empty string without NUL bytes.'));
+  }
   const resolved = path.resolve(process.cwd(), file);
+  let info;
+  try {
+    info = statSync(resolved);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  if (!info.isFile()) {
+    return Promise.reject(new Error(`Flight log path is not a regular file: ${file}`));
+  }
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
     const stream = createReadStream(resolved);
