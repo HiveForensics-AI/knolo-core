@@ -471,6 +471,9 @@ function entriesFromV5Object(
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
+        if (object.kind === 'claims' && isDerivedClaimGraph(parsed, fromMeta)) {
+          return [];
+        }
         const claims = extractClaimArrayFromJson(parsed);
         if (claims !== null) {
           const parentMeta = isPlainObject(parsed)
@@ -533,6 +536,27 @@ function entriesFromV5Object(
       source: merged.source ?? null,
     },
   ];
+}
+
+const CLAIM_GRAPH_FIELDS = new Set(['version', 'nodes', 'edges', 'index']);
+
+/**
+ * `migrateV4ToV5()` keeps the claim graph of a pack as a `claims` object. The
+ * builder derives this graph from the documents, and it has no fields for a
+ * review. The image has the documents themselves as `source` and `chunk`
+ * objects, and those are reviewed.
+ */
+function isDerivedClaimGraph(
+  parsed: unknown,
+  fromMeta: ExtractedFreshnessMetadataV1
+): boolean {
+  return (
+    isPlainObject(parsed) &&
+    Array.isArray(ownField(parsed, 'nodes')) &&
+    Array.isArray(ownField(parsed, 'edges')) &&
+    Object.keys(parsed).every((field) => CLAIM_GRAPH_FIELDS.has(field)) &&
+    Object.keys(fromMeta).length === 0
+  );
 }
 
 function extractClaimArrayFromJson(
