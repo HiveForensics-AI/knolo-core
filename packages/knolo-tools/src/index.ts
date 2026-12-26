@@ -693,167 +693,175 @@ export class KnoloOpenClawService {
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
-    if (
-      !receipt ||
-      typeof receipt !== 'object' ||
-      Array.isArray(receipt) ||
-      hasOwnProtoKey(receipt) ||
-      !hasOwn(receipt, 'version') ||
-      receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
-      !hasOwn(receipt, 'receiptId') ||
-      receipt.receiptId !== receiptId ||
-      !hasOwn(receipt, 'createdAt') ||
-      typeof receipt.createdAt !== 'string' ||
-      !receipt.createdAt.trim()
-    ) {
+    try {
+      if (
+        !receipt ||
+        typeof receipt !== 'object' ||
+        Array.isArray(receipt) ||
+        hasOwnProtoKey(receipt) ||
+        !hasOwn(receipt, 'version') ||
+        receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+        !hasOwn(receipt, 'receiptId') ||
+        receipt.receiptId !== receiptId ||
+        !hasOwn(receipt, 'createdAt') ||
+        typeof receipt.createdAt !== 'string' ||
+        !receipt.createdAt.trim()
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt envelope is invalid.'
+        );
+      }
+      const configuredMount = hasOwn(receipt, 'imageId')
+        ? this.#mounts.get(receipt.imageId)
+        : undefined;
+      if (!configuredMount) {
+        throw new KnoloPluginError(
+          'IMAGE_UNAVAILABLE',
+          'The receipt image is not mounted.'
+        );
+      }
+      const mount = await loadMount(
+        configuredMount.config,
+        this.#config.maxImageBytes
+      );
+      if (
+        !hasOwn(receipt, 'stateRoot') ||
+        mount.image.stateRoot !== receipt.stateRoot
+      ) {
+        throw new KnoloPluginError(
+          'STATE_ROOT_MISMATCH',
+          'The receipt image is not mounted at its recorded root.'
+        );
+      }
+      if (
+        !hasOwn(receipt, 'byteSha256') ||
+        mount.byteSha256 !== receipt.byteSha256
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'The receipt byte digest does not match the mounted image.'
+        );
+      }
+      const { recordDigest, ...body } = receipt;
+      if (
+        !hasOwn(receipt, 'recordDigest') ||
+        recordDigest !== receiptDigest(body)
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt digest mismatch.'
+        );
+      }
+      verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
+      const authorization = evaluateKnowledgeQueryPolicyV5(
+        mount.image,
+        receipt.queryResult,
+        mount.policy,
+        mount.config.principal,
+        'query'
+      );
+      if (
+        JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt authorization mismatch.'
+        );
+      }
+      if (hasOwn(receipt, 'hitCount') && receipt.hitCount !== undefined) {
+        if (
+          !Number.isSafeInteger(receipt.hitCount) ||
+          receipt.hitCount < 0 ||
+          receipt.hitCount !== authorization.allowedHits.length
+        ) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            'Knolo receipt hit count does not match the result.'
+          );
+        }
+      }
+      if (!receiptQueryTextMatchesPlan(receipt)) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt query text does not match its plan.'
+        );
+      }
+      if (!receiptMatchAgreesWithResult(receipt)) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt match does not agree with its result.'
+        );
+      }
+      if (
+        hasOwn(receipt, 'durationMs') &&
+        receipt.durationMs !== undefined &&
+        (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt duration is invalid.'
+        );
+      }
+      if (!hasOwn(receipt, 'returned') || !Array.isArray(receipt.returned)) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt returned entries are invalid.'
+        );
+      }
+      for (const entry of receipt.returned) {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          Array.isArray(entry) ||
+          !hasOwn(entry, 'objectId') ||
+          !hasOwn(entry, 'start') ||
+          !hasOwn(entry, 'end') ||
+          typeof entry.objectId !== 'string' ||
+          !Number.isSafeInteger(entry.start) ||
+          !Number.isSafeInteger(entry.end)
+        ) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            'Knolo receipt contains an invalid evidence range.'
+          );
+        }
+        if (
+          !authorization.allowedHits.some(
+            (hit) => hit.objectId === entry.objectId
+          )
+        ) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            'Knolo receipt returned an unauthorized object.'
+          );
+        }
+        const object = mount.image.objects.find(
+          (candidate) => candidate.id === entry.objectId
+        );
+        if (
+          !object ||
+          entry.start < 0 ||
+          entry.end < entry.start ||
+          entry.end > object.bytes.length
+        ) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            'Knolo receipt contains an invalid evidence range.'
+          );
+        }
+        readExcerpt(
+          object.bytes,
+          entry.start,
+          entry.end,
+          this.#config.maxExcerptBytes
+        );
+      }
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt envelope is invalid.'
-      );
-    }
-    const configuredMount = hasOwn(receipt, 'imageId')
-      ? this.#mounts.get(receipt.imageId)
-      : undefined;
-    if (!configuredMount) {
-      throw new KnoloPluginError(
-        'IMAGE_UNAVAILABLE',
-        'The receipt image is not mounted.'
-      );
-    }
-    const mount = await loadMount(
-      configuredMount.config,
-      this.#config.maxImageBytes
-    );
-    if (
-      !hasOwn(receipt, 'stateRoot') ||
-      mount.image.stateRoot !== receipt.stateRoot
-    ) {
-      throw new KnoloPluginError(
-        'STATE_ROOT_MISMATCH',
-        'The receipt image is not mounted at its recorded root.'
-      );
-    }
-    if (
-      !hasOwn(receipt, 'byteSha256') ||
-      mount.byteSha256 !== receipt.byteSha256
-    ) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'The receipt byte digest does not match the mounted image.'
-      );
-    }
-    const { recordDigest, ...body } = receipt;
-    if (
-      !hasOwn(receipt, 'recordDigest') ||
-      recordDigest !== receiptDigest(body)
-    ) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt digest mismatch.'
-      );
-    }
-    verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
-    const authorization = evaluateKnowledgeQueryPolicyV5(
-      mount.image,
-      receipt.queryResult,
-      mount.policy,
-      mount.config.principal,
-      'query'
-    );
-    if (
-      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
-    ) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt authorization mismatch.'
-      );
-    }
-    if (hasOwn(receipt, 'hitCount') && receipt.hitCount !== undefined) {
-      if (
-        !Number.isSafeInteger(receipt.hitCount) ||
-        receipt.hitCount < 0 ||
-        receipt.hitCount !== authorization.allowedHits.length
-      ) {
-        throw new KnoloPluginError(
-          'IMAGE_INVALID',
-          'Knolo receipt hit count does not match the result.'
-        );
-      }
-    }
-    if (!receiptQueryTextMatchesPlan(receipt)) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt query text does not match its plan.'
-      );
-    }
-    if (!receiptMatchAgreesWithResult(receipt)) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt match does not agree with its result.'
-      );
-    }
-    if (
-      hasOwn(receipt, 'durationMs') &&
-      receipt.durationMs !== undefined &&
-      (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
-    ) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt duration is invalid.'
-      );
-    }
-    if (!hasOwn(receipt, 'returned') || !Array.isArray(receipt.returned)) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt returned entries are invalid.'
-      );
-    }
-    for (const entry of receipt.returned) {
-      if (
-        !entry ||
-        typeof entry !== 'object' ||
-        Array.isArray(entry) ||
-        !hasOwn(entry, 'objectId') ||
-        !hasOwn(entry, 'start') ||
-        !hasOwn(entry, 'end') ||
-        typeof entry.objectId !== 'string' ||
-        !Number.isSafeInteger(entry.start) ||
-        !Number.isSafeInteger(entry.end)
-      ) {
-        throw new KnoloPluginError(
-          'IMAGE_INVALID',
-          'Knolo receipt contains an invalid evidence range.'
-        );
-      }
-      if (
-        !authorization.allowedHits.some(
-          (hit) => hit.objectId === entry.objectId
-        )
-      ) {
-        throw new KnoloPluginError(
-          'IMAGE_INVALID',
-          'Knolo receipt returned an unauthorized object.'
-        );
-      }
-      const object = mount.image.objects.find(
-        (candidate) => candidate.id === entry.objectId
-      );
-      if (
-        !object ||
-        entry.start < 0 ||
-        entry.end < entry.start ||
-        entry.end > object.bytes.length
-      ) {
-        throw new KnoloPluginError(
-          'IMAGE_INVALID',
-          'Knolo receipt contains an invalid evidence range.'
-        );
-      }
-      readExcerpt(
-        object.bytes,
-        entry.start,
-        entry.end,
-        this.#config.maxExcerptBytes
       );
     }
   }
@@ -994,16 +1002,25 @@ export class KnoloOpenClawService {
     caller: KnoloCaller
   ): Promise<KnoloKiteVerification> {
     const safeCaller = snapshotCaller(caller);
-    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    let certificate: unknown;
+    try {
+      if (!request || typeof request !== 'object' || Array.isArray(request)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'KITE request must be an object.'
+        );
+      }
+      certificate = snapshotKiteJson(
+        'certificate',
+        hasOwn(request, 'certificate') ? request.certificate : undefined
+      );
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError(
         'QUERY_INVALID',
         'KITE request must be an object.'
       );
     }
-    const certificate = snapshotKiteJson(
-      'certificate',
-      hasOwn(request, 'certificate') ? request.certificate : undefined
-    );
     const safeRequest = snapshotKiteRequest(request);
     const prepared = await this.prepareKite(safeRequest, safeCaller);
     const api = await loadKite();
@@ -1644,26 +1661,36 @@ function assertCaller(caller: KnoloCaller): void {
 }
 
 function snapshotCaller(caller: KnoloCaller): KnoloCaller {
-  if (!caller || typeof caller !== 'object' || Array.isArray(caller)) {
+  try {
+    if (!caller || typeof caller !== 'object' || Array.isArray(caller)) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        'Knolo requires a trusted OpenClaw agent identity.'
+      );
+    }
+    const agentId = hasOwn(caller, 'agentId') ? caller.agentId : undefined;
+    if (typeof agentId !== 'string' || !agentId) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        'Knolo requires a trusted OpenClaw agent identity.'
+      );
+    }
+    const runId = hasOwn(caller, 'runId') ? caller.runId : undefined;
+    const sessionId = hasOwn(caller, 'sessionId')
+      ? caller.sessionId
+      : undefined;
+    return {
+      agentId,
+      ...(typeof runId === 'string' ? { runId } : {}),
+      ...(typeof sessionId === 'string' ? { sessionId } : {}),
+    };
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'ACCESS_DENIED',
       'Knolo requires a trusted OpenClaw agent identity.'
     );
   }
-  const agentId = hasOwn(caller, 'agentId') ? caller.agentId : undefined;
-  if (typeof agentId !== 'string' || !agentId) {
-    throw new KnoloPluginError(
-      'ACCESS_DENIED',
-      'Knolo requires a trusted OpenClaw agent identity.'
-    );
-  }
-  const runId = hasOwn(caller, 'runId') ? caller.runId : undefined;
-  const sessionId = hasOwn(caller, 'sessionId') ? caller.sessionId : undefined;
-  return {
-    agentId,
-    ...(typeof runId === 'string' ? { runId } : {}),
-    ...(typeof sessionId === 'string' ? { sessionId } : {}),
-  };
 }
 
 const BOX_SOURCE_SCOPES = new Set(['files', 'skills', 'memory', 'transcripts']);
@@ -1981,50 +2008,163 @@ const errorIsError =
   typeof errorConstructor.isError === 'function'
     ? errorConstructor.isError
     : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(
+  Uint8Array.prototype
+) as Record<PropertyKey, unknown> | null;
+const typedArrayTagGetter = typedArrayPrototype
+  ? Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)
+      ?.get
+  : undefined;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const weakProbe = {};
+const noop = (): void => {};
+
+function hasInternalSlot(
+  fn: ((this: unknown) => unknown) | undefined,
+  value: object
+): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isExoticOrBuiltin(value: object): boolean {
-  if (errorIsError?.(value)) return true;
-  if (
-    value instanceof Error ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof WeakMap ||
-    value instanceof WeakSet ||
-    value instanceof Promise ||
-    ArrayBuffer.isView(value) ||
-    value instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer !== 'undefined' &&
-      value instanceof SharedArrayBuffer)
-  ) {
+  try {
+    if (errorIsError?.(value)) return true;
+    if (
+      value instanceof Error ||
+      value instanceof Date ||
+      value instanceof RegExp ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof WeakMap ||
+      value instanceof WeakSet ||
+      value instanceof Promise ||
+      ArrayBuffer.isView(value) ||
+      value instanceof ArrayBuffer ||
+      (typeof SharedArrayBuffer !== 'undefined' &&
+        value instanceof SharedArrayBuffer)
+    ) {
+      return true;
+    }
+    if (typedArrayTagGetter) {
+      try {
+        if (typedArrayTagGetter.call(value) !== undefined) return true;
+      } catch {
+        /* not a TypedArray */
+      }
+    }
+    if (
+      hasInternalSlot(dataViewByteLengthGetter, value) ||
+      hasInternalSlot(arrayBufferByteLengthGetter, value) ||
+      hasInternalSlot(sharedArrayBufferByteLengthGetter, value) ||
+      hasInternalSlot(mapSizeGetter, value) ||
+      hasInternalSlot(setSizeGetter, value) ||
+      hasInternalSlot(dateValueOf, value) ||
+      hasInternalSlot(regExpSourceGetter, value) ||
+      hasInternalSlot(numberValueOf, value) ||
+      hasInternalSlot(stringValueOf, value) ||
+      hasInternalSlot(booleanValueOf, value) ||
+      hasInternalSlot(symbolValueOf, value) ||
+      hasInternalSlot(bigIntValueOf, value)
+    ) {
+      return true;
+    }
+    try {
+      weakMapHas.call(value, weakProbe);
+      return true;
+    } catch {
+      /* not a WeakMap */
+    }
+    try {
+      weakSetHas.call(value, weakProbe);
+      return true;
+    } catch {
+      /* not a WeakSet */
+    }
+    try {
+      promiseThen.call(value, noop, noop);
+      return true;
+    } catch {
+      /* not a Promise */
+    }
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    const proto = Object.getPrototypeOf(value);
+    if (
+      proto !== null &&
+      proto !== Object.prototype &&
+      Symbol.toStringTag in value
+    ) {
+      return true;
+    }
+    return objectToString.call(value) !== '[object Object]';
+  } catch {
     return true;
   }
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  const tag = objectToString.call(value);
-  return tag !== '[object Object]';
 }
 
 function hasOwnProtoKey(root: unknown): boolean {
-  const stack: unknown[] = [root];
-  const seen = new Set<object>();
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (typeof current !== 'object' || current === null) {
-      continue;
+  try {
+    const stack: unknown[] = [root];
+    const seen = new Set<object>();
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (typeof current !== 'object' || current === null) {
+        continue;
+      }
+      if (seen.has(current)) {
+        continue;
+      }
+      seen.add(current);
+      if (hasOwn(current, '__proto__')) {
+        return true;
+      }
+      for (const key of Object.keys(current)) {
+        stack.push((current as Record<string, unknown>)[key]);
+      }
     }
-    if (seen.has(current)) {
-      continue;
-    }
-    seen.add(current);
-    if (hasOwn(current, '__proto__')) {
-      return true;
-    }
-    for (const key of Object.keys(current)) {
-      stack.push((current as Record<string, unknown>)[key]);
-    }
+    return false;
+  } catch {
+    return true;
   }
-  return false;
 }
 
 function cloneJsonValue(
@@ -2141,6 +2281,12 @@ function cloneJsonValue(
       });
     }
     return out;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON value.`
+    );
   } finally {
     seen.delete(value);
   }
@@ -2171,76 +2317,101 @@ function snapshotKiteJson(name: string, value: unknown): unknown {
 }
 
 function snapshotKiteRequest(request: KnoloKiteRequest): KnoloKiteRequest {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+  try {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'KITE request must be an object.'
+      );
+    }
+    const record = request as Record<string, unknown>;
+    const mountId = hasOwn(record, 'mountId') ? record.mountId : undefined;
+    const contract = snapshotKiteJson(
+      'contract',
+      hasOwn(record, 'contract') ? record.contract : undefined
+    );
+    const rules = snapshotKiteJson(
+      'rules',
+      hasOwn(record, 'rules') ? record.rules : undefined
+    );
+    const out: KnoloKiteRequest = {
+      mountId: typeof mountId === 'string' ? mountId : '',
+      contract,
+      rules,
+    };
+    for (const name of [
+      'completeness',
+      'changes',
+      'bounds',
+      'graph',
+    ] as const) {
+      const raw = hasOwn(record, name) ? record[name] : undefined;
+      if (raw !== undefined) {
+        out[name] = snapshotKiteJson(name, raw);
+      }
+    }
+    const question = hasOwn(record, 'question') ? record.question : undefined;
+    if (question !== undefined) {
+      if (typeof question === 'string') {
+        assertKiteTextSize('question', question);
+      }
+      out.question = question as string;
+    }
+    const asOf = hasOwn(record, 'asOf') ? record.asOf : undefined;
+    if (asOf !== undefined) {
+      if (typeof asOf === 'string') {
+        assertKiteTextSize('asOf', asOf);
+      }
+      out.asOf = asOf as string | null;
+    }
+    return out;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'KITE request must be an object.'
     );
   }
-  const record = request as Record<string, unknown>;
-  const mountId = hasOwn(record, 'mountId') ? record.mountId : undefined;
-  const contract = snapshotKiteJson(
-    'contract',
-    hasOwn(record, 'contract') ? record.contract : undefined
-  );
-  const rules = snapshotKiteJson(
-    'rules',
-    hasOwn(record, 'rules') ? record.rules : undefined
-  );
-  const out: KnoloKiteRequest = {
-    mountId: typeof mountId === 'string' ? mountId : '',
-    contract,
-    rules,
-  };
-  for (const name of ['completeness', 'changes', 'bounds', 'graph'] as const) {
-    const raw = hasOwn(record, name) ? record[name] : undefined;
-    if (raw !== undefined) {
-      out[name] = snapshotKiteJson(name, raw);
-    }
-  }
-  const question = hasOwn(record, 'question') ? record.question : undefined;
-  if (question !== undefined) {
-    if (typeof question === 'string') {
-      assertKiteTextSize('question', question);
-    }
-    out.question = question as string;
-  }
-  const asOf = hasOwn(record, 'asOf') ? record.asOf : undefined;
-  if (asOf !== undefined) {
-    if (typeof asOf === 'string') {
-      assertKiteTextSize('asOf', asOf);
-    }
-    out.asOf = asOf as string | null;
-  }
-  return out;
 }
 
 function snapshotEvidenceOutcome(
   outcome: KnoloEvidenceOutcome
 ): KnoloEvidenceOutcome {
-  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
+  try {
+    if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Evidence receipt outcome must be an object.'
+      );
+    }
+    return cloneJsonValue(
+      outcome,
+      'Evidence receipt outcome',
+      new Set()
+    ) as KnoloEvidenceOutcome;
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Evidence receipt outcome must be an object.'
     );
   }
-  return cloneJsonValue(
-    outcome,
-    'Evidence receipt outcome',
-    new Set()
-  ) as KnoloEvidenceOutcome;
 }
 
 function invarianceOf(certificate: unknown): string | null {
-  if (
-    !certificate ||
-    typeof certificate !== 'object' ||
-    Array.isArray(certificate)
-  )
+  try {
+    if (
+      !certificate ||
+      typeof certificate !== 'object' ||
+      Array.isArray(certificate)
+    )
+      return null;
+    if (!hasOwn(certificate, 'invarianceRoot')) return null;
+    const root = (certificate as { invarianceRoot?: unknown }).invarianceRoot;
+    return typeof root === 'string' ? root : null;
+  } catch {
     return null;
-  if (!hasOwn(certificate, 'invarianceRoot')) return null;
-  const root = (certificate as { invarianceRoot?: unknown }).invarianceRoot;
-  return typeof root === 'string' ? root : null;
+  }
 }
 
 function kiteFailure(error: unknown): { code: string; message: string } | null {

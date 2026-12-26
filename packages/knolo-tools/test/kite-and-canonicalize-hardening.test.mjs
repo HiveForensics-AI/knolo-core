@@ -276,6 +276,43 @@ test('verifyReceipt rejects receipts with own __proto__ keys or array/inherited 
       () => service.verifyReceipt(receiptId),
       (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
     );
+
+    // Prototype-stripped Promise / Map / Error and revoked proxies must fail closed.
+    const strippedPromise = Promise.resolve(1);
+    Object.setPrototypeOf(strippedPromise, null);
+    const strippedMap = new Map([['a', 1]]);
+    Object.setPrototypeOf(strippedMap, null);
+    const strippedError = new Error('stripped');
+    Object.setPrototypeOf(strippedError, null);
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    for (const badVal of [
+      strippedPromise,
+      strippedMap,
+      strippedError,
+      revoked.proxy,
+    ]) {
+      await assert.rejects(
+        () =>
+          service.evaluateKite(
+            { mountId: 'kite', contract: { badVal }, rules: {} },
+            caller
+          ),
+        (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+      );
+    }
+    await assert.rejects(
+      () => service.evaluateKite(revoked.proxy, caller),
+      (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+    );
+    await assert.rejects(
+      () =>
+        service.evaluateKite(
+          { mountId: 'kite', contract: {}, rules: {} },
+          revoked.proxy
+        ),
+      (err) => err instanceof KnoloPluginError && err.code === 'ACCESS_DENIED'
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
