@@ -208,13 +208,25 @@ test('KITE tool schemas snapshot getter inputs once and reject exotics, custom t
     false
   );
 
-  // Exotic / builtin objects must be rejected.
+  // Exotic / builtin objects (including prototype-stripped ones) and revoked proxies must be rejected.
+  const strippedMap = new Map([['a', 1]]);
+  Object.setPrototypeOf(strippedMap, null);
+  const strippedPromise = Promise.resolve(1);
+  Object.setPrototypeOf(strippedPromise, null);
+  const strippedError = new Error('stripped');
+  Object.setPrototypeOf(strippedError, null);
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
   for (const exotic of [
     new Date(),
     new Map([['a', 1]]),
     new Uint8Array([1, 2, 3]),
     new Error('boom'),
     { [Symbol.toStringTag]: 'Spoofed' },
+    strippedMap,
+    strippedPromise,
+    strippedError,
+    revoked.proxy,
   ]) {
     assert.equal(
       evalSchema.safeParse({
