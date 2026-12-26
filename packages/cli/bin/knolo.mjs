@@ -1398,8 +1398,16 @@ async function cmdExplain(core, args) {
   const bytes = Uint8Array.from(readFileSync(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
     core.verifyKnowledgeQueryResultV5(bytes, receipt);
-    const image = core.mountKnowledgeImageV5(bytes);
-    const objects = new Map(image.objects.map((object) => [object.id, object]));
+    const objects = new Map();
+    if (receipt.hits.length) {
+      const pending = new Set(receipt.hits.map((hit) => hit.objectId));
+      const image = core.mountKnowledgeImageV5(bytes);
+      for (const object of image.objects) {
+        if (!pending.delete(object.id)) continue;
+        objects.set(object.id, object);
+        if (!pending.size) break;
+      }
+    }
     console.log(
       JSON.stringify(
         {
