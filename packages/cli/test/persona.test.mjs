@@ -1108,3 +1108,88 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
     /Unexpected persona argument "stray"/
   );
 });
+
+test('persona eval stays fast when many fixture cases reuse situations', async () => {
+  const { performance } = await import('node:perf_hooks');
+  const { runPersonaCli } = await import('../bin/persona.mjs');
+  const parent = tempDir();
+  try {
+    const created = run(['persona', 'init', 'scale-voice'], parent);
+    assert.equal(created.status, 0, created.stderr);
+    const dir = path.join(parent, 'scale-voice');
+    const consent = readJson(path.join(dir, 'consent.json'));
+    const template =
+      consent.sources.find((entry) => entry.role === 'exemplar') || consent.sources[0];
+    mkdirSync(path.join(dir, 'exemplars'), { recursive: true });
+
+    const exemplarCount = 24;
+    const situationCount = 6;
+    for (let i = 0; i < exemplarCount; i += 1) {
+      const sit = `topic${i % situationCount}`;
+      const rel = `exemplars/ex-${String(i).padStart(4, '0')}.md`;
+      writeFileSync(
+        path.join(dir, rel),
+        `# ${sit}\nSample exemplar ${i} for ${sit} explaining how to verify claims clearly.\n`
+      );
+      consent.sources.push({
+        ...template,
+        id: rel,
+        role: 'exemplar',
+        situation: sit,
+      });
+    }
+    writeFileSync(path.join(dir, 'consent.json'), JSON.stringify(consent, null, 2));
+
+    const built = await buildPersonaPack(dir, { checkObligations: false });
+    const imagePath = path.join(dir, 'scale-voice.knolo');
+    writeFileSync(imagePath, built.bytes);
+
+    const uniqueCases = [];
+    for (let i = 0; i < situationCount; i += 1) {
+      uniqueCases.push({
+        situation: `topic${i}`,
+        creator: 'Hello there, let us verify this carefully today!',
+        bot: 'Hello friend, let us verify this carefully right now!',
+      });
+    }
+    const repeatedCases = [];
+    for (let i = 0; i < 1000; i += 1) {
+      repeatedCases.push(uniqueCases[i % situationCount]);
+    }
+    const uniquePath = path.join(dir, 'fixtures-unique.json');
+    const repeatedPath = path.join(dir, 'fixtures-repeated.json');
+    writeFileSync(uniquePath, JSON.stringify({ cases: uniqueCases }));
+    writeFileSync(repeatedPath, JSON.stringify({ cases: repeatedCases }));
+
+    const runEvalJson = async (fixturesPath) => {
+      const origLog = console.log;
+      const lines = [];
+      console.log = (value) => {
+        lines.push(String(value));
+      };
+      try {
+        await runPersonaCli(['eval', imagePath, '--fixtures', fixturesPath, '--json']);
+      } finally {
+        console.log = origLog;
+      }
+      return JSON.parse(lines.join('\n').trim());
+    };
+
+    const uniqueResult = await runEvalJson(uniquePath);
+    const start = performance.now();
+    const repeatedResult = await runEvalJson(repeatedPath);
+    const elapsedMs = performance.now() - start;
+
+    assert.equal(repeatedResult.ok, true);
+    assert.equal(repeatedResult.score, uniqueResult.score);
+    assert.deepEqual(repeatedResult.excerpts, uniqueResult.excerpts);
+    assert.equal(repeatedResult.receiptId, uniqueResult.receiptId);
+    assert.equal(repeatedResult.excerpts.length, exemplarCount);
+    assert.ok(
+      elapsedMs < 16000,
+      `expected persona eval on 1000 fixture cases to complete under 16000ms, got ${elapsedMs.toFixed(1)}ms`
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});

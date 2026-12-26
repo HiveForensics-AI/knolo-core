@@ -807,8 +807,9 @@ function validateConsent(consent, files) {
       }
     }
   }
+  const fileSources = new Set(files.map((file) => file.source));
   for (const source of consent.sources) {
-    if (!files.some((file) => file.source === source.id)) {
+    if (!fileSources.has(source.id)) {
       throw new Error(`PERSONA_PACK: consent lists missing source ${source.id}.`);
     }
   }
@@ -936,8 +937,33 @@ function retrieveExemplars(inspected, situation, prompt) {
   );
 }
 
-function filterExemplars(inspected, expression, situation) {
+function buildExemplarIndex(objects) {
+  const byId = new Map();
+  for (let index = 0; index < objects.length; index += 1) {
+    const object = objects[index];
+    if (object.kind === 'chunk' && object.meta?.role === 'exemplar') {
+      byId.set(object.id, { object, index });
+    }
+  }
+  return byId;
+}
+
+function filterExemplars(inspected, expression, situation, exemplarsById) {
   const result = inspected.query(inspected.image, expression);
+  if (exemplarsById) {
+    const seen = new Set();
+    const matched = [];
+    for (const hit of result.hits) {
+      if (seen.has(hit.objectId)) continue;
+      seen.add(hit.objectId);
+      const entry = exemplarsById.get(hit.objectId);
+      if (entry && (!situation || entry.object.meta.situation === situation)) {
+        matched.push(entry);
+      }
+    }
+    matched.sort((left, right) => left.index - right.index);
+    return matched.map((entry) => entry.object);
+  }
   const found = new Set(result.hits.map((hit) => hit.objectId));
   return inspected.image.objects.filter(
     (object) =>
@@ -999,14 +1025,23 @@ function scoreFixtures(inspected, fixtures) {
   });
   const score = round4(scores.reduce((sum, value) => sum + value, 0) / scores.length);
   const excerpts = [];
+  const seenExcerpts = new Set();
+  const seenSituations = new Set();
+  const exemplarsById = buildExemplarIndex(inspected.image.objects);
   for (const item of fixtures.cases) {
     if (typeof item.situation !== 'string' || !item.situation.trim()) continue;
+    if (seenSituations.has(item.situation)) continue;
+    seenSituations.add(item.situation);
     for (const object of filterExemplars(
       inspected,
       `FROM chunk SEARCH ${JSON.stringify(item.situation)} LIMIT 20`,
-      item.situation
+      item.situation,
+      exemplarsById
     )) {
-      if (!excerpts.includes(object.id)) excerpts.push(object.id);
+      if (!seenExcerpts.has(object.id)) {
+        seenExcerpts.add(object.id);
+        excerpts.push(object.id);
+      }
     }
   }
   excerpts.sort(compareText);
