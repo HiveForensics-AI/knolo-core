@@ -705,9 +705,19 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   const docCount = pack.meta?.stats?.blocks ?? pack.blocks.length;
 
-  let prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
+  // Only the ranked prefix is consumed. minScore removes a suffix, confidence
+  // reads two scores, and semantic reranking permutes just the first topN.
+  // Expansion can read more documents, but its second pass scores every
+  // candidate again, including those outside the first ranked prefix.
+  const poolSize = topK * 5;
+  const rankLimit = Math.max(poolSize, semanticOpts.enabled ? semanticOpts.topN : 0);
+  const firstLimit = expansionOpts.enabled && expansionOpts.weight > 0
+    ? Math.max(rankLimit, expansionOpts.docs)
+    : rankLimit;
+  const rank = (limit: number) => rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
     proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
-  });
+  }, limit);
+  let prelim = rank(firstLimit);
 
   if (expansionOpts.enabled && prelim.length > 0) {
     const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
@@ -718,9 +728,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         source: sourceFilter,
         requiredPhrases,
       });
-      prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
-        proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
-      });
+      prelim = rank(rankLimit);
     }
   }
 
@@ -746,7 +754,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   // --- Stable block-id ordering + de-dup/MMR. Relevance scores are never
   // modified by an unrelated query/text signature.
-  const pool = prelim.slice(0, topK * 5).map((r) => {
+  const pool = prelim.slice(0, poolSize).map((r) => {
     const text = pack.blocks[r.blockId] || "";
     return {
       blockId: r.blockId,
