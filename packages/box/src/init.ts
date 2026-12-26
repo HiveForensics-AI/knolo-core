@@ -61,6 +61,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   if (request.force === true && request.merge === true) {
     throw new BoxError('BOX_CONFIG', 'Pass either --merge or --force.');
   }
+  await assertWritableConfigTarget(request.configPath);
   // --force replaces the file. A malformed config must not block that.
   const existing =
     request.force === true
@@ -149,6 +150,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     recursive: true,
     mode: 0o700,
   });
+  await assertWritableConfigTarget(request.configPath);
   await writeFile(request.configPath, `${JSON.stringify(stored, null, 2)}\n`, {
     mode: 0o600,
   });
@@ -169,6 +171,29 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     ...(stored.autoRebuild === true ? { autoRebuild: true as const } : {}),
     reports,
   };
+}
+
+async function assertWritableConfigTarget(configPath: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(configPath);
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+    ) {
+      return;
+    }
+    throw new BoxError('BOX_CONFIG', `Could not inspect ${configPath}.`);
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config path ${configPath} must be a regular file or absent.`
+    );
+  }
 }
 
 async function readConfigFile(

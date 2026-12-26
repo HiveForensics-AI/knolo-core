@@ -3520,3 +3520,107 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('initBox rejects symlinked and non-regular configPath targets', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-init-link-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const skillsDir = path.join(home, 'agent-data', 'workflows');
+  const managedDir = path.join(home, 'agent-data', 'managed-skills', 'skills');
+  await mkdir(skillsDir, { recursive: true });
+  await mkdir(managedDir, { recursive: true });
+
+  // Directory at configPath is rejected even with --force.
+  const dirConfig = path.join(home, 'config-dir');
+  await mkdir(dirConfig, { recursive: true });
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: dirConfig,
+        roots: [home],
+        home,
+        env: {},
+        force: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+
+  // Dangling symlink at configPath must not be followed even without --force.
+  const danglingTarget = path.join(home, 'outside-created.json');
+  const danglingLink = path.join(home, 'dangling-box.json');
+  try {
+    await symlink(danglingTarget, danglingLink, 'file');
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'EPERM' ||
+        error.code === 'EACCES' ||
+        error.code === 'ENOSYS')
+    ) {
+      t.skip(`symlink creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: danglingLink,
+        roots: [home],
+        home,
+        env: {},
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  await assert.rejects(() => readFile(danglingTarget, 'utf8'), {
+    code: 'ENOENT',
+  });
+
+  // Live symlink at configPath must not be overwritten with --force or --merge.
+  const liveTarget = path.join(home, 'outside-live.json');
+  const sentinel = '{"sentinel":true}\n';
+  await writeFile(liveTarget, sentinel, 'utf8');
+  const liveLink = path.join(home, 'live-box.json');
+  await symlink(liveTarget, liveLink, 'file');
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: liveLink,
+        roots: [home],
+        home,
+        env: {},
+        force: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  assert.equal(await readFile(liveTarget, 'utf8'), sentinel);
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: liveLink,
+        roots: [home],
+        home,
+        env: {},
+        merge: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  assert.equal(await readFile(liveTarget, 'utf8'), sentinel);
+});
