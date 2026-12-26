@@ -15,6 +15,7 @@ import {
 } from './types.js';
 import type { KarVerification } from './verify.js';
 import type { KarImageInput } from './v5.js';
+import { PROMISE_THEN } from '../../utils/promise_then.js';
 
 /**
  * Packaging over frozen kar-1-research-1 evaluations.
@@ -817,7 +818,6 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

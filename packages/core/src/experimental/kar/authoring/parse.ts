@@ -3,6 +3,7 @@ import { diagnostic, type CegDiagnostic } from './diagnostics.js';
 import { parseJsonText } from './json.js';
 import { interpretCegSource, type InterpretedSource } from './model.js';
 import { parseYamlSubset } from './yaml.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 type AuthoringDocumentParse =
   | { ok: true; value: unknown }
@@ -29,7 +30,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN = Promise.prototype.then;
 const NOOP = (): void => {};
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(

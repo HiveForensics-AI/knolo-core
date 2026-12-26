@@ -14,6 +14,7 @@ import {
   type KnowledgeQueryHitV1,
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type KnowledgePolicyActionV1 = 'query' | 'read';
 export type KnowledgeAuthorizationDecisionV1 = 'allow' | 'partial' | 'deny';
@@ -61,7 +62,6 @@ const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const PROMISE_THEN = Promise.prototype.then;
 const ERROR_STACK = Object.getOwnPropertyDescriptor(
   Error.prototype,
   'stack'

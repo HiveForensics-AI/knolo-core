@@ -12,6 +12,7 @@ import {
   type KnowledgeImageV5,
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 const MAX_SELECTED = 64;
 const KINDS = new Set(['source', 'chunk', 'claims', 'agents', 'metadata']);
@@ -548,7 +549,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

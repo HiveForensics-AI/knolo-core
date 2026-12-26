@@ -8,6 +8,7 @@ import {
   type KiteContract,
   type KiteObligation,
 } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
 const TERM = /^[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*$/;
@@ -23,7 +24,6 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

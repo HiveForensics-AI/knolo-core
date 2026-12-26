@@ -27,6 +27,7 @@ import {
   type KiteSessionResult,
   type KiteWorld,
 } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 export type KiteSession = {
   image: Uint8Array;
@@ -49,7 +50,6 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

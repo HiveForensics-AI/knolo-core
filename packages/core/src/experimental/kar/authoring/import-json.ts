@@ -1,6 +1,7 @@
 import { CEG_IMPORT_MAP_FORMAT, CEG_SOURCE_VERSION } from './constants.js';
 import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import { canonicalCegSource, type CegEvidenceSelector, type CegSourceV1 } from './model.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 export function importJsonGraph(
   input: unknown,
@@ -286,7 +287,6 @@ const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;

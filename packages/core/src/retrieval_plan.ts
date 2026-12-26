@@ -1,5 +1,6 @@
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type RetrievalPlan = {
   version: 'retrieval-v4.0';
@@ -52,7 +53,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

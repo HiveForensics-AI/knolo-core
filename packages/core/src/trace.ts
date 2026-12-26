@@ -1,5 +1,6 @@
 import type { ToolCallV1, ToolResultV1 } from './tools.js';
 import type { RouteDecisionV1 } from './router.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type TraceEventV1 =
   | {
@@ -68,7 +69,7 @@ const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [Date.prototype.getTime, []],
   [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
   [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
-  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [PROMISE_THEN, [EXOTIC_NOOP, EXOTIC_NOOP]],
   [String.prototype.valueOf, []],
   [Number.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],
