@@ -234,6 +234,8 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
   };
   let candidate: Set<Digest> | undefined;
   const intersect = (ids: Digest[] | undefined): void => {
+    // Keep validating later postings, even when no intersection can add a match.
+    if (candidate?.size === 0) return;
     if (!ids) {
       candidate = new Set();
       return;

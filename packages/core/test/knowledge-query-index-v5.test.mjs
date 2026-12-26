@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  candidateObjectIdsForKnowledgeQueryIndexV1,
   createKnowledgeImageV5,
   createKnowledgeQueryIndexV5,
   deserializeKnowledgeQueryIndexV1,
@@ -29,6 +30,30 @@ test('V5 query index is deterministic, state-root-bound, and preserves query roo
   assert.equal(indexed.resultRoot, scanned.resultRoot);
   assert.deepEqual(deserializeKnowledgeQueryIndexV1(serializeKnowledgeQueryIndexV1(index)), index);
   assert.equal(createKnowledgeQueryIndexV5(current).indexRoot, index.indexRoot);
+});
+
+test('empty V5 index intersections preserve scan results and validate later postings', () => {
+  const current = image();
+  const index = createKnowledgeQueryIndexV5(current);
+  const expressions = [
+    'FROM * WHERE meta.absent = true AND meta.owner = "team a" ORDER BY meta.rank ASC LIMIT 5',
+    'FROM source WHERE meta.owner = "team b" AND meta.rank = 2',
+    'FROM chunk JOIN source ON meta.rank = meta.rank WHERE meta.absent = true',
+  ];
+  for (const expression of expressions) {
+    const plan = parseKnowledgeQueryV5(expression);
+    assert.equal(candidateObjectIdsForKnowledgeQueryIndexV1(index, plan).size, 0, expression);
+    const scanned = queryKnowledgeImageV5(current, expression);
+    assert.deepEqual(scanned.hits, []);
+    assert.deepEqual(queryKnowledgeImageV5(current, expression, index), scanned);
+  }
+
+  const plan = parseKnowledgeQueryV5(expressions[0]);
+  assert.equal(plan.filters[0].field, 'meta.absent');
+  const owner = '10:meta.owner|string:6:team a';
+  assert.equal(index.fieldPostings[owner].length, 2);
+  index.fieldPostings[owner] = [null];
+  assert.throws(() => candidateObjectIdsForKnowledgeQueryIndexV1(index, plan), /postings are malformed/);
 });
 
 test('V5 query indexes preserve bytes and scan results without TextEncoder', () => {
