@@ -6,7 +6,8 @@ model. The host owns the model. The server speaks stdio and does not open a
 port. A missing config fails closed. A receipt is an integrity check.
 `SATISFIED` is not a search result from these commands.
 
-This smoke runs the workspace binaries for these published packages:
+The smoke runs workspace binaries. Check the published versions below
+when using installed commands.
 
 - `@knolo/cli@6.2.13`
 - `@knolo/box@0.1.4`
@@ -31,10 +32,13 @@ the real home directory.
 
 ## Build the skills image
 
-`init` writes `box.config.json` for the home it sees. Point `--skills` and
-`--managed-skills` at directories you choose. Leave `--memory` and
-`--transcripts` unset. Empty memory and transcripts scopes are omitted, and
-those images are not published. The build policy allows query and read for
+Use a disposable shell and two different empty directories. Set
+`KNOLO_PACK_PUBLISHER` and `KNOLO_PACK_RECEIVER` to their absolute paths.
+On Windows, keep `USERPROFILE` in sync with each change of `HOME`.
+`init` can discover local memory and transcripts in an existing home even
+when you omit their flags. Portable export excludes those scopes.
+
+The build policy allows query and read for
 principal `box:reader`. Leave that principal in place. Rebuilding the image
 to change it would change the pin.
 
@@ -71,15 +75,36 @@ command checks the copy with `verifyKnowledgeImageV5`, requires relative
 chunk paths, and refuses a wider set of secret patterns. It prints the
 report and writes the copy only when the check passes.
 
+For an offline handoff, use `--portable` from this checkout. Check that
+`knolo-box --help` lists the flag first. Older releases can ignore unknown
+flags. Choose an unused path under a directory you control so an old
+private image cannot travel with the export. Keep this path reserved for
+the export. POSIX can replace an empty directory created between the final
+path check and rename.
+
+Portable mode includes **both** `skills` and `files` when both are pinned.
+Use `--scope skills` to share only skills. Separate the flag from its value
+with a space. Private scopes, overrides and unknown options are rejected.
+
 ```bash
 export HOME="$KNOLO_PACK_PUBLISHER"
-mkdir -p "$HOME/export"
-node packages/box/bin/knolo-box.mjs export \
+node packages/box/bin/knolo-box.mjs export --portable --scope skills \
   --config "$HOME/box.config.json" \
   --out "$HOME/export" \
   --license Apache-2.0
 cmp "$HOME/.knolo/box/skills.v5" "$HOME/export/skills.v5"
 ```
+
+The export includes the standard `box:reader` policy in `policy.json`.
+Each image must commit that policy's `policyRoot`. Paths in
+`export-report.json` are relative to the export directory. Review the
+contents, then transfer that directory only. Keep the publisher's Box
+configuration, pins and audit log local.
+
+Send the skills SHA-256 from the verified build's `pins.json` through
+a separate trusted channel. The report travels with the image, so it
+cannot authenticate the image. For an offline exchange, skip the registry
+steps and go to [Mount the copied image](#mount-the-copied-image).
 
 A host schedule that rebuilds and then exports is in
 [Schedule a rebuild and republish](scheduled-rebuild.md). A second pack can
@@ -150,7 +175,11 @@ does not copy the image and it does not write `knolo.lock.json`.
 
 ## Mount the copied image
 
-Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
+Place the received directory in its final location and set `KNOLO_PACK_DIR`
+to that path. Set `KNOLO_PACK_SHA256` to the independently trusted 64-digit
+hex pin. Check the copy with `knolo verify`.
+Existing size limits still apply. The mount CLI accepts up to 512 MiB,
+and MCP defaults to 250 MiB per image.
 `knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
 and the principal the policy allows. For this image that principal is
 `box:reader`. The receiver agent id is `--agent`. Issue
@@ -160,14 +189,11 @@ stays on the publisher machine because its paths are absolute there.
 
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
-mkdir -p "$HOME/image" "$HOME/audit"
-cp "$KNOLO_PACK_PUBLISHER/.knolo/box/skills.v5" "$HOME/image/skills.v5"
-cp "$KNOLO_PACK_PUBLISHER/.knolo/box/policy.json" "$HOME/image/policy.json"
-node packages/cli/bin/knolo.mjs verify "$HOME/image/skills.v5"
-pin=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import path from "node:path"; const pins = JSON.parse(readFileSync(path.join(process.env.KNOLO_PACK_PUBLISHER, ".knolo/box/pins.json"), "utf8")); process.stdout.write(pins.scopes.skills.sha256);')
-node packages/cli/bin/knolo.mjs mount add "sha256:${pin}" \
-  --path "$HOME/image/skills.v5" \
-  --policy "$HOME/image/policy.json" \
+mkdir -p "$HOME/audit"
+node packages/cli/bin/knolo.mjs verify "$KNOLO_PACK_DIR/skills.v5"
+node packages/cli/bin/knolo.mjs mount add "sha256:${KNOLO_PACK_SHA256}" \
+  --path "$KNOLO_PACK_DIR/skills.v5" \
+  --policy "$KNOLO_PACK_DIR/policy.json" \
   --config "$HOME/knolo-mcp.json" \
   --id skills \
   --agent receiver \
@@ -206,7 +232,7 @@ accepts. Passing the audit file itself fails:
 ```bash
 # This fails. The audit envelope is not a V5 query result.
 export HOME="$KNOLO_PACK_RECEIVER"
-node packages/cli/bin/knolo.mjs explain "$KNOLO_PACK_AUDIT" --pack "$HOME/image/skills.v5"
+node packages/cli/bin/knolo.mjs explain "$KNOLO_PACK_AUDIT" --pack "$KNOLO_PACK_DIR/skills.v5"
 ```
 
 Copy `queryResult` out, then explain that file against the same image:
@@ -225,7 +251,7 @@ writeFileSync(
   `${JSON.stringify(receipt.queryResult, null, 2)}\n`
 );
 JS
-node packages/cli/bin/knolo.mjs explain "$HOME/query-result.json" --pack "$HOME/image/skills.v5"
+node packages/cli/bin/knolo.mjs explain "$HOME/query-result.json" --pack "$KNOLO_PACK_DIR/skills.v5"
 ```
 
 Explain prints `verified: true` and the same `stateRoot` as the pin. Issue
