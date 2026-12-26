@@ -321,3 +321,38 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
 });
+
+test('registryErrorMessage strips URL credentials/query, sanitizes CRLF control chars, and guards non-numeric status', async () => {
+  const { registryErrorMessage } = await import('../bin/registry/errors.mjs');
+  const credMsg = registryErrorMessage({
+    status: 500,
+    url: 'https://alice:supersecret@hub.example/api/v1/packs?token=kno_leak#frag',
+  });
+  assert.equal(credMsg.includes('supersecret'), false);
+  assert.equal(credMsg.includes('kno_leak'), false);
+  assert.equal(credMsg.includes('frag'), false);
+  assert.equal(
+    credMsg,
+    'Registry request failed with HTTP 500: https://hub.example/api/v1/packs'
+  );
+
+  // Symbol status and Symbol url must not crash template interpolation.
+  assert.equal(
+    registryErrorMessage({ status: Symbol('s'), url: Symbol('u') }),
+    'Registry request failed.'
+  );
+  // Out-of-range or NaN status must not be emitted as an HTTP status code.
+  assert.equal(
+    registryErrorMessage({ status: 9999, url: 'https://hub.example/p' }),
+    'Registry request failed: https://hub.example/p'
+  );
+
+  // Control characters in body.error must be neutralized.
+  assert.equal(
+    registryErrorMessage({
+      status: 500,
+      body: { error: 'bad\r\nforged\x1b[31mline' },
+    }),
+    'bad forged [31mline'
+  );
+});
