@@ -9,6 +9,8 @@ export type OllamaProviderOptions = {
   dimensions?: number;
   /** Select the current API, the deprecated API, or automatic compatibility fallback. */
   api?: 'embed' | 'embeddings' | 'auto';
+  /** Ask /api/embed to truncate long inputs (true) or reject them (false). Requires the modern API. */
+  truncate?: boolean;
 };
 
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
@@ -18,6 +20,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly batchSize: number;
   readonly dimensions?: number;
   readonly api: 'embed' | 'embeddings' | 'auto';
+  private readonly truncate?: boolean;
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
@@ -36,7 +39,16 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
     if (api !== 'embed' && api !== 'embeddings' && api !== 'auto') {
       throw new Error(`Ollama api must be embed, embeddings, or auto.`);
     }
-    this.api = api;
+    const { truncate } = opts;
+    if (truncate !== undefined && typeof truncate !== 'boolean') {
+      throw new Error('Ollama truncate must be a boolean.');
+    }
+    if (truncate !== undefined && api === 'embeddings') {
+      throw new Error('Ollama truncate requires /api/embed.');
+    }
+    // The legacy prompt endpoint cannot honor a truncation policy.
+    this.api = truncate === undefined ? api : 'embed';
+    this.truncate = truncate;
   }
 
   async embedQuery(text: string): Promise<Float32Array> {
@@ -90,6 +102,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
     const json = await this.requestJson('/api/embed', {
       model: this.modelId,
       input: texts,
+      truncate: this.truncate,
     });
     if (!Array.isArray(json.embeddings)) {
       throw new Error(
