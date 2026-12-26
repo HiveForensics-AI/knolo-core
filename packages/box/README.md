@@ -26,6 +26,8 @@ The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/
 | `memory`      | `memory-v2/`. Topic notes and `observations/_inbox/*.md`.                                                                                       | Configured agent. Default `box`.  |
 | `transcripts` | `sessions/`. Newest 2,000 `summary.json` files, plus user and assistant text.                                                                   | Configured agent. Default `box`.  |
 
+Within `files` or `skills`, the builder skips a later root if it already read that directory in the same scope. Listing a parent first avoids redundant scans and keeps citations relative to the first matching root when outside `$GROK_HOME`.
+
 Empty scopes are omitted. `MEMORY.md` is a generated index and is not indexed. Sqlite files, system prompts, tool definitions, reasoning, tool results, and backend tool calls are left out. Chat history over 8 MiB is skipped, and the summary is still indexed. A turn over 8 KiB is dropped. A session stops after 64 KiB of kept turn text. Other files over 256 KiB are skipped and listed in the build report.
 
 The builder refuses the build before it writes a new image when kept text contains a private-key header or a `ghp_` / `github_pat_` token. The previous images stay in place.
