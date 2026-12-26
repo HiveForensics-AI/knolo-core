@@ -560,10 +560,36 @@ function textFromContent(content: unknown): string {
   const trimmed = content.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return content;
   try {
-    return textFromJson(JSON.parse(trimmed));
+    const parsed: unknown = JSON.parse(trimmed);
+    // A pasted config or data sample is the message itself, not a block list.
+    return isEmptyJson(parsed) || hasBlockKey(parsed)
+      ? textFromJson(parsed)
+      : content;
   } catch {
     return content;
   }
+}
+
+function isEmptyJson(value: unknown): boolean {
+  return Object.keys(value as object).length === 0;
+}
+
+// Any block-like key at any depth keeps the text-only rule, so a tool payload
+// is never indexed as if the user had typed it.
+function hasBlockKey(root: unknown): boolean {
+  const pending: unknown[] = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object') continue;
+    if (
+      !Array.isArray(value) &&
+      ['type', 'text', 'content'].some((key) => Object.hasOwn(value, key))
+    ) {
+      return true;
+    }
+    for (const item of Object.values(value)) pending.push(item);
+  }
+  return false;
 }
 
 function textFromJson(value: unknown): string {
