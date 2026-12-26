@@ -1,13 +1,49 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { chmod, mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
 const TOKEN_PATTERN = /^kno_[A-Za-z0-9_-]+$/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const FATAL_UTF8 = new TextDecoder('utf-8', { fatal: true });
+const MAX_CREDENTIALS_BYTES = 64 * 1024;
+const OPEN_NONBLOCK_RDONLY = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
-export function credentialsPath({ env = process.env, homeDir = homedir() } = {}) {
-  const configHome = env.XDG_CONFIG_HOME ? path.resolve(env.XDG_CONFIG_HOME) : path.join(homeDir, '.config');
+function ownField(obj, key) {
+  return obj && typeof obj === 'object' && HAS_OWN.call(obj, key) ? obj[key] : undefined;
+}
+
+async function readBoundedCredentialsText(filePath) {
+  const handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('Knolo credentials path must be a regular file.');
+    if (info.size > MAX_CREDENTIALS_BYTES) throw new Error('Knolo credentials file exceeds size limit.');
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(8192, MAX_CREDENTIALS_BYTES - total + 1);
+      const buf = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buf, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_CREDENTIALS_BYTES) throw new Error('Knolo credentials file exceeds size limit.');
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    return FATAL_UTF8.decode(Buffer.concat(chunks, total));
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+export function credentialsPath(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const env = ownField(opts, 'env') ?? process.env;
+  const homeDir = ownField(opts, 'homeDir') ?? homedir();
+  const xdg = ownField(env, 'XDG_CONFIG_HOME');
+  const configHome = typeof xdg === 'string' && xdg ? path.resolve(xdg) : path.join(homeDir, '.config');
   return path.join(configHome, 'knolo', 'credentials.json');
 }
 
@@ -37,13 +73,16 @@ export async function saveCredentials({ registry, token, env = process.env, home
   return { path: targetPath, registry, prefix: value.prefix };
 }
 
-export async function loadCredentials({ env = process.env, homeDir = homedir() } = {}) {
-  const filePath = credentialsPath({ env, homeDir });
+export async function loadCredentials(options = {}) {
+  const filePath = credentialsPath(options);
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = await readBoundedCredentialsText(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') throw new Error('Not logged in. Run "knolo login" first.');
+    if (error?.name === 'TypeError' && /encoded/i.test(String(error.message))) {
+      throw new Error('Knolo credentials file is not valid UTF-8.');
+    }
     throw error;
   }
 
@@ -54,10 +93,13 @@ export async function loadCredentials({ env = process.env, homeDir = homedir() }
     throw new Error('Invalid JSON in knolo credentials.');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Knolo credentials must be a JSON object.');
-  if (typeof value.registry !== 'string' || !value.registry) throw new Error('Knolo credentials are missing registry.');
-  validateToken(value.token);
-  if (typeof value.prefix !== 'string' || value.prefix !== value.token.slice(0, 12)) throw new Error('Knolo credentials have an invalid token prefix.');
-  return { path: filePath, registry: value.registry, token: value.token, prefix: value.prefix };
+  const registry = ownField(value, 'registry');
+  const token = ownField(value, 'token');
+  const prefix = ownField(value, 'prefix');
+  if (typeof registry !== 'string' || !registry) throw new Error('Knolo credentials are missing registry.');
+  validateToken(token);
+  if (typeof prefix !== 'string' || prefix !== token.slice(0, 12)) throw new Error('Knolo credentials have an invalid token prefix.');
+  return { path: filePath, registry, token, prefix };
 }
 
 export async function removeCredentials({ env = process.env, homeDir = homedir() } = {}) {
