@@ -12,10 +12,11 @@ import { dirname } from 'node:path';
 import { types } from 'node:util';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
-  applyKnowledgeKeyRotationV5,
-  applyKnowledgeKeyRotationV5Async,
+  applyOwnedKnowledgeKeyRotationV5,
+  applyOwnedKnowledgeKeyRotationV5Async,
   authorityKeyringRootV1,
   deserializeAuthorityKeyringV1,
+  ownAuthorityKeyringV1,
   serializeAuthorityKeyringV1,
   type KnowledgeAuthorityKeyV1,
   type KnowledgeAuthorityKeyringV1,
@@ -45,7 +46,9 @@ export class DurableAuthorityKeyringStoreV5 {
     acquireLock(lockPath, filePath, 'V5 authority keyring');
     try {
       const bytes = readRegularFileSync(filePath, 'V5 authority keyring');
-      const keyring = deserializeAuthorityKeyringV1(bytes);
+      const keyring = ownAuthorityKeyringV1(
+        deserializeAuthorityKeyringV1(bytes)
+      );
       return new DurableAuthorityKeyringStoreV5(filePath, keyring);
     } catch (error) {
       if (
@@ -56,7 +59,9 @@ export class DurableAuthorityKeyringStoreV5 {
         throw error;
       }
       try {
-        const verified = snapshotVerifiedKeyring(initial);
+        const verified = ownAuthorityKeyringV1(
+          snapshotVerifiedKeyring(initial)
+        );
         const store = new DurableAuthorityKeyringStoreV5(filePath, verified);
         store.persist();
         return store;
@@ -82,7 +87,11 @@ export class DurableAuthorityKeyringStoreV5 {
     options: KnowledgeKeyRotationVerificationOptionsV1
   ): KnowledgeAuthorityKeyringV1 {
     this.assertOpen();
-    const next = applyKnowledgeKeyRotationV5(this.current, record, options);
+    const next = applyOwnedKnowledgeKeyRotationV5(
+      this.current,
+      record,
+      options
+    );
     this.persist(next);
     this.current = next;
     return this.snapshot();
@@ -94,7 +103,7 @@ export class DurableAuthorityKeyringStoreV5 {
   ): Promise<KnowledgeAuthorityKeyringV1> {
     this.assertOpen();
     const baseSequence = this.current.sequence;
-    const next = await applyKnowledgeKeyRotationV5Async(
+    const next = await applyOwnedKnowledgeKeyRotationV5Async(
       this.current,
       record,
       options
