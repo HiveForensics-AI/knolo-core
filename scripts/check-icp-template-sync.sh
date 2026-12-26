@@ -15,6 +15,13 @@ fail=0
 check_pair() {
   local left="$1"
   local right="$2"
+  if [ ! -f "$left" ] || [ ! -f "$right" ]; then
+    echo "Missing required file for sync check:" >&2
+    [ -f "$left" ] || echo "  missing: $left" >&2
+    [ -f "$right" ] || echo "  missing: $right" >&2
+    fail=1
+    return
+  fi
   if ! diff -u "$left" "$right" >/dev/null; then
     echo "Drift detected:" >&2
     echo "  $left" >&2
