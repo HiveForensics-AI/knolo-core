@@ -104,6 +104,9 @@ operational guides for Knolo.
 - [Code image](code/README.md) — local V4 pack of a workspace and the Grok
   Build plugin that retrieves structure before full chunks. The published
   `@knolo/code` check is recorded on that page. npm `latest` is `0.1.2`.
+- [Datasette Agent](integrations/datasette-agent.md) — a column definition
+  tool that checks table access and looks up units in pinned dictionaries.
+  The local example compares durations and replays both searches.
 - [Google ADK](integrations/google-adk.md) — Python and TypeScript agents
   that call published `@knolo/mcp@0.2.6` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence

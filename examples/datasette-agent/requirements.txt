@@ -1,0 +1,3 @@
+datasette==1.0a49
+datasette-agent==0.8a0
+mcp==1.30.0
