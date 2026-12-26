@@ -12,6 +12,12 @@ const BLOCKED_URL_PROTOCOLS = new Set([
   'about:',
   'vbscript:',
   'file:',
+  'ftp:',
+  'ftps:',
+  'ws:',
+  'wss:',
+  'gopher:',
+  'mailto:',
 ]);
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
@@ -171,6 +177,11 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
         'mountPack src path or URL must be a non-empty string without NUL bytes.'
       );
     }
+    const trimmed = src.trim();
+    const trimmedIsFileURL = /^file:\//i.test(trimmed);
+    if (trimmed !== src && (trimmedIsFileURL || !isLikelyLocalPath(trimmed))) {
+      throw new Error('Invalid mountPack URL.');
+    }
     const isFileURL = /^file:\//i.test(src);
     if (isFileURL && /%00/i.test(src)) {
       throw new Error(
@@ -179,7 +190,30 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
     }
     if (isFileURL || isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
-      const filePath = isFileURL ? fileURLToPath(src) : src;
+      let filePath: string;
+      if (isFileURL) {
+        if (CONTROL_CHAR_RE.test(src)) {
+          throw new Error('Invalid mountPack URL.');
+        }
+        let parsedFileUrl: URL;
+        try {
+          parsedFileUrl = new URL(src);
+        } catch {
+          throw new Error('Invalid mountPack URL.');
+        }
+        if (parsedFileUrl.username || parsedFileUrl.password) {
+          throw new Error(
+            'mountPack URL must not include embedded credentials.'
+          );
+        }
+        const host = parsedFileUrl.hostname.toLowerCase();
+        if (host !== '' && host !== 'localhost') {
+          throw new Error('mountPack file URL must reference the local host.');
+        }
+        filePath = fileURLToPath(parsedFileUrl);
+      } else {
+        filePath = src;
+      }
       if (filePath.includes('\0')) {
         throw new Error(
           'mountPack src path or URL must be a non-empty string without NUL bytes.'
@@ -272,6 +306,8 @@ function packSourceName(src: string): string {
   if (isLikelyLocalPath(src)) return src;
   if (/^file:\//i.test(src)) return src.replace(/[?#].*$/s, '');
   const url = new URL(src);
+  url.username = '';
+  url.password = '';
   url.search = '';
   url.hash = '';
   return url.href;
