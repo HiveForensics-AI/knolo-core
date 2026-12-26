@@ -19,7 +19,13 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'fixtures/kar-v1');
-const check = process.argv.includes('--check');
+const cliArgs = process.argv.slice(2);
+const unknownArgs = cliArgs.filter((arg) => arg !== '--check');
+if (unknownArgs.length > 0) {
+  console.error(`Unknown emit-kar-fixtures.mjs arguments: ${unknownArgs.join(' ')}`);
+  process.exit(1);
+}
+const check = cliArgs.includes('--check');
 const encoder = new TextEncoder();
 const bounds = {
   maxAnchorNodes: 8,
