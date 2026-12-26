@@ -225,11 +225,11 @@ function allDigests(events: ParsedEvent[]): string[] {
   ]);
 }
 
-function encodeEvents(
-  logicalPayload: Uint8Array,
+function encodeParsedEvents(
+  events: ParsedEvent[],
+  logicalBytes: number,
   limits: EventLimits
 ): VqfEncodedEventPayload {
-  const events = parseEvents(logicalPayload, limits);
   const digestTable = VqfDigestTable.build(allDigests(events), {
     maxEntries: limits.maxDigests,
     maxBytes: limits.maxTableBytes,
@@ -265,7 +265,7 @@ function encodeEvents(
   return {
     bytes,
     statistics: {
-      logicalBytes: logicalPayload.length,
+      logicalBytes,
       physicalBytes: bytes.length,
       eventCount: events.length,
       parentReferenceCount,
@@ -273,6 +273,17 @@ function encodeEvents(
       stringCount: stringTable.count,
     },
   };
+}
+
+function encodeEvents(
+  logicalPayload: Uint8Array,
+  limits: EventLimits
+): VqfEncodedEventPayload {
+  return encodeParsedEvents(
+    parseEvents(logicalPayload, limits),
+    logicalPayload.length,
+    limits
+  );
 }
 
 export function encodeVqfEventPayload(
@@ -345,6 +356,7 @@ export function decodeVqfEventPayload(
   if (eventCount > reader.remaining)
     throw new Error('Truncated VQF event records.');
   const records: Record<string, CborValue>[] = [];
+  const parsedEvents: ParsedEvent[] = [];
   let parentReferenceCount = 0;
   for (let i = 0; i < eventCount; i++) {
     const version = reader.readUVarintNumber();
@@ -390,6 +402,19 @@ export function decodeVqfEventPayload(
     if (digestDomain('event', canonicalCbor(identity)) !== id)
       throw new Error('VQF event identity mismatch.');
     records.push({ ...extra, id, ...identity } as Record<string, CborValue>);
+    parsedEvents.push({
+      version,
+      id,
+      transactionId,
+      parents,
+      actor,
+      actorCounter,
+      kind,
+      target,
+      payload,
+      provenance,
+      extra,
+    });
   }
   reader.assertFinished();
   const logicalLength = cborLength(records, limits.maxLogicalBytes);
@@ -398,7 +423,11 @@ export function decodeVqfEventPayload(
   const logicalPayload = canonicalCbor(records);
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF event payload length accounting mismatch.');
-  const canonical = encodeEvents(logicalPayload, limits);
+  const canonical = encodeParsedEvents(
+    parsedEvents,
+    logicalPayload.length,
+    limits
+  );
   if (
     canonical.bytes.length !== physicalBody.length ||
     canonical.bytes.some((byte, index) => byte !== physicalBody[index])

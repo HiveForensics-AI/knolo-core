@@ -308,11 +308,11 @@ function readPostings(
   return out;
 }
 
-function encodeIndex(
-  logicalPayload: Uint8Array,
+function encodeParsedIndex(
+  index: ParsedIndex,
+  logicalBytes: number,
   limits: IndexLimits
 ): VqfEncodedQueryIndexPayload {
-  const index = parseIndex(logicalPayload, limits);
   const digestTable = VqfDigestTable.build(
     [...index.objectIds, index.stateRoot, index.indexRoot],
     { maxEntries: limits.maxDigests, maxBytes: limits.maxTableBytes }
@@ -350,7 +350,7 @@ function encodeIndex(
   return {
     bytes,
     statistics: {
-      logicalBytes: logicalPayload.length,
+      logicalBytes,
       physicalBytes: bytes.length,
       objectCount: index.objectIds.length,
       kindKeyCount: Object.keys(index.kindPostings).length,
@@ -360,6 +360,17 @@ function encodeIndex(
       stringCount: stringTable.count,
     },
   };
+}
+
+function encodeIndex(
+  logicalPayload: Uint8Array,
+  limits: IndexLimits
+): VqfEncodedQueryIndexPayload {
+  return encodeParsedIndex(
+    parseIndex(logicalPayload, limits),
+    logicalPayload.length,
+    limits
+  );
 }
 
 export function encodeVqfQueryIndexPayload(
@@ -479,7 +490,18 @@ export function decodeVqfQueryIndexPayload(
   const logicalPayload = canonicalCbor(reconstructed);
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF query-index payload length accounting mismatch.');
-  const canonical = encodeIndex(logicalPayload, limits);
+  const canonical = encodeParsedIndex(
+    {
+      version: 1,
+      stateRoot,
+      objectIds,
+      kindPostings,
+      fieldPostings,
+      indexRoot,
+    },
+    logicalPayload.length,
+    limits
+  );
   if (
     canonical.bytes.length !== physicalBody.length ||
     canonical.bytes.some((byte, index) => byte !== physicalBody[index])
