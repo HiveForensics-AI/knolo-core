@@ -128,20 +128,20 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
     const principal = asPrincipal(peer.principal, `peers.${name}.principal`);
     if (principal !== name)
       throw new Error(`V5 exchange peer ${name} must use that principal.`);
-    const url = asString(peer.url, `peers.${name}.url`);
+    const url = asString(peer.url, `peers.${name}.url`).trim();
     if (!isValidHttpsUrl(url))
       throw new Error(`V5 exchange peer ${name} url must be https.`);
     peers[name] = {
       principal,
       keyId: asPrincipal(peer.keyId, `peers.${name}.keyId`),
-      url: url.replace(/\/$/, ''),
+      url: url.replace(/\/+$/, ''),
     };
   }
   return peers;
 }
 
 function parseListen(value: string): { host: string; port: number } {
-  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(\d+)$/.exec(value);
+  const match = /^(127\.0\.0\.1|\[::1\]|::1|0\.0\.0\.0):(\d+)$/.exec(value);
   if (!match)
     throw new Error(
       'V5 exchange listen must be 127.0.0.1, ::1, or 0.0.0.0 with a port.'
@@ -149,7 +149,8 @@ function parseListen(value: string): { host: string; port: number } {
   const port = Number(match[2]);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('V5 exchange listen port is invalid.');
-  return { host: match[1], port };
+  const host = match[1] === '[::1]' ? '::1' : match[1];
+  return { host, port };
 }
 
 function resolveExisting(base: string, filePath: string): string {
