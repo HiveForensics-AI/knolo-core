@@ -129,6 +129,9 @@ export type ReflexSessionV1 = {
     >;
 };
 
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -231,6 +234,9 @@ export async function openReflexSessionV1(
   verifyReflexImageV1(imageSnapshot);
   const reader = openKnowledgeImageV5(imageSnapshot);
   const image = reader.materialize();
+  const objectById = new Map(
+    image.objects.map((object) => [object.id, object])
+  );
   const manifestObject = image.objects.find(
     (object) => object.meta.reflex_role === 'manifest'
   );
@@ -240,7 +246,7 @@ export async function openReflexSessionV1(
 
   const atoms = new Map<string, ReflexAtomV1>();
   for (const atomId of manifestValue.atomIds) {
-    const object = image.objects.find((candidate) => candidate.id === atomId);
+    const object = objectById.get(atomId);
     if (!object) throw new Error('Reflex manifest references a missing atom.');
     const atomValue = decodeCanonicalCbor(object.bytes);
     validateReflexAtomV1(atomValue);
@@ -253,7 +259,7 @@ export async function openReflexSessionV1(
 
   const bundles = new Map<string, ReflexBundleV1>();
   for (const bundleId of manifestValue.bundleIds) {
-    const object = image.objects.find((candidate) => candidate.id === bundleId);
+    const object = objectById.get(bundleId);
     if (!object)
       throw new Error('Reflex manifest references a missing bundle.');
     const decoded = decodeCanonicalCbor(object.bytes);
@@ -271,16 +277,14 @@ export async function openReflexSessionV1(
   const projectionDocs: Array<{ id: string; namespace: string; text: string }> =
     [];
   for (const projectionId of manifestValue.projectionIds) {
-    const object = image.objects.find(
-      (candidate) => candidate.id === projectionId
-    );
+    const object = objectById.get(projectionId);
     if (!object || typeof object.meta.reflex_atom !== 'string') {
       throw new Error('Reflex manifest contains an invalid projection.');
     }
     const atomId = object.meta.reflex_atom;
     if (!atoms.has(atomId))
       throw new Error('Reflex projection references an unknown atom.');
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(object.bytes);
+    const text = UTF8_FATAL_DECODER.decode(object.bytes);
     projections.set(projectionId, { atomId, text });
     projectionDocs.push({
       id: projectionId,
@@ -334,19 +338,29 @@ export function selectReflexContextV1(
       (id): id is string =>
         typeof id === 'string' && session.projections.has(id)
     );
+  const availableInputs = new Set(session.config.availableInputs ?? []);
+  let atomIdByKey: Map<string, string> | undefined;
+  const getAtomIdByKey = (): Map<string, string> => {
+    if (!atomIdByKey) {
+      atomIdByKey = new Map();
+      for (const [id, atom] of session.atoms) atomIdByKey.set(atom.key, id);
+    }
+    return atomIdByKey;
+  };
   const candidateAtomIds: string[] = [];
+  const candidateSet = new Set<string>();
   for (const projectionId of candidateProjectionIds) {
     const atomId = session.projections.get(projectionId)?.atomId;
     if (
       !atomId ||
+      candidateSet.has(atomId) ||
       !session.atoms.has(atomId) ||
-      !isApplicable(session, atomId) ||
-      candidateAtomIds.includes(atomId)
+      !isApplicable(session, atomId, availableInputs)
     )
       continue;
+    candidateSet.add(atomId);
     candidateAtomIds.push(atomId);
   }
-  const candidateSet = new Set(candidateAtomIds);
   let selectedBundleId: string | null = null;
   let selectedBundle: ReflexBundleV1 | null = null;
   let attemptedAtomIds: string[] = [];
@@ -365,34 +379,60 @@ export function selectReflexContextV1(
         : triggerAtomIds.every((atomId) => candidateSet.has(atomId));
     if (
       !triggerMatched ||
-      !requiredAtomIds.every((atomId) => isApplicable(session, atomId))
+      !requiredAtomIds.every((atomId) =>
+        isApplicable(session, atomId, availableInputs)
+      )
     )
       continue;
     const selected: string[] = [];
+    const selectedSet = new Set<string>();
     let frontierEntryDigest: string | null = null;
     try {
       for (const atomId of requiredAtomIds)
-        addWithClosure(session, atomId, selected);
-      for (const projectionId of candidateProjectionIds) {
-        const atomId = session.projections.get(projectionId)?.atomId;
-        if (
-          !atomId ||
-          !bundle.optionalAtomIds?.includes(atomId) ||
-          !isApplicable(session, atomId) ||
-          selected.length >= session.config.maxContextAtoms
-        )
-          continue;
-        const candidate = selected.slice();
-        addWithClosure(session, atomId, candidate);
-        if (candidate.length <= session.config.maxContextAtoms)
-          selected.splice(0, selected.length, ...candidate);
+        addWithClosure(
+          session,
+          atomId,
+          selected,
+          selectedSet,
+          availableInputs,
+          getAtomIdByKey
+        );
+      const optionalSet = bundle.optionalAtomIds?.length
+        ? new Set(bundle.optionalAtomIds)
+        : undefined;
+      if (optionalSet) {
+        for (const projectionId of candidateProjectionIds) {
+          const atomId = session.projections.get(projectionId)?.atomId;
+          if (
+            !atomId ||
+            !optionalSet.has(atomId) ||
+            !isApplicable(session, atomId, availableInputs) ||
+            selected.length >= session.config.maxContextAtoms
+          )
+            continue;
+          const candidate = selected.slice();
+          const candidateSelectedSet = new Set(selectedSet);
+          addWithClosure(
+            session,
+            atomId,
+            candidate,
+            candidateSelectedSet,
+            availableInputs,
+            getAtomIdByKey
+          );
+          if (candidate.length <= session.config.maxContextAtoms) {
+            selected.splice(0, selected.length, ...candidate);
+            selectedSet.clear();
+            for (const id of candidate) selectedSet.add(id);
+          }
+        }
       }
       if (session.config.mrs) {
         const candidateIds = [
           ...new Set([
             ...selected,
             ...(bundle.optionalAtomIds ?? []).filter((atomId) =>
-              isApplicable(session, atomId)
+              isApplicable(session, atomId, availableInputs)
             ),
           ]),
         ];
@@ -400,7 +440,8 @@ export function selectReflexContextV1(
         const problem = buildRuntimeMRSProblem(
           session,
           candidateIds,
-          requiredAtomIds
+          requiredAtomIds,
+          getAtomIdByKey
         );
         if (session.config.mrsFrontier) {
           if (
@@ -439,8 +480,8 @@ export function selectReflexContextV1(
           selected.splice(0, selected.length, ...optimized.selectedAtomIds);
         }
       }
-      assertClosedSelection(session, selected);
-      assertNoConflicts(session, selected);
+      assertClosedSelection(session, selected, availableInputs, getAtomIdByKey);
+      assertNoConflicts(session, selected, getAtomIdByKey);
     } catch (error) {
       if (error instanceof ReflexConflictError) {
         conflictDetected = true;
@@ -629,7 +670,11 @@ function validateBundleAtomReferences(
   }
 }
 
-function isApplicable(session: ReflexSessionV1, atomId: string): boolean {
+function isApplicable(
+  session: ReflexSessionV1,
+  atomId: string,
+  available: Set<string>
+): boolean {
   const atom = session.atoms.get(atomId);
   if (!atom) return false;
   if (
@@ -642,7 +687,6 @@ function isApplicable(session: ReflexSessionV1, atomId: string): boolean {
     atom.scope.locale !== session.config.locale
   )
     return false;
-  const available = new Set(session.config.availableInputs ?? []);
   return (atom.scope.requiredInputs ?? []).every((input) =>
     available.has(input)
   );
@@ -652,26 +696,46 @@ function addWithClosure(
   session: ReflexSessionV1,
   atomId: string,
   selected: string[],
+  selectedSet: Set<string>,
+  available: Set<string>,
+  getAtomIdByKey: () => Map<string, string>,
   visiting = new Set<string>()
 ): void {
-  if (selected.includes(atomId)) return;
+  if (selectedSet.has(atomId)) return;
   if (visiting.has(atomId))
     throw new Error('Reflex atom dependency cycle at runtime.');
   const atom = session.atoms.get(atomId);
   if (!atom) throw new Error('Reflex bundle references a missing atom.');
-  if (!isApplicable(session, atomId))
+  if (!isApplicable(session, atomId, available))
     throw new ReflexConflictError('Reflex atom is outside the active scope.');
   visiting.add(atomId);
-  for (const dependency of resolveRelations(session, atom.requires, atom))
-    addWithClosure(session, dependency, selected, visiting);
+  for (const dependency of resolveRelations(
+    session,
+    atom.requires,
+    atom,
+    getAtomIdByKey
+  ))
+    addWithClosure(
+      session,
+      dependency,
+      selected,
+      selectedSet,
+      available,
+      getAtomIdByKey,
+      visiting
+    );
   visiting.delete(atomId);
-  if (!selected.includes(atomId)) selected.push(atomId);
+  if (!selectedSet.has(atomId)) {
+    selectedSet.add(atomId);
+    selected.push(atomId);
+  }
 }
 
 function buildRuntimeMRSProblem(
   session: ReflexSessionV1,
   candidateIds: string[],
-  requiredAtomIds: string[]
+  requiredAtomIds: string[],
+  getAtomIdByKey: () => Map<string, string>
 ): ReflexMRSProblemV1 {
   const count = session.config.countTokens ?? defaultCountTokens;
   const mrs = session.config.mrs as ReflexRuntimeMRSConfigV1;
@@ -684,8 +748,18 @@ function buildRuntimeMRSProblem(
         contribution: own(mrs.contributionByAtomKey, atom.key)
           ? mrs.contributionByAtomKey[atom.key]
           : 0,
-        requires: resolveRelations(session, atom.requires, atom),
-        conflicts: resolveRelations(session, atom.conflicts, atom),
+        requires: resolveRelations(
+          session,
+          atom.requires,
+          atom,
+          getAtomIdByKey
+        ),
+        conflicts: resolveRelations(
+          session,
+          atom.conflicts,
+          atom,
+          getAtomIdByKey
+        ),
       };
     }),
     requiredAtomIds,
@@ -698,15 +772,22 @@ function buildRuntimeMRSProblem(
 
 function assertClosedSelection(
   session: ReflexSessionV1,
-  selected: string[]
+  selected: string[],
+  available: Set<string>,
+  getAtomIdByKey: () => Map<string, string>
 ): void {
   const selectedSet = new Set(selected);
   for (const atomId of selected) {
     const atom = session.atoms.get(atomId);
     if (!atom) throw new Error('Reflex selection references a missing atom.');
-    if (!isApplicable(session, atomId))
+    if (!isApplicable(session, atomId, available))
       throw new ReflexConflictError('Reflex atom is outside the active scope.');
-    for (const dependency of resolveRelations(session, atom.requires, atom)) {
+    for (const dependency of resolveRelations(
+      session,
+      atom.requires,
+      atom,
+      getAtomIdByKey
+    )) {
       if (!selectedSet.has(dependency))
         throw new ReflexConflictError(
           `Missing dependency for selected atom: ${atom.key}`
@@ -716,17 +797,26 @@ function assertClosedSelection(
 }
 
 function sameStringSet(left: string[], right: string[]): boolean {
-  return (
-    left.length === right.length && left.every((value) => right.includes(value))
-  );
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((value) => rightSet.has(value));
 }
 
-function assertNoConflicts(session: ReflexSessionV1, selected: string[]): void {
+function assertNoConflicts(
+  session: ReflexSessionV1,
+  selected: string[],
+  getAtomIdByKey: () => Map<string, string>
+): void {
   const selectedSet = new Set(selected);
   for (const atomId of selected) {
     const atom = session.atoms.get(atomId);
     if (!atom) throw new Error('Reflex selection references a missing atom.');
-    for (const conflictId of resolveRelations(session, atom.conflicts, atom)) {
+    for (const conflictId of resolveRelations(
+      session,
+      atom.conflicts,
+      atom,
+      getAtomIdByKey
+    )) {
       if (selectedSet.has(conflictId))
         throw new ReflexConflictError(`Conflicting atom selected: ${atom.key}`);
     }
@@ -736,13 +826,14 @@ function assertNoConflicts(session: ReflexSessionV1, selected: string[]): void {
 function resolveRelations(
   session: ReflexSessionV1,
   relations: string[],
-  owner: ReflexAtomV1
+  owner: ReflexAtomV1,
+  getAtomIdByKey: () => Map<string, string>
 ): string[] {
-  const idByKey = new Map(
-    [...session.atoms.entries()].map(([id, atom]) => [atom.key, id] as const)
-  );
+  if (relations.length === 0) return [];
+  let idByKey: Map<string, string> | undefined;
   return relations.map((relation) => {
     if (session.atoms.has(relation)) return relation;
+    if (!idByKey) idByKey = getAtomIdByKey();
     const id = idByKey.get(relation);
     if (!id)
       throw new Error(
@@ -847,10 +938,7 @@ function matchesType(value: unknown, type: string): boolean {
 }
 
 function contextDigest(context: string): string {
-  return digestDomain(
-    'reflex-rendered-context',
-    new TextEncoder().encode(context)
-  );
+  return digestDomain('reflex-rendered-context', UTF8_ENCODER.encode(context));
 }
 
 export function computeReflexSelectionPolicyDigestV1(
@@ -913,14 +1001,22 @@ function defaultCountTokens(text: string): number {
 }
 
 function compareBytes(left: string, right: string): number {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  const length = Math.min(leftBytes.length, rightBytes.length);
-  for (let index = 0; index < length; index++) {
-    if (leftBytes[index] !== rightBytes[index])
-      return leftBytes[index] - rightBytes[index];
+  const minLen = Math.min(left.length, right.length);
+  for (let index = 0; index < minLen; index++) {
+    const a = left.charCodeAt(index);
+    const b = right.charCodeAt(index);
+    if (a >= 0x80 || b >= 0x80) {
+      const leftBytes = UTF8_ENCODER.encode(left);
+      const rightBytes = UTF8_ENCODER.encode(right);
+      const length = Math.min(leftBytes.length, rightBytes.length);
+      for (let i = 0; i < length; i++) {
+        if (leftBytes[i] !== rightBytes[i]) return leftBytes[i] - rightBytes[i];
+      }
+      return leftBytes.length - rightBytes.length;
+    }
+    if (a !== b) return a - b;
   }
-  return leftBytes.length - rightBytes.length;
+  return left.length - right.length;
 }
 
 function stableStringify(value: unknown): string {
