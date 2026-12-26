@@ -1,6 +1,33 @@
 import { canonicalCbor, decodeCanonicalCbor, digestBytes, digestDomain, type CborValue, type Digest } from './knowledge_image_v5.js';
 import type { KnowledgeQueryPlanV1, KnowledgeQueryResultV1, KnowledgeTextQueryV1 } from './knowledge_query_v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KnowledgeQueryHistoryEntryV1 = {
   version: 1;
   sequence: number;
@@ -189,7 +216,7 @@ function scalar(value: unknown): null | boolean | number | string { if (isScalar
 function isScalar(value: unknown): value is null | boolean | number | string { return value === null || typeof value === 'boolean' || isSafeIntegerNoNegZero(value) || typeof value === 'string'; }
 function hasOwn(record: object, key: PropertyKey): boolean { return Object.prototype.hasOwnProperty.call(record, key); }
 function own(record: object, key: string): unknown { return hasOwn(record, key) ? (record as Record<string, unknown>)[key] : undefined; }
-function isPlainObject(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; }
+function isPlainObject(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value); }
 function isDenseArray(value: unknown): value is unknown[] { if (!Array.isArray(value)) return false; for (let i = 0; i < value.length; i += 1) { if (!hasOwn(value, i)) return false; } return true; }
 function isSafeIntegerNoNegZero(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0); }
 function isNonNegativeSafeInteger(value: unknown): value is number { return isSafeIntegerNoNegZero(value) && value >= 0; }
