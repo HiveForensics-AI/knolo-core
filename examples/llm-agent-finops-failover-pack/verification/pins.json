@@ -1,0 +1,23 @@
+{
+  "format": "llm-agent-finops-failover-pins-1",
+  "license": "Apache-2.0",
+  "packs": {
+    "upstream": {
+      "path": "verification/upstream.v5",
+      "policyPath": "verification/policy.upstream.json",
+      "sha256": "19edd42cc33b3567b8c3b0e7b73d3d1ec70e9b99655a2fbdeb55bf0afa682a18",
+      "stateRoot": "sha256-61a005dc4ae6fb2b716692df637d1ab3d617b36df79f0dae49b278a064d75e7c"
+    },
+    "derived": {
+      "path": "verification/derived.v5",
+      "policyPath": "verification/policy.derived.json",
+      "sha256": "0ef6b97c694ce5bb9074a0f79308812c766304e2f387d3ac80dddf00b4d04e82",
+      "stateRoot": "sha256-572a7812ca01427e5cf8384cbe66b5fb468bcded1dce03d32142012934f895b4"
+    }
+  },
+  "composition": {
+    "memberAlias": "upstream-finops-invariants",
+    "statement": "cited",
+    "compositionRoot": "sha256-cb7de543a6f7df0e3c26a0020c8ab01dc4144eca7ab527b96cb4d548c73c7115"
+  }
+}
