@@ -256,6 +256,10 @@ const lines = [
   `Grounding certificate: \`${grounded.roots.karRoot}\`.`,
   '',
 ];
+if (rows.length === 0) throw new Error('KAR benchmark produced no rows');
+if (!/^sha256-[0-9a-f]{64}$/.test(grounded?.roots?.karRoot ?? '')) {
+  throw new Error(`Unexpected grounding karRoot: ${grounded?.roots?.karRoot}`);
+}
 const report = `${lines.join('\n')}\n`;
 writeFileSync(new URL('./REPORT.md', import.meta.url), report);
 process.stdout.write(report);
