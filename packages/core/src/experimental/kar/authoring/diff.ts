@@ -75,6 +75,12 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
@@ -90,6 +96,14 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [BOOLEAN_VALUE_OF, []],
   [SYMBOL_VALUE_OF, []],
   [BIGINT_VALUE_OF, []],
+  ...(WEAK_REF_DEREF
+    ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
 ];
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
