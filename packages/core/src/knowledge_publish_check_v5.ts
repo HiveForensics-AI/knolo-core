@@ -434,16 +434,15 @@ function relativePathProblem(value: string): string | undefined {
 }
 
 function citationHeader(text: string): string | undefined {
-  const normalized = text.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n');
-  const splitAt = normalized.indexOf('\n\n');
-  if (splitAt <= 0) return undefined;
-  const header = normalized.slice(0, splitAt);
+  const citationLine = /^(?:source|locator|when|agent): \S/u;
+  if (!citationLine.test(text)) return undefined;
+  // CRLF counts as one break. Locate the blank line before normalizing the header.
+  const splitAt = text.search(/\r\n[\r\n]|\r\r|\n[\r\n]/u);
+  if (splitAt < 0) return undefined;
+  const header = text.slice(0, splitAt).replace(/\r\n?/gu, '\n');
   const lines = header.split('\n');
-  if (
-    lines.length === 0 ||
-    lines.some((line) => !/^(?:source|locator|when|agent): \S/u.test(line))
-  ) {
-    return undefined;
+  for (let i = 1; i < lines.length; i++) {
+    if (!citationLine.test(lines[i])) return undefined;
   }
   return header;
 }
