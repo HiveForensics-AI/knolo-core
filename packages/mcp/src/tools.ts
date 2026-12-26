@@ -110,15 +110,24 @@ export function registerKnoloTools(
         query: z.string().min(1),
         imageIds: z.array(z.string().min(1)).nullish(),
         limit: z.number().int().min(1).nullish(),
+        allowPartial: z
+          .boolean()
+          .nullish()
+          .describe(
+            'Set false to skip partial matches when no chunk contains all retained terms. Explicit OR still works. Defaults to true.'
+          ),
       }),
       annotations: readOnly,
     },
-    async ({ query, imageIds, limit }) => {
+    async ({ query, imageIds, limit, allowPartial }) => {
       try {
         await prepare();
         const result = await service.search(
           {
             query,
+            ...(allowPartial === undefined || allowPartial === null
+              ? {}
+              : { allowPartial }),
             ...(imageIds === undefined || imageIds === null
               ? {}
               : { imageIds }),
@@ -129,6 +138,16 @@ export function registerKnoloTools(
           },
           callerFrom(server, agentId, sessionId)
         );
+        // Older @knolo/tools releases accept the request but ignore allowPartial.
+        if (
+          allowPartial === false &&
+          result.receipts.some((receipt) => receipt.match === 'partial')
+        ) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'Update @knolo/tools to use allowPartial: false.'
+          );
+        }
         return success(result);
       } catch (error) {
         return failure(error);
