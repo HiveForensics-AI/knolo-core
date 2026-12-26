@@ -18,7 +18,7 @@ await using session = client.createSession(agentId, {
       command: "npx",
       args: [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.4",
         "--config",
         "/absolute/path/to/knolo-mcp.json",
       ],
@@ -55,5 +55,7 @@ pinned fixture. The MCP check searches the fixture, checks the persisted
 query receipt, verifies the image, and confirms that a missing config fails
 closed. It does not send a prompt or invoke a model.
 
-A receipt is an integrity record. It does not prove that a retrieved claim
-is true.
+Letta memory blocks preserve an agent's own long-term context. Knolo supplies
+retrievable, pinned knowledge and a receipt showing which image and query
+produced the evidence. The receipt is an integrity record; it does not prove
+that a retrieved claim is true.
