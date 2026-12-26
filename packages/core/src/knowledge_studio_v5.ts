@@ -106,7 +106,9 @@ function snapshotInput(
   input: KnowledgeStudioManagementInputV1
 ): KnowledgeStudioManagementInputV1 {
   if (!isPlainRecord(input)) {
-    throw new Error('Malformed V5 Studio management input.');
+    throw new Error(
+      'Malformed V5 Studio management input. Input must be a plain object.'
+    );
   }
   const record = input as Record<string, unknown>;
   const out: Record<string, unknown> = {};
@@ -121,9 +123,16 @@ function snapshotInput(
   return out as unknown as KnowledgeStudioManagementInputV1;
 }
 
+function childPath(base: string, key: string): string {
+  return /^[A-Za-z_$][\w$]{0,63}$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key.slice(0, 64))}]`;
+}
+
 function snapshotCborTree(
   value: unknown,
-  seen = new WeakSet<object>()
+  seen = new WeakSet<object>(),
+  path = 'snapshot'
 ): CborValue {
   if (
     value === null ||
@@ -135,10 +144,14 @@ function snapshotCborTree(
     return value as CborValue;
   }
   if (!value || typeof value !== 'object') {
-    throw new Error('Malformed V5 Studio management snapshot.');
+    throw new Error(
+      `Malformed V5 Studio management snapshot. ${path} must be a CBOR-compatible value.`
+    );
   }
   if (seen.has(value)) {
-    throw new Error('Malformed V5 Studio management snapshot.');
+    throw new Error(
+      `Malformed V5 Studio management snapshot. ${path} contains a circular reference.`
+    );
   }
   seen.add(value);
   try {
@@ -146,25 +159,32 @@ function snapshotCborTree(
       const out: CborValue[] = [];
       for (let i = 0; i < value.length; i += 1) {
         if (!hasOwn(value, i)) {
-          throw new Error('Malformed V5 Studio management snapshot.');
+          throw new Error(
+            `Malformed V5 Studio management snapshot. ${path}[${i}] must not be a sparse hole.`
+          );
         }
-        out.push(snapshotCborTree(value[i], seen));
+        out.push(snapshotCborTree(value[i], seen, `${path}[${i}]`));
       }
       return out;
     }
     if (!isPlainRecord(value)) {
-      throw new Error('Malformed V5 Studio management snapshot.');
+      throw new Error(
+        `Malformed V5 Studio management snapshot. ${path} must be a plain object.`
+      );
     }
     const out: Record<string, CborValue> = {};
     for (const key of Object.keys(value)) {
       const entry = value[key];
+      const nextPath = childPath(path, key);
       if (entry === undefined) {
-        throw new Error('Malformed V5 Studio management snapshot.');
+        throw new Error(
+          `Malformed V5 Studio management snapshot. ${nextPath} must not be undefined.`
+        );
       }
       Object.defineProperty(out, key, {
         configurable: true,
         enumerable: true,
-        value: snapshotCborTree(entry, seen),
+        value: snapshotCborTree(entry, seen, nextPath),
         writable: true,
       });
     }
@@ -224,25 +244,49 @@ export function verifyKnowledgeStudioManagementV5(
   snapshot: KnowledgeStudioManagementV1
 ): void {
   if (!isPlainRecord(snapshot)) {
-    throw new Error('Malformed V5 Studio management snapshot.');
+    throw new Error(
+      'Malformed V5 Studio management snapshot. Snapshot must be a plain object.'
+    );
   }
   const snapped = snapshotCborTree(snapshot) as Record<string, CborValue>;
-  if (
-    ownField(snapped, 'version') !== 1 ||
-    ownField(snapped, 'surface') !== 'studio-management' ||
-    ownField(snapped, 'valid') !== true ||
-    ownField(snapped, 'readOnly') !== true ||
-    typeof ownField(snapped, 'managementRoot') !== 'string'
-  ) {
-    throw new Error('Malformed V5 Studio management snapshot.');
+  if (ownField(snapped, 'version') !== 1) {
+    throw new Error(
+      'Malformed V5 Studio management snapshot. version must be 1.'
+    );
+  }
+  if (ownField(snapped, 'surface') !== 'studio-management') {
+    throw new Error(
+      'Malformed V5 Studio management snapshot. surface must be "studio-management".'
+    );
+  }
+  if (ownField(snapped, 'valid') !== true) {
+    throw new Error(
+      'Malformed V5 Studio management snapshot. valid must be true.'
+    );
+  }
+  if (ownField(snapped, 'readOnly') !== true) {
+    throw new Error(
+      'Malformed V5 Studio management snapshot. readOnly must be true.'
+    );
+  }
+  if (typeof ownField(snapped, 'managementRoot') !== 'string') {
+    throw new Error(
+      'Malformed V5 Studio management snapshot. managementRoot must be a string.'
+    );
   }
   const typedSnapshot = snapped as unknown as KnowledgeStudioManagementV1;
   const expected = inspectKnowledgeStudioManagementV5(input);
+  if (managementRoot(typedSnapshot) !== typedSnapshot.managementRoot) {
+    throw new Error(
+      'V5 Studio management root mismatch. managementRoot does not match the snapshot body.'
+    );
+  }
   if (
-    managementRoot(typedSnapshot) !== typedSnapshot.managementRoot ||
     encodeStudioManagement(expected) !== encodeStudioManagement(typedSnapshot)
   ) {
-    throw new Error('V5 Studio management root mismatch.');
+    throw new Error(
+      'V5 Studio management root mismatch. Snapshot does not match the supplied input.'
+    );
   }
 }
 
