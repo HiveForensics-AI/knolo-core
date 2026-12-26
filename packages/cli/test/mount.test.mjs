@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runMountCli } from '../bin/mount.mjs';
+import { mountsOf, runMountCli } from '../bin/mount.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
 const coreUrl = pathToFileURL(
@@ -68,6 +68,129 @@ async function writeImage(dir, image, policy = boxPolicy) {
   await writeFile(policyPath, `${JSON.stringify(policy)}\n`);
   return { imagePath, policyPath, digest: sha256(image.bytes) };
 }
+
+test('list and remove reject malformed mount entries instead of crashing or reporting success', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const writeConfig = (mounts) =>
+      writeFile(
+        configPath,
+        `${JSON.stringify(
+          { agentId: 'mcp', auditDir: path.join(home, 'audit'), mounts },
+          null,
+          2
+        )}\n`
+      );
+    const options = { core, cwd, homeDir: home, print() {} };
+
+    await writeConfig([null]);
+    await assert.rejects(
+      runMountCli(['list', '--config', configPath], options),
+      /Config mounts\[0\] must be an object/
+    );
+    const before = await readFile(configPath);
+    await assert.rejects(
+      runMountCli(['remove', 'skills', '--config', configPath], options),
+      /Config mounts\[0\] must be an object/
+    );
+    assert.deepEqual(await readFile(configPath), before);
+
+    await writeConfig([{}]);
+    await assert.rejects(
+      runMountCli(['list', '--config', configPath], options),
+      /Config mounts\[0\]\.id must be a non-empty string/
+    );
+
+    const valid = {
+      id: 'skills',
+      path: path.join(cwd, 'skills.v5'),
+      sha256: 'a'.repeat(64),
+      stateRoot: `sha256-${'b'.repeat(64)}`,
+      policyPath: path.join(cwd, 'policy.json'),
+      agents: ['mcp'],
+      principal: 'box:reader',
+      kar: {
+        graphPath: path.join(cwd, 'skills.kar.json'),
+        graphSha256: 'c'.repeat(64),
+      },
+      builtAt: '2026-12-21T00:00:00.000Z',
+    };
+    await writeConfig([valid, { ...valid, id: 'files', agents: [] }]);
+    await assert.rejects(
+      runMountCli(['list', '--config', configPath], options),
+      /Config mounts\[1\]\.agents must be a non-empty array of non-empty strings/
+    );
+
+    await writeConfig([valid]);
+    const listed = await runMountCli(['list', '--config', configPath], options);
+    assert.deepEqual(
+      listed.mounts.map((mount) => mount.id),
+      ['skills']
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mountsOf fails closed when a mount throws on inspection', () => {
+  const valid = {
+    id: 'skills',
+    path: '/tmp/skills.v5',
+    sha256: 'a'.repeat(64),
+    stateRoot: `sha256-${'b'.repeat(64)}`,
+    policyPath: '/tmp/policy.json',
+    agents: ['mcp'],
+    principal: 'box:reader',
+    kar: { graphPath: '/tmp/skills.kar.json' },
+  };
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+
+  // Array.isArray on a revoked Proxy throws instead of returning false; the
+  // config error must win over that raw TypeError.
+  assert.throws(
+    () => mountsOf({ mounts: [revoked({ ...valid })] }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf({ mounts: [{ ...valid, agents: revoked(['mcp']) }] }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf({ mounts: revoked([valid]) }),
+    /Config mounts are invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () => mountsOf(revoked({ mounts: [valid] })),
+    /Config mounts are invalid\. Nothing was written\./
+  );
+  assert.throws(
+    () =>
+      mountsOf({
+        mounts: [
+          {
+            ...valid,
+            get agents() {
+              throw new Error('boom');
+            },
+          },
+        ],
+      }),
+    /Config mounts\[0\] is invalid\. Nothing was written\./
+  );
+
+  // Valid mounts come back as plain copies with extra fields preserved, so
+  // callers never inspect the original objects again.
+  const [copy] = mountsOf({ mounts: [valid] });
+  assert.deepEqual(copy, valid);
+  assert.notEqual(copy, valid);
+  assert.notEqual(copy.agents, valid.agents);
+});
 
 test('sha256 and a path write one mount and do not call add', async () => {
   const { cwd, home } = await layout();
