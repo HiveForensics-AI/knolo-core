@@ -27,7 +27,7 @@ try {
   const agentId = await client.createAgent({
     name: "knolo-letta-example",
     description: "Answers questions using pinned Knolo knowledge and cites receipts.",
-    model: process.env.LETTA_MODEL,
+    ...(process.env.LETTA_MODEL ? { model: process.env.LETTA_MODEL } : {}),
     baseTools: [],
     memfs: false,
   });
