@@ -105,6 +105,8 @@ def _build_wheel(out_dir: Path, *, editable: bool) -> str:
     else:
         for rel_path in _wheel_files():
             src = ROOT / rel_path
+            if src.is_symlink() or not src.is_file():
+                raise RuntimeError(f"wheel source must be a regular file: {rel_path}")
             arcname = rel_path.relative_to("src").as_posix()
             files.append((arcname, src.read_bytes()))
 
@@ -205,12 +207,16 @@ def _iter_sdist_paths() -> Iterable[Path]:
         "env",
         "dist",
     }
+    paths = []
     for path in ROOT.rglob("*"):
-        if any(part in skip_dirs for part in path.parts):
+        rel_parts = path.relative_to(ROOT).parts
+        if any(part in skip_dirs for part in rel_parts):
             continue
-        if path.is_dir():
+        if path.is_symlink() or path.is_dir():
             continue
-        yield path
+        paths.append(path)
+    paths.sort(key=lambda item: item.relative_to(ROOT).as_posix())
+    yield from paths
 
 
 def _render_record(rows: list[tuple[str, str, str]]) -> bytes:
