@@ -15,8 +15,10 @@ export const PUBLISHED_PACKAGE = '@knolo/mcp@0.2.6';
 export function mcpConfigPath(): string | undefined {
   const raw = (process.env.KNOLO_MCP_CONFIG ?? '').trim();
   if (!raw) return undefined;
-  if (!path.isAbsolute(raw)) {
-    throw new Error('KNOLO_MCP_CONFIG must be an absolute path.');
+  if (raw.includes('\0') || !path.isAbsolute(raw)) {
+    throw new Error(
+      'KNOLO_MCP_CONFIG must be an absolute path without NUL bytes.'
+    );
   }
   return raw;
 }
@@ -24,22 +26,43 @@ export function mcpConfigPath(): string | undefined {
 function serverArgs(): string[] {
   const raw = process.env.KNOLO_MCP_ARGS;
   if (raw === undefined) return ['-y', PUBLISHED_PACKAGE];
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('KNOLO_MCP_ARGS must be valid JSON.');
+  }
   if (
     !Array.isArray(parsed) ||
-    !parsed.every((item) => typeof item === 'string')
+    !parsed.every((item) => typeof item === 'string' && !item.includes('\0'))
   ) {
-    throw new Error('KNOLO_MCP_ARGS must be a JSON array of strings.');
+    throw new Error(
+      'KNOLO_MCP_ARGS must be a JSON array of strings without NUL bytes.'
+    );
   }
   return parsed;
 }
 
 export function connectionParams(config: string): StdioConnectionParams {
+  if (
+    typeof config !== 'string' ||
+    !config.trim() ||
+    config.includes('\0') ||
+    !path.isAbsolute(config)
+  ) {
+    throw new Error('config must be an absolute path without NUL bytes.');
+  }
+  const command = (process.env.KNOLO_MCP_COMMAND ?? 'npx').trim();
+  if (!command || command.includes('\0')) {
+    throw new Error(
+      'KNOLO_MCP_COMMAND must be a non-empty string without NUL bytes.'
+    );
+  }
   return {
     type: 'StdioConnectionParams',
     timeout: 60,
     serverParams: {
-      command: process.env.KNOLO_MCP_COMMAND ?? 'npx',
+      command,
       args: [...serverArgs(), '--config', config],
     },
   };
