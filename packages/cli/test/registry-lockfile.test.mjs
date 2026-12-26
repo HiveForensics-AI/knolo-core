@@ -233,3 +233,55 @@ test('validatePackManifest enforces plain own fields, safe options, clean identi
     /requestedVersion must be a string/
   );
 });
+
+test('validatePackManifest rejects traversal/backslash/overlength identifiers and unsafe URL schemes', async () => {
+  const { validatePackManifest } = await import('../bin/registry/manifest.mjs');
+  const valid = {
+    name: 'acme/guide',
+    version: '1.2.3',
+    sha256: 'a'.repeat(64),
+    url: 'https://blob.example/pack.knolo',
+    sizeBytes: 1024,
+  };
+  for (const badName of [
+    '../evil',
+    'acme/../evil',
+    'acme\\evil',
+    '/acme/pack',
+    'acme/pack/',
+    'acme pack',
+    'a'.repeat(257),
+  ]) {
+    assert.throws(
+      () => validatePackManifest({ ...valid, name: badName }),
+      /name is invalid/
+    );
+  }
+  for (const badVersion of [
+    '1.0.0/../../x',
+    '1.0.0\\x',
+    '1.0.0.',
+    '1.0.0 beta',
+    '1'.repeat(257),
+  ]) {
+    assert.throws(
+      () => validatePackManifest({ ...valid, version: badVersion }),
+      /version is invalid/
+    );
+  }
+  for (const badUrl of [
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'ftp://blob.example/pack.knolo',
+    'not a url',
+  ]) {
+    assert.throws(
+      () => validatePackManifest({ ...valid, url: badUrl }),
+      /http or https|valid HTTP\(S\) URL/
+    );
+  }
+  const parsed = validatePackManifest(valid);
+  assert.equal(parsed.name, 'acme/guide');
+  assert.equal(parsed.version, '1.2.3');
+  assert.equal(parsed.url, 'https://blob.example/pack.knolo');
+});
