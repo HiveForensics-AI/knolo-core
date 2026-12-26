@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import {
   canonicalCbor,
   decodeCanonicalCbor,
@@ -117,7 +125,7 @@ function parseObjects(
     throw new RangeError('VQF logical object payload exceeds its limit.');
   }
   const value = decodeCanonicalCbor(logicalPayload);
-  if (!Array.isArray(value)) throw new Error('Invalid VQF object payload.');
+  if (!safeIsArray(value)) throw new Error('Invalid VQF object payload.');
   if (value.length > limits.maxObjects) {
     throw new RangeError('VQF object count exceeds its limit.');
   }
