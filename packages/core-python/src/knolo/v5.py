@@ -66,13 +66,25 @@ def query_knowledge_image_v5(
     min_score: float = 0.0,
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
-    """Run V5 EQL, or the compact lexical helper for a plain text query."""
+    """Auto-detect EQL for compatibility. Use an explicit route for known input types."""
     if query.lstrip().upper().startswith("FROM "):
-        return _query_eql(image, query)
+        return execute_knowledge_query_v5(image, query)
+    return search_knowledge_image_v5(image, query, top_k=top_k, min_score=min_score, kind=kind)
+
+
+def search_knowledge_image_v5(
+    image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
+    query: str,
+    *,
+    top_k: int = 10,
+    min_score: float = 0.0,
+    kind: str | None = None,
+) -> list[KnowledgeHitV5]:
+    """Rank plain text lexically, even when it begins with FROM."""
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
-        raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
+        raise ValueError("V5 lexical search: top_k must be a positive integer")
     if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
-        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+        raise ValueError("V5 lexical search: min_score must be finite and >= 0")
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     terms = tokenize(query)
     if not terms:
@@ -214,10 +226,11 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     return plan
 
 
-def _query_eql(
+def execute_knowledge_query_v5(
     image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
     expression: str,
 ) -> KnowledgeQueryResultV5:
+    """Run only V5 EQL. Invalid expressions raise ValueError without lexical fallback."""
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     plan = parse_knowledge_query_v5(expression)
     matched: list[tuple[KnowledgeObjectV5, tuple[str, ...]]] = []
