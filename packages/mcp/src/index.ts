@@ -17,6 +17,32 @@ function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
   );
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isPlainOptions(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  try {
+    Date.prototype.getTime.call(value);
+    return false;
+  } catch {}
+  try {
+    RegExp.prototype.exec.call(value, '');
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
 export function createKnoloMcpServer(options: {
   service: KnoloOpenClawService;
   agentId: string;
@@ -27,6 +53,22 @@ export function createKnoloMcpServer(options: {
   refresh?: ImageRefresh;
   beforeRead?: () => Promise<void>;
 }): McpServer {
+  if (!isPlainOptions(options)) {
+    throw new TypeError('createKnoloMcpServer options must be a plain object.');
+  }
+  const maxHits = HAS_OWN.call(options, 'maxHits')
+    ? options.maxHits
+    : undefined;
+  if (
+    typeof maxHits !== 'number' ||
+    !Number.isSafeInteger(maxHits) ||
+    Object.is(maxHits, -0) ||
+    maxHits < 1
+  ) {
+    throw new RangeError(
+      'createKnoloMcpServer maxHits must be a positive safe integer.'
+    );
+  }
   const server = new McpServer({ name: 'knolo', version: '0.2.6' });
   registerKnoloTools(server, options);
   return server;
