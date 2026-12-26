@@ -7,6 +7,12 @@ import { BoxError } from './errors.js';
 export function mcpBinPath(
   start = path.dirname(fileURLToPath(import.meta.url))
 ): string {
+  if (typeof start !== 'string' || !start.trim() || start.includes('\0')) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Start path must be a non-empty string without NUL bytes.'
+    );
+  }
   let dir = path.resolve(start);
   for (;;) {
     const candidate = path.join(
@@ -30,6 +36,19 @@ export function mcpBinPath(
 }
 
 export function launchMcp(configPath: string): Promise<number> {
+  if (
+    typeof configPath !== 'string' ||
+    !configPath.trim() ||
+    configPath.includes('\0') ||
+    !path.isAbsolute(configPath)
+  ) {
+    return Promise.reject(
+      new BoxError(
+        'BOX_CONFIG',
+        'Config path must be an absolute path without NUL bytes.'
+      )
+    );
+  }
   const child = spawn(
     process.execPath,
     [mcpBinPath(), '--config', configPath],
