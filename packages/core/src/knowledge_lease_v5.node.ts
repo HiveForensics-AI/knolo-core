@@ -588,6 +588,12 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -624,6 +630,8 @@ function isExoticBuiltinObject(value: object): boolean {
     hasIntrinsicSlot(SET_SIZE, value) ||
     hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
     hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, {}) ||
     hasIntrinsicSlot(STRING_VALUE_OF, value) ||
     hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
     hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
@@ -635,7 +643,12 @@ function isExoticBuiltinObject(value: object): boolean {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
     return false;
   }
   return !isExoticBuiltinObject(value);
