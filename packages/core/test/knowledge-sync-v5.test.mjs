@@ -144,6 +144,35 @@ test('V5 divergent merge planning is deterministic and identifies target conflic
   assert.throws(() => applyKnowledgeSyncMergeV5(local, remote, base, { plan, resolution: { decisions: [] }, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot), /unresolved/i);
 });
 
+test('V5 merge planning skips one-sided targets and orders shared event conflicts by target and ID', () => {
+  const base = createKnowledgeImageV5({
+    objects: Array.from({ length: 5 }, (_, i) => ({ kind: 'chunk', bytes: new TextEncoder().encode(`base ${i}`), meta: {} })),
+  });
+  const targets = base.objects.map((object) => object.id).sort();
+  const event = (actor, index, counter) => ({
+    version: 1, parents: [base.commitDigest], actor, actorCounter: counter,
+    kind: 'object.update', target: targets[index], payload: targets[index], provenance: {},
+  });
+  const shared = event('both', 2, 1);
+  const branch = (actor, indices) => createKnowledgeImageV5({
+    baseImage: base, actor: 'branches', objects: [],
+    events: [shared, ...indices.map((index, i) => event(actor, index, i + 1))],
+  });
+  const local = branch('local', [4, 0, 3, 4]);
+  const remote = branch('remote', [3, 1, 4, 3]);
+  const ids = (image, key) => image.events
+    .filter((event) => event.target === key && !base.events.some((ancestor) => ancestor.id === event.id))
+    .map((event) => event.id).sort();
+  for (const [left, right] of [[local, remote], [remote, local]]) {
+    const plan = planKnowledgeSyncMergeV5(left, right, base);
+    assert.deepEqual(plan.conflicts, targets.slice(3).map((key) => ({
+      kind: 'event-target', key, ancestor: null, local: ids(left, key), remote: ids(right, key),
+    })));
+    verifyKnowledgeMergePlanV5(plan);
+    assert.deepEqual(planKnowledgeSyncMergeV5(left.bytes, right.bytes, base.bytes), plan);
+  }
+});
+
 test('V5 merge commits advance sequence past both parents and deduplicate shared objects', () => {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const shared = { kind: 'chunk', bytes: new TextEncoder().encode('shared addition'), meta: { tag: 'same' } };

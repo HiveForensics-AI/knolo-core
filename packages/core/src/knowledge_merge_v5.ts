@@ -203,14 +203,15 @@ export function applyKnowledgeSyncMergeV5(
 
 function eventTargetConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestorEventIds: Set<Digest>): KnowledgeMergeConflictV1[] {
   const localByTarget = groupEventIds(local, ancestorEventIds);
-  const remoteByTarget = groupEventIds(remote, ancestorEventIds);
-  const targets = [...new Set([...localByTarget.keys(), ...remoteByTarget.keys()])].sort(compareUtf8);
-  return targets.flatMap((target) => {
-    const left = localByTarget.get(target) ?? [];
-    const right = remoteByTarget.get(target) ?? [];
-    if (!left.length || !right.length || sameIds(left, right)) return [];
-    return [{ kind: 'event-target' as const, key: target, ancestor: null, local: left, remote: right }];
-  });
+  const sharedTargets = groupEventIds(remote, ancestorEventIds, localByTarget);
+  const conflicts: KnowledgeMergeConflictV1[] = [];
+  for (const [key, right] of sharedTargets) {
+    const left = localByTarget.get(key)!;
+    left.sort(compareUtf8);
+    right.sort(compareUtf8);
+    if (!sameIds(left, right)) conflicts.push({ kind: 'event-target', key, ancestor: null, local: left, remote: right });
+  }
+  return conflicts;
 }
 
 function commitFieldConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5): KnowledgeMergeConflictV1[] {
@@ -234,15 +235,14 @@ function viewConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancest
   });
 }
 
-function groupEventIds(image: KnowledgeImageV5, ancestorEventIds: Set<Digest>): Map<Digest, Digest[]> {
+function groupEventIds(image: KnowledgeImageV5, ancestorEventIds: Set<Digest>, targets?: ReadonlyMap<Digest, Digest[]>): Map<Digest, Digest[]> {
   const grouped = new Map<Digest, Digest[]>();
   for (const event of image.events) {
-    if (ancestorEventIds.has(event.id)) continue;
+    if (ancestorEventIds.has(event.id) || (targets && !targets.has(event.target))) continue;
     const ids = grouped.get(event.target) ?? [];
     ids.push(event.id);
     grouped.set(event.target, ids);
   }
-  for (const ids of grouped.values()) ids.sort(compareUtf8);
   return grouped;
 }
 
