@@ -177,6 +177,7 @@ function buildExplanation(
 
   const evidence: KarExplanationEvidence[] = [];
   const seen = new Set<string>();
+  const necessaryById = new Map<string, boolean>();
   const witnesses = [...certificate.witnesses].sort(witnessOrder);
   for (const witness of witnesses) {
     const key = `${witness.frontier}\0${witness.evidenceId}`;
@@ -188,15 +189,21 @@ function buildExplanation(
     const applicable = admissions
       ? applicableEvidence(admissions, witness.evidenceId, witness.frontier)
       : null;
-    const necessary =
-      selected.has(witness.evidenceId) && plan && admissions
-        ? !coversPlan(
-            plan,
-            admissions,
-            session?.texts ?? new Map(),
-            certificate.evidenceIds.filter((id) => id !== witness.evidenceId)
-          )
-        : null;
+    let necessary: boolean | null = null;
+    if (selected.has(witness.evidenceId) && plan && admissions) {
+      const cached = necessaryById.get(witness.evidenceId);
+      if (cached !== undefined) {
+        necessary = cached;
+      } else {
+        necessary = !coversPlan(
+          plan,
+          admissions,
+          session?.texts ?? new Map(),
+          certificate.evidenceIds.filter((id) => id !== witness.evidenceId)
+        );
+        necessaryById.set(witness.evidenceId, necessary);
+      }
+    }
     const relations = witness.path
       .filter((step) => step.relation)
       .map((step) => step.relation!);
