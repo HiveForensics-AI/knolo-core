@@ -1,7 +1,7 @@
 // Rebuild the Windows Node CI pack and export the shareable image.
 // Usage: node examples/windows-node-ci-pack/build.mjs
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +10,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const boxBin = path.join(repo, 'packages/box/bin/knolo-box.mjs');
 const cliBin = path.join(repo, 'packages/cli/bin/knolo.mjs');
-const publisher =
-  process.env.KNOLO_PACK_PUBLISHER ||
-  path.join(os.tmpdir(), 'knolo-pack-publisher-windows-ci');
+// Use a fresh isolated home on every run. Never recursively delete a caller-provided
+// publisher path: it may contain real Knolo state.
+const publisher = mkdtempSync(
+  path.join(os.tmpdir(), 'knolo-pack-publisher-windows-ci-')
+);
+process.on('exit', () => rmSync(publisher, { recursive: true, force: true }));
 const configPath = path.join(publisher, 'box.config.json');
 const managed = path.join(publisher, 'managed-skills');
 const skills = path.join(here, 'skills');
@@ -32,7 +35,6 @@ function run(bin, args, env = {}) {
   return result.stdout;
 }
 
-rmSync(path.join(publisher, '.knolo'), { recursive: true, force: true });
 mkdirSync(managed, { recursive: true });
 mkdirSync(exportDir, { recursive: true });
 
