@@ -16,12 +16,12 @@ const image = chunkImage('ceg-manual-example', [
 ]);
 const parsed = parseCegSource(readFileSync(path.join(here, 'knowledge.ceg.yaml'), 'utf8'));
 if (!parsed.ok) {
-  console.log(JSON.stringify(parsed.diagnostics, null, 2));
+  console.error(JSON.stringify(parsed.diagnostics, null, 2));
   process.exit(1);
 }
 const compiled = compileCegSource({ source: parsed.source, image: image.bytes });
 if (!compiled.ok) {
-  console.log(JSON.stringify(compiled.diagnostics, null, 2));
+  console.error(JSON.stringify(compiled.diagnostics, null, 2));
   process.exit(1);
 }
 writeKarOutputs(here, image, compiled);
@@ -30,4 +30,10 @@ writeFileSync(path.join(here, 'result.json'), `${JSON.stringify(result, null, 2)
 console.log(result.status);
 console.log(result.certificate.roots.semanticRoot);
 console.log(verdict.ok ? 'VERIFIED' : verdict.code);
-if (!verdict.ok || result.status !== 'SATISFIED') process.exit(1);
+if (
+  !verdict.ok ||
+  result.status !== 'SATISFIED' ||
+  !/^sha256-[0-9a-f]{64}$/.test(result.certificate?.roots?.semanticRoot ?? '')
+) {
+  process.exit(1);
+}
