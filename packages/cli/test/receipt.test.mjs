@@ -1271,6 +1271,79 @@ test('batch export (--all) enforces --out, --principal, and non-file target chec
   }
 });
 
+test('batch export prepares a shared image once and still verifies every row', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing refund');
+    const first = queryReceiptWithId(image, 'qr_000000000000000000000001');
+    const second = queryReceiptWithId(
+      image,
+      'qr_000000000000000000000002',
+      'FROM chunk SEARCH "refund" LIMIT 5'
+    );
+    const third = queryReceiptWithId(image, 'qr_000000000000000000000003');
+    const save = (file, value) =>
+      writeFile(path.join(cwd, file), JSON.stringify(value));
+    await mkdir(path.join(cwd, 'audit'));
+    await save('audit/' + first.receiptId + '.json', first);
+    await save('audit/' + second.receiptId + '.json', second);
+    await save('audit/' + third.receiptId + '.json', third);
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await save('policy.json', policy);
+    await save('config.json', {
+      auditDir: 'audit',
+      mounts: [{ id: 'skills', path: 'skills.v5', policyPath: 'policy.json' }],
+    });
+    const checks = [];
+    let prepared = 0;
+    const instrumented = {
+      ...core,
+      verifyKnoloReceiptBundleV1(bundle, bytes) {
+        assert.equal(bundle.receipt.receiptId, first.receiptId);
+        return core.verifyKnoloReceiptBundleV1(bundle, bytes);
+      },
+      createKnoloReceiptVerifierV1(bytes) {
+        prepared++;
+        const verify = core.createKnoloReceiptVerifierV1(bytes);
+        return (bundle) => {
+          checks.push(bundle.receipt.receiptId);
+          return verify(bundle);
+        };
+      },
+    };
+    const run = (runtime, out) =>
+      runReceiptCli(
+        [
+          'export',
+          '--all',
+          '--config',
+          'config.json',
+          '--redact',
+          '--out',
+          out,
+        ],
+        { cwd, homeDir: home, core: runtime, print: () => {} }
+      );
+    const manifest = await run(instrumented, 'new');
+    assert.equal(prepared, 1);
+    assert.deepEqual(checks, [second.receiptId, third.receiptId]);
+    const older = { ...core, createKnoloReceiptVerifierV1: undefined };
+    assert.deepEqual(await run(older, 'old'), manifest);
+    third.returned[0].end += 100;
+    await save('audit/' + third.receiptId + '.json', third);
+    await assert.rejects(
+      () => run(instrumented, 'bad'),
+      /evidence range.*Nothing was written/
+    );
+    assert.equal(prepared, 2);
+    assert.equal(checks.length, 4);
+    await assert.rejects(access(path.join(cwd, 'bad')), { code: 'ENOENT' });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashing exact bytes', async () => {
   const { cwd, home } = await layout();
   try {
