@@ -300,7 +300,8 @@ ${describeRegistryListPages('packs')}
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
-    explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
+    explain:
+      'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5> [--ranking]\n  --ranking  Explain a V5 relevance query result without ORDER BY.',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
@@ -1252,7 +1253,8 @@ function parsePackCommandArgs(args, command) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--out' || arg === '--to' || arg === '--pack')
+    if (command === 'explain' && arg === '--ranking') flags.ranking = true;
+    else if (arg === '--out' || arg === '--to' || arg === '--pack')
       flags[arg.slice(2)] = args[++i];
     else if (arg.startsWith('--'))
       throw createError(`Unknown flag for ${command}: ${arg}`);
@@ -1387,6 +1389,19 @@ async function cmdMigrate(core, args) {
 async function cmdExplain(core, args) {
   const { positional, flags } = parsePackCommandArgs(args, 'explain');
   const receiptPath = positional[0];
+  if (
+    args.includes('--ranking') &&
+    // One result, --pack <image> and --ranking. The shared parser otherwise
+    // accepts duplicate flags or consumes the next flag as a path.
+    (args.length !== 4 ||
+      !flags.ranking ||
+      !receiptPath ||
+      !flags.pack ||
+      flags.pack.startsWith('--'))
+  )
+    throw createError(
+      'Usage: knolo explain <result.json> --pack <image.v5> --ranking'
+    );
   if (!receiptPath || (!flags.out && !flags.pack))
     throw createError(
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
@@ -1396,6 +1411,28 @@ async function cmdExplain(core, args) {
     readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
   );
   const bytes = Uint8Array.from(readFileSync(packPath));
+  if (flags.ranking) {
+    if (!core.isKnowledgeImageV5?.(bytes))
+      throw createError('--ranking requires a V5 Knowledge Image.');
+    if (typeof core.explainKnowledgeQueryRankingV5 !== 'function')
+      throw createError('Update @knolo/core to use explain --ranking.');
+    const ranking = core.explainKnowledgeQueryRankingV5(bytes, receipt);
+    console.log(
+      JSON.stringify(
+        {
+          verified: true,
+          contract: 'v5-knowledge-image',
+          stateRoot: receipt.stateRoot,
+          planRoot: receipt.planRoot,
+          resultRoot: receipt.resultRoot,
+          ranking,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
   if (core.isKnowledgeImageV5?.(bytes)) {
     core.verifyKnowledgeQueryResultV5(bytes, receipt);
     const image = core.mountKnowledgeImageV5(bytes);
