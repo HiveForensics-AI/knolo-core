@@ -89,6 +89,21 @@ Each must be inside an original excerpt and contain complete characters.
 Omit `need` to require every original excerpt. `byRank` is optional and
 one-based. Set it to 1 for a passage your application must find first.
 
+### Check for an unexpected hit
+
+A second pack can answer a question your application should leave
+unanswered. To check that the **entire response** stays empty, set `"need": "empty"` in a review of a verified
+zero-hit search. Omit `probe`. Both the reference and fresh searches need
+a searchable term. Omitting `need` still refuses an empty reference.
+
+For example, the [CI receipt](../ci-receipt-verify/query.receipt.json)
+for `policy` has no hits on the Glama demo. Add the Windows pack and
+search both. Glama still has no hits, but Windows contributes one.
+`current.covered` is false and the command exits 1. Check
+`current.sources` for the counts. Restricting the request to Glama with
+`scope.imageIds` tests a different request and exits 0. This checks a
+specific query and scope. It cannot establish that a fact is absent.
+
 ### Run the check
 
 ```sh
@@ -132,9 +147,9 @@ verified. An initial search error, including a cap too small to decode
 the first character, stops before probing.
 
 This example accepts a complete text search with one prefix excerpt per
-hit. It excludes empty references, EQL plans, partial authorization,
-graph mounts, automatic rebuild and live reload. It checks delivery.
-It grants no read access and does not establish the truth of a claim.
+hit. It excludes EQL plans, partial authorization, graph mounts, automatic
+rebuild and live reload. It checks delivery. It grants no read access and does not
+establish the truth of a claim.
 
 ## Several mounts, one reading window
 

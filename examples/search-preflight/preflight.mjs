@@ -34,6 +34,7 @@ const reviewSchema = z.strictObject({
     )
     .min(1)
     .max(1000)
+    .or(z.literal('empty'))
     .optional(),
   probe: z
     .strictObject({
@@ -82,6 +83,13 @@ function replay(bytes, image, mount) {
     'Expected an ordered prefix excerpt for each text search hit.'
   );
   return { receipt, bundleSha256: answer.bundleSha256 };
+}
+
+function checkControl(receipt) {
+  requireCheck(
+    receipt.queryResult.plan.textQuery.terms.some((term) => term.text.trim()),
+    'A no-hit control needs a searchable term.'
+  );
 }
 
 // An explicit imageIds list goes to the adapter. For an unscoped request,
@@ -282,11 +290,20 @@ export async function preflight(input, raw, review) {
     'Baseline receipt pin mismatch.'
   );
   const { query, returned, match } = original.receipt;
-  const need = parsed.data.need ?? returned;
-  requireCheck(
-    returned.length > 0,
-    'An empty baseline has no evidence to require.'
-  );
+  const empty = parsed.data.need === 'empty';
+  const need = empty ? [] : (parsed.data.need ?? returned);
+  if (empty) {
+    requireCheck(
+      !returned.length && !probe,
+      'Use a zero-hit baseline without a probe for a no-hit control.'
+    );
+    checkControl(original.receipt);
+  } else {
+    requireCheck(
+      returned.length > 0,
+      'An empty baseline has no evidence to require.'
+    );
+  }
   requireCheck(
     need.every(
       (span) =>
@@ -338,6 +355,7 @@ export async function preflight(input, raw, review) {
       const data = source === mount ? image : await imageBytes(source, config);
       const verified = replay(bytes, data, source);
       const { receipt } = verified;
+      if (empty) checkControl(receipt);
       const appliedLimit = receipt.queryResult.plan.limit;
       requireCheck(
         receipt.query === query &&
@@ -367,7 +385,10 @@ export async function preflight(input, raw, review) {
     const target = sources.find((s) => s.imageId === id);
     const ranges = describe(need, response.hits, id, scope);
     return {
-      covered: ranges.every((item) => item.status === 'covered'),
+      // Silence on the target alone does not imply an empty response.
+      covered: empty
+        ? response.hits.length === 0
+        : ranges.every((item) => item.status === 'covered'),
       ...settings,
       appliedLimit: target.appliedLimit,
       match: target.match,
@@ -390,7 +411,7 @@ export async function preflight(input, raw, review) {
       bundleSha256,
       ...(scope ? { scope } : {}),
       baselineMatch: match,
-      need,
+      need: empty ? 'empty' : need,
       current: await run('current', current),
     };
     if (report.current.covered || !probe) return { report, evidence };

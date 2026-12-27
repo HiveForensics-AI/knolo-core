@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import * as core from '@knolo/core';
 import { citeReceiptBundle } from '@knolo/tools';
+import { runReceiptCli } from '../../packages/cli/bin/receipt.mjs';
+import { search } from './hosts.mjs';
 import { preflight } from './preflight.mjs';
 import { config, raw, review } from './windows.mjs';
 
@@ -50,6 +53,20 @@ const empty = otherMount(
   'mcp:reader'
 );
 
+function verifySources(mounts, sources, evidence) {
+  assert.equal(Object.keys(evidence).length, sources.length);
+  for (const source of sources) {
+    const bytes = evidence[source.evidence];
+    const bundle = JSON.parse(bytes);
+    const mount = mounts.find((m) => m.id === source.imageId);
+    const verified = citeReceiptBundle(bundle, readFileSync(mount.path), bytes);
+    assert.equal(verified.report.redactedCaller, true);
+    assert.equal(verified.answer.bundleSha256, source.bundleSha256);
+    assert.equal(bundle.receipt.imageId, source.imageId);
+    assert.equal(bundle.receipt.receiptId, source.receiptId);
+  }
+}
+
 for (const host of ['mcp', 'ai-sdk', 'mastra', 'openai-agents']) {
   test(
     host +
@@ -80,19 +97,7 @@ for (const host of ['mcp', 'ai-sdk', 'mastra', 'openai-agents']) {
           ['skills', 3],
         ]
       );
-      assert.equal(Object.keys(evidence).length, 2);
-      for (const [i, source] of report.current.sources.entries()) {
-        const bytes = evidence[source.evidence];
-        const bundle = JSON.parse(bytes);
-        const verified = citeReceiptBundle(
-          bundle,
-          readFileSync(input.mounts[i].path),
-          bytes
-        );
-        assert.equal(verified.answer.bundleSha256, source.bundleSha256);
-        assert.equal(bundle.receipt.imageId, source.imageId);
-        assert.equal(bundle.receipt.receiptId, source.receiptId);
-      }
+      verifySources(input.mounts, report.current.sources, evidence);
       const after = await check({ imageIds: ['skills', 'eu'] });
       assert.equal(after.report.current.covered, true);
       assert.deepEqual(
@@ -247,5 +252,99 @@ test('keep the zero-hit receipt, exclude an invisible image and fail on missing 
   await assert.rejects(
     preflight({ ...input, maxAuditRecords: 1 }, raw, scoped),
     /receipt|audit/i
+  );
+});
+
+// The committed "policy" search has no hits in Glama and one in Windows.
+const noHits = readFileSync(
+  new URL('../ci-receipt-verify/query.receipt.json', import.meta.url)
+);
+const glama = { ...empty, id: 'glama-demo' };
+function reference(bytes) {
+  const { answer } = citeReceiptBundle(
+    JSON.parse(bytes),
+    readFileSync(glama.path),
+    bytes
+  );
+  return {
+    host: 'mcp',
+    mount: glama.id,
+    limit: 3,
+    bundleSha256: answer.bundleSha256,
+  };
+}
+
+for (const host of ['mcp', 'ai-sdk', 'mastra', 'openai-agents']) {
+  test(host + ': a no-hit control covers the entire response', async () => {
+    const input = { ...ready, mounts: [glama, skills] };
+    const control = { ...reference(noHits), host, need: 'empty' };
+    for (const [scope, counts] of [
+      [{ visible: [glama.id, skills.id] }, [0, 1]],
+      [{ imageIds: [glama.id] }, [0]],
+    ]) {
+      const { report, evidence } = await preflight(input, noHits, {
+        ...control,
+        scope,
+      });
+      const { current } = report;
+      assert.equal(report.need, 'empty');
+      assert.equal(
+        current.covered,
+        counts.every((n) => n === 0)
+      );
+      assert.equal(
+        current.hits,
+        counts.reduce((a, b) => a + b)
+      );
+      assert.deepEqual(current.ranges, []);
+      assert.deepEqual(
+        current.sources.map((s) => s.hits),
+        counts
+      );
+      assert.doesNotMatch(JSON.stringify(report), /policy/);
+      verifySources(input.mounts, current.sources, evidence);
+    }
+  });
+}
+
+test('a no-hit control needs an explicit empty baseline and forbids probes', async () => {
+  const input = { ...ready, mounts: [glama] };
+  const base = reference(noHits);
+  await assert.rejects(preflight(input, noHits, base), /empty baseline/i);
+  await assert.rejects(
+    preflight(ready, raw, { ...task, need: 'empty' }),
+    /empty|no.hit/i
+  );
+  await assert.rejects(
+    preflight(input, noHits, { ...base, need: 'empty', probe: review.probe }),
+    /probe/i
+  );
+});
+
+test('a verified zero-hit search without searchable terms is not a control', async (t) => {
+  const auditDir = mkdtempSync(config.auditDir + '-');
+  t.after(() =>
+    rmSync(auditDir, { recursive: true, force: true, maxRetries: 3 })
+  );
+  const input = { ...ready, mounts: [glama], auditDir };
+  const { receipts } = await search('mcp', input, { query: '14', limit: 3 });
+  const bundle = await runReceiptCli(
+    [
+      'export',
+      receipts[0].receiptId,
+      '--audit-dir',
+      auditDir,
+      '--policy',
+      glama.policyPath,
+      '--redact',
+    ],
+    { core, print() {} }
+  );
+  assert.deepEqual(bundle.receipt.queryResult.plan.textQuery.terms, []);
+  assert.deepEqual(bundle.receipt.returned, []);
+  const bytes = Buffer.from(JSON.stringify(bundle));
+  await assert.rejects(
+    preflight(input, bytes, { ...reference(bytes), need: 'empty' }),
+    /term/i
   );
 });
