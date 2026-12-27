@@ -305,10 +305,16 @@ an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
-`knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
-is where the excerpt stopped. It can be less than the requested `end`, and
-it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
-that `end` to read the rest.
+`knolo_get` advertises its `structuredContent` schema in `tools/list` as
+`outputSchema`. Use `imageId`, `objectId` and `stateRoot` from one search hit.
+`start` (inclusive, default `0`) and `end` (exclusive, default end of object)
+are UTF-8 byte offsets at character boundaries, not string indices.
+
+Each call returns at most `maxExcerptBytes` without splitting a character.
+If the returned `end` is below the requested `end`, use the returned `end` as
+`start` and keep the original upper bound. For example, reading `café€` with
+a six-byte cap and `end: 8` returns `café` at `[0, 5)`. Request `[5, 8)` for
+`€`.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
