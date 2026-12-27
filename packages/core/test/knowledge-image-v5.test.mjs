@@ -69,6 +69,24 @@ test('V5 canonical CBOR and state roots are deterministic', () => {
   assert.equal(digestDomain('test', new TextEncoder().encode('x')), 'sha256-f2ef6e7155fb1d7440d3119fbbb0d9956b62e857332323ccaa1986763d079147');
 });
 
+test('V5 creation writes each segment directly into the shared fixture layout', (t) => {
+  const expected = sharedFixture();
+  const { segments } = verifyKnowledgeImageV5(expected);
+  const set = t.mock.method(Uint8Array.prototype, 'set');
+  const image = createKnowledgeImageV5({
+    actor: 'fixture',
+    objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('hello'), meta: { version: 1 } }],
+  });
+  set.mock.restore();
+  assert.deepEqual(image.bytes, expected);
+  const copied = set.mock.calls.filter(({ this: target, arguments: [source, offset] }) =>
+    target.length === expected.length && segments.some(
+      (segment) => segment.offset === offset && segment.length === source.length
+    )
+  );
+  assert.deepEqual(copied.map((call) => call.arguments[1]), []);
+});
+
 test('V5 verifier fails closed on truncation, digest tampering, and missing superblocks', () => {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('hello'), meta: { version: 1 } }] });
   assert.throws(() => verifyKnowledgeImageV5(image.bytes.slice(0, -1)), /truncated|segment|superblock/i);

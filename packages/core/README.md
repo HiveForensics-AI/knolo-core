@@ -63,6 +63,10 @@ leaving V4 pack and retrieval APIs unchanged. The new APIs use deterministic
 CBOR, SHA-256 domain-separated roots, A/B superblocks, immutable segments, and
 fail-closed verification.
 
+`createKnowledgeImageV5` writes the object, event, and commit segments directly
+into the image buffer instead of staging a second set of complete segments.
+It still mounts and verifies the assembled image before returning it.
+
 The opt-in VQF-1 transcode can factor required object and event segments while
 preserving their logical bytes, identities, roots, and state root. TypeScript
 is the canonical VQF encoder; Rust and Python consume the shared compressed
