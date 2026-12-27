@@ -112,3 +112,43 @@ test('invalid and unsupported dates fail explicitly, never guess', () => {
   assert.equal(addWorkingDays('2027-12-31', 5).status, 'error');
   assert.equal(countWorkingDays('2026-02-28', '2026-02-14').status, 'error');
 });
+
+import { HOLIDAYS, nextWorkingDay, previousWorkingDay } from './calendar.mjs';
+
+test('next/previous working day treat make-up workdays as working', () => {
+  assert.equal(nextWorkingDay('2026-02-13').date, '2026-02-14'); // make-up Sat
+  assert.equal(nextWorkingDay('2026-02-14').date, '2026-02-24'); // skips 9-day break
+  assert.equal(previousWorkingDay('2026-02-24').date, '2026-02-14');
+  assert.equal(nextWorkingDay('2026-12-31').date, '2027-01-04'); // year boundary
+  assert.equal(previousWorkingDay('2025-01-01').status, 'error'); // abstains outside range
+});
+
+test('exhaustive invariants over every day of 2025-2027', () => {
+  let days = 0;
+  for (let t = Date.UTC(2025, 0, 1); t <= Date.UTC(2027, 11, 31); t += 86_400_000) {
+    const ds = new Date(t).toISOString().slice(0, 10);
+    const r = checkDate(ds);
+    assert.equal(r.status, 'ok', ds);
+    assert.equal(r.isWorkingDay, r.dayType === 'working_day' || r.dayType === 'makeup_workday', ds);
+    assert.ok(!(r.isPublicHoliday && r.isMakeupWorkday), ds);
+    if (r.isMakeupWorkday) assert.equal(r.isWeekend, true, ds);
+    days += 1;
+  }
+  assert.equal(days, 1095);
+  // Holiday periods never overlap and stay inside their own year.
+  for (const year of [2025, 2026, 2027]) {
+    const periods = HOLIDAYS[year].map((h) => [h.start, h.end]).sort();
+    for (let i = 1; i < periods.length; i += 1) assert.ok(periods[i][0] > periods[i - 1][1]);
+    for (const [s, e] of periods) { assert.ok(s.startsWith(String(year))); assert.ok(e.startsWith(String(year))); }
+  }
+});
+
+test('addWorkingDays and countWorkingDays are inverse on working days', () => {
+  for (const [start, n] of [['2026-02-13', 2], ['2026-09-18', 5], ['2025-09-26', 3], ['2027-01-29', 4]]) {
+    const end = addWorkingDays(start, n).resultDate;
+    // Inclusive count from the day after start to end equals n.
+    const dayAfter = new Date(Date.parse(start) + 86_400_000).toISOString().slice(0, 10);
+    assert.equal(countWorkingDays(dayAfter, end).workingDays, n, `${start} +${n} -> ${end}`);
+    assert.equal(addWorkingDays(end, -n).resultDate, start);
+  }
+});
