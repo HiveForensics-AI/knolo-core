@@ -69,3 +69,9 @@ A receipt is an integrity check. It does not mean a claim is proven.
 ## License
 
 Apache-2.0
+
+## Offline config check (no server needed)
+
+```bash
+node --test examples/deepchat/config-check.test.mjs  # pinned package, absolute --config, no embedded secrets
+```
