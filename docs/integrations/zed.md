@@ -9,13 +9,13 @@ Put the `context_servers.knolo` block from [`examples/zed/settings.json`](../../
   "context_servers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
 ```
 
-Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Zed uses. `@knolo/mcp@0.2.5` is the npm release.
+Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Zed uses. `@knolo/mcp@0.2.6` is the npm release.
 
 The extension in [`packages/zed-extension`](../../packages/zed-extension) returns that same pinned command. Its settings schema requires `config_path`. A missing or empty `config_path` fails closed. The extension does not install a newer npm release. Zed is moving context-server extensions toward the official MCP Registry. Knolo is already listed there as `io.github.HiveForensics-AI/knolo` at 0.2.4. Publishing the extension upstream is a separate human step.
 
@@ -29,6 +29,6 @@ A receipt is an integrity check. It does not mean a claim is proven. Verificatio
 
 The server does not download images, write knowledge, or call a model. An unwritable audit directory returns `AUDIT_UNAVAILABLE` and no hits.
 
-Continuous integration starts `npx -y @knolo/mcp@0.2.5 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. A separate job builds the extension for `wasm32-wasip2`. Neither job installs Zed. A catalog or extension-repository submission is a separate human step.
+Continuous integration starts `npx -y @knolo/mcp@0.2.6 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. A separate job builds the extension for `wasm32-wasip2`. Neither job installs Zed. A catalog or extension-repository submission is a separate human step.
 
 Server configuration is documented in the [`@knolo/mcp` README](../../packages/mcp/README.md).

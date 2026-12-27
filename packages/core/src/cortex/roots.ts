@@ -36,6 +36,20 @@ export function cortexAnswerRoot(answer: CortexAnswerV1): string {
   });
 }
 
+function canonicalImageIdentity(image: CortexImageIdentity): CortexImageIdentity {
+  const out: CortexImageIdentity = {
+    kind: image.kind,
+    stateRoot: image.stateRoot,
+  };
+  if (Object.prototype.hasOwnProperty.call(image, 'commitDigest') && image.commitDigest !== undefined) {
+    out.commitDigest = image.commitDigest;
+  }
+  if (Object.prototype.hasOwnProperty.call(image, 'knowledgeRoot') && image.knowledgeRoot !== undefined) {
+    out.knowledgeRoot = image.knowledgeRoot;
+  }
+  return out;
+}
+
 export function cortexTraceRoot(input: {
   questionDigest: string;
   image: CortexImageIdentity;
@@ -51,7 +65,7 @@ export function cortexTraceRoot(input: {
     answerRoot: input.answerRoot,
     evidenceRoot: input.evidenceRoot,
     format: CORTEX_TRACE_FORMAT,
-    image: input.image,
+    image: canonicalImageIdentity(input.image),
     karEvaluations: input.karEvaluations ?? [],
     policy: input.policy,
     questionDigest: input.questionDigest,
@@ -65,11 +79,12 @@ export function cortexTraceRoot(input: {
 export function sealCortexTrace(
   input: Omit<CortexTraceV1, 'receipt'> & { createdAt?: string },
 ): CortexTraceV1 {
+  const image = canonicalImageIdentity(input.image);
   const answerRoot = cortexAnswerRoot(input.answer);
   const evidenceRoot = cortexEvidenceRoot(input.selectedEvidence);
   const traceRoot = cortexTraceRoot({
     questionDigest: input.questionDigest,
-    image: input.image,
+    image,
     policy: input.policy,
     rounds: input.rounds,
     selectedIds: input.selectedEvidence.map((item) => item.id),
@@ -84,7 +99,7 @@ export function sealCortexTrace(
     format: CORTEX_TRACE_FORMAT,
     question: input.question,
     questionDigest: input.questionDigest,
-    image: input.image,
+    image,
     policy: input.policy,
     rounds: input.rounds,
     selectedEvidence: input.selectedEvidence,

@@ -106,6 +106,9 @@ export function compileCegSource(input: {
     const unauthorized = binding.unauthorized === true ? true : null;
     const validFrom = binding.validFrom ?? null;
     const validUntil = binding.validUntil ?? null;
+    if (binding.provenance !== undefined && binding.provenance.length === 0) {
+      return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'bindings', 'Binding provenance must be a non-empty string.')] };
+    }
     const provenance = binding.provenance ?? null;
     const id = cegBindingId({ nodeId, evidenceId, requirements, authority, unauthorized, validFrom, validUntil, provenance });
     if (bindingIds.has(id)) {
@@ -117,7 +120,7 @@ export function compileCegSource(input: {
     if (unauthorized === true) committed.unauthorized = true;
     if (validFrom) committed.validFrom = validFrom;
     if (validUntil) committed.validUntil = validUntil;
-    if (provenance) committed.provenance = provenance;
+    if (provenance !== null) committed.provenance = provenance;
     bindings.push(committed);
   }
   bindings.sort((left, right) => compareText(left.id, right.id));

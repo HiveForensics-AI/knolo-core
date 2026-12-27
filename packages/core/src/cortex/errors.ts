@@ -1,4 +1,4 @@
-export const CORTEX_CODES = [
+export const CORTEX_CODES = Object.freeze([
   'CORTEX_POLICY_INVALID',
   'CORTEX_TRACE_INVALID',
   'CORTEX_EVIDENCE_UNBOUND',
@@ -8,27 +8,71 @@ export const CORTEX_CODES = [
   'CORTEX_KAR_UNBOUND',
   'CORTEX_ROOT_MISMATCH',
   'CORTEX_IMAGE_INVALID',
-] as const;
+] as const);
 
 export type CortexCode = (typeof CORTEX_CODES)[number];
 
-export class CortexError extends Error {
-  readonly code: CortexCode;
-  readonly path?: string;
+const CORTEX_CODE_SET = new Set<string>(CORTEX_CODES);
 
-  constructor(code: CortexCode, message: string, path?: string, cause?: unknown) {
+function describeInvalidCode(code: unknown): string {
+  if (typeof code === 'symbol') return code.toString();
+  try {
+    return String(code);
+  } catch {
+    try {
+      return Object.prototype.toString.call(code);
+    } catch {
+      return '[unprintable]';
+    }
+  }
+}
+
+function defineOwnValue(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+  enumerable: boolean
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = enumerable;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
+export class CortexError extends Error {
+  declare readonly code: CortexCode;
+  declare readonly path?: string;
+
+  constructor(
+    code: CortexCode,
+    message: string,
+    path?: string,
+    cause?: unknown
+  ) {
+    if (typeof code !== 'string' || !CORTEX_CODE_SET.has(code)) {
+      throw new RangeError(
+        `Unknown CortexError code: ${describeInvalidCode(code)}.`
+      );
+    }
+    if (typeof message !== 'string' || !message.trim()) {
+      throw new TypeError('CortexError message must be a non-empty string.');
+    }
+    if (
+      path !== undefined &&
+      (typeof path !== 'string' || path.includes('\0'))
+    ) {
+      throw new TypeError(
+        'CortexError path must be a string without NUL bytes when provided.'
+      );
+    }
     super(message);
-    this.name = 'CortexError';
-    this.code = code;
-    this.path = path;
+    defineOwnValue(this, 'name', 'CortexError', true);
+    defineOwnValue(this, 'code', code, true);
+    defineOwnValue(this, 'path', path, true);
     if (cause !== undefined) {
-      // Same descriptor as the cause that the Error constructor defines.
-      Object.defineProperty(this, 'cause', {
-        value: cause,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
+      defineOwnValue(this, 'cause', cause, false);
     }
   }
 }

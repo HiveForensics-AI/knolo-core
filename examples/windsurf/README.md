@@ -14,7 +14,7 @@ Windsurf reads MCP server definitions from `~/.codeium/windsurf/mcp_config.json`
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }

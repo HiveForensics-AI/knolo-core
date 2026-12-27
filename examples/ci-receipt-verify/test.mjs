@@ -24,8 +24,8 @@ const imageRel = 'examples/glama/demo.v5';
 const workflow = await readFile(workflowPath, 'utf8');
 assert.match(
   workflow,
-  /cli-version:\s*['"]?6\.2\.12['"]?/,
-  'workflow must pin cli-version 6.2.12'
+  /cli-version:\s*['"]?6\.2\.13['"]?/,
+  'workflow must pin cli-version 6.2.13'
 );
 assert.ok(
   workflow.includes(`${bundleRel}=${imageRel}`),

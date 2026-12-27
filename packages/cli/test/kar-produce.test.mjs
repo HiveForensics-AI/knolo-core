@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -105,4 +105,65 @@ test('kar-limits resolveUserPath and readBounded reject empty, blank, NUL, and n
       /KAR_INPUT_PATH_INVALID/
     );
   }
+});
+
+test('kar produce rolls back partial --auto output and refuses dangling symlink --out', (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kar-produce-wx-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const image = createKnowledgeImageV5({
+    actor: 'kar-produce-wx',
+    sequence: 1,
+    objects: [{
+      kind: 'chunk',
+      bytes: encoder.encode('The agreement may terminate after notice.'),
+      meta: { source: 'terms.md', type: 'contract' },
+    }],
+  });
+  const imagePath = path.join(directory, 'knowledge.knolo');
+  writeFileSync(imagePath, image.bytes);
+
+  const autoOut = path.join(directory, 'auto.ceg.JSON');
+  const prodPath = path.join(directory, 'auto.ceg.production.json');
+  writeFileSync(prodPath, '{"existing":true}\n');
+  const blocked = run(['kar', 'produce', 'rules', '--image', imagePath, '--domain', 'domains/contracts', '--out', autoOut, '--auto']);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /Refusing to overwrite/);
+  assert.equal(existsSync(autoOut), false);
+
+  rmSync(prodPath);
+  const created = run(['kar', 'produce', 'rules', '--image', imagePath, '--domain', 'domains/contracts', '--out', autoOut, '--auto']);
+  assert.equal(created.status, 0, created.stderr || created.stdout);
+  assert.doesNotThrow(() => JSON.parse(readFileSync(autoOut, 'utf8')));
+
+  const missingTarget = path.join(directory, 'outside-target.json');
+  const danglingLink = path.join(directory, 'dangling.json');
+  try {
+    symlinkSync(missingTarget, danglingLink);
+  } catch (error) {
+    if (error?.code === 'EPERM' || error?.code === 'EACCES') return;
+    throw error;
+  }
+  const symlinkRun = run(['kar', 'produce', 'rules', '--image', imagePath, '--domain', 'domains/contracts', '--out', danglingLink]);
+  assert.equal(symlinkRun.status, 1);
+  assert.match(symlinkRun.stderr, /Refusing to overwrite/);
+  assert.equal(existsSync(missingTarget), false);
+});
+
+test('kar domain validate returns CEG_DOMAIN_INVALID when rules or plans is a file', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-domain-notdir-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'domain.yaml'), JSON.stringify({
+    format: 'ceg-domain-1',
+    id: 'demo',
+    version: '1',
+    conceptKinds: [{ id: 'agreement' }],
+    concepts: [{ name: 'agreement', kind: 'agreement' }],
+    relations: ['permits'],
+  }));
+  writeFileSync(path.join(dir, 'rules'), 'not a directory');
+  const res = run(['kar', 'domain', 'validate', dir, '--json']);
+  assert.equal(res.status, 1);
+  const body = JSON.parse(res.stdout);
+  assert.equal(body.ok, false);
+  assert.ok(body.diagnostics.some((d) => d.code === 'CEG_DOMAIN_INVALID' && d.path === 'rules'));
 });

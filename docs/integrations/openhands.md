@@ -6,7 +6,7 @@ Agent Canvas stores the server from Customize > MCP Servers. Add a custom server
 
 ```
 -y
-@knolo/mcp@0.2.5
+@knolo/mcp@0.2.6
 --config
 /absolute/knolo-mcp.json
 ```
@@ -18,13 +18,13 @@ The SDK passes the same command in `mcp_config`. Pass that object as `mcp_config
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
 ```
 
-Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. OpenHands starts the command inside its sandbox. That config path and the pinned image must be readable inside the sandbox. A missing or invalid config fails closed. `npx` and Node must be on the PATH the sandbox uses. `@knolo/mcp@0.2.5` is the npm release. The server does not listen on a port. There is no remote URL.
+Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. OpenHands starts the command inside its sandbox. That config path and the pinned image must be readable inside the sandbox. A missing or invalid config fails closed. `npx` and Node must be on the PATH the sandbox uses. `@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port. There is no remote URL.
 
 A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller, the image, or the policy.
 
@@ -36,6 +36,6 @@ A receipt is an integrity check. It does not mean a claim is proven. Verificatio
 
 The server does not download images, write knowledge, or call a model. An unwritable audit directory returns `AUDIT_UNAVAILABLE` and no hits.
 
-Continuous integration starts `npx -y @knolo/mcp@0.2.5 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. It does not install the OpenHands app. An OpenHands Marketplace submission is a separate human step.
+Continuous integration starts `npx -y @knolo/mcp@0.2.6 --config` against a pinned fixture, lists the four core tools, and checks that a search returns a receipt. A missing config exits before a tool call. It does not install the OpenHands app. An OpenHands Marketplace submission is a separate human step.
 
 Server configuration is documented in the [`@knolo/mcp` README](../../packages/mcp/README.md).
