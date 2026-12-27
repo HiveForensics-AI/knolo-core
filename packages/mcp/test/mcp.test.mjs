@@ -28,6 +28,7 @@ import {
   createKarDossier,
   createKarSession,
   evaluateKar,
+  KarError,
   renderKarDossier,
 } from '@knolo/core/kar';
 import {
@@ -56,6 +57,8 @@ const [{ Client }, { InMemoryTransport }, mcp] = await Promise.all([
 
 const { createKnoloMcp, openKnoloMcp } = mcp;
 const binPath = fileURLToPath(new URL('../bin/knolo-mcp.mjs', import.meta.url));
+// Allow for cold Node startup and V8 coverage on shared runners.
+const stdioTimeoutMs = 30_000;
 const encoder = new TextEncoder();
 const toolNames = ['knolo_search', 'knolo_get', 'knolo_verify', 'knolo_status'];
 const evidenceToolNames = [
@@ -534,12 +537,19 @@ test('audit retention removes the oldest receipt and it no longer verifies', asy
   }
 });
 
-test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
-  const { config } = await fixture();
-  const configPath = path.join(path.dirname(config.auditDir), 'mcp.json');
+test('graphless stdio lists tools and serves status without loading KAR or Cortex', async (t) => {
+  const { config, root } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const configPath = path.join(root, 'mcp.json');
   await writeFile(configPath, JSON.stringify(config));
+  // This test file imports both engines, so inspect only the fresh server process.
+  const coverageDir = path.join(root, 'coverage');
   const smoke = spawn(process.execPath, [binPath, '--config', configPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, NODE_V8_COVERAGE: coverageDir },
+  });
+  t.after(() => {
+    if (smoke.exitCode === null) smoke.kill();
   });
   let stdout = '';
   let stderr = '';
@@ -579,14 +589,40 @@ test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
     listed.result.tools.map((tool) => tool.name).sort(),
     [...toolNames].sort()
   );
+  send({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'knolo_status', arguments: {} },
+  });
+  const status = await waitFor(
+    () => completeMessages(stdout),
+    (message) => message.id === 3
+  );
   smoke.stdin.end();
   await stop(smoke);
+  assert.equal(smoke.exitCode, 0, stderr);
+  assert.equal(status.result.structuredContent.mounts[0].status, 'ready');
   for (const line of completeMessages(stdout)) {
     assert.equal(line.jsonrpc, '2.0');
   }
   assert.match(stderr, /knolo-mcp: serving stdio/);
   assert.doesNotMatch(stdout, /knolo-mcp/);
 
+  const urls = [];
+  for (const file of await readdir(coverageDir)) {
+    const report = await readFile(path.join(coverageDir, file), 'utf8');
+    urls.push(...JSON.parse(report).result.map((script) => script.url));
+  }
+  assert.ok(urls.some((url) => url.endsWith('/core/dist/index.js')));
+  const engines = /\/core\/dist\/(?:experimental\/)?(?:kar|cortex)\//;
+  assert.deepEqual(
+    urls.filter((url) => engines.test(url)),
+    []
+  );
+});
+
+test('bad config exits before stdio starts', async () => {
   const broken = await fixture({ sha256: 'c'.repeat(64) });
   const brokenPath = path.join(
     path.dirname(broken.config.auditDir),
@@ -815,6 +851,13 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
       answer: found,
     });
     assert.equal(cortex.structuredContent.ok, true);
+    const cortexReceipt = JSON.parse(
+      await readFile(
+        path.join(root, 'audit', `${cortex.structuredContent.receiptId}.json`),
+        'utf8'
+      )
+    );
+    assert.equal(cortexReceipt.graphSha256, null);
     const cortexNullQuestion = await call(client, 'knolo_cortex_verify', {
       mountId: 'cortex-v5',
       question: null,
@@ -917,6 +960,34 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
   } finally {
     await client.close();
   }
+});
+
+test('KAR tools expose only genuine KarError messages as QUERY_INVALID', async () => {
+  const { registerKarTools } = await import('../dist/kar-tools.js');
+  const handlers = new Map();
+  let error = new KarError('KAR_PLAN_INVALID', 'Invalid plan.');
+  registerKarTools(
+    { registerTool: (name, _, handler) => handlers.set(name, handler) },
+    {
+      agentId: 'mcp',
+      graphs: new Map(),
+      service: {
+        readAuthorizedMount() {
+          throw error;
+        },
+      },
+    }
+  );
+  const evaluate = handlers.get('knolo_kar_evaluate');
+  const args = { mountId: 'support', proposition: 'Refunds', plan: {} };
+  const invalid = await evaluate(args);
+  assert.equal(invalid.isError, true);
+  assert.equal(textOf(invalid), 'QUERY_INVALID: Invalid plan.');
+
+  error = Object.assign(new Error('Internal detail'), { name: 'KarError' });
+  const unknown = await evaluate(args);
+  assert.equal(unknown.isError, true);
+  assert.equal(textOf(unknown), 'IMAGE_UNAVAILABLE: Knolo request failed.');
 });
 
 test('KAR graph pins fail before the server connects', async () => {
@@ -1896,7 +1967,7 @@ function completeMessages(stdout) {
 
 async function waitFor(read, predicate) {
   const started = Date.now();
-  while (Date.now() - started < 8000) {
+  while (Date.now() - started < stdioTimeoutMs) {
     try {
       const found = read().find(predicate);
       if (found) return found;
@@ -1927,8 +1998,8 @@ function runUntilExit(args) {
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`timed out\n${stderr}`));
-    }, 8000);
-    child.on('exit', (code) => {
+    }, stdioTimeoutMs);
+    child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });
@@ -1937,10 +2008,11 @@ function runUntilExit(args) {
 
 function stop(child) {
   return new Promise((resolve) => {
+    // Let V8 finish writing coverage on a normal exit.
     const timer = setTimeout(() => {
       child.kill();
-    }, 1000);
-    child.on('exit', () => {
+    }, 8000);
+    child.on('close', () => {
       clearTimeout(timer);
       resolve();
     });

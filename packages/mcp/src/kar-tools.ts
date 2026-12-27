@@ -1,10 +1,3 @@
-import { verifyCortexAnswer } from '@knolo/core/cortex';
-import {
-  evaluateKar,
-  KarError,
-  verifyKar,
-  verifyKarDossier,
-} from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -90,11 +83,16 @@ const dossierSchema = guardProto(
   })
 );
 
-function asToolError(error: unknown): unknown {
-  if (error instanceof KarError) {
-    return new KnoloPluginError('QUERY_INVALID', error.message);
+async function toolFailure(error: unknown) {
+  // Don't load KAR for unrelated failures, including a failed engine import.
+  // The name is only a hint; check the class before returning its message.
+  if (error instanceof Error && error.name === 'KarError') {
+    const kar = await import('@knolo/core/kar').catch(() => undefined);
+    if (kar && error instanceof kar.KarError) {
+      return failure(new KnoloPluginError('QUERY_INVALID', error.message));
+    }
   }
-  return error;
+  return failure(error);
 }
 
 function assertPlanSize(plan: unknown): void {
@@ -200,6 +198,7 @@ export function registerKarTools(
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = requireGraph(graphs, mountId);
+        const { evaluateKar } = await import('@knolo/core/kar');
         const evaluation = evaluateKar(pinned.session, { proposition, plan });
         const receipt = await service.writeEvidenceReceipt({
           imageId: mount.id,
@@ -223,7 +222,7 @@ export function registerKarTools(
           receiptId: receipt.receiptId,
         });
       } catch (error) {
-        return failure(asToolError(error));
+        return toolFailure(error);
       }
     }
   );
@@ -268,6 +267,7 @@ export function registerKarTools(
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = requireGraph(graphs, mountId);
+        const { verifyKar, verifyKarDossier } = await import('@knolo/core/kar');
         const verdict = dossierValue
           ? verifyKarDossier({
               image: mount.image,
@@ -310,7 +310,7 @@ export function registerKarTools(
           receiptId: receipt.receiptId,
         });
       } catch (error) {
-        return failure(asToolError(error));
+        return toolFailure(error);
       }
     }
   );
@@ -333,6 +333,7 @@ export function registerKarTools(
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = graphs.get(mountId);
         const usedGraph = bindsGraph(answer) ? pinned : undefined;
+        const { verifyCortexAnswer } = await import('@knolo/core/cortex');
         const verdict = await verifyCortexAnswer({
           image: mount.image.bytes,
           question: questionOf(answer, question),
@@ -370,7 +371,7 @@ export function registerKarTools(
           receiptId: receipt.receiptId,
         });
       } catch (error) {
-        return failure(asToolError(error));
+        return toolFailure(error);
       }
     }
   );

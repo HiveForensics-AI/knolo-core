@@ -5,9 +5,14 @@ a read-only [MCP](https://modelcontextprotocol.io) server for a pinned Knolo
 V5 Knowledge Image. It exposes `knolo_search`, `knolo_get`, `knolo_verify`,
 and `knolo_status`, the same four tools as `@knolo/openclaw`. Pins, policy
 checks, and query receipts come from `@knolo/tools`. When at least one mount
-includes a `kar` block, the server also exposes `knolo_kar_evaluate`,
-`knolo_kar_verify`, and `knolo_cortex_verify`. A mount with an empty `kite`
-block also exposes `knolo_kite_evaluate` and `knolo_kite_verify`.
+visible to the configured agent includes a `kar` block at startup, the server
+also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`.
+A visible mount with an empty `kite` block also exposes `knolo_kite_evaluate`
+and `knolo_kite_verify`.
+
+Without a graph visible to the configured agent, startup and `knolo_status`
+load neither KAR nor Cortex. The server loads KAR when it binds an authorized
+graph and Cortex when it handles `knolo_cortex_verify`.
 
 The server speaks stdio only. It does not download images, open a runtime
 network connection, or expose MCP resources or prompts. It reads installed
@@ -70,10 +75,8 @@ above.
 
 npm `latest` is `@knolo/mcp@0.2.6`. This tree sets `server.json` and the MCP
 server version to `0.2.6`. `@knolo/mcp@0.2.3` has no KITE evaluate or verify tools. The published `0.2.1` tarball still reports
-`0.2.0` in those two fields. A mount without a `kar` block exposes
-the four tools above. A mount with a `kar` block also exposes
-`knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. The
-registry name in `server.json` is `io.github.HiveForensics-AI/knolo`.
+`0.2.0` in those two fields. The registry name in `server.json` is
+`io.github.HiveForensics-AI/knolo`.
 The official MCP Registry serves that name at `0.2.4`, marked latest, with
 npm package `@knolo/mcp@0.2.4`:
 [io.github.HiveForensics-AI/knolo](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.HiveForensics-AI%2Fknolo&version=latest).
@@ -250,10 +253,12 @@ Paths are absolute. `sha256` is 64 lowercase hex characters. `stateRoot` is
 ```
 
 `kar` is optional. `graphSha256` is the raw file SHA-256, 64 lowercase hex
-characters, without a `sha256-` prefix. The server hashes that file and binds
-it to the mount before it accepts a connection. A hash or binding mismatch
-exits before MCP starts. A call for a mount that has no `kar` block fails
-closed when the three tools are enabled by another mount.
+characters, without a `sha256-` prefix. For each visible `kar` mount, the
+server hashes that file and binds it to the mount before it accepts a
+connection. A hash or binding mismatch exits before MCP starts. Both KAR
+tools require a pinned graph on the requested mount. When another visible
+mount enables the tools, `knolo_cortex_verify` can verify graphless traces
+even on mounts without a `kar` block.
 
 `knolo_kar_evaluate` takes `mountId`, `proposition`, and an inline `plan`
 object of at most 65536 UTF-8 bytes. `SATISFIED` means evidence requirements
