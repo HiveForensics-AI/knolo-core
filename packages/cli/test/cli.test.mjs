@@ -566,6 +566,24 @@ test('OpenAPI sources return individual operations with stable JSON Pointer cita
   assert.deepEqual(readFileSync(output), bytes);
 });
 
+test('OpenAPI rejects an indeterminate object or array shape', async (t) => {
+  const { openapiDocuments } = await import('../bin/openapi.mjs');
+  const bytes = Buffer.from(
+    '{"openapi":"3.1.0","paths":{"/":{"get":{"tags":["fixture"]}}}}'
+  );
+  const parse = () => openapiDocuments(bytes, 'fixture.json', 'api');
+  const isArray = Array.isArray;
+  let rejectDocument = true;
+  t.mock.method(Array, 'isArray', (value) => {
+    if (rejectDocument ? value?.openapi === '3.1.0' : value?.[0] === 'fixture')
+      throw new TypeError('unavailable shape');
+    return isArray(value);
+  });
+  assert.throws(parse, /fixture\.json: OpenAPI source needs version/);
+  rejectDocument = false;
+  assert.throws(parse, /fixture\.json: OpenAPI source requires string tags/);
+});
+
 test('OpenAPI builds reject unsupported inputs without overwriting a pack', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-openapi-errors-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

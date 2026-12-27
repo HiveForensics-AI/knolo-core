@@ -11,8 +11,14 @@ const METHODS = [
   'trace',
 ];
 
-function object(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function containerKind(value) {
+  if (value === null || typeof value !== 'object') return null;
+  try {
+    return Array.isArray(value) ? 'array' : 'object';
+  } catch {
+    // An unknown shape must satisfy neither the object nor the array check.
+    return null;
+  }
 }
 
 export function openapiDocuments(bytes, source, namespace) {
@@ -27,10 +33,10 @@ export function openapiDocuments(bytes, source, namespace) {
     fail('must be UTF-8 JSON');
   }
   if (
-    !object(spec) ||
+    containerKind(spec) !== 'object' ||
     typeof spec.openapi !== 'string' ||
     !/^3\.[01]\.\d+$/u.test(spec.openapi) ||
-    !object(spec.paths)
+    containerKind(spec.paths) !== 'object'
   ) {
     fail('needs version 3.0.x or 3.1.x and a paths object');
   }
@@ -38,7 +44,7 @@ export function openapiDocuments(bytes, source, namespace) {
   const docs = [];
   for (const [route, item] of Object.entries(spec.paths)) {
     if (route.startsWith('x-')) continue;
-    if (!route.startsWith('/') || !object(item))
+    if (!route.startsWith('/') || containerKind(item) !== 'object')
       fail('contains an invalid path item');
     if (Object.hasOwn(item, '$ref')) fail('requires inline path items');
     const pointer = route.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -46,7 +52,8 @@ export function openapiDocuments(bytes, source, namespace) {
       if (!Object.hasOwn(item, method)) continue;
       const operation = item[method];
       const heading = `${method.toUpperCase()} ${route}`;
-      if (!object(operation)) fail(`requires an object for ${heading}`);
+      if (containerKind(operation) !== 'object')
+        fail(`requires an object for ${heading}`);
       const lines = [heading];
       for (const key of ['operationId', 'summary', 'description']) {
         const value = operation[key];
@@ -58,7 +65,7 @@ export function openapiDocuments(bytes, source, namespace) {
       const { tags, responses } = operation;
       if (tags !== undefined) {
         if (
-          !Array.isArray(tags) ||
+          containerKind(tags) !== 'array' ||
           tags.some((tag) => typeof tag !== 'string')
         ) {
           fail(`requires string tags for ${heading}`);
@@ -66,12 +73,12 @@ export function openapiDocuments(bytes, source, namespace) {
         if (tags.length) lines.push(`Tags: ${tags.join(', ')}`);
       }
       if (responses !== undefined) {
-        if (!object(responses))
+        if (containerKind(responses) !== 'object')
           fail(`requires an object for ${heading} responses`);
         for (const code of Object.keys(responses).sort()) {
           if (!/^(?:default|[1-5](?:\d{2}|XX))$/u.test(code)) continue;
           const response = responses[code];
-          if (!object(response))
+          if (containerKind(response) !== 'object')
             fail(`requires an object for ${heading} response ${code}`);
           if (typeof response.description === 'string')
             lines.push(`${code} ${response.description}`);
