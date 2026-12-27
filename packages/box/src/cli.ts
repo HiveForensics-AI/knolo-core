@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
-import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
+import { boxStatus, buildBoxReport, ensureFresh, verifyBox } from './build.js';
 import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
@@ -70,8 +70,7 @@ export async function main(
     }
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
     if (command === 'build') {
-      await buildBox(config);
-      console.log(JSON.stringify(await boxStatus(config), null, 2));
+      console.log(JSON.stringify(await buildBoxReport(config), null, 2));
       return 0;
     }
     if (command === 'status') {

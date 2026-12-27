@@ -48,6 +48,8 @@ A later build removes a config that would have no mounts. `knolo-box mcp` stops 
 
 - `audit/` beside the images, capped at 10,000 records and 256 MiB
 
+`knolo-box build` checks the published images on disk and prints a report for the source snapshot it just indexed (`stale: false`). It does not rescan sources or trigger an automatic rebuild to print that report. To detect edits made during or after the build without rebuilding, run `knolo-box verify --strict`.
+
 Box orders source paths by UTF-8 bytes when computing the source digest. The same order breaks ties between sessions with equal timestamps at the 2,000-session limit. Changing the host locale leaves these choices unchanged. If a previous version used a different order, `knolo-box verify --strict` may report stale sources after upgrading. Run `knolo-box build` once with the same config to refresh the pins.
 
 The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `knolo-box status` prints `stateRoot`, `builtAt`, `pinMatches`, `stale`, and `lastAutoRebuild`. `stale: true` means the source fingerprint differs from the pin, or indexed text is unreadable as a secret. A root that was already missing when the image was built does not, by itself, mark the scope stale. A root that contributed files and then disappears does. The pin can still match. `knolo_status` and `knolo_verify` include `builtAt` and `stale` only when the mount records `sourceRoots`. A config without those fields omits them. `knolo_verify` stays `valid: true` when the pin matches and the sources are stale.

@@ -165,28 +165,46 @@ async function buildBoxUnlocked(
   return pins;
 }
 
+// Keep the lock through the on-disk checks so the CLI reports its own build.
+export async function buildBoxReport(
+  config: BoxConfig
+): Promise<BoxScopeStatus[]> {
+  return withBuildLock(config.output, async () => {
+    const pins = await buildBoxUnlocked(config, new Date());
+    const lastAutoRebuild =
+      config.autoRebuild === true ? await readAutoRebuild(config.output) : null;
+    return scopeStatuses(config, lastAutoRebuild, pins);
+  });
+}
+
 export async function boxStatus(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxScopeStatus[]> {
-  const lastAutoRebuild = await ensureFresh(config, now);
-  const pins = await readPins(config.output);
+  return scopeStatuses(config, await ensureFresh(config, now));
+}
+
+async function scopeStatuses(
+  config: BoxConfig,
+  lastAutoRebuild: BoxAutoRebuild | null,
+  built?: BoxPins
+): Promise<BoxScopeStatus[]> {
+  const pins = built ?? (await readPins(config.output));
   const scopes: BoxScopeStatus[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
     if (!pin) continue;
-    const digest = await readScopeDigest(
-      config,
-      name,
-      pin,
-      pins.emptyDigests?.[name]
-    );
+    // New and reused pins both match the build's source snapshot.
+    const stale = built
+      ? false
+      : (await readScopeDigest(config, name, pin, pins.emptyDigests?.[name]))
+          .stale;
     scopes.push({
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
       pinMatches: await pinMatches(config.output, name, pin),
-      stale: digest.stale,
+      stale,
       lastAutoRebuild,
     });
   }
