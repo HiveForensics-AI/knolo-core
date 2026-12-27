@@ -11,10 +11,17 @@ import { search } from './hosts.mjs';
 
 const count = z.int().min(1).max(1000);
 const digest = z.string().regex(/^sha256-[a-f0-9]{64}$/);
+const ids = z.array(z.string().min(1)).min(1);
 const reviewSchema = z.strictObject({
   host: z.enum(['mcp', 'ai-sdk', 'mastra', 'openai-agents']),
   mount: z.string().min(1),
   bundleSha256: digest,
+  scope: z
+    .union([
+      z.strictObject({ visible: ids }),
+      z.strictObject({ imageIds: ids }),
+    ])
+    .optional(),
   limit: count,
   need: z
     .array(
@@ -77,17 +84,65 @@ function replay(bytes, image, mount) {
   return { receipt, bundleSha256: answer.bundleSha256 };
 }
 
-function describe(need, hits) {
+// An explicit imageIds list goes to the adapter. For an unscoped request,
+// first check the complete visible list so adding a mount needs a new review.
+function select(config, id, scope) {
+  requireCheck(
+    scope || config.mounts.length === 1,
+    'Use a config with exactly one mount or specify the search scope.'
+  );
+  const visible = config.mounts.filter((m) =>
+    m.agents.includes(config.agentId)
+  );
+  const order = scope?.visible ?? scope?.imageIds ?? [id];
+  if (scope?.visible) {
+    requireCheck(
+      order.length === visible.length &&
+        visible.every((m, i) => m.id === order[i]),
+      'The visible mounts or their order changed.'
+    );
+  }
+  const byName = new Map(visible.map((m) => [m.id, m]));
+  const mounts = order.map((name) => byName.get(name));
+  requireCheck(
+    order.includes(id) &&
+      new Set(order).size === order.length &&
+      mounts.every(Boolean),
+    'Mount unavailable to this agent.'
+  );
+  return mounts;
+}
+
+async function imageBytes(mount, config) {
+  const info = await stat(mount.path);
+  requireCheck(
+    info.isFile() && info.size <= config.maxImageBytes,
+    'Check image size and path.'
+  );
+  return readFile(mount.path);
+}
+
+function describe(need, hits, id, scoped) {
+  const positions = new Map();
+  for (const [index, hit] of hits.entries()) {
+    if (hit.imageId === id) {
+      positions.set(hit.objectId, {
+        hit,
+        rank: index + 1,
+        mountRank: positions.size + 1,
+      });
+    }
+  }
   return need.map(({ objectId, start, end, byRank }) => {
-    const index = hits.findIndex((hit) => hit.objectId === objectId);
-    const hit = hits[index];
-    if (!hit) return { status: 'absent', missingBytes: end - start };
-    const rank = index + 1;
+    const position = positions.get(objectId);
+    if (!position) return { status: 'absent', missingBytes: end - start };
+    const { rank, mountRank, hit } = position;
     const missingBytes = Math.min(end - start, Math.max(0, end - hit.end));
     const late = byRank !== undefined && rank > byRank;
     return {
       status: late ? 'too-late' : missingBytes ? 'short' : 'covered',
       rank,
+      ...(scoped ? { mountRank } : {}),
       receivedEnd: hit.end,
       missingBytes,
     };
@@ -129,38 +184,98 @@ export function checkResponse(response, receipt, objects) {
   }
 }
 
+function objects(bytes) {
+  return new Map(
+    core.mountKnowledgeImageV5(bytes).objects.map((o) => [o.id, o.bytes])
+  );
+}
+
+// Preserve each source's order within the combined response. A receipt from
+// another mount cannot stand in for this one, even for identical image bytes.
+function groupHits(response, mounts) {
+  const groups = new Map(mounts.map((m) => [m.id, []]));
+  requireCheck(
+    response?.version === 1 &&
+      Array.isArray(response.hits) &&
+      Array.isArray(response.receipts) &&
+      response.receipts.length === mounts.length &&
+      mounts.every((m, i) => response.receipts[i]?.imageId === m.id) &&
+      response.hits.every((h) => groups.has(h?.imageId)),
+    'Expected one receipt per requested mount and only in-scope hits.'
+  );
+
+  for (const hit of response.hits) groups.get(hit.imageId).push(hit);
+  return groups;
+}
+
+async function exportReceipt(receiptId, auditDir, source) {
+  requireCheck(
+    /^qr_[a-f0-9]{24}$/.test(receiptId),
+    'Expected a local query receipt.'
+  );
+  let bundle;
+  try {
+    bundle = await runReceiptCli(
+      [
+        'export',
+        receiptId,
+        '--audit-dir',
+        auditDir,
+        '--policy',
+        source.policyPath,
+        '--principal',
+        source.principal,
+        '--redact',
+      ],
+      { core, print() {} }
+    );
+  } catch {
+    throw new PreflightError(
+      'Cannot export every receipt. Check policy and audit retention.'
+    );
+  }
+  return Buffer.from(JSON.stringify(bundle, null, 2) + '\n');
+}
+
+function retestSettings(current, probe, observed, bytes) {
+  const { limit, maxHits, maxExcerptBytes } = current;
+  // Use the observed positions only to propose a configuration.
+  // Test it independently, preserving any already-higher limits.
+  const rank = Math.max(
+    ...observed.ranges.map((item) => item.mountRank ?? item.rank)
+  );
+  requireCheck(
+    rank <= observed.appliedLimit && bytes <= probe.maxExcerptBytes,
+    'Retest exceeds probe budget.'
+  );
+  // Newly included hits may begin with a multi-byte character.
+  const floor =
+    rank > Math.min(limit, maxHits) ? Math.min(4, probe.maxExcerptBytes) : 0;
+  return {
+    limit: Math.max(limit, rank),
+    maxHits: Math.max(maxHits, rank),
+    maxExcerptBytes: Math.max(maxExcerptBytes, bytes, floor),
+  };
+}
+
 export async function preflight(input, raw, review) {
   const parsed = reviewSchema.safeParse(review);
   requireCheck(
     parsed.success,
     'Invalid review. Check the host, pin, ranges and budgets.'
   );
-  const { host, mount: id, bundleSha256, limit, probe } = parsed.data;
+  const { host, mount: id, bundleSha256, limit, probe, scope } = parsed.data;
   const config = parseKnoloMcpConfig(input);
-  requireCheck(
-    config.mounts.length === 1,
-    'Use a config with exactly one mount.'
-  );
-  const mount = config.mounts.find((item) => item.id === id);
-  requireCheck(
-    mount?.agents.includes(config.agentId),
-    'Mount unavailable to this agent.'
-  );
+  const mounts = select(config, id, scope);
+  const mount = mounts.find((item) => item.id === id);
   requireCheck(
     !config.autoRebuild &&
       !config.grokHome &&
       !config.sessionId &&
-      !mount.kar &&
-      !mount.kite &&
-      !mount.sourceRoots,
+      config.mounts.every((m) => !m.kar && !m.kite && !m.sourceRoots),
     'Use a static text mount and a plain local config.'
   );
-  const info = await stat(mount.path);
-  requireCheck(
-    info.isFile() && info.size <= config.maxImageBytes,
-    'Check image size and path.'
-  );
-  const image = await readFile(mount.path);
+  const image = await imageBytes(mount, config);
   const original = replay(raw, image, mount);
   requireCheck(
     original.bundleSha256 === bundleSha256,
@@ -191,14 +306,10 @@ export async function preflight(input, raw, review) {
     !probe || Object.keys(current).every((key) => probe[key] >= current[key]),
     'Probe ceilings cannot be below current settings.'
   );
-  const objects = new Map(
-    core
-      .mountKnowledgeImageV5(image)
-      .objects.map((object) => [object.id, object.bytes])
-  );
+  const pinned = objects(image);
   requireCheck(
     need.every(({ objectId, start, end }) =>
-      isUtf8(objects.get(objectId).subarray(start, end))
+      isUtf8(pinned.get(objectId).subarray(start, end))
     ),
     'Required text ranges must start and end on UTF-8 boundaries.'
   );
@@ -211,53 +322,64 @@ export async function preflight(input, raw, review) {
     const response = await search(
       host,
       { ...config, ...caps, auditDir },
-      { query, imageIds: [id], limit }
+      {
+        query,
+        limit,
+        ...(scope?.visible ? {} : { imageIds: scope?.imageIds ?? [id] }),
+      }
     );
-    const receiptId = response.receipts[0]?.receiptId;
-    requireCheck(
-      /^qr_[a-f0-9]{24}$/.test(receiptId),
-      'Expected a local query receipt.'
-    );
-    const bundle = await runReceiptCli(
-      [
-        'export',
+    const groups = groupHits(response, mounts);
+    const sources = [];
+    const files = {};
+    for (const [i, source] of mounts.entries()) {
+      const row = response.receipts[i];
+      const { receiptId, imageId } = row;
+      const bytes = await exportReceipt(receiptId, auditDir, source);
+      const data = source === mount ? image : await imageBytes(source, config);
+      const verified = replay(bytes, data, source);
+      const { receipt } = verified;
+      const appliedLimit = receipt.queryResult.plan.limit;
+      requireCheck(
+        receipt.query === query &&
+          receipt.imageId === imageId &&
+          appliedLimit === Math.min(limit, caps.maxHits),
+        'The executed search does not match the request and host settings.'
+      );
+      const hits = groups.get(imageId);
+      checkResponse(
+        { hits, receipts: [row] },
+        receipt,
+        source === mount ? pinned : objects(data)
+      );
+      const key = source === mount ? name : name + '-' + (i + 1);
+      files[key] = bytes;
+      sources.push({
+        imageId,
+        hits: hits.length,
+        appliedLimit,
+        match: receipt.match,
         receiptId,
-        '--audit-dir',
-        auditDir,
-        '--policy',
-        mount.policyPath,
-        '--principal',
-        mount.principal,
-        '--redact',
-      ],
-      { core, print() {} }
-    );
-    const bytes = Buffer.from(JSON.stringify(bundle, null, 2) + '\n');
-    const verified = replay(bytes, image, mount);
-    const { receipt } = verified;
-    const appliedLimit = receipt.queryResult.plan.limit;
-    requireCheck(
-      receipt.query === query &&
-        receipt.imageId === id &&
-        appliedLimit === Math.min(limit, caps.maxHits),
-      'The executed search does not match the request and host settings.'
-    );
-    checkResponse(response, receipt, objects);
-    evidence[name] = bytes;
-    const ranges = describe(need, response.hits);
+        bundleSha256: verified.bundleSha256,
+        evidence: key,
+      });
+    }
+    Object.assign(evidence, files);
+    const target = sources.find((s) => s.imageId === id);
+    const ranges = describe(need, response.hits, id, scope);
     return {
       covered: ranges.every((item) => item.status === 'covered'),
       ...settings,
-      appliedLimit,
-      match: receipt.match,
+      appliedLimit: target.appliedLimit,
+      match: target.match,
       hits: response.hits.length,
       excerptBytes: response.hits.reduce(
         (n, hit) => n + hit.end - hit.start,
         0
       ),
       ranges,
-      receiptId,
-      bundleSha256: verified.bundleSha256,
+      receiptId: target.receiptId,
+      bundleSha256: target.bundleSha256,
+      ...(scope ? { sources } : {}),
     };
   }
 
@@ -266,45 +388,62 @@ export async function preflight(input, raw, review) {
       host,
       mount: id,
       bundleSha256,
+      ...(scope ? { scope } : {}),
       baselineMatch: match,
       need,
       current: await run('current', current),
     };
     if (report.current.covered || !probe) return { report, evidence };
+    const unchanged = (settings) =>
+      Object.keys(current).every((key) => settings[key] === current[key]);
+    if (mounts.length > 1 && unchanged(probe)) return { report, evidence };
 
-    // A failed probe must not erase the actual result or turn the CI gate green.
+    // If every requested passage already ranks in time, extra hits can
+    // only cost more audit space and may push a later source out of view.
+    const bytes = Math.max(...need.map((span) => span.end));
+    const onlyShort =
+      mounts.length > 1 &&
+      bytes <= probe.maxExcerptBytes &&
+      report.current.ranges.every(
+        (r) => r.status === 'covered' || r.status === 'short'
+      );
+    let step = onlyShort ? 'retest' : 'probe';
     try {
-      report.probe = await run('probe', probe);
-      if (report.probe.covered) {
-        // Use the observed positions only to propose a configuration.
-        // Test it independently, preserving any already-higher limits.
-        const rank = Math.max(...report.probe.ranges.map((item) => item.rank));
-        const bytes = Math.max(...need.map((span) => span.end));
-        // Newly included hits may begin with a multi-byte character.
-        const floor =
-          rank > report.current.appliedLimit
-            ? Math.min(4, probe.maxExcerptBytes)
-            : 0;
-        report.retest = await run('retest', {
-          limit: Math.max(limit, rank),
-          maxHits: Math.max(maxHits, rank),
-          maxExcerptBytes: Math.max(maxExcerptBytes, bytes, floor),
-        });
-        if (report.retest.covered) {
-          const changed = (keys) =>
-            Object.fromEntries(
-              keys
-                .filter((key) => report.retest[key] !== current[key])
-                .map((key) => [key, report.retest[key]])
-            );
-          report.verifiedChanges = {
-            request: changed(['limit']),
-            config: changed(['maxHits', 'maxExcerptBytes']),
-          };
+      if (!onlyShort) {
+        report.probe = await run('probe', probe);
+        // A wide probe can deliver all bytes yet miss a rank deadline.
+        // Try the observed per-mount rank before giving up.
+        if (
+          !report.probe.covered &&
+          (mounts.length === 1 ||
+            report.probe.ranges.some((r) => r.missingBytes))
+        ) {
+          return { report, evidence };
         }
+        step = 'retest';
+      }
+      const next = retestSettings(
+        current,
+        probe,
+        report.probe ?? report.current,
+        bytes
+      );
+      if (unchanged(next)) return { report, evidence };
+      report.retest = await run('retest', next);
+      if (report.retest.covered) {
+        const changed = (keys) =>
+          Object.fromEntries(
+            keys
+              .filter((key) => next[key] !== current[key])
+              .map((key) => [key, next[key]])
+          );
+        report.verifiedChanges = {
+          request: changed(['limit']),
+          config: changed(['maxHits', 'maxExcerptBytes']),
+        };
       }
     } catch {
-      report.failedStep = report.probe ? 'retest' : 'probe';
+      report.failedStep = step;
     }
     return { report, evidence };
   } finally {

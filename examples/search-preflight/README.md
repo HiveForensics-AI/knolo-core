@@ -12,7 +12,7 @@ Use Node 22.13 or later. From the repository root, install and build once.
 npm ci --ignore-scripts
 npm run build
 node examples/search-preflight/windows.mjs
-node --test examples/search-preflight/smoke.mjs
+node --test examples/search-preflight/smoke.mjs examples/search-preflight/scope.test.mjs
 ```
 
 The demo uses the [Windows CI pack](../windows-node-ci-pack/README.md).
@@ -33,17 +33,18 @@ exits 1 for the same initial failure.
 | Retest  |             3 |            3 |             313 | Covered     | Covered |
 
 Append `ai-sdk`, `mastra` or `openai-agents` to the demo command to try
-another adapter. The default is `mcp`. All four use Knolo Tools. MCP uses
+another adapter. The default is `mcp`. All four use Knolo Tools. MCP checks `structuredContent` through
 a linked client and server in memory. The other adapters call their local
 tool directly. There is no model, registry or external service in the check.
 
 ## Gate a real configuration
 
-1. Choose a **trusted local config** with one static text mount, absolute
+1. Choose a **trusted local config** with static text mounts, absolute
    image, policy and audit paths, and the agent ID for the search. See
    [pack sharing](../../docs/guides/pack-share-mount.md). Keep the agent's
    access list, principal and trusted image pins. Do not load a sender's
-   config. This checks an isolated search, so use a dedicated test config.
+   config. Use a dedicated test config. For multiple mounts, specify
+   [the search scope](#several-mounts-one-reading-window).
 2. Keep the reviewed caller-redacted search bundle and its independently
    approved [citation](../../docs/guides/verified-answer.md). Copy
    `bundleSha256` from that citation into your own review. Redaction
@@ -87,6 +88,8 @@ Ranges are zero-based UTF-8 byte offsets into each object, end excluded.
 Each must be inside an original excerpt and contain complete characters.
 Omit `need` to require every original excerpt. `byRank` is optional and
 one-based. Set it to 1 for a passage your application must find first.
+
+### Run the check
 
 ```sh
 node examples/search-preflight/run.mjs knolo-mcp.json examples/windows-node-ci-pack/verification/search.receipt.json review.json
@@ -132,3 +135,51 @@ This example accepts a complete text search with one prefix excerpt per
 hit. It excludes empty references, EQL plans, partial authorization,
 graph mounts, automatic rebuild and live reload. It checks delivery.
 It grants no read access and does not establish the truth of a claim.
+
+## Several mounts, one reading window
+
+Your app reads three hits. Does it still get the Windows check command
+after adding a second pack? In the four adapters tested here, the limit
+applies **per mount**. The combined position matters to the app.
+
+The [scope test](scope.test.mjs) uses the Windows receipt above. At three
+hits and 313 bytes per excerpt, the [EU pack](../eu-ai-act-engineering-readiness-pack/README.md)
+also matches `fixtures`. Each row below makes one call with the same query.
+
+| Request                       | Explanation | Command | All required bytes present? |
+| ----------------------------- | ----------: | ------: | --------------------------- |
+| Windows only                  |           2 |       3 | Yes                         |
+| Default order, EU first       |           3 |       4 | Yes                         |
+| Explicit order, Windows first |           2 |       3 | Yes                         |
+
+In the middle row the explanation misses its hit-2 deadline.
+The command falls outside the first three altogether. Choose the setting that matches
+your actual search and add it to the review.
+
+- `"scope": {"visible": ["eu", "skills"]}` checks the visible list and order
+  before sending a request **without** `imageIds`. An unexpected mount
+  stops the check before the query runs.
+- `"scope": {"imageIds": ["skills", "eu"]}` sends that exact list. Every
+  selected mount must be visible to the agent. Include the target
+  `mount` once. The check never adds sources or changes their order.
+- Leave out `scope` for the original one-mount check.
+
+`need` belongs to the target mount. An identical object from another
+mount cannot satisfy it. Compare `rank` in the response to `mountRank`
+within that source. The counts `hits` and `excerptBytes` cover the whole response.
+The limit, match and receipt fields refer to the target. The report
+lists `sources` including zero-hit receipts. The receiver's config pins
+the extra images. All configured mounts must be static text, even
+ones outside the request.
+Each `evidence` key names a saved file without its `.json` suffix. Allow
+room in audit retention for the whole call. Missing a receipt stops
+verification even if its source had no hits.
+
+Increasing every limit can move a passage **later** as earlier sources
+gain hits. If every passage already ranks in time and the allowed byte
+ceiling suffices, a multi-mount run skips the wide probe and retests
+only the excerpt change. When a probe has the bytes but misses the rank, the check can
+still retest a smaller change. It uses the position within the target
+to choose a per-mount limit and tests the combined position again.
+A multi-mount run skips probes and retests that would repeat the
+current settings. A successful retest never turns a failing gate green.
