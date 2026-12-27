@@ -23,14 +23,17 @@ is no scraped content, no private data and no hosted dependency.
 | `skills/china-working-day-arithmetic/SKILL.md` | Counting and adding China working days, worked SLA examples, Asia/Shanghai conversion, cross-year ranges |
 | `skills/china-holiday-operations/SKILL.md` | Spring Festival / Golden Week shutdown planning, payroll distinction between make-up workdays and holiday overtime, bilingual terms |
 | `calendar.mjs` | Dependency-free reference implementation: `checkDate`, `listHolidays`, `countWorkingDays`, `addWorkingDays`, `nextHoliday` |
-| `calendar.test.mjs` | 11 `node:test` cases pinning make-up Saturdays/Sundays, break-spanning arithmetic and explicit failure for unannounced years |
+| `calendar.test.mjs` | 14 `node:test` cases pinning make-up Saturdays/Sundays, break-spanning arithmetic and explicit failure for unannounced years |
 | `build.mjs` | Builds and exports the pinned V5 image into `verification/` |
+| `demo.mjs` | Reviewer quick-check: five canonical questions plus one abstention, JSON out |
+| `trap-cases.mjs` | 10 machine-checkable cases where the naive Mon-Fri rule fails (make-up weekends, holiday weekdays, break-spanning arithmetic, unannounced-year abstention) |
 | `verify.mjs` | Mounts the image, searches it, exports a redacted receipt bundle, runs `knolo receipt verify` and `knolo receipt cite`, asserts a tampered bundle is rejected |
 
 ## Run the calendar tests (no build needed)
 
 ```bash
 node --test examples/china-holidays-pack/calendar.test.mjs
+node examples/china-holidays-pack/trap-cases.mjs   # 10/10 naive-rule traps
 ```
 
 ```text
@@ -74,6 +77,7 @@ Apache-2.0
 ## Reviewer quick check (no build, no network)
 
 ```bash
-node --test examples/china-holidays-pack/calendar.test.mjs  # 14 tests, incl. exhaustive 2025-2027 invariants
+node --test examples/china-holidays-pack/calendar.test.mjs
+node examples/china-holidays-pack/trap-cases.mjs   # 10/10 naive-rule traps  # 14 tests, incl. exhaustive 2025-2027 invariants
 node examples/china-holidays-pack/demo.mjs                  # 5 canonical answers + 2028 abstention, JSON
 ```
