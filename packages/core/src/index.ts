@@ -132,6 +132,7 @@ export {
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
+  explainKnowledgeQueryRankingV5,
 } from './knowledge_query_v5.js';
 export {
   createKnowledgeQueryIndexV5,
@@ -346,6 +347,7 @@ export type {
   KnowledgeQueryHitV1,
   KnowledgeQueryOrderV1,
   KnowledgeQueryPlanV1,
+  KnowledgeQueryRankingRowV1,
   KnowledgeQueryResultV1,
   KnowledgeQueryScalarV1,
   KnowledgeTextQueryModeV1,
