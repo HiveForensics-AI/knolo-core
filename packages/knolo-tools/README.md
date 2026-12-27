@@ -69,6 +69,15 @@ The extra replay costs time. Audit retention still runs. Cancellation, a
 reload during the call, a failed write, an invalid bundle or insufficient
 budget rejects the whole call. Earlier audit writes can remain.
 
+The byte budget is per call. If the host chooses a passage after several
+searches, keep a private map of sources for that turn keyed by `receiptId`.
+Two questions can return the same object and byte range. Look up the receipt
+of the chosen hit, then release the other copies. For a shared budget, deduct
+every source's `bundle.byteLength` before the next sequential call.
+
+One source covers the whole query on that mount, including the returned
+ranges of other hits. Keep it only if you may retain that complete record.
+
 Keep the image and the trusted citation separately. The citation identifies
 the file. It does not establish that an answer is correct.
 
