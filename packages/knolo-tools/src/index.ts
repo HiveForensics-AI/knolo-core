@@ -2083,3 +2083,4 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
+export { fitSearchJson, type KnoloSearchJson } from './search-json.js';
