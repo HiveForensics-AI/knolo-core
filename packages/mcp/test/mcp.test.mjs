@@ -919,6 +919,94 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
   }
 });
 
+test('KAR aliases read a shared path once per load but pin and parse separately', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-alias-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { mounts, cases } = await buildKarWorkspace(root, [
+    'support',
+    'opposition',
+  ]);
+  const [support, other] = mounts;
+  const alias = { ...support, id: 'alias', kar: { ...support.kar } };
+  const hidden = {
+    ...support,
+    id: 'hidden',
+    agents: ['other'],
+    kar: { ...support.kar, graphPath: path.join(root, 'missing.kar.json') },
+  };
+  const config = {
+    agentId: 'mcp',
+    auditDir: path.join(root, 'audit'),
+    mounts: [support, other, alias, hidden],
+  };
+  const configPath = path.join(root, 'mcp.json');
+  await writeFile(configPath, JSON.stringify(config));
+
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const reader = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  t.after(() => {
+    reader.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const sharedReads = () =>
+    reader.mock.calls.filter(
+      ({ arguments: [file] }) => file === support.kar.graphPath
+    ).length;
+
+  const { graphs, refresh } = await openKnoloMcp(configPath);
+  assert.equal(sharedReads(), 1);
+  assert.deepEqual([...graphs.keys()], ['support', 'opposition', 'alias']);
+  const first = graphs.get('support');
+  const second = graphs.get('alias');
+  assert.notEqual(first.session, second.session);
+  assert.notEqual(first.graph.graph, second.graph.graph);
+  first.graph.graph.version = -1;
+  assert.equal(second.graph.graph.version, 1);
+
+  alias.kar.graphSha256 = flipDigest(support.kar.graphSha256);
+  await writeFile(configPath, JSON.stringify(config));
+  await stampFile(configPath, 5_000);
+  await assert.rejects(refresh(), {
+    code: 'IMAGE_INVALID',
+    message: 'KAR graph for alias does not match its SHA-256 pin.',
+  });
+  assert.equal(sharedReads(), 2);
+  assert.equal(graphs.get('alias'), second);
+
+  const updated = JSON.stringify(cases[0].graph, null, 2);
+  await writeFile(support.kar.graphPath, updated);
+  support.kar.graphSha256 = hash(updated);
+  alias.kar.graphSha256 = support.kar.graphSha256;
+  await writeFile(configPath, JSON.stringify(config));
+  await refresh();
+  assert.equal(sharedReads(), 3);
+  assert.equal(graphs.get('alias').graphSha256, support.kar.graphSha256);
+  assert.equal(graphs.get('support').graph.graph.version, 1);
+  assert.notEqual(graphs.get('alias').session, second.session);
+});
+
+test('KAR aliases authorize and bind each mount independently', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-bind-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { mounts } = await buildKarWorkspace(root, ['support', 'opposition']);
+  const [support, other] = mounts;
+  const openAlias = (mount) =>
+    createKnoloMcp({
+      agentId: 'mcp',
+      auditDir: path.join(root, 'audit'),
+      mounts: [support, { ...mount, id: 'alias', kar: support.kar }],
+    });
+  await assert.rejects(openAlias({ ...support, principal: 'mcp:denied' }), {
+    code: 'ACCESS_DENIED',
+  });
+  await assert.rejects(openAlias(other), {
+    code: 'IMAGE_INVALID',
+    message: /KAR graph for alias is not bound to the pinned image/,
+  });
+});
+
 test('KAR graph pins fail before the server connects', async () => {
   const hashed = await fixture();
   const graphPath = path.join(hashed.root, 'graph.json');
