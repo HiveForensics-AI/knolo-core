@@ -12,6 +12,8 @@ export type LexicalPosting = {
 
 export type LexicalPostingsReadOptions = {
   positions?: boolean;
+  /** Filter output before copying positions. Document frequency stays global. */
+  includeBlock?: (blockId: number) => boolean;
 };
 
 export type LexicalPostingsStats = {
@@ -260,6 +262,8 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
     const out: LexicalPosting[] = [];
     for (const document of term.documents) {
       this.query.documentsVisited++;
+      if (options.includeBlock && !options.includeBlock(document.blockId))
+        continue;
       const positions = copyPositions ? document.positions.slice() : [];
       if (copyPositions) this.query.positionsCopied += positions.length;
       out.push({
