@@ -96,6 +96,44 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+@pytest.mark.parametrize("suffix, count", [(" LIMIT 1", 1), (" LIMIT 5", 5), ("", 100), (" LIMIT 1000", 1000)])
+def test_eql_limit_selects_the_smallest_ids_across_the_whole_image(image_bytes: bytes, suffix: str, count: int):
+    objects = tuple(
+        KnowledgeObjectV5(f"sha256-{i:064x}", "note", b"", {}) for i in reversed(range(1001))
+    )
+    # Equal IDs straddle the cutoff. The earlier object must win the tie.
+    earlier = replace(objects[-count], kind="source")
+    image = replace(mount_knowledge_image_v5(image_bytes), objects=(earlier, *objects))
+    result = query_knowledge_image_v5(image, "FROM *" + suffix)
+
+    assert [hit.object_id for hit in result.hits] == [f"sha256-{i:064x}" for i in range(count)]
+    assert result.hits[-1].kind == "source"
+    assert all(hit.joined_object_ids == () for hit in result.hits)
+
+
+def test_eql_limit_applies_after_kind_filters_and_search(image_bytes: bytes):
+    def note(i, text=b"beta  ALPHA", team="red", kind="note"):
+        return KnowledgeObjectV5(f"sha256-{i:064x}", kind, text, {"team": team})
+
+    objects = (note(0, kind="other"), note(1, team="blue"), note(2, b"alpha"), note(8), note(4), note(3))
+    image = replace(mount_knowledge_image_v5(image_bytes), objects=objects)
+    query = 'FROM note WHERE meta.team = "red" SEARCH "alpha beta" LIMIT 2'
+    result = query_knowledge_image_v5(image, query)
+
+    assert [hit.object_id for hit in result.hits] == [note(3).id, note(4).id]
+    assert query_knowledge_image_v5(replace(image, objects=objects[::-1]), query) == result
+
+
+def test_eql_joins_can_exclude_the_smallest_id_before_limiting(image_bytes: bytes):
+    excluded = KnowledgeObjectV5(f"sha256-{1:064x}", "note", b"", {"tag": "absent"})
+    kept = KnowledgeObjectV5(f"sha256-{2:064x}", "note", b"", {"tag": "shared"})
+    target = KnowledgeObjectV5(f"sha256-{3:064x}", "source", b"", {"tag": "shared"})
+    image = replace(mount_knowledge_image_v5(image_bytes), objects=(excluded, kept, target))
+    result = query_knowledge_image_v5(image, "FROM note JOIN source ON meta.tag = meta.tag LIMIT 1")
+
+    assert [(hit.object_id, hit.joined_object_ids) for hit in result.hits] == [(kept.id, (target.id,))]
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
