@@ -22,7 +22,7 @@ function projection(result, hits) {
 
 test('empty searches still need an envelope, and invalid budgets throw', () => {
   const full = projection(empty, []);
-  for (const n of [-1, 4.2, NaN, Infinity, 2 ** 53, '300']) {
+  for (const n of [-1, -0, 4.2, NaN, Infinity, 2 ** 53, '300']) {
     assert.throws(() => fitSearchJson(empty, n), RangeError);
   }
   assert.deepEqual(fitSearchJson(empty, 0), {

@@ -14,8 +14,14 @@ export function fitSearchJson(
   result: KnoloSearchResult,
   maxBytes: number
 ): KnoloSearchJson {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    throw new RangeError('maxBytes must be a nonnegative safe integer.');
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 0 ||
+    Object.is(maxBytes, -0)
+  ) {
+    throw new RangeError(
+      'maxBytes must be a nonnegative safe integer excluding -0.'
+    );
   }
 
   const { version, hits, receipts } = result;
