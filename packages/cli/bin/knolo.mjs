@@ -20,6 +20,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
+import { openapiDocuments } from './openapi.mjs';
 import { createRequire } from 'node:module';
 import {
   isHubAddInvocation,
@@ -542,6 +543,11 @@ function validateConfig(config) {
       throw createError(`sources[${i}].name must be a string.`);
     if (!s?.path || typeof s.path !== 'string')
       throw createError(`sources[${i}].path must be a string.`);
+    if (
+      s.openapiOperations !== undefined &&
+      typeof s.openapiOperations !== 'boolean'
+    )
+      throw createError(`sources[${i}].openapiOperations must be a boolean.`);
   }
   if (!config.output?.path || typeof config.output.path !== 'string') {
     throw createError(`${CONFIG_FILE} must include output.path.`);
@@ -778,6 +784,18 @@ async function collectSourceFiles(sources) {
         `Configured source "${source.name}" not found at ${source.path}.`
       );
     const stats = await fs.lstat(resolved);
+    if (source.openapiOperations) {
+      if (!stats.isFile() || path.extname(resolved).toLowerCase() !== '.json')
+        throw createError(
+          `OpenAPI source "${source.name}" must be a single regular .json file.`
+        );
+      files.push({
+        sourceName: source.name,
+        absolutePath: resolved,
+        openapiOperations: true,
+      });
+      continue;
+    }
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
       if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
@@ -811,7 +829,9 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
-    console.log(`✔ indexed ${docs.length} files`);
+    const indexed = files.length - skipped.length;
+    const count = docs.length === indexed ? '' : ` (${docs.length} documents)`;
+    console.log(`✔ indexed ${indexed} files${count}`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -859,6 +879,16 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
+    if (file.openapiOperations) {
+      for (const doc of openapiDocuments(
+        readFileSync(file.absolutePath),
+        rel,
+        file.sourceName
+      )) {
+        docs.push(doc);
+      }
+      continue;
+    }
     const text = readFileSync(file.absolutePath, 'utf8');
     if (!text.trim()) {
       skipped.push(rel);
@@ -875,6 +905,16 @@ function buildDocsFromFiles(files, rootDir) {
     throw createError(
       `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
     );
+  }
+  // Expanded IDs include path and method. Keep the CLI's UTF-8 tie-break
+  // even when the spec's object keys were serialized in a different order.
+  if (files.some((file) => file.openapiOperations)) {
+    const sorted = docs.map((doc) => ({
+      doc,
+      key: Buffer.from(doc.id, 'utf8'),
+    }));
+    sorted.sort((a, b) => Buffer.compare(a.key, b.key));
+    return { docs: sorted.map((entry) => entry.doc), skipped };
   }
   return { docs, skipped };
 }
