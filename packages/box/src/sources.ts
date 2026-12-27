@@ -243,7 +243,7 @@ async function collectFiles(
     digest.update(text);
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    for (const slice of sourceSlices(text, markdown, digest)) {
       chunks.push({
         scope,
         source: file.source,
@@ -274,6 +274,14 @@ async function collectFiles(
     sourceDigest: digest.digest('hex'),
     skipped,
   };
+}
+
+// Box can reuse an image when the source bytes have not changed. Invalidate
+// that local freshness check only where the old windows split an example.
+function sourceSlices(text: string, markdown: boolean, digest: Hash) {
+  return sliceText(text, markdown, () => {
+    digest.update('box:whole-fence-v1\0');
+  });
 }
 
 async function bundledSkillChunks(
@@ -337,7 +345,7 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
-    for (const slice of sliceText(text, true)) {
+    for (const slice of sourceSlices(text, true, digest)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',

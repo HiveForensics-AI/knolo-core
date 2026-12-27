@@ -13,7 +13,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox, exportBox } from '../dist/index.js';
+import {
+  BoxError,
+  buildBox,
+  exportBox,
+  rebuildChanged,
+} from '../dist/index.js';
 import { main } from '../dist/cli.js';
 import { sliceText } from '../dist/chunk.js';
 
@@ -192,6 +197,95 @@ test('Markdown fence lookalikes do not swallow later headings', () => {
       [1, 1],
       [2, 2],
     ]);
+  }
+});
+
+test('a closed Markdown example can cross line 80 in one citation', async () => {
+  await assertMarkdownCitations(
+    [
+      ...Array(78).fill('Introduction'),
+      '```sh',
+      '# Restore the sandbox',
+      'npm run recover',
+      '```',
+      '## Troubleshooting',
+      'Read the log.',
+    ],
+    [
+      [1, 78],
+      [79, 82],
+      [83, 84],
+    ]
+  );
+});
+
+test('each moved fence resets the window and respects the section start', () => {
+  const lines = [
+    'Preface',
+    '## Examples',
+    ...Array(77).fill('Setup'),
+    '~~~js',
+    'const x = 42',
+    '~~~~',
+    ...Array(76).fill('Details'),
+    '````sh',
+    '```',
+    '# Still code',
+    'echo done',
+    '````',
+  ];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 1],
+    [2, 79],
+    [80, 158],
+    [159, 163],
+  ]);
+  assert.deepEqual(
+    sliceText(lines.join('\n'), false).map((part) => part.endLine),
+    [80, 160, 163]
+  );
+});
+
+test('Markdown windows move only when a complete fence fits', () => {
+  const block = (n) => ['~~~', ...Array(n - 2).fill('code'), '~~~'];
+  assert.deepEqual(markdownRanges(['a', ...block(80)]), [
+    [1, 1],
+    [2, 81],
+  ]);
+  assert.deepEqual(markdownRanges(['a', ...block(81)]), [
+    [1, 80],
+    [81, 82],
+  ]);
+  assert.deepEqual(markdownRanges(['a', ...block(79), ...block(3)]), [
+    [1, 80],
+    [81, 83],
+  ]);
+});
+
+test('only images with a split example need a one-time rebuild', async () => {
+  for (const count of [77, 78]) {
+    const skill = [...Array(count).fill('Intro'), '~~~', 'example', '~~~'].join(
+      '\n'
+    );
+    const { home, output, configPath } = await builtBox({ skill });
+    try {
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const file = path.join(output, 'pins.json');
+      const pins = JSON.parse(await readFile(file, 'utf8'));
+      // Simulate the previous local source fingerprint for unchanged bytes.
+      pins.scopes.skills.sourceDigest = createHash('sha256')
+        .update('skills/refund-notes/SKILL.md\0')
+        .update(skill)
+        .update('\0')
+        .digest('hex');
+      await writeFile(file, JSON.stringify(pins));
+      const rebuild = await rebuildChanged(config);
+      if (count === 77) assert.equal(rebuild, null);
+      else assert.deepEqual(rebuild?.scopes, ['skills']);
+      assert.equal(await rebuildChanged(config), null);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   }
 });
 
