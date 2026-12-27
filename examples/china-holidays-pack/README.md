@@ -70,3 +70,10 @@ A receipt is an integrity check. It does not mean a claim is proven.
 ## License
 
 Apache-2.0
+
+## Reviewer quick check (no build, no network)
+
+```bash
+node --test examples/china-holidays-pack/calendar.test.mjs  # 14 tests, incl. exhaustive 2025-2027 invariants
+node examples/china-holidays-pack/demo.mjs                  # 5 canonical answers + 2028 abstention, JSON
+```
