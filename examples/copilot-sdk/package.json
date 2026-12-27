@@ -1,0 +1,13 @@
+{
+  "name": "knolo-copilot-sdk-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --test smoke.test.mjs"
+  },
+  "dependencies": {
+    "@knolo/core": "6.2.7",
+    "@knolo/tools": "0.2.5",
+    "@microsoft/copilot-sdk": "2.0.16"
+  }
+}
