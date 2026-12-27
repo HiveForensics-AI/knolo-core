@@ -63,7 +63,6 @@ async function addMount(args, options) {
   }
   let image;
   try {
-    core.verifyKnowledgeImageV5(bytes);
     image = core.mountKnowledgeImageV5(bytes);
   } catch (error) {
     throw new Error(
@@ -277,11 +276,7 @@ async function defaultAddPack(ref, options) {
 }
 
 function requiredCore(core) {
-  if (
-    !core?.verifyKnowledgeImageV5 ||
-    !core?.mountKnowledgeImageV5 ||
-    !core?.knowledgePolicyRootV5
-  ) {
+  if (!core?.mountKnowledgeImageV5 || !core?.knowledgePolicyRootV5) {
     throw new Error('Could not load @knolo/core for the mount check.');
   }
   return core;
