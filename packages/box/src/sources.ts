@@ -240,7 +240,12 @@ async function collectFiles(
     const text = await readFile(file.abs, 'utf8');
     digest.update(file.key);
     digest.update('\0');
-    digest.update(text);
+    // Fingerprint public text with the same logical line breaks as sliceText.
+    digest.update(
+      scope === 'files' || scope === 'skills'
+        ? text.replace(/\r\n?/gu, '\n')
+        : text
+    );
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
     for (const slice of sliceText(text, markdown)) {
