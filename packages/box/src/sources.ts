@@ -3,7 +3,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   matchKnowledgePublishSecretsV5,
-  openKnowledgeImageV5,
+  mountKnowledgeImageV5,
 } from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
@@ -317,7 +317,7 @@ async function bundledSkillChunks(
     meta?: Record<string, unknown>;
   }>;
   try {
-    objects = openKnowledgeImageV5(bytes).materialize().objects;
+    objects = mountKnowledgeImageV5(new Uint8Array(bytes)).objects;
   } catch {
     skipped.push({ path: imageSource, reason: 'unreadable-image' });
     return [];

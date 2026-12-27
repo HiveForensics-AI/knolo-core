@@ -2710,7 +2710,7 @@ test('init refuses to overwrite unless --force, and --merge keeps existing field
   }
 });
 
-test('a skill knowledge image is searchable and a bad image is skipped', async () => {
+test('a skill knowledge image is searchable and a bad image is skipped', async (t) => {
   const home = await tempHome();
   try {
     const skillDir = path.join(home, 'skills', 'agenda');
@@ -2775,7 +2775,14 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
         transcripts: { roots: [] },
       },
     };
+    const decode = t.mock.method(TextDecoder.prototype, 'decode');
     const pins = await buildBox(config, new Date('2026-11-11T12:00:00.000Z'));
+    decode.mock.restore();
+    // This metadata belongs only to the sidecar, not the resulting skills image.
+    const labels = decode.mock.calls.filter(
+      (call) => call.result === 'notes.md'
+    );
+    assert.equal(labels.length, 1);
     const text = await indexedText(output);
     assert.equal(text.includes('SKILL_PAGE_PHRASE'), true);
     assert.equal(text.includes('HUB_IMAGE_PHRASE'), true);
