@@ -10,6 +10,11 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+The service indexes each mount's `agents` array when it loads the configuration,
+so requests do not scan the list. Editing the original array or calling
+`reload()` without arguments keeps the current audience. Pass the updated
+configuration to `reload(config)` to change it.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
