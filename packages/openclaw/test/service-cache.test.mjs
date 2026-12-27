@@ -142,6 +142,25 @@ test('service cache rejects undefined, exotic built-ins, toJSON, __proto__, cycl
   const protoStrippedMap = new Map();
   Object.setPrototypeOf(protoStrippedMap, null);
 
+  const revoked = Proxy.revocable({ mounts: [] }, {});
+  revoked.revoke();
+
+  const throwingTrap = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error('trap boom');
+      },
+    }
+  );
+
+  const throwingGetter = {
+    mounts: [],
+    get auditDir() {
+      throw new Error('getter boom');
+    },
+  };
+
   const badInputs = [
     undefined,
     null,
@@ -150,6 +169,10 @@ test('service cache rejects undefined, exotic built-ins, toJSON, __proto__, cycl
     new Map(),
     crossRealmDate,
     protoStrippedMap,
+    new Proxy({ mounts: [] }, {}),
+    revoked.proxy,
+    throwingTrap,
+    throwingGetter,
     circular,
     { auditDir: '/tmp', toJSON: () => ({ auditDir: '/spoofed' }) },
     JSON.parse('{"auditDir":"/tmp","__proto__":{"polluted":true}}'),
@@ -157,6 +180,7 @@ test('service cache rejects undefined, exotic built-ins, toJSON, __proto__, cycl
     { auditDir: '/tmp', maxHits: Number.NaN },
     { auditDir: '/tmp', mounts: sparse },
     { auditDir: '/tmp', mounts: arrayWithProp },
+    { auditDir: '/tmp', [Symbol('secret')]: true },
   ];
 
   for (const bad of badInputs) {

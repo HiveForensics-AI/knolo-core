@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import {
   KnoloOpenClawService,
   KnoloPluginError,
@@ -60,6 +61,7 @@ function hasIntrinsicSlot(
 
 function isExoticBuiltinObject(value: object): boolean {
   if (
+    types.isProxy(value) ||
     ArrayBuffer.isView(value) ||
     hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
     hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
@@ -88,15 +90,28 @@ function invalidConfig(message: string): KnoloPluginError {
   return new KnoloPluginError('IMAGE_INVALID', message);
 }
 
+function failClosedConfig<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof KnoloPluginError) {
+      throw error;
+    }
+    throw invalidConfig('Knolo configuration must be a plain object.');
+  }
+}
+
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  if (isExoticBuiltinObject(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return failClosedConfig(() => {
+    if (typeof value !== 'object' || value === null || types.isProxy(value)) {
+      return false;
+    }
+    if (Array.isArray(value) || isExoticBuiltinObject(value)) {
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  });
 }
 
 function snapshotConfigValue(
@@ -145,6 +160,11 @@ function snapshotConfigValue(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) {
+        throw invalidConfig(
+          'Knolo configuration arrays must inherit from Array.prototype.'
+        );
+      }
       const ownKeys = Reflect.ownKeys(value);
       for (const key of ownKeys) {
         if (typeof key === 'symbol') {
@@ -178,15 +198,28 @@ function snapshotConfigValue(
       throw invalidConfig('Knolo configuration objects must be plain objects.');
     }
 
-    const keys = Object.keys(value).sort();
-    const out: Record<string, unknown> = {};
-    const parts: string[] = [];
-    for (const key of keys) {
+    const ownKeys = Reflect.ownKeys(value);
+    const enumerableKeys: string[] = [];
+    for (const key of ownKeys) {
+      if (typeof key === 'symbol') {
+        throw invalidConfig(
+          'Knolo configuration objects must not define symbol properties.'
+        );
+      }
       if (key === '__proto__' || key === 'toJSON') {
         throw invalidConfig(
           `Knolo configuration must not define own property "${key}".`
         );
       }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor?.enumerable) {
+        enumerableKeys.push(key);
+      }
+    }
+    const keys = enumerableKeys.sort();
+    const out: Record<string, unknown> = {};
+    const parts: string[] = [];
+    for (const key of keys) {
       const raw = value[key];
       if (raw === undefined) {
         continue;
@@ -205,14 +238,16 @@ function snapshotPluginConfig(config: unknown): {
   snapshot: KnoloPluginConfig;
   key: string;
 } {
-  if (!isPlainConfigObject(config)) {
-    throw invalidConfig('Knolo configuration must be a plain object.');
-  }
-  const { snapshot, canonical } = snapshotConfigValue(config, new Set(), 0);
-  return {
-    snapshot: snapshot as KnoloPluginConfig,
-    key: canonical,
-  };
+  return failClosedConfig(() => {
+    if (!isPlainConfigObject(config)) {
+      throw invalidConfig('Knolo configuration must be a plain object.');
+    }
+    const { snapshot, canonical } = snapshotConfigValue(config, new Set(), 0);
+    return {
+      snapshot: snapshot as KnoloPluginConfig,
+      key: canonical,
+    };
+  });
 }
 
 export function createServiceCache<T = KnoloOpenClawService>(
