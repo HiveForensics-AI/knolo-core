@@ -4,6 +4,7 @@ import importlib.util
 import json
 import struct
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -185,6 +186,53 @@ def _encode_legacy_pack(meta: dict, lexicon: list, postings: list[int], blocks: 
         + struct.pack("<I", len(blocks_bytes))
         + blocks_bytes
     )
+
+
+def test_long_position_runs_keep_counts_and_the_next_term():
+    postings = [1, 1, *range(1, 514), 0, 2, 1, 0, 0, 2, 2, 2, 0, 0]
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 2}},
+        [["alpha", 1], ["beta", 2]],
+        postings,
+        ["alpha " * 513, "alpha beta"],
+    )
+    pack = mount_pack_from_bytes(memoryview(b"x" + payload)[1:])
+    assert pack.postings == tuple(postings)
+    hits = query(pack, "alpha")
+    assert [hit.block_id for hit in hits] == [0, 1]
+    assert hits[0].score > hits[1].score
+    assert [hit.block_id for hit in query(pack, "beta")] == [1]
+
+
+def test_empty_postings_still_leave_the_blocks_section_readable():
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 0}},
+        [],
+        [],
+        [""],
+    )
+    pack = mount_pack_from_bytes(payload)
+    assert pack.postings == ()
+    assert pack.blocks == ("",)
+
+
+@pytest.mark.parametrize("term", ["alpha", "beta"])
+def test_unterminated_positions_raise_even_for_an_unrequested_term(fixture_pack, term):
+    broken = replace(fixture_pack, postings=(fixture_pack.lexicon["alpha"], 1, 1, 2))
+    with pytest.raises(InvalidPackError, match="unexpected end of postings stream"):
+        query(broken, term)
+
+
+def test_partial_postings_word_is_a_pack_error():
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 0, "blocks": 0, "terms": 0}},
+        [],
+        [0],
+        [],
+    )
+    through_postings = payload.removesuffix(struct.pack("<I", 2) + b"[]")
+    with pytest.raises(InvalidPackError, match="unexpected end of buffer"):
+        mount_pack_from_bytes(through_postings[:-1])
 
 
 def test_rejects_unsupported_legacy_pack_version():

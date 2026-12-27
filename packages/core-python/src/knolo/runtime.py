@@ -45,7 +45,7 @@ def mount_pack_from_bytes(data: bytes | bytearray | memoryview) -> Pack:
     post_count, offset = _read_u32(view, offset)
     if post_count > _MAX_POSTINGS_COUNT:
         raise InvalidPackError("legacy postings declaration exceeds safety limit")
-    postings = tuple(_read_u32_array(view, offset, post_count))
+    postings = _read_u32_array(view, offset, post_count)
     offset += post_count * 4
 
     blocks_payload, offset = _read_json_section(view, offset, "blocks")
@@ -207,17 +207,13 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
                 break
 
             block_id = encoded_block_id - 1 if uses_offset_block_ids else encoded_block_id
-            tf = 0
-
-            while True:
-                if cursor >= len(postings):
-                    raise InvalidPackError("unexpected end of postings stream")
-
-                position = postings[cursor]
-                cursor += 1
-                if position == 0:
-                    break
-                tf += 1
+            # Positions are zero-terminated. Only their count contributes to the score.
+            try:
+                end = postings.index(0, cursor)
+            except ValueError as exc:
+                raise InvalidPackError("unexpected end of postings stream") from exc
+            tf = end - cursor
+            cursor = end + 1
 
             term_df += 1
             if relevant and 0 <= block_id < len(pack.blocks):
@@ -419,14 +415,10 @@ def _read_u32(view: memoryview, offset: int) -> tuple[int, int]:
     return value, offset + 4
 
 
-def _read_u32_array(view: memoryview, offset: int, length: int) -> list[int]:
+def _read_u32_array(view: memoryview, offset: int, length: int) -> tuple[int, ...]:
     if length > (len(view) - offset) // 4:
         raise InvalidPackError("unexpected end of buffer")
-    values: list[int] = []
-    for _ in range(length):
-        value, offset = _read_u32(view, offset)
-        values.append(value)
-    return values
+    return struct.unpack_from(f"<{length}I", view, offset)
 
 
 def _optional_str(value: Any) -> str | None:
