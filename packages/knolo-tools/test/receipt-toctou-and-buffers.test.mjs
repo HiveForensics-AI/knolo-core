@@ -89,6 +89,53 @@ function makeQueryFixture() {
   return { image, bundle };
 }
 
+for (const BufferType of [ArrayBuffer, SharedArrayBuffer]) {
+  test(`receipt snapshots avoid ${BufferType.name} byteLength probes on nested objects`, (t) => {
+    const { image, bundle } = makeQueryFixture();
+    const raw = new TextEncoder().encode(JSON.stringify(bundle));
+    const expected = citeReceiptBundle(bundle, image.bytes, raw);
+    const nested = new Set([bundle.receipt.caller, bundle.receipt.returned[0]]);
+
+    // The module already captured the getter. Spy only on that function's .call.
+    const { get } = Object.getOwnPropertyDescriptor(
+      BufferType.prototype,
+      'byteLength'
+    );
+    assert.equal(Object.hasOwn(get, 'call'), false);
+    const spy = t.mock.fn(get.call);
+    get.call = spy;
+    try {
+      // Positive control: the byte-copy path still probes an invalid raw input.
+      const invalidRaw = {};
+      assert.throws(
+        () => buildVerifiedAnswer(bundle, invalidRaw),
+        /must be a Uint8Array or ArrayBuffer/
+      );
+      const control = spy.mock.calls.find((c) => c.arguments[0] === invalidRaw);
+      assert.ok(control?.error instanceof TypeError);
+      spy.mock.resetCalls();
+
+      assert.deepEqual(citeReceiptBundle(bundle, image.bytes, raw), expected);
+      assert.deepEqual(buildVerifiedAnswer(bundle, raw), expected.answer);
+      const probes = spy.mock.calls.filter((c) => nested.has(c.arguments[0]));
+      assert.equal(probes.length, 0);
+    } finally {
+      delete get.call;
+    }
+  });
+
+  test(`receipt snapshots reject cross-realm and prototype-only ${BufferType.name} objects`, () => {
+    const { bundle } = makeQueryFixture();
+    const foreign = vm.runInNewContext(`new ${BufferType.name}(8)`);
+    assert.equal(foreign instanceof BufferType, false);
+    for (const value of [foreign, Object.create(BufferType.prototype)]) {
+      bundle.receipt.caller = value;
+      const raw = new TextEncoder().encode(JSON.stringify(bundle));
+      assert.throws(() => buildVerifiedAnswer(bundle, raw), /non-plain object/);
+    }
+  });
+}
+
 test('citeReceiptBundle snapshots bundle once to block getter TOCTOU between verification and rawBundle binding', () => {
   const { image, bundle } = makeQueryFixture();
   const forged = structuredClone(bundle);

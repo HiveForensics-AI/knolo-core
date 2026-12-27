@@ -37,6 +37,11 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`citeReceiptBundle` and `buildVerifiedAnswer` snapshot the parsed bundle
+without calling buffer `byteLength` getters on plain JSON objects. They still
+reject embedded buffers, including those from another realm, and hash the
+exact raw bundle bytes.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
