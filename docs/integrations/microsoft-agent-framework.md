@@ -1,5 +1,9 @@
 # Microsoft Agent Framework
 
+For a handoff across two processes, the [.NET workflow example](../../examples/dotnet-workflow-resume/README.md) checkpoints a pending citation, resumes from disk, and checks that the proposed receipt is the one requested. It uses the workspace CLI and needs no model.
+
+## Python MCP client
+
 Microsoft Agent Framework can call the published Knolo MCP server over stdio. The Python example is [`examples/microsoft_agent_framework_python`](../../examples/microsoft_agent_framework_python/README.md). The command a host runs is:
 
 ```bash
