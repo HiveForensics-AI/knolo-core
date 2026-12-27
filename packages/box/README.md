@@ -32,6 +32,33 @@ The builder refuses the build before it writes a new image when kept text contai
 
 Each chunk starts with `source` and `locator`, plus `when` and `agent` when the source has them. Search excerpts include that header. `locator` is `lines N-M` or `turn N`. `knolo_search` matches whole words and can label a hit `partial`. EQL `SEARCH` still matches every term as a substring. A search receipt records `caller.agentId`, `hitCount`, and `durationMs`. `agentId` comes from `box.config.json` when that field is set, otherwise from `KNOLO_BOX_AGENT_ID`, and otherwise it is `box`. `sessionId` uses the config field, then `KNOLO_BOX_SESSION_ID`. When `sessionId` is unset, the MCP client name remains the session fallback. The client name does not become the agent id. Tool arguments cannot set either value. One shared server process cannot see a different session id per chat. The rules and the stopword list are in [the box doc](../../docs/box/README.md).
 
+## Search a gettext catalog
+
+To look up a UI label in context, convert a UTF-8 `.po` catalog into a new
+Markdown file in an existing `files` root. For example, with `notes/` configured:
+
+```bash
+knolo-box gettext locale/zh_CN/app.po --out notes/app.zh_CN.md
+knolo-box build --config box.json
+```
+
+If `Open` appears in both `FileMenu` and `ShopStatus`, search for `ShopStatus`
+to retrieve the shop translation and the original PO line range together.
+For the reverse lookup, quote short labels. Searching for `"打开"` retrieves
+the file menu entry. Unquoted terms shorter than three characters are dropped.
+The Box locator points into the Markdown copy. Each section names the PO file
+and preserves one message, its optional context and any numbered plural forms.
+
+The importer accepts quoted strings with JSON-compatible escapes and joins
+continuation lines. It omits comments, headers and obsolete entries. The
+`skipped` count covers fuzzy entries, empty translations and incomplete sets
+of plural forms when the header specifies `nplurals`. No file is written if
+there are no usable entries, a string is malformed or either file exceeds 256 KiB.
+
+Box does not scan raw PO files. The copy can be exported with `files`.
+Review the text before sharing it. To refresh a catalog, regenerate the copy
+and replace the old one. The command never overwrites an existing file.
+
 ## Files
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
