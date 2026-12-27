@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createKarSession, KarError, type KarSession } from '@knolo/core/kar';
+import type { KarSession } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
 import type { KnoloMcpConfig } from './config.js';
 
@@ -47,6 +47,7 @@ export async function pinConfiguredGraphs(
         `KAR graph for ${mount.id} is not valid JSON.`
       );
     }
+    const { createKarSession, KarError } = await import('@knolo/core/kar');
     try {
       const session = createKarSession({ image: authorized.image, graph });
       pinned.set(mount.id, {
