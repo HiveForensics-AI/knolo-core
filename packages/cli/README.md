@@ -307,6 +307,12 @@ Indexes your configured content and outputs:
 dist/knowledge.knolo
 ```
 
+Sources can be `.md`, `.txt`, `.json`, `.adoc`, `.asciidoc`, or `.asc` files.
+AsciiDoc files are indexed as plain text: headings, paragraphs, lists, tables,
+and code blocks stay searchable, while comments, `include::` directives, and
+block markers are left out. An included file is indexed on its own when it is
+inside a source folder.
+
 Artifact workflows:
 
 ```bash
