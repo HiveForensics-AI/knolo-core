@@ -71,6 +71,12 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+For query bundles, `knolo receipt verify` and Core's `verifyKnoloReceiptBundleV1`
+report `planRoot` and `resultRoot` from the verified replay, plus `hitCount`,
+the number of hits allowed by the replayed policy. Use the roots to compare
+replays; a local `receiptId` is not a comparison key. A decision of `allow`
+can still accompany zero hits. Evidence receipts do not include these fields.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
