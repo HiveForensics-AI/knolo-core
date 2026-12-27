@@ -549,7 +549,7 @@ export function compressKnowledgeImageV5(
   const existingQueryIndex = parsed.segments.find(
     (segment) => segment.kind === V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
   );
-  let encodedCommitSegment: Uint8Array | undefined;
+  let commitIndex = -1;
   if (!originalCommit) throw new Error('V5 image is missing a commit segment.');
   if (attachIndex) {
     for (const segment of parsed.segments) {
@@ -570,11 +570,20 @@ export function compressKnowledgeImageV5(
       (segment) =>
         !attachIndex || segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
     )
-    .map((segment) => {
-      const logicalPayload = readLogicalSegmentPayload(original, segment);
+    .map((segment, index) => {
+      if (segment.kind === COMMIT_SEGMENT) commitIndex = index;
+      const stored = original.subarray(
+        segment.offset,
+        segment.offset + segment.length
+      );
       const shouldCompress =
         (segment.kind === OBJECT_SEGMENT && compressObjects) ||
         (segment.kind === EVENT_SEGMENT && compressEvents);
+      if (!shouldCompress && segment.flags === 0) return stored;
+      const logicalPayload =
+        segment.flags === 0
+          ? stored.subarray(KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE)
+          : readLogicalSegmentPayload(original, segment);
       if (shouldCompress) {
         const codecKind =
           segment.kind === OBJECT_SEGMENT
@@ -584,19 +593,16 @@ export function compressKnowledgeImageV5(
           sourceSpans: options.mode !== 'fast',
         });
         if (envelope.bytes.length < logicalPayload.length) {
-          const encoded = encodeSegment(segment.kind, envelope.bytes, {
+          return encodeSegment(segment.kind, envelope.bytes, {
             flags: V5_SEGMENT_FLAG_VQF1,
             logicalPayload,
           });
-          if (segment.kind === COMMIT_SEGMENT) encodedCommitSegment = encoded;
-          return encoded;
         }
       }
-      const encoded = encodeSegment(segment.kind, logicalPayload, {
+      if (segment.flags === 0) return stored;
+      return encodeSegment(segment.kind, logicalPayload, {
         schema: segment.schema,
       });
-      if (segment.kind === COMMIT_SEGMENT) encodedCommitSegment = encoded;
-      return encoded;
     });
   if (attachIndex) {
     const index = createKnowledgeQueryIndexV5({
@@ -611,16 +617,13 @@ export function compressKnowledgeImageV5(
       );
     } else if (existingQueryIndex) {
       encodedSegments.push(
-        original.slice(
+        original.subarray(
           existingQueryIndex.offset,
           existingQueryIndex.offset + existingQueryIndex.length
         )
       );
     }
   }
-  const commitIndex = encodedCommitSegment
-    ? encodedSegments.indexOf(encodedCommitSegment)
-    : -1;
   if (commitIndex < 0) throw new Error('V5 image is missing a commit segment.');
   const commitOffset =
     dataStart +
