@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
+const { boxStatus, buildBox, defaultBoxConfig, verifyBox } =
+  await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
@@ -66,6 +68,53 @@ test('verify passes when every image matches its pin', async () => {
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('build, verify, and status stream a multi-chunk files image for pin checks', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-pin-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = path.join(home, 'files');
+  await mkdir(root);
+  await writeFile(
+    path.join(root, 'sample.txt'),
+    'Public sample text. '.repeat(6_000)
+  );
+  const config = defaultBoxConfig({}, home);
+  config.scopes.files.roots = [root];
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+  const imagePath = path.join(config.output, 'files.v5');
+  const bytes = await readFile(imagePath);
+  assert.ok(bytes.length > 64 * 1024); // More than one fs.ReadStream chunk.
+
+  const reader = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  try {
+    const repeat = await buildBox(config, new Date('2026-12-04T00:00:00Z'));
+    assert.deepEqual(repeat.scopes.files, first.scopes.files);
+    assert.equal((await verifyBox(config)).ok, true);
+    assert.equal((await boxStatus(config))[0].pinMatches, true);
+
+    bytes[bytes.length - 1] ^= 1;
+    await writeFile(imagePath, bytes);
+    assert.equal((await verifyBox(config)).scopes[0].pinMatches, false);
+    assert.equal((await boxStatus(config))[0].pinMatches, false);
+    const repaired = await buildBox(config, new Date('2026-12-05T00:00:00Z'));
+    assert.equal(repaired.scopes.files.sha256, first.scopes.files.sha256);
+    const imageReads = reader.mock.calls.filter(
+      (call) => call.arguments[0] === imagePath
+    );
+    assert.equal(imageReads.length, 0, 'unexpected readFile on files.v5');
+  } finally {
+    reader.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal((await verifyBox(config)).ok, true);
+
+  await rm(imagePath);
+  assert.equal((await verifyBox(config)).scopes[0].pinMatches, false);
+  assert.equal((await boxStatus(config))[0].pinMatches, false);
+  await buildBox(config);
+  assert.equal((await verifyBox(config)).ok, true);
 });
 
 test('verify, status, and rebuild accept a UTF-8 BOM-prefixed pins.json', async () => {

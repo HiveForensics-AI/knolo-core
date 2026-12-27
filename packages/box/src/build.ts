@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
@@ -549,8 +551,15 @@ async function pinMatches(
   pin: BoxPin
 ): Promise<boolean> {
   try {
-    const bytes = await readFile(path.join(output, `${scope}.v5`));
-    return sha256(bytes) === pin.sha256;
+    const hash = createHash('sha256');
+    const image = createReadStream(path.join(output, `${scope}.v5`));
+    try {
+      for await (const chunk of image) hash.update(chunk);
+    } finally {
+      // A rebuild may immediately rename this image on Windows.
+      await finished(image);
+    }
+    return hash.digest('hex') === pin.sha256;
   } catch {
     return false;
   }
