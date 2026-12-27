@@ -348,6 +348,19 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Match a receipt export to a citation
+
+```bash
+knolo receipt export qr_0123456789abcdef01234567 --config knolo-mcp.json --out refund.receipt.json
+knolo receipt cite refund.receipt.json --pack ./skills.v5
+```
+
+For a single [portable receipt](../../docs/guides/receipt-bundle.md), `--out`
+prints a JSON summary with the source `receiptId` and the `bundleSha256` of
+the exact file bytes, including the final newline. Compare `bundleSha256` with
+the value from `receipt cite` to distinguish the original from a `--redact`
+copy of the same receipt. Without `--out`, export prints the bundle itself.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.

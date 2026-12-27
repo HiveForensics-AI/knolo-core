@@ -355,6 +355,35 @@ test('export writes a bundle that verifies against the image file', async () => 
   }
 });
 
+test('single export reports the receipt ID and exact bundle hash used by cite', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const hashes = new Set();
+    for (const redact of [false, true]) {
+      const file = redact ? 'redacted.json' : 'original.json';
+      const args = [cliPath, 'receipt', ...exportArgs, '--out', file];
+      if (redact) args.push('--redact');
+      const result = spawnSync(process.execPath, args, {
+        cwd,
+        encoding: 'utf8',
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const summary = JSON.parse(result.stdout);
+      const bytes = await readFile(path.join(cwd, file));
+      const citation = await run(['cite', file, '--pack', 'skills.v5']);
+      assert.equal(summary.bundleSha256, `sha256-${sha256(bytes)}`);
+      assert.equal(summary.bundleSha256, citation.bundleSha256);
+      assert.equal(summary.receiptId, exportArgs[1]);
+      assert.equal(summary.redactedCaller, redact);
+      hashes.add(summary.bundleSha256);
+    }
+    assert.equal(hashes.size, 2);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('export and cite refuse to overwrite an existing --out file', async () => {
   const { cwd, home } = await layout();
   try {
