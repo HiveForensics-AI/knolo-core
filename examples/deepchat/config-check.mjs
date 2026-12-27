@@ -27,5 +27,18 @@ export function checkDeepChatConfig(example) {
   );
   assert.ok(!('env' in server) || Object.keys(server.env ?? {}).length === 0,
     'example must not embed env values or secrets');
+  // Exact shipped shape: no smuggled extra flags, URLs, or shell syntax.
+  // DeepChat spawns this command on the user's machine, so anything beyond
+  // the four known args is a supply-chain surprise, not a convenience.
+  assert.equal(server.args.length, 4,
+    'args must be exactly [-y, @knolo/mcp@0.2.5, --config, <abs path>]');
+  assert.ok(!/^[a-z][a-z0-9+.-]*:\/\//i.test(configPath),
+    '--config must be a local file path, not a URL');
+  for (const arg of server.args) {
+    assert.ok(typeof arg === 'string' && !/[;&|`$<>\n\r]/.test(arg),
+      'args must not contain shell metacharacters');
+  }
+  const extraKeys = Object.keys(server).filter((k) => !['command', 'args', 'env'].includes(k));
+  assert.deepEqual(extraKeys, [], 'no extra server keys beyond command/args/env');
   return { ok: true, package: '@knolo/mcp@0.2.5', configPath };
 }
