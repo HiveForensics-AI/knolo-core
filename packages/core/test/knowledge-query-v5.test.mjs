@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -345,6 +346,116 @@ test('an id-ordered SEARCH stops at LIMIT after skipping unmatched joins', (t) =
   verifyKnowledgeQueryResultV5(image, limited);
 });
 
+test('ORDER BY id DESC skips later bodies even with relevance enabled', (t) => {
+  const image = createKnowledgeImageV5({
+    objects: Array.from({ length: 6 }, (_, n) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(`reverse probe ${n}`),
+      meta: {},
+    })),
+  });
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  const result = queryKnowledgeImageV5(image, {
+    ...textPlan(['probe']),
+    orderBy: { field: 'id', direction: 'desc' },
+    limit: 1,
+  });
+  assert.equal(result.hits[0].objectId, image.objects.at(-1).id);
+  assert.equal(
+    decode.mock.calls.filter((call) => call.result?.startsWith('reverse probe'))
+      .length,
+    1
+  );
+});
+
+test('LIMIT ranks the entire tied group, skips a failed join and leaves lower groups unread', (t) => {
+  const chunk = (label, text, ref) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(text),
+    meta: { label, ref, team: 'blue' },
+  });
+  const image = createKnowledgeImageV5({
+    objects: [
+      chunk(' A  B ', 'note probe probe probe', 'unknown'),
+      chunk('a b', 'note probe', 'guide'),
+      chunk('a\tb', 'note probe probe', 'guide'),
+      chunk('z', 'note probe probe probe probe', 'guide'),
+      {
+        kind: 'source',
+        bytes: new Uint8Array(),
+        meta: { team: 'Blue', ref: 'GUIDE' },
+      },
+    ],
+  });
+  const plan = {
+    ...parseKnowledgeQueryV5(
+      'FROM chunk JOIN source ON meta.team = meta.team JOIN source ON meta.ref = meta.ref ORDER BY meta.label LIMIT 1'
+    ),
+    textQuery: textPlan(['probe']).textQuery,
+  };
+  const index = createKnowledgeQueryIndexV5(image);
+  const source = image.objects.find((o) => o.kind === 'source');
+  const winner = image.objects.find((o) => o.meta.label === 'a\tb');
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  const result = queryKnowledgeImageV5(image, plan, index);
+  assert.deepEqual(result.hits, [
+    { objectId: winner.id, kind: 'chunk', joinedObjectIds: [source.id] },
+  ]);
+  const reads = decode.mock.calls
+    .map((call) => call.result)
+    .filter((s) => s?.startsWith('note '));
+  assert.deepEqual(reads.sort(), [
+    'note probe',
+    'note probe probe',
+    'note probe probe probe',
+  ]);
+  verifyKnowledgeQueryResultV5(image, result);
+});
+
+test('join keys distinguish null, a missing field and adjacent large integers', () => {
+  const keys = [null, 2n ** 53n, 2n ** 53n + 1n, '9007199254740992'];
+  const image = createKnowledgeImageV5({
+    objects: [...keys, undefined].flatMap((key) =>
+      ['source', 'chunk'].map((kind) => ({
+        kind,
+        bytes: new Uint8Array(),
+        meta: key === undefined ? {} : { key },
+      }))
+    ),
+  });
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM chunk JOIN source ON meta.key = meta.key'
+  );
+  assert.equal(result.hits.length, keys.length);
+  for (const hit of result.hits) {
+    const row = image.objects.find((o) => o.id === hit.objectId);
+    const target = image.objects.find(
+      (o) => o.kind === 'source' && o.meta.key === row.meta.key
+    );
+    assert.deepEqual(hit.joinedObjectIds, [target.id]);
+  }
+});
+
+test('ORDER BY keeps UTF-8 order across the BMP boundary', () => {
+  const labels = ['\uE000', '\u{10000}'];
+  const image = createKnowledgeImageV5({
+    objects: labels.map((label) => ({
+      kind: 'chunk',
+      bytes: new Uint8Array(),
+      meta: { label },
+    })),
+  });
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM chunk ORDER BY meta.label LIMIT 1'
+  );
+  assert.equal(
+    result.hits[0].objectId,
+    image.objects.find((o) => o.meta.label === labels[0]).id
+  );
+});
+
 test('V5 EQL equality joins return stable joined identities', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -597,7 +708,10 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   assert.ok(named.id > earlier.id);
   const ranked = queryKnowledgeImageV5(image, textPlan(['billing']));
   assert.equal(ranked.hits[0].objectId, named.id);
-  const best = queryKnowledgeImageV5(image, { ...textPlan(['billing']), limit: 1 });
+  const best = queryKnowledgeImageV5(image, {
+    ...textPlan(['billing']),
+    limit: 1,
+  });
   assert.deepEqual(best.hits, ranked.hits.slice(0, 1));
   const byId = queryKnowledgeImageV5(image, textPlan(['billing'], 'all', 'id'));
   assert.equal(byId.hits[0].objectId, earlier.id);
