@@ -29,3 +29,13 @@ test('extra servers and embedded env secrets are rejected', () => {
   const e = clone(); e.mcpServers.knolo.env = { TOKEN: 'x' };
   assert.throws(() => checkDeepChatConfig(e), /secrets/);
 });
+test('smuggled extra args, URL config, and shell syntax are rejected', () => {
+  const x = clone(); x.mcpServers.knolo.args.push('--allow-all');
+  assert.throws(() => checkDeepChatConfig(x), /exactly/);
+  const u = clone(); u.mcpServers.knolo.args[3] = 'https://example.com/knolo.json';
+  assert.throws(() => checkDeepChatConfig(u), /URL|absolute/);
+  const s = clone(); s.mcpServers.knolo.args[3] = '/tmp/a.json; rm -rf ~';
+  assert.throws(() => checkDeepChatConfig(s), /shell/);
+  const k = clone(); k.mcpServers.knolo.cwd = '/tmp';
+  assert.throws(() => checkDeepChatConfig(k), /extra server keys/);
+});
