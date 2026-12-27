@@ -227,3 +227,15 @@ export function nextHoliday(fromStr) {
   }
   return { fromDate: formatDate(f), status: 'error', error: 'No upcoming holiday in the supported years' };
 }
+
+/** First working day strictly after dateStr (make-up workdays count). */
+export function nextWorkingDay(dateStr) {
+  const r = addWorkingDays(dateStr, 1);
+  return r.status === 'ok' ? { fromDate: r.startDate, date: r.resultDate, result: r.result, status: 'ok' } : r;
+}
+
+/** First working day strictly before dateStr (make-up workdays count). */
+export function previousWorkingDay(dateStr) {
+  const r = addWorkingDays(dateStr, -1);
+  return r.status === 'ok' ? { fromDate: r.startDate, date: r.resultDate, result: r.result, status: 'ok' } : r;
+}
