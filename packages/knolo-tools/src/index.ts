@@ -424,6 +424,11 @@ export class KnoloOpenClawService {
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
 
+    // Only aliases within this request share query results, never authorization.
+    const lastMount = new Map<string, MountSnapshot>();
+    for (const mount of mounts) lastMount.set(mount.byteSha256, mount);
+    const sharedResults = new Map<string, KnowledgeQueryResultV1>();
+
     for (const mount of mounts) {
       if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
         throw new KnoloPluginError(
@@ -432,24 +437,15 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
-      let queryResult = queryKnowledgeImageV5(mount.image, plan);
-      // Store partial on the plan so a later verify replays the same hits.
-      if (
-        plan.textQuery?.mode === 'all' &&
-        plan.textQuery.terms.length > 0 &&
-        queryResult.hits.length === 0
-      ) {
-        const probe = queryKnowledgeImageV5(
-          mount.image,
-          textQueryPlan(query, limit, 'any')
-        );
-        if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
-          queryResult = queryKnowledgeImageV5(mount.image, plan);
-        }
+      const queryResult =
+        sharedResults.get(mount.byteSha256) ??
+        searchImage(mount.image, query, limit);
+      if (lastMount.get(mount.byteSha256) === mount) {
+        sharedResults.delete(mount.byteSha256);
+      } else {
+        sharedResults.set(mount.byteSha256, queryResult);
       }
-      const match = searchMatch(plan, queryResult.hits.length);
+      const match = searchMatch(queryResult.plan, queryResult.hits.length);
       const authorization = evaluateKnowledgeQueryPolicyV5(
         mount.image,
         queryResult,
@@ -1659,6 +1655,33 @@ async function sourceFreshness(
 
 function escapeEql(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+}
+
+function searchImage(
+  image: KnowledgeImageV5,
+  query: string,
+  limit: number
+): KnowledgeQueryResultV1 {
+  const plan = textQueryPlan(query, limit);
+  const result = queryKnowledgeImageV5(image, plan);
+  if (
+    plan.textQuery?.mode === 'all' &&
+    plan.textQuery.terms.length > 0 &&
+    result.hits.length === 0
+  ) {
+    const probe = queryKnowledgeImageV5(
+      image,
+      textQueryPlan(query, limit, 'any')
+    );
+    if (probe.hits.length > 0) {
+      // Store partial on the plan so a later verify replays the same hits.
+      return queryKnowledgeImageV5(
+        image,
+        textQueryPlan(query, limit, 'partial')
+      );
+    }
+  }
+  return result;
 }
 
 function textQueryPlan(

@@ -25,43 +25,38 @@ const policy = {
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
 
-async function fixture() {
+async function writeMount(root, id, texts, mountPolicy = policy) {
   const image = createKnowledgeImageV5({
-    policy,
-    objects: [
-      {
-        kind: 'chunk',
-        bytes: encoder.encode(
-          'Annual enterprise refunds are available within 30 days.'
-        ),
-        meta: {},
-      },
-      {
-        kind: 'chunk',
-        bytes: encoder.encode(
-          'Payroll exports are restricted to finance admins.'
-        ),
-        meta: {},
-      },
-    ],
+    policy: mountPolicy,
+    objects: texts.map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {},
+    })),
   });
-  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
-  const imagePath = path.join(root, 'support.v5');
-  const policyPath = path.join(root, 'policy.json');
+  const imagePath = path.join(root, `${id}.v5`);
+  const policyPath = path.join(root, `${id}.json`);
   await writeFile(imagePath, image.bytes);
-  await writeFile(policyPath, JSON.stringify(policy));
+  await writeFile(policyPath, JSON.stringify(mountPolicy));
+  return {
+    id,
+    path: imagePath,
+    sha256: createHash('sha256').update(image.bytes).digest('hex'),
+    stateRoot: image.stateRoot,
+    policyPath,
+    agents: [caller.agentId],
+    principal,
+  };
+}
+
+async function fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
+  const mount = await writeMount(root, 'support', [
+    'Annual enterprise refunds are available within 30 days.',
+    'Payroll exports are restricted to finance admins.',
+  ]);
   const service = await KnoloOpenClawService.create({
-    mounts: [
-      {
-        id: 'support',
-        path: imagePath,
-        sha256: createHash('sha256').update(image.bytes).digest('hex'),
-        stateRoot: image.stateRoot,
-        policyPath,
-        agents: ['support-agent'],
-        principal,
-      },
-    ],
+    mounts: [mount],
     auditDir: path.join(root, 'audit'),
   });
   return { root, service };
@@ -102,6 +97,88 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('search reuses the query across interleaved aliases but issues separate replayable receipts', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-alias-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const auditDir = path.join(root, 'audit');
+  const guide = await writeMount(
+    root,
+    'guide',
+    ['Annual guide to public parks.'],
+    {
+      version: 1,
+      default: 'allow',
+      rules: [],
+    }
+  );
+  const routes = await writeMount(root, 'routes', ['Annual routes by bus.']);
+  const mirror = { ...guide, id: 'mirror', principal: 'openclaw:visitor' };
+  const mounts = [guide, routes, mirror];
+  const service = await KnoloOpenClawService.create({ mounts, auditDir });
+
+  // Count only reads of the second alias's original image, not Core's internal copies.
+  const { image } = service.readAuthorizedMount(mirror.id, caller);
+  const bytes = image.bytes;
+  let reads = 0;
+  Object.defineProperty(image, 'bytes', {
+    get() {
+      reads++;
+      return bytes;
+    },
+  });
+  const readsPerSearch = [];
+  for (const [query, matches] of [
+    ['annual routes', ['partial', 'all', 'partial']],
+    ['annual OR routes', ['any', 'any', 'any']],
+    ['winter trains', ['none', 'none', 'none']],
+  ]) {
+    reads = 0;
+    const { hits, receipts } = await service.search({ query }, caller);
+    readsPerSearch.push(reads);
+    assert.deepEqual(
+      receipts.map((r) => r.match),
+      matches
+    );
+    assert.equal(new Set(receipts.map((r) => r.receiptId)).size, mounts.length);
+    assert.equal(receipts[0].resultRoot, receipts[2].resultRoot);
+    assert.deepEqual(
+      hits.map((hit) => hit.imageId),
+      matches[0] === 'none' ? [] : mounts.map((mount) => mount.id)
+    );
+    for (const [i, { imageId, receiptId }] of receipts.entries()) {
+      const saved = JSON.parse(
+        await readFile(path.join(auditDir, `${receiptId}.json`), 'utf8')
+      );
+      assert.equal(imageId, mounts[i].id);
+      assert.equal(saved.imageId, imageId);
+      assert.equal(saved.authorization.principal, mounts[i].principal);
+      assert.deepEqual(
+        saved.returned,
+        hits
+          .filter((hit) => hit.receiptId === receiptId)
+          .map(({ objectId, start, end }) => ({ objectId, start, end }))
+      );
+      await service.verifyReceipt(receiptId);
+    }
+  }
+  // Each alias still replays its own policy; only the first runs the search.
+  assert.deepEqual(readsPerSearch, [1, 1, 1]);
+});
+
+test('search still checks the principal of a later alias', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-alias-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const guide = await writeMount(root, 'guide', ['Annual park guide.']);
+  const service = await KnoloOpenClawService.create({
+    mounts: [guide, { ...guide, id: 'mirror', principal: 'openclaw:visitor' }],
+    auditDir: path.join(root, 'audit'),
+  });
+  await assert.rejects(service.search({ query: 'annual' }, caller), {
+    code: 'ACCESS_DENIED',
+    message: 'Knolo policy denies query access to image mirror.',
+  });
 });
 
 test('verifyReceipt rejects query text that names a different search', async () => {
