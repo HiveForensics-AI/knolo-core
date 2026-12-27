@@ -100,6 +100,25 @@ test('the compose packs smoke stays offline', async () => {
     await readFile(path.join(repoRoot, relativePath));
   }
   const guide = await readFile(guidePath, 'utf8');
+  const readme = await readFile(
+    path.join(repoRoot, 'examples/compose-packs/README.md'),
+    'utf8'
+  );
+  const refundPack = await readFile(
+    path.join(repoRoot, 'examples/compose-packs/packs/refund-policy/SKILL.md'),
+    'utf8'
+  );
+  const supportPack = await readFile(
+    path.join(
+      repoRoot,
+      'examples/compose-packs/packs/support-escalation/SKILL.md'
+    ),
+    'utf8'
+  );
+  assert.match(readme, /Apache-2\.0-licensed/);
+  assert.match(readme, /node --test examples\/compose-packs\/smoke\.mjs/);
+  assert.match(refundPack, /license: Apache-2\.0/);
+  assert.match(supportPack, /license: Apache-2\.0/);
   assert.match(
     guide,
     new RegExp(`@knolo/cli@${versionOf('packages/cli/package.json')}`)
@@ -120,7 +139,7 @@ test('the compose packs smoke stays offline', async () => {
   const blocks = fences(guide);
   assert.deepEqual(
     blocks.map((body) => kind(body)),
-    ['upstream', 'derived', 'cite', 'attest', 'fails']
+    ['upstream', 'second', 'derived', 'cite', 'attest', 'fails']
   );
   for (const body of blocks) {
     if (/\bpublish\b/.test(body)) {
@@ -151,19 +170,23 @@ test('the compose packs smoke stays offline', async () => {
   }
 
   let upstreamRoot;
+  let secondRoot;
   let derivedRoot;
   let compositionRoot;
   let upstreamHash;
+  let secondHash;
+  const upstreamFile = path.join(work, 'upstream.v5');
+  const secondFile = path.join(work, 'second.v5');
   try {
     for (const body of blocks) {
       const mode = kind(body);
       const result = await runBash(body, env);
-      const upstreamFile = path.join(work, 'upstream.v5');
       if (mode === 'fails') {
         assert.notEqual(result.code, 0, result.stderr);
         assert.match(result.stdout, /COMPOSITION_DIGEST_MISMATCH/);
         assert.equal(result.stdout.trim().startsWith('{'), false);
         assert.equal(fileHash(upstreamFile), upstreamHash);
+        assert.equal(fileHash(secondFile), secondHash);
         continue;
       }
       assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
@@ -174,12 +197,22 @@ test('the compose packs smoke stays offline', async () => {
         upstreamRoot = inspected.stateRoot;
         upstreamHash = fileHash(upstreamFile);
       }
+      if (mode === 'second') {
+        const inspected = lastJson(result.stdout);
+        assert.equal(inspected.format, 'v5-knowledge-image');
+        assert.match(inspected.stateRoot, /^sha256-[a-f0-9]{64}$/);
+        assert.notEqual(inspected.stateRoot, upstreamRoot);
+        secondRoot = inspected.stateRoot;
+        secondHash = fileHash(secondFile);
+      }
       if (mode === 'derived') {
         const inspected = lastJson(result.stdout);
         assert.match(inspected.stateRoot, /^sha256-[a-f0-9]{64}$/);
         assert.notEqual(inspected.stateRoot, upstreamRoot);
+        assert.notEqual(inspected.stateRoot, secondRoot);
         derivedRoot = inspected.stateRoot;
         assert.equal(fileHash(upstreamFile), upstreamHash);
+        assert.equal(fileHash(secondFile), secondHash);
       }
       if (mode === 'cite') {
         assert.match(result.stdout, /VERIFIED/);
@@ -187,13 +220,22 @@ test('the compose packs smoke stays offline', async () => {
           readFileSync(path.join(work, 'composition/composition.json'), 'utf8')
         );
         assert.equal(record.host.stateRoot, derivedRoot);
-        const member = record.members.find((item) => item.alias === 'upstream');
-        assert.equal(member.stateRoot, upstreamRoot);
+        assert.equal(record.members.length, 2);
+        const upstreamMember = record.members.find(
+          (item) => item.alias === 'upstream'
+        );
+        const secondMember = record.members.find(
+          (item) => item.alias === 'support'
+        );
+        assert.equal(upstreamMember.stateRoot, upstreamRoot);
+        assert.equal(secondMember.stateRoot, secondRoot);
         assert.match(record.compositionRoot, /^sha256-[a-f0-9]{64}$/);
         assert.notEqual(record.compositionRoot, upstreamRoot);
+        assert.notEqual(record.compositionRoot, secondRoot);
         assert.notEqual(record.compositionRoot, derivedRoot);
         compositionRoot = record.compositionRoot;
         assert.equal(fileHash(upstreamFile), upstreamHash);
+        assert.equal(fileHash(secondFile), secondHash);
       }
       if (mode === 'attest') {
         assert.match(result.stdout, /VERIFIED/);
@@ -204,6 +246,7 @@ test('the compose packs smoke stays offline', async () => {
         assert.equal(attestation.compositionRoot, compositionRoot);
         assert.equal(attestation.signature, undefined);
         assert.equal(fileHash(upstreamFile), upstreamHash);
+        assert.equal(fileHash(secondFile), secondHash);
       }
     }
   } finally {
