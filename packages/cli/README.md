@@ -334,6 +334,10 @@ V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
 
+`knolo v5` processes one image per invocation. Pass its path positionally or
+with `--image <path>`, not both. For diagnostics, compression and decompression,
+omitting the path selects `dist/knowledge.v5`; an empty argument is an error.
+
 V5 runtime diagnostics:
 
 ```bash
