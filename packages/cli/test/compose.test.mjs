@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { authorityKeyringRootV1, createKnowledgeImageV5 } from '../../core/dist/index.js';
+import { createBoundedExcerpt } from '../../core/dist/composition/index.js';
+import { runComposeCli } from '../bin/compose.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 const encoder = new TextEncoder();
@@ -118,6 +121,76 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function writeExcerptSource(dir, name) {
+  const image = createKnowledgeImageV5({
+    actor: name,
+    sequence: 1,
+    objects: ['first', 'second'].map((text) => ({
+      kind: 'chunk', bytes: encoder.encode(`${name} ${text}`), meta: { source: `${name}.txt` },
+    })),
+  });
+  const file = path.join(dir, 'source.knolo');
+  writeFileSync(file, image.bytes);
+  const excerpts = image.objects.map((object, index) => {
+    const alias = `${name}-${index}`;
+    const { excerpt } = createBoundedExcerpt({ image: image.bytes, objectIds: [object.id] });
+    const json = path.join(dir, `${alias}.json`);
+    writeFileSync(json, JSON.stringify(excerpt));
+    return { alias, kind: 'excerpt', path: json, parent: index === 0 ? file : `${dir}/./source.knolo` };
+  });
+  return { file, excerpts, bytes: Buffer.from(image.bytes) };
+}
+
+async function createCountingOpens(t, args, files) {
+  const open = t.mock.method(fs, 'openSync');
+  syncBuiltinESMExports();
+  try {
+    await runComposeCli('compose', ['create', ...args]);
+    return files.map((file) => open.mock.calls.filter((call) => call.arguments[0] === file).length);
+  } finally {
+    open.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+test('compose create reads shared V5 host and member images once across excerpts', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-shared-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const other = path.join(dir, 'other');
+  mkdirSync(other);
+  const host = writeExcerptSource(dir, 'alpha');
+  const member = writeExcerptSource(other, 'beta');
+  const manifest = path.join(dir, 'members.json');
+  const out = path.join(dir, 'bundle');
+  writeFileSync(manifest, JSON.stringify({
+    format: 'composition-members-1', version: 1,
+    members: [...host.excerpts, ...member.excerpts, { alias: 'beta', kind: 'v5-image', path: member.file }],
+  }));
+  const log = t.mock.method(console, 'log', () => {});
+  const counts = await createCountingOpens(t, ['--host', host.file, '--members', manifest, '--out', out], [host.file, member.file]);
+  await runComposeCli('compose', ['verify', out, '--require-material']);
+  assert.equal(log.mock.calls.at(-1).arguments[0], 'VERIFIED');
+  assert.deepEqual(counts, [1, 1]);
+});
+
+test('compose create reads a shared excerpt parent afresh on the next invocation', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-reload-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifest = path.join(dir, 'members.json');
+  const counts = [];
+  for (const name of ['first', 'replacement']) {
+    const source = writeExcerptSource(dir, name);
+    const out = path.join(dir, name);
+    writeFileSync(manifest, JSON.stringify({ format: 'composition-members-1', version: 1, members: source.excerpts }));
+    const [opens] = await createCountingOpens(t, ['--members', manifest, '--out', out], [source.file]);
+    counts.push(opens);
+    for (const { alias } of source.excerpts) {
+      assert.deepEqual(readFileSync(path.join(out, 'excerpts', `${alias}.parent.knolo`)), source.bytes);
+    }
+  }
+  assert.deepEqual(counts, [1, 1]);
 });
 
 test('excerpt bytes, composition roots, and keyring roots fail closed', async () => {

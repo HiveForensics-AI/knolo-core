@@ -30,6 +30,10 @@ must fall inside `notBefore`, `notAfter`, and `revokedAt`. `used` means a
 query or evaluation ran. It does not mean `SATISFIED`, and it does not mean a
 claim is true or false. Hub `attested: true` is a listing flag.
 
+`knolo compose create` reads a shared V5 host, member, or excerpt parent
+once per resolved file path. Each invocation reads the files again, so a
+later composition picks up a replaced image.
+
 `knolo cortex find`, `knolo cortex ask`, `knolo cortex explain`, and
 `knolo cortex verify` run bounded evidence retrieval. The CLI does not call a
 model and does not take an API key. A verified trace matches the image. It

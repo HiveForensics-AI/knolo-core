@@ -21,7 +21,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
-import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
+import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson, resolveUserPath } from './kar-limits.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -156,8 +156,15 @@ async function composeCreate(flags) {
   if (!membersFile || membersFile.format !== 'composition-members-1' || membersFile.version !== 1 || !Array.isArray(membersFile.members)) {
     throw new Error('members file must be composition-members-1.');
   }
-  const host = readHost(flags, availability);
-  const prepared = membersFile.members.map((entry) => readMember(entry, availability));
+  // Excerpts can share a parent with each other, the host or a V5 member.
+  const images = new Map();
+  const readImage = (file) => {
+    const key = resolveUserPath(file);
+    if (!images.has(key)) images.set(key, readBounded(file, KAR_CLI_MAX_IMAGE_BYTES));
+    return images.get(key);
+  };
+  const host = readHost(flags, availability, readImage);
+  const prepared = membersFile.members.map((entry) => readMember(entry, availability, readImage));
   try {
     bindSidecars(api, host, prepared);
   } catch (error) {
@@ -417,7 +424,7 @@ function bindSidecars(api, host, prepared) {
   }
 }
 
-function readHost(flags, availability) {
+function readHost(flags, availability, readImage) {
   if (!flags.host) return { input: { kind: 'none' } };
   if (availability === 'digest' && flags['host-state-root']) {
     return {
@@ -430,7 +437,7 @@ function readHost(flags, availability) {
       },
     };
   }
-  const bytes = readBounded(flags.host, KAR_CLI_MAX_IMAGE_BYTES);
+  const bytes = readImage(flags.host);
   return {
     bytes,
     input: {
@@ -441,7 +448,7 @@ function readHost(flags, availability) {
   };
 }
 
-function readMember(entry, availability) {
+function readMember(entry, availability, readImage) {
   if (!entry || typeof entry.alias !== 'string' || typeof entry.kind !== 'string') throw new Error('Each member needs alias and kind.');
   const input = { alias: entry.alias, kind: entry.kind };
   if (availability === 'digest' && !entry.path) return { alias: entry.alias, kind: entry.kind, input: { ...input, ...digestFields(entry) } };
@@ -452,7 +459,7 @@ function readMember(entry, availability) {
   }
   if (entry.kind === 'excerpt') {
     const excerpt = readBoundedJson(entry.path);
-    const parentBytes = entry.parent ? readBounded(entry.parent, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
+    const parentBytes = entry.parent ? readImage(entry.parent) : undefined;
     return {
       alias: entry.alias,
       kind: entry.kind,
@@ -477,7 +484,7 @@ function readMember(entry, availability) {
     const hostBytes = hostFile && existsSync(hostFile) ? readBounded(hostFile, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
     return { alias: entry.alias, kind: entry.kind, record: nested, hostBytes, input: { ...input, record: nested } };
   }
-  const bytes = readBounded(entry.path, KAR_CLI_MAX_IMAGE_BYTES);
+  const bytes = entry.kind === 'v5-image' ? readImage(entry.path) : readBounded(entry.path, KAR_CLI_MAX_IMAGE_BYTES);
   const extra = {};
   if (entry.kind === 'kar-sidecar') extra.bindsTo = entry.bindsTo;
   if (entry.knowledgeRoot) extra.knowledgeRoot = entry.knowledgeRoot;
