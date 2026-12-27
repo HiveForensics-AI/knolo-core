@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-KNOLO_APP_HASH'; worker-src blob:; style-src 'unsafe-inline'"
+    />
+    <title>Knolo · Check receipt bundles</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #152d35;
+        background: #f6f6f2;
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        width: min(100% - 2rem, 46rem);
+        margin: 6vh auto;
+        overflow-wrap: anywhere;
+      }
+      header {
+        color: #006354;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+      h1 {
+        font:
+          bold clamp(2rem, 6vw, 3rem)/1.1 Georgia,
+          serif;
+        margin: 0.5em 0;
+      }
+      h2 {
+        font-size: 1.25rem;
+        margin-bottom: 0;
+      }
+      form,
+      li {
+        background: white;
+        padding: 1.2rem;
+        border: 1px solid #b5c7c6;
+        border-radius: 0.6rem;
+      }
+      form {
+        margin: 1.6rem 0;
+      }
+      label,
+      input {
+        display: block;
+        width: 100%;
+      }
+      label {
+        font-weight: 650;
+      }
+      input,
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      input {
+        padding: 0.4rem 0;
+        margin: 0.25rem 0 1rem;
+      }
+      #expected {
+        padding: 0.55rem;
+        font-family: monospace;
+        border: 1px solid #356266;
+        border-radius: 0.3rem;
+      }
+      button,
+      input::file-selector-button {
+        border: 1px solid #356266;
+        border-radius: 0.3rem;
+        background: white;
+        font: inherit;
+        padding: 0.45rem 0.8rem;
+        margin-right: 0.5rem;
+      }
+      button,
+      summary,
+      input::file-selector-button {
+        cursor: pointer;
+      }
+      #check {
+        background: #005d50;
+        color: white;
+      }
+      #check[aria-disabled] {
+        cursor: progress;
+        background: #4e5e5b;
+      }
+      #filter[hidden] {
+        display: none;
+      }
+      #failures {
+        display: inline;
+        width: auto;
+        margin: 0 0.25rem 0 0;
+      }
+      :focus-visible {
+        outline: 3px solid #204dc1;
+        outline-offset: 3px;
+      }
+      ol {
+        padding-left: 1.8rem;
+      }
+      li {
+        margin-bottom: 0.75rem;
+        border-left: 0.35rem solid #006354;
+      }
+      li[data-error] {
+        border-left-color: #9c3408;
+      }
+      strong {
+        display: block;
+        margin-bottom: 0.25rem;
+      }
+      summary {
+        margin-top: 0.25rem;
+        text-decoration: underline;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      @media (min-width: 43rem) {
+        form {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 0 1rem;
+        }
+        form > div {
+          min-width: 0;
+        }
+        form > div:nth-child(n + 3) {
+          grid-column: 1 / -1;
+        }
+      }
+      footer {
+        border-top: 1px solid #bacbc9;
+        margin: 2rem 0;
+        font-size: 0.93rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>KNOLO / OFFLINE</header>
+      <h1>Check receipt bundles</h1>
+      <p>
+        Choose receipts for one Knowledge Image. Files stay on this device. To
+        check the edition, enter an image SHA-256 from a trusted, separate
+        source. A valid receipt does not prove a claim.
+      </p>
+      <form>
+        <div>
+          <label for="image">Knowledge Image · up to 32 MiB</label>
+          <input id="image" type="file" />
+        </div>
+        <div>
+          <label for="bundles">Receipt JSON · 32 files, 16 MiB max</label>
+          <input
+            id="bundles"
+            type="file"
+            multiple
+            accept=".json,application/json"
+          />
+        </div>
+        <div>
+          <label for="expected">Expected image SHA-256 (optional)</label>
+          <input
+            id="expected"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="none"
+          />
+        </div>
+        <div>
+          <button id="check" disabled>Check files</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+          <button type="reset">Clear</button>
+          <span id="busy" hidden>Checking selected files…</span>
+        </div>
+      </form>
+      <h2>Results</h2>
+      <p role="status" aria-atomic="true" aria-live="polite" tabindex="0">
+        Open the built check.html with JavaScript enabled.
+      </p>
+      <label id="filter" hidden
+        ><input id="failures" type="checkbox" /> Show only unverified
+        files</label
+      >
+      <ol></ol>
+      <footer>
+        <p>
+          Only the selected files are checked. This does not establish whether
+          an export is complete.
+        </p>
+        <details>
+          <summary>Notices and licences</summary>
+          <pre>KNOLO_LICENSE</pre>
+        </details>
+      </footer>
+    </main>
+    <script id="engine" type="text/plain">
+      KNOLO_WORKER
+    </script>
+    <script>
+      const form = document.querySelector('form');
+      const statusText = document.querySelector('[role=status]');
+      const list = document.querySelector('ol');
+      const run = document.querySelector('#check');
+      const cancel = document.querySelector('#cancel');
+      const busy = document.querySelector('#busy');
+      const source = document.querySelector('#engine').textContent;
+      const filter = document.querySelector('#failures');
+      filter.onchange = () => {
+        for (const row of list.children)
+          row.hidden = filter.checked && !row.hasAttribute('data-error');
+      };
+      let job;
+
+      function stop() {
+        job?.terminate();
+        job = null;
+        run.removeAttribute('aria-disabled');
+        if (document.activeElement === cancel) run.focus();
+        cancel.hidden = busy.hidden = true;
+      }
+
+      function reset(event) {
+        stop();
+        list.replaceChildren();
+        filter.checked = false;
+        filter.parentElement.hidden = true;
+        statusText.setAttribute('aria-live', 'polite');
+        const idle = event?.type === 'submit' ? '' : 'No files checked.';
+        if (statusText.textContent !== idle) statusText.textContent = idle;
+      }
+
+      function announce(message) {
+        const follow = document.activeElement === run;
+        statusText.setAttribute('aria-live', follow ? 'off' : 'polite');
+        statusText.textContent = message;
+        if (follow) statusText.focus();
+      }
+
+      function show(files, rows, expected) {
+        let queries = 0;
+        let records = 0;
+        let restricted = false;
+        rows.forEach(({ report, error }, i) => {
+          const row = document.createElement('li');
+          const name = document.createElement('strong');
+          row.value = i + 1;
+          name.dir = 'auto';
+          name.textContent = files[i].name;
+          row.append(name);
+          if (error) {
+            row.dataset.error = '';
+            row.append('Not verified. ' + error);
+          } else {
+            const replayed = report.integrity === 'record-and-replay';
+            if (replayed) {
+              queries++;
+              if (report.decision !== 'allow') restricted = true;
+            } else records++;
+            row.append(
+              replayed
+                ? 'Query replayed. The policy returned “' +
+                    report.decision +
+                    '”.'
+                : 'Record and pins checked. Tool not replayed.'
+            );
+            const details = document.createElement('details');
+            const label = document.createElement('summary');
+            label.textContent = 'Verification report ' + (i + 1);
+            const json = document.createElement('pre');
+            json.textContent = JSON.stringify(report, null, 2);
+            details.append(label, json);
+            row.append(details);
+          }
+          list.append(row);
+        });
+        const passed = queries + records;
+        filter.parentElement.hidden = !passed || passed === rows.length;
+        let message = passed + ' of ' + rows.length + ' verified.';
+        if (queries)
+          message +=
+            queries === 1
+              ? ' 1 query replayed.'
+              : ' ' + queries + ' queries replayed.';
+        if (records)
+          message +=
+            (records === 1 ? ' 1 record' : ' ' + records + ' records') +
+            ' checked without tool replay.';
+        if (restricted)
+          message += ' At least one query had partial or denied access.';
+        if (passed)
+          message += expected
+            ? ' Expected image matched.'
+            : ' No expected SHA-256 entered.';
+        announce(message);
+      }
+
+      form.onchange = reset;
+      const pin = document.querySelector('#expected');
+      pin.oninput = reset;
+      form.onreset = reset;
+      cancel.onclick = () => {
+        if (!job) return;
+        stop();
+        statusText.textContent = 'Check cancelled.';
+      };
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        if (job) return;
+        reset(event);
+        const image = document.querySelector('#image').files[0];
+        const expected = pin.value.trim();
+        const files = Array.from(document.querySelector('#bundles').files);
+        if (!image || !files.length) {
+          announce('Choose an image and at least one bundle.');
+          return;
+        }
+        const url = URL.createObjectURL(
+          new Blob([source], { type: 'text/javascript' })
+        );
+        function fail() {
+          stop();
+          announce('Cannot run this local check. Try the CLI.');
+        }
+        try {
+          const worker = new Worker(url);
+          job = worker;
+          worker.onmessage = ({ data }) => {
+            if (job !== worker) return;
+            stop();
+            if (data.error) announce(data.error);
+            else show(files, data.rows, expected);
+          };
+          worker.onerror = () => {
+            if (job === worker) fail();
+          };
+          cancel.hidden = busy.hidden = false;
+          run.setAttribute('aria-disabled', 'true');
+          worker.postMessage({ image, files, expected });
+        } catch {
+          fail();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      if (source.trim() !== 'KNOLO_WORKER') {
+        run.disabled = false;
+        reset();
+      }
+    </script>
+  </body>
+</html>
