@@ -348,6 +348,17 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Export query receipts
+
+```bash
+knolo receipt export --all --config knolo-mcp.json --out ./receipts
+```
+
+The CLI indexes `mounts` once per batch. It uses the first mount whose `id`
+matches the receipt's `imageId`. Only if no ID matches does it use the first
+`sha256` matching `byteSha256`. It reads the policy for each receipt and
+writes the bundles and `manifest.json` to the output directory.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.

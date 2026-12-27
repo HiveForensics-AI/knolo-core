@@ -76,7 +76,7 @@ async function exportReceipt(args, options) {
     throw new Error('Receipt id does not match the file. Nothing was written.');
   }
   const bundle = await buildAndValidateBundle(receipt, {
-    config,
+    mount: findMount(config, receipt),
     flags,
     cwd,
     core,
@@ -120,6 +120,7 @@ async function exportAllReceipts(flags, options) {
   const outDir = path.resolve(cwd, outTarget);
   const outExisted = await assertDirectoryTarget(outDir);
 
+  const lookupMount = createBatchMountLookup(config);
   const imageCache = new Map();
   const prepared = [];
   const skipped = [];
@@ -183,7 +184,7 @@ async function exportAllReceipts(flags, options) {
       );
     }
     const bundle = await buildAndValidateBundle(record, {
-      config,
+      mount: lookupMount(record),
       flags,
       cwd,
       core,
@@ -262,9 +263,8 @@ async function exportAllReceipts(flags, options) {
 
 async function buildAndValidateBundle(
   receipt,
-  { config, flags, cwd, core, imageCache }
+  { mount, flags, cwd, core, imageCache }
 ) {
-  const mount = findMount(config, receipt);
   const policy = await loadPolicy(flags, mount, cwd);
   const principal = resolvePrincipal(receipt, flags);
   if (flags.packRef && !PACK_REF.test(flags.packRef)) {
@@ -518,6 +518,21 @@ function findMount(config, receipt) {
     mounts.find((mount) => mount && mount.sha256 === receipt.byteSha256) ??
     null
   );
+}
+
+function createBatchMountLookup(config) {
+  const mounts = Array.isArray(config?.mounts) ? config.mounts : [];
+  const byId = new Map();
+  const bySha256 = new Map();
+  for (const mount of mounts) {
+    if (!mount) continue;
+    // Like findMount, keep the first match for each key, including undefined.
+    const { id, sha256 } = mount;
+    if (!byId.has(id)) byId.set(id, mount);
+    if (!bySha256.has(sha256)) bySha256.set(sha256, mount);
+  }
+  return (receipt) =>
+    byId.get(receipt.imageId) ?? bySha256.get(receipt.byteSha256) ?? null;
 }
 
 async function loadPolicy(flags, mount, cwd) {
