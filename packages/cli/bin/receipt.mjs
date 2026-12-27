@@ -15,6 +15,8 @@ import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
+// Bound the input bytes retained in prepared form across all paths in a batch.
+const BATCH_PREPARE_BYTES = 8 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
@@ -80,7 +82,6 @@ async function exportReceipt(args, options) {
     flags,
     cwd,
     core,
-    imageCache: new Map(),
   });
   const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
   if (!flags.out) {
@@ -121,6 +122,7 @@ async function exportAllReceipts(flags, options) {
   const outExisted = await assertDirectoryTarget(outDir);
 
   const imageCache = new Map();
+  const batchImages = { byPath: imageCache, remaining: BATCH_PREPARE_BYTES };
   const prepared = [];
   const skipped = [];
 
@@ -187,7 +189,7 @@ async function exportAllReceipts(flags, options) {
       flags,
       cwd,
       core,
-      imageCache,
+      imageCache: batchImages,
     });
     const fileName = `${record.receiptId}.receipt.json`;
     const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
@@ -290,11 +292,13 @@ async function buildAndValidateBundle(
   }
   if (mount?.path) {
     const resolvedMountPath = path.resolve(cwd, mount.path);
-    let cached = imageCache.get(resolvedMountPath);
+    let cached = imageCache?.byPath.get(resolvedMountPath);
+    // Prepare an image only when a second receipt uses the same path.
+    const repeated = cached !== undefined;
     if (!cached) {
       const bytes = await readImage(resolvedMountPath);
-      cached = { bytes, sha256: digest(bytes) };
-      imageCache.set(resolvedMountPath, cached);
+      cached = { bytes, sha256: digest(bytes), verify: null };
+      imageCache?.byPath.set(resolvedMountPath, cached);
     }
     if (cached.sha256 !== receipt.byteSha256) {
       throw new Error(
@@ -302,7 +306,18 @@ async function buildAndValidateBundle(
       );
     }
     try {
-      core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
+      if (
+        repeated &&
+        !cached.verify &&
+        cached.bytes.byteLength <= imageCache.remaining &&
+        typeof core.createKnoloReceiptVerifierV1 === 'function'
+      ) {
+        cached.verify = core.createKnoloReceiptVerifierV1(cached.bytes);
+        imageCache.remaining -= cached.bytes.byteLength;
+        cached.bytes = null;
+      }
+      if (cached.verify) cached.verify(bundle);
+      else core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
