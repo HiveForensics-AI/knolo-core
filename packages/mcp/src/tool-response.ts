@@ -1,5 +1,9 @@
 import { KnoloPluginError, type KnoloCaller } from '@knolo/tools';
-import { type McpServer } from '@modelcontextprotocol/server';
+import {
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+  type McpServer,
+} from '@modelcontextprotocol/server';
 
 const MAX_CLIENT_SESSION_ID = 256;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f-\u009f]/;
@@ -34,15 +38,7 @@ function normalizeSessionId(value: unknown): string | undefined {
   return sliced.length > 0 ? sliced : undefined;
 }
 
-export function callerFrom(
-  server: McpServer,
-  agentId: string,
-  sessionId?: string
-): KnoloCaller {
-  // Explicit session IDs get the same trim/type/length normalization as
-  // client-derived ones; blank or non-string values fall through.
-  const pinned = normalizeSessionId(sessionId);
-  if (pinned !== undefined) return { agentId, sessionId: pinned };
+function legacyClientInfo(server: McpServer): unknown {
   const inner =
     server && typeof server === 'object'
       ? (server as { server?: unknown }).server
@@ -51,13 +47,29 @@ export function callerFrom(
     inner && typeof inner === 'object'
       ? (inner as { getClientVersion?: unknown }).getClientVersion
       : undefined;
-  if (typeof getClientVersion !== 'function') return { agentId };
-  let clientInfo: unknown;
+  if (typeof getClientVersion !== 'function') return undefined;
   try {
-    clientInfo = (getClientVersion as () => unknown).call(inner);
+    return (getClientVersion as () => unknown).call(inner);
   } catch {
-    return { agentId };
+    return undefined;
   }
+}
+
+export function callerFrom(
+  server: McpServer,
+  agentId: string,
+  sessionId?: string,
+  envelope?: Readonly<Record<string, unknown>>
+): KnoloCaller {
+  // Explicit session IDs get the same trim/type/length normalization as
+  // client-derived ones; blank or non-string values fall through.
+  const pinned = normalizeSessionId(sessionId);
+  if (pinned !== undefined) return { agentId, sessionId: pinned };
+  // A modern request without clientInfo must not inherit a connection-level name.
+  const clientInfo =
+    envelope?.[PROTOCOL_VERSION_META_KEY] !== undefined
+      ? envelope[CLIENT_INFO_META_KEY]
+      : legacyClientInfo(server);
   const name =
     clientInfo &&
     typeof clientInfo === 'object' &&

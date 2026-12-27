@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -36,9 +36,7 @@ async function withProbed(cfg, fn) {
   try {
     const p = await rpc(1, 'server/discover', { _meta: META });
     assert.ok(Array.isArray(p.result?.supportedVersions), err);
-    const res = await fn({ send, rpc });
-    assert.equal(res.error, undefined, JSON.stringify(res));
-    assert.equal(res.result.structuredContent.mounts[0].imageId, 'policy');
+    await fn({ send, rpc });
   } finally {
     rl.close();
     child.stdin.end();
@@ -49,7 +47,7 @@ async function withProbed(cfg, fn) {
   }
 }
 
-test('knolo-mcp serves legacy fallback and modern commit after probe', async (t) => {
+async function fixture(t, sessionId) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-probe-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const at = (n) => path.join(root, n);
@@ -57,7 +55,7 @@ test('knolo-mcp serves legacy fallback and modern commit after probe', async (t)
   const principal = 'mcp:reader';
   const rule = { effect: 'allow', action: 'query', principal, kind: 'chunk' };
   const policy = { version: 1, default: 'deny', rules: [rule] };
-  const objects = [{ kind: 'chunk', bytes: Buffer.from('x'), meta: {} }];
+  const objects = [{ kind: 'chunk', bytes: Buffer.from('rainfall'), meta: {} }];
   const img = createKnowledgeImageV5({ policy, objects });
   const sha256 = createHash('sha256').update(img.bytes).digest('hex');
   const mount = {
@@ -69,10 +67,38 @@ test('knolo-mcp serves legacy fallback and modern commit after probe', async (t)
     agents: ['mcp'],
     principal,
   };
-  const cfg = { agentId: 'mcp', auditDir: at('audit'), mounts: [mount] };
+  const cfg = {
+    agentId: 'mcp',
+    sessionId,
+    auditDir: at('audit'),
+    mounts: [mount],
+  };
   await writeFile(at('s.v5'), img.bytes);
   await writeFile(at('p.json'), JSON.stringify(policy));
   await writeFile(at('c.json'), JSON.stringify(cfg));
+  return at;
+}
+
+async function searchCaller(rpc, at, id, meta) {
+  const res = await rpc(id, 'tools/call', {
+    _meta: meta,
+    name: 'knolo_search',
+    arguments: { query: 'rainfall' },
+  });
+  assert.equal(res.error, undefined, JSON.stringify(res));
+  assert.notEqual(res.result.isError, true, JSON.stringify(res.result.content));
+  const [hit] = res.result.structuredContent.hits;
+  assert.equal(hit.excerpt, 'rainfall');
+  return JSON.parse(await readFile(at(`audit/${hit.receiptId}.json`), 'utf8'))
+    .caller;
+}
+
+test('knolo-mcp serves legacy fallback and modern commit after probe', async (t) => {
+  const at = await fixture(t);
+  const assertStatus = (res) => {
+    assert.equal(res.error, undefined, JSON.stringify(res));
+    assert.equal(res.result.structuredContent.mounts[0].imageId, 'policy');
+  };
   const opened = await openKnoloMcp(at('c.json'));
   assert.notEqual(opened.createServer(), opened.createServer());
   assert.equal(opened.server, opened.server);
@@ -84,9 +110,53 @@ test('knolo-mcp serves legacy fallback and modern commit after probe', async (t)
     });
     assert.equal(init.result?.protocolVersion, '2025-06-18');
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    return rpc(3, 'tools/call', { name: 'knolo_status', arguments: {} });
+    assertStatus(
+      await rpc(3, 'tools/call', { name: 'knolo_status', arguments: {} })
+    );
+    assert.deepEqual(await searchCaller(rpc, at, 4), {
+      agentId: 'mcp',
+      sessionId: 't',
+    });
   });
-  await withProbed(at('c.json'), ({ rpc }) =>
-    rpc(2, 'tools/call', { _meta: META, name: 'knolo_status', arguments: {} })
-  );
+  await withProbed(at('c.json'), async ({ rpc }) => {
+    assertStatus(
+      await rpc(2, 'tools/call', {
+        _meta: META,
+        name: 'knolo_status',
+        arguments: {},
+      })
+    );
+  });
+});
+
+function clientMeta(name) {
+  return {
+    ...META,
+    'io.modelcontextprotocol/clientInfo': { name, version: '1' },
+  };
+}
+
+test('modern stdio search receipts use only the current request client name', async (t) => {
+  const at = await fixture(t);
+  await withProbed(at('c.json'), async ({ rpc }) => {
+    assert.deepEqual(await searchCaller(rpc, at, 2, clientMeta('  atlas  ')), {
+      agentId: 'mcp',
+      sessionId: 'atlas',
+    });
+    assert.deepEqual(await searchCaller(rpc, at, 3, META), { agentId: 'mcp' });
+    assert.deepEqual(await searchCaller(rpc, at, 4, clientMeta('maple')), {
+      agentId: 'mcp',
+      sessionId: 'maple',
+    });
+  });
+});
+
+test('configured sessionId takes precedence on modern stdio searches', async (t) => {
+  const at = await fixture(t, 'fixed');
+  await withProbed(at('c.json'), async ({ rpc }) => {
+    assert.deepEqual(await searchCaller(rpc, at, 2, clientMeta('atlas')), {
+      agentId: 'mcp',
+      sessionId: 'fixed',
+    });
+  });
 });

@@ -113,7 +113,7 @@ export function registerKnoloTools(
       }),
       annotations: readOnly,
     },
-    async ({ query, imageIds, limit }) => {
+    async ({ query, imageIds, limit }, ctx) => {
       try {
         await prepare();
         const result = await service.search(
@@ -127,7 +127,7 @@ export function registerKnoloTools(
                 ? maxHits
                 : Math.min(limit, maxHits),
           },
-          callerFrom(server, agentId, sessionId)
+          callerFrom(server, agentId, sessionId, ctx?.mcpReq?.envelope)
         );
         return success(result);
       } catch (error) {
