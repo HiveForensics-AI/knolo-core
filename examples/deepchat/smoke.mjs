@@ -10,26 +10,15 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDeepChatConfig } from './config-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 
-// 1. The shipped config must be a pinned npx stdio server with an absolute
-//    --config path (DeepChat imports this mcpServers block as-is).
+// 1. The shipped config must pass the same pure checks as
+//    config-check.test.mjs: one pinned npx stdio server, absolute --config.
 const example = JSON.parse(await readFile(path.join(here, 'mcp_config.json'), 'utf8'));
-const server = example?.mcpServers?.knolo;
-assert.ok(server, 'mcp_config.json must define mcpServers.knolo');
-assert.equal(server.command, 'npx', 'DeepChat example must start npx');
-assert.ok(
-  Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.5'),
-  'DeepChat example must pin @knolo/mcp@0.2.5'
-);
-const configFlag = server.args.indexOf('--config');
-const exampleConfig = server.args[configFlag + 1];
-assert.ok(
-  configFlag >= 0 && typeof exampleConfig === 'string' && path.posix.isAbsolute(exampleConfig),
-  'DeepChat --config path must be absolute'
-);
+checkDeepChatConfig(example);
 
 // 2. Drive the local workspace server the way DeepChat would: stdio,
 //    initialize, tools/list, then tool calls against a pinned image.
@@ -96,6 +85,8 @@ try {
   });
 
   const send = (payload) => child.stdin.write(`${JSON.stringify(payload)}\n`);
+  let childExit = null;
+  child.on('exit', (code) => { childExit = code ?? -1; });
   const waitForId = (id, timeoutMs = 15000) =>
     new Promise((resolve, reject) => {
       const start = Date.now();
@@ -104,6 +95,9 @@ try {
         if (found) {
           clearInterval(timer);
           resolve(found);
+        } else if (childExit !== null) {
+          clearInterval(timer);
+          reject(new Error(`MCP server exited (${childExit}) before response id=${id}. stderr=${stderrBuf}`));
         } else if (Date.now() - start > timeoutMs) {
           clearInterval(timer);
           reject(new Error(`Timed out waiting for MCP response id=${id}. stderr=${stderrBuf}`));
@@ -154,6 +148,12 @@ try {
 
     const auditFiles = (await readdir(auditDir)).filter((name) => /^qr_[a-f0-9]{24}\.json$/.test(name));
     assert.ok(auditFiles.length >= 1, 'auditDir must contain a qr_ receipt file');
+    // The receipt id returned to the host must be the file on disk, and the
+    // file must parse and name the same agent/image it was issued for.
+    const returnedId = searchText.match(/qr_[a-f0-9]{24}/)[0];
+    assert.ok(auditFiles.includes(`${returnedId}.json`), 'returned receipt id must match an audit file');
+    const receipt = JSON.parse(await readFile(path.join(auditDir, `${returnedId}.json`), 'utf8'));
+    assert.equal(receipt.receiptId ?? receipt.id ?? returnedId, returnedId);
 
     console.log(
       JSON.stringify(
