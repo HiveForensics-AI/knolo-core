@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
@@ -64,6 +64,7 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   const outPath = flags.out ? path.resolve(cwd, flags.out) : undefined;
   if (outPath) await rejectSymlinkOutputPath(outPath);
   let receipt;
+  let sourcePaths = [];
   if (positional.length === 1) {
     const targetPath = path.resolve(cwd, positional[0]);
     if (!existsSync(targetPath)) {
@@ -74,7 +75,8 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
       throw new Error(`Refusing to follow symbolic link: ${positional[0]}`);
     }
     if (stats.isFile()) {
-      if (outPath === targetPath) {
+      sourcePaths = [targetPath];
+      if (samePath(outPath, targetPath)) {
         throw new Error(
           `Refusing to overwrite the input file with --out: ${positional[0]}`
         );
@@ -91,24 +93,23 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
       }
     } else if (stats.isDirectory()) {
       const files = await walkSourceDir(targetPath);
-      const entries = collectEntriesFromFiles(
-        excludeOutputReceipt(files, outPath, core),
-        targetPath
-      );
+      await rejectOutputAliases(files, outPath);
+      sourcePaths = excludeOutputReceipt(files, outPath, core);
+      const entries = collectEntriesFromFiles(sourcePaths, targetPath);
       receipt = core.checkKnowledgeFreshnessEntriesV1(entries, options);
     } else {
       throw new Error(`Target must be a file or directory: ${positional[0]}`);
     }
   } else {
     const files = await collectConfigSources(cwd);
-    const entries = collectEntriesFromFiles(
-      excludeOutputReceipt(files, outPath, core),
-      cwd
-    );
+    await rejectOutputAliases(files, outPath);
+    sourcePaths = excludeOutputReceipt(files, outPath, core);
+    const entries = collectEntriesFromFiles(sourcePaths, cwd);
     receipt = core.checkKnowledgeFreshnessEntriesV1(entries, options);
   }
 
   if (outPath) {
+    await rejectOutputAliases(sourcePaths, outPath);
     mkdirSync(path.dirname(outPath), { recursive: true });
     writeFileSync(outPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   }
@@ -174,6 +175,45 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   return { exitCode: 0, verification };
 }
 
+function samePath(left, right) {
+  if (!left || !right) return false;
+  const resolvedLeft = path.resolve(left);
+  const resolvedRight = path.resolve(right);
+  return process.platform === 'win32'
+    ? resolvedLeft.toLowerCase() === resolvedRight.toLowerCase()
+    : resolvedLeft === resolvedRight;
+}
+
+async function rejectOutputAliases(sourcePaths, outPath) {
+  if (!outPath) return;
+  let outputStats;
+  try {
+    outputStats = await stat(outPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+
+  for (const sourcePath of sourcePaths) {
+    if (samePath(sourcePath, outPath)) continue;
+    let sourceStats;
+    try {
+      sourceStats = await stat(sourcePath);
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (
+      sourceStats.dev === outputStats.dev &&
+      sourceStats.ino === outputStats.ino
+    ) {
+      throw new Error(
+        `Refusing to overwrite source file through an alias at --out: ${outPath}`
+      );
+    }
+  }
+}
+
 async function rejectSymlinkOutputPath(outPath) {
   const root = path.parse(outPath).root;
   let current = root;
@@ -198,7 +238,7 @@ async function rejectSymlinkOutputPath(outPath) {
 function excludeOutputReceipt(files, outPath, core) {
   if (!outPath) return files;
   return files.filter((filePath) => {
-    if (path.resolve(filePath) !== outPath) return true;
+    if (!samePath(filePath, outPath)) return true;
     try {
       const prior = JSON.parse(readFileSync(outPath, 'utf8'));
       core.verifyKnowledgeFreshnessReceiptV1(prior);
