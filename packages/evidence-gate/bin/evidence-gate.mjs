@@ -63,7 +63,14 @@ function required(flags, name) {
 }
 
 function readJson(file) {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // V8's message names a position but not the file; `explain` reads three.
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error(`${file} is not JSON.`, { cause: error });
+  }
 }
 
 function readRequest(file, image) {

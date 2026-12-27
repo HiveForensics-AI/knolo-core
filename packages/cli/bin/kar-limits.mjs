@@ -96,6 +96,21 @@ export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
   }
 }
 
+/**
+ * Parse JSON that came from a user-supplied file. V8's message names a position
+ * but never the file, and one command may read several JSON files, so a
+ * syntax error is reported with the same code shape as the other input errors.
+ * The original error stays on `cause`.
+ */
+export function parseJsonText(text, file) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error(`KAR_INPUT_NOT_JSON: ${file} is not JSON.`, { cause: error });
+  }
+}
+
 export function readBoundedJson(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
-  return JSON.parse(readBoundedText(file, maxBytes));
+  return parseJsonText(readBoundedText(file, maxBytes), file);
 }
