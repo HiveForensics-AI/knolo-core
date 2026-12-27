@@ -163,6 +163,8 @@ export type KnoloCaller = {
 export type KnoloSearchRequest = {
   query: string;
   imageIds?: string[];
+  /** Require the exact selected images and roots, e.g. from a prior search's receipts. */
+  expectedStateRoots?: readonly { imageId: string; stateRoot: string }[];
   limit?: number;
 };
 
@@ -421,6 +423,8 @@ export class KnoloOpenClawService {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
+    // A later stale mount must not leave receipts for an earlier one.
+    assertSearchStateRoots(mounts, request.expectedStateRoots);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
 
@@ -1434,6 +1438,45 @@ async function loadMount(
     );
   }
   return { config, image, policy, byteSha256, size, mtimeNs };
+}
+
+function assertSearchStateRoots(
+  mounts: readonly MountSnapshot[],
+  expected: KnoloSearchRequest['expectedStateRoots']
+): void {
+  if (expected === undefined) return;
+  const roots = new Map<string, string>();
+  try {
+    if (!Array.isArray(expected) || expected.length === 0) {
+      throw new TypeError();
+    }
+    for (const entry of expected) {
+      const { imageId, stateRoot } = entry ?? {};
+      if (
+        !isSafeIdentifier(imageId) ||
+        roots.has(imageId) ||
+        typeof stateRoot !== 'string' ||
+        !ROOT_PATTERN.test(stateRoot)
+      ) {
+        throw new TypeError();
+      }
+      roots.set(imageId, stateRoot);
+    }
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'expectedStateRoots must be a non-empty array of unique image IDs and valid V5 state roots.'
+    );
+  }
+  if (
+    roots.size !== mounts.length ||
+    mounts.some((mount) => roots.get(mount.config.id) !== mount.image.stateRoot)
+  ) {
+    throw new KnoloPluginError(
+      'STATE_ROOT_MISMATCH',
+      'The selected Knolo images or their state roots have changed.'
+    );
+  }
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {

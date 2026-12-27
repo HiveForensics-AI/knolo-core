@@ -106,6 +106,123 @@ function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
 }
 
+async function searchFixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-search-roots-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const auditDir = path.join(root, 'audit');
+  const policyPath = path.join(root, 'policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  async function mount(id, text) {
+    const image = imageWith(text);
+    const file = path.join(root, `${id}.v5`);
+    await writeFile(file, image.bytes);
+    return {
+      id,
+      path: file,
+      sha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+      policyPath,
+      agents: ['mcp'],
+      principal: 'box:reader',
+    };
+  }
+  const guide = await mount('guide', 'Annual refunds take five days.');
+  const rates = await mount('rates', 'Standard shipping takes two days.');
+  const service = await KnoloOpenClawService.create({
+    auditDir,
+    mounts: [guide, rates],
+  });
+  return { service, auditDir, guide, mount, caller: { agentId: 'mcp' } };
+}
+
+test('search checks even a previous miss before writing any follow-up receipts', async (t) => {
+  const { service, auditDir, guide, mount, caller } = await searchFixture(t);
+  const first = await service.search({ query: 'refunds' }, caller);
+  assert.deepEqual(
+    first.receipts.map((r) => r.match),
+    ['all', 'none']
+  );
+  const before = (await readdir(auditDir)).sort();
+  const rates = await mount('rates', 'Express shipping takes one day.');
+  await service.reload({ auditDir, mounts: [guide, rates] });
+
+  await assert.rejects(
+    service.search(
+      { query: 'shipping', expectedStateRoots: first.receipts },
+      caller
+    ),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+  assert.deepEqual((await readdir(auditDir)).sort(), before);
+  const latest = await service.search({ query: 'shipping' }, caller);
+  assert.equal(latest.hits[0].stateRoot, rates.stateRoot);
+  assert.match(latest.hits[0].excerpt, /Express/);
+});
+
+test('search checks the exact selected set by ID without reordering it', async (t) => {
+  const { service, caller } = await searchFixture(t);
+  const expectedStateRoots = service.status(caller);
+  const query = 'refunds OR shipping';
+  const result = await service.search(
+    { query, imageIds: ['rates', 'guide'], expectedStateRoots },
+    caller
+  );
+  assert.deepEqual(
+    result.hits.map((hit) => hit.imageId),
+    ['rates', 'guide']
+  );
+  for (const receipt of result.receipts) {
+    await service.verifyReceipt(receipt.receiptId);
+  }
+  const swapped = expectedStateRoots.map(({ imageId }, i) => ({
+    imageId,
+    stateRoot: result.receipts[i].stateRoot,
+  }));
+  await assert.rejects(
+    service.search({ query, expectedStateRoots: swapped }, caller),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+  const guideOnly = result.receipts.filter((r) => r.imageId === 'guide');
+  await assert.rejects(
+    service.search({ query, expectedStateRoots: guideOnly }, caller),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+  await assert.rejects(
+    service.search({ query, imageIds: ['guide'], expectedStateRoots }, caller),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+  const subset = await service.search(
+    { query, imageIds: ['guide'], expectedStateRoots: guideOnly },
+    caller
+  );
+  assert.deepEqual(
+    subset.receipts.map((r) => r.imageId),
+    ['guide']
+  );
+});
+
+test('search rejects malformed or duplicate expected state roots', async (t) => {
+  const { service, caller } = await searchFixture(t);
+  const [guide, rates] = service.status(caller);
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+  for (const expectedStateRoots of [
+    revoked.proxy,
+    null,
+    {},
+    [],
+    [guide, null],
+    [guide, guide],
+    [guide, { ...rates, imageId: '' }],
+    [guide, { ...rates, stateRoot: 'invalid' }],
+  ]) {
+    await assert.rejects(
+      service.search({ query: 'shipping', expectedStateRoots }, caller),
+      { code: 'QUERY_INVALID' }
+    );
+  }
+});
+
 for (const kind of ['query', 'evidence']) {
   for (const failure of ['snapshot rejection', 'rename failure']) {
     test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {

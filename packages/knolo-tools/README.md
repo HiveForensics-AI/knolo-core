@@ -37,6 +37,15 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+To keep a follow-up search on the same images after a possible reload, pass
+`expectedStateRoots: previous.receipts` to `search`. Use receipts rather than
+hits so images with no matches are included. `service.status(caller)` also
+works. This checks the selection made by `imageIds` (default: all visible
+images); it does not select or reorder images. Supply one `{ imageId, stateRoot }`
+per selected image. An empty, malformed or duplicate-ID list is `QUERY_INVALID`.
+A different selected set or changed root raises `STATE_ROOT_MISMATCH` before
+any receipt is written. Omitting the check searches the current mounts.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
