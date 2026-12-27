@@ -62,6 +62,7 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   };
 
   const outPath = flags.out ? path.resolve(cwd, flags.out) : undefined;
+  if (outPath) await rejectSymlinkOutputPath(outPath);
   let receipt;
   if (positional.length === 1) {
     const targetPath = path.resolve(cwd, positional[0]);
@@ -171,6 +172,27 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
     );
   }
   return { exitCode: 0, verification };
+}
+
+async function rejectSymlinkOutputPath(outPath) {
+  const root = path.parse(outPath).root;
+  let current = root;
+  for (const part of path
+    .relative(root, outPath)
+    .split(path.sep)
+    .filter(Boolean)) {
+    current = path.join(current, part);
+    try {
+      if ((await lstat(current)).isSymbolicLink()) {
+        throw new Error(
+          `Refusing to follow symbolic link in --out path: ${current}`
+        );
+      }
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      throw error;
+    }
+  }
 }
 
 function excludeOutputReceipt(files, outPath, core) {

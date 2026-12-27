@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -183,6 +184,42 @@ test('repeated folder audits exclude only their valid output receipt and refuse 
   assert.match(invalid.stderr, /not a valid freshness receipt/);
   assert.equal(readFileSync(outPath, 'utf8'), before);
 });
+
+test(
+  'freshness refuses an output symlink that would overwrite a source file',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-symlink-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    const sourcePath = path.join(docsDir, 'source.json');
+    const aliasPath = path.join(docsDir, 'result.json');
+    const source =
+      JSON.stringify({
+        owner: 'docs',
+        source: 'catalog',
+        review_by: '2027-03-01',
+      }) + '\n';
+    writeFileSync(sourcePath, source);
+    symlinkSync(sourcePath, aliasPath);
+
+    const result = runCli(
+      [
+        'freshness',
+        './docs',
+        '--out',
+        './docs/result.json',
+        '--as-of',
+        '2026-12-27',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /symbolic link in --out path/);
+    assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  }
+);
 
 test('configured source scans exclude a valid in-folder receipt on repeat and do not overwrite a configured source', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-output-config-');
