@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -202,6 +203,84 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('verify reads a shared image once per call and checks each alias policy', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-verify-aliases-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = createKnowledgeImageV5({
+    actor: 'visibility-test',
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('Public guide'),
+        meta: { path: 'guide.md' },
+      },
+    ],
+  });
+  const guide = {
+    id: 'guide',
+    path: path.join(root, 'guide.v5'),
+    sha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    policyPath: path.join(root, 'policy.json'),
+    agents: ['reader'],
+    principal: 'box:reader',
+  };
+  const copy = { ...guide, id: 'copy', path: path.join(root, 'copy.v5') };
+  const otherPolicy = path.join(root, 'other.json');
+  await writeFile(guide.path, image.bytes);
+  await writeFile(copy.path, image.bytes);
+  await writeFile(guide.policyPath, JSON.stringify(policy));
+  await writeFile(otherPolicy, JSON.stringify(policy));
+  const mounts = [
+    guide,
+    copy,
+    { ...guide, id: 'reference', policyPath: otherPolicy },
+    { ...guide, id: 'handbook' },
+  ];
+  const service = await KnoloOpenClawService.create({
+    auditDir: path.join(root, 'audit'),
+    mounts,
+  });
+  const caller = { agentId: 'reader' };
+  const reader = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  try {
+    const rows = await service.verify(undefined, caller);
+    assert.deepEqual(
+      rows,
+      mounts.map(({ id }) => ({
+        imageId: id,
+        byteSha256: guide.sha256,
+        stateRoot: image.stateRoot,
+        commitDigest: image.commitDigest,
+        valid: true,
+      }))
+    );
+    const reads = (file) =>
+      reader.mock.calls.filter((call) => call.arguments[0] === file).length;
+    assert.equal(reads(guide.path), 1);
+    assert.equal(reads(copy.path), 1);
+    assert.equal(reads(guide.policyPath), 2); // Once for the guide, once for the copy.
+    assert.equal(reads(otherPolicy), 1);
+  } finally {
+    reader.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  await writeFile(otherPolicy, JSON.stringify({ ...policy, rules: [] }));
+  await assert.rejects(service.verify(undefined, caller), {
+    code: 'IMAGE_INVALID',
+    message: /Policy for image reference is invalid/,
+  });
+  await writeFile(otherPolicy, JSON.stringify(policy));
+  await writeFile(copy.path, 'changed copy');
+  await assert.rejects(service.verify(undefined, caller), {
+    code: 'IMAGE_INVALID',
+    message: /Image copy does not match its SHA-256 pin/,
+  });
 });
 
 test('a caller with zero visible mounts fails closed without revealing mount IDs', async () => {
