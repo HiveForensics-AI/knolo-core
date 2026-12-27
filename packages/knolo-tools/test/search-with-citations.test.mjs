@@ -22,7 +22,7 @@ const policy = {
 const request = { query: 'refunds' };
 const budget = 64 * 1024;
 
-async function setup(t, overrides = {}) {
+async function setup(t, overrides = {}, extraObjects = []) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-cited-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const image = createKnowledgeImageV5({
@@ -33,6 +33,7 @@ async function setup(t, overrides = {}) {
         bytes: new TextEncoder().encode('Refunds within 30 days. 退票'),
         meta: {},
       },
+      ...extraObjects,
     ],
   });
   const mount = {
@@ -187,4 +188,55 @@ test('UTF-8 bytes count toward the limit, even for a miss', async (t) => {
     /maxBundleBytes/
   );
   await service.verifyReceipt(sources[0].receiptId);
+});
+
+test('a host can choose the earlier search for the same passage after rotation', async (t) => {
+  const { service, image } = await setup(t, { maxAuditRecords: 1 }, [
+    {
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('Shipping on Fridays.'),
+      meta: {},
+    },
+  ]);
+  const pending = new Map();
+  const shown = [];
+  let remaining = budget;
+  for (const query of ['refunds OR shipping', 'refunds']) {
+    const { result, sources } = await service.searchWithCitations(
+      { query },
+      caller,
+      remaining
+    );
+    shown.push(result);
+    for (const source of sources) {
+      pending.set(source.receiptId, source);
+      remaining -= source.bundle.byteLength;
+    }
+  }
+
+  assert.deepEqual(
+    shown.map((result) => result.hits.length),
+    [2, 1]
+  );
+  const later = shown[1].hits[0];
+  const earlier = shown[0].hits.find((hit) => hit.objectId === later.objectId);
+  assert.ok(earlier);
+  assert.equal(earlier.start, later.start);
+  assert.equal(earlier.end, later.end);
+  assert.equal(earlier.excerpt, later.excerpt);
+  assert.notEqual(earlier.planRoot, later.planRoot);
+  assert.notEqual(earlier.receiptId, later.receiptId);
+  await assert.rejects(service.verifyReceipt(earlier.receiptId), {
+    code: 'NOT_FOUND',
+  });
+  await service.verifyReceipt(later.receiptId);
+
+  const { bundle, answer } = pending.get(earlier.receiptId);
+  pending.clear();
+  const data = JSON.parse(new TextDecoder().decode(bundle));
+  const cited = citeReceiptBundle(data, image.bytes, bundle);
+  assert.equal(cited.report.receiptId, earlier.receiptId);
+  assert.deepEqual(cited.answer, answer);
+  assert.equal(data.receipt.query, 'refunds OR shipping');
+  assert.equal(data.receipt.returned.length, 2);
 });
