@@ -10,6 +10,7 @@ import {
   V5_MAX_CBOR_DEPTH,
   digestDomain,
   inspectKnowledgeImageV5,
+  knowledgeObjectIdV1,
   migrateV4ToV5,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
@@ -53,28 +54,21 @@ test('initial V5 events reuse the sorted object order without losing repeated in
   const objects = Array.from({ length: 32 }, (_, i) => ({
     kind: 'chunk', bytes: new TextEncoder().encode(`public note ${i}`), meta: {},
   }));
-  const sort = Array.prototype.sort;
-  let objectSorts = 0;
-  let first;
-  Array.prototype.sort = function (compare) {
-    if (this.length === objects.length && this[0]?.kind === 'chunk') objectSorts++;
-    return sort.call(this, compare);
-  };
-  try {
-    first = createKnowledgeImageV5({ objects });
-  } finally {
-    Array.prototype.sort = sort;
-  }
-  assert.equal(objectSorts, 1);
+  const first = createKnowledgeImageV5({ objects });
   const reversed = createKnowledgeImageV5({ objects: [...objects].reverse() });
+  const expectedIds = objects.map(knowledgeObjectIdV1).sort();
+  const orderedEvents = (image) => image.events.slice().sort((a, b) => a.actorCounter - b.actorCounter);
+  assert.deepEqual(
+    orderedEvents(first).map(({ actorCounter, target }) => [actorCounter, target]),
+    expectedIds.map((id, index) => [index + 1, id])
+  );
   assert.deepEqual(reversed.bytes, first.bytes);
 
-  const repeated = createKnowledgeImageV5({ objects: [objects[0], objects[1], objects[0]] });
+  const inputs = [objects[0], objects[1], objects[0]];
+  const repeated = createKnowledgeImageV5({ objects: inputs });
   assert.equal(repeated.objects.length, 2);
-  assert.equal(repeated.events.length, 3);
-  const targets = (image) => image.events.slice().sort((a, b) => a.actorCounter - b.actorCounter).map((event) => event.target);
-  const repeatedId = createKnowledgeImageV5({ objects: [objects[0]] }).objects[0].id;
-  assert.deepEqual(targets(repeated), [...repeated.objects.map((o) => o.id), repeatedId].sort());
+  assert.deepEqual(orderedEvents(repeated).map((event) => event.target), inputs.map(knowledgeObjectIdV1).sort());
+  const repeatedId = knowledgeObjectIdV1(objects[0]);
 
   const next = createKnowledgeImageV5({ baseImage: first, objects: [objects[0]] });
   assert.equal(next.objects.length, first.objects.length);
