@@ -588,9 +588,23 @@ test('OpenAPI builds reject unsupported inputs without overwriting a pack', (t) 
   );
   runCli(['build'], cwd);
   const bytes = readFileSync(output);
+  // A malformed second operation must not publish just the valid first one.
+  const withGet = (get) =>
+    JSON.stringify({
+      openapi: '3.0.3',
+      paths: { '/ok': { get: {} }, '/bad': { get } },
+    });
   for (const input of [
     'not JSON',
     Buffer.from([0xff]),
+    '[]',
+    JSON.stringify({ openapi: '3.0.3', paths: [] }),
+    JSON.stringify({ openapi: '3.0.3', paths: { '/': [] } }),
+    withGet([]),
+    withGet({ tags: { 0: 'tag' } }),
+    withGet({ tags: ['good', []] }),
+    withGet({ responses: [] }),
+    withGet({ responses: { 200: [] } }),
     JSON.stringify({ swagger: '2.0', paths: {} }),
     JSON.stringify({ openapi: '3.0.3', paths: {} }),
     JSON.stringify({ openapi: '3.0.3', paths: { '/': { get: null } } }),
