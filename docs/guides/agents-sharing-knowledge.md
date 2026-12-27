@@ -173,6 +173,11 @@ public endpoint list from Hub and does not download a pack. A
 [capsule](../../spec/KIP-0029-exchange-capsule-v1.md) can name a few objects
 from a verified image. It does not mount a store or adopt the image.
 
+For a team with an editor and a release reader, try the
+[receive presets and offline handoffs](../../examples/team-receive/README.md).
+The reader checks a separately reviewed query receipt before promoting
+a cached image to a store.
+
 The host adapter is
 [`@knolo/exchange`](../../packages/exchange/README.md). Sync between replicas
 that already share history stays on the V5 sync coordinator. The in-memory
