@@ -5,7 +5,15 @@ Image and starts the existing read-only `knolo-mcp` server as one process.
 It is a builder and a launcher. It does not proxy JSON-RPC, and it does not
 call a model.
 
-npm `latest` is `@knolo/box@0.1.4` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
+npm `latest` is `@knolo/box@0.1.4` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command.
+
+Box in this tree requires `@knolo/core` 6.2.6 or later in the 6.x line.
+If even `knolo-box --help` fails to import `matchKnowledgePublishSecretsV5`,
+check `npm ls @knolo/core` in the installed project. With published Box
+0.1.4, update the Core version resolved for Box and save the new lockfile.
+The workspace build uses its local Core and can hide an older installation.
+
+From this repository, after the workspace build:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build

@@ -41,7 +41,7 @@
     "prepublishOnly": "npm test"
   },
   "dependencies": {
-    "@knolo/core": "^6.2.1",
+    "@knolo/core": "^6.2.6",
     "@knolo/mcp": "^0.2.3",
     "typescript": "^5.5.0"
   },
