@@ -10,6 +10,11 @@ on:
       - 'packages/zed-extension/**'
       - '.github/workflows/zed-extension.yml'
 
+# A new push to a pull request replaces its older run. Branch pushes all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   wasm:
     runs-on: ubuntu-latest
