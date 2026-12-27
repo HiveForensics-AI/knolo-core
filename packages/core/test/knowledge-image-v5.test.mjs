@@ -49,6 +49,39 @@ test('V4 claims and agents migrate as traceable JSON objects', async () => {
   assert.equal(migration.receipt.stateRoot, 'sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059');
 });
 
+test('initial V5 events reuse the sorted object order without losing repeated inputs', () => {
+  const objects = Array.from({ length: 32 }, (_, i) => ({
+    kind: 'chunk', bytes: new TextEncoder().encode(`public note ${i}`), meta: {},
+  }));
+  const sort = Array.prototype.sort;
+  let objectSorts = 0;
+  let first;
+  Array.prototype.sort = function (compare) {
+    if (this.length === objects.length && this[0]?.kind === 'chunk') objectSorts++;
+    return sort.call(this, compare);
+  };
+  try {
+    first = createKnowledgeImageV5({ objects });
+  } finally {
+    Array.prototype.sort = sort;
+  }
+  assert.equal(objectSorts, 1);
+  const reversed = createKnowledgeImageV5({ objects: [...objects].reverse() });
+  assert.deepEqual(reversed.bytes, first.bytes);
+
+  const repeated = createKnowledgeImageV5({ objects: [objects[0], objects[1], objects[0]] });
+  assert.equal(repeated.objects.length, 2);
+  assert.equal(repeated.events.length, 3);
+  const targets = (image) => image.events.slice().sort((a, b) => a.actorCounter - b.actorCounter).map((event) => event.target);
+  const repeatedId = createKnowledgeImageV5({ objects: [objects[0]] }).objects[0].id;
+  assert.deepEqual(targets(repeated), [...repeated.objects.map((o) => o.id), repeatedId].sort());
+
+  const next = createKnowledgeImageV5({ baseImage: first, objects: [objects[0]] });
+  assert.equal(next.objects.length, first.objects.length);
+  assert.equal(next.events.length, first.events.length + 1);
+  assert.equal(next.events.find((e) => e.parents.includes(first.commitDigest)).target, repeatedId);
+});
+
 test('V5 canonical CBOR and state roots are deterministic', () => {
   const value = canonicalCbor({ b: 'x', a: 1 });
   assert.equal(hex(value), 'a261610161626178');

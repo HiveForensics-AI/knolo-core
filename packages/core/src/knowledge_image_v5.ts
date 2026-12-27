@@ -302,9 +302,11 @@ export function createKnowledgeImageV5(
   );
   const objectSegmentDigest = digestDomain('segment', objectPayload);
   const objectIds = objects.map((object) => object.id);
-  const transactionObjects = [...newObjects].sort((a, b) =>
-    a.id.localeCompare(b.id)
-  );
+  // Default events include repeated inputs, but never inherited objects.
+  const transactionObjects =
+    !base && objects.length === newObjects.length
+      ? objects
+      : [...newObjects].sort((a, b) => a.id.localeCompare(b.id));
   const transactionObjectIds = base
     ? transactionObjects.map((object) => object.id)
     : objectIds;
