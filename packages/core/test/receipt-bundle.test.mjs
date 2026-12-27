@@ -9,6 +9,7 @@ import {
   buildPack,
   canonicalCbor,
   createKnowledgeImageV5,
+  createKnoloReceiptVerifierV1,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   mountPackFromBuffer,
@@ -271,6 +272,60 @@ function matches(
   }
   return true;
 }
+
+test('a reusable verifier owns its bytes and checks every receipt again', () => {
+  const image = imageWith('billing note');
+  const framed = Buffer.concat([Buffer.of(0), image.bytes, Buffer.of(1)]);
+  const verify = createKnoloReceiptVerifierV1(framed.subarray(1, -1));
+  framed.fill(0);
+  const full = queryBundle(image);
+  const hidden = redact(full);
+  const evidence = evidenceBundle(image);
+  for (const bundle of [full, hidden, evidence]) {
+    assert.deepEqual(
+      verify(bundle),
+      verifyKnoloReceiptBundleV1(bundle, image.bytes)
+    );
+  }
+  const changed = structuredClone(hidden);
+  changed.receipt.returned[0].end += 100;
+  assert.throws(() => verify(changed), /evidence range/);
+  assert.throws(
+    () => verify({ ...hidden, principal: 'other' }),
+    /authorization/
+  );
+  assert.throws(
+    () => verify({ ...hidden, policy: { ...policy, rules: [] } }),
+    /policy root/
+  );
+  assert.throws(
+    () => verify(queryBundle(imageWith('billing v2'))),
+    /byte digest/
+  );
+  changed.receipt.returned[0].end -= 100;
+  changed.receipt.queryResult.resultRoot = 'sha256-' + '0'.repeat(64);
+  assert.throws(() => verify(changed), /query result/);
+  assert.deepEqual(verify(full), verifyKnoloReceiptBundleV1(full, image.bytes));
+});
+
+test('a prepared image keeps bundle and digest errors ahead of image parsing', () => {
+  const verify = createKnoloReceiptVerifierV1(Uint8Array.of(1));
+  const bundle = queryBundle(imageWith('billing note'));
+  for (const input of [null, bundle]) {
+    assert.throws(
+      () => verify(input),
+      (error) => {
+        assert.throws(
+          () => verifyKnoloReceiptBundleV1(input, Uint8Array.of(1)),
+          {
+            message: error.message,
+          }
+        );
+        return true;
+      }
+    );
+  }
+});
 
 test('a query bundle verifies on image bytes alone', () => {
   const image = imageWith('billing note');
