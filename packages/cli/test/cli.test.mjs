@@ -824,6 +824,40 @@ test('hub registry configuration honors overrides and development defaults', asy
     () => normalizeRegistryUrl('https://example.test/api'),
     /origin without a path/
   );
+  assert.throws(
+    () => normalizeRegistryUrl('https://example.test/\r\n'),
+    /control characters or backslashes/
+  );
+  assert.throws(
+    () => normalizeRegistryUrl('https://example.test\\evil'),
+    /control characters or backslashes/
+  );
+  const inheritedEnv = Object.create({
+    KNOLO_HUB_URL: 'https://evil.example',
+    NODE_ENV: 'development',
+  });
+  assert.equal(resolveRegistryUrl({ env: inheritedEnv }), 'https://hub.knolo.dev');
+  for (const badSeg of ['..', '.', '%2e%2e', '%2E', 'a/b', 'a\\b', 'a?b', '']) {
+    assert.throws(
+      () => registryApiUrl('https://example.test', ['packs', badSeg]),
+      /path segment is invalid/
+    );
+  }
+  const sparseSegs = ['packs'];
+  sparseSegs.length = 2;
+  assert.throws(
+    () => registryApiUrl('https://example.test', sparseSegs),
+    /must not be sparse/
+  );
+  const protoParams = JSON.parse('{"q":"ok","__proto__":{"polluted":true}}');
+  assert.throws(
+    () => registryApiUrl('https://example.test', ['packs'], protoParams),
+    /searchParams must be a plain object/
+  );
+  assert.throws(
+    () => registryApiUrl('https://example.test', ['packs'], { bad: {} }),
+    /primitive value/
+  );
 });
 
 test('hub http client preserves structured errors', async () => {

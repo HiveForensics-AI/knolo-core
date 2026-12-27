@@ -76,8 +76,10 @@ export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   const memories = new Map<string, MemoryEngramV1>();
   const tombstones = new Set<string>();
-  const pendingLabels = new Map<string, Set<string>>();
-  const pendingLinks = new Map<string, Map<string, MemoryLinkV1>>();
+  // Labels and links from their own ops. Keep them after the memory exists:
+  // merged logs can repeat its remember op, which rebuilds the memory.
+  const addedLabels = new Map<string, Set<string>>();
+  const addedLinks = new Map<string, Map<string, MemoryLinkV1>>();
 
   for (const op of [...log.ops].sort(compareMemoryOps)) {
     if (op.op === 'remember') {
@@ -89,31 +91,36 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
       });
       const mergedLabels = mergeLabels(
         memory.labels,
-        pendingLabels.get(memory.id)
+        addedLabels.get(memory.id)
       );
-      const mergedLinks = mergeLinks(memory.id, memory.links, pendingLinks.get(memory.id));
+      const mergedLinks = mergeLinks(
+        memory.id,
+        memory.links,
+        addedLinks.get(memory.id)
+      );
 
       memories.set(memory.id, {
         ...memory,
         labels: mergedLabels,
         links: mergedLinks,
       });
-      pendingLabels.delete(memory.id);
-      pendingLinks.delete(memory.id);
       continue;
     }
 
     if (op.op === 'forget') {
       memories.delete(op.id);
       tombstones.add(op.id);
-      pendingLabels.delete(op.id);
-      pendingLinks.delete(op.id);
+      addedLabels.delete(op.id);
+      addedLinks.delete(op.id);
       continue;
     }
 
     if (op.op === 'label') {
       if (tombstones.has(op.id)) continue;
       const labels = validateMemoryLabelsInCodeUnitOrder(op.labels);
+      const added = addedLabels.get(op.id) ?? new Set<string>();
+      for (const label of labels) added.add(label);
+      addedLabels.set(op.id, added);
       const memory = memories.get(op.id);
       if (memory) {
         memories.set(op.id, {
@@ -123,26 +130,21 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
             ...labels,
           ]),
         });
-      } else if (labels.length > 0) {
-        const pending = pendingLabels.get(op.id) ?? new Set<string>();
-        for (const label of labels) pending.add(label);
-        pendingLabels.set(op.id, pending);
       }
       continue;
     }
 
     if (tombstones.has(op.from)) continue;
     const link = createLink(op);
+    const added = addedLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
+    added.set(link.id, link);
+    addedLinks.set(op.from, added);
     const memory = memories.get(op.from);
     if (memory) {
       memories.set(op.from, {
         ...memory,
         links: mergeLinks(memory.id, memory.links, new Map([[link.id, link]])),
       });
-    } else {
-      const pending = pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
-      pending.set(link.id, link);
-      pendingLinks.set(op.from, pending);
     }
   }
 
@@ -156,55 +158,133 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
 }
 
 function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
+  const ops: MemoryOpV1[] = [];
+  for (let i = 0; i < log.ops.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(log.ops, i)) {
+      throw new Error('Invalid MemoryOp payload');
+    }
+    ops.push(normalizeMemoryOp(log.ops[i]));
+  }
   return {
     version: 1,
-    ops: [...log.ops].sort(compareMemoryOps).map((op) => normalizeMemoryOp(op)),
+    ops: ops.sort(compareMemoryOps),
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
-  if (op.op === 'remember') {
-    const memory = normalizeMemoryInput(op.memory, {
-      actor: op.actor,
-      ts: op.ts,
-    });
+  if (!isPlainObject(op)) {
+    throw new Error('Invalid MemoryOp payload');
+  }
+
+  const record = op as Record<string, unknown>;
+  const opKind = ownField(record, 'op');
+  const rawTs = ownField(record, 'ts') as number;
+  const rawActor = ownField(record, 'actor') as string;
+
+  if (opKind === 'remember') {
+    const memory = normalizeMemoryInput(
+      ownField(record, 'memory') as MemoryEngramV1,
+      {
+        actor: rawActor,
+        ts: rawTs,
+      }
+    );
     return {
       op: 'remember',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
+      ts: normalizeMemoryTimestamp(rawTs),
+      actor: normalizeMemoryActor(rawActor),
       // normalizeMemoryInput() validates labels in host-locale order.
       memory: { ...memory, labels: [...memory.labels].sort(compareCodeUnits) },
     };
   }
 
-  if (op.op === 'forget') {
+  if (opKind === 'forget') {
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const id = ownField(record, 'id');
+    if (typeof id !== 'string') {
+      throw new Error('Memory id must be a string.');
+    }
     return {
       op: 'forget',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
-      id: String(op.id),
+      ts,
+      actor,
+      id,
     };
   }
 
-  if (op.op === 'label') {
+  if (opKind === 'label') {
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const id = ownField(record, 'id');
+    if (typeof id !== 'string') {
+      throw new Error('Memory id must be a string.');
+    }
     return {
       op: 'label',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
-      id: String(op.id),
-      labels: validateMemoryLabelsInCodeUnitOrder(op.labels),
+      ts,
+      actor,
+      id,
+      labels: validateMemoryLabelsInCodeUnitOrder(
+        ownField(record, 'labels') as Parameters<
+          typeof validateMemoryLabelsInHostOrder
+        >[0]
+      ),
     };
   }
 
-  return {
-    op: 'link',
-    ts: normalizeMemoryTimestamp(op.ts),
-    actor: normalizeMemoryActor(op.actor),
-    from: String(op.from),
-    to: String(op.to),
-    relation: normalizeMemoryKind(op.relation),
-    confidence: op.confidence === undefined ? undefined : clamp01(op.confidence),
-  };
+  if (opKind === 'link') {
+    const ts = normalizeMemoryTimestamp(rawTs);
+    const actor = normalizeMemoryActor(rawActor);
+    if (!actor) {
+      throw new Error('Memory actor must be a non-empty string.');
+    }
+    const from = ownField(record, 'from');
+    const to = ownField(record, 'to');
+    if (typeof from !== 'string' || typeof to !== 'string') {
+      throw new Error('Memory link endpoints must be strings.');
+    }
+    const relation = normalizeMemoryKind(ownField(record, 'relation') as string);
+    if (!relation) {
+      throw new Error('Memory link relation must be a non-empty string.');
+    }
+    const rawConfidence = ownField(record, 'confidence');
+    let confidence: number | undefined;
+    if (rawConfidence !== undefined) {
+      if (typeof rawConfidence !== 'number' || !Number.isFinite(rawConfidence)) {
+        throw new Error('Memory link confidence must be a finite number.');
+      }
+      const clamped = clamp01(rawConfidence);
+      confidence = clamped === 0 ? 0 : clamped;
+    }
+    return {
+      op: 'link',
+      ts,
+      actor,
+      from,
+      to,
+      relation,
+      confidence,
+    };
+  }
+
+  throw new Error('Invalid MemoryOp payload');
 }
 
 // Order by UTF-16 code units, the same order as Array.prototype.sort() with no
@@ -284,19 +364,10 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
     ].join('|');
   }
 
-  return [
-    'link',
-    op.from,
-    op.to,
-    op.relation,
-    op.confidence ?? '',
-  ].join('|');
+  return ['link', op.from, op.to, op.relation, op.confidence ?? ''].join('|');
 }
 
-function mergeLabels(
-  labels: string[],
-  pending?: Set<string>
-): string[] {
+function mergeLabels(labels: string[], pending?: Set<string>): string[] {
   if (!pending || pending.size === 0) return [...labels].sort(compareCodeUnits);
   return validateMemoryLabelsInCodeUnitOrder([...labels, ...pending]);
 }
@@ -306,7 +377,9 @@ function mergeLinks(
   links: MemoryLinkV1[],
   pending?: Map<string, MemoryLinkV1>
 ): MemoryLinkV1[] {
-  const map = new Map<string, MemoryLinkV1>(links.map((link) => [link.id, link]));
+  const map = new Map<string, MemoryLinkV1>(
+    links.map((link) => [link.id, link])
+  );
   if (pending) {
     for (const [id, link] of pending) {
       if (link.from === fromId) {
@@ -337,7 +410,8 @@ function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  if (value < 0) return 0;
+  // <= so that -0 also becomes a real 0.
+  if (value <= 0) return 0;
   if (value > 1) return 1;
   return value;
 }

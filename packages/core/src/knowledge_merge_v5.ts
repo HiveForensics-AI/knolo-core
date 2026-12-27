@@ -80,8 +80,8 @@ export function planKnowledgeSyncMergeV5(
   const remote = createKnowledgeSyncSummaryV1(remoteImage, remoteKeyringRoot);
   const ancestor = createKnowledgeSyncSummaryV1(ancestorImage, ancestorKeyringRoot);
   if (local.commitDigest === remote.commitDigest || local.stateRoot === remote.stateRoot) throw new Error('V5 merge planning requires divergent images.');
-  if (!local.parents.includes(ancestor.commitDigest) || !remote.parents.includes(ancestor.commitDigest) || local.sequence <= ancestor.sequence || remote.sequence <= ancestor.sequence) throw new Error('V5 merge planning requires both images to directly descend from the supplied ancestor.');
-  if (local.keyringRoot !== remote.keyringRoot || local.keyringRoot !== ancestor.keyringRoot) throw new Error('V5 merge planning requires matching keyring roots.');
+  if (!local.parents.includes(ancestor.commitDigest) || !remote.parents.includes(ancestor.commitDigest) || local.sequence <= ancestor.sequence || remote.sequence <= ancestor.sequence) throw new Error(`V5 merge planning requires both images to directly descend from the supplied ancestor. ${descentProblem(local, remote, ancestor)}`);
+  if (local.keyringRoot !== remote.keyringRoot || local.keyringRoot !== ancestor.keyringRoot) throw new Error('V5 merge planning requires matching keyring roots. Pass the same keyring root for the local, the remote and the ancestor image, or none.');
 
   const ancestorObjectIds = new Set(ancestorImage.objects.map((object) => object.id));
   const ancestorEventIds = new Set(ancestorImage.events.map((event) => event.id));
@@ -127,7 +127,12 @@ export function verifyKnowledgeMergePlanV5(plan: KnowledgeMergePlanV1): void {
   validateIds(plan.localOnlyEventIds);
   validateIds(plan.remoteOnlyEventIds);
   for (const conflict of plan.conflicts) {
-    if (!['event-target', 'commit-field', 'view'].includes(conflict.kind) || !conflict.key || !conflict.local.length || !conflict.remote.length || (conflict.ancestor !== null && !isDigest(conflict.ancestor))) throw new Error('Malformed V5 merge conflict.');
+    const validSides =
+      conflict.kind === 'view'
+        ? (conflict.local.length > 0 && conflict.remote.length > 0) ||
+          (conflict.ancestor !== null && (conflict.local.length > 0) !== (conflict.remote.length > 0))
+        : conflict.local.length > 0 && conflict.remote.length > 0;
+    if (!['event-target', 'commit-field', 'view'].includes(conflict.kind) || !conflict.key || !validSides || (conflict.ancestor !== null && !isDigest(conflict.ancestor))) throw new Error('Malformed V5 merge conflict.');
     validateIds(conflict.local);
     validateIds(conflict.remote);
   }
@@ -152,7 +157,7 @@ export function applyKnowledgeSyncMergeV5(
   const ancestorImage = normalizeImage(ancestorInput);
   verifyKnowledgeMergePlanV5(options.plan);
   const expectedPlan = planKnowledgeSyncMergeV5(localImage, remoteImage, ancestorImage, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
-  if (expectedPlan.planRoot !== options.plan.planRoot) throw new Error('V5 merge plan does not match the supplied images.');
+  if (expectedPlan.planRoot !== options.plan.planRoot) throw new Error(`V5 merge plan does not match the supplied images. ${planMismatch(options, expectedPlan)}`);
   const resolution = normalizeResolution(options.plan, options.resolution);
   if (!options.authorize(options.plan, resolution)) throw new Error('V5 merge authorization rejected.');
 
@@ -223,14 +228,18 @@ function commitFieldConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5,
   });
 }
 
+function ownView(views: Record<string, Digest>, key: string): Digest | undefined {
+  return Object.prototype.hasOwnProperty.call(views, key) ? views[key] : undefined;
+}
+
 function viewConflicts(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5): KnowledgeMergeConflictV1[] {
   const keys = [...new Set([...Object.keys(ancestor.commit.views), ...Object.keys(local.commit.views), ...Object.keys(remote.commit.views)])].sort(compareUtf8);
   return keys.flatMap((key) => {
     const base = ownView(ancestor.commit.views, key);
     const left = ownView(local.commit.views, key);
     const right = ownView(remote.commit.views, key);
-    if (left === undefined || right === undefined || left === base || right === base || left === right) return [];
-    return [{ kind: 'view' as const, key, ancestor: base ?? null, local: [left], remote: [right] }];
+    if (left === base || right === base || left === right) return [];
+    return [{ kind: 'view' as const, key, ancestor: base ?? null, local: left === undefined ? [] : [left], remote: right === undefined ? [] : [right] }];
   });
 }
 
@@ -246,16 +255,54 @@ function groupEventIds(image: KnowledgeImageV5, ancestorEventIds: Set<Digest>): 
   return grouped;
 }
 
+/** A merge joins the first commit of each side after the ancestor. */
+function descentProblem(local: KnowledgeSyncSummaryV1, remote: KnowledgeSyncSummaryV1, ancestor: KnowledgeSyncSummaryV1): string {
+  for (const [name, side] of [['local', local], ['remote', remote]] as const) {
+    if (side.commitDigest === ancestor.commitDigest) return `The ${name} image is the ancestor itself, so there is nothing to merge.`;
+    if (!side.parents.includes(ancestor.commitDigest)) return `The ancestor is not a parent of the ${name} image. Only the first commit of each side after the ancestor can be merged.`;
+    if (side.sequence <= ancestor.sequence) return `The sequence of the ${name} image is not above the one of the ancestor.`;
+  }
+  return '';
+}
+
+/** What has changed since the plan was made. The plan is read again for that, so this is guarded. */
+function planMismatch(options: KnowledgeMergeApplyOptionsV1, expected: KnowledgeMergePlanV1): string {
+  try {
+    const plan = options.plan;
+    for (const side of ['ancestor', 'local', 'remote'] as const) {
+      if (plan[side].commitDigest !== expected[side].commitDigest) return `The ${side} image is not the one that was planned: make a new plan.`;
+      if (plan[side].keyringRoot !== expected[side].keyringRoot) return `The ${side} keyring root is not the one that was planned.`;
+    }
+  } catch {
+    // The plan cannot be read again.
+  }
+  return 'Make a new plan with planKnowledgeSyncMergeV5().';
+}
+
 function normalizeResolution(plan: KnowledgeMergePlanV1, resolution: KnowledgeMergeResolutionV1): KnowledgeMergeResolutionV1 {
-  if (!resolution || !Array.isArray(resolution.decisions)) throw new Error('Malformed V5 merge resolution.');
-  const expected = new Set(plan.conflicts.map((conflict) => `${conflict.kind}\0${conflict.key}`));
+  if (!resolution || !Array.isArray(resolution.decisions)) throw new Error('Malformed V5 merge resolution. decisions must be an array.');
+  const keys = plan.conflicts.map((conflict) => `${conflict.kind}\0${conflict.key}`);
+  const expected = new Set(keys);
   const seen = new Set<string>();
+  let index = 0;
   for (const decision of resolution.decisions) {
     const key = `${decision?.kind}\0${decision?.key}`;
-    if (!expected.has(key) || seen.has(key) || (decision.choice !== 'local' && decision.choice !== 'remote')) throw new Error('V5 merge resolution must decide every conflict exactly once.');
+    const reason = !expected.has(key)
+      ? 'is not about a conflict of the plan. Take kind and key from plan.conflicts.'
+      : seen.has(key)
+        ? 'is about the same conflict as an earlier decision.'
+        : decision.choice !== 'local' && decision.choice !== 'remote'
+          ? 'must have the choice "local" or "remote".'
+          : undefined;
+    if (reason !== undefined) throw new Error(`V5 merge resolution must decide every conflict exactly once. decisions[${index}] ${reason}`);
     seen.add(key);
+    index += 1;
   }
-  if (seen.size !== expected.size) throw new Error('V5 merge resolution has unresolved conflicts.');
+  if (seen.size !== expected.size) {
+    const missing = expected.size - seen.size;
+    const first = keys.findIndex((key) => !seen.has(key));
+    throw new Error(`V5 merge resolution has unresolved conflicts. ${missing} of ${expected.size} ${missing === 1 ? 'has' : 'have'} no decision, the first is plan.conflicts[${first}] with the kind "${keys[first].split('\0')[0]}".`);
+  }
   return { decisions: [...resolution.decisions].sort((left, right) => compareUtf8(`${left.kind}\0${left.key}`, `${right.kind}\0${right.key}`)).map((decision) => ({ ...decision })) };
 }
 
@@ -276,12 +323,11 @@ function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancesto
     const localValue = ownView(local.commit.views, key);
     const remoteValue = ownView(remote.commit.views, key);
     const ancestorValue = ownView(ancestor.commit.views, key);
-    let selected = localValue;
-    if (localValue === undefined) selected = remoteValue;
-    else if (remoteValue === undefined) selected = localValue;
+    let selected: Digest | undefined;
+    if (localValue === remoteValue) selected = localValue;
     else if (localValue === ancestorValue) selected = remoteValue;
-    else if (remoteValue === ancestorValue || localValue === remoteValue) selected = localValue;
-    else if (decisions.get(`view\0${key}`) === 'remote') selected = remoteValue;
+    else if (remoteValue === ancestorValue) selected = localValue;
+    else selected = decisions.get(`view\0${key}`) === 'remote' ? remoteValue : localValue;
     if (selected !== undefined) {
       Object.defineProperty(views, key, {
         configurable: true,
@@ -292,10 +338,6 @@ function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancesto
     }
   }
   return views;
-}
-
-function ownView(views: Record<string, Digest>, key: string): Digest | undefined {
-  return Object.prototype.hasOwnProperty.call(views, key) ? views[key] : undefined;
 }
 
 function onlyIds(ids: Digest[], excluded: Set<Digest>): Digest[] { return [...new Set(ids.filter((id) => !excluded.has(id)))].sort(compareUtf8); }

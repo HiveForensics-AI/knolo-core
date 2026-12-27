@@ -1,7 +1,7 @@
 # Knolo Cursor plugin
 
 This plugin loads the Knolo skill and registers the published Knolo MCP
-server. `@knolo/mcp@0.2.5` is the npm release. The server is stdio. It does
+server. `@knolo/mcp@0.2.6` is the npm release. The server is stdio. It does
 not listen on a port.
 
 Set `KNOLO_MCP_CONFIG` to an absolute `knolo-mcp.json` before Cursor starts

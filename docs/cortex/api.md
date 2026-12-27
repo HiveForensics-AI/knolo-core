@@ -152,7 +152,7 @@ Each digest is `sha256-` plus the lowercase hex SHA-256 of canonical JSON. Objec
 2. The supplied question matches the trace question after whitespace is collapsed. The CLI and MCP default to the trace question.
 3. The mounted image identity matches the trace: `kind`, `stateRoot`, `commitDigest`, and `knowledgeRoot`.
 4. A trace with KAR references has a graph.
-5. Each round replays with the trace policy: the same hit ids in the same order and the same receipt. Each selected id is in that replayed round.
+5. Each round replays with the trace policy: the same hit ids in the same order and the same receipt. A V4 `replayHash` also passes in the form that core 6.2.6 and earlier wrote. Each selected id is in that replayed round.
 6. Each selected evidence item matches its replayed hit: excerpt, source, `sourceDigest`, and score.
 7. Each KAR reference matches a fresh evaluation: status, `karRoot`, `evidenceSetRoot`, and plan digest.
 
