@@ -294,6 +294,32 @@ test('fanout limits reject extra phrase references per term', () => {
   assertSameStreams(reconstructed, streams);
 });
 
+test('independent pairs pay for wider references at phrase index 128', () => {
+  // Each block contains the same 129 pairs, with a gap between pairs.
+  // The final pair saves 17 bytes at a one-byte index but only 15 at two.
+  const streams = Array.from({ length: 258 }, (_, i) => ({
+    termId: i + 1,
+    term: `t${i + 1}`,
+    documents: Array.from({ length: 8 }, (_, blockId) => ({
+      blockId,
+      positions: [128 + i + Math.floor(i / 2)],
+    })),
+  }));
+  const ordinals = new Map(streams.map(({ termId }, i) => [termId, i]));
+  const { parameters } = resolveVqfPhraseOptions({ profile: 'balanced' });
+  const result = factorLexicalPhrases(streams, parameters, ordinals);
+  assert.equal(result.phrases.length, 128);
+  assert.deepEqual(result.phrases[127].termIds, [255, 256]);
+  assert.deepEqual(result.literals.slice(-2), streams.slice(-2));
+
+  const relaxed = factorLexicalPhrases(
+    streams,
+    { ...parameters, minPhraseGainBytes: 15 },
+    ordinals
+  );
+  assert.deepEqual(relaxed.phrases[128].termIds, [257, 258]);
+});
+
 test('unprofitable factoring stays on the unfactored fast encoding', () => {
   const streams = [
     {

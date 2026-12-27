@@ -516,64 +516,73 @@ export function factorLexicalPhrases(
   const references = new Map<number, VqfPhraseReference[]>();
   const covered = new Map<number, Set<number>>();
   const selected: VqfSelectedPhrase[] = [];
-  const fanout = new Map<number, number>();
-
+  // Only the gain changes. Scan in tie-break order so the first maximum wins.
+  candidates.sort((left, right) => {
+    if (left.termIds.length !== right.termIds.length)
+      return right.termIds.length - left.termIds.length;
+    return (
+      compareOrdinals(left.termOrdinals, right.termOrdinals) ||
+      phraseKey(left.termIds).localeCompare(phraseKey(right.termIds))
+    );
+  });
   const ranked = candidates.map((candidate) => ({
     candidate,
     occurrences: candidate.occurrences,
     gain: 0,
   }));
 
-  while (ranked.length > 0) {
-    for (const entry of ranked) {
-      entry.occurrences = nonOverlappingOccurrences(
-        entry.candidate.occurrences,
-        entry.candidate.termIds.length,
-        covered
-      );
-      entry.gain = candidateGain(
-        literals,
-        references,
-        entry.candidate,
-        entry.occurrences,
-        selected.length
-      );
-    }
-    ranked.sort((left, right) => {
-      if (left.gain !== right.gain) return right.gain - left.gain;
-      if (left.candidate.termIds.length !== right.candidate.termIds.length) {
-        return right.candidate.termIds.length - left.candidate.termIds.length;
-      }
-      const ordinals = compareOrdinals(
-        left.candidate.termOrdinals,
-        right.candidate.termOrdinals
-      );
-      if (ordinals !== 0) return ordinals;
-      return phraseKey(left.candidate.termIds).localeCompare(
-        phraseKey(right.candidate.termIds)
-      );
-    });
-    const next = ranked.shift();
-    if (!next) break;
-    if (next.occurrences.length < parameters.minPhraseFrequency) continue;
-    if (next.gain < parameters.minPhraseGainBytes) continue;
-    const terms = uniqueTermIds(next.candidate.termIds);
-    if (
-      terms.some(
-        (termId) =>
-          (fanout.get(termId) ?? 0) + 1 > parameters.maxPhraseFanoutPerTerm
-      )
-    ) {
-      continue;
-    }
+  const remaining = new Set(ranked);
+  while (remaining.size > 0) {
     const phraseIndex = selected.length;
+    // A wider phrase index changes the cost of every new reference.
+    const changedTerms =
+      phraseIndex > 0 && varintSize(phraseIndex - 1) === varintSize(phraseIndex)
+        ? new Set(selected[phraseIndex - 1].termIds)
+        : undefined;
+    let next: (typeof ranked)[number] | undefined;
+    for (const entry of remaining) {
+      const { termIds, occurrences } = entry.candidate;
+      // Each position has a single term. Only phrases sharing a term can
+      // overlap or see different literal postings and references.
+      if (!changedTerms || termIds.some((id) => changedTerms.has(id))) {
+        if (
+          termIds.some(
+            (id) =>
+              (references.get(id)?.length ?? 0) >=
+              parameters.maxPhraseFanoutPerTerm
+          )
+        ) {
+          remaining.delete(entry);
+          continue;
+        }
+        entry.occurrences = nonOverlappingOccurrences(
+          occurrences,
+          termIds.length,
+          covered
+        );
+        if (entry.occurrences.length < parameters.minPhraseFrequency) {
+          remaining.delete(entry);
+          continue;
+        }
+        entry.gain = candidateGain(
+          literals,
+          references,
+          entry.candidate,
+          entry.occurrences,
+          phraseIndex
+        );
+      }
+      if (!next || entry.gain > next.gain) next = entry;
+    }
+    if (!next || next.gain < parameters.minPhraseGainBytes) break;
+    remaining.delete(next);
+    const terms = uniqueTermIds(next.candidate.termIds);
     selected.push({
       termIds: next.candidate.termIds,
       termOrdinals: next.candidate.termOrdinals,
       documents: occurrencesAsDocuments(next.occurrences),
     });
     for (const termId of terms) {
-      fanout.set(termId, (fanout.get(termId) ?? 0) + 1);
       const refs = references.get(termId) ?? [];
       refs.push({
         phraseIndex,
