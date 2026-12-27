@@ -196,6 +196,33 @@ test('chunk paths must be relative for a box image', () => {
   );
 });
 
+test('publish findings distinguish chunks with the same path or no path', () => {
+  const built = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: ['first', 'second', 'third'].map((text, index) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {
+        scope: 'files',
+        ...(index < 2 ? { path: '../guide.md' } : {}),
+        objectId: 'not the image object ID',
+      },
+    })),
+  });
+  const report = check(built, { license: '' });
+  assert.equal(report.ok, false);
+  const [license, ...paths] = report.findings;
+  assert.equal(license.code, 'license');
+  assert.equal(Object.hasOwn(license, 'objectId'), false);
+  assert.deepEqual(
+    paths.map(({ code, path, objectId }) => [code, path, objectId]),
+    built.objects.map(({ id, meta }) => ['path', meta.path, id])
+  );
+  const allowed = check(built, { allowFindings: true });
+  assert.equal(allowed.ok, true);
+  assert.deepEqual(allowed.findings, paths);
+});
+
 test('a non-box image without a path can still pass', () => {
   const built = createKnowledgeImageV5({
     actor: 'knolo-migration',
@@ -234,10 +261,15 @@ test('reports secrets in structured V5 objects without their values', () => {
       meta: { notes: [assignment] },
     },
   ];
-  const report = check(createKnowledgeImageV5({ objects }));
+  const built = createKnowledgeImageV5({ objects });
+  const report = check(built);
   assert.equal(report.ok, false);
   assert.equal(report.chunks, 0);
   assert.equal(report.findings.length, objects.length + 1);
+  for (const finding of report.findings) {
+    assert.ok(built.objects.some((object) => object.id === finding.objectId));
+    assert.ok(finding.detail.endsWith(`object ${finding.objectId}`));
+  }
   for (const { kind } of objects) {
     const detail = new RegExp(
       `^matched env-secret in ${kind} object sha256-[0-9a-f]{64}$`

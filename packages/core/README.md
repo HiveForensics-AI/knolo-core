@@ -69,6 +69,11 @@ is the canonical VQF encoder; Rust and Python consume the shared compressed
 fixtures. VQF lexical postings and the optional query-index sidecar remain
 provisional and are not the default V5 serialization path.
 
+`checkKnowledgePublishV5` includes `objectId` on findings about a specific
+object. Match it to `image.objects` by `id` to locate a chunk even when its
+path is missing or shared by several chunks. License and private-scope
+findings apply to the image or scope and have no `objectId`.
+
 Composition and attestation are a separate entry, `@knolo/core/composition`.
 A composition record cites images, packs, KAR sidecars, Domain Packs, bounded
 excerpts, and nested records. It does not change `stateRoot` or `KARRoot`, and
