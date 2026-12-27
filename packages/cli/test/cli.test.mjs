@@ -3137,6 +3137,126 @@ test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   );
 });
 
+function jsonLinesFixture(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-jsonl-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  return cwd;
+}
+
+test('direct mode builds the same searchable pack from JSON Lines and an array', (t) => {
+  const cwd = jsonLinesFixture(t);
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, [cliPath, ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const docs = [
+    { id: 'z', text: 'Store the spare cable here.' },
+    {
+      id: 'a',
+      heading: '工房',
+      namespace: 'tools',
+      text: 'Workshop 🧰\nFind the caliper in drawer two.',
+    },
+  ];
+  writeFileSync(path.join(cwd, 'docs.json'), JSON.stringify(docs));
+  const file = '工具 list.ndjson';
+  writeFileSync(
+    path.join(cwd, file),
+    '\uFEFF' + docs.map((doc) => JSON.stringify(doc)).join('\r\n')
+  );
+  writeFileSync(path.join(cwd, 'vectors.json'), '[[1,0],[0,1]]');
+  const options = ['--embeddings', 'vectors.json', '--model-id', 'fixture'];
+  run('docs.json', 'array.knolo', ...options);
+  run(file, '--jsonl', ...options);
+  assert.deepEqual(
+    readFileSync(path.join(cwd, 'knowledge.knolo')),
+    readFileSync(path.join(cwd, 'array.knolo'))
+  );
+  const result = run('query', 'caliper', '--pack', 'knowledge.knolo', '--json');
+  const [hit] = JSON.parse(result).hits;
+  assert.equal(hit.title, '工房');
+  assert.match(hit.snippet, /Workshop 🧰 Find the caliper/);
+});
+
+test('JSON Lines input requires explicit opt-in, including for .jsonl files', (t) => {
+  const cwd = jsonLinesFixture(t);
+  writeFileSync(path.join(cwd, 'rows.jsonl'), '{"text":"one"}\n');
+  const result = spawnSync(process.execPath, [cliPath, 'rows.jsonl'], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Input JSON must be an array/);
+  assert.equal(existsSync(path.join(cwd, 'knowledge.knolo')), false);
+});
+
+test('JSON Lines preserves UTF-8 and CRLF across read boundaries', async (t) => {
+  const { readJsonLines } = await import('../bin/json-lines.mjs');
+  const cwd = jsonLinesFixture(t);
+  const file = path.join(cwd, 'rows.jsonl');
+  const prefix = '{"text":"';
+  const first = 'a'.repeat(65535 - prefix.length) + '🧰';
+  const row = JSON.stringify({ text: first });
+  const padding = ' '.repeat(2 * 65536 - 1 - Buffer.byteLength(row));
+  writeFileSync(file, row + padding + '\r\n{"text":"next"}\n');
+  assert.deepEqual(await readJsonLines(file), [
+    { text: first },
+    { text: 'next' },
+  ]);
+});
+
+test('JSON Lines reports the bad record and leaves existing output alone', (t) => {
+  const cwd = jsonLinesFixture(t);
+  const out = path.join(cwd, 'existing.knolo');
+  writeFileSync(out, 'keep');
+  writeFileSync(
+    path.join(cwd, 'rows.jsonl'),
+    '{"text":"one"}\n{"text":"two"}\n{'
+  );
+  const result = spawnSync(
+    process.execPath,
+    [cliPath, 'rows.jsonl', 'existing.knolo', '--jsonl'],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /rows\.jsonl:3: expected one JSON document/);
+  assert.equal(readFileSync(out, 'utf8'), 'keep');
+});
+
+test('JSON Lines never silently drops a document or shifts vector positions', async (t) => {
+  const { readJsonLines } = await import('../bin/json-lines.mjs');
+  const cwd = jsonLinesFixture(t);
+  const file = path.join(cwd, 'rows.jsonl');
+  await assert.rejects(readJsonLines(file), { code: 'ENOENT' });
+  writeFileSync(file, '');
+  await assert.rejects(readJsonLines(file), /JSON Lines input is empty/);
+  for (const bad of [
+    '',
+    'null',
+    '[]',
+    '{"text":" "}',
+    '{"text":"two","id":2}',
+    '{"text":"two","heading":false}',
+    '{"text":"two","namespace":null}',
+    '\uFEFF{"text":"two"}',
+    Buffer.from([0xff]),
+  ]) {
+    writeFileSync(
+      file,
+      Buffer.concat([
+        Buffer.from('{"text":"one"}\n'),
+        Buffer.from(bad),
+        Buffer.from('\n{"text":"three"}\n'),
+      ])
+    );
+    await assert.rejects(readJsonLines(file), /rows\.jsonl:2:/);
+  }
+});
+
 test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
   writeFileSync(
