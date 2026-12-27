@@ -521,15 +521,20 @@ function findMount(config, receipt) {
 }
 
 function createBatchMountLookup(config) {
-  const mounts = Array.isArray(config?.mounts) ? config.mounts : [];
   const byId = new Map();
   const bySha256 = new Map();
-  for (const mount of mounts) {
-    if (!mount) continue;
-    // Like findMount, keep the first match for each key, including undefined.
-    const { id, sha256 } = mount;
-    if (!byId.has(id)) byId.set(id, mount);
-    if (!bySha256.has(sha256)) bySha256.set(sha256, mount);
+  try {
+    const mounts = config?.mounts;
+    if (!Array.isArray(mounts)) return () => null;
+    for (const mount of mounts) {
+      if (!mount) continue;
+      // Like findMount, keep the first match for each key, including undefined.
+      const { id, sha256 } = mount;
+      if (!byId.has(id)) byId.set(id, mount);
+      if (!bySha256.has(sha256)) bySha256.set(sha256, mount);
+    }
+  } catch {
+    throw new Error('Cannot read mounts from knolo-mcp.json. Nothing was written.');
   }
   return (receipt) =>
     byId.get(receipt.imageId) ?? bySha256.get(receipt.byteSha256) ?? null;

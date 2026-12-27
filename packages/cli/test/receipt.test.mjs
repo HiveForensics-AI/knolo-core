@@ -1046,6 +1046,37 @@ test('batch export scans mounts once and uses the first ID before the first SHA 
   }
 });
 
+test('batch export refuses unreadable mounts before writing any output', async (t) => {
+  const { cwd, home, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.stringify({ auditDir: 'audit', mounts: [] });
+  await writeFile(path.join(cwd, 'knolo-mcp.json'), config);
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  const parse = JSON.parse;
+  t.mock.method(JSON, 'parse', (text, reviver) => {
+    const value = parse(text, reviver);
+    if (text === config) value.mounts = proxy;
+    return value;
+  });
+
+  await assert.rejects(
+    run([
+      'export',
+      '--all',
+      '--config',
+      'knolo-mcp.json',
+      '--policy',
+      'policy.json',
+      '--out',
+      'exported',
+    ]),
+    { message: 'Cannot read mounts from knolo-mcp.json. Nothing was written.' }
+  );
+  await assert.rejects(access(path.join(cwd, 'exported')), { code: 'ENOENT' });
+});
+
 test('batch export ignores falsy mounts but matches missing keys and preserves policy errors', async () => {
   const { cwd, home, exportArgs, run } = await outputFixture();
   try {
