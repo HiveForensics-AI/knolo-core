@@ -1,0 +1,65 @@
+{
+  "kestraVersion": "1.3.17",
+  "shellPlugin": "1.7.3",
+  "flowRevision": 1,
+  "source": "Actual local Kestra execution state and corresponding output files copied from local internal storage; no public server.",
+  "results": [
+    {
+      "scenario": "valid",
+      "executionId": "6cVqqY6Z7CqAZcBUgoU8b5",
+      "state": "SUCCESS",
+      "receiptId": "qr_930a3c41bc424a0792b02f2b",
+      "verdict": "ALLOW",
+      "actualVerifierAccepted": true,
+      "releaseTaskRan": true,
+      "artifactSha256": {
+        "decision.json": "417c527163584bfe4d15babdf377f1b77ff5cefcbee138794fa660e7cf363577",
+        "handoff.json": "ff4cfdac9cda0fcc5aea53cb5ae33b4aac18c347932de861a6f27173fbfd426b",
+        "observations.json": "0df7fa8fdace1fa72682c4740332a73554838f48895c1c8e7b223764c7c3ccac",
+        "receipt.json": "01881fc7658e96ce8f20abfd40e71fd00796f739100cd5da0c7801c1d98d6f46"
+      }
+    },
+    {
+      "scenario": "unrelated",
+      "executionId": "371t2jbT1f1IrNKdMHmZ52",
+      "state": "FAILED",
+      "receiptId": "qr_6773feec15514d5c868b55bb",
+      "verdict": "HOLD",
+      "actualVerifierAccepted": true,
+      "releaseTaskRan": false,
+      "artifactSha256": {
+        "decision.json": "1bd311df60f68215d1f4be2d760cce09d6145ccc9f1f5329f9c63e51eb295cf2",
+        "observations.json": "f773716ddf1d5f01072de5e565f8cee5695759a4187b6f977fb15c3b51897fe3",
+        "receipt.json": "b1f8a90bff3e9a7c9f755f8fb1616a8b639fc70ecd99cdb7c0500158827dd7f2"
+      }
+    },
+    {
+      "scenario": "partial",
+      "executionId": "6ko0ROwZ6UDN0vMO6Ay7qK",
+      "state": "FAILED",
+      "receiptId": "qr_8ac5c5369b684e8d88885db1",
+      "verdict": "HOLD",
+      "actualVerifierAccepted": true,
+      "releaseTaskRan": false,
+      "artifactSha256": {
+        "decision.json": "2464276aa46ea183d5f6219ad2e4263ebb2c7d40d8e7294c088a48f92c77ed74",
+        "observations.json": "0e875a118013b450bfca5c501337ed4cba9b850843745e1dec5139c3f2e2d0f0",
+        "receipt.json": "a482f56f89b424cf277c542dc2b8ba85629905164ff1642060dade293f8e9382"
+      }
+    },
+    {
+      "scenario": "corrupt",
+      "executionId": "5zlRrIZC2fsBJQPEVgC3xx",
+      "state": "FAILED",
+      "receiptId": "qr_3169e8b0c17e46cbb76c2d44",
+      "verdict": "HOLD",
+      "actualVerifierAccepted": false,
+      "releaseTaskRan": false,
+      "artifactSha256": {
+        "decision.json": "4a153bab4129d8af70b0b6d70ca1d027c90d4829fad4d474c8f64831a40969b3",
+        "observations.json": "48fa88e7dff74a43b41d76d988b1febd56696b41fb48c7d1ce3ec272751d08de",
+        "receipt.json": "c105b34ddf92de598c684baa2a261eb29b88282a5b043674842622cf667f3d7d"
+      }
+    }
+  ]
+}

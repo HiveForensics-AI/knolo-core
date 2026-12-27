@@ -1,0 +1,10 @@
+{
+  "scenario": "unrelated",
+  "query": "orchard rainfall telescope",
+  "plan": {
+    "format": "label-format-v2",
+    "renderer": "renderer-v2"
+  },
+  "hits": [],
+  "receiptId": "qr_6773feec15514d5c868b55bb"
+}

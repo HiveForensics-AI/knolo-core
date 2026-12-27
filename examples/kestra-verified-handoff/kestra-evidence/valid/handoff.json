@@ -1,0 +1,9 @@
+{
+  "scenario": "valid",
+  "receiptId": "qr_930a3c41bc424a0792b02f2b",
+  "handoff": {
+    "format": "label-format-v2",
+    "renderer": "renderer-v2"
+  },
+  "status": "synthetic-reviewed"
+}

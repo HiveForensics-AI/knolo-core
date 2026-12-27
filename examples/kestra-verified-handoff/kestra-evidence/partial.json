@@ -1,0 +1,55 @@
+{
+  "scenario": "partial",
+  "id": "6ko0ROwZ6UDN0vMO6Ay7qK",
+  "state": "FAILED",
+  "taskRuns": [
+    {
+      "taskId": "fresh_mcp_receipt",
+      "state": "SUCCESS",
+      "outputs": {
+        "vars": {
+          "hits": 2,
+          "scenario": "partial",
+          "receiptId": "qr_8ac5c5369b684e8d88885db1"
+        },
+        "exitCode": 0,
+        "outputFiles": {
+          "receipt.json": "kestra:///examples/knolo/verified-knolo-handoff/executions/6ko0ROwZ6UDN0vMO6Ay7qK/tasks/fresh-mcp-receipt/3qWdeTgxZVMZci3E9FdE6h/2Ox2v2gV3Q4ztkZnwuKsaK-receipt.json",
+          "observations.json": "kestra:///examples/knolo/verified-knolo-handoff/executions/6ko0ROwZ6UDN0vMO6Ay7qK/tasks/fresh-mcp-receipt/3qWdeTgxZVMZci3E9FdE6h/52vMA87AUtMB8DmjsJDimx-observations.json"
+        }
+      }
+    },
+    {
+      "taskId": "verify_and_review",
+      "state": "SUCCESS",
+      "outputs": {
+        "vars": {
+          "scenario": "partial",
+          "receiptId": "qr_8ac5c5369b684e8d88885db1",
+          "verdict": "HOLD"
+        },
+        "exitCode": 0,
+        "outputFiles": {
+          "decision.json": "kestra:///examples/knolo/verified-knolo-handoff/executions/6ko0ROwZ6UDN0vMO6Ay7qK/tasks/verify-and-review/26vOGVHb5nYvyKAkQEZ3OZ/2QWYyuXR59HEoDMSNYj7He-decision.json"
+        }
+      }
+    },
+    {
+      "taskId": "branch_on_evidence",
+      "state": "FAILED",
+      "outputs": {
+        "evaluationResult": false
+      }
+    },
+    {
+      "taskId": "hold_for_review",
+      "state": "SUCCESS",
+      "outputs": {}
+    },
+    {
+      "taskId": "stop_handoff",
+      "state": "FAILED",
+      "outputs": {}
+    }
+  ]
+}
