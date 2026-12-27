@@ -62,6 +62,16 @@ function headingSlugs(markdown) {
   return slugs;
 }
 
+// Index only documents referenced by a fragment, once per audit.
+const slugsByFile = new Map();
+function slugsFor(filename, markdown) {
+  if (!slugsByFile.has(filename)) {
+    const source = markdown ?? readFileSync(filename, 'utf8');
+    slugsByFile.set(filename, headingSlugs(source));
+  }
+  return slugsByFile.get(filename);
+}
+
 function isExternalTarget(target) {
   // A #fragment is an internal heading link, not an external URL.
   // Skipping it hides broken links in the same Markdown document.
@@ -76,7 +86,6 @@ const linkPattern =
 for (const filename of markdownFiles) {
   const markdown = readFileSync(filename, 'utf8');
   const sourceRelative = path.relative(root, filename);
-  const sourceSlugs = headingSlugs(markdown);
 
   for (const match of markdown.matchAll(linkPattern)) {
     if (match[1] === '!') continue;
@@ -98,10 +107,10 @@ for (const filename of markdownFiles) {
     }
 
     if (!fragment || !/\.mdx?$/i.test(resolved)) continue;
-    const targetMarkdown =
-      resolved === filename ? markdown : readFileSync(resolved, 'utf8');
-    const targetSlugs =
-      resolved === filename ? sourceSlugs : headingSlugs(targetMarkdown);
+    const targetSlugs = slugsFor(
+      resolved,
+      resolved === filename ? markdown : undefined
+    );
     assert.equal(
       targetSlugs.has(fragment.toLowerCase()),
       true,
