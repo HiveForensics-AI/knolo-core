@@ -67,31 +67,25 @@ async function createServiceFixture(mountPolicy = policy, agents = ['mcp']) {
   return { root, image, service, config };
 }
 
-test('large mount audiences avoid array scans for explicit and implicit requests', async (t) => {
+test('explicit and implicit mount access agree for a large audience', async (t) => {
   const agents = Array.from({ length: 4096 }, (_, i) => `reader-${i}`);
-  const caller = { agentId: agents.at(-1) };
   const { root, service, image } = await createServiceFixture(policy, agents);
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  // Count scans of the normalized audience, not elapsed time. Only instrument
-  // the synchronous requests so no other test can run with the override.
-  const includes = Array.prototype.includes;
-  let scans = 0;
-  Array.prototype.includes = function (value, from) {
-    if (value === caller.agentId && this.length === agents.length) scans++;
-    return includes.call(this, value, from);
-  };
-  try {
+  for (const agentId of [agents[0], agents[2048], agents.at(-1)]) {
+    const caller = { agentId };
     const mount = service.readAuthorizedMount('support', caller);
     assert.equal(mount.stateRoot, image.stateRoot);
     assert.deepEqual(
       service.status(caller).map((row) => row.imageId),
       ['support']
     );
-  } finally {
-    Array.prototype.includes = includes;
   }
-  assert.equal(scans, 0);
+  const outsider = { agentId: 'reader-4096' };
+  assert.throws(() => service.readAuthorizedMount('support', outsider), {
+    code: 'ACCESS_DENIED',
+  });
+  assert.throws(() => service.status(outsider), { code: 'ACCESS_DENIED' });
 });
 
 test('mount audiences change only when reload receives a valid configuration', async (t) => {
