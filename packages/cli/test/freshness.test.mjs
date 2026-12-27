@@ -249,6 +249,30 @@ test(
 );
 
 test(
+  'freshness refuses a FIFO output instead of blocking on it',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-fifo-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    writeFileSync(
+      path.join(docsDir, 'source.md'),
+      'owner: docs\nsource: catalog\nreview_by: 2027-03-01\n'
+    );
+    const outputPath = path.join(cwd, 'receipt.json');
+    const fifo = spawnSync('mkfifo', [outputPath], { encoding: 'utf8' });
+    assert.equal(fifo.status, 0, fifo.stderr);
+
+    const result = runCli(
+      ['freshness', './docs', '--out', './receipt.json', '--json'],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not a regular file/);
+  }
+);
+
+test(
   'freshness refuses an output symlink that would overwrite a source file',
   { skip: process.platform === 'win32' },
   (t) => {

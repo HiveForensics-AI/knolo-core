@@ -62,7 +62,10 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   };
 
   const outPath = flags.out ? path.resolve(cwd, flags.out) : undefined;
-  if (outPath) await rejectSymlinkOutputPath(outPath);
+  if (outPath) {
+    await rejectSymlinkOutputPath(outPath);
+    await rejectNonRegularOutputPath(outPath);
+  }
   let receipt;
   let sourcePaths = [];
   if (positional.length === 1) {
@@ -211,6 +214,20 @@ async function rejectOutputAliases(sourcePaths, outPath) {
         `Refusing to overwrite source file through an alias at --out: ${outPath}`
       );
     }
+  }
+}
+
+async function rejectNonRegularOutputPath(outPath) {
+  try {
+    const stats = await lstat(outPath);
+    if (!stats.isFile() && !stats.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to write --out because it is not a regular file: ${outPath}`
+      );
+    }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
   }
 }
 
