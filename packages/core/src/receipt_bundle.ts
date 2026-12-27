@@ -108,16 +108,47 @@ export function verifyKnoloReceiptBundleV1(
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
+  return verifyParsedBundle(parsed, snapshotImage(image));
+}
+
+/**
+ * Keep a private image snapshot for a series of independent bundle checks.
+ * Copy the supplied view now, then mount it on the first matching digest.
+ * No policy decision, replay or receipt is shared between calls.
+ */
+export function createKnoloReceiptVerifierV1(
+  image: ArrayBufferLike | Uint8Array
+): (bundle: unknown) => KnoloReceiptBundleReportV1 {
+  const snapshot = snapshotImage(image);
+  return (bundle) => verifyParsedBundle(parseBundle(bundle), snapshot);
+}
+
+type ReceiptImage = {
+  byteSha256: string;
+  image: Uint8Array | KnowledgeImageV5;
+};
+
+function snapshotImage(image: ArrayBufferLike | Uint8Array): ReceiptImage {
   const bytes = asBytes(image);
-  const byteSha256 = sha256Hex(bytes);
+  return { byteSha256: sha256Hex(bytes), image: bytes };
+}
+
+function verifyParsedBundle(
+  parsed: ParsedBundle,
+  snapshot: ReceiptImage
+): KnoloReceiptBundleReportV1 {
+  const { byteSha256 } = snapshot;
   if (
     byteSha256 !== parsed.pack.byteSha256 ||
     byteSha256 !== parsed.receiptByteSha256
   ) {
     throw new Error('Receipt bundle pack byte digest mismatch.');
   }
-  verifyKnowledgeImageV5(bytes);
-  const mounted = mountKnowledgeImageV5(bytes);
+  if (snapshot.image instanceof Uint8Array) {
+    verifyKnowledgeImageV5(snapshot.image);
+    snapshot.image = mountKnowledgeImageV5(snapshot.image);
+  }
+  const mounted = snapshot.image;
   if (
     mounted.stateRoot !== parsed.pack.stateRoot ||
     mounted.stateRoot !== parsed.receiptStateRoot
