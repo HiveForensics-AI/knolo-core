@@ -1856,11 +1856,51 @@ function parseScalar(value) {
   return value;
 }
 
+// Agent lists can also fit on a single line. Keep the same scalar types as
+// block lists. Only a closing bracket outside a quoted item can end the list.
+function parseInlineList(value, lineNumber) {
+  const invalid = () => createError('Invalid YAML list at line ' + lineNumber);
+  const items = [];
+  // String escapes follow JSON for double quotes and YAML's '' for single quotes.
+  const item = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s"',\[\]{}#][^,\[\]{}]*/y;
+  let i = 1;
+  while (i < value.length) {
+    while (/\s/.test(value[i])) i++;
+    if (value[i] === ']') {
+      if (!/^(?:\s+#.*)?$/.test(value.slice(i + 1))) throw invalid();
+      return items;
+    }
+    item.lastIndex = i;
+    const match = item.exec(value);
+    if (!match) throw invalid();
+    const token = match[0].trimEnd();
+    if (token.startsWith('"')) {
+      try {
+        items.push(JSON.parse(token));
+      } catch {
+        throw invalid();
+      }
+    } else if (token.startsWith("'")) {
+      items.push(token.slice(1, -1).replace(/''/g, "'"));
+    } else {
+      if (/\s#|:(?:\s|$)/.test(token)) throw invalid();
+      items.push(parseScalar(token));
+    }
+    i = item.lastIndex;
+    while (/\s/.test(value[i])) i++;
+    if (value[i] === ',') i++;
+    else if (value[i] !== ']') throw invalid();
+  }
+  throw invalid();
+}
+
 function parseSimpleYaml(content) {
   const rawLines = content
     .split(/\n/)
     .map((line) => line.replace(/\r$/, '').replace(/\t/g, '  '));
-  const lines = rawLines.map((line) => line.replace(/\s+#.*$/, ''));
+  const lines = rawLines.map((line) =>
+    /^[^:]+:\s*\[/.test(line) ? line : line.replace(/\s+#.*$/, '')
+  );
 
   const root = {};
   const stack = [{ indent: -1, value: root }];
@@ -1876,6 +1916,9 @@ function parseSimpleYaml(content) {
   // indented lines that follow, without comment stripping. Returns the value
   // and the index of the last line it used.
   const readValue = (rhs, from, keyIndent) => {
+    if (rhs.startsWith('[')) {
+      return { value: parseInlineList(rhs, from + 1), last: from };
+    }
     const block = rhs.match(/^([|>])([+-]?)$/);
     if (!block) return { value: parseScalar(rhs), last: from };
     const body = [];
