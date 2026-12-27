@@ -43,22 +43,35 @@ function assertSafeObjectProperties(value: object, label: string): void {
   }
 }
 
+function failClosed<T>(label: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof KnoloPluginError) {
+      throw error;
+    }
+    throw invalidParameters(`${label} must be a plain object.`);
+  }
+}
+
 function assertPlainRecord(
   value: unknown,
   label: string
 ): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw invalidParameters(`${label} must be a plain object.`);
-  }
-  if (isExoticValue(value)) {
-    throw invalidParameters(`${label} must be a plain object.`);
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
-    throw invalidParameters(`${label} must be a plain object.`);
-  }
-  assertSafeObjectProperties(value, label);
-  return value as Record<string, unknown>;
+  return failClosed(label, () => {
+    if (value === null || typeof value !== 'object') {
+      throw invalidParameters(`${label} must be a plain object.`);
+    }
+    if (isExoticValue(value) || Array.isArray(value)) {
+      throw invalidParameters(`${label} must be a plain object.`);
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw invalidParameters(`${label} must be a plain object.`);
+    }
+    assertSafeObjectProperties(value, label);
+    return value as Record<string, unknown>;
+  });
 }
 
 function readOwnDataProperty(
@@ -121,88 +134,113 @@ function readOptionalNonNegativeInt(
 }
 
 function snapshotStringList(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || types.isProxy(value)) {
-    throw invalidParameters(`${label} must be a plain array.`);
-  }
-  if (Object.getPrototypeOf(value) !== Array.prototype) {
-    throw invalidParameters(`${label} must be a plain array.`);
-  }
-  assertSafeObjectProperties(value, label);
-  if (!value.length) {
-    throw invalidParameters('At least one mounted image is required.');
-  }
-  const copy: string[] = [];
-  for (let index = 0; index < value.length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, index);
-    if (!descriptor) {
-      throw invalidParameters(`${label} must not contain sparse holes.`);
+  return failClosed(label, () => {
+    if (value === null || typeof value !== 'object' || types.isProxy(value)) {
+      throw invalidParameters(`${label} must be a plain array.`);
     }
-    const item = descriptor.value;
-    if (typeof item !== 'string' || !item.length) {
-      throw invalidParameters(`${label} entries must be non-empty strings.`);
+    if (!Array.isArray(value)) {
+      throw invalidParameters(`${label} must be a plain array.`);
     }
-    copy.push(item);
-  }
-  return copy;
+    if (Object.getPrototypeOf(value) !== Array.prototype) {
+      throw invalidParameters(`${label} must be a plain array.`);
+    }
+    assertSafeObjectProperties(value, label);
+    if (!value.length) {
+      throw invalidParameters('At least one mounted image is required.');
+    }
+    const copy: string[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index);
+      if (!descriptor) {
+        throw invalidParameters(`${label} must not contain sparse holes.`);
+      }
+      const item = descriptor.value;
+      if (typeof item !== 'string' || !item.length) {
+        throw invalidParameters(`${label} entries must be non-empty strings.`);
+      }
+      copy.push(item);
+    }
+    return copy;
+  });
 }
 
 export function snapshotSearchParameters(
   parameters: unknown
 ): KnoloSearchRequest {
-  const record = assertPlainRecord(parameters, 'knolo_search parameters');
-  const query = readRequiredString(record, 'query', 'knolo_search parameters');
-  const rawImageIds = readOwnDataProperty(record, 'imageIds');
-  const imageIds =
-    rawImageIds === undefined
-      ? undefined
-      : snapshotStringList(rawImageIds, 'knolo_search parameters.imageIds');
-  const limit = readOptionalPositiveInt(
-    record,
-    'limit',
-    'knolo_search parameters'
-  );
-  return {
-    query,
-    ...(imageIds !== undefined ? { imageIds } : {}),
-    ...(limit !== undefined ? { limit } : {}),
-  };
+  return failClosed('knolo_search parameters', () => {
+    const record = assertPlainRecord(parameters, 'knolo_search parameters');
+    const query = readRequiredString(
+      record,
+      'query',
+      'knolo_search parameters'
+    );
+    const rawImageIds = readOwnDataProperty(record, 'imageIds');
+    const imageIds =
+      rawImageIds === undefined
+        ? undefined
+        : snapshotStringList(rawImageIds, 'knolo_search parameters.imageIds');
+    const limit = readOptionalPositiveInt(
+      record,
+      'limit',
+      'knolo_search parameters'
+    );
+    return {
+      query,
+      ...(imageIds !== undefined ? { imageIds } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+  });
 }
 
 export function snapshotGetParameters(parameters: unknown): KnoloGetRequest {
-  const record = assertPlainRecord(parameters, 'knolo_get parameters');
-  const imageId = readRequiredString(record, 'imageId', 'knolo_get parameters');
-  const objectId = readRequiredString(
-    record,
-    'objectId',
-    'knolo_get parameters'
-  );
-  const stateRoot = readRequiredString(
-    record,
-    'stateRoot',
-    'knolo_get parameters'
-  );
-  const start = readOptionalNonNegativeInt(
-    record,
-    'start',
-    'knolo_get parameters'
-  );
-  const end = readOptionalNonNegativeInt(record, 'end', 'knolo_get parameters');
-  return {
-    imageId,
-    objectId,
-    stateRoot,
-    ...(start !== undefined ? { start } : {}),
-    ...(end !== undefined ? { end } : {}),
-  };
+  return failClosed('knolo_get parameters', () => {
+    const record = assertPlainRecord(parameters, 'knolo_get parameters');
+    const imageId = readRequiredString(
+      record,
+      'imageId',
+      'knolo_get parameters'
+    );
+    const objectId = readRequiredString(
+      record,
+      'objectId',
+      'knolo_get parameters'
+    );
+    const stateRoot = readRequiredString(
+      record,
+      'stateRoot',
+      'knolo_get parameters'
+    );
+    const start = readOptionalNonNegativeInt(
+      record,
+      'start',
+      'knolo_get parameters'
+    );
+    const end = readOptionalNonNegativeInt(
+      record,
+      'end',
+      'knolo_get parameters'
+    );
+    return {
+      imageId,
+      objectId,
+      stateRoot,
+      ...(start !== undefined ? { start } : {}),
+      ...(end !== undefined ? { end } : {}),
+    };
+  });
 }
 
 export function snapshotVerifyImageId(parameters: unknown): string | undefined {
   if (parameters === undefined) return undefined;
-  const record = assertPlainRecord(parameters, 'knolo_verify parameters');
-  return readOptionalString(record, 'imageId', 'knolo_verify parameters');
+  return failClosed('knolo_verify parameters', () => {
+    const record = assertPlainRecord(parameters, 'knolo_verify parameters');
+    return readOptionalString(record, 'imageId', 'knolo_verify parameters');
+  });
 }
 
 export function assertStatusParameters(parameters: unknown): void {
   if (parameters === undefined) return;
-  assertPlainRecord(parameters, 'knolo_status parameters');
+  failClosed('knolo_status parameters', () => {
+    assertPlainRecord(parameters, 'knolo_status parameters');
+  });
 }

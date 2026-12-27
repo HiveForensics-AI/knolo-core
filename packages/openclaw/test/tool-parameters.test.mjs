@@ -128,6 +128,36 @@ test('parameter snapshots fail closed on getters, __proto__, exotics, proxies, a
   const proxied = new Proxy({ query: 'refunds' }, {});
   assert.throws(() => snapshotSearchParameters(proxied), isQueryInvalid);
 
+  const revokedRecord = Proxy.revocable({ query: 'refunds' }, {});
+  revokedRecord.revoke();
+  assert.throws(
+    () => snapshotSearchParameters(revokedRecord.proxy),
+    isQueryInvalid
+  );
+
+  const revokedArray = Proxy.revocable(['mount-a'], {});
+  revokedArray.revoke();
+  assert.throws(
+    () =>
+      snapshotSearchParameters({
+        query: 'refunds',
+        imageIds: revokedArray.proxy,
+      }),
+    isQueryInvalid
+  );
+
+  const throwingTrap = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error('trap boom');
+      },
+    }
+  );
+  assert.throws(() => snapshotGetParameters(throwingTrap), isQueryInvalid);
+  assert.throws(() => snapshotVerifyImageId(throwingTrap), isQueryInvalid);
+  assert.throws(() => assertStatusParameters(throwingTrap), isQueryInvalid);
+
   assert.throws(() => snapshotSearchParameters(null), isQueryInvalid);
   assert.throws(() => snapshotGetParameters(undefined), isQueryInvalid);
   assert.throws(
