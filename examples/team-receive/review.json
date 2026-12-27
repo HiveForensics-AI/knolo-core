@@ -1,0 +1,9 @@
+{
+  "receive": {
+    "senders": ["writer-a", "writer-b"],
+    "kinds": ["knowledge-image"],
+    "maxBytes": 1048576,
+    "namespaces": ["ci.review"]
+  },
+  "adopt": "deny"
+}
