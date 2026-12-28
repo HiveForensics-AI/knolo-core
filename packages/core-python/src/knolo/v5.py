@@ -31,6 +31,7 @@ _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
+_MISSING = object()
 
 
 def mount_knowledge_image_v5(
@@ -325,12 +326,9 @@ def _parse_literal(token: tuple[str, str]) -> Any:
 
 def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     actual = _query_field(obj, item["field"])
-    expected = item["value"]
     if not _is_scalar(actual):
         return False
-    if isinstance(actual, str) and isinstance(expected, str):
-        return _normalize_query_text(actual) == expected
-    return actual == expected
+    return _same_scalar(actual, item["value"])
 
 
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
@@ -371,14 +369,14 @@ def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return obj.meta.get(field[5:], _MISSING)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    if left == right:
+    if _same_scalar(left, right):
         return 0
     if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
         return -1 if left < right else 1
@@ -394,6 +392,8 @@ def _is_scalar(value: Any) -> bool:
 
 
 def _same_scalar(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
     if isinstance(left, str) and isinstance(right, str):
         return _normalize_query_text(left) == _normalize_query_text(right)
     return left == right
