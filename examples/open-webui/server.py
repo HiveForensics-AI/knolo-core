@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-PUBLISHED_PACKAGE = "@knolo/mcp@0.2.6"
+PUBLISHED_PACKAGE = "@knolo/mcp@0.2.7"
 
 
 def mcp_config_path() -> Path | None:

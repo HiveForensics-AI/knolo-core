@@ -30,8 +30,8 @@ test('warp mcp.json example mounts the pinned demo image over stdio', async () =
   assert.ok(server, 'mcp.json must define mcpServers.knolo');
   assert.equal(server.command, 'npx', 'Warp example must start npx');
   assert.ok(
-    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.6'),
-    'Warp example must pin @knolo/mcp@0.2.6'
+    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.7'),
+    'Warp example must pin @knolo/mcp@0.2.7'
   );
   const configFlag = server.args.indexOf('--config');
   const exampleConfig = server.args[configFlag + 1];

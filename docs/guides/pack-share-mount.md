@@ -8,10 +8,10 @@ port. A missing config fails closed. A receipt is an integrity check.
 
 This smoke runs the workspace binaries for these published packages:
 
-- `@knolo/cli@6.2.13`
+- `@knolo/cli@6.2.14`
 - `@knolo/box@0.1.4`
-- `@knolo/mcp@0.2.6`
-- `@knolo/core@6.2.7`
+- `@knolo/mcp@0.2.7`
+- `@knolo/core@6.2.8`
 
 The offline smoke is `node --test examples/pack-share/smoke.mjs`. It does
 not call the public registry and it does not publish a pack.

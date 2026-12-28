@@ -181,7 +181,11 @@ function parseSequence(
       const itemIndent = indent + 2;
       if (inline.rest === undefined) {
         const next = lines[cursor + 1];
-        if (next && next.indent > itemIndent - 1 && next.indent > indent) {
+        if (
+          next &&
+          (next.indent > itemIndent ||
+            (next.indent === itemIndent && (next.text === '-' || next.text.startsWith('- '))))
+        ) {
           const nested = parseNode(lines, cursor + 1, limits, depth + 1);
           item[inline.key] = nested.value;
           cursor = nested.index;

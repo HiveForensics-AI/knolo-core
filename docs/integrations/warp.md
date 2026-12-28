@@ -13,7 +13,7 @@ choose **+ Add**, and paste:
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -22,7 +22,7 @@ choose **+ Add**, and paste:
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Warp uses.
-`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.7` is the npm release. The server does not listen on a port.
 There is no remote URL. Global Warp servers auto-spawn by default;
 project-scoped `.warp/.mcp.json` servers require explicit approval. Warp also
 sets `working_directory` for relative paths, which this example does not need.

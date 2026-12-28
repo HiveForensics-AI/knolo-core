@@ -35,8 +35,8 @@ test('theia mcp.json example mounts the pinned demo image over stdio', async () 
     'Theia example must set autostart to true'
   );
   assert.ok(
-    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.6'),
-    'Theia example must pin @knolo/mcp@0.2.6'
+    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.7'),
+    'Theia example must pin @knolo/mcp@0.2.7'
   );
   const configFlag = server.args.indexOf('--config');
   const exampleConfig = server.args[configFlag + 1];

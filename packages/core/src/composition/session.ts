@@ -487,15 +487,33 @@ function snapshotVerifyOptions(material: unknown): CompositionVerifyOptions {
   return out;
 }
 
+const MAX_MATERIAL_SNAPSHOT_DEPTH = 32;
+const activeSnapshotMembers = new Set<object>();
+
 function snapshotMembersMap(rawMembers: unknown, path: string): Record<string, MemberMaterial> {
   if (!isPlainObject(rawMembers)) {
     throw new CompositionError('COMPOSITION_INVALID', 'Composition members material must be an object.', path);
   }
-  const out = Object.create(null) as Record<string, MemberMaterial>;
-  for (const alias of Object.keys(rawMembers)) {
-    out[alias] = snapshotMemberEntry(rawMembers[alias], alias);
+  if (activeSnapshotMembers.has(rawMembers)) {
+    throw new CompositionError('COMPOSITION_CYCLE', 'Composition members material contains a cycle.', path);
   }
-  return out;
+  if (activeSnapshotMembers.size >= MAX_MATERIAL_SNAPSHOT_DEPTH) {
+    throw new CompositionError(
+      'COMPOSITION_DEPTH_EXCEEDED',
+      `Composition members material exceeds maximum depth (${MAX_MATERIAL_SNAPSHOT_DEPTH}).`,
+      path
+    );
+  }
+  activeSnapshotMembers.add(rawMembers);
+  try {
+    const out = Object.create(null) as Record<string, MemberMaterial>;
+    for (const alias of Object.keys(rawMembers)) {
+      out[alias] = snapshotMemberEntry(rawMembers[alias], alias);
+    }
+    return out;
+  } finally {
+    activeSnapshotMembers.delete(rawMembers);
+  }
 }
 
 function snapshotMemberEntry(entry: unknown, path: string): MemberMaterial {

@@ -20,6 +20,10 @@ import {
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
 import {
+  authorityProblem,
+  SIGNATURE_PROBLEM,
+} from './utils/authority_problem.js';
+import {
   verifyKnowledgeAuthorityEnvelopeWithEd25519,
   type Ed25519AuthorityKeyringV1,
 } from './knowledge_crypto_v5.js';
@@ -358,9 +362,17 @@ function snapshotSessionEnvelope(raw: unknown): {
     (keyId !== undefined && (typeof keyId !== 'string' || keyId.trim().length === 0)) ||
     !Array.isArray(rawDelegations)
   ) {
-    throw new Error('Malformed V5 authority session envelope.');
+    throw new Error(
+      'Malformed V5 authority session envelope.' +
+        authorityProblem({
+          version, issuer, subject, authorizationRoot, issuedAt, expiresAt, algorithm, keyId, delegations: rawDelegations,
+        }),
+    );
   }
-  const signature = snapshotUint8Array(rawSignature, 'Malformed V5 authority session envelope.');
+  const signature = snapshotUint8Array(
+    rawSignature,
+    `Malformed V5 authority session envelope. ${SIGNATURE_PROBLEM}`,
+  );
 
   const delegations: KnowledgeDelegationV1[] = [];
   const delLength = rawDelegations.length;
@@ -372,6 +384,7 @@ function snapshotSessionEnvelope(raw: unknown): {
     if (!isPlainRecord(rawDel)) {
       throw new Error('Malformed V5 authority session envelope.');
     }
+    const at = `delegations[${i}].`;
     const delVersion = ownProp(rawDel, 'version', 'Malformed V5 authority session envelope.');
     const delegator = ownProp(rawDel, 'delegator', 'Malformed V5 authority session envelope.');
     const delegatee = ownProp(rawDel, 'delegatee', 'Malformed V5 authority session envelope.');
@@ -394,9 +407,21 @@ function snapshotSessionEnvelope(raw: unknown): {
       delAlgorithm.trim().length === 0 ||
       (delKeyId !== undefined && (typeof delKeyId !== 'string' || delKeyId.trim().length === 0))
     ) {
-      throw new Error('Malformed V5 authority session envelope.');
+      throw new Error(
+        'Malformed V5 authority session envelope.' +
+          authorityProblem(
+            {
+              version: delVersion, delegator, delegatee, action: delAction, issuedAt: delIssuedAt, expiresAt: delExpiresAt,
+              algorithm: delAlgorithm, keyId: delKeyId,
+            },
+            at,
+          ),
+      );
     }
-    const delSignature = snapshotUint8Array(delRawSig, 'Malformed V5 authority session envelope.');
+    const delSignature = snapshotUint8Array(
+      delRawSig,
+      `Malformed V5 authority session envelope. ${at}${SIGNATURE_PROBLEM}`,
+    );
     delegations.push({
       version: 1,
       delegator,
@@ -575,7 +600,7 @@ export async function verifyKnowledgeAuthoritySessionWithEd25519(
 
   const rawNow = ownProp(input, 'now', 'Malformed V5 authority session now.');
   if (!isNonNegativeSafeInteger(rawNow)) {
-    throw new Error('Malformed V5 authority session now.');
+    throw new Error('Malformed V5 authority session now.' + authorityProblem({ now: rawNow }));
   }
   const now = rawNow;
 

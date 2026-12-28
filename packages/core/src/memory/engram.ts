@@ -295,7 +295,11 @@ function normalizeMemoryRatio(value: number | undefined, name: string): number |
 }
 
 function normalizeMemoryTextForId(text: string): string {
-  return normalize(memoryString(text, 'text')).replace(/\s+/g, ' ').trim();
+  const raw = memoryString(text, 'text');
+  const normalized = normalize(raw).replace(/\s+/g, ' ').trim();
+  if (normalized.length > 0) return normalized;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? `raw:${JSON.stringify(trimmed)}` : '';
 }
 
 function hash64Hex(input: string): string {

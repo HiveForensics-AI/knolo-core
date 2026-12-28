@@ -13,17 +13,17 @@ Append the `[[mcp_servers]]` entry to `~/.vibe/config.toml` (user) or
 name = "knolo"
 transport = "stdio"
 command = "npx"
-args = ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+args = ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
 ```
 
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Vibe uses.
-`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.7` is the npm release. The server does not listen on a port.
 There is no remote URL.
 
 The same entry can be added from the shell with `vibe mcp add knolo
---transport stdio --command npx --arg=-y --arg @knolo/mcp@0.2.6 --arg=--config
+--transport stdio --command npx --arg=-y --arg @knolo/mcp@0.2.7 --arg=--config
 --arg /absolute/knolo-mcp.json`. Vibe lists MCP server names up front and
 finds their tools through tool search. The optional `prompt` field can describe
 what a server is for; this example does not need it. A stdio server starts in
