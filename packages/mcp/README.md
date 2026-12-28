@@ -255,6 +255,12 @@ it to the mount before it accepts a connection. A hash or binding mismatch
 exits before MCP starts. A call for a mount that has no `kar` block fails
 closed when the three tools are enabled by another mount.
 
+At startup and on each reload, the server reads and hashes each exact
+`graphPath` once across visible mounts. It keeps raw bytes only until the
+last visible mount using that path, so a single-use file is never cached.
+Each mount still requires authorization, checks its own pin, and binds a
+separately parsed graph to its own image.
+
 `knolo_kar_evaluate` takes `mountId`, `proposition`, and an inline `plan`
 object of at most 65536 UTF-8 bytes. `SATISFIED` means evidence requirements
 were met. It does not mean a claim is proven.
