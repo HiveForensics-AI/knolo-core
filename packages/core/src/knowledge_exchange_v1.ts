@@ -1038,8 +1038,12 @@ function malformed(label: string, reason: string): Error {
   return new Error(`Malformed V5 exchange ${label}. ${reason}`);
 }
 
+const EXCHANGE_DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
+
 function requireDigestString(value: unknown, label = 'digest'): Digest {
-  if (typeof value !== 'string') {
+  // Check the shape before decoding, so a string of the wrong shape gets the
+  // same field-named error as a non-string instead of a bare "Invalid digest".
+  if (typeof value !== 'string' || !EXCHANGE_DIGEST_PATTERN.test(value)) {
     throw malformed(
       label,
       `${label} must be "sha256-" and 64 lowercase hex digits.`
