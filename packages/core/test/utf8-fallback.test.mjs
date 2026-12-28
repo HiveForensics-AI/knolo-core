@@ -66,6 +66,14 @@ function assertSameDecoding(bytes) {
   }
 }
 
+test('native decoder preserves a leading byte order mark like the fallback', () => {
+  const nativeDecoder = getTextDecoder();
+  const input = Uint8Array.from([0xef, 0xbb, 0xbf, 0x61]);
+  const decoded = nativeDecoder.decode(input);
+  assert.equal(decoded, '\uFEFFa');
+  assert.deepEqual([...getTextEncoder().encode(decoded)], [...input]);
+});
+
 test('the fallback codecs are not the native ones', () => {
   assert.equal(encoder instanceof TextEncoder, false);
   assert.equal(decoder instanceof TextDecoder, false);
