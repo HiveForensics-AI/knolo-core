@@ -31,6 +31,43 @@ test('compose and attest help state the limits', () => {
   assert.doesNotMatch(attest.stdout, /Claim proven/);
 });
 
+test('compose query lists V5 object IDs by member in hit order for compose excerpt', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-query-'));
+  try {
+    const members = ['guide', 'notes'].map((alias) => {
+      const texts = alias === 'guide' ? ['Billing dates', 'Billing contacts', 'Delivery'] : ['Shipping'];
+      const image = createKnowledgeImageV5({
+        actor: alias,
+        sequence: 1,
+        objects: texts.map((text) => ({ kind: 'chunk', bytes: encoder.encode(text), meta: { source: `${alias}.txt` } })),
+      });
+      writeFileSync(path.join(dir, `${alias}.knolo`), image.bytes);
+      return { alias, kind: 'v5-image', path: `${alias}.knolo` };
+    });
+    writeFileSync(path.join(dir, 'members.json'), JSON.stringify({ format: 'composition-members-1', version: 1, members }));
+    const created = run(['compose', 'create', '--members', 'members.json', '--out', 'bundle'], dir);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+    const args = ['compose', 'query', '--composition', 'bundle', '--eql', 'FROM chunk SEARCH "billing" LIMIT 5'];
+    const json = run([...args, '--json'], dir);
+    assert.equal(json.status, 0, json.stderr || json.stdout);
+    const { results } = JSON.parse(json.stdout);
+    const ids = results.find((row) => row.alias === 'guide').hits.map((hit) => hit.objectId);
+    assert.equal(ids.length, 2);
+    const text = run(args, dir);
+    assert.equal(text.status, 0, text.stderr || text.stdout);
+    const lines = text.stdout.trim().split(/\r?\n/);
+    assert.deepEqual(lines.filter((line) => /^(guide |notes |hits |objectId )/.test(line)), [
+      'guide v5-image queried', 'hits 2', ...ids.map((id) => `objectId ${id}`),
+      'notes v5-image queried', 'hits 0',
+    ]);
+    const first = lines.find((line) => line.startsWith('objectId ')).split(' ')[1];
+    const excerpt = run(['compose', 'excerpt', '--image', 'guide.knolo', '--object', first, '--out', 'excerpt.json'], dir);
+    assert.equal(excerpt.status, 0, excerpt.stderr || excerpt.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('compose create, verify, attest, and refuse overwrite', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-'));
   try {

@@ -325,7 +325,12 @@ async function composeQuery(flags) {
     console.log(`${row.alias} ${row.kind} ${row.status}`);
     if (row.planRoot) console.log(`planRoot ${row.planRoot}`);
     if (row.resultRoot) console.log(`resultRoot ${row.resultRoot}`);
-    if (row.hits) console.log(`hits ${row.hits.length}`);
+    if (row.hits) {
+      console.log(`hits ${row.hits.length}`);
+      if (row.kind === 'v5-image') {
+        for (const hit of row.hits) console.log(`objectId ${hit.objectId}`);
+      }
+    }
   }
 }
 
