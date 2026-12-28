@@ -55,7 +55,7 @@ export async function runKnoloSetup(
 
   const existing = await fileExists(configPath);
   const hubPresent =
-    existing && (await configHasHubRoot(configPath, hubSkills, homeDir));
+    existing && (await configHasHubRoot(configPath, hubSkills, homeDir, env));
   const replace = !existing || parsed.reset === true;
   const merge = existing && !parsed.reset && (requestsNewConfig(parsed) || !hubPresent);
 
@@ -106,7 +106,7 @@ export async function runKnoloSetup(
     }
     built = true;
     if (existing && !parsed.reset) printError('Kept the existing config.');
-    if ((await skillRootsBesideHub(configPath, hubSkills, homeDir)).length === 0) {
+    if ((await skillRootsBesideHub(configPath, hubSkills, homeDir, env)).length === 0) {
       printError('No Grok skill folder was found.');
       const scanned = roots.length > 0 ? roots.join(', ') : grokHome;
       printError(
@@ -244,42 +244,82 @@ async function directoryExists(candidate) {
   }
 }
 
-async function configHasHubRoot(configPath, hubSkills, homeDir) {
-  const roots = await skillRoots(configPath);
+async function configHasHubRoot(configPath, hubSkills, homeDir, env) {
+  const roots = await skillRoots(configPath, homeDir, env);
   const hub = await canonicalDir(hubSkills);
   for (const root of roots) {
-    if ((await canonicalDir(expandHome(root, homeDir))) === hub) return true;
+    if ((await canonicalDir(root)) === hub) return true;
   }
   return false;
 }
 
-async function skillRootsBesideHub(configPath, hubSkills, homeDir) {
-  const roots = await skillRoots(configPath);
+async function skillRootsBesideHub(configPath, hubSkills, homeDir, env) {
+  const roots = await skillRoots(configPath, homeDir, env);
   const hub = await canonicalDir(hubSkills);
   const others = [];
   for (const root of roots) {
-    if ((await canonicalDir(expandHome(root, homeDir))) === hub) continue;
+    if ((await canonicalDir(root)) === hub) continue;
     others.push(root);
   }
   return others;
 }
 
-async function skillRoots(configPath) {
+async function skillRoots(configPath, homeDir, env) {
   let config;
   try {
     config = JSON.parse(await readFile(configPath, 'utf8'));
   } catch {
     return [];
   }
-  const roots = config?.scopes?.skills?.roots;
-  if (!Array.isArray(roots)) return [];
-  return roots.filter((root) => typeof root === 'string' && root.length > 0);
+  return skillRootsFromConfig(config, env, homeDir, configPath);
 }
 
-function expandHome(input, homeDir) {
-  if (input === '~') return homeDir;
-  if (input.startsWith('~/')) return path.join(homeDir, input.slice(2));
-  return input;
+export function skillRootsFromConfig(config, env = {}, home, configPath) {
+  // Match loadBoxConfig even when setup or install runs from another folder.
+  const configDir = path.dirname(path.resolve(configPath));
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
+  const fallbackGrok = path.resolve(
+    expandBoxPath(env.GROK_HOME?.trim() || path.join(home, '.grok'), home, '')
+  );
+  const grokHome = path.resolve(
+    configDir,
+    expandBoxPath(
+      typeof config.grokHome === 'string' ? config.grokHome : fallbackGrok,
+      home,
+      fallbackGrok
+    )
+  );
+  const scopes = config.scopes;
+  if (scopes !== undefined) {
+    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
+      return [];
+    }
+  }
+  const skills =
+    scopes && typeof scopes === 'object' ? scopes.skills : undefined;
+  if (skills === undefined) {
+    return [
+      path.join(grokHome, 'skills'),
+      path.join(grokHome, 'bundled', 'skills'),
+    ];
+  }
+  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return [];
+  if (!Array.isArray(skills.roots)) return [];
+  const roots = [];
+  for (const item of skills.roots) {
+    if (typeof item !== 'string' || item.length === 0) continue;
+    roots.push(path.resolve(configDir, expandBoxPath(item, home, grokHome)));
+  }
+  return roots;
+}
+
+function expandBoxPath(input, home, grokHome) {
+  const withHome = input
+    .replaceAll('${GROK_HOME}', grokHome)
+    .replaceAll('$GROK_HOME', grokHome);
+  if (withHome === '~') return home;
+  if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
+  return withHome;
 }
 
 async function canonicalDir(candidate) {

@@ -252,9 +252,12 @@ manifest. `SKILL.md` must match that name and description, and `policy.json`
 must match the image policy root. The files land in `--dir/<name>`, or in
 `~/.knolo/skills/<name>` when `--dir` is omitted. When that folder is a
 skills root in `~/.knolo/box/box.config.json` and `knolo-box` is on `PATH`,
-install runs one `knolo-box build`. A root written as `~/...` or
-`$GROK_HOME/...` counts, and a skills scope left out of the file uses the
-default `~/.grok` skill folders. A folder outside those roots is still
+install runs one `knolo-box build`. Both `setup` and `skill install` resolve
+relative skill roots and `grokHome` from the directory containing
+`box.config.json`. A root written as `~/...` or `$GROK_HOME/...` counts.
+If `scopes.skills` is omitted, both commands use `skills` and `bundled/skills`
+under `grokHome`, which defaults to `$GROK_HOME` or `~/.grok`.
+A folder outside those roots is still
 written, and install prints that it was not indexed. A failed build leaves
 the installed files in place and prints that the install was not indexed.
 `search`, `list`, and `info` read the public skill catalog. `info` reads
