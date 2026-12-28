@@ -1,4 +1,4 @@
-import { mkdir, rmdir } from 'node:fs/promises';
+import { mkdir, realpath, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BoxError } from './errors.js';
@@ -30,6 +30,12 @@ export async function withBuildLock<T>(
   action: () => Promise<T>,
   options: BuildLockOptions = {}
 ): Promise<T> {
+  if (typeof output !== 'string' || !output.trim() || output.includes('\0')) {
+    throw new BoxError('BOX_CONFIG', 'output must be a non-empty path.');
+  }
+  if (typeof action !== 'function') {
+    throw new TypeError('action must be a function.');
+  }
   const opts =
     options && typeof options === 'object' ? options : ({} as BuildLockOptions);
   const waitMs = checkedDuration(ownOption(opts, 'waitMs'), WAIT_MS, 'waitMs');
@@ -49,10 +55,19 @@ export async function withBuildLock<T>(
     WINDOWS_CLEANUP_WAIT_MS,
     'windowsCleanupWaitMs'
   );
-  const platform = ownOption(opts, 'platform') ?? process.platform;
+  const rawPlatform = ownOption(opts, 'platform');
+  if (
+    rawPlatform !== undefined &&
+    (typeof rawPlatform !== 'string' || !rawPlatform.trim())
+  ) {
+    throw new TypeError('platform must be a non-empty string.');
+  }
+  const platform = (rawPlatform ?? process.platform) as NodeJS.Platform;
 
-  await mkdir(output, { recursive: true, mode: 0o700 });
-  const lock = path.join(output, '.build.lock');
+  const resolvedOutput = path.resolve(output);
+  await mkdir(resolvedOutput, { recursive: true, mode: 0o700 });
+  const canonicalOutput = await realpath(resolvedOutput);
+  const lock = path.join(canonicalOutput, '.build.lock');
   const deadline = performance.now() + waitMs;
   let sawEexist = false;
   let epermDeadline: number | undefined;
@@ -141,7 +156,13 @@ function checkedDuration(
   min = 0
 ): number {
   if (value === undefined) return fallback;
-  if (!Number.isFinite(value) || value < min || value > MAX_TIMER_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    Object.is(value, -0) ||
+    value < min ||
+    value > MAX_TIMER_MS
+  ) {
     throw new RangeError(
       `${name} must be a finite number between ${min} and ${MAX_TIMER_MS}.`
     );
