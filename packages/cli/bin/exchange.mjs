@@ -17,9 +17,9 @@ import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 const COMMAND_OPTIONS = Object.assign(Object.create(null), {
   serve: { flags: ['home'], positional: 0 },
   relay: { flags: [], positional: 0 },
-  offer: { flags: ['to', 'via', 'ttl'], positional: 1 },
+  offer: { flags: ['to', 'via', 'ttl', 'namespace'], positional: 1 },
   pull: { flags: ['from', 'home', 'ttl'], positional: 1 },
-  export: { flags: ['to', 'out', 'ttl'], positional: 1 },
+  export: { flags: ['to', 'out', 'ttl', 'namespace'], positional: 1 },
   import: { flags: ['home'], positional: 1 },
   adopt: { flags: ['store', 'home'], positional: 1 },
   discover: { flags: ['registry'], positional: 1 },
@@ -94,11 +94,14 @@ export async function runExchangeCli(argv) {
     const imagePath = positional[0];
     if (!isNonEmptyText(imagePath) || !flags.to)
       throw new Error(
-        'Usage: knolo exchange offer <image.knolo> --to <peer> [--via <https-url>] --config <exchange.json>'
+        'Usage: knolo exchange offer <image.knolo> --to <peer> [--namespace <name>] [--via <https-url>] --config <exchange.json>'
       );
     const published = await publishExchangeOffer(config, {
       imagePath,
       to: flags.to,
+      ...(Object.hasOwn(flags, 'namespace')
+        ? { namespace: flags.namespace }
+        : {}),
       now,
       ...(ttlMs === undefined ? {} : { ttlMs }),
       ...(flags.via === undefined ? {} : { via: flags.via }),
@@ -129,11 +132,14 @@ export async function runExchangeCli(argv) {
     const imagePath = positional[0];
     if (!isNonEmptyText(imagePath) || !flags.to || !flags.out)
       throw new Error(
-        'Usage: knolo exchange export <image.knolo> --to <peer> --out <dir> --config <exchange.json>'
+        'Usage: knolo exchange export <image.knolo> --to <peer> --out <dir> [--namespace <name>] --config <exchange.json>'
       );
     const exported = await exportExchangeDirectory(config, {
       imagePath,
       to: flags.to,
+      ...(Object.hasOwn(flags, 'namespace')
+        ? { namespace: flags.namespace }
+        : {}),
       outDir: flags.out,
       now,
       ...(ttlMs === undefined ? {} : { ttlMs }),
@@ -394,6 +400,7 @@ function parse(argv) {
       arg === '--out' ||
       arg === '--store' ||
       arg === '--registry' ||
+      arg === '--namespace' ||
       arg === '--via'
     ) {
       // A missing value must not drop the flag or swallow the next one.

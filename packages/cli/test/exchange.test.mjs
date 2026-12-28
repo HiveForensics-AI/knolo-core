@@ -29,6 +29,8 @@ test('exchange help lists the peer commands', async () => {
   assert.match(help.stdout, /knolo exchange pull/);
   assert.match(help.stdout, /knolo exchange relay/);
   assert.match(help.stdout, /--via/);
+  assert.match(help.stdout, /exchange offer .*--namespace/);
+  assert.match(help.stdout, /exchange export .*--namespace/);
   assert.match(help.stdout, /knolo exchange export/);
   assert.match(help.stdout, /knolo exchange import/);
   assert.match(help.stdout, /knolo.lock.json/);
@@ -217,6 +219,84 @@ test('export and import move a verified image without a socket', async (t) => {
   assert.match(adopted.stdout, /relation: created/);
   assert.match(adopted.stdout, new RegExp(`stateRoot: ${described.stateRoot}`));
   assert.deepEqual(readFileSync(store), Buffer.from(bytes));
+});
+
+test('namespace restrictions apply to the signed offer in both transports', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-namespace-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tls = writeCert(root);
+  const keys = await writeKeys(root);
+  const image = path.join(root, 'shared.knolo');
+  const { bytes } = createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('shared'), meta: {} },
+    ],
+  });
+  writeFileSync(image, bytes);
+  const { sha256 } = describeKnowledgeExchangeArtifactV1(bytes);
+  function configure(principal, peerName, peerUrl, namespaces) {
+    const config = exchangeConfig({
+      ...tls,
+      principal,
+      privateKey: keys[principal],
+      keyring: keys.keyring,
+      store: path.join(root, principal),
+      peerName,
+      peerUrl,
+      senders: [peerName],
+    });
+    config.policy.receive.namespaces = namespaces;
+    const file = path.join(root, principal + '.json');
+    writeFileSync(file, JSON.stringify(config));
+    return ['--config', file, '--now', String(NOW)];
+  }
+
+  const sender = configure('agent-a', 'agent-b', 'https://127.0.0.1:9', []);
+  const serve = startServe(['exchange', 'serve', ...sender], root);
+  try {
+    const name = 'team:Runbook.v2';
+    const receiver = configure('agent-b', 'agent-a', await serve.url, [name]);
+    const send = ['--to', 'agent-b', ...sender];
+
+    for (const route of ['directory', 'peer']) {
+      await t.test(route, async () => {
+        const home = path.join(root, route);
+        const cache = path.join(home, 'cache', 'sha256', sha256 + '.knolo');
+        const transfer = async (label, ...options) => {
+          if (route === 'directory') {
+            const out = path.join(root, 'export-' + label);
+            await runCli(
+              ['exchange', 'export', image, '--out', out, ...send, ...options],
+              root
+            );
+            return runCli(['exchange', 'import', out, ...receiver], home);
+          }
+          const { stdout } = await runCli(
+            ['exchange', 'offer', image, ...send, ...options],
+            root
+          );
+          return runCli(
+            ['exchange', 'pull', stdout.trim(), '--from', 'agent-a', ...receiver],
+            home
+          );
+        };
+        await assert.rejects(
+          transfer('invalid', '--namespace', 'team/Runbook'),
+          /Malformed V5 exchange namespace/
+        );
+        await assert.rejects(transfer('absent'), /exchange policy denied/);
+        await assert.rejects(
+          transfer('other', '--namespace', name.toLowerCase()),
+          /exchange policy denied/
+        );
+        assert.equal(existsSync(cache), false);
+        await transfer('allowed', '--namespace', name);
+        assert.deepEqual(readFileSync(cache), Buffer.from(bytes));
+      });
+    }
+  } finally {
+    await serve.stop();
+  }
 });
 
 test('a second pull process resumes a truncated transfer', async (t) => {
@@ -842,6 +922,10 @@ test('exchange value flags fail closed when the value is missing', async (t) => 
       flag: '--from',
     },
     { args: ['exchange', 'relay', '--config'], flag: '--config' },
+    {
+      args: ['exchange', 'offer', 'img', '--namespace', '--to', 'agent-b'],
+      flag: '--namespace',
+    },
   ];
   for (const { args, flag } of cases) {
     const result = await runExchangeCliRaw(args, { KNOLO_HOME: home });
