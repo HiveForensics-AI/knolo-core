@@ -69,6 +69,23 @@ is the canonical VQF encoder; Rust and Python consume the shared compressed
 fixtures. VQF lexical postings and the optional query-index sidecar remain
 provisional and are not the default V5 serialization path.
 
+For a citation with a known object ID and byte offsets, read just its bytes
+without copying the whole object and its metadata:
+
+```ts
+import { openKnowledgeImageV5 } from '@knolo/core';
+
+const reader = openKnowledgeImageV5(imageBytes);
+const bytes = reader.getObjectRange(objectId, start, end);
+```
+
+Opening still verifies and decodes the entire image. `getObjectRange` returns
+an independent copy of `[start, end)` in the logical object, even on compressed
+images. These are raw byte offsets, not character positions. An unknown ID
+returns `undefined`. For a known object the offsets must be safe integers with
+`0 <= start <= end <= byteLength`; invalid ranges throw `RangeError` instead of
+being clipped. Equal offsets return an empty array.
+
 Composition and attestation are a separate entry, `@knolo/core/composition`.
 A composition record cites images, packs, KAR sidecars, Domain Packs, bounded
 excerpts, and nested records. It does not change `stateRoot` or `KARRoot`, and

@@ -108,6 +108,52 @@ test('openKnowledgeImageV5 protects nested metadata and commit state', () => {
   assert.deepEqual(reader.commit, expectedCommit);
 });
 
+test('reader returns owned byte ranges from plain and compressed objects', () => {
+  const text = 'café€\n'.repeat(1024);
+  const original = image(text);
+  const source = original.objects.find((object) => object.kind === 'source');
+  const compressed = compressKnowledgeImageV5(original.bytes);
+  assert.ok(compressed.bytes.length < original.bytes.length);
+  for (const built of [original, compressed]) {
+    const input = Buffer.from(built.bytes);
+    const reader = openKnowledgeImageV5(input);
+    input.fill(0);
+    const page = reader.getObjectRange(source.id, 5, 8);
+    assert.deepEqual(page, new TextEncoder().encode('€'));
+    assert.equal(page.buffer.byteLength, 3);
+    page.fill(0);
+    assert.deepEqual(
+      reader.getObjectRange(source.id, 6, 8),
+      source.bytes.slice(6, 8)
+    );
+    const end = source.bytes.length;
+    assert.deepEqual(
+      reader.getObjectRange(source.id, end - 1, end),
+      Uint8Array.of(10)
+    );
+    assert.equal(reader.getObjectRange(source.id, end, end).length, 0);
+    assert.equal(reader.getObjectRange('missing', 0, 1), undefined);
+    assert.deepEqual(reader.getObject(source.id), source);
+  }
+});
+
+test('reader rejects invalid byte bounds instead of clipping a citation', () => {
+  const original = image();
+  const reader = openKnowledgeImageV5(original.bytes);
+  const { id, bytes } = original.objects[0];
+  for (const [start, end] of [
+    [-1, 1],
+    [2, 1],
+    [0, bytes.length + 1],
+    [0.5, 1],
+    [0, NaN],
+    ['0', 1],
+    [0, undefined],
+  ]) {
+    assert.throws(() => reader.getObjectRange(id, start, end), RangeError);
+  }
+});
+
 test('reader query-index access remains optional', () => {
   const reader = openKnowledgeImageV5(image().bytes);
   assert.equal(reader.getQueryIndex(), undefined);
