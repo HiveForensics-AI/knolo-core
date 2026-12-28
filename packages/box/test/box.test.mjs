@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import fs, {
   access,
   chmod,
   mkdir,
@@ -16,6 +16,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -2033,6 +2034,47 @@ test('caller identity comes from the box config, then the environment', async ()
     assert.equal(plainReceipt.version, 'openclaw-knolo-query-v1');
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('autoRebuild status reads each unchanged source once and still checks the image', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  await mkdir(docs);
+  const note = path.join(docs, 'note.md');
+  await writeFile(note, 'Billing guide\n');
+  const config = defaultBoxConfig({}, home);
+  config.autoRebuild = true;
+  config.scopes.files.roots = [docs];
+  const pins = await buildBox(config);
+  const source = await realpath(note);
+  const original = fs.readFile;
+  let reads = 0;
+  fs.readFile = (file, ...args) => {
+    if (file === source) reads++;
+    return original(file, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    const [fresh] = await boxStatus(config);
+    assert.equal(fresh.stateRoot, pins.scopes.files.stateRoot);
+    assert.equal(fresh.stale, false);
+    assert.equal(fresh.pinMatches, true);
+    assert.equal(fresh.lastAutoRebuild, null);
+    assert.equal(reads, 1);
+
+    await writeFile(
+      path.join(config.output, 'files.v5'),
+      'not the pinned image'
+    );
+    const [damaged] = await boxStatus(config);
+    assert.equal(damaged.pinMatches, false);
+    assert.equal(damaged.stale, false);
+    assert.equal(reads, 2);
+  } finally {
+    fs.readFile = original;
+    syncBuiltinESMExports();
   }
 });
 

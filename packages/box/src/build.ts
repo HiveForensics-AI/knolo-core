@@ -169,24 +169,25 @@ export async function boxStatus(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxScopeStatus[]> {
-  const lastAutoRebuild = await ensureFresh(config, now);
+  const { lastAutoRebuild, freshPins } = await checkAutoRebuild(config, now);
+  // Another build can replace the pins after the freshness check releases the lock.
   const pins = await readPins(config.output);
   const scopes: BoxScopeStatus[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
     if (!pin) continue;
-    const digest = await readScopeDigest(
-      config,
-      name,
-      pin,
-      pins.emptyDigests?.[name]
-    );
+    const checked = freshPins?.scopes[name];
+    const stale =
+      checked && checked.sourceDigest === pin.sourceDigest
+        ? false
+        : (await readScopeDigest(config, name, pin, pins.emptyDigests?.[name]))
+            .stale;
     scopes.push({
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
       pinMatches: await pinMatches(config.output, name, pin),
-      stale: digest.stale,
+      stale,
       lastAutoRebuild,
     });
   }
@@ -289,25 +290,28 @@ export async function ensureFresh(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxAutoRebuild | null> {
-  if (config.autoRebuild !== true) return null;
-  return withBuildLock(config.output, () =>
-    ensureFreshUnlocked(config, now ?? new Date())
-  );
+  return (await checkAutoRebuild(config, now)).lastAutoRebuild;
 }
 
-async function ensureFreshUnlocked(
+async function checkAutoRebuild(
   config: BoxConfig,
-  now: Date
-): Promise<BoxAutoRebuild | null> {
-  const previous = await readAutoRebuild(config.output);
-  if (previous && withinAutoRebuildInterval(previous, now)) {
-    return previous;
-  }
-  const result = await rebuildChangedUnlocked(config, now);
-  if (!result) return previous;
-  return result.reason
-    ? { at: result.at, ok: result.ok, reason: result.reason }
-    : { at: result.at, ok: result.ok };
+  now?: Date
+): Promise<{ lastAutoRebuild: BoxAutoRebuild | null; freshPins?: BoxPins }> {
+  if (config.autoRebuild !== true) return { lastAutoRebuild: null };
+  return withBuildLock(config.output, async () => {
+    const at = now ?? new Date();
+    const previous = await readAutoRebuild(config.output);
+    if (previous && withinAutoRebuildInterval(previous, at)) {
+      return { lastAutoRebuild: previous };
+    }
+    const pins = await readPins(config.output);
+    const result = await rebuildChangedUnlocked(config, at, pins);
+    if (!result) return { lastAutoRebuild: previous, freshPins: pins };
+    const lastAutoRebuild = result.reason
+      ? { at: result.at, ok: result.ok, reason: result.reason }
+      : { at: result.at, ok: result.ok };
+    return { lastAutoRebuild };
+  });
 }
 
 export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
@@ -323,17 +327,22 @@ export async function rebuildChanged(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxRebuild | null> {
-  return withBuildLock(config.output, () =>
-    rebuildChangedUnlocked(config, now ?? new Date())
+  return withBuildLock(config.output, async () =>
+    rebuildChangedUnlocked(
+      config,
+      now ?? new Date(),
+      await readPins(config.output)
+    )
   );
 }
 
 // Called only by entry points that already hold the output lock.
 async function rebuildChangedUnlocked(
   config: BoxConfig,
-  now: Date
+  now: Date,
+  pins: BoxPins
 ): Promise<BoxRebuild | null> {
-  const scopes = await changedScopes(config);
+  const scopes = await changedScopes(config, pins);
   if (scopes.length === 0) return null;
   const at = now.toISOString();
   await writeAutoRebuild(config.output, {
@@ -590,8 +599,10 @@ async function readScopeDigest(
   };
 }
 
-async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
-  const pins = await readPins(config.output);
+async function changedScopes(
+  config: BoxConfig,
+  pins: BoxPins
+): Promise<BoxScopeName[]> {
   const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const digest = await readScopeDigest(
