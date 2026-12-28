@@ -1,0 +1,13 @@
+{
+  "name": "knolo",
+  "transport": "stdio",
+  "description": "Search, read, and verify a pinned Knolo Knowledge Image",
+  "command": "npx",
+  "args": [
+    "-y",
+    "@knolo/mcp@0.2.6",
+    "--config",
+    "/absolute/knolo-mcp.json"
+  ],
+  "env": {}
+}
