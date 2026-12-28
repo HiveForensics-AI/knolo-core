@@ -1,0 +1,99 @@
+{
+  "casequantity": {
+    "query": "箱とばら個数の換算",
+    "receiptId": "qr_de2cb2304a8344d7a04218e1",
+    "objectId": "sha256-89714021f3837576cdbe596dfca046f719e1d3975b5f294bc0245554c524e5d1",
+    "excerpt": "source: skills/case-quantity-conversion/SKILL.md\nlocator: lines 6-11\n\n# 箱とばら個数の換算\n\n同一品目の注文書と納品書を照合するときは、数量を個にそろえる。箱とばら個数が同じ欄にある場合は `箱数 × 1箱の入数 + ばら個数` で集計する。入数12の `2箱+3個` と `27個` はともに27個。全角表記の `２箱＋３個` も同じ扱いにする。\n\n変換器が受け取る数量表記は `2箱`、`3個`、`2箱+3個` の形式。ばら個数欄に箱入数以上の個数があっても、式どおりに加算する。`1ケース` や `1箱3個` のように入力規約の外にある表記は、取込元の単位と欄の意味を確認する。元の数量欄は注文書・納品書との突合用に保持する。",
+    "examples": [
+      {
+        "input": {
+          "ordered": {
+            "quantity": "２箱＋３個",
+            "unitsPerCase": 12
+          },
+          "received": {
+            "quantity": "27個"
+          }
+        },
+        "result": {
+          "status": "matched",
+          "orderedUnits": "27",
+          "receivedUnits": "27",
+          "difference": "0"
+        }
+      }
+    ]
+  },
+  "packmaster": {
+    "query": "荷姿変更",
+    "receiptId": "qr_9e3f2f0dec7a40dfb88e27b9",
+    "objectId": "sha256-8e87ee9681b8915628ee0d75aa0fb699f27f5fada49c6e6b444845f614b7c234",
+    "excerpt": "source: skills/units-per-case-master/SKILL.md\nlocator: lines 6-11\n\n# 箱入数の確認（荷姿変更・入数欠損）\n\n箱入数には、その行の品目と荷姿に適用される1箱あたりの個数を指定する。同一品目でも梱包改定があれば、注文と納品の入数が異なる場合がある。注文時の `2箱` が12個入り、納品時の `2箱` が10個入りなら、基準個数は24個と20個になる。\n\n箱表記のある行で入数を特定できなければ、照合結果を要確認にする。品目マスターの適用時点と伝票に明記された入数を照会し、候補が複数ある場合は解消を待つ。別品目の入数や直近の入数を無条件に流用しない。ばら個数だけの行は、その数量をそのまま基準個数として使う。",
+    "examples": [
+      {
+        "input": {
+          "ordered": {
+            "quantity": "2箱",
+            "unitsPerCase": 12
+          },
+          "received": {
+            "quantity": "2箱",
+            "unitsPerCase": 10
+          }
+        },
+        "result": {
+          "status": "short",
+          "orderedUnits": "24",
+          "receivedUnits": "20",
+          "difference": "-4"
+        }
+      },
+      {
+        "input": {
+          "ordered": {
+            "quantity": "12個"
+          },
+          "received": {
+            "quantity": "1箱"
+          }
+        },
+        "result": {
+          "status": "review",
+          "side": "received",
+          "reason": "missing_units_per_case"
+        }
+      }
+    ]
+  },
+  "receivinggap": {
+    "query": "納品差分",
+    "receiptId": "qr_d49a0a71e0d940368df7ef3d",
+    "objectId": "sha256-c3fc539965693846f0780f75154bd582456c33c7d782fc59e0930e54b06ded91",
+    "excerpt": "source: skills/receiving-quantity-difference/SKILL.md\nlocator: lines 6-11\n\n# 納品差分（過不足・数量欄の空欄）\n\n差分は納品個数から注文個数を引く。負なら不足、正なら超過、0なら一致。例えば注文12個に対して納品15個なら、差分は3個で超過になる。確認時には原文、適用入数、換算個数をまとめて参照すると伝票に戻りやすい。\n\n数量欄の空欄は要確認に回す。明示された `0個` は換算に使う。分納の場合は、同じ注文行にひもづく対象納品を業務側で特定してから累計を比較する。試作の変換器は1組の数量行を比較する。",
+    "examples": [
+      {
+        "input": {
+          "ordered": {
+            "quantity": "12個"
+          },
+          "received": {
+            "quantity": "15個"
+          }
+        },
+        "result": {
+          "status": "over",
+          "orderedUnits": "12",
+          "receivedUnits": "15",
+          "difference": "3"
+        }
+      }
+    ]
+  },
+  "knolo_verify": {
+    "imageId": "skills",
+    "byteSha256": "1872c6053501c91038ebb1162c2993c2c439328cab5b5d3889b31a2e7aae8452",
+    "stateRoot": "sha256-99b6e3b62090958570f93d9b77f2812cf3c62ccc4ef81e59c2a47696674de957",
+    "commitDigest": "sha256-cfcc4c6f2fc06e718de3fe573ed7da2f86fa74c0c9eb870b44ecd44bbc653651",
+    "valid": true
+  }
+}

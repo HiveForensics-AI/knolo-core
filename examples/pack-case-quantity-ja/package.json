@@ -1,0 +1,20 @@
+{
+  "name": "knolo-case-quantity-ja-pack",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test quantity.test.mjs",
+    "replay": "node replay.mjs",
+    "check": "node replay.mjs --check"
+  },
+  "devDependencies": {
+    "@knolo/cli": "6.2.11",
+    "@knolo/box": "0.1.2",
+    "@knolo/mcp": "0.2.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
