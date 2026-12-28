@@ -24,125 +24,113 @@ export type KarCoveragePackExpansion =
   | { ok: true; cases: KarCoveragePackCase[]; domainPack: { id: string; version: string; root: string } }
   | { ok: false; diagnostics: CegDiagnostic[] };
 
-const NOOP = (): void => {};
-const HAS_OWN = Object.prototype.hasOwnProperty;
-const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const NOOP_BRAND = (): void => {};
+const WEAK_PROBE_BRAND: object = {};
+const ERROR_IS_ERROR_BRAND = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
+const MAP_HAS_BRAND = Map.prototype.has;
+const SET_HAS_BRAND = Set.prototype.has;
+const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
+const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
+const WEAK_REF_DEREF_BRAND =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN_BRAND = Promise.prototype.then;
+const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
   DataView.prototype,
   'byteLength'
 )?.get;
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+const TYPED_ARRAY_TAG_BRAND = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
+const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
+const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
+const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF_BRAND =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const WEAK_REF_DEREF = (
-  globalThis as unknown as { WeakRef?: { prototype: { deref: () => unknown } } }
-).WeakRef?.prototype.deref;
-const FINALIZATION_UNREGISTER = (
-  globalThis as unknown as {
-    FinalizationRegistry?: { prototype: { unregister: (token: object) => boolean } };
-  }
-).FinalizationRegistry?.prototype.unregister;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
 
-function hasOwn(record: object, key: PropertyKey): boolean {
-  return HAS_OWN.call(record, key);
-}
-
-function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') {
-    return ERROR_IS_ERROR(value);
-  }
-  if (hasOwn(value, Symbol.toStringTag)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (
-    proto !== null &&
-    proto !== Object.prototype &&
-    Symbol.toStringTag in value
-  ) {
-    return false;
-  }
-  try {
-    return OBJECT_TO_STRING.call(value) === '[object Error]';
-  } catch {
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR_BRAND === 'function' && ERROR_IS_ERROR_BRAND(value)) {
     return true;
   }
-}
-
-function hasExoticBrand(value: object): boolean {
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  if (hasErrorBrand(value)) return true;
-  try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
-  } catch {
-    return true;
-  }
-  if (TYPED_ARRAY_TAG) {
+  if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return true;
+  if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return true;
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG_BRAND) {
     try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== undefined) return true;
     } catch {
-      // Non-TypedArray throws or returns undefined.
+      /* not TypedArray */
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
-  }
-  if (DATA_VIEW_BYTE_LENGTH) {
-    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
-  }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
-  }
-  if (WEAK_REF_DEREF) {
-    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
-  }
-  if (FINALIZATION_UNREGISTER) {
-    try { FINALIZATION_UNREGISTER.call(value, {}); return true; } catch { /* not FinalizationRegistry */ }
+  const calls: Array<[Function | undefined, unknown[]]> = [
+    [DATE_VALUE_OF_BRAND, []],
+    [MAP_HAS_BRAND, [undefined]],
+    [SET_HAS_BRAND, [undefined]],
+    [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_REF_DEREF_BRAND, []],
+    [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
+    [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
+    [REGEXP_SOURCE_BRAND, []],
+    [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [DATA_VIEW_BYTE_LENGTH_BRAND, []],
+    [BOOLEAN_VALUE_OF_BRAND, []],
+    [NUMBER_VALUE_OF_BRAND, []],
+    [STRING_VALUE_OF_BRAND, []],
+    [SYMBOL_VALUE_OF_BRAND, []],
+    [BIGINT_VALUE_OF_BRAND, []],
+  ];
+  for (const [fn, args] of calls) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
   }
   return false;
 }
 
-// Array.isArray throws on a revoked Proxy, so callers treat that as not an array.
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+// Array.isArray throws on a revoked Proxy, so treat that as not an array.
 function isArray(value: unknown): value is unknown[] {
   try {
     return Array.isArray(value);
@@ -151,20 +139,8 @@ function isArray(value: unknown): value is unknown[] {
   }
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object') return false;
-  try {
-    if (Array.isArray(value)) return false;
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return false;
-    return !hasExoticBrand(value);
-  } catch {
-    return false;
-  }
-}
-
 function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return hasOwn(record, key) ? record[key] : undefined;
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
 export function coverageCasesFromDomainPack(input: {
@@ -196,6 +172,7 @@ export function coverageCasesFromDomainPack(input: {
       configurable: true,
     });
   }
+  // Check the copy, so a planTemplates getter is read only once.
   if (!isPlainRecord(ownProp(ownPack, 'planTemplates'))) {
     return {
       ok: false,
@@ -252,16 +229,8 @@ function selectTemplates(pack: DomainPackV1, templates: unknown, diagnostics: Ce
     }
     const templateCount = templates.length;
     names = [];
-    for (let index = 0; index < templateCount; index += 1) {
-      if (templates.length !== templateCount) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates array mutated during traversal.'));
-        return null;
-      }
-      names.push(hasOwn(templates, index) ? templates[index] : undefined);
-      if (templates.length !== templateCount) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates array mutated during traversal.'));
-        return null;
-      }
+    for (let index = 0; index < templateCount && templates.length === templateCount; index += 1) {
+      names.push(Object.prototype.hasOwnProperty.call(templates, index) ? templates[index] : undefined);
     }
     if (templates.length !== templateCount) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates array mutated during traversal.'));

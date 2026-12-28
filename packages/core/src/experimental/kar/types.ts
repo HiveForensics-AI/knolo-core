@@ -9,10 +9,10 @@ export const KAR_VERSION = 'kar-1-research-1' as const;
 /** Marks this entrypoint as experimental. It is not part of the certificate. */
 export const KAR_API = 'experimental' as const;
 
-export const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'] as const;
+export const FRONTIERS = Object.freeze(['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'] as const);
 export type Frontier = (typeof FRONTIERS)[number];
 
-export const PROFILES = ['minimum-cover', 'minimum-cover-redundancy-v1', 'exp1-lexicographic'] as const;
+export const PROFILES = Object.freeze(['minimum-cover', 'minimum-cover-redundancy-v1', 'exp1-lexicographic'] as const);
 export type Profile = (typeof PROFILES)[number];
 
 export type Status =
@@ -152,18 +152,74 @@ export type KarIssue = {
   message: string;
 };
 
-export class KarError extends Error {
-  readonly code: string;
-  readonly errors: KarIssue[];
+function defineOwnKarProp(target: object, key: PropertyKey, value: unknown): void {
+  const desc = Object.create(null) as PropertyDescriptor;
+  desc.value = value;
+  desc.writable = true;
+  desc.enumerable = true;
+  desc.configurable = true;
+  Object.defineProperty(target, key, desc);
+}
 
-  constructor(code: string, message: string, errors: KarIssue[] = []) {
-    super(message);
-    this.name = 'KarError';
-    this.code = code;
-    this.errors = errors;
+function readOwnStringField(rec: Record<string, unknown>, key: string): string {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(rec, key)) return "";
+    const val = rec[key];
+    return typeof val === 'string' ? val : '';
+  } catch {
+    return '';
   }
 }
 
+export class KarError extends Error {
+  declare readonly code: string;
+  declare readonly errors: KarIssue[];
+
+  constructor(code: string, message: string, errors: KarIssue[] = []) {
+    if (typeof code !== 'string' || !code.trim() || code.includes('\0')) {
+      throw new TypeError('KarError code must be a non-empty string without NUL bytes.');
+    }
+    if (typeof message !== 'string' || !message.trim() || message.includes('\0')) {
+      throw new TypeError('KarError message must be a non-empty string without NUL bytes.');
+    }
+    super(message);
+    defineOwnKarProp(this, 'name', 'KarError');
+    defineOwnKarProp(this, 'code', code);
+    const cloned: KarIssue[] = [];
+    let isArr = false;
+    try {
+      isArr = Array.isArray(errors);
+    } catch {
+      isArr = false;
+    }
+    if (isArr) {
+      let len = 0;
+      try {
+        const rawLen = errors.length;
+        if (typeof rawLen === 'number' && Number.isSafeInteger(rawLen) && rawLen > 0) len = rawLen;
+      } catch {
+        len = 0;
+      }
+      for (let i = 0; i < len; i += 1) {
+        let issue: unknown;
+        try {
+          if (!Object.prototype.hasOwnProperty.call(errors, i)) continue;
+          issue = errors[i];
+          if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue;
+        } catch {
+          continue;
+        }
+        const rec = issue as Record<string, unknown>;
+        cloned.push({
+          code: readOwnStringField(rec, 'code'),
+          path: readOwnStringField(rec, 'path'),
+          message: readOwnStringField(rec, 'message'),
+        });
+      }
+    }
+    defineOwnKarProp(this, 'errors', cloned);
+  }
+}
 /**
  * Execution indexes. They are not hashed and they are not accepted by verifyKar.
  * Relation lists are sorted by relation id. Binding lists keep prepared-graph order.

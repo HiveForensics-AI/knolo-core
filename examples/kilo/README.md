@@ -14,7 +14,7 @@ over stdio and does not need an API key.
         "command": [
           "npx",
           "-y",
-          "@knolo/mcp@0.2.6",
+          "@knolo/mcp@0.2.7",
           "--config",
           "/absolute/knolo-mcp.json"
         ],
