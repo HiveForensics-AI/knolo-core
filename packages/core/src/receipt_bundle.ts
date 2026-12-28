@@ -94,6 +94,9 @@ export type KnoloReceiptBundleReportV1 = {
   redactedCaller: boolean;
   integrity: 'record-and-replay' | 'record-and-pins';
   decision?: KnowledgeAuthorizationResultV1['decision'];
+  planRoot?: KnowledgeQueryResultV1['planRoot'];
+  resultRoot?: KnowledgeQueryResultV1['resultRoot'];
+  hitCount?: number;
   tool?: string;
   toolReplayed?: false;
 };
@@ -212,6 +215,9 @@ function verifyQuery(
     redactedCaller: bundle.redactedCaller,
     integrity: 'record-and-replay',
     decision: expected.decision,
+    planRoot: queryResult.planRoot,
+    resultRoot: queryResult.resultRoot,
+    hitCount: expected.allowedHits.length,
   };
 }
 

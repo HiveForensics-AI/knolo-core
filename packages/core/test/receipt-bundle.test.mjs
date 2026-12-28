@@ -282,6 +282,29 @@ test('a query bundle verifies on image bytes alone', () => {
   assert.equal(report.decision, 'allow');
   assert.equal(report.redactedCaller, false);
   assert.equal(report.principal, 'box:reader');
+  assert.equal(report.planRoot, bundle.receipt.queryResult.planRoot);
+  assert.equal(report.resultRoot, bundle.receipt.queryResult.resultRoot);
+  assert.equal(report.hitCount, 1);
+});
+
+test('the replay count includes only hits allowed by the policy', () => {
+  const image = imageWith('billing note');
+  const bundle = redact(queryBundle(image));
+  bundle.principal = 'box:guest';
+  bundle.receipt.authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    bundle.receipt.queryResult,
+    policy,
+    bundle.principal,
+    'query'
+  );
+  bundle.receipt.returned = [];
+  bundle.receipt.match = 'none';
+  delete bundle.receipt.hitCount;
+  assert.equal(bundle.receipt.queryResult.hits.length, 1);
+  const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.equal(report.decision, 'deny');
+  assert.equal(report.hitCount, 0);
 });
 
 test('a caller-redacted query bundle still replays the result', () => {
@@ -345,6 +368,10 @@ test('evidence verify checks the digest and pins and does not replay the tool', 
   const redactedReport = verifyKnoloReceiptBundleV1(redacted, image.bytes);
   assert.equal(redactedReport.redactedCaller, true);
   assert.equal(redactedReport.toolReplayed, false);
+  for (const key of ['planRoot', 'resultRoot', 'hitCount']) {
+    assert.equal(key in report, false);
+    assert.equal(key in redactedReport, false);
+  }
 });
 
 test('receipt schemas accept the bundles and reject a tampered version', async () => {
@@ -483,6 +510,32 @@ function textQueryBundle(image, query, terms, { mode = 'all' } = {}) {
 }
 
 const billing = [{ text: 'billing', phrase: false }];
+
+test('replay reports distinguish a hit and a miss with the same local receipt id', () => {
+  const image = imageWith('billing note');
+  const hit = textQueryBundle(image, 'billing', billing);
+  const miss = textQueryBundle(image, 'shipping', [
+    { text: 'shipping', phrase: false },
+  ]);
+  delete hit.receipt.hitCount;
+  const found = verifyKnoloReceiptBundleV1(hit, image.bytes);
+  const empty = verifyKnoloReceiptBundleV1(miss, image.bytes);
+  assert.equal(found.receiptId, empty.receiptId);
+  assert.equal(found.decision, 'allow');
+  assert.equal(empty.decision, 'allow');
+  assert.notEqual(found.resultRoot, empty.resultRoot);
+  assert.equal(found.hitCount, 1);
+  assert.equal(empty.hitCount, 0);
+  for (const [report, bundle] of [
+    [found, hit],
+    [empty, miss],
+  ]) {
+    assert.equal(report.planRoot, bundle.receipt.queryResult.planRoot);
+    assert.equal(report.resultRoot, bundle.receipt.queryResult.resultRoot);
+    assert.equal('query' in report, false);
+    assert.equal('hits' in report, false);
+  }
+});
 
 test('a caller-redacted bundle cannot name a different search than its plan', () => {
   const image = imageWith('billing note');
