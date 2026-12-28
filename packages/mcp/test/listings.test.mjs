@@ -12,7 +12,7 @@ const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..'
 );
-const published = '@knolo/mcp@0.2.6';
+const published = '@knolo/mcp@0.2.7';
 
 // The published configs name `npx`, which hosts resolve through a shell.
 // Node cannot spawn the npm.cmd shim on Windows without the extension.
@@ -88,7 +88,7 @@ test('codex plugin starts the published stdio server', () => {
   );
   assert.deepEqual(mcp.mcpServers.knolo, {
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.6', '--config', '${KNOLO_MCP_CONFIG}'],
+    args: ['-y', '@knolo/mcp@0.2.7', '--config', '${KNOLO_MCP_CONFIG}'],
   });
   const encoded = JSON.stringify(mcp);
   assert.equal(encoded.includes('http'), false);
@@ -135,7 +135,7 @@ test('awesome-mcp-servers entry matches the directory line', () => {
     'utf8'
   );
   const line =
-    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.6), with receipt ids from an integrity check.';
+    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.7), with receipt ids from an integrity check.';
   assert.ok(text.includes(line));
   assert.equal(text.includes('glama.ai'), false);
   assert.match(text, /Knowledge & Memory/);
@@ -580,7 +580,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     )
   );
   assert.equal(gemini.name, 'knolo');
-  assert.equal(gemini.version, '0.2.6');
+  assert.equal(gemini.version, '0.2.7');
   const gallery = JSON.parse(
     readFileSync(path.join(repoRoot, 'gemini-extension.json'), 'utf8')
   );

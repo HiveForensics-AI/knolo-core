@@ -15,7 +15,7 @@ same name overrides the user entry. The sample is [`mcp.json`](mcp.json):
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }

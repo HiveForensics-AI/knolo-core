@@ -25,7 +25,7 @@ const workflow = await readFile(workflowPath, 'utf8');
 assert.match(
   workflow,
   /cli-version:\s*['"]?6\.2\.13['"]?/,
-  'workflow must pin cli-version 6.2.13'
+  'workflow must pin cli-version 6.2.14'
 );
 assert.ok(
   workflow.includes(`${bundleRel}=${imageRel}`),
