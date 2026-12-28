@@ -1217,6 +1217,59 @@ test('zoned timestamps precede unparseable labels with a stable legacy fallback'
   );
 });
 
+test('summary citations follow physical JSON lines across reformatting', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const grokHome = path.join(home, 'grok');
+  const output = path.join(home, 'out');
+  const dir = path.join(grokHome, 'sessions', 'demo');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'summary.json');
+  const configPath = path.join(home, 'box.json');
+  await writeFile(configPath, JSON.stringify({ grokHome, output }));
+  const config = await loadBoxConfig(configPath, {}, home);
+  const summary = {
+    generated_title: 'Rehearsal',
+    session_summary: 'First line\nSecond line',
+    extra: 'UNINDEXED_FIELD',
+  };
+  // The escape inside the JSON string becomes a newline only after parsing.
+  await writeFile(file, JSON.stringify(summary) + '\n');
+  const first = await buildBox(config);
+  const text = await indexedText(output);
+  assert.match(text, /locator: lines 1-1\n/u);
+  assert.match(text, /summary: First line\nSecond line/u);
+  assert.doesNotMatch(text, /UNINDEXED_FIELD/u);
+
+  const pretty = JSON.stringify(summary, null, 2);
+  await writeFile(file, pretty.replaceAll('\n', '\r\n') + '\r\n');
+  const stale = async () =>
+    (await boxStatus(config)).find((item) => item.id === 'transcripts').stale;
+  assert.equal(await stale(), true);
+  const second = await buildBox(config);
+  assert.notEqual(
+    first.scopes.transcripts.stateRoot,
+    second.scopes.transcripts.stateRoot
+  );
+  assert.match(await indexedText(output), /locator: lines 1-5\n/u);
+  assert.equal(await stale(), false);
+
+  // A different newline convention alone leaves the same citation.
+  await writeFile(file, pretty.replaceAll('\n', '\r'));
+  assert.equal(await stale(), false);
+
+  // Include leading and internal blank lines, but stop at the closing brace.
+  const padding = '\r\n\r\n\n\r'.repeat(10000);
+  await writeFile(
+    file,
+    '\n{' + padding + JSON.stringify(summary).slice(1) + '\r\n \t\n'
+  );
+  assert.equal(await stale(), true);
+  await buildBox(config);
+  assert.match(await indexedText(output), /locator: lines 1-40002\n/u);
+  assert.equal(await stale(), false);
+});
+
 test('build indexes sessions whose summary.json has non-string fields', async () => {
   const home = await tempHome();
   const grok = path.join(home, 'grok');

@@ -410,7 +410,14 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     digest.update(summaryBody);
     digest.update('\0');
     if (summaryBody) {
-      const lines = summaryBody.split('\n').length;
+      // Cite the JSON document, not the rendered fields. An escaped newline
+      // in a string is not a physical line break in the source.
+      const lines = summary.sourceLines;
+      // Keep existing pins when the old locator was already correct.
+      // Reformatting can change the locator without changing summaryBody.
+      if (lines !== summaryBody.split('\n').length) {
+        digest.update(`lines 1-${lines}\0`);
+      }
       chunks.push(
         chunk({
           source,
@@ -515,6 +522,7 @@ function summaryText(summary: SessionSummary): string {
 }
 
 type SessionSummary = {
+  sourceLines: number;
   agent_name?: string;
   generated_title?: string;
   session_summary?: string;
@@ -525,18 +533,35 @@ type SessionSummary = {
 
 async function readSummary(filePath: string): Promise<SessionSummary> {
   let parsed: unknown;
+  let raw: string;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    raw = await readFile(filePath, 'utf8');
+    parsed = JSON.parse(raw);
   } catch {
-    return {};
+    return { sourceLines: 0 };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return {};
+    return { sourceLines: 0 };
   }
   // Keep only string fields. A number or object here (an epoch timestamp, a
   // hand-edited file) must not reach the session sort or the citation text.
   const record = parsed as Record<string, unknown>;
-  const summary: SessionSummary = {};
+  const summary: SessionSummary = {
+    // Session discovery only needs timestamps. Count lines for selected sessions.
+    get sourceLines() {
+      const text = raw.trimEnd();
+      let lines = 1;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === '\r') {
+          lines++;
+          if (text[i + 1] === '\n') i++;
+        } else if (text[i] === '\n') {
+          lines++;
+        }
+      }
+      return lines;
+    },
+  };
   for (const key of [
     'agent_name',
     'generated_title',
