@@ -1,0 +1,112 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+    "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_0324d6eebf2c4c96b9c69e61",
+    "createdAt": "2026-12-11T02:02:31.065Z",
+    "imageId": "skills",
+    "byteSha256": "442c9bd8d794709ab5914edebf7b32008e8aff276405736b8a51d74081d1ab57",
+    "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+    "query": "eraboundary Heisei Reiwa first day",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 9,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "eraboundary",
+              "phrase": false
+            },
+            {
+              "text": "heisei",
+              "phrase": false
+            },
+            {
+              "text": "reiwa",
+              "phrase": false
+            },
+            {
+              "text": "first",
+              "phrase": false
+            },
+            {
+              "text": "day",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-2169fba05a536d688b7e7eeb50a9e2015fb3341642b60e659cab6626a654d481",
+      "hits": [
+        {
+          "objectId": "sha256-9ffb7b2408715c94275827e2692fca4c5049981554da39d94e602b6f4f185f35",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-5775e0e77b02286c307fb4b9dc01e9bf114ab683195d5be46f37f34e5515e1f1"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-0962de62f2a0453308a07eb77e599bfb075206e5075acf243733375f65eb03a1",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-2169fba05a536d688b7e7eeb50a9e2015fb3341642b60e659cab6626a654d481",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-9ffb7b2408715c94275827e2692fca4c5049981554da39d94e602b6f4f185f35",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-7c5ca89e4d3bad870fa89c20258cae8820d179752b27b14b3cd3d1ad7867a138"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-9ffb7b2408715c94275827e2692fca4c5049981554da39d94e602b6f4f185f35",
+        "start": 0,
+        "end": 1600
+      }
+    ]
+  }
+}
