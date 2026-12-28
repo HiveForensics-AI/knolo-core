@@ -372,3 +372,37 @@ test('collectRegistryList and describeRegistryListPages reject path traversal se
   assert.deepEqual(ok.items, []);
   assert.equal(fetchCalls, 1);
 });
+
+for (const column of ['pinned', 'latest']) {
+  test(`a long ${column} version does not inflate other outdated rows`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-wide-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const long = `1.0.${'9'.repeat(4096)}`;
+    const options = {
+      cwd,
+      packs: {
+        'acme/ordinary': { version: '1.0.0', sha256: PIN },
+        'acme/wide': {
+          version: column === 'pinned' ? long : '1.0.0',
+          sha256: PIN,
+        },
+      },
+      fetchImpl: async (url) => {
+        const wide = new URL(url).pathname.endsWith('/wide');
+        const version = wide && column === 'latest' ? long : '1.0.1';
+        return jsonResponse(infoBody(version, LATEST));
+      },
+    };
+    const { printed, result, before, after } = await runOutdated([], options);
+    const [header, ordinary, wide] = printed[0].split('\n');
+    assert.ok(header.length < 200);
+    assert.ok(ordinary.length < 200);
+    assert.match(ordinary, /^acme\/ordinary +1\.0\.0 +1\.0\.1 +newer$/);
+    assert.ok(wide.includes(long));
+    assert.equal(result.exitCode, 1);
+    assert.equal(after, before);
+    const json = await runOutdated(['--json'], options);
+    assert.deepEqual(JSON.parse(json.printed[0]), result.report);
+    assert.equal(result.report.packs[1][column].version, long);
+  });
+}
