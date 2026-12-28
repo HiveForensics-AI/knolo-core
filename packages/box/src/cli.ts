@@ -9,6 +9,9 @@ import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
 
+const USAGE =
+  'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]';
+
 export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -16,38 +19,44 @@ export async function main(
 ): Promise<number> {
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
-    console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
-    );
+    console.error(USAGE);
     return command ? 0 : 1;
   }
   try {
+    const parsed = parseCommandArgs(command, argv.slice(1));
+    if (parsed.help) {
+      console.error(USAGE);
+      return 0;
+    }
     if (command === 'init') {
-      const configPath = flag(argv, '--config');
+      const configPath = parsed.single.get('--config');
       if (!configPath) {
         throw new BoxError('BOX_CONFIG', '--config needs a path.');
       }
-      const tolerant = argv.includes('--tolerant');
-      const roots = flags(argv, '--root');
+      const tolerant = parsed.bool.has('--tolerant');
+      const roots = parsed.multi.get('--root') ?? [];
       const result = await initBox({
         configPath,
         roots: roots.length > 0 ? roots : tolerant ? [] : [home],
-        skills: flag(argv, '--skills') ?? optionalEnv(env.KNOLO_BOX_SKILLS),
+        skills:
+          parsed.single.get('--skills') ?? optionalEnv(env.KNOLO_BOX_SKILLS),
         managedSkills:
-          flag(argv, '--managed-skills') ??
+          parsed.single.get('--managed-skills') ??
           optionalEnv(env.KNOLO_BOX_MANAGED_SKILLS),
-        memory: flag(argv, '--memory') ?? optionalEnv(env.KNOLO_BOX_MEMORY),
+        memory:
+          parsed.single.get('--memory') ?? optionalEnv(env.KNOLO_BOX_MEMORY),
         transcripts:
-          flag(argv, '--transcripts') ?? optionalEnv(env.KNOLO_BOX_TRANSCRIPTS),
-        files: flag(argv, '--files') ?? optionalEnv(env.KNOLO_BOX_FILES),
+          parsed.single.get('--transcripts') ??
+          optionalEnv(env.KNOLO_BOX_TRANSCRIPTS),
+        files: parsed.single.get('--files') ?? optionalEnv(env.KNOLO_BOX_FILES),
         home,
         env,
         tolerant,
-        agentId: flag(argv, '--agent'),
-        autoRebuild: argv.includes('--auto-rebuild') ? true : undefined,
-        hubSkills: flag(argv, '--hub-skills'),
-        force: argv.includes('--force'),
-        merge: argv.includes('--merge'),
+        agentId: parsed.single.get('--agent'),
+        autoRebuild: parsed.bool.has('--auto-rebuild') ? true : undefined,
+        hubSkills: parsed.single.get('--hub-skills'),
+        force: parsed.bool.has('--force'),
+        merge: parsed.bool.has('--merge'),
       });
       for (const line of result.reports) console.error(line);
       console.log(
@@ -68,7 +77,11 @@ export async function main(
       );
       return 0;
     }
-    const config = await loadBoxConfig(flag(argv, '--config'), env, home);
+    const config = await loadBoxConfig(
+      parsed.single.get('--config'),
+      env,
+      home
+    );
     if (command === 'build') {
       await buildBox(config);
       console.log(JSON.stringify(await boxStatus(config), null, 2));
@@ -80,7 +93,7 @@ export async function main(
     }
     if (command === 'verify') {
       const report = await verifyBox(config, {
-        strict: argv.includes('--strict'),
+        strict: parsed.bool.has('--strict'),
       });
       if (report.reason) console.error(`knolo-box: ${report.reason}`);
       console.log(JSON.stringify(report, null, 2));
@@ -93,11 +106,11 @@ export async function main(
     if (command === 'export') {
       const report = await exportBox({
         config,
-        out: flag(argv, '--out'),
-        license: flag(argv, '--license'),
-        scopes: flags(argv, '--scope'),
-        allowPrivate: argv.includes('--allow-private'),
-        allowFindings: argv.includes('--allow-findings'),
+        out: parsed.single.get('--out'),
+        license: parsed.single.get('--license'),
+        scopes: parsed.multi.get('--scope') ?? [],
+        allowPrivate: parsed.bool.has('--allow-private'),
+        allowFindings: parsed.bool.has('--allow-findings'),
       });
       if (!report.ok) {
         console.error(`knolo-box: ${formatExportFailure(report)}`);
@@ -106,8 +119,8 @@ export async function main(
       return report.ok ? 0 : 1;
     }
     if (command === 'watch') {
-      const debounceMs = msFlag(argv, '--debounce');
-      const intervalMs = msFlag(argv, '--interval');
+      const debounceMs = parsed.ms.get('--debounce');
+      const intervalMs = parsed.ms.get('--interval');
       const controller = new AbortController();
       const stop = () => controller.abort();
       process.once('SIGINT', stop);
@@ -168,42 +181,195 @@ async function assertMcpConfig(configPath: string): Promise<void> {
   }
 }
 
-function flag(argv: readonly string[], name: string): string | undefined {
-  const values = flags(argv, name);
-  if (values.length > 1) {
-    throw new BoxError('BOX_CONFIG', `${name} accepts one path.`);
-  }
-  return values[0];
-}
+type CommandSpec = {
+  single: ReadonlySet<string>;
+  multi: ReadonlySet<string>;
+  ms: ReadonlySet<string>;
+  bool: ReadonlySet<string>;
+};
 
-function flags(argv: readonly string[], name: string): string[] {
-  const values: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    if (argv[index] !== name) continue;
-    const value = argv[index + 1];
-    if (!value || value.startsWith('--')) {
-      throw new BoxError('BOX_CONFIG', `${name} needs a path.`);
+type ParsedCommandArgs = {
+  single: Map<string, string>;
+  multi: Map<string, string[]>;
+  ms: Map<string, number>;
+  bool: Set<string>;
+  help: boolean;
+};
+
+const VALUE_FLAGS = new Set(['--license', '--agent', '--scope']);
+
+const COMMAND_SPECS = new Map<string, CommandSpec>([
+  [
+    'init',
+    {
+      single: new Set([
+        '--config',
+        '--skills',
+        '--managed-skills',
+        '--memory',
+        '--transcripts',
+        '--files',
+        '--agent',
+        '--hub-skills',
+      ]),
+      multi: new Set(['--root']),
+      ms: new Set(),
+      bool: new Set(['--tolerant', '--auto-rebuild', '--force', '--merge']),
+    },
+  ],
+  [
+    'build',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(),
+      bool: new Set(),
+    },
+  ],
+  [
+    'status',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(),
+      bool: new Set(),
+    },
+  ],
+  [
+    'verify',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(),
+      bool: new Set(['--strict']),
+    },
+  ],
+  [
+    'ensure-fresh',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(),
+      bool: new Set(),
+    },
+  ],
+  [
+    'export',
+    {
+      single: new Set(['--config', '--out', '--license']),
+      multi: new Set(['--scope']),
+      ms: new Set(),
+      bool: new Set(['--allow-private', '--allow-findings']),
+    },
+  ],
+  [
+    'watch',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(['--debounce', '--interval']),
+      bool: new Set(),
+    },
+  ],
+  [
+    'mcp',
+    {
+      single: new Set(['--config']),
+      multi: new Set(),
+      ms: new Set(),
+      bool: new Set(),
+    },
+  ],
+]);
+
+function parseCommandArgs(
+  command: string,
+  rest: readonly string[]
+): ParsedCommandArgs {
+  const spec = COMMAND_SPECS.get(command);
+  if (!spec) {
+    throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
+  }
+  const single = new Map<string, string>();
+  const multi = new Map<string, string[]>();
+  const ms = new Map<string, number>();
+  const bool = new Set<string>();
+  let help = false;
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const token = rest[index]!;
+    if (token === '--help' || token === '-h') {
+      help = true;
+      continue;
     }
-    values.push(value);
-    index += 1;
-  }
-  return values;
-}
-
-function msFlag(argv: readonly string[], name: string): number | undefined {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  if (argv.indexOf(name, index + 1) !== -1) {
-    throw new BoxError('BOX_CONFIG', `${name} accepts one value.`);
-  }
-  const value = argv[index + 1];
-  if (!value || !/^\d+$/u.test(value)) {
+    if (spec.bool.has(token)) {
+      bool.add(token);
+      continue;
+    }
+    if (spec.single.has(token)) {
+      if (single.has(token)) {
+        const noun = VALUE_FLAGS.has(token) ? 'value' : 'path';
+        throw new BoxError('BOX_CONFIG', `${token} accepts one ${noun}.`);
+      }
+      const value = rest[index + 1];
+      if (!value || value.startsWith('--')) {
+        const noun = VALUE_FLAGS.has(token) ? 'value' : 'path';
+        throw new BoxError('BOX_CONFIG', `${token} needs a ${noun}.`);
+      }
+      single.set(token, value);
+      index += 1;
+      continue;
+    }
+    if (spec.multi.has(token)) {
+      const value = rest[index + 1];
+      if (!value || value.startsWith('--')) {
+        const noun = VALUE_FLAGS.has(token) ? 'value' : 'path';
+        throw new BoxError('BOX_CONFIG', `${token} needs a ${noun}.`);
+      }
+      const existing = multi.get(token);
+      if (existing) {
+        existing.push(value);
+      } else {
+        multi.set(token, [value]);
+      }
+      index += 1;
+      continue;
+    }
+    if (spec.ms.has(token)) {
+      if (ms.has(token)) {
+        throw new BoxError('BOX_CONFIG', `${token} accepts one value.`);
+      }
+      const value = rest[index + 1];
+      if (!value || !/^\d+$/u.test(value)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `${token} needs a whole number of milliseconds.`
+        );
+      }
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `${token} needs a whole number of milliseconds.`
+        );
+      }
+      ms.set(token, parsed);
+      index += 1;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Unknown option ${token} for ${command}.`
+      );
+    }
     throw new BoxError(
       'BOX_CONFIG',
-      `${name} needs a whole number of milliseconds.`
+      `Unexpected argument ${token} for ${command}.`
     );
   }
-  return Number(value);
+
+  return { single, multi, ms, bool, help };
 }
 
 function formatExportFailure(report: BoxExportReport): string {
