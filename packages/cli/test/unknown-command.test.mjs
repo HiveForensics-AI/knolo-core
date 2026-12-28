@@ -92,3 +92,31 @@ test('a missing path keeps the original file error and exit code 1', () => {
     }
   });
 });
+
+test('nested typos suggest only commands in the selected group without executing them', () => {
+  withTempDir((dir) => {
+    for (const [group, typo, expected] of [
+      ['mount', 'remvoe', 'remove'],
+      ['mount', 'lis', 'list'],
+      ['icp', 'healt', 'health'],
+      ['icp', 'build-pakc', 'build-pack'],
+    ]) {
+      const { status, stdout, stderr } = runCli([group, typo], dir);
+      assert.equal(status, 2, stderr);
+      assert.equal(stdout, '');
+      assert.ok(
+        stderr.includes(`Did you mean "knolo ${group} ${expected}"?`),
+        stderr
+      );
+      if (group === 'mount') assert.match(stderr, /Usage: knolo mount add/);
+    }
+    for (const args of [
+      ['mount', 'health'],
+      ['icp', 'remove'],
+    ]) {
+      const { status, stderr } = runCli(args, dir);
+      assert.equal(status, 2, stderr);
+      assert.doesNotMatch(stderr, /Did you mean/);
+    }
+  });
+});

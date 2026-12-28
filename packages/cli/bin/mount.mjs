@@ -1,3 +1,4 @@
+import { subcommandError } from './suggest-command.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
@@ -25,7 +26,9 @@ export async function runMountCli(args, options = {}) {
   if (action === 'list') return listMounts(args.slice(1), options);
   if (action === 'remove') return removeMount(args.slice(1), options);
   if (action === 'add') return addMount(args.slice(1), options);
-  throw new Error(`Unknown mount command ${action}.\n${usage()}`);
+  throw subcommandError(
+    'mount', action, ['list', 'remove', 'add'], `Unknown mount command ${action}.`, usage()
+  );
 }
 
 function usage() {
