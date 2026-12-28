@@ -887,6 +887,20 @@ test('hub http client preserves structured errors', async () => {
   );
 });
 
+
+test('flight names a missing --events or --log file', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-flight-'));
+  writeFileSync(path.join(cwd, 'e.json'), '[]', 'utf8');
+  assert.throws(
+    () =>
+      runCli(
+        ['flight', 'ingest', '--events', './missing.json', '--log', './x.bin', '--out', './o.knolo'],
+        cwd
+      ),
+    /FLIGHT_EVENTS_INVALID: missing\.json was not found\./
+  );
+});
+
 test('hub 401 errors explain the Bearer header instead of blaming CLI tokens', async () => {
   const { getJson } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/http.mjs')).href
@@ -2937,6 +2951,16 @@ test('query returns hit from sample doc', () => {
   const output = runCli(['query', 'hello'], cwd);
   assert.match(output, /Top 1 hit\(s\)/);
   assert.match(output, /docs\/hello\.md/);
+});
+
+
+test('compose verify names a missing composition directory', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-compose-'));
+  writeFileSync(path.join(cwd, 'a.txt'), 'x', 'utf8');
+  assert.throws(
+    () => runCli(['compose', 'verify', './missing'], cwd),
+    /Composition file not found at .*missing\/composition\.json\./
+  );
 });
 
 test('query receipts can be explained and verified', () => {

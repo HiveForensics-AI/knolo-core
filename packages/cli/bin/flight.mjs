@@ -172,9 +172,19 @@ async function readFlightLogBinding(imagePath) {
 
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+function statInputFile(resolved, file, code) {
+  try {
+    return statSync(resolved);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
+      throw new Error(`${code}: ${file} was not found.`);
+    throw error;
+  }
+}
+
 export function readEvents(file) {
   const resolved = path.resolve(process.cwd(), file);
-  const stat = statSync(resolved);
+  const stat = statInputFile(resolved, file, 'FLIGHT_EVENTS_INVALID');
   if (!stat.isFile()) throw new Error(`FLIGHT_EVENTS_INVALID: ${file} is not a file.`);
   if (stat.size > MAX_FLIGHT_EVENT_BYTES) {
     throw new Error(`FLIGHT_EVENTS_TOO_LARGE: ${file} is ${stat.size} bytes; limit is ${MAX_FLIGHT_EVENT_BYTES}.`);
@@ -424,7 +434,7 @@ function sameKeys(value, keys) {
 
 async function inspectLog(file) {
   const resolved = path.resolve(process.cwd(), file);
-  const stat = statSync(resolved);
+  const stat = statInputFile(resolved, file, 'FLIGHT_LOG_MISMATCH');
   if (!stat.isFile()) throw new Error(`FLIGHT_LOG_MISMATCH: ${file} is not a file.`);
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
