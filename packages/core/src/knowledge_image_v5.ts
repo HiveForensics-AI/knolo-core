@@ -505,31 +505,34 @@ export function createKnowledgeImageV5(
   const commitPayload = canonicalCbor(commitToCbor(commit));
   const commitDigest = digestDomain('commit', commitPayload);
   const stateRoot = digestDomain('state', digestBytes(commitDigest));
-  const objectSegment = encodeSegment(OBJECT_SEGMENT, objectPayload);
-  const eventSegment = encodeSegment(EVENT_SEGMENT, eventPayload);
-  const commitSegment = encodeSegment(COMMIT_SEGMENT, commitPayload);
   const dataStart =
     KNOWLEDGE_IMAGE_V5_HEADER_SIZE + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE * 2;
-  const commitOffset = dataStart + objectSegment.length + eventSegment.length;
-  const bytes = new Uint8Array(
-    dataStart +
-      objectSegment.length +
-      eventSegment.length +
-      commitSegment.length
-  );
+  const eventOffset =
+    dataStart + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + objectPayload.length;
+  const commitOffset =
+    eventOffset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + eventPayload.length;
+  const commitLength =
+    KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + commitPayload.length;
+  const bytes = new Uint8Array(commitOffset + commitLength);
   bytes.set(getTextEncoder().encode(KNOWLEDGE_IMAGE_V5_MAGIC), 0);
   const header = new DataView(bytes.buffer);
   header.setUint16(8, KNOWLEDGE_IMAGE_V5_VERSION, true);
   header.setUint16(10, 0, true);
   header.setUint16(12, KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE, true);
   header.setUint16(14, 0, true);
-  bytes.set(objectSegment, dataStart);
-  bytes.set(eventSegment, dataStart + objectSegment.length);
-  bytes.set(commitSegment, commitOffset);
+  encodeSegment(OBJECT_SEGMENT, objectPayload, {
+    destination: bytes.subarray(dataStart, eventOffset),
+  });
+  encodeSegment(EVENT_SEGMENT, eventPayload, {
+    destination: bytes.subarray(eventOffset, commitOffset),
+  });
+  encodeSegment(COMMIT_SEGMENT, commitPayload, {
+    destination: bytes.subarray(commitOffset),
+  });
   const superblock = encodeSuperblock(
     1n,
     commitOffset,
-    commitSegment.length,
+    commitLength,
     commitDigest,
     stateRoot
   );
@@ -1049,12 +1052,13 @@ function encodeSegment(
     flags?: number;
     logicalPayload?: Uint8Array;
     schema?: number;
+    destination?: Uint8Array;
   } = {}
 ): Uint8Array {
-  const out = new Uint8Array(
-    KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + payload.length
-  );
-  const view = new DataView(out.buffer);
+  const out =
+    options.destination ??
+    new Uint8Array(KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + payload.length);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   out.set(getTextEncoder().encode(SEGMENT_MAGIC), 0);
   const flags = options.flags ?? 0;
   const logicalPayload = options.logicalPayload ?? payload;
