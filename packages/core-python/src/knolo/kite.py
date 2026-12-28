@@ -459,6 +459,26 @@ def _parse_world(value: Json) -> _World:
         seen_changes.add(change.id)
         changes.append(change)
 
+    support = _rule_obligation_ids(rules_json, "support", known_obligations)
+    oppose = _rule_obligation_ids(rules_json, "oppose", known_obligations)
+    require = _rule_obligation_ids(rules_json, "require", known_obligations)
+
+    conflicts: list[_Conflict] = []
+    seen_conflicts: set[tuple[str, str]] = set()
+    for pair in _array(_get(rules_json, "conflicts")):
+        _expect_keys(pair, ["left", "right"])
+        left = _text(pair, "left")
+        right = _text(pair, "right")
+        if left not in known_obligations or right not in known_obligations:
+            raise ValueError("conflict must name obligations in the world")
+        if left == right:
+            raise ValueError("conflict must name two distinct obligations")
+        key = (left, right) if left < right else (right, left)
+        if key in seen_conflicts:
+            raise ValueError("conflict pair must be unique")
+        seen_conflicts.add(key)
+        conflicts.append(_Conflict(left, right))
+
     return _World(
         _KITE_WORLD_FORMAT,
         _text(value, "question"),
@@ -469,14 +489,10 @@ def _parse_world(value: Json) -> _World:
         _Rules(
             rules_format,
             _text(rules_json, "proposition"),
-            _string_array(_get(rules_json, "support")),
-            _string_array(_get(rules_json, "oppose")),
-            _string_array(_get(rules_json, "require")),
-            [
-                _Conflict(_text(pair, "left"), _text(pair, "right"))
-                for pair in _array(_get(rules_json, "conflicts"))
-                if _expect_keys(pair, ["left", "right"]) or True
-            ],
+            support,
+            oppose,
+            require,
+            conflicts,
             completeness_rules,
         ),
         declarations,
@@ -488,6 +504,18 @@ def _parse_world(value: Json) -> _World:
             _integer(bounds_json, "maxRetrievals"),
         ),
     )
+
+
+def _rule_obligation_ids(rules_json: Json, key: str, known: set[str]) -> list[str]:
+    values = _string_array(_get(rules_json, key))
+    seen: set[str] = set()
+    for obligation_id in values:
+        if obligation_id not in known:
+            raise ValueError(f"rules.{key} must name obligations in the world")
+        if obligation_id in seen:
+            raise ValueError(f"rules.{key} obligation id must be unique")
+        seen.add(obligation_id)
+    return values
 
 
 def _parse_obligation(value: Json) -> _Obligation:
