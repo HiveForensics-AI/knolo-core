@@ -7,12 +7,28 @@ export type TextSlice = {
 };
 
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
-  const lines = text.split(/\r\n|[\r\n]/u);
-  const breaks = [0];
-  if (markdown) {
-    // Shell comments and example headings inside a fence belong to the code.
-    let fence: string | undefined;
-    for (const [index, line] of lines.entries()) {
+  // Track offsets rather than retaining every line and heading in the document.
+  const source = text.includes('\r') ? text.replace(/\r\n?/gu, '\n') : text;
+  const slices: TextSlice[] = [];
+  let windowStart = 0;
+  let startLine = 1;
+  let lineNumber = 1;
+  let fence: string | undefined;
+
+  function flush(end: number) {
+    const body = source.slice(windowStart, end).trim();
+    if (body) slices.push({ startLine, endLine: lineNumber - 1, text: body });
+    windowStart = end;
+    startLine = lineNumber;
+  }
+
+  let offset = 0;
+  while (true) {
+    const newline = source.indexOf('\n', offset);
+    if (lineNumber - startLine === WINDOW_LINES) flush(offset);
+    // Only headings, fence markers and possible fence indentation need line text.
+    if (markdown && ' #`~'.includes(source[offset])) {
+      const line = source.slice(offset, newline === -1 ? undefined : newline);
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (match?.[1]) {
         const marker = match[1];
@@ -24,26 +40,15 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
         } else if (marker[0] === '~' || !tail.includes('`')) {
           fence = marker;
         }
-        continue;
+      } else if (!fence && offset > windowStart && /^#{1,6}\s+\S/u.test(line)) {
+        flush(offset);
       }
-      if (!fence && index > 0 && /^#{1,6}\s+\S/u.test(line)) breaks.push(index);
     }
+    lineNumber += 1;
+    if (newline === -1) break;
+    offset = newline + 1;
   }
-  const slices: TextSlice[] = [];
-  for (let index = 0; index < breaks.length; index += 1) {
-    const start = breaks[index] ?? 0;
-    const end = breaks[index + 1] ?? lines.length;
-    for (let window = start; window < end; window += WINDOW_LINES) {
-      const windowEnd = Math.min(window + WINDOW_LINES, end);
-      const body = lines.slice(window, windowEnd).join('\n').trim();
-      if (!body) continue;
-      slices.push({
-        startLine: window + 1,
-        endLine: windowEnd,
-        text: body,
-      });
-    }
-  }
+  flush(source.length);
   return slices;
 }
 

@@ -203,6 +203,47 @@ test('Markdown unclosed fences still respect the 80-line window', () => {
   ]);
 });
 
+test('short rows at the file limit do not allocate a document-sized line array', (t) => {
+  const text = 'row\n'.repeat(65_535) + 'last'; // 256 KiB, 65,536 lines
+  const split = t.mock.method(String.prototype, 'split');
+  const plain = sliceText(text, false);
+  const markdown = sliceText(text, true);
+  split.mock.restore();
+
+  assert.deepEqual(markdown, plain);
+  assert.equal(plain.length, 820);
+  assert.deepEqual(plain.at(-1), {
+    startLine: 65_521,
+    endLine: 65_536,
+    text: 'row\n'.repeat(15) + 'last',
+  });
+  for (const { result } of split.mock.calls) {
+    assert.ok(result.length <= 80, `split allocated ${result.length} rows`);
+  }
+});
+
+test('Markdown windows restart at headings and carry fences across mixed line endings', () => {
+  const text =
+    'Intro\r\n## Steps\r' +
+    'step\n'.repeat(78) +
+    '~~~sh\r\n# inside\r~~~\n## Done\r\nEnd';
+  assert.deepEqual(sliceText(text, true), [
+    { startLine: 1, endLine: 1, text: 'Intro' },
+    {
+      startLine: 2,
+      endLine: 81,
+      text: '## Steps\n' + 'step\n'.repeat(78) + '~~~sh',
+    },
+    { startLine: 82, endLine: 83, text: '# inside\n~~~' },
+    { startLine: 84, endLine: 85, text: '## Done\nEnd' },
+  ]);
+  assert.deepEqual(sliceText(text, false).at(-1), {
+    startLine: 81,
+    endLine: 85,
+    text: '~~~sh\n# inside\n~~~\n## Done\nEnd',
+  });
+});
+
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
   const { home, output, configPath } = await builtBox({
     memory: 'A private memory note.\n',
