@@ -413,7 +413,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     const queryTerms = new Set(normTokens);
     for (const chunk of pack.chunks) {
       const positionsByTerm = new Map<string, number[]>();
-      for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
+      const fielded = chunk.fieldedText ?? chunk.text;
+      for (const { term, pos } of tokenize(fielded)) {
         if (!queryTerms.has(term)) continue;
         const positions = positionsByTerm.get(term);
         if (positions) positions.push(pos);
@@ -424,13 +425,24 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       // Field-only terms still count toward coverage. Insert any missing
       // postings in query order to preserve BM25 summation and receipt scores.
       entry.fieldScore = positionsByTerm.size / queryTerms.size;
+      let bodyStart = entry.pos.size === 0 ? 0 : undefined;
       for (const term of queryTerms) {
         const positions = positionsByTerm.get(term);
         if (!positions) continue;
         const tid = pack.lexicon.get(term);
         if (tid === undefined) continue;
         if (!entry.tf.has(tid)) entry.tf.set(tid, positions.length);
-        if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
+        if (entry.pos.has(tid)) continue;
+        // Body postings start at zero. Move only new field positions to that
+        // origin, so the last token of a prefixed heading is at -1.
+        if (bodyStart === undefined) {
+          const heading = chunk.heading;
+          bodyStart = heading && fielded.startsWith(heading + " ") ? tokenize(heading).length : 0;
+        }
+        if (bodyStart) {
+          for (let i = 0; i < positions.length; i++) positions[i] -= bodyStart;
+        }
+        entry.pos.set(tid, positions);
       }
       candidates.set(chunk.id, entry);
     }
