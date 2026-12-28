@@ -10,6 +10,7 @@ import {
 import { CodeImageError } from './errors.js';
 import {
   PYTHON_CHUNKER,
+  VUE_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,
   type CodeChunk,
@@ -51,7 +52,13 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     fileSha256: sha256(bytes),
     packDigest: packDigest(mountBytes(bytes)),
     docs: chunks.length,
-    chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
+    chunkers: [
+      PYTHON_CHUNKER,
+      typescriptChunkerId(),
+      ...(chunks.some((chunk) => chunk.path.endsWith('.vue'))
+        ? [VUE_CHUNKER]
+        : []),
+    ].sort(),
   };
   const directory = path.join(resolved, '.knolo');
   await mkdir(directory, { recursive: true });

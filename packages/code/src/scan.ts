@@ -7,6 +7,7 @@ export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
+export const VUE_CHUNKER = 'vue-sfc-v1';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -16,6 +17,7 @@ const SOURCE_EXTENSIONS = new Set([
   '.mjs',
   '.cjs',
   '.py',
+  '.vue',
 ]);
 const SKIP_DIRECTORIES = new Set([
   'node_modules',
@@ -54,12 +56,6 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
   const realRoot = await realpath(resolved);
   const files = await collectFiles(resolved, realRoot);
-  if (files.length === 0) {
-    throw new CodeImageError(
-      'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, or Python files were found.'
-    );
-  }
   const chunks: CodeChunk[] = [];
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
@@ -87,10 +83,14 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
+    const extension = path.extname(file);
     const extracted =
-      path.extname(file) === '.py'
-        ? scanPython(relative, text)
-        : scanTypeScript(relative, text);
+      extension === '.vue'
+        ? await scanVue(relative, text)
+        : extension === '.py'
+          ? scanPython(relative, text)
+          : scanTypeScript(relative, text);
+    if (!extracted) continue;
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
       throw new CodeImageError(
         'CODE_TOO_MANY_CHUNKS',
@@ -99,6 +99,12 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
     }
     chunks.push(...extracted);
     chunks.push(structureChunk(relative, text, extracted));
+  }
+  if (chunks.length === 0) {
+    throw new CodeImageError(
+      'CODE_NO_SOURCES',
+      'No TypeScript, JavaScript, Python, or inline Vue scripts were found.'
+    );
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -182,13 +188,64 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
-function scanTypeScript(filePath: string, text: string): CodeChunk[] {
+async function scanVue(
+  filePath: string,
+  text: string
+): Promise<CodeChunk[] | undefined> {
+  // Load Vue only for components. SFC mode keeps script text verbatim and
+  // distinguishes root blocks from script-like text inside templates.
+  const { parse, NodeTypes } = await import('@vue/compiler-dom');
+  let root;
+  try {
+    root = parse(text, { parseMode: 'sfc' });
+  } catch (cause) {
+    throw new CodeImageError(
+      'CODE_INVALID_VUE',
+      `Cannot parse the Vue component ${filePath}.`,
+      { cause }
+    );
+  }
+  const chunks: CodeChunk[] = [];
+  const scripts = new Set<string>();
+  for (const block of root.children) {
+    if (block.type !== NodeTypes.ELEMENT || block.tag !== 'script') continue;
+    const attrs = block.props.filter((p) => p.type === NodeTypes.ATTRIBUTE);
+    const setup = attrs.some((p) => p.name === 'setup');
+    const tag = setup ? 'script setup' : 'script';
+    if (scripts.has(tag)) {
+      throw new CodeImageError(
+        'CODE_INVALID_VUE',
+        `Duplicate <${tag}> in ${filePath}.`
+      );
+    }
+    scripts.add(tag);
+    if (attrs.some((p) => p.name === 'src')) continue;
+    const lang = attrs.find((p) => p.name === 'lang')?.value?.content ?? 'js';
+    if (!['js', 'jsx', 'ts', 'tsx'].includes(lang)) continue;
+    const body = block.innerLoc;
+    if (!body?.source.trim()) continue;
+    // Parse the two scripts independently. Blank lines keep TypeScript's
+    // ranges in the component's coordinate system without indexing markup.
+    const source = '\n'.repeat(body.start.line - 1) + body.source;
+    chunks.push(
+      ...scanTypeScript(filePath, source, scriptKind(`.${lang}`), setup)
+    );
+  }
+  return chunks.length ? chunks : undefined;
+}
+
+function scanTypeScript(
+  filePath: string,
+  text: string,
+  kind = scriptKind(filePath),
+  setup = false
+): CodeChunk[] {
   const source = ts.createSourceFile(
     filePath,
     text,
     ts.ScriptTarget.Latest,
     true,
-    scriptKind(filePath)
+    kind
   );
   const chunks: CodeChunk[] = [];
   const handledClasses = new Set<ts.Node>();
@@ -245,7 +302,10 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           )
         );
       }
-    } else if (ts.isVariableStatement(node) && hasExport(node)) {
+    } else if (
+      ts.isVariableStatement(node) &&
+      (hasExport(node) || (setup && node.parent === source))
+    ) {
       const { declarations } = node.declarationList;
       // A sibling initializer can exceed the response limit on its own.
       // Cite each declaration separately and keep the prefix in its signature.
