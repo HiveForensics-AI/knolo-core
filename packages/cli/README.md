@@ -334,6 +334,38 @@ V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
 
+**Why did one V5 hit come first?**
+
+For a local **relevance** search, add `--ranking` to `knolo explain`
+to print the three roots and the order of the returned hits. Pass the raw
+`queryResult` from a search, as in the [mount guide](../../docs/guides/pack-share-mount.md#explain-the-receipt).
+A plain EQL `SEARCH`, ID ranking or an explicit `ORDER BY` uses a different
+ordering contract and is rejected in this mode.
+
+```bash
+knolo explain ./query-result.json --pack ./image/skills.v5 --ranking
+```
+
+Each row's `beforeNext` names the first difference with the next returned hit:
+
+- `matched` counts matched query terms.
+- `title` counts occurrences in the last path component and first line.
+- `body` counts occurrences in the remaining lines.
+- `objectId` means all three counts tied. The smaller ID comes first.
+- `null` ends the list. A single row gives no comparison with omitted hits.
+
+For example, all three hits in the [Windows CI search](../../examples/windows-node-ci-pack/verification/search.receipt.json)
+have counts `1, 0, 1`. Pass the nested `receipt.queryResult` to see
+`objectId` for both comparisons.
+An edit can change that order without making a source more relevant.
+
+Use this only with a full image and raw result you are allowed to inspect.
+The result can include hits a host withheld. This local replay does not
+check the host's read policy, verify a portable bundle or establish which
+source is current. The counts are diagnostics outside the receipt. The
+same replay is available as `explainKnowledgeQueryRankingV5(image, result)`
+in `@knolo/core`.
+
 V5 runtime diagnostics:
 
 ```bash

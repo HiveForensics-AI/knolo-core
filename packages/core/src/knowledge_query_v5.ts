@@ -222,6 +222,15 @@ export function queryKnowledgeImageV5(
   expression: string | KnowledgeQueryPlanV1,
   index?: KnowledgeQueryIndexV1
 ): KnowledgeQueryResultV1 {
+  return executeQuery(input, expression, index);
+}
+
+function executeQuery(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  expression: string | KnowledgeQueryPlanV1,
+  index?: KnowledgeQueryIndexV1,
+  ranking?: KnowledgeQueryRankingRowV1[]
+): KnowledgeQueryResultV1 {
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
@@ -230,6 +239,10 @@ export function queryKnowledgeImageV5(
       ? parseKnowledgeQueryV5(expression)
       : expression;
   assertExecutablePlan(plan);
+  if (ranking && (plan.textQuery?.rank !== 'relevance' || plan.orderBy))
+    throw new Error(
+      'V5 ranking requires a relevance text query without ORDER BY.'
+    );
   if (index) verifyKnowledgeQueryIndexV5(image, index);
   const candidates = index
     ? candidateObjectIdsForKnowledgeQueryIndexV1(index, plan)
@@ -252,17 +265,27 @@ export function queryKnowledgeImageV5(
     }))
     .filter((entry) => entry.joinedObjectIds !== undefined)
     .sort((left, right) => compareRanked(left, right, plan))
-    .slice(0, plan.limit)
-    .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
-        : { objectId: object.id, kind: object.kind }
-    );
-  const hits = matched;
+    .slice(0, plan.limit);
+  if (ranking) {
+    for (const [i, { object, score }] of matched.entries()) {
+      if (!score) throw new Error('Missing V5 relevance score.');
+      const next = matched[i + 1]?.score;
+      ranking.push({
+        objectId: object.id,
+        ...score,
+        beforeNext: next ? decidingField(score, next) : null,
+      });
+    }
+  }
+  const hits = matched.map(({ object, joinedObjectIds }) =>
+    (joinedObjectIds ?? []).length
+      ? {
+          objectId: object.id,
+          kind: object.kind,
+          joinedObjectIds: joinedObjectIds ?? [],
+        }
+      : { objectId: object.id, kind: object.kind }
+  );
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -290,12 +313,40 @@ export function verifyKnowledgeQueryResultV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   result: KnowledgeQueryResultV1
 ): void {
+  verifyResult(input, result);
+}
+
+export type KnowledgeQueryRankingRowV1 = RelevanceScore & {
+  objectId: Digest;
+  /** First criterion that differs from the next returned hit, or null at the end. */
+  beforeNext: keyof RelevanceScore | 'objectId' | null;
+};
+
+/**
+ * Replay a raw query result against a local image and explain adjacent hits.
+ * The scores are local diagnostics outside the receipt. This does not apply a
+ * read policy or establish that the highest-ranked source is authoritative.
+ */
+export function explainKnowledgeQueryRankingV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  result: KnowledgeQueryResultV1
+): KnowledgeQueryRankingRowV1[] {
+  const ranking: KnowledgeQueryRankingRowV1[] = [];
+  verifyResult(input, result, ranking);
+  return ranking;
+}
+
+function verifyResult(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  result: KnowledgeQueryResultV1,
+  ranking?: KnowledgeQueryRankingRowV1[]
+): void {
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, result.plan);
+  const expected = executeQuery(image, result.plan, undefined, ranking);
   // Undefined values are omitted, matching a missing field. Every other
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
@@ -526,6 +577,16 @@ function relevanceScore(
   };
 }
 
+function decidingField(
+  left: RelevanceScore,
+  right: RelevanceScore
+): keyof RelevanceScore | 'objectId' {
+  if (left.matched !== right.matched) return 'matched';
+  if (left.title !== right.title) return 'title';
+  if (left.body !== right.body) return 'body';
+  return 'objectId';
+}
+
 function compareRanked(
   left: RankedMatch,
   right: RankedMatch,
@@ -545,12 +606,8 @@ function compareRanked(
         : comparison;
   }
   if (plan.textQuery?.rank === 'relevance' && left.score && right.score) {
-    const byMatched = right.score.matched - left.score.matched;
-    if (byMatched !== 0) return byMatched;
-    const byTitle = right.score.title - left.score.title;
-    if (byTitle !== 0) return byTitle;
-    const byBody = right.score.body - left.score.body;
-    if (byBody !== 0) return byBody;
+    const field = decidingField(left.score, right.score);
+    if (field !== 'objectId') return right.score[field] - left.score[field];
   }
   return compareUtf8Text(left.object.id, right.object.id);
 }

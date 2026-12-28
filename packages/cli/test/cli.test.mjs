@@ -2789,6 +2789,61 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(explained.contract, 'v5-knowledge-image');
 });
 
+test('explain --ranking shows how the Windows pack orders a tie after replay', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-rank-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const fixture = path.resolve(
+    '../../examples/windows-node-ci-pack/verification'
+  );
+  const bundle = JSON.parse(
+    readFileSync(path.join(fixture, 'search.receipt.json'), 'utf8')
+  );
+  const result = bundle.receipt.queryResult;
+  const file = path.join(cwd, 'result.json');
+  const args = ['explain', file, '--pack', path.join(fixture, 'skills.v5')];
+  writeFileSync(file, JSON.stringify(result));
+  const normal = JSON.parse(runCli(args, cwd));
+  assert.equal(normal.ranking, undefined);
+  assert.deepEqual(normal.query, result.plan);
+  const report = JSON.parse(runCli([...args, '--ranking'], cwd));
+  assert.deepEqual(report, {
+    verified: true,
+    contract: 'v5-knowledge-image',
+    stateRoot: result.stateRoot,
+    planRoot: result.planRoot,
+    resultRoot: result.resultRoot,
+    ranking: result.hits.map(({ objectId }, i) => ({
+      objectId,
+      matched: 1,
+      title: 0,
+      body: 1,
+      beforeNext: i < 2 ? 'objectId' : null,
+    })),
+  });
+  for (const extra of [
+    ['--ranking', '--out'],
+    ['--out', '--ranking'],
+    ['--ranking', '--ranking'],
+  ]) {
+    const invalid = spawnSync(process.execPath, [cliPath, ...args, ...extra], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Usage/);
+    assert.equal(invalid.stdout, '');
+  }
+  result.hits.reverse();
+  writeFileSync(file, JSON.stringify(result));
+  const bad = spawnSync(process.execPath, [cliPath, ...args, '--ranking'], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /root mismatch/);
+  assert.equal(bad.stdout, '');
+});
+
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
   const core = await import(

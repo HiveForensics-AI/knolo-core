@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  explainKnowledgeQueryRankingV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -614,4 +615,80 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   );
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
+});
+
+test('V5 ranking explains only the verified prefix, including ID ties', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      'red blue',
+      'red\nblue',
+      'red\nblue blue',
+      'red\nblue green',
+      'red red red',
+    ].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const plan = textPlan(['red', 'blue'], 'any');
+  const result = queryKnowledgeImageV5(image, plan);
+  const before = JSON.stringify(result);
+  const ranks = explainKnowledgeQueryRankingV5(image.bytes, result);
+  assert.deepEqual(
+    ranks.map((row) => row.objectId),
+    result.hits.map((hit) => hit.objectId)
+  );
+  assert.deepEqual(
+    ranks.map(({ matched, title, body, beforeNext }) => [
+      matched,
+      title,
+      body,
+      beforeNext,
+    ]),
+    [
+      [2, 2, 0, 'title'],
+      [2, 1, 2, 'body'],
+      [2, 1, 1, 'objectId'],
+      [2, 1, 1, 'matched'],
+      [1, 3, 0, null],
+    ]
+  );
+  assert.ok(ranks[2].objectId < ranks[3].objectId);
+  assert.equal(JSON.stringify(result), before);
+  const single = queryKnowledgeImageV5(image, { ...plan, limit: 1 });
+  assert.deepEqual(explainKnowledgeQueryRankingV5(image, single), [
+    { ...ranks[0], beforeNext: null },
+  ]);
+  const empty = queryKnowledgeImageV5(image, textPlan(['absent']));
+  assert.deepEqual(explainKnowledgeQueryRankingV5(image, empty), []);
+});
+
+test('V5 ranking requires a replayable relevance result without ORDER BY', () => {
+  const image = fixtureImage();
+  const plan = { ...textPlan(['hello']), kind: 'metadata' };
+  const result = queryKnowledgeImageV5(image, plan);
+  for (const change of [
+    { stateRoot: result.planRoot },
+    { planRoot: result.resultRoot },
+    { resultRoot: result.stateRoot },
+    { hits: [{ objectId: result.planRoot, kind: 'metadata' }] },
+  ]) {
+    assert.throws(
+      () => explainKnowledgeQueryRankingV5(image, { ...result, ...change }),
+      /root mismatch/
+    );
+  }
+  for (const other of [
+    'FROM metadata SEARCH "hello"',
+    textPlan(['hello'], 'all', 'id'),
+    { ...plan, orderBy: { field: 'id', direction: 'asc' } },
+  ]) {
+    const ordinary = queryKnowledgeImageV5(image, other);
+    verifyKnowledgeQueryResultV5(image, ordinary);
+    assert.throws(
+      () => explainKnowledgeQueryRankingV5(image, ordinary),
+      /relevance.*ORDER BY/
+    );
+  }
 });
