@@ -1097,6 +1097,41 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('tied transcripts use citation paths before absolute parent directories', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const updated = '2026-11-04T00:00:00Z';
+  const expected = createHash('sha256');
+  const roots = [];
+  // Both alpha roots cite the same path. Keep their previous relative
+  // order, but do not let an earlier parent move zulu ahead of alpha.
+  for (const [parent, name] of [
+    ['b', 'alpha'],
+    ['c', 'alpha'],
+    ['a', 'zulu'],
+  ]) {
+    const root = path.join(home, parent, name);
+    roots.push(root);
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      path.join(root, 'summary.json'),
+      JSON.stringify({ session_summary: parent, updated_at: updated })
+    );
+    expected.update(
+      `${name}/summary.json\0summary: ${parent}\nupdated: ${updated}\0`
+    );
+  }
+  const digest = expected.digest('hex');
+  for (const order of [roots, [...roots].reverse()]) {
+    const result = await box.digestScopeSources({
+      scope: 'transcripts',
+      roots: order,
+      grokHome: path.join(home, 'grok'),
+    });
+    assert.equal(result.sourceDigest, digest);
+  }
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
