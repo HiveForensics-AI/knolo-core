@@ -3498,3 +3498,13 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('init refuses a docs file before writing any project files', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-init-docs-'));
+  writeFileSync(path.join(cwd, 'docs'), 'not a directory', 'utf8');
+  assert.throws(
+    () => runCli(['init'], cwd),
+    /docs exists but is not a directory: .*\/docs\. Move or remove it, then rerun "knolo init"\./
+  );
+  assert.equal(existsSync(path.join(cwd, 'knolo.config.json')), false);
+});
