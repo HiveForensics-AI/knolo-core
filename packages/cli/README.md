@@ -210,6 +210,16 @@ knolo outdated
 knolo outdated --json
 ```
 
+`knolo mount add` verifies a local or cached V5 image in one parse. It checks
+the SHA-256 pin, any pinned state root, and the policy root before writing the
+MCP config. For a `sha256:` reference, omit `--path` to use the cached image.
+A new config requires `--audit-dir`.
+
+```bash
+knolo mount add "sha256:$SHA256" --path ./dist/knowledge.v5 \
+  --policy ./policy.json --config ./knolo-mcp.json --audit-dir ./audit
+```
+
 ## Skill packs
 
 `knolo skill` is separate from the Hub commands above. `knolo publish` still

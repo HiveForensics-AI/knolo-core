@@ -69,12 +69,26 @@ async function writeImage(dir, image, policy = boxPolicy) {
   return { imagePath, policyPath, digest: sha256(image.bytes) };
 }
 
-test('sha256 and a path write one mount and do not call add', async () => {
+function trackedCore(t) {
+  return {
+    ...core,
+    mountKnowledgeImageV5: t.mock.fn(core.mountKnowledgeImageV5),
+    verifyKnowledgeImageV5: t.mock.fn(core.verifyKnowledgeImageV5),
+  };
+}
+
+function assertSingleParse(api) {
+  assert.equal(api.mountKnowledgeImageV5.mock.callCount(), 1);
+  assert.equal(api.verifyKnowledgeImageV5.mock.callCount(), 0);
+}
+
+test('sha256 and a path write one mount and do not call add', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith(boxPolicy);
     const files = await writeImage(cwd, image);
-    let calls = 0;
+    const api = trackedCore(t);
+    const addPack = t.mock.fn(forbiddenAdd);
     const report = await runMountCli(
       [
         'add',
@@ -92,17 +106,9 @@ test('sha256 and a path write one mount and do not call add', async () => {
         '--audit-dir',
         path.join(home, 'audit'),
       ],
-      {
-        core,
-        cwd,
-        homeDir: home,
-        addPack() {
-          calls += 1;
-          throw new Error('add should not run');
-        },
-      }
+      { core: api, cwd, homeDir: home, addPack }
     );
-    assert.equal(calls, 0);
+    assert.equal(addPack.mock.callCount(), 0);
     assert.equal(report.principal, 'box:reader');
     assert.equal(report.sha256, files.digest);
     assert.equal(report.stateRoot, image.stateRoot);
@@ -112,16 +118,19 @@ test('sha256 and a path write one mount and do not call add', async () => {
     assert.equal(config.agentId, 'receiver');
     assert.equal(config.mounts.length, 1);
     assert.equal(config.mounts[0].id, 'skills');
+    assert.equal(config.mounts[0].sha256, files.digest);
+    assert.equal(config.mounts[0].stateRoot, image.stateRoot);
     assert.equal(config.mounts[0].principal, 'box:reader');
     assert.equal(path.isAbsolute(config.mounts[0].path), true);
     assert.equal(path.isAbsolute(config.auditDir), true);
+    assertSingleParse(api);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
 });
 
-test('publisher/slug@version resolves from the lockfile cache', async () => {
+test('publisher/slug@version resolves from the lockfile cache', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith(boxPolicy);
@@ -141,7 +150,8 @@ test('publisher/slug@version resolves from the lockfile cache', async () => {
         },
       })
     );
-    let calls = 0;
+    const api = trackedCore(t);
+    const addPack = t.mock.fn(forbiddenAdd);
     const report = await runMountCli(
       [
         'add',
@@ -153,20 +163,16 @@ test('publisher/slug@version resolves from the lockfile cache', async () => {
         '--audit-dir',
         path.join(home, 'audit'),
       ],
-      {
-        core,
-        cwd,
-        homeDir: home,
-        addPack() {
-          calls += 1;
-          throw new Error('add should not run');
-        },
-      }
+      { core: api, cwd, homeDir: home, addPack }
     );
-    assert.equal(calls, 0);
+    assert.equal(addPack.mock.callCount(), 0);
     assert.equal(report.id, 'refund-notes');
     assert.equal(report.path, cached);
     assert.equal(report.principal, 'box:reader');
+    const config = JSON.parse(await readFile(report.config, 'utf8'));
+    assert.equal(config.mounts[0].sha256, files.digest);
+    assert.equal(config.mounts[0].stateRoot, image.stateRoot);
+    assertSingleParse(api);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
@@ -200,6 +206,34 @@ test('a pin mismatch writes nothing', async () => {
       /Nothing was written/
     );
     await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('malformed V5 with a matching SHA-256 writes nothing', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    image.bytes[image.bytes.length - 1] ^= 0xff;
+    const files = await writeImage(cwd, image);
+    const config = path.join(cwd, 'knolo-mcp.json');
+    const api = trackedCore(t);
+    const args = ['add', `sha256:${files.digest}`, '--path', files.imagePath];
+    args.push('--policy', files.policyPath, '--config', config);
+    args.push('--audit-dir', 'audit');
+    await assert.rejects(
+      runMountCli(args, {
+        core: api,
+        cwd,
+        homeDir: home,
+        addPack: forbiddenAdd,
+      }),
+      /Image failed V5 verification: .*Nothing was written\./
+    );
+    await assert.rejects(access(config), { code: 'ENOENT' });
+    assertSingleParse(api);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
