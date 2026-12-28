@@ -386,9 +386,10 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
   if (token.type === 'string') return normalizeQueryText(token.value);
   if (token.type !== 'word')
     throw new Error('V5 EQL WHERE requires a scalar literal.');
-  if (token.value === 'true') return true;
-  if (token.value === 'false') return false;
-  if (token.value === 'null') return null;
+  const keyword = token.value.toLowerCase();
+  if (keyword === 'true') return true;
+  if (keyword === 'false') return false;
+  if (keyword === 'null') return null;
   if (/^-?\d+$/u.test(token.value)) {
     const value = Number(token.value);
     if (Number.isSafeInteger(value)) return value;

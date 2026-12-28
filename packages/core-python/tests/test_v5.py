@@ -96,6 +96,33 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_eql_boolean_and_null_literals_are_case_insensitive(image_bytes: bytes):
+    metas = [
+        {"name": "enabled", "flag": True},
+        {"name": "disabled", "flag": False},
+        {"name": "unset", "flag": None},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+    for upper, lower, expected in [
+        ("TRUE", "true", "enabled"),
+        ("FALSE", "false", "disabled"),
+        ("NULL", "null", "unset"),
+    ]:
+        upper_result = query_knowledge_image_v5(image, f"FROM note WHERE meta.flag = {upper}")
+        lower_result = query_knowledge_image_v5(image, f"FROM note WHERE meta.flag = {lower}")
+        assert upper_result.plan == lower_result.plan
+        assert upper_result.plan_root == lower_result.plan_root
+        assert upper_result.result_root == lower_result.result_root
+        assert [names[hit.object_id] for hit in upper_result.hits] == [expected]
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.

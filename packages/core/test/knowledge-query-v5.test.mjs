@@ -147,6 +147,29 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('V5 EQL boolean and null literals are case-insensitive', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('enabled'), meta: { flag: true } },
+      { kind: 'chunk', bytes: new TextEncoder().encode('disabled'), meta: { flag: false } },
+      { kind: 'chunk', bytes: new TextEncoder().encode('unset'), meta: { flag: null } },
+    ],
+  });
+  for (const [upper, lower, expected] of [
+    ['TRUE', 'true', 'enabled'],
+    ['FALSE', 'false', 'disabled'],
+    ['NULL', 'null', 'unset'],
+  ]) {
+    const upperResult = queryKnowledgeImageV5(image, `FROM chunk WHERE meta.flag = ${upper}`);
+    const lowerResult = queryKnowledgeImageV5(image, `FROM chunk WHERE meta.flag = ${lower}`);
+    assert.deepEqual(upperResult, lowerResult);
+    assert.equal(
+      new TextDecoder().decode(image.objects.find((object) => object.id === upperResult.hits[0].objectId).bytes),
+      expected
+    );
+  }
+});
+
 test('an executable plan object is validated before it runs', () => {
   const image = createKnowledgeImageV5({
     objects: [
