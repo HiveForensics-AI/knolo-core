@@ -424,29 +424,41 @@ function buildNodeRequest(currentUrl, hopInit, addresses, connectDnsLookup) {
 
   return new Promise((resolve, reject) => {
     const req = lib.request(reqOptions, (res) => {
-      const resHeaders = new Headers();
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v === undefined) continue;
-        if (Array.isArray(v)) {
-          for (const item of v) resHeaders.append(k, String(item));
-        } else {
-          resHeaders.set(k, String(v));
+      try {
+        const resHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          if (Array.isArray(v)) {
+            for (const item of v) resHeaders.append(k, String(item));
+          } else {
+            resHeaders.set(k, String(v));
+          }
         }
+        // Fetch forbids bodies on 204, 205, and 304 responses. Passing the
+        // Node stream for those statuses throws inside this async callback,
+        // which otherwise escapes the request promise and can crash the CLI.
+        const body = [204, 205, 304].includes(res.statusCode)
+          ? null
+          : Readable.toWeb(res);
+        const response = new Response(body, {
+          status: res.statusCode || 0,
+          statusText: res.statusMessage || '',
+          headers: resHeaders,
+        });
+        // Response.url is read-only via constructor; attach a readable override.
+        const finalUrl = currentUrl.toString();
+        Object.defineProperty(response, 'url', {
+          value: finalUrl,
+          enumerable: true,
+          configurable: true,
+        });
+        resolve(response);
+      } catch (error) {
+        // Keep callback exceptions on the promise path; never let malformed
+        // response metadata escape as an uncaught exception.
+        res.resume();
+        reject(error);
       }
-      const webStream = Readable.toWeb(res);
-      const response = new Response(webStream, {
-        status: res.statusCode || 0,
-        statusText: res.statusMessage || '',
-        headers: resHeaders,
-      });
-      // Response.url is read-only via constructor; attach a readable override.
-      const finalUrl = currentUrl.toString();
-      Object.defineProperty(response, 'url', {
-        value: finalUrl,
-        enumerable: true,
-        configurable: true,
-      });
-      resolve(response);
     });
     req.on('error', reject);
     if (body !== undefined && body !== null) {

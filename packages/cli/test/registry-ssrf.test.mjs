@@ -427,6 +427,33 @@ test('pinned Node transport: real loopback server + SNI hostname preserved', asy
   }
 });
 
+test('pinned Node transport handles bodyless 204, 205, and 304 statuses', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(Number(req.url.slice(1)));
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    for (const status of [204, 205, 304]) {
+      const response = await safeFetch(
+        `http://pinned.example.test:${port}/${status}`,
+        {},
+        {
+          dnsLookup: lookupReturning([{ address: '127.0.0.1', family: 4 }]),
+          allowHttp: true,
+          allowPrivate: true,
+          maxRedirects: 0,
+        },
+      );
+      assert.equal(response.status, status);
+      assert.equal(await response.text(), '');
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('pinned Node transport rejects a live re-resolution that rebinds to loopback', async () => {
   let hits = 0;
   const server = http.createServer((req, res) => {
