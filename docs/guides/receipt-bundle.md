@@ -71,6 +71,22 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+### Check which question the receipt answers
+
+A valid bundle from the same pack can belong to a different question.
+Pass the query you expected independently of the bundle to either command.
+
+```bash
+knolo receipt verify result.json --pack ./skills.v5 --expect-query 'import replay'
+knolo receipt cite result.json --pack ./skills.v5 --expect-query 'import replay' --out answer.json
+```
+
+The comparison uses the exact recorded query string, including whitespace
+and case. If the client recorded a query expression, supply that expression.
+A mismatch or an evidence receipt stops the command before output. This
+checks the question only. Review the returned passages for relevance.
+Avoid sensitive queries in shell history or process arguments.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
