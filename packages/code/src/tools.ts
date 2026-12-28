@@ -458,9 +458,9 @@ function sliceUtf8(text: string, start: number, end: number): string {
 function containsSymbol(text: string, symbol: string): boolean {
   if (!symbol) return false;
   const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  return new RegExp(`(^|[^A-Za-z0-9_$])${escaped}([^A-Za-z0-9_$]|$)`, 'u').test(
-    text
-  );
+  // JS also permits $, ZWNJ and ZWJ in identifier continuations.
+  const boundary = '[^\\p{ID_Continue}$\u200c\u200d]';
+  return new RegExp(`(^|${boundary})${escaped}(${boundary}|$)`, 'u').test(text);
 }
 
 function cacheKey(digest: string, tool: string, args: unknown): string {

@@ -32,6 +32,11 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 
 `code_image_query` calls `queryWithReceipt` with query expansion off, graph expansion off, and semantic off, then `verifyReceipt`. Structure and expand receipts are `code-image-block-v1`: `packDigest` plus the block source digest. A pin mismatch or a failed receipt returns `ok: false` and no chunk text.
 
+Rebuild existing images to index Python declarations with Unicode names.
+Use the source spelling for `structure`. For example, `npx knolo-code structure --root . 总额`
+matches `def 总额(items):` and skips `def 计算总额(items):`. Pass the id returned
+by `query` to `expand`, since the ASCII name in the id can be `anon`.
+
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
 
 Add this to the workspace `.gitignore`:
