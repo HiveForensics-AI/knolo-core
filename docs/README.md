@@ -141,6 +141,8 @@ operational guides for Knolo.
   Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met. The client is closed
   at the end.
+- [aisuite](integrations/aisuite.md) — a Python tool that reads a pinned
+  quote and replays its search receipt before returning it.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.7` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
