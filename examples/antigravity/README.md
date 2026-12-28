@@ -36,6 +36,21 @@ Without a `kar` block the server exposes `knolo_search`, `knolo_get`,
 
 Receipts are integrity checks, not truth claims.
 
+## Smoke test
+
+From the repository root, after building `@knolo/core` and `@knolo/mcp`:
+
+```bash
+node examples/antigravity/smoke.mjs
+```
+
+The smoke runs offline. It checks that `mcp_config.json` starts the pinned
+published `@knolo/mcp` release with an absolute `--config` path, then drives
+the workspace server over stdio against the pinned `examples/glama` image:
+initialize, tools/list, `knolo_status`, a `knolo_search` that returns a `qr_`
+receipt into the audit directory, and a missing config that fails closed. The
+root `npm test` runs the same file.
+
 ## Related
 
 - [Gemini CLI and Antigravity CLI integration](../../docs/integrations/gemini-cli.md)
