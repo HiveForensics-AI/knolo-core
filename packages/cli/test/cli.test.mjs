@@ -3498,3 +3498,71 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('readUserFile names a directory and rethrows every other error', async (t) => {
+  const { readUserFile } = await import('../bin/read-user-file.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-dir-input-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sub = path.join(dir, 'pack');
+  mkdirSync(sub);
+  assert.throws(
+    () => readUserFile(sub),
+    (error) => error.message === `${sub} is a directory, not a file.`
+  );
+  assert.throws(
+    () => readUserFile(path.join(dir, 'missing.bin')),
+    (error) => error.code === 'ENOENT'
+  );
+  const file = path.join(dir, 'note.txt');
+  writeFileSync(file, 'hello');
+  assert.deepEqual(readUserFile(file), Buffer.from('hello'));
+  assert.equal(readUserFile(file, 'utf8'), 'hello');
+});
+
+test('commands that read a pack, image, receipt or sidecar name a directory', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-dir-input-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'pack'));
+  const run = (args) => {
+    const result = spawnSync(process.execPath, [cliPath, ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status ?? 1,
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+    };
+  };
+  const commands = [
+    ['inspect', 'pack'],
+    ['verify', 'pack'],
+    ['diff', 'pack', 'pack'],
+    ['migrate', 'pack', '--out', 'out.knolo'],
+    ['v5', 'info', 'pack'],
+    ['v5', 'compress', 'pack', '--out', 'out.v5'],
+    ['v5', 'decompress', 'pack', '--out', 'out.v5'],
+    ['v5', 'query', 'pack', 'billing'],
+    ['query', 'billing', '--pack', 'pack'],
+    ['semantic:inspect', '--sidecar', 'pack'],
+    ['semantic:validate', '--pack', 'pack', '--sidecar', 'pack', '--model', 'm'],
+    ['semantic:index', '--pack', 'pack', '--out', 'index.json', '--model', 'm'],
+  ];
+  for (const args of commands) {
+    const result = run(args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.stdout, '', args.join(' '));
+    assert.equal(
+      result.stderr.trim(),
+      'knolo: pack is a directory, not a file.',
+      args.join(' ')
+    );
+  }
+  // A directory given by absolute path is reported by that path.
+  const absolute = run(['inspect', path.join(dir, 'pack')]);
+  assert.equal(absolute.status, 1);
+  assert.equal(
+    absolute.stderr.trim(),
+    'knolo: pack is a directory, not a file.'
+  );
+});
