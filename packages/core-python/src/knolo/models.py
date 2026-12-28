@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 from dataclasses import dataclass
 from collections.abc import Sequence
 from typing import Any
@@ -55,13 +56,13 @@ class Hit:
 class KnowledgeObjectV5:
     id: str
     kind: str
-    bytes: bytes
+    bytes: builtins.bytes
     meta: dict[str, Any]
 
 
 @dataclass(slots=True)
 class KnowledgeImageV5:
-    bytes: bytes
+    bytes: builtins.bytes
     state_root: str
     commit_digest: str
     commit: dict[str, Any]
