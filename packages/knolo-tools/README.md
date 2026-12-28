@@ -20,6 +20,63 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+## Concurrent receipt retention
+
+Query and evidence receipts share `maxAuditRecords` and `maxAuditBytes` in
+`auditDir`. Writers in this version coordinate through filesystem tickets,
+including separate service instances and Node processes using the same local
+directory. Directory aliases use the same coordination. All writers sharing
+the directory must run a version with this protocol and use consistent
+retention limits.
+
+The service fully stages a receipt before acquiring exclusive access. The
+lock covers enumeration, capacity calculation, publication, and removal of
+the selected older receipts. It publishes the prepared file with an atomic
+rename before pruning, then releases its ticket. Each successful transaction
+leaves the committed receipt files within both limits. An unlocked directory
+listing can briefly see the new receipt alongside older records during the
+transaction. Readers do not receive a multi-file snapshot.
+
+Waiting for exclusive access is bounded to 10 seconds and uses a monotonic
+clock. Contention returns `AUDIT_LOCK_TIMEOUT`, distinct from
+`AUDIT_UNAVAILABLE` for storage, publication, or pruning failures. Both fail
+the search or evidence call without returning a successful result. A receipt
+larger than the configured byte limit is rejected before publication or
+pruning. Staging files and ticket files are not receipt records.
+
+Ticket records are private `.knolo-audit-<host>-<pid>-<uuid>.lock` files with
+immutable `.ready` records. Registrations without a `.ready` sibling identify
+writers still choosing a ticket. Each acquisition has a unique name, so abandoned-owner
+cleanup cannot remove a successor's ownership. Ticket age is never used to
+take a lock away from a live process. The ordering follows the
+[bakery algorithm](https://lamport.azurewebsites.net/pubs/bakery.pdf), with
+atomic file publication and local process-death checks.
+
+When the OS reports that a local owner PID no longer exists, a waiting writer
+removes that owner's ticket files and continues. This also covers a process
+terminated before it published its chosen ticket. A paused writer, a reused
+PID, or an owner whose liveness cannot be established is treated as active.
+It can cause a bounded timeout rather than an unsafe takeover.
+
+Use a local filesystem with coherent directory listings and atomic
+same-directory rename, with all writers on the same host and PID namespace.
+Linux PID namespace identity is included when `/proc` is available. This is
+not a distributed lock for network filesystems or different containers/PID
+namespaces. Foreign or unverifiable ownership requires operator recovery:
+stop all writers, confirm the records are abandoned, then remove only the
+matching ticket record and its `.ready` or `.preparing` siblings. Do not
+remove live ownership merely because its timestamps are old.
+
+An I/O failure after publication can leave the new receipt committed and a
+partially completed prune. The call reports `AUDIT_UNAVAILABLE`; it does not
+roll back the pruning batch, and the limits may remain exceeded until a
+later successful transaction. Full replacement/rollback preservation is a
+separate guarantee. Process termination can also leave a staged receipt;
+stale staging-file cleanup is separate from lock recovery. Receipt formats,
+digests, and replay semantics are unchanged.
+
+## Search and evidence tools
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
