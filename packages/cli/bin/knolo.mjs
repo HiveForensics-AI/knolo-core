@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { asciidocSections } from './asciidoc.mjs';
 import { loadCoreModule } from './load-core.mjs';
 import { createRequire } from 'node:module';
 import {
@@ -46,7 +47,14 @@ const DEFAULT_CONFIG = {
   output: { path: './dist/knowledge.knolo' },
   query: { topK: 5 },
 };
-const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
+const ASCIIDOC_EXTENSIONS = new Set(['.adoc', '.asciidoc']);
+const SUPPORTED_EXTENSIONS = new Set([
+  '.md',
+  '.txt',
+  '.json',
+  ...ASCIIDOC_EXTENSIONS,
+]);
+const SUPPORTED_TYPES = [...SUPPORTED_EXTENSIONS].join(', ');
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -458,7 +466,7 @@ Example:
   knolo icp init ./icp-knowledge-canister`,
     'build-pack': `Usage: knolo icp build-pack <docsDir> --out <file>
 
-Build a lexical-only .knolo pack from markdown, text, or JSON docs.
+Build a lexical-only .knolo pack from Markdown, plain text, JSON, or AsciiDoc.
 
 Examples:
   knolo icp build-pack ./knowledge --out ./dist/knowledge.knolo
@@ -800,7 +808,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError(`No supported files found (${SUPPORTED_TYPES}).`);
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
@@ -811,7 +819,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
-    console.log(`✔ indexed ${docs.length} files`);
+    console.log(`✔ indexed ${files.length - skipped.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -832,7 +840,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (stats.isFile()) {
     if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
       throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .txt, or .json.`
+        `Unsupported file type for ${inputPath}. Expected one of ${SUPPORTED_TYPES}.`
       );
     }
     return [{ sourceName, absolutePath: resolved }];
@@ -860,20 +868,23 @@ function buildDocsFromFiles(files, rootDir) {
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
     const text = readFileSync(file.absolutePath, 'utf8');
-    if (!text.trim()) {
+    const heading = path.basename(rel);
+    const namespace = file.sourceName;
+    if (ASCIIDOC_EXTENSIONS.has(path.extname(rel).toLowerCase())) {
+      const before = docs.length;
+      for (const section of asciidocSections(text, rel, heading)) {
+        docs.push({ ...section, namespace });
+      }
+      if (docs.length === before) skipped.push(rel);
+    } else if (text.trim()) {
+      docs.push({ id: rel, heading, namespace, text });
+    } else {
       skipped.push(rel);
-      continue;
     }
-    docs.push({
-      id: rel,
-      heading: path.basename(rel),
-      namespace: file.sourceName,
-      text,
-    });
   }
   if (docs.length === 0) {
     throw createError(
-      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one supported file (${SUPPORTED_TYPES}).`
     );
   }
   return { docs, skipped };
@@ -914,7 +925,7 @@ async function cmdIcpBuildPack(core, args) {
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
   if (!files.length)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError(`No supported files found (${SUPPORTED_TYPES}).`);
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
@@ -927,7 +938,7 @@ async function cmdIcpBuildPack(core, args) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
-  console.log(`✔ indexed ${docs.length} files`);
+  console.log(`✔ indexed ${files.length - skipped.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');
 }

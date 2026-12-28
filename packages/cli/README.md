@@ -422,6 +422,20 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+### Search an AsciiDoc manual
+
+Both builds accept `.adoc` and `.asciidoc` files, including files in configured
+source directories. Run `knolo build` and then `knolo query "manometer" --json`.
+For a match under `== Restart`, the hit title is `Restart` and its source looks
+like `docs/guide.adoc#L11-L17`. Line numbers are one-based and inclusive, so
+sections with the same title still have different citations.
+
+The importer reads source text. It recognizes section titles starting with
+one to six equals signs and a space, keeps examples and tables together, and
+skips standalone line and block comments. It does not render AsciiDoc, expand
+attributes or follow `include::` directives. Include the referenced files
+in your sources if you want to search them too.
+
 ---
 
 ## 🧠 Agent Features

@@ -468,6 +468,100 @@ test('build reports when every source file is empty', () => {
   assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
 });
 
+test('AsciiDoc keeps a preamble, tables and code at their original line numbers', async () => {
+  const { asciidocSections } = await import('../bin/asciidoc.mjs');
+  const text = [
+    '\uFEFF// internal note',
+    'Quick reference',
+    '',
+    '=== Pressure',
+    '|===',
+    '== Example cell',
+    '|===',
+    '....',
+    '== Example listing',
+    '....',
+    '////',
+    '== Internal note',
+    '////',
+    '',
+    '=== Flow',
+    'See {meter}.',
+  ].join('\r');
+  const sections = [
+    ...asciidocSections(text, 'meter.asciidoc', 'meter.asciidoc'),
+  ];
+  assert.deepEqual(
+    sections.map(({ id, heading }) => [id, heading]),
+    [
+      ['meter.asciidoc#L2-L2', 'meter.asciidoc'],
+      ['meter.asciidoc#L4-L10', 'Pressure'],
+      ['meter.asciidoc#L15-L16', 'Flow'],
+    ]
+  );
+  assert.equal(sections[0].text, 'Quick reference');
+  assert.equal(sections[2].text, '=== Flow\nSee {meter}.');
+});
+
+test('both CLI builds cite AsciiDoc sections without reading includes', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-adoc-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  runCli(['init'], cwd);
+  const manual = [
+    '= Pump handbook',
+    '',
+    '== Restart',
+    'Close the isolator.',
+    '[source,shell]',
+    '----',
+    '== literal example',
+    '// literal comment',
+    '----',
+    '',
+    '== Restart',
+    'Check the manometer.',
+    '// editorial draft',
+    '////',
+    '== unpublished procedure',
+    '////',
+    'include::../extra.adoc[]',
+  ];
+  writeFileSync(path.join(cwd, 'docs/guide.ADOC'), manual.join('\r\n'));
+  writeFileSync(path.join(cwd, 'extra.adoc'), 'outside the configured root');
+  writeFileSync(path.join(cwd, 'docs/empty.asciidoc'), '// draft only');
+  const report = runCli(['build'], cwd);
+  assert.match(report, /indexed 2 files/);
+  assert.match(report, /skipped empty file docs\/empty\.asciidoc/);
+  const icp = runCli(
+    ['icp', 'build-pack', 'docs/guide.ADOC', '--out', 'manual.knolo'],
+    cwd
+  );
+  assert.match(icp, /indexed 1 files/);
+
+  for (const [file, root] of [
+    ['dist/knowledge.knolo', 'docs/'],
+    ['manual.knolo', ''],
+  ]) {
+    const pack = await core.mountPack({
+      src: new Uint8Array(readFileSync(path.join(cwd, file))),
+    });
+    const [first] = core.query(pack, 'isolator', { topK: 1 });
+    const [second] = core.query(pack, 'manometer', { topK: 1 });
+    assert.equal(first.source, root + 'guide.ADOC#L3-L9');
+    assert.equal(second.source, root + 'guide.ADOC#L11-L17');
+    assert.match(first.text, /== literal example\n\/\/ literal comment/);
+    assert.doesNotMatch(first.text, /manometer/);
+    assert.doesNotMatch(second.text, /editorial|unpublished|outside/);
+    assert.match(second.text, /include::\.\.\/extra.adoc\[\]/);
+  }
+  const { hits } = JSON.parse(runCli(['query', 'manometer', '--json'], cwd));
+  assert.equal(hits[0].title, 'Restart');
+  assert.equal(hits[0].source, 'docs/guide.ADOC#L11-L17');
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
