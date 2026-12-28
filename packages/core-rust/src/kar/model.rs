@@ -581,7 +581,7 @@ pub fn validate_plan(input: &Json) -> Option<Plan> {
     let lexical = validate_lexical(input.get("lexical")?)?;
     if requirements
         .iter()
-        .any(|(_, list)| list.len() > bounds.max_requirements_per_frontier as usize)
+        .any(|(_, list)| (list.len() as i64) > bounds.max_requirements_per_frontier)
     {
         return None;
     }
@@ -813,7 +813,8 @@ pub fn floor_micros(floor: &str) -> Option<i64> {
     }
     let padded = format!("{fraction:0<6}");
     let micros = padded.parse::<i64>().ok()?;
-    whole_number.checked_mul(1_000_000)?.checked_add(micros)
+    let scaled = i128::from(whole_number) * 1_000_000 + i128::from(micros);
+    Some(i64::try_from(scaled).unwrap_or(i64::MAX))
 }
 
 fn validate_bounds(input: &Json) -> Option<Bounds> {
@@ -1064,5 +1065,43 @@ mod tests {
         assert!(validate_plan(&plan_with(MAX_SAFE_INTEGER + 1, "null")).is_none());
         assert!(validate_plan(&plan_with(8, "-1")).is_some());
         assert!(validate_plan(&plan_with(8, "-9007199254740992")).is_none());
+    }
+
+    #[test]
+    fn floor_micros_accepts_full_safe_integer_range_for_cross_language_parity() {
+        assert_eq!(floor_micros("9223372036854.775807"), Some(i64::MAX));
+        assert_eq!(floor_micros("9223372036854.775808"), Some(i64::MAX));
+        assert_eq!(floor_micros("9223372036855"), Some(i64::MAX));
+        assert_eq!(floor_micros("9007199254740991"), Some(i64::MAX));
+        assert_eq!(floor_micros("9007199254740991.999999"), Some(i64::MAX));
+        assert_eq!(floor_micros("9007199254740992"), None);
+
+        let large_floor_plan = parse_json(
+            r#"{
+              "version": 1,
+              "anchor": {"mode": "recompute", "procedure": "member-id-v1"},
+              "frontierMap": {},
+              "depth": 2,
+              "cardinalityBound": 8,
+              "coverageMode": "requirements",
+              "requirements": {"F_S": [], "F_O": [], "F_Q": [], "F_T": [], "F_A": []},
+              "floors": {"F_S": "9223372036855", "F_O": "0", "F_Q": "0", "F_T": "0", "F_A": "0"},
+              "profile": "minimum-cover",
+              "asOf": "2026-06-01",
+              "minAuthority": null,
+              "bounds": {
+                "maxAnchorNodes": 8,
+                "maxClosureNodes": 32,
+                "maxClosureEdges": 32,
+                "maxFrontierEvidence": 8,
+                "maxRequirementsPerFrontier": 4294967296,
+                "maxEvidenceBindings": 8,
+                "maxCoverVisits": 8
+              },
+              "lexical": null
+            }"#,
+        )
+        .expect("large floor plan json");
+        assert!(validate_plan(&large_floor_plan).is_some());
     }
 }
