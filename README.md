@@ -499,3 +499,101 @@ Backers: (your name here)
 ## License
 
 See [`LICENSE`](LICENSE).
+
+---
+
+## Challenge Submission — Lane 3: Agent Tool-Use Safety Pack
+
+This repository contains a Knolo Open-Source Challenge entry under
+[`examples/agent-tool-safety-pack/`](examples/agent-tool-safety-pack/),
+submitted for [issue #294](https://github.com/HiveForensics-AI/knolo-core/issues/294)
+(Lane 3 — Reusable open-source Knowledge Packs and verified receipt demos).
+
+### What was contributed
+
+An original Apache-2.0 V5 Knowledge Image with five reusable rule cards for AI
+coding and security agents, pinned by digest:
+
+| Rule card | Purpose |
+|-----------|---------|
+| `confirm-destructive-write` | Confirm before file delete/overwrite/rename |
+| `no-secret-echo` | Never return API keys, tokens, or passwords |
+| `verify-tool-result` | Act only on verified, successful tool results |
+| `sandbox-untrusted-code` | Run untrusted code in isolation |
+| `cite-retrieved-rule` | Cite the rule ID and pack pin for every decision |
+
+### Pack pin (byte-deterministic, reproducible)
+
+| Field | Value |
+|-------|-------|
+| Scope | `skills` |
+| SHA-256 | `053e1a6287b9c2adde7d2ed84737fb4637a2e0fa212b4d48f9cc0ccdfa851d48` |
+| State root | `sha256-64ff2cf4dcf0730d91a71ffeeb73e01db18569c93959c5b0ba6e56607a67023c` |
+| Bytes | 26,232 |
+| Chunks | 25 |
+| License | Apache-2.0 |
+
+### How to run locally
+
+From the repository root:
+
+```bash
+npm run build --workspace @knolo/core
+npm run build --workspace @knolo/box
+npm run build --workspace @knolo/cli
+node examples/agent-tool-safety-pack/build.mjs
+node examples/agent-tool-safety-pack/verify.mjs
+```
+
+`verify.mjs` prints:
+
+```json
+{
+  "ok": true,
+  "byteSha256": "053e1a6287b9c2adde7d2ed84737fb4637a2e0fa212b4d48f9cc0ccdfa851d48",
+  "stateRoot": "sha256-64ff2cf4dcf0730d91a71ffeeb73e01db18569c93959c5b0ba6e56607a67023c",
+  "bundleSha256": "sha256-c56a1c4925aa3240e5e63991f2a2b8eda7c754c29a162a492571cfe1d34005bf",
+  "verifyOk": true,
+  "tamperedRejected": true
+}
+```
+
+Committed receipt artifacts are under
+`examples/agent-tool-safety-pack/verification/`.
+
+### How to submit (once GitHub auth is available)
+
+**Option A — Pull request (preferred):**
+
+1. Fork https://github.com/HiveForensics-AI/knolo-core to your GitHub account.
+2. Add your fork as a remote and push the branch:
+
+   ```bash
+   cd /mnt/KALI_DATA/cache/tmp/knolo-work
+   git remote add fork https://github.com/<YOUR-USERNAME>/knolo-core.git
+   git push fork feat/lane3-agent-tool-safety-pack
+   ```
+
+3. Open a pull request from `<YOUR-USERNAME>/knolo-core:feat/lane3-agent-tool-safety-pack`
+   to `HiveForensics-AI/knolo-core:main`.
+4. In the PR description, reference the challenge issue and state the lane
+   (see the full submission template in `/tmp/knolo-report.md`).
+
+**Option B — Comment on the issue:**
+
+Post a comment on https://github.com/HiveForensics-AI/knolo-core/issues/294
+using the template in `/tmp/knolo-report.md` (submission details, pack pin,
+and verification output).
+
+### Submission details
+
+- Challenge issue: https://github.com/HiveForensics-AI/knolo-core/issues/294
+- Branch: `feat/lane3-agent-tool-safety-pack`
+- Commit: `e4e46b20`
+- Working tree: `/mnt/KALI_DATA/cache/tmp/knolo-work`
+- Report: `/tmp/knolo-report.md`
+- Deadline: 2026-12-28T00:00:00Z
+- Prize pool: $1,000 shared by 5 winners ($400/$250/$150/$100/$100)
+
+No GitHub auth was used; all work is local. No money was spent and no secrets
+were committed.
