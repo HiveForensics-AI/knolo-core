@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 487" role="img" aria-labelledby="title desc">
+<title id="title">Request timing comparison</title>
+<desc id="desc">Last response 360 ms → 500 ms. Sum of request times 700 ms → 610 ms. Each pair shows the earlier capture above the later one.</desc>
+<rect width="100%" height="100%" fill="#f8fafc" rx="12"/>
+<g font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#182d43">
+<text x="32" y="43" font-size="24" font-weight="700">Network waterfall</text>
+<text x="32" y="76" font-size="17">Last response 360 ms → 500 ms. Sum of request times 700 ms → 610 ms.</text>
+<rect x="720" y="30" width="20" height="11" rx="3" fill="#506c89"/><text x="750" y="41">Before</text>
+<rect x="845" y="30" width="20" height="11" rx="3" fill="#006d66"/><text x="875" y="41">After</text>
+<text x="32" y="125">Request</text><text x="1018" y="125" text-anchor="end">Change in finish</text>
+<text x="189" y="125" text-anchor="middle" fill="#506279">0 ms</text>
+<path d="M189 140 V420" stroke="#dce4ec"/>
+<text x="304" y="125" text-anchor="middle" fill="#506279">100 ms</text>
+<path d="M304 140 V420" stroke="#dce4ec"/>
+<text x="419" y="125" text-anchor="middle" fill="#506279">200 ms</text>
+<path d="M419 140 V420" stroke="#dce4ec"/>
+<text x="534" y="125" text-anchor="middle" fill="#506279">300 ms</text>
+<path d="M534 140 V420" stroke="#dce4ec"/>
+<text x="649" y="125" text-anchor="middle" fill="#506279">400 ms</text>
+<path d="M649 140 V420" stroke="#dce4ec"/>
+<text x="764" y="125" text-anchor="middle" fill="#506279">500 ms</text>
+<path d="M764 140 V420" stroke="#dce4ec"/>
+<text x="32" y="175" font-weight="600">R1  ·  Checkout</text>
+<rect x="189" y="155" width="92" height="13" fill="#506c89" rx="3"><title>0 ms to 80 ms</title></rect>
+<rect x="189" y="174" width="92" height="13" fill="#006d66" rx="3"><title>0 ms to 80 ms</title></rect>
+<text x="1018" y="175" text-anchor="end" font-weight="600">0 ms</text>
+<text x="32" y="245" font-weight="600">R2  ·  Stylesheet</text>
+<rect x="304" y="225" width="184" height="13" fill="#506c89" rx="3"><title>100 ms to 260 ms</title></rect>
+<rect x="373" y="244" width="103.5" height="13" fill="#006d66" rx="3"><title>160 ms to 250 ms</title></rect>
+<text x="1018" y="245" text-anchor="end" font-weight="600">-10 ms</text>
+<text x="32" y="315" font-weight="600">R3  ·  Quote</text>
+<rect x="304" y="295" width="299" height="13" fill="#506c89" rx="3"><title>100 ms to 360 ms</title></rect>
+<rect x="373" y="314" width="391" height="13" fill="#006d66" rx="3"><title>160 ms to 500 ms</title></rect>
+<text x="1018" y="315" text-anchor="end" font-weight="600">+140 ms</text>
+<text x="32" y="385" font-weight="600">R4  ·  Related</text>
+<rect x="327" y="365" width="230" height="13" fill="#506c89" rx="3"><title>120 ms to 320 ms</title></rect>
+<rect x="396" y="384" width="115" height="13" fill="#006d66" rx="3"><title>180 ms to 280 ms</title></rect>
+<text x="1018" y="385" text-anchor="end" font-weight="600">-40 ms</text>
+<text x="32" y="462" fill="#506279">Bars run from request start to response end, relative to each page start.</text>
+</g></svg>
