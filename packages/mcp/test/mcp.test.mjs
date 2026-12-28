@@ -2406,6 +2406,65 @@ function canonicalizeValue(value) {
   return value;
 }
 
+test('knolo_status can skip the Box source scan while refreshing mounts', async (t) => {
+  const { buildBox } = await import('../../box/dist/index.js');
+  const { config, root } = await fixture();
+  const output = path.join(root, 'out');
+  await mkdir(output);
+  const { client, service } = await serveFile(config, output);
+  try {
+    const docs = path.join(root, 'docs');
+    const note = path.join(docs, 'refunds.md');
+    await mkdir(docs);
+    await writeFile(note, 'Annual refunds within 30 days.\n');
+    // Publish a different mount to the running server, then edit its source.
+    const { scopes } = await buildBox({
+      output,
+      grokHome: root,
+      agentId: config.agentId,
+      agents: [config.agentId],
+      scopes: {
+        files: { roots: [docs] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    });
+    await writeFile(note, 'Annual refunds within 60 days.\n');
+
+    const checks = t.mock.method(service, 'statusWithFreshness');
+    const ready = await call(client, 'knolo_status', {
+      includeFreshness: false,
+    });
+    assert.notEqual(ready.isError, true, textOf(ready));
+    assert.equal(checks.mock.callCount(), 0);
+    const { stateRoot, builtAt } = scopes.files;
+    const mount = {
+      imageId: 'files',
+      stateRoot,
+      source: 'local',
+      status: 'ready',
+    };
+    assert.deepEqual(ready.structuredContent, { mounts: [mount] });
+    assert.deepEqual(JSON.parse(textOf(ready)), ready.structuredContent);
+
+    for (const args of [
+      {},
+      { includeFreshness: true },
+      { includeFreshness: null },
+    ]) {
+      const full = await call(client, 'knolo_status', args);
+      assert.notEqual(full.isError, true, textOf(full));
+      assert.deepEqual(full.structuredContent.mounts, [
+        { ...mount, builtAt, stale: true },
+      ]);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a reloaded config uses the new grokHome for freshness', async () => {
   const box = await import('../../box/dist/index.js');
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-home-'));

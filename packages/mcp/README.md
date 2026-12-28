@@ -20,6 +20,12 @@ Optional mount fields `builtAt`, `sourceDigest`, and `sourceRoots`, plus
 Without those fields the status object stays `imageId`, `stateRoot`, `source`,
 and `status`. A stale source does not make a matching pin invalid.
 
+For a readiness check, call `knolo_status` with `{ "includeFreshness": false }`.
+It returns those four fields without scanning Box sources for `builtAt` and
+`stale`. The server still runs any configured `autoRebuild` hook and checks
+installed files against their pins. Omit `includeFreshness` or pass `true` or
+`null` to keep the default freshness check.
+
 Caller identity is `agentId` in the config file, default `mcp`. That id must
 be listed in at least one mount's `agents` array. The CLI exits with
 `IMAGE_INVALID` before MCP stdio starts when no mount allows it. Tool
