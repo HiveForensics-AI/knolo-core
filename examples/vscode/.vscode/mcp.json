@@ -1,0 +1,22 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "knolo-mcp-config",
+      "description": "Absolute path to your knolo-mcp.json mount config",
+      "password": false
+    }
+  ],
+  "servers": {
+    "knolo": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.6",
+        "--config",
+        "${input:knolo-mcp-config}"
+      ]
+    }
+  }
+}
