@@ -261,6 +261,29 @@ test('hub getJson allows local http loopback origin but blocks loopback redirect
   assert.equal(redirecting.calls.length, 1);
 });
 
+test('real HTTP transport handles bodyless statuses without crashing', async (t) => {
+  const server = http.createServer((_req, res) => {
+    const status = Number(new URL(_req.url, 'http://localhost').searchParams.get('status'));
+    res.writeHead(status);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+
+  const url = `http://127.0.0.1:${server.address().port}/empty`;
+  for (const status of [204, 205, 304]) {
+    const response = await safeFetch(`${url}?status=${status}`, {}, {
+      allowHttp: true,
+      allowLoopbackOrigin: true,
+    });
+    assert.equal(response.status, status);
+    assert.equal(response.body, null, `status ${status} must have a null Fetch body`);
+    assert.equal(await response.text(), '');
+  }
+});
+
 test('DNS rebinding: pinned address wins and never connects to re-resolved loopback', async () => {
   const lookups = [];
   const dnsLookup = async (hostname, opts) => {
