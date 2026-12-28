@@ -422,6 +422,38 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+### Search one OpenAPI operation at a time
+
+By default a JSON file is one document. When a manual describes several
+operations on the same path, you can give each operation its own search
+result and citation. Set `openapiOperations` on a single UTF-8 JSON file
+in `knolo.config.json`. Keep the file outside any other indexed directory
+to avoid indexing the raw JSON as well.
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "name": "library", "path": "library.json", "openapiOperations": true }
+  ],
+  "output": { "path": "dist/library.knolo" }
+}
+```
+
+Run `knolo build` and search for an operation ID with
+`knolo query lookupBranch --json`. For a GET operation at `/~east/branch`,
+the result has the title `GET /~east/branch` and source
+`library.json#/paths/~1~0east~1branch/get`. The part after `#` is a JSON
+Pointer into the original document. Reordering keys leaves the pack unchanged.
+
+This option also applies to `knolo dev`. It reads inline operations under
+`paths` in OpenAPI 3.0.x and 3.1.x. It indexes the method, path, operation
+ID, summary, description, tags and inline response descriptions. It skips
+examples, servers, schemas and extensions. References are never fetched.
+Use a bundled file with inline path items, since a path-level `$ref` or
+a document with no operations stops the build. This is a documentation
+extractor, not a schema validator. Review the selected text before sharing.
+
 ---
 
 ## 🧠 Agent Features

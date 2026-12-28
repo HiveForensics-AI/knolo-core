@@ -468,6 +468,184 @@ test('build reports when every source file is empty', () => {
   assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
 });
 
+test('OpenAPI sources return individual operations with stable JSON Pointer citations', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-openapi-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('../../core/dist/index.js');
+  const file = path.join(cwd, 'library.json');
+  const output = path.join(cwd, 'library.knolo');
+  const configure = (openapiOperations) =>
+    writeFileSync(
+      path.join(cwd, 'knolo.config.json'),
+      JSON.stringify({
+        version: 1,
+        sources: [
+          { name: 'api', path: 'library.json', openapiOperations },
+          { name: 'notes', path: 'README.md' },
+        ],
+        output: { path: 'library.knolo' },
+      })
+    );
+  writeFileSync(path.join(cwd, 'README.md'), 'Card renewals');
+  const get = {
+    operationId: 'lookupBranch',
+    summary: 'Library location',
+    tags: ['branches'],
+    description: '图书馆地址',
+    responses: {
+      404: { description: 'Unlisted branch' },
+      200: {
+        description: 'Opening hours',
+        content: { example: 'hiddenSample' },
+      },
+    },
+  };
+  const post = {
+    summary: 'Bookbinding appointment',
+    responses: { 201: { description: 'Reserved' } },
+  };
+  const spec = {
+    openapi: '3.1.0',
+    info: { title: 'Library', version: '1' },
+    paths: {
+      '/~east/branch': { post, get, parameters: [], 'x-note': 'ignoreMe' },
+      '/hours': {
+        head: { responses: { 200: { description: 'Schedule available' } } },
+      },
+    },
+    servers: [{ url: 'https://library.invalid' }],
+  };
+  const raw = JSON.stringify(spec);
+  writeFileSync(file, raw);
+  configure(undefined);
+  runCli(['build'], cwd);
+  assert.deepEqual(
+    Uint8Array.from(readFileSync(output)),
+    await core.buildPack([
+      {
+        id: 'README.md',
+        heading: 'README.md',
+        namespace: 'notes',
+        text: 'Card renewals',
+      },
+      {
+        id: 'library.json',
+        heading: 'library.json',
+        namespace: 'api',
+        text: raw,
+      },
+    ])
+  );
+
+  configure(true);
+  assert.match(runCli(['build'], cwd), /indexed 2 files \(4 documents\)/);
+  const bytes = readFileSync(output);
+  const pack = await core.mountPack({ src: Uint8Array.from(bytes) });
+  assert.deepEqual(pack.docIds, [
+    'README.md',
+    'library.json#/paths/~1hours/head',
+    'library.json#/paths/~1~0east~1branch/get',
+    'library.json#/paths/~1~0east~1branch/post',
+  ]);
+  const { hits } = JSON.parse(runCli(['query', 'lookupBranch', '--json'], cwd));
+  assert.equal(hits[0].source, pack.docIds[2]);
+  assert.equal(hits[0].title, 'GET /~east/branch');
+  assert.match(hits[0].snippet, /图书馆地址/);
+  const [hit] = core.query(pack, 'lookupBranch', { topK: 1 });
+  assert.match(hit.text, /branches/);
+  assert.match(hit.text, /200 Opening hours[\s\S]*404 Unlisted branch/);
+  assert.doesNotMatch(
+    hit.text,
+    /hiddenSample|library\.invalid|Bookbinding|ignoreMe/
+  );
+
+  spec.paths['/~east/branch'] = { get, post };
+  spec.paths = Object.fromEntries(Object.entries(spec.paths).reverse());
+  writeFileSync(file, '\uFEFF' + JSON.stringify(spec, null, 2));
+  runCli(['build'], cwd);
+  assert.deepEqual(readFileSync(output), bytes);
+});
+
+test('OpenAPI rejects an indeterminate object or array shape', async (t) => {
+  const { openapiDocuments } = await import('../bin/openapi.mjs');
+  const bytes = Buffer.from(
+    '{"openapi":"3.1.0","paths":{"/":{"get":{"tags":["fixture"]}}}}'
+  );
+  const parse = () => openapiDocuments(bytes, 'fixture.json', 'api');
+  const isArray = Array.isArray;
+  let rejectDocument = true;
+  t.mock.method(Array, 'isArray', (value) => {
+    if (rejectDocument ? value?.openapi === '3.1.0' : value?.[0] === 'fixture')
+      throw new TypeError('unavailable shape');
+    return isArray(value);
+  });
+  assert.throws(parse, /fixture\.json: OpenAPI source needs version/);
+  rejectDocument = false;
+  assert.throws(parse, /fixture\.json: OpenAPI source requires string tags/);
+});
+
+test('OpenAPI builds reject unsupported inputs without overwriting a pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-openapi-errors-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const config = {
+    version: 1,
+    sources: [{ name: 'api', path: 'schema.json', openapiOperations: true }],
+    output: { path: 'pack.knolo' },
+  };
+  const save = () =>
+    writeFileSync(path.join(cwd, 'knolo.config.json'), JSON.stringify(config));
+  save();
+  const file = path.join(cwd, 'schema.json');
+  const output = path.join(cwd, 'pack.knolo');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      openapi: '3.0.3',
+      paths: { '/': { get: { summary: 'Home' } } },
+    })
+  );
+  runCli(['build'], cwd);
+  const bytes = readFileSync(output);
+  // A malformed second operation must not publish just the valid first one.
+  const withGet = (get) =>
+    JSON.stringify({
+      openapi: '3.0.3',
+      paths: { '/ok': { get: {} }, '/bad': { get } },
+    });
+  for (const input of [
+    'not JSON',
+    Buffer.from([0xff]),
+    '[]',
+    JSON.stringify({ openapi: '3.0.3', paths: [] }),
+    JSON.stringify({ openapi: '3.0.3', paths: { '/': [] } }),
+    withGet([]),
+    withGet({ tags: { 0: 'tag' } }),
+    withGet({ tags: ['good', []] }),
+    withGet({ responses: [] }),
+    withGet({ responses: { 200: [] } }),
+    JSON.stringify({ swagger: '2.0', paths: {} }),
+    JSON.stringify({ openapi: '3.0.3', paths: {} }),
+    JSON.stringify({ openapi: '3.0.3', paths: { '/': { get: null } } }),
+    JSON.stringify({
+      openapi: '3.0.3',
+      paths: { '/': { $ref: 'missing.json' } },
+    }),
+  ]) {
+    writeFileSync(file, input);
+    assert.throws(() => runCli(['build'], cwd), /schema\.json.*OpenAPI/i);
+    assert.deepEqual(readFileSync(output), bytes);
+  }
+  config.sources[0].path = '.';
+  save();
+  assert.throws(() => runCli(['build'], cwd), /single .*\.json file/);
+  config.sources[0].openapiOperations = 'false';
+  save();
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /openapiOperations must be a boolean/
+  );
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
