@@ -77,7 +77,15 @@ export class KnoLoRetriever {
       image,
       `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
     );
-    const objects = new Map(image.objects.map((object) => [object.id, object]));
+    if (result.hits.length === 0) return [];
+    // Keep only returned IDs. Scan through the end so a repeated ID still
+    // resolves to its last object, as with a Map of the entire image.
+    const objects = new Map();
+    for (const hit of result.hits) objects.set(hit.objectId, undefined);
+    for (const object of image.objects) {
+      const id = object.id;
+      if (objects.has(id)) objects.set(id, object);
+    }
     return result.hits.map((hit) => {
       const object = objects.get(hit.objectId);
       return {

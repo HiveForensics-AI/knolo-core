@@ -4,7 +4,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPack, createKnowledgeImageV5, mountPack } from '@knolo/core';
+import {
+  buildPack,
+  createKnowledgeImageV5,
+  mountPack,
+  queryKnowledgeImageV5,
+} from '@knolo/core';
 import { KnoLoRetriever } from '../src/index.js';
 
 test('KnoLoRetriever returns LlamaIndex-style nodes', async () => {
@@ -160,4 +165,53 @@ test('KnoLoRetriever rejects invalid topK on construction and mutation', async (
     retriever.topK = invalid;
     await assert.rejects(() => retriever.retrieve('adapter'), RangeError);
   }
+});
+
+test('sparse V5 hits keep query order, content and result root', async () => {
+  const image = createKnowledgeImageV5({
+    objects: Array.from({ length: 64 }, (_, i) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(
+        `${i % 17 === 0 ? 'ledger' : 'appendix'} record ${i}`
+      ),
+      meta: {},
+    })),
+  });
+  const retriever = new KnoLoRetriever({ image, topK: 2 });
+  for (const term of ['ledger', 'appendix', 'ledger']) {
+    const eql = `FROM * SEARCH "${term}" LIMIT 2`;
+    const expected = queryKnowledgeImageV5(image, eql);
+    const results = await retriever.retrieve(term);
+    assert.equal(expected.hits.length, 2);
+    assert.equal(results.length, expected.hits.length);
+    for (const [i, hit] of expected.hits.entries()) {
+      const object = image.objects.find((item) => item.id === hit.objectId);
+      const node = results[i].node;
+      assert.equal(node.metadata.id, hit.objectId);
+      assert.equal(node.text, new TextDecoder().decode(object.bytes));
+      assert.equal(node.metadata.v5Query.resultRoot, expected.resultRoot);
+    }
+  }
+});
+
+test('V5 misses skip the adapter object lookup', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('ledger'), meta: {} },
+    ],
+  });
+  // Core queries remount from bytes. Count only reads of the outer image.
+  let reads = 0;
+  const observed = {
+    ...image,
+    get objects() {
+      reads++;
+      return image.objects;
+    },
+  };
+  const retriever = new KnoLoRetriever({ image: observed });
+  assert.deepEqual(await retriever.retrieve('absent'), []);
+  assert.equal(reads, 0);
+  assert.equal((await retriever.retrieve('ledger')).length, 1);
+  assert.ok(reads > 0);
 });
