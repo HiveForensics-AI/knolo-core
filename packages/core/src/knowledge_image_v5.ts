@@ -241,6 +241,11 @@ export interface KnowledgeImageReaderV5 {
   readonly commitDigest: Digest;
   readonly commit: KnowledgeCommitV1;
   getObject(id: Digest): KnowledgeObjectV1 | undefined;
+  getObjectRange(
+    id: Digest,
+    start: number,
+    end: number
+  ): Uint8Array | undefined;
   getObjects(ids: Digest[]): KnowledgeObjectV1[];
   getQueryIndex(): KnowledgeQueryIndexV1 | undefined;
   materialize(): KnowledgeImageV5;
@@ -569,6 +574,20 @@ export function openKnowledgeImageV5(
             meta: cloneOwnedRecord(object.meta),
           }
         : undefined;
+    },
+    getObjectRange(id, start, end) {
+      const object = objects.get(id);
+      if (!object) return undefined;
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        start < 0 ||
+        end < start ||
+        end > object.bytes.length
+      ) {
+        throw new RangeError('Invalid V5 object byte range.');
+      }
+      return object.bytes.slice(start, end);
     },
     getObjects(ids) {
       const result: KnowledgeObjectV1[] = [];
