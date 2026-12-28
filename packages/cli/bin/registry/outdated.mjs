@@ -34,11 +34,16 @@ export async function runHubOutdated(
     flags.registry,
     env
   );
-  const headers = await optionalHubHeaders(registry, { env, homeDir });
-  const names = Object.keys(packs).sort();
+  // An earlier registry failure must not mask a later invalid lockfile entry.
+  const pins = Object.keys(packs)
+    .sort()
+    .map((name) => pinFromEntry(name, packs[name]));
+  const headers = pins.length
+    ? await optionalHubHeaders(registry, { env, homeDir })
+    : {};
   const rows = [];
-  for (const name of names) {
-    const pinned = pinFromEntry(name, packs[name]);
+  for (const pinned of pins) {
+    const { name } = pinned;
     const url = registryApiUrl(registry, [
       'packs',
       pinned.publisher,
@@ -91,6 +96,7 @@ function pinFromEntry(name, entry) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
   return {
+    name,
     publisher: parsed.publisher,
     slug: parsed.slug,
     version: entry.version,
