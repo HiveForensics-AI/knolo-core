@@ -27,6 +27,7 @@ import {
 } from '@knolo/core';
 import { loadExchangeIdentity } from '../dist/identity.js';
 import { httpsJson, requestHostname } from '../dist/http.js';
+import { OPENSSL_MISSING, resolveOpenssl } from './openssl-path.mjs';
 import {
   adoptExchangeReceipt,
   contentCachePath,
@@ -49,6 +50,12 @@ const KEYRING_ROOT = `sha256-${'ab'.repeat(32)}`;
 
 let fixture;
 
+const openssl = resolveOpenssl();
+const tlsSkip = openssl ? false : OPENSSL_MISSING;
+// Every case below drives a real HTTPS listener, so a host without openssl
+// skips the file with a reason instead of failing fifteen times.
+const tlsTest = (name, run) => test(name, { skip: tlsSkip }, run);
+
 test.before(async () => {
   fixture = await createFixture();
 });
@@ -57,7 +64,7 @@ test.after(() => {
   if (fixture) rmSync(fixture.root, { recursive: true, force: true });
 });
 
-test('config stays on deny, https, and knowledge images', () => {
+tlsTest('config stays on deny, https, and knowledge images', () => {
   const dir = path.join(fixture.root, 'config');
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'exchange.json');
@@ -115,7 +122,7 @@ test('config stays on deny, https, and knowledge images', () => {
   assert.throws(() => loadExchangeConfig(file), /senders/);
 });
 
-test('a directory handoff caches a verified image and refuses a bad copy', async () => {
+tlsTest('a directory handoff caches a verified image and refuses a bad copy', async () => {
   const dir = path.join(fixture.root, 'filesystem');
   mkdirSync(dir, { recursive: true });
   const senderFile = path.join(dir, 'sender.json');
@@ -226,7 +233,7 @@ test('a directory handoff caches a verified image and refuses a bad copy', async
   assert.equal(existsSync(path.join(mismatchHome, 'exchange')), false);
 });
 
-test('adopt creates a store, fast-forwards, and refuses deny or divergence', async () => {
+tlsTest('adopt creates a store, fast-forwards, and refuses deny or divergence', async () => {
   const dir = path.join(fixture.root, 'adopt');
   mkdirSync(dir, { recursive: true });
   const sender = loadExchangeConfig(
@@ -418,7 +425,7 @@ test('adopt creates a store, fast-forwards, and refuses deny or divergence', asy
   assert.deepEqual(readFileSync(localStore), beforeLocal);
 });
 
-test('receive policy separates sender, size, and namespace', () => {
+tlsTest('receive policy separates sender, size, and namespace', () => {
   const policy = {
     senders: ['agent-a'],
     kinds: ['knowledge-image'],
@@ -453,7 +460,7 @@ test('receive policy separates sender, size, and namespace', () => {
   );
 });
 
-test('a warm cache skips a bad blob and a corrupt cache waits for a verified download', async () => {
+tlsTest('a warm cache skips a bad blob and a corrupt cache waits for a verified download', async () => {
   const started = await boot('cache-reuse');
   try {
     const image = imageBytes('cache-reuse');
@@ -530,7 +537,7 @@ test('a warm cache skips a bad blob and a corrupt cache waits for a verified dow
   }
 });
 
-test('two hosts exchange images, refuse bad offers, and keep digests apart', async () => {
+tlsTest('two hosts exchange images, refuse bad offers, and keep digests apart', async () => {
   const started = await boot('exchange');
   try {
     const imageA = imageBytes('alpha-contract');
@@ -660,7 +667,7 @@ test('two hosts exchange images, refuse bad offers, and keep digests apart', asy
   }
 });
 
-test('a truncated download resumes from the partial and a range does not count as served', async () => {
+tlsTest('a truncated download resumes from the partial and a range does not count as served', async () => {
   const started = await boot('resume', { truncateAfter: 48 });
   try {
     const bytes = imageBytes('r'.repeat(400));
@@ -745,7 +752,7 @@ test('a truncated download resumes from the partial and a range does not count a
   }
 });
 
-test('concurrent pulls claim one offer and keep every accepted offer', async () => {
+tlsTest('concurrent pulls claim one offer and keep every accepted offer', async () => {
   const started = await boot('claim');
   try {
     const offeredA = await publish(
@@ -792,7 +799,7 @@ test('concurrent pulls claim one offer and keep every accepted offer', async () 
   }
 });
 
-test('peer response bodies stop at the wire limit while streaming', async () => {
+tlsTest('peer response bodies stop at the wire limit while streaming', async () => {
   const server = createServer(
     {
       cert: readFileSync(fixture.cert),
@@ -831,7 +838,7 @@ test('peer response bodies stop at the wire limit while streaming', async () => 
   }
 });
 
-test('an ipv6 listen host is bracketed in the endpoint url', async () => {
+tlsTest('an ipv6 listen host is bracketed in the endpoint url', async () => {
   const dir = path.join(fixture.root, 'ipv6');
   mkdirSync(dir, { recursive: true });
   const store = path.join(dir, 'store');
@@ -874,7 +881,7 @@ test('an ipv6 listen host is bracketed in the endpoint url', async () => {
   }
 });
 
-test('a sender receipt failure stays on the response and can be retried', async () => {
+tlsTest('a sender receipt failure stays on the response and can be retried', async () => {
   const started = await boot('receipt-fail');
   try {
     const offered = await publish(
@@ -909,7 +916,7 @@ test('a sender receipt failure stays on the response and can be retried', async 
   }
 });
 
-test('a relay pull matches a direct pull after the sender is offline', async () => {
+tlsTest('a relay pull matches a direct pull after the sender is offline', async () => {
   const dir = path.join(fixture.root, 'relay-same');
   mkdirSync(dir, { recursive: true });
   const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
@@ -988,7 +995,7 @@ test('a relay pull matches a direct pull after the sender is offline', async () 
   }
 });
 
-test('a blob changed on the relay is refused and the cache file stays', async () => {
+tlsTest('a blob changed on the relay is refused and the cache file stays', async () => {
   const dir = path.join(fixture.root, 'relay-tamper');
   mkdirSync(dir, { recursive: true });
   const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
@@ -1050,7 +1057,7 @@ test('a blob changed on the relay is refused and the cache file stays', async ()
   }
 });
 
-test('the retention sweep drops an expired offer and an unreferenced blob', async () => {
+tlsTest('the retention sweep drops an expired offer and an unreferenced blob', async () => {
   const dir = path.join(fixture.root, 'relay-expire');
   mkdirSync(dir, { recursive: true });
   const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
@@ -1137,7 +1144,7 @@ test('the retention sweep drops an expired offer and an unreferenced blob', asyn
   }
 });
 
-test('a relay refuses decisions and blob downloads for expired offers and decisions during retention', async () => {
+tlsTest('a relay refuses decisions and blob downloads for expired offers and decisions during retention', async () => {
   const dir = path.join(fixture.root, 'relay-expired-refusal');
   mkdirSync(dir, { recursive: true });
   const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
@@ -1266,7 +1273,7 @@ test('a relay refuses decisions and blob downloads for expired offers and decisi
   }
 });
 
-test('a relay sweeps unreferenced blobs using the injected clock', async () => {
+tlsTest('a relay sweeps unreferenced blobs using the injected clock', async () => {
   const dir = path.join(fixture.root, 'relay-injected-clock');
   mkdirSync(dir, { recursive: true });
   // Start ahead of wall-clock mtime so retentionMs alone would sweep the blob
@@ -1314,7 +1321,7 @@ test('a relay sweeps unreferenced blobs using the injected clock', async () => {
   }
 });
 
-test('a sender key outside the relay allow-list cannot upload', async () => {
+tlsTest('a sender key outside the relay allow-list cannot upload', async () => {
   const dir = path.join(fixture.root, 'relay-deny');
   mkdirSync(dir, { recursive: true });
   const outsider = writeAgent(dir, 'outsider', 'agent-c', 'agent-b');
@@ -1359,28 +1366,30 @@ async function createFixture() {
       '',
     ].join('\n')
   );
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-sha256',
-      '-days',
-      '2',
-      '-nodes',
-      '-keyout',
-      'tls.key',
-      '-out',
-      'tls.crt',
-      '-config',
-      'san.cnf',
-      '-extensions',
-      'v3_req',
-    ],
-    { cwd: root, stdio: 'pipe' }
-  );
+  if (openssl) {
+    execFileSync(
+      openssl,
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-sha256',
+        '-days',
+        '2',
+        '-nodes',
+        '-keyout',
+        'tls.key',
+        '-out',
+        'tls.crt',
+        '-config',
+        'san.cnf',
+        '-extensions',
+        'v3_req',
+      ],
+      { cwd: root, stdio: 'pipe' }
+    );
+  }
   const agents = ['agent-a', 'agent-b', 'agent-c'];
   const keys = {};
   const pems = {};

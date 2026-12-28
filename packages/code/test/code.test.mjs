@@ -154,7 +154,7 @@ test('a flipped pack byte returns no chunk text', async () => {
   assert.equal(JSON.stringify(result).includes('kept local note'), false);
 });
 
-test('a symlink outside the root is refused', async () => {
+test('a symlink outside the root is refused', async (t) => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
   await writeFile(
@@ -163,7 +163,17 @@ test('a symlink outside the root is refused', async () => {
   );
   const outside = path.join(os.tmpdir(), `knolo-code-outside-${Date.now()}.ts`);
   await writeFile(outside, 'export const leaked = 1;\n');
-  await symlink(outside, path.join(dir, 'leak.ts'));
+  try {
+    await symlink(outside, path.join(dir, 'leak.ts'));
+  } catch (error) {
+    if (error.code === 'EPERM' || error.code === 'EACCES') {
+      t.skip(
+        'This account cannot create symbolic links, so the escape check has nothing to follow.'
+      );
+      return;
+    }
+    throw error;
+  }
   await assert.rejects(code.buildCodeImage(dir), (error) => {
     assert.equal(error.code, 'CODE_PATH_ESCAPE');
     return true;

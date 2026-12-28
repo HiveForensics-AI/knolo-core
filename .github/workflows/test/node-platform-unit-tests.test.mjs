@@ -45,3 +45,21 @@ test('builds MCP before Box so the Box launcher can invoke knolo-mcp', () => {
   assert.ok(mcp >= 0);
   assert.ok(mcp < box);
 });
+
+test('runs the workspace suites that used to run on Linux only', () => {
+  for (const name of ['tools', 'code', 'evidence-gate', 'reflex', 'exchange']) {
+    assert.ok(
+      workflow.includes('run: npm run test --workspace @knolo/' + name),
+      `the platform workflow should test @knolo/${name}`
+    );
+  }
+});
+
+test('builds core before the workspaces that import its dist', () => {
+  const core = workflow.indexOf('run: npm run test --workspace @knolo/core');
+  assert.ok(core >= 0);
+  for (const name of ['tools', 'code', 'evidence-gate', 'reflex', 'exchange']) {
+    const at = workflow.indexOf('run: npm run test --workspace @knolo/' + name);
+    assert.ok(at > core, `@knolo/${name} should run after the core build`);
+  }
+});
