@@ -1,0 +1,16 @@
+{
+  "name": "settlement-replay",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node verify.mjs",
+    "rebuild": "sh local.sh"
+  },
+  "dependencies": {
+    "@knolo/box": "0.1.2",
+    "@knolo/cli": "6.2.11",
+    "@knolo/core": "6.2.4",
+    "@knolo/mcp": "0.2.4",
+    "@knolo/tools": "0.2.2"
+  },
+  "private": true
+}

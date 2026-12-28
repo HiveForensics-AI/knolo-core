@@ -1,0 +1,9 @@
+[
+ ["Reviewonly","A buyer accepts the work for review. No award exists. Report zero cash and zero outstanding.",[["review","i1",450]], [0,0]],
+ ["Awardonly","An explicit award creates an outstanding amount. Keep it separate from cash until a deposit settles.",[["award","a1",450],["pending","p1",450]], [0,450]],
+ ["Duplicatewire","Two feeds report the same deposit. Match by settlement identifier. Credit it once, even when timestamps differ.",[["award","a1",900],["deposit","d1",900],["deposit","d1",900]], [900,0]],
+ ["Twinpayment","Equal amounts on different receipts are distinct. Two partial deposits leave a balance due.",[["award","a1",900],["deposit","d1",350],["deposit","d2",350]], [700,200]],
+ ["Refundposted","A partial refund reduces net cash. This example also cancels that part of the award, so the buyer owes no replacement.",[["award","a1",1100],["deposit","d1",1100],["cancel","c1",300],["refund","r1",300]], [800,0]],
+ ["Bankreturn","A returned transfer reduces cash but leaves the award intact. The outstanding amount reopens.",[["award","a1",1100],["deposit","d1",1100],["refund","r1",300]], [800,300]],
+ ["Splitbatch","A repeated partial deposit and a subsequent refund can occur together. Deduplicate before applying the refund.",[["award","a1",1200],["deposit","d1",500],["deposit","d1",500],["deposit","d2",700],["refund","r1",400]], [800,400]]
+]
