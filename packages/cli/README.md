@@ -348,6 +348,17 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Make an excerpt from a composition query
+
+`knolo compose query` lists matching `objectId` values in hit order under each
+V5 member. Copy an ID from the member you want and use that member's original
+image with `compose excerpt`:
+
+```bash
+knolo compose query --composition bundle/ --eql 'FROM chunk SEARCH "billing" LIMIT 5'
+knolo compose excerpt --image guide.knolo --object '<object-id>' --out excerpt.json
+```
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
