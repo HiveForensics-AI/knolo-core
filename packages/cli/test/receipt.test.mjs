@@ -159,7 +159,7 @@ async function outputFixture() {
   ];
   const run = (args) =>
     runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
-  return { cwd, home, exportArgs, run };
+  return { cwd, home, exportArgs, receipt, run };
 }
 
 test('receipt hard-link failures give a safe alternative without publishing', async () => {
@@ -354,6 +354,59 @@ test('export writes a bundle that verifies against the image file', async () => 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+for (const [field, batch] of [
+  ['sha256', false],
+  ['stateRoot', true],
+]) {
+  test(`receipt export rejects a stale mount ${field} even when the receipt matches the image`, async (t) => {
+    const { cwd, home, receipt, run } = await outputFixture();
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const previous = imageWith('previous billing note');
+    const mount = {
+      id: receipt.imageId,
+      path: path.join(cwd, 'skills.v5'),
+      sha256: receipt.byteSha256,
+      stateRoot: receipt.stateRoot,
+      policyPath: path.join(cwd, 'policy.json'),
+      agents: ['mcp'],
+      principal: 'box:reader',
+    };
+    const saveConfig = (pins) =>
+      writeFile(
+        path.join(cwd, 'mcp.json'),
+        JSON.stringify({
+          auditDir: path.join(cwd, 'audit'),
+          mounts: [{ ...mount, ...pins }],
+        })
+      );
+    const out = batch ? 'batch' : 'single.json';
+    const args = [
+      'export',
+      batch ? '--all' : receipt.receiptId,
+      '--config',
+      'mcp.json',
+      '--out',
+      out,
+    ];
+
+    await saveConfig({
+      [field]: field === 'sha256' ? sha256(previous.bytes) : previous.stateRoot,
+    });
+    await assert.rejects(
+      run(args),
+      new RegExp(`mount ${field}.*Nothing was written`)
+    );
+    await assert.rejects(access(path.join(cwd, out)), { code: 'ENOENT' });
+
+    await saveConfig({});
+    const result = await run(args);
+    const bundle = batch ? path.join(out, result.entries[0].file) : out;
+    const report = await run(['verify', bundle, '--pack', 'skills.v5']);
+    assert.equal(report.ok, true);
+  });
+}
 
 test('export and cite refuse to overwrite an existing --out file', async () => {
   const { cwd, home } = await layout();
