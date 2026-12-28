@@ -3283,6 +3283,59 @@ test('semantic:validate succeeds for matching pack/model and fails on mismatch',
   );
 });
 
+test('semantic:validate checks block coverage and Float32 vectors for a matching pack', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sidecar-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const bytes = await core.buildPack(
+    [{ text: 'Alpha policy.' }, { text: 'Beta policy.' }],
+    { format: 4, graph: { enabled: false } }
+  );
+  writeFileSync(path.join(cwd, 'policy.knolo'), new Uint8Array(bytes));
+  const pack = await core.mountPack({ src: bytes });
+  const sidecar = {
+    version: 1,
+    packFingerprint: core.createPackFingerprint(pack),
+    modelId: 'local-model',
+    dimension: 2,
+    metric: 'cosine',
+    createdAt: '2026-12-12T00:00:00Z',
+  };
+  const first = { blockId: 0, vector: [1, 0] };
+  const last = { blockId: 1, vector: [0, 1] };
+  function validate(blocks) {
+    writeFileSync(
+      path.join(cwd, 'vectors.json'),
+      core.serializeSidecar({ ...sidecar, blocks })
+    );
+    return runCli(
+      [
+        'semantic:validate',
+        '--pack',
+        'policy.knolo',
+        '--sidecar',
+        'vectors.json',
+        '--model',
+        sidecar.modelId,
+      ],
+      cwd
+    );
+  }
+  // Block order in the sidecar must not matter: reranking looks vectors up
+  // by blockId, so a reversed order still validates.
+  assert.match(validate([last, first]), /validation passed/);
+  assert.throws(
+    () => validate([first, { ...last, blockId: 2 }]),
+    /invalid blockId/
+  );
+  assert.throws(
+    () => validate([first, { ...last, vector: [1e100, 1] }]),
+    /Float32/
+  );
+});
+
 test('semantic:inspect and semantic:validate show usage without --sidecar', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-no-sidecar-'));
   for (const args of [
