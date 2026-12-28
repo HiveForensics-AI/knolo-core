@@ -1543,6 +1543,15 @@ function incompleteUtf8SuffixLength(bytes: Uint8Array): number {
   return continuations < expectedContinuations ? continuations + 1 : 0;
 }
 
+function isEnoentError(error: unknown): boolean {
+  return (
+    Boolean(error) &&
+    typeof error === 'object' &&
+    'code' in (error as Record<string, unknown>) &&
+    (error as { code?: unknown }).code === 'ENOENT'
+  );
+}
+
 async function makeAuditSpace(
   auditDir: string,
   maxRecords: number,
@@ -1554,24 +1563,35 @@ async function makeAuditSpace(
     throw new Error('receipt exceeds configured maxAuditBytes');
   }
   const entries = await readdir(auditDir, { withFileTypes: true });
-  const receipts = await Promise.all(
-    entries
-      .filter(
-        (entry) => entry.isFile() && RECEIPT_FILE_PATTERN.test(entry.name)
-      )
-      .map(async (entry) => {
-        const receiptPath = path.join(auditDir, entry.name);
-        const metadata = await stat(receiptPath);
-        return {
-          name: entry.name,
-          size: metadata.size,
-          modified: metadata.mtimeMs,
-        };
-      })
+  const receipts = (
+    await Promise.all(
+      entries
+        .filter(
+          (entry) => entry.isFile() && RECEIPT_FILE_PATTERN.test(entry.name)
+        )
+        .map(async (entry) => {
+          const receiptPath = path.join(auditDir, entry.name);
+          try {
+            const metadata = await stat(receiptPath);
+            return {
+              name: entry.name,
+              size: metadata.size,
+              modified: metadata.mtimeMs,
+            };
+          } catch (error) {
+            if (isEnoentError(error)) return null;
+            throw error;
+          }
+        })
+    )
+  ).filter(
+    (entry): entry is { name: string; size: number; modified: number } =>
+      entry !== null
   );
   receipts.sort(
     (left, right) =>
-      left.modified - right.modified || left.name.localeCompare(right.name)
+      left.modified - right.modified ||
+      (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
   );
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
   while (
@@ -1581,7 +1601,11 @@ async function makeAuditSpace(
     const oldest = receipts.shift();
     if (!oldest) break;
     assertCurrent?.();
-    await unlink(path.join(auditDir, oldest.name));
+    try {
+      await unlink(path.join(auditDir, oldest.name));
+    } catch (error) {
+      if (!isEnoentError(error)) throw error;
+    }
     totalBytes -= oldest.size;
   }
   if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
