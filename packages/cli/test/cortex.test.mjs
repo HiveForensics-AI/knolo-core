@@ -300,3 +300,20 @@ test('cortex fails closed on non-object --policy and --answer JSON and whitespac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cortex explain names the file it cannot parse', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-json-'));
+  try {
+    const file = path.join(dir, 'input.json');
+    writeFileSync(file, '{"a": 1,');
+    const broken = run(['cortex', 'explain', file], dir);
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stdout, '');
+    assert.equal(
+      broken.stderr.trim(),
+      `knolo: KAR_INPUT_NOT_JSON: ${file} is not JSON.`
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
