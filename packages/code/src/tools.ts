@@ -147,10 +147,11 @@ export async function codeImageQuery(
     ) {
       throw new CodeImageError('CODE_QUERY', 'type is not a code chunk kind.');
     }
+    const source = input.path && indexedPath(input.path);
     const key = cacheKey(loaded.pin.packDigest, 'code_image_query', {
       query: input.query,
       topK,
-      path: input.path ?? null,
+      path: source ?? null,
       type: input.type ?? null,
     });
     const cached = cache.get(key);
@@ -158,7 +159,7 @@ export async function codeImageQuery(
     const queried = queryWithReceipt(loaded.pack, input.query, {
       topK,
       ...(input.type ? { namespace: input.type } : {}),
-      ...(input.path ? { source: input.path } : {}),
+      ...(source ? { source } : {}),
       queryExpansion: { enabled: false },
       graph: { expand: false },
       semantic: { enabled: false },
@@ -200,7 +201,8 @@ export async function codeImageStructure(
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const structures = blocksOfKind(loaded.pack, 'structure');
-    const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
+    const target = indexedPath(pathOrSymbol);
+    const exact = structures.find((chunk) => chunk.path === target);
     const selected =
       exact ??
       structures
@@ -478,6 +480,11 @@ function canonicalJson(value: unknown): string {
       .join(',')}}`;
   }
   return JSON.stringify(value) ?? 'null';
+}
+
+// The scanner stores workspace-relative paths with forward slashes.
+function indexedPath(value: string): string {
+  return path.normalize(value).split(path.sep).join('/');
 }
 
 function resolveRoot(root: string | undefined): string {
