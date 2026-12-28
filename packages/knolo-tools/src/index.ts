@@ -338,8 +338,12 @@ export class KnoloPluginError extends Error {
   }
 }
 
+type NormalizedMount = Omit<KnoloMountConfig, 'agents'> & {
+  agents: ReadonlySet<string>;
+};
+
 type MountSnapshot = {
-  config: KnoloMountConfig;
+  config: NormalizedMount;
   image: KnowledgeImageV5;
   policy: KnowledgePolicyV1;
   byteSha256: string;
@@ -350,7 +354,7 @@ type MountSnapshot = {
 type NormalizedConfig = Required<
   Omit<KnoloPluginConfig, 'mounts' | 'grokHome'>
 > & {
-  mounts: KnoloMountConfig[];
+  mounts: NormalizedMount[];
   grokHome?: string;
 };
 
@@ -845,7 +849,7 @@ export class KnoloOpenClawService {
     assertCaller(caller);
     if (imageIds === undefined) {
       const visible = this.#config.mounts
-        .filter((mount) => mount.agents.includes(caller.agentId))
+        .filter((mount) => mount.agents.has(caller.agentId))
         .map((mount) => this.requireMount(mount.id, caller));
       if (!visible.length) {
         throw new KnoloPluginError(
@@ -876,7 +880,7 @@ export class KnoloOpenClawService {
         `Knolo image ${imageId} is not mounted.`
       );
     }
-    if (!mount.config.agents.includes(caller.agentId)) {
+    if (!mount.config.agents.has(caller.agentId)) {
       throw new KnoloPluginError(
         'ACCESS_DENIED',
         `Agent ${caller.agentId} cannot access image ${imageId}.`
@@ -1324,7 +1328,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
         `Knolo mount ${mount.id} source roots must be absolute paths.`
       );
     }
-    return { ...mount, agents: [...new Set(mount.agents)] };
+    return { ...mount, agents: new Set(mount.agents) };
   });
   if (!mounts.length)
     throw new KnoloPluginError(
@@ -1372,7 +1376,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
 }
 
 async function loadMount(
-  config: KnoloMountConfig,
+  config: NormalizedMount,
   maxImageBytes: number
 ): Promise<MountSnapshot> {
   let size: bigint;
@@ -1617,7 +1621,7 @@ function assertCaller(caller: KnoloCaller): void {
 const BOX_SOURCE_SCOPES = new Set(['files', 'skills', 'memory', 'transcripts']);
 
 async function sourceFreshness(
-  mount: KnoloMountConfig,
+  mount: NormalizedMount,
   grokHome: string | undefined
 ): Promise<{ builtAt: string; stale: boolean } | undefined> {
   if (
