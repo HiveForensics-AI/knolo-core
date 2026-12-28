@@ -320,9 +320,17 @@ export function spawnBoxCommand(command, args) {
 
 export function spawnBox(command, args, options = {}) {
   const target = spawnBoxCommand(command, args);
+  const childEnv =
+    process.platform === 'win32' && options.env
+      ? {
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          ...(process.env.ComSpec ? { ComSpec: process.env.ComSpec } : {}),
+          ...options.env,
+        }
+      : options.env;
   return new Promise((resolve, reject) => {
     const child = spawn(target.file, target.args, {
-      env: options.env,
+      env: childEnv,
       cwd: options.cwd,
       stdio: ['ignore', 'ignore', 'inherit'],
     });

@@ -29,6 +29,32 @@ jobs:
       - name: Run clean-environment V5 smoke
         run: npm run smoke:v5
 
+  cross-platform-unit:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Run @knolo/core unit tests
+        run: npm run test --workspace @knolo/core
+      - name: Run @knolo/cli unit tests
+        run: npm run test --workspace @knolo/cli
+      - name: Run @knolo/box unit tests
+        run: npm run test --workspace @knolo/box
+      - name: Run @knolo/mcp unit tests
+        run: npm run test --workspace @knolo/mcp
+
   knolo-verify-action:
     runs-on: ubuntu-latest
     permissions:
