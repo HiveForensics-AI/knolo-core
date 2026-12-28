@@ -1,0 +1,92 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "a3c7e5d549671d9308f65527e5b9e0d5d91c0a89b4598df761105306860ec772",
+    "stateRoot": "sha256-034d1355439abdc56f0548a635475baecf503caf9752d9a41c3059cd74d82429"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_7476c639606a4f0dbb297f44",
+    "createdAt": "2026-12-12T14:08:02.290Z",
+    "imageId": "skills",
+    "byteSha256": "a3c7e5d549671d9308f65527e5b9e0d5d91c0a89b4598df761105306860ec772",
+    "stateRoot": "sha256-034d1355439abdc56f0548a635475baecf503caf9752d9a41c3059cd74d82429",
+    "query": "GraphQL Apollo federation subgraph",
+    "match": "none",
+    "hitCount": 0,
+    "durationMs": 15,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-034d1355439abdc56f0548a635475baecf503caf9752d9a41c3059cd74d82429",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "graphql",
+              "phrase": false
+            },
+            {
+              "text": "apollo",
+              "phrase": false
+            },
+            {
+              "text": "federation",
+              "phrase": false
+            },
+            {
+              "text": "subgraph",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-d8840115975417ca0ac9caa0c637c58e416202b4aaa7eb7a9470653ae6222362",
+      "hits": [],
+      "resultRoot": "sha256-8482db2a77f299c303b740d045cc9dcb582c9e5d9d4f5bd2328d70c79488ddb1"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-034d1355439abdc56f0548a635475baecf503caf9752d9a41c3059cd74d82429",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-d8840115975417ca0ac9caa0c637c58e416202b4aaa7eb7a9470653ae6222362",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-340c1c8d6af2c63281a2c10d4de0909874e0c5c91a041453ff16c899c434ffc0"
+    },
+    "returned": []
+  }
+}
