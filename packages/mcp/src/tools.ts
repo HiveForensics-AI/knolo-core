@@ -136,17 +136,34 @@ export function registerKnoloTools(
     }
   );
 
+  const evidenceRef = {
+    imageId: z.string().min(1),
+    objectId: z.string().min(1),
+    stateRoot: z.string().min(1),
+  };
+  const byteOffset = z.number().int().min(0);
   server.registerTool(
     'knolo_get',
     {
       description:
-        'Read an authorized Knolo evidence object at the state root returned by search.',
+        'Read an authorized excerpt using imageId, objectId and stateRoot from one knolo_search hit. Use UTF-8 character boundaries for the byte range [start, end). To continue, set start to the returned end and keep the original upper bound.',
       inputSchema: z.object({
-        imageId: z.string().min(1),
-        objectId: z.string().min(1),
-        stateRoot: z.string().min(1),
-        start: z.number().int().min(0).nullish(),
-        end: z.number().int().min(0).nullish(),
+        ...evidenceRef,
+        start: byteOffset
+          .nullish()
+          .describe('Inclusive UTF-8 byte offset (default 0).'),
+        end: byteOffset
+          .nullish()
+          .describe('Exclusive UTF-8 byte offset (default: end of object).'),
+      }),
+      outputSchema: z.looseObject({
+        ...evidenceRef,
+        kind: z.string(),
+        content: z.string(),
+        start: byteOffset.describe('Inclusive UTF-8 byte offset.'),
+        end: byteOffset.describe(
+          'Exclusive UTF-8 byte offset after this excerpt. May be less than the requested end.'
+        ),
       }),
       annotations: readOnly,
     },

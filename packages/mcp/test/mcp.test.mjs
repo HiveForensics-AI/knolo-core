@@ -278,6 +278,64 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_get advertises a verifiable UTF-8 byte range to MCP clients', async () => {
+  const { AjvJsonSchemaValidator } =
+    await import('@modelcontextprotocol/client/validators/ajv');
+  const { config, root } = await fixture({
+    maxExcerptBytes: 6,
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('fee: café€!'), meta: {} },
+    ],
+  });
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const get = tools.find((tool) => tool.name === 'knolo_get');
+    assert.ok(
+      get.outputSchema,
+      'tools/list must describe knolo_get structuredContent'
+    );
+    const validate = new AjvJsonSchemaValidator().getValidator(
+      get.outputSchema
+    );
+    const { start, end } = get.inputSchema.properties;
+    assert.match(start.description, /inclusive UTF-8 byte/i);
+    assert.match(end.description, /exclusive UTF-8 byte/i);
+
+    const search = await call(client, 'knolo_search', { query: 'fee' });
+    const [{ imageId, objectId, stateRoot }] = search.structuredContent.hits;
+    const range = { imageId, objectId, stateRoot, start: 5, end: 13 };
+    // The six-byte cap falls inside the euro sign.
+    const first = await call(client, 'knolo_get', range);
+    const page = first.structuredContent;
+    assert.equal(validate(page).valid, true);
+    assert.deepEqual([page.start, page.end, page.content], [5, 10, 'café']);
+    assert.deepEqual(
+      new Set(get.outputSchema.required),
+      new Set([
+        'imageId',
+        'objectId',
+        'stateRoot',
+        'kind',
+        'content',
+        'start',
+        'end',
+      ])
+    );
+    const { end: resume, ...withoutEnd } = page;
+    assert.equal(validate(withoutEnd).valid, false);
+    assert.equal(validate({ ...page, end: '10' }).valid, false);
+
+    const next = await call(client, 'knolo_get', { ...range, start: resume });
+    assert.equal(next.structuredContent.content, '€');
+    assert.equal(next.structuredContent.end, range.end);
+    assert.deepEqual(JSON.parse(textOf(next)), next.structuredContent);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
