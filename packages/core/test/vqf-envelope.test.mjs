@@ -117,6 +117,48 @@ test('opt-in compression preserves all V5 logical identities with mixed segments
   );
 });
 
+test('V5 transcode skips rebuilding unchanged plain segments', (t) => {
+  const image = createKnowledgeImageV5({
+    actor: 'fixture',
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('hello'),
+        meta: { version: 1 },
+      },
+    ],
+  });
+  const input = new Uint8Array(image.bytes.length + 12).subarray(7, -5);
+  input.set(image.bytes);
+
+  const set = t.mock.method(Uint8Array.prototype, 'set');
+  const mixed = compressKnowledgeImageV5(input);
+  const plain = compressKnowledgeImageV5(input, {
+    objects: false,
+    events: false,
+  });
+  set.mock.restore();
+  const rebuilt = set.mock.calls
+    .filter(
+      ({ this: target, arguments: [source, offset] }) =>
+        offset === 48 &&
+        source.length + offset === target.length &&
+        new TextDecoder().decode(target.subarray(0, 4)) === 'KSEG'
+    )
+    .map(({ this: target }) => target[4]);
+
+  assert.deepEqual(rebuilt, [2]);
+  assert.deepEqual(plain.bytes, image.bytes);
+  assert.deepEqual(
+    compressKnowledgeImageV5(mixed.bytes, { objects: false, events: false })
+      .bytes,
+    image.bytes
+  );
+  input.fill(0);
+  assert.deepEqual(plain.bytes, image.bytes);
+  assert.equal(mountKnowledgeImageV5(mixed.bytes).stateRoot, image.stateRoot);
+});
+
 test('the compressor applies no-growth fallback and can compress both required payload kinds', () => {
   const empty = createKnowledgeImageV5({ objects: [] });
   assert.deepEqual(compressKnowledgeImageV5(empty.bytes).bytes, empty.bytes);

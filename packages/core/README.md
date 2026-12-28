@@ -69,6 +69,10 @@ is the canonical VQF encoder; Rust and Python consume the shared compressed
 fixtures. VQF lexical postings and the optional query-index sidecar remain
 provisional and are not the default V5 serialization path.
 
+`compressKnowledgeImageV5` copies verified plain segments directly into the
+output when compression is disabled or would not shrink them. The result owns
+its bytes, so callers can reuse the input buffer after the call returns.
+
 Composition and attestation are a separate entry, `@knolo/core/composition`.
 A composition record cites images, packs, KAR sidecars, Domain Packs, bounded
 excerpts, and nested records. It does not change `stateRoot` or `KARRoot`, and
