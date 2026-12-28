@@ -601,3 +601,24 @@ test('returned spans reject unknown fields and omitted hitCount still enforces m
     /match does not agree with its result/
   );
 });
+
+test('a query bundle with sorted object keys still verifies authorization', () => {
+  const image = imageWith('billing note');
+  const original = queryBundle(image);
+  const sorted = stable(original);
+
+  const report = verifyKnoloReceiptBundleV1(sorted, image.bytes);
+  assert.equal(report.ok, true);
+  assert.equal(report.decision, 'allow');
+
+  const tampered = stable(original);
+  tampered.receipt.authorization = {
+    ...tampered.receipt.authorization,
+    extra: true,
+  };
+  tampered.receipt = withDigest(tampered.receipt);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
+    /Receipt bundle authorization mismatch/
+  );
+});

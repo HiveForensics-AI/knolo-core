@@ -26,9 +26,13 @@ operational guides for Knolo.
 - [MCP Apps receipt reader](../examples/mcp-app-receipt-reader/README.md)
   shows the excerpts returned by a pinned query and lets the reader choose
   a single quote for the next prompt.
+- [Claim-level freshness receipt](guides/freshness-receipt.md) — audit
+  `review_by`, `owner`, and `source` metadata before packing or on a V5 image
+  with `knolo freshness`. A freshness receipt checks declared metadata and does
+  not verify claim truth.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
-  The host owns the model. npm `latest` for the CLI is `6.2.13` and includes
+  The host owns the model. npm `latest` for the CLI is `6.2.14` and includes
   `knolo persona`.
 - [V5 roadmap](ROADMAP.md) — delivered foundation, release hardening, and the
   next implementation waves.
@@ -108,93 +112,112 @@ operational guides for Knolo.
   Build plugin that retrieves structure before full chunks. The published
   `@knolo/code` check is recorded on that page. npm `latest` is `0.1.2`.
 - [Google ADK](integrations/google-adk.md) — Python and TypeScript agents
-  that call published `@knolo/mcp@0.2.6` over stdio. A search returns a query
+  that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
-  a Python agent that calls published `@knolo/mcp@0.2.6` over stdio.
+  a Python agent that calls published `@knolo/mcp@0.2.7` over stdio.
   A search returns a query receipt and an object id. Verification checks
   the image. `SATISFIED` means evidence requirements were met.
 - [OpenAI Agents SDK](integrations/openai-agents.md) — TypeScript and Python
-  smokes that call published `@knolo/mcp@0.2.6` over stdio, and native
+  smokes that call published `@knolo/mcp@0.2.7` over stdio, and native
   `@knolo/openai-agents` tools. Knolo does not call a model. A search returns
   a query receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/openai-agents@0.1.3` is published. `@knolo/openai-agents@0.1.0` does not include the KITE host tools.
+- [Strands Agents SDK](integrations/strands-agents.md) — TypeScript and Python
+  smokes that call published `@knolo/mcp@0.2.7` over stdio through Strands
+  `McpClient` / `MCPClient`. Knolo does not call a model. A search returns a
+  query receipt and `knolo_verify` checks the image pin. `SATISFIED` means
+  evidence requirements were met.
 - [Anthropic Agent Skill](integrations/anthropic-skills.md) — a Claude Code
-  plugin that loads a Knolo skill and registers `@knolo/mcp@0.2.6` over
+  plugin that loads a Knolo skill and registers `@knolo/mcp@0.2.7` over
   stdio. The skill answers through the mounted tools and cites `imageId`,
   `objectId`, and `stateRoot`. A receipt is an integrity check. `SATISFIED`
   means evidence requirements were met. The upstream skills listing is
   separate.
 - [Pydantic AI](integrations/pydantic-ai.md) — a Python smoke that calls
-  published `@knolo/mcp@0.2.6` over stdio. Knolo does not call a model. A
+  published `@knolo/mcp@0.2.7` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
 - [AgentScope](integrations/agentscope.md) — a Python smoke that calls
-  published `@knolo/mcp@0.2.6` over stdio through AgentScope `MCPClient`.
+  published `@knolo/mcp@0.2.7` over stdio through AgentScope `MCPClient`.
   Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met. The client is closed
   at the end.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
-  `@knolo/mcp@0.2.6` over stdio through Agno `MCPTools`. Knolo does not call
+  `@knolo/mcp@0.2.7` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
 - [CrewAI](integrations/crewai.md) — a Python smoke that calls published
-  `@knolo/mcp@0.2.6` over stdio through CrewAI `MCPServerAdapter`. Knolo does
+  `@knolo/mcp@0.2.7` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
   evidence requirements were met.
 - [Haystack](integrations/haystack.md) — a Python smoke that calls published
-  `@knolo/mcp@0.2.6` over stdio through Haystack `MCPToolset`. Knolo does not
+  `@knolo/mcp@0.2.7` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
 - [smolagents](integrations/smolagents.md) — a Python smoke that calls
-  published `@knolo/mcp@0.2.6` over stdio through `ToolCollection.from_mcp`.
+  published `@knolo/mcp@0.2.7` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
   means evidence requirements were met.
 - [Langflow](integrations/langflow.md) — a Python smoke that calls published
-  `@knolo/mcp@0.2.6` over stdio. Knolo does not call a model. A search
+  `@knolo/mcp@0.2.7` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
 - [Dify](integrations/dify.md) — Dify 1.19.0 registers an MCP server by
-  an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.6`
+  an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.7`
   over stdio. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
 - [Docker](integrations/docker.md) — a stdio image of `@knolo/mcp` built
   from this repository. It does not listen on a port. A bad pin exits before
   the server accepts a tool call. An unwritable audit directory returns no
   hits. The image is not on Docker Hub. The catalog pull request is separate.
+- [Eclipse Theia AI](integrations/theia.md) — an
+  `ai-features.mcp.mcpServers.knolo` settings entry for Theia AI. The server
+  does not listen on a port. `@knolo/mcp@0.2.7` is the published command. A
+  missing config fails closed.
 - [Goose](integrations/goose.md) — a stdio extension draft for Goose. The
-  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command Goose launches. The directory pull request is separate.
 - [Continue](integrations/continue.md) — a stdio block for Continue agent
-  mode. The server does not listen on a port. `@knolo/mcp@0.2.6` is the
+  mode. The server does not listen on a port. `@knolo/mcp@0.2.7` is the
   published command. Publishing the block to Continue Hub is a separate
   account step.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
-  The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
-  The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
+  not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
+  config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
-  The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
-  The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. One process is shared by every chat. A missing config fails closed.
 - [Open WebUI](integrations/open-webui.md) — mcpo in front of the stdio
   server. Open WebUI adds the bridge as an OpenAPI tool server. The Knolo
-  process does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  process does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. Bind mcpo to localhost and set an API key. A missing config fails
   closed.
+- [Kimi Code](integrations/kimi-code.md) — a `mcpServers.knolo` entry in
+  `~/.kimi-code/mcp.json` or `.kimi-code/mcp.json` for Kimi Code CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.7` is the published
+  command. A missing config fails closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
-  The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. The config and the pinned image must be readable inside the sandbox.
 - [Gemini CLI and Antigravity CLI](integrations/gemini-cli.md) — a local stdio
   server for Gemini CLI and Antigravity CLI. The server does not listen on a
-  port. `@knolo/mcp@0.2.6` is the published command. A missing config fails
+  port. `@knolo/mcp@0.2.7` is the published command. A missing config fails
   closed.
 - [Zed](integrations/zed.md) — a local stdio server for Zed. The server does
-  not listen on a port. `@knolo/mcp@0.2.6` is the published command. A missing
+  not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
+  config fails closed.
+- [Warp](integrations/warp.md) — a local stdio server for Warp. The server does
+  not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
 - [Vercel AI SDK](integrations/ai-sdk.md) — `@knolo/ai-sdk` tools over
   `@knolo/tools`. Knolo does not call a model. A search returns a query
@@ -208,6 +231,10 @@ operational guides for Knolo.
   status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
   is not a search result. `n8n-nodes-knolo@0.1.2` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
+- [Mistral Vibe](integrations/mistral-vibe.md) — a `[[mcp_servers]]` entry in
+  `~/.vibe/config.toml` or `.vibe/config.toml` for the Mistral Vibe CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.7` is the published
+  command. A missing config fails closed.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
   the existing read-only MCP server in one process. npm `latest` is `0.1.4`
@@ -224,12 +251,12 @@ The current product line in this repository is Knolo 6.2.0. V6 adds KAR on
 the V5 Knowledge Image: deterministic images, verification, migration,
 bounded runtime features, diagnostics, and a read-only Studio management
 snapshot remain. 6.1.0 adds offline composition and attestation. 6.2.0 adds
-Knolo Cortex. Published `@knolo/core` is `6.2.7`. This tree's core package
-file is `6.2.7`. `@knolo/tools` `0.2.5`
-depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.6`.
-npm `latest` for MCP is `0.2.6`. `@knolo/mcp@0.2.3` has no KITE tools. This tree's
-`@knolo/cli` package file is `6.2.13` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`.
-npm `latest` for the CLI is `6.2.13`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.3`. `@knolo/exchange@0.1.0` has no relay. `@knolo/langchain`, `@knolo/llamaindex`,
+Knolo Cortex. Published `@knolo/core` is `6.2.8`. This tree's core package
+file is `6.2.8`. `@knolo/tools` `0.2.5`
+depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.7`.
+npm `latest` for MCP is `0.2.7`. `@knolo/mcp@0.2.3` has no KITE tools. This tree's
+`@knolo/cli` package file is `6.2.14` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`.
+npm `latest` for the CLI is `6.2.14`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.3`. `@knolo/exchange@0.1.0` has no relay. `@knolo/langchain`, `@knolo/llamaindex`,
 `@knolo/semantic-ollama`, `create-knolo-app`, and `@knolo/reflex` stay on
 `@knolo/core` `^6.0.0`. `@knolo/ai-sdk@0.1.3` depends on `@knolo/core` `^6.2.3`
 and `@knolo/tools` `^0.2.2`. `@knolo/mastra` `0.1.3` is published and
