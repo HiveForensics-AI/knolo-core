@@ -1,0 +1,16 @@
+{
+  "name": "knolo-offline-receipt-example",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test offline.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild-wasm": "0.25.12"
+  }
+}
