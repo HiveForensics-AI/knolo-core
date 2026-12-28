@@ -101,7 +101,20 @@ export function runEvidenceGate(args) {
       throw new Error(`Unexpected argument: ${positional[1]}.`);
     return { help: true };
   }
-  const image = Uint8Array.from(readFileSync(required(flags, 'image')));
+  let imageBytes;
+  const imagePath = required(flags, 'image');
+  try {
+    imageBytes = readFileSync(imagePath);
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      throw new Error(
+        `EVIDENCE_GATE_INPUT: ${flags.image} is not a readable image file (${code}).`
+      );
+    }
+    throw error;
+  }
+  const image = Uint8Array.from(imageBytes);
   const request = readRequest(required(flags, 'request'), image);
   let output;
   if (command === 'check') {
