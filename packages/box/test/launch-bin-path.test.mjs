@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -57,4 +64,14 @@ test('mcpBinPath resolves relative start paths, skips directory decoys, and trav
   } finally {
     process.chdir(prevCwd);
   }
+});
+
+test('@knolo/box test script builds @knolo/mcp before running node --test', async () => {
+  const pkgPath = new URL('../package.json', import.meta.url);
+  const pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+  const script = pkg.scripts?.test ?? '';
+  const buildMcp = script.indexOf('npm run build --workspace @knolo/mcp');
+  const nodeTest = script.indexOf('node --test');
+  assert.ok(buildMcp >= 0, 'test script must build @knolo/mcp');
+  assert.ok(nodeTest > buildMcp, '@knolo/mcp must build before node --test');
 });

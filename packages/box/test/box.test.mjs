@@ -328,7 +328,7 @@ function run(args) {
       clearTimeout(timer);
       reject(error);
     });
-    child.once('exit', (code) => {
+    child.once('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });
@@ -1335,7 +1335,7 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
   const mcp = mcpBinPath();
   assert.equal((await stat(mcp)).isFile(), true);
   const help = await run([binPath, '--help']);
-  assert.equal(help.code, 0);
+  assert.equal(help.code, 0, help.stderr);
   assert.equal(help.stdout, '');
   assert.match(help.stderr, /knolo-box build\|status\|mcp\|init/);
   const missing = await run([binPath]);
@@ -1344,7 +1344,7 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /knolo-box: BOX_CONFIG/);
   const mcpHelp = await run([mcp, '--help']);
-  assert.equal(mcpHelp.code, 0);
+  assert.equal(mcpHelp.code, 0, mcpHelp.stderr);
   assert.equal(mcpHelp.stdout, '');
   assert.match(mcpHelp.stderr, /knolo-mcp --config/);
 
