@@ -4,6 +4,7 @@ import json
 import math
 import os
 import struct
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,12 @@ def query(
     source: FilterInput | object = _MISSING,
 ) -> list[Hit]:
     """Run deterministic lexical retrieval over a mounted pack."""
+    if not isinstance(pack, Pack):
+        raise TypeError("query(...): pack must be a Pack instance")
+    if not isinstance(q, str):
+        raise TypeError("query(...): q must be a string")
+    if options is not None and not isinstance(options, QueryOptions):
+        raise TypeError("query(...): options must be a QueryOptions instance or None")
     resolved = _merge_query_options(
         options,
         top_k=top_k,
@@ -257,6 +264,8 @@ def _resolve_avg_block_len(pack: Pack) -> float:
 def _normalize_filter_values(value: FilterInput) -> set[str]:
     if value is None:
         return set()
+    if isinstance(value, (bytes, bytearray, memoryview)) or isinstance(value, Mapping):
+        raise ValueError("query(...): namespace/source filters must be strings or iterables of strings")
     if isinstance(value, str):
         values = [value]
     else:

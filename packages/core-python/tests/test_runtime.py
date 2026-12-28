@@ -221,3 +221,27 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def test_query_rejects_invalid_pack_query_options_and_filter_types(fixture_pack):
+    with pytest.raises(TypeError, match="Pack"):
+        query(None, "alpha")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="string"):
+        query(fixture_pack, 123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="QueryOptions"):
+        query(fixture_pack, "alpha", {"top_k": 2})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="filters"):
+        query(fixture_pack, "alpha", namespace=b"")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="filters"):
+        query(fixture_pack, "alpha", source={"intro.md": True})  # type: ignore[arg-type]
+
+
+def test_sitecustomize_resolves_platform_user_site(tmp_path):
+    sitecustomize_path = BUILD_BACKEND_PATH.parents[1] / "sitecustomize.py"
+    spec = importlib.util.spec_from_file_location("knolo_local_sitecustomize", sitecustomize_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    resolved = mod._resolve_user_site_dir(tmp_path)
+    assert resolved.name == "site-packages"
+    assert tmp_path in resolved.parents

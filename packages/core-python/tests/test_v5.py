@@ -385,3 +385,27 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+def test_v5_lexical_query_deduplicates_repeated_query_terms_and_validates_types(image_bytes: bytes):
+    from knolo import parse_knowledge_query_v5
+
+    base = mount_knowledge_image_v5(image_bytes)
+    image = replace(
+        base,
+        objects=(
+            KnowledgeObjectV5("sha256-" + "1" * 64, "note", b"alpha beta", {}),
+            KnowledgeObjectV5("sha256-" + "2" * 64, "note", b"alpha gamma", {}),
+        ),
+    )
+    single_hits = query_knowledge_image_v5(image, "alpha", top_k=5)
+    repeated_hits = query_knowledge_image_v5(image, "alpha alpha alpha", top_k=5)
+    assert [h.object_id for h in single_hits] == [h.object_id for h in repeated_hits]
+    assert [h.score for h in single_hits] == pytest.approx([h.score for h in repeated_hits])
+
+    with pytest.raises(TypeError, match="query"):
+        query_knowledge_image_v5(image, None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="kind"):
+        query_knowledge_image_v5(image, "alpha", kind=123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="expression"):
+        parse_knowledge_query_v5(None)  # type: ignore[arg-type]

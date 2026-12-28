@@ -67,6 +67,10 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
+    if not isinstance(query, str):
+        raise TypeError("query_knowledge_image_v5(...): query must be a string")
+    if kind is not None and not isinstance(kind, str):
+        raise TypeError("query_knowledge_image_v5(...): kind must be a string or None")
     if query.lstrip().upper().startswith("FROM "):
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
@@ -74,7 +78,7 @@ def query_knowledge_image_v5(
     if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
         raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
-    terms = tokenize(query)
+    terms = list(dict.fromkeys(tokenize(query)))
     if not terms:
         return []
 
@@ -117,6 +121,8 @@ def query_knowledge_image_v5(
 
 def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     """Parse the bounded V5 EQL subset used by the shared query fixture."""
+    if not isinstance(expression, str):
+        raise TypeError("parse_knowledge_query_v5(...): expression must be a string")
     tokens = _lex_query(expression)
     cursor = 0
     _expect_word(tokens, cursor, "FROM")
