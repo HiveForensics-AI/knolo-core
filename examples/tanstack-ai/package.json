@@ -1,0 +1,12 @@
+{
+  "name": "knolo-tanstack-ai-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --experimental-strip-types --test smoke.test.ts"
+  },
+  "dependencies": {
+    "@tanstack/ai": "1.15.0",
+    "zod": "4.6.7"
+  }
+}
