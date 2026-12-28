@@ -1,0 +1,5 @@
+Moonhall | modes | rehearsal F9
+A mode's footprint is a count of consecutive channels, including the start.
+Each universe runs from 1 through 512. These widths are fictional profiles
+for this desk sheet. Never split one fixture across two universes.
+{"modes":{"basic":8,"detail":14,"wash":12,"spot":4}}

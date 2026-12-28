@@ -1,0 +1,5 @@
+Moonhall | fixtures | rehearsal F9
+The desk sheet lists label, universe, one-based start address and mode.
+Each fixture needs independent control. Address sharing is forbidden within
+one universe. The balcony uses the same numbers on a separate universe.
+{"fixtures":[["key",1,85,"wash"],["solo",1,101,"basic"],["fill",1,109,"spot"],["eye",1,114,"spot"],["balcony",2,101,"detail"],["back",2,118,"wash"]]}
