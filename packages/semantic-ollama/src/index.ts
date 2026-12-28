@@ -18,7 +18,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly batchSize: number;
   readonly dimensions?: number;
   readonly api: 'embed' | 'embeddings' | 'auto';
-  private legacyApiUnavailable = false;
+  private useLegacyApi = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
     this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
@@ -73,7 +73,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   }
 
   private async requestBatch(texts: string[]): Promise<Float32Array[]> {
-    if (this.api === 'embeddings' || this.legacyApiUnavailable) {
+    if (this.api === 'embeddings' || this.useLegacyApi) {
       return this.requestLegacyBatch(texts);
     }
 
@@ -81,8 +81,10 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       return await this.requestEmbedBatch(texts);
     } catch (error) {
       if (this.api !== 'auto' || !isLegacyFallbackError(error)) throw error;
-      this.legacyApiUnavailable = true;
-      return this.requestLegacyBatch(texts);
+      // A failed probe alone does not establish that the legacy API works.
+      const vectors = await this.requestLegacyBatch(texts);
+      this.useLegacyApi = true;
+      return vectors;
     }
   }
 
