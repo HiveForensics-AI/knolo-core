@@ -383,9 +383,12 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
         continue;
       }
       // The file index is missing or does not agree across the two names.
-      // The private record is the other link, so it has the same bytes and
-      // at least two names while the lease path is still present.
-      if (stat.nlink < 2n || leaseStat.nlink < 2n) continue;
+      // The private record is the other link, so it holds the same bytes.
+      // Identical bytes at the private-record naming pattern are decisive on
+      // their own. Requiring a link count of at least two from path stats
+      // leaves the orphaned record behind on windows-latest, where lstat of
+      // a hard link can report a single name, so stale recovery must not
+      // depend on that count (#815).
       leaseBytes ??= readFileSync(leasePath);
       if (readFileSync(candidate).equals(leaseBytes)) byBytes.push(candidate);
     } catch {
