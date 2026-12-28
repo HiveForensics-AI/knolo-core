@@ -79,6 +79,10 @@ export async function downloadBlobToTemp(url, {
           done(new Error('Artifact exceeds Hub’s 250 MB limit.'));
           return;
         }
+        if (expectedSize > 0 && sizeBytes > expectedSize) {
+          done(new Error(`Artifact body length of at least ${sizeBytes} does not match manifest sizeBytes ${expectedSize}.`));
+          return;
+        }
         hash.update(bytes);
         done(null, bytes);
       },
