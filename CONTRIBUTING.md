@@ -15,7 +15,8 @@ request.
   `packages/icp-canister` or `packages/zed-extension`. CI uses the stable
   toolchain.
 - **Python 3.10 through 3.13**, only if you change `packages/core-python`.
-  `.github/workflows/python-ci.yml` runs that matrix. The Python jobs in
+  `.github/workflows/python-ci.yml` runs the full matrix on Ubuntu and the test
+  suite on Windows and macOS with Python 3.12. The Python jobs in
   `.github/workflows/ci.yml` use 3.12.
 
 ## Getting started
