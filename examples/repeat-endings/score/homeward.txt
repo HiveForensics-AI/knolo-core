@@ -1,0 +1,6 @@
+Lantern Steps | ending cue | homeward
+Written bar: 3
+Visit: 2
+Next bar: 5
+Next pitch: A4
+Skip the first ending on this visit and continue to bar 6 after bar 5.

@@ -1,0 +1,48 @@
+[
+  {
+    "word": "turnback",
+    "verify": {
+      "ok": true,
+      "version": "knolo-receipt-bundle-v1",
+      "type": "openclaw-knolo-query-v1",
+      "receiptId": "qr_134c1b3ed5d74a08b3ccd4b0",
+      "byteSha256": "8f3a89a65158e70b1a78f3ef7cc1dc0ffcd19b45b612a46218d5041f8a99e2aa",
+      "stateRoot": "sha256-924401de3841520fd5c285d0687021ce26229424d9f98f3f5cd579cc25a80bab",
+      "principal": "box:reader",
+      "redactedCaller": true,
+      "integrity": "record-and-replay",
+      "decision": "allow"
+    },
+    "cite": {
+      "version": "knolo-verified-answer-v1",
+      "bundleSha256": "sha256-e2ca094119dc0e18b70ae8199f83938dce18f1fe284dff6075be85c786474c17",
+      "pack": {
+        "byteSha256": "8f3a89a65158e70b1a78f3ef7cc1dc0ffcd19b45b612a46218d5041f8a99e2aa",
+        "stateRoot": "sha256-924401de3841520fd5c285d0687021ce26229424d9f98f3f5cd579cc25a80bab"
+      }
+    }
+  },
+  {
+    "word": "homeward",
+    "verify": {
+      "ok": true,
+      "version": "knolo-receipt-bundle-v1",
+      "type": "openclaw-knolo-query-v1",
+      "receiptId": "qr_080e27e1d5f147308fc3946f",
+      "byteSha256": "8f3a89a65158e70b1a78f3ef7cc1dc0ffcd19b45b612a46218d5041f8a99e2aa",
+      "stateRoot": "sha256-924401de3841520fd5c285d0687021ce26229424d9f98f3f5cd579cc25a80bab",
+      "principal": "box:reader",
+      "redactedCaller": true,
+      "integrity": "record-and-replay",
+      "decision": "allow"
+    },
+    "cite": {
+      "version": "knolo-verified-answer-v1",
+      "bundleSha256": "sha256-fee62c70adc48d348cc39f604532dc0fdb63c8ca870a2cf0ecd8e2acdc68a9c5",
+      "pack": {
+        "byteSha256": "8f3a89a65158e70b1a78f3ef7cc1dc0ffcd19b45b612a46218d5041f8a99e2aa",
+        "stateRoot": "sha256-924401de3841520fd5c285d0687021ce26229424d9f98f3f5cd579cc25a80bab"
+      }
+    }
+  }
+]
