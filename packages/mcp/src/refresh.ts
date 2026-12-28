@@ -41,7 +41,6 @@ export async function createImageRefresh(options: {
     ),
     graphs: await stampFiles(uniquePaths(options.graphPaths)),
   };
-  let tail: Promise<void> = Promise.resolve();
 
   const refreshOnce = async (): Promise<void> => {
     if (
@@ -85,13 +84,17 @@ export async function createImageRefresh(options: {
     loaded = { config: configStamp, images, policies, graphs };
   };
 
+  let tail: Promise<void> = Promise.resolve();
+  let queued: Promise<void> | undefined;
   return () => {
-    const run = tail.then(refreshOnce);
-    tail = run.then(
-      () => undefined,
-      () => undefined
-    );
-    return run;
+    if (queued) return queued;
+    queued = tail.then(() => {
+      // A reader arriving mid-scan must recheck paths already visited.
+      queued = undefined;
+      return refreshOnce();
+    });
+    tail = queued.catch(() => undefined);
+    return queued;
   };
 }
 

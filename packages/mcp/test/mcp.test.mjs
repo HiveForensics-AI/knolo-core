@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import fs, {
   mkdir,
   mkdtemp,
   readFile,
@@ -14,6 +14,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1043,6 +1044,93 @@ test('oversized plans and a blocked audit directory return no result', async () 
     assert.equal(failed.structuredContent, undefined);
   } finally {
     await blocked.client.close();
+  }
+});
+
+test('concurrent gets share one queued scan of distinct mounted images', async () => {
+  const { config, root, image } = await fixture();
+  const [mount] = config.mounts;
+  for (let i = 1; i < 16; i++) {
+    const file = path.join(root, `volume-${i}.v5`);
+    await writeFile(file, image.bytes);
+    config.mounts.push({ ...mount, id: `volume-${i}`, path: file });
+  }
+  const { client } = await serveFile(config, root);
+  const paths = new Set(config.mounts.map((entry) => entry.path));
+  const checked = [];
+  const stat = fs.stat;
+  try {
+    fs.stat = (file, ...args) => {
+      if (paths.has(file)) checked.push(file);
+      return stat(file, ...args);
+    };
+    syncBuiltinESMExports();
+    const readers = config.mounts.slice(0, 8);
+    const replies = await Promise.all(
+      readers.map(({ id }) =>
+        call(client, 'knolo_get', {
+          imageId: id,
+          objectId: image.objects[0].id,
+          stateRoot: image.stateRoot,
+        })
+      )
+    );
+    assert.deepEqual(
+      replies.map((reply) => reply.structuredContent.imageId),
+      readers.map(({ id }) => id)
+    );
+    assert.equal(checked.length, paths.size);
+    assert.deepEqual(new Set(checked), paths);
+  } finally {
+    fs.stat = stat;
+    syncBuiltinESMExports();
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readers arriving during reload share a fresh check and recover after failure', async () => {
+  const { config, root } = await fixture();
+  const { client, refresh, configPath, service } = await serveFile(
+    config,
+    root
+  );
+  const reload = service.reload.bind(service);
+  let reloads = 0;
+  let queued;
+  service.reload = async (next) => {
+    reloads++;
+    if (reloads === 1) {
+      // The active scan already read the good config. Later readers must see this edit.
+      const missing = {
+        ...config.mounts[0],
+        path: path.join(root, 'missing.v5'),
+      };
+      await writeFile(
+        configPath,
+        JSON.stringify({ ...config, mounts: [missing] })
+      );
+      queued = Promise.allSettled([refresh(), refresh()]);
+    }
+    await reload(next);
+  };
+  try {
+    await stampFile(configPath, 5_000);
+    await refresh();
+    for (const result of await queued) {
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.reason.code, 'IMAGE_UNAVAILABLE');
+    }
+    assert.equal(reloads, 2);
+
+    config.mounts[0].id = 'restored-volume';
+    await writeFile(configPath, JSON.stringify(config));
+    const status = await call(client, 'knolo_status');
+    assert.equal(status.structuredContent.mounts[0].imageId, 'restored-volume');
+    assert.equal(reloads, 3);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
