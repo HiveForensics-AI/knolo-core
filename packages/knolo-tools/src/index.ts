@@ -9,6 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import * as path from 'node:path';
+import { types } from 'node:util';
 import {
   canonicalCbor,
   digestDomain,
@@ -911,9 +912,10 @@ export class KnoloOpenClawService {
   }
 
   async evaluateKite(
-    request: KnoloKiteRequest,
+    input: KnoloKiteRequest,
     caller: KnoloCaller
   ): Promise<KnoloKiteEvaluation> {
+    const request = snapshotKiteRequest(input);
     const prepared = await this.prepareKite(request, caller);
     const api = await loadKite();
     let evaluation: Omit<KnoloKiteEvaluation, 'receiptId'>;
@@ -968,10 +970,11 @@ export class KnoloOpenClawService {
   }
 
   async verifyKite(
-    request: KnoloKiteVerifyRequest,
+    input: KnoloKiteVerifyRequest,
     caller: KnoloCaller
   ): Promise<KnoloKiteVerification> {
-    assertKiteJsonSize('certificate', request.certificate);
+    const certificate = snapshotKiteArgument('certificate', input.certificate);
+    const request = snapshotKiteRequest(input);
     const prepared = await this.prepareKite(request, caller);
     const api = await loadKite();
     let verification: Omit<KnoloKiteVerification, 'receiptId'>;
@@ -980,7 +983,7 @@ export class KnoloOpenClawService {
       const verified = await api.verifyKiteCertificate({
         ...kiteSessionInput(prepared.bytes, request),
         ...kiteOptions(request),
-        certificate: request.certificate,
+        certificate,
       });
       if (verified.ok) {
         verification = {
@@ -1024,16 +1027,6 @@ export class KnoloOpenClawService {
     request: KnoloKiteRequest,
     caller: KnoloCaller
   ): Promise<PreparedKite> {
-    for (const name of [
-      'contract',
-      'rules',
-      'completeness',
-      'changes',
-      'bounds',
-      'graph',
-    ] as const) {
-      if (request[name] !== undefined) assertKiteJsonSize(name, request[name]);
-    }
     if (request.question !== undefined) {
       assertKiteTextSize('question', request.question);
     }
@@ -1880,6 +1873,80 @@ async function loadKite(): Promise<KiteModule> {
     );
   }
   return loaded as KiteModule;
+}
+
+// A host may reuse its request while we read the pinned image. Hash the
+// same graph and evaluate the same contract that were present at call time.
+function snapshotKiteRequest(input: KnoloKiteRequest): KnoloKiteRequest {
+  const request: KnoloKiteRequest = {
+    mountId: input.mountId,
+    question: input.question,
+    asOf: input.asOf,
+    contract: input.contract,
+    rules: input.rules,
+    completeness: input.completeness,
+    changes: input.changes,
+    bounds: input.bounds,
+    graph: input.graph,
+  };
+  for (const name of [
+    'contract',
+    'rules',
+    'completeness',
+    'changes',
+    'bounds',
+    'graph',
+  ] as const) {
+    const value = request[name];
+    if (value !== undefined) request[name] = snapshotKiteArgument(name, value);
+  }
+  return request;
+}
+
+function snapshotKiteArgument(name: string, value: unknown): unknown {
+  assertKiteJsonSize(name, value);
+  let copy: unknown;
+  try {
+    copy = copyKiteValue(value);
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${name} must be a JSON value.`
+    );
+  }
+  // An accessor can return different data during the copy.
+  assertKiteJsonSize(name, copy);
+  return copy;
+}
+
+function copyKiteValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  // Buffer and Uint8Array have different JSON sizes. Keep the original
+  // representation when taking a private copy of a graph's bytes.
+  if (types.isUint8Array(value)) {
+    return Buffer.isBuffer(value) ? Buffer.from(value) : new Uint8Array(value);
+  }
+  const proto = Object.getPrototypeOf(value);
+  const array = Array.isArray(value);
+  // Let core validate non-JSON objects as supplied. Flattening a class
+  // instance into a plain object could make an invalid certificate pass.
+  if (
+    array
+      ? proto !== Array.prototype
+      : proto !== Object.prototype && proto !== null
+  ) {
+    return value;
+  }
+  const copy = array ? new Array(value.length) : Object.create(proto);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      value: copyKiteValue((value as Record<string, unknown>)[key]),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
 }
 
 function kiteSessionInput(bytes: Uint8Array, request: KnoloKiteRequest) {

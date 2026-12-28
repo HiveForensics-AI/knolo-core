@@ -106,6 +106,120 @@ function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
 }
 
+async function kiteFixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-kite-request-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith('The security policy forbids contractor access.');
+  const imagePath = path.join(root, 'policy.knolo');
+  const policyPath = path.join(root, 'policy.json');
+  const auditDir = path.join(root, 'audit');
+  await writeFile(imagePath, image.bytes);
+  await writeFile(policyPath, JSON.stringify(policy));
+  const service = await KnoloOpenClawService.create({
+    auditDir,
+    mounts: [
+      {
+        id: 'policy',
+        path: imagePath,
+        sha256: sha256(image.bytes),
+        stateRoot: image.stateRoot,
+        policyPath,
+        agents: ['mcp'],
+        principal: 'box:reader',
+        kite: true,
+      },
+    ],
+  });
+  const caller = { agentId: 'mcp' };
+  const doc = async (name) =>
+    JSON.parse(
+      await readFile(
+        new URL(`../../../examples/kite-policy/${name}.json`, import.meta.url),
+        'utf8'
+      )
+    );
+  const request = {
+    mountId: 'policy',
+    contract: await doc('contract'),
+    rules: await doc('rules'),
+    completeness: await doc('completeness'),
+    graph: { semanticRoot: `sha256-${'a'.repeat(64)}` },
+    asOf: '2026-11-10',
+  };
+  return { service, request, caller, auditDir };
+}
+
+test('KITE receipts and certificates use the same inputs when a host reuses a request', async (t) => {
+  const { service, request, caller, auditDir } = await kiteFixture(t);
+  const original = structuredClone(request);
+  const first = service.evaluateKite(request, caller);
+  request.graph.semanticRoot = `sha256-${'b'.repeat(64)}`;
+  request.asOf = '2026-11-11';
+  const second = service.evaluateKite(request, caller);
+  const results = await Promise.all([first, second]);
+  for (const [index, input] of [original, request].entries()) {
+    const { certificate, receiptId } = results[index];
+    const receipt = JSON.parse(
+      await readFile(path.join(auditDir, `${receiptId}.json`), 'utf8')
+    );
+    assert.equal(receipt.graphSha256, sha256(canonicalCbor(input.graph)));
+    assert.equal(certificate.semanticRoot, input.graph.semanticRoot);
+    assert.equal(certificate.asOf, input.asOf);
+    assert.equal(
+      receipt.outcome.roots.invarianceRoot,
+      certificate.invarianceRoot
+    );
+  }
+
+  const verification = { ...original, certificate: results[0].certificate };
+  const valid = service.verifyKite(verification, caller);
+  verification.certificate.semanticRoot = request.graph.semanticRoot;
+  assert.equal((await valid).ok, true);
+  const changed = await service.verifyKite(verification, caller);
+  assert.equal(changed.ok, false);
+  assert.equal(changed.code, 'KITE_CERTIFICATE_MISMATCH');
+
+  const before = (await readdir(auditDir)).sort();
+  await assert.rejects(
+    service.evaluateKite(
+      { ...original, graph: { ...original.graph, notes: 'x'.repeat(65536) } },
+      caller
+    ),
+    { code: 'QUERY_INVALID' }
+  );
+  assert.deepEqual((await readdir(auditDir)).sort(), before);
+});
+
+test('KITE keeps the Buffer graph representation under the argument limit', async (t) => {
+  const { service, request, caller, auditDir } = await kiteFixture(t);
+  const graph = Buffer.from(
+    JSON.stringify({ ...request.graph, notes: 'x'.repeat(8000) })
+  );
+  const expectedHash = sha256(canonicalCbor(graph));
+  assert.ok(Buffer.byteLength(JSON.stringify(graph)) < 65536);
+  assert.ok(Buffer.byteLength(JSON.stringify(new Uint8Array(graph))) > 65536);
+  const pending = service.evaluateKite({ ...request, graph }, caller);
+  graph.fill(0);
+  const { certificate, receiptId } = await pending;
+  assert.equal(certificate.semanticRoot, request.graph.semanticRoot);
+  const receipt = JSON.parse(
+    await readFile(path.join(auditDir, `${receiptId}.json`), 'utf8')
+  );
+  assert.equal(receipt.graphSha256, expectedHash);
+});
+
+test('KITE still rejects a certificate with a custom prototype', async (t) => {
+  const { service, request, caller } = await kiteFixture(t);
+  const { certificate } = await service.evaluateKite(request, caller);
+  class Certificate {}
+  const result = await service.verifyKite(
+    { ...request, certificate: Object.assign(new Certificate(), certificate) },
+    caller
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'KITE_CERTIFICATE_MISMATCH');
+});
+
 for (const kind of ['query', 'evidence']) {
   for (const failure of ['snapshot rejection', 'rename failure']) {
     test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {
