@@ -503,10 +503,12 @@ function matchesTextQuery(
   textQuery: KnowledgeTextQueryV1
 ): boolean {
   if (textQuery.terms.length === 0) return false;
-  const matched = termHits(decodedLower(object), textQuery.terms).matched;
+  const text = decodedLower(object);
+  const matches = (term: KnowledgeTextQueryTermV1) =>
+    wholeWordCount(text, term.text, 1) > 0;
   return textQuery.mode === 'all'
-    ? matched === textQuery.terms.length
-    : matched > 0;
+    ? textQuery.terms.every(matches)
+    : textQuery.terms.some(matches);
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
@@ -580,13 +582,13 @@ function termHits(
   return { matched, occurrences };
 }
 
-function wholeWordCount(text: string, term: string): number {
+function wholeWordCount(text: string, term: string, limit = Infinity): number {
   const needle = normalizeQueryText(term);
   const haystack = normalizeQueryText(text);
   if (!needle) return 0;
   let count = 0;
   let from = 0;
-  while (from <= haystack.length - needle.length) {
+  while (count < limit && from <= haystack.length - needle.length) {
     const index = haystack.indexOf(needle, from);
     if (index < 0) break;
     // indexOf returns UTF-16 offsets. A neighboring letter can occupy two

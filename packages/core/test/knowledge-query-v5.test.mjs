@@ -409,6 +409,39 @@ function textPlan(terms, mode = 'all', rank = 'relevance') {
   };
 }
 
+test('textQuery stops probing once whole words decide the filter', () => {
+  const text = `alphabet ${'alpha '.repeat(4096)}omega`;
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode(text), meta: {} },
+    ],
+  });
+  const original = String.prototype.indexOf;
+  function check(mode, terms, expectedHits, expectedProbes) {
+    let probes = 0;
+    const plan = textPlan(terms, mode, 'id');
+    let result;
+    String.prototype.indexOf = function (needle, from) {
+      if (this === text && terms.includes(needle)) probes++;
+      return original.call(this, needle, from);
+    };
+    try {
+      result = queryKnowledgeImageV5(image, plan);
+    } finally {
+      String.prototype.indexOf = original;
+    }
+    assert.equal(result.hits.length, expectedHits);
+    assert.equal(probes, expectedProbes);
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+
+  // The first alpha is inside alphabet. Only the next occurrence counts.
+  check('any', ['alpha', 'absent'], 1, 2);
+  check('partial', ['alpha', 'absent'], 1, 2);
+  check('all', ['absent', 'alpha'], 0, 1);
+  check('all', ['alpha', 'omega'], 1, 3);
+});
+
 test('textQuery matches whole words and leaves EQL substring search in id order', () => {
   const image = createKnowledgeImageV5({
     objects: [
