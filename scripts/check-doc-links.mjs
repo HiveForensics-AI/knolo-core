@@ -89,8 +89,10 @@ function headingSlugs(markdown) {
     }
     const paragraph = lines.slice(start, index);
     if (
-      paragraph.some((line) =>
-        /^ {0,3}(?:#{1,6}\s|>|(?:[-+*]|\d+[.)])\s|\*\*\*|___)/.test(line)
+      paragraph.some(
+        (line) =>
+          /^(?: {4,}|\t)/.test(line) ||
+          /^ {0,3}(?:#{1,6}\s|>|(?:[-+*]|\d+[.)])\s|\*\*\*|___)/.test(line)
       )
     )
       continue;

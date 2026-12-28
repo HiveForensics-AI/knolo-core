@@ -61,3 +61,11 @@ test('does not treat a Setext-looking code block as a heading', () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing anchor #overview/);
 });
+
+test('does not treat indented code before a thematic break as a heading', () => {
+  for (const codeLine of ['    Overview', '\tOverview']) {
+    const result = audit([codeLine, '---', '', '[Jump](#overview)'].join('\n'));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /missing anchor #overview/);
+  }
+});
