@@ -1460,34 +1460,40 @@ async function cmdDiff(core, args) {
   const { positional } = parsePackCommandArgs(args, 'diff');
   if (positional.length < 2)
     throw createError('Usage: knolo diff <pack-a.knolo> <pack-b.knolo>');
-  const load = async (file) => {
-    const bytes = Uint8Array.from(
-      readFileSync(path.resolve(process.cwd(), file))
-    );
-    return { bytes, pack: await mountPackFromBytes(core, bytes) };
-  };
-  const a = await load(positional[0]);
-  const b = await load(positional[1]);
-  const aDigest = core.packDigest(a.pack);
-  const bDigest = core.packDigest(b.pack);
-  const aSources = new Set(a.pack.docIds?.filter(Boolean) ?? []);
-  const bSources = new Set(b.pack.docIds?.filter(Boolean) ?? []);
+  const read = (file) => readFileSync(path.resolve(process.cwd(), file));
+  const aBytes = Uint8Array.from(read(positional[0]));
+  const a = await mountPackFromBytes(core, aBytes);
+  const bBytes = read(positional[1]);
+  const identical = bBytes.equals(aBytes);
+  const b = identical
+    ? a
+    : await mountPackFromBytes(core, Uint8Array.from(bBytes));
+  const aDigest = core.packDigest(a);
+  const bDigest = identical ? aDigest : core.packDigest(b);
+  let addedSources = [];
+  let removedSources = [];
+  if (!identical) {
+    const aSources = new Set(a.docIds?.filter(Boolean) ?? []);
+    const bSources = new Set(b.docIds?.filter(Boolean) ?? []);
+    addedSources = [...bSources].filter((id) => !aSources.has(id)).sort();
+    removedSources = [...aSources].filter((id) => !bSources.has(id)).sort();
+  }
   console.log(
     JSON.stringify(
       {
         equal: aDigest === bDigest,
         a: {
           packDigest: aDigest,
-          blocks: a.pack.blocks.length,
-          terms: a.pack.lexicon.size,
+          blocks: a.blocks.length,
+          terms: a.lexicon.size,
         },
         b: {
           packDigest: bDigest,
-          blocks: b.pack.blocks.length,
-          terms: b.pack.lexicon.size,
+          blocks: b.blocks.length,
+          terms: b.lexicon.size,
         },
-        addedSources: [...bSources].filter((id) => !aSources.has(id)).sort(),
-        removedSources: [...aSources].filter((id) => !bSources.has(id)).sort(),
+        addedSources,
+        removedSources,
       },
       null,
       2

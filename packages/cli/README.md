@@ -318,6 +318,9 @@ knolo explain receipt.json --pack dist/knowledge.knolo
 knolo diff old.knolo new.knolo
 ```
 
+`knolo diff` reads both files. If their bytes match exactly, it mounts and
+validates the pack once and reuses its digest for both sides of the JSON report.
+
 `knolo build` produces a V4 pack, so its natural-language query and receipt
 contract applies to that artifact. V5 images are verified Knowledge Images and
 use bounded EQL with roots-bound query results:

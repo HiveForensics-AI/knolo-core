@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  cpSync,
   mkdtempSync,
   existsSync,
   mkdirSync,
@@ -549,6 +550,107 @@ test('inspect and verify expose the v4 container', () => {
     runCli(['verify', './dist/knowledge.knolo'], cwd)
   );
   assert.equal(verified.verified, true);
+});
+
+test('diff reuses a mount and digest only for byte-identical copies', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-diff-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const coreUrl = new URL('../../core/dist/index.js', import.meta.url).href;
+  const core = await import(coreUrl);
+
+  // Run the real CLI with a counting wrapper. Only count successful mounts,
+  // since the CLI tries both the bytes and src calling conventions.
+  cpSync(path.dirname(cliPath), path.join(cwd, 'cli/bin'), { recursive: true });
+  mkdirSync(path.join(cwd, 'core/dist'), { recursive: true });
+  writeFileSync(path.join(cwd, 'package.json'), '{"type":"module"}');
+  writeFileSync(
+    path.join(cwd, 'core/dist/index.js'),
+    `import assert from 'node:assert/strict';
+    import * as core from ${JSON.stringify(coreUrl)};
+    export const { buildPack, query } = core;
+    export async function mountPack(options) {
+      const pack = await core.mountPack(options);
+      const bytes = options.src ?? options.bytes;
+      assert.equal(bytes.constructor, Uint8Array);
+      assert.equal(bytes.byteLength, bytes.buffer.byteLength);
+      console.error('mount');
+      return pack;
+    }
+    export function packDigest(pack) {
+      console.error('digest');
+      return core.packDigest(pack);
+    }`
+  );
+
+  const build = (id) =>
+    core.buildPack([{ id, text: 'Orchard map' }], { format: 4 });
+  const original = await build('a.md');
+  const changed = await build('b.md');
+  assert.equal(original.length, changed.length);
+  writeFileSync(path.join(cwd, 'a.knolo'), original);
+  writeFileSync(path.join(cwd, 'copy.knolo'), original);
+  writeFileSync(path.join(cwd, 'b.knolo'), changed);
+  const summary = async (src) => ({
+    packDigest: core.packDigest(await core.mountPack({ src })),
+    blocks: 1,
+    terms: 2,
+  });
+  const a = await summary(original);
+  const b = await summary(changed);
+  function diff(file, calls) {
+    const result = spawnSync(
+      process.execPath,
+      ['cli/bin/knolo.mjs', 'diff', 'a.knolo', file],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stderr.trim().split(/\r?\n/), calls);
+    return JSON.parse(result.stdout);
+  }
+  assert.deepEqual(diff('b.knolo', ['mount', 'mount', 'digest', 'digest']), {
+    equal: false,
+    a,
+    b,
+    addedSources: ['b.md'],
+    removedSources: ['a.md'],
+  });
+  assert.deepEqual(diff('copy.knolo', ['mount', 'digest']), {
+    equal: true,
+    a,
+    b: a,
+    addedSources: [],
+    removedSources: [],
+  });
+});
+
+test('diff validates malformed and missing packs in argument order', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-diff-errors-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const { buildPack } = await import('../../core/dist/index.js');
+  const bytes = await buildPack([{ id: 'a.md', text: 'Orchard map' }], {
+    format: 4,
+  });
+  writeFileSync(path.join(cwd, 'valid.knolo'), bytes);
+  bytes[bytes.length - 1] ^= 1;
+  writeFileSync(path.join(cwd, 'bad.knolo'), bytes);
+  writeFileSync(path.join(cwd, 'bad-copy.knolo'), bytes);
+
+  function failure(a, b) {
+    const result = spawnSync(process.execPath, [cliPath, 'diff', a, b], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    return result.stderr;
+  }
+  const invalid = /v4 section digest mismatch/;
+  const missing = /ENOENT.*missing\.knolo/;
+  assert.match(failure('bad.knolo', 'bad-copy.knolo'), invalid);
+  assert.match(failure('valid.knolo', 'bad.knolo'), invalid);
+  assert.match(failure('bad.knolo', 'missing.knolo'), invalid);
+  assert.match(failure('missing.knolo', 'bad.knolo'), missing);
+  assert.match(failure('valid.knolo', 'missing.knolo'), missing);
 });
 
 test('hub search maps filters and renders compact pack rows', async () => {
