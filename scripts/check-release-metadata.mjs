@@ -238,7 +238,7 @@ assert.notEqual(n8nNodesPackage.private, true);
 assert.equal(n8nNodesPackage.publishConfig?.access, 'public');
 assert.equal(n8nNodesPackage.engines?.node, '>=22.12');
 assert.equal(n8nNodesPackage.dependencies?.['@knolo/core'], toolsCoreRange);
-assert.equal(n8nNodesPackage.dependencies?.['@knolo/tools'], '^0.2.1');
+assert.equal(n8nNodesPackage.dependencies?.['@knolo/tools'], '^0.2.2');
 assert.deepEqual(n8nNodesPackage.peerDependencies, { 'n8n-workflow': '*' });
 assert.equal(n8nNodesPackage.dependencies?.['n8n-workflow'], undefined);
 assert.equal(n8nNodesPackage.dependencies?.n8n, undefined);

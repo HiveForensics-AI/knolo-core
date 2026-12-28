@@ -18,7 +18,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { KNOLO_SEARCH_DESCRIPTION } from '@knolo/tools';
+import { KNOLO_SEARCH_DESCRIPTION, KnoloOpenClawService } from '@knolo/tools';
 import { digestScopeSources } from '@knolo/box';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -107,6 +107,14 @@ async function fixture(overrides = {}) {
     dossier: overrides.dossier ?? '',
     trace: overrides.trace ?? '',
     question: overrides.question ?? '',
+    contract: overrides.contract ?? '',
+    rules: overrides.rules ?? '',
+    completeness: overrides.completeness ?? '',
+    changes: overrides.changes ?? '',
+    bounds: overrides.bounds ?? '',
+    graph: overrides.graph ?? '',
+    certificate: overrides.certificate ?? '',
+    asOf: overrides.asOf ?? '',
   };
   return { root, image, parameters };
 }
@@ -208,6 +216,14 @@ test('the node describes a read-only Knolo tool', () => {
     'dossier',
     'trace',
     'question',
+    'contract',
+    'rules',
+    'completeness',
+    'changes',
+    'bounds',
+    'graph',
+    'certificate',
+    'asOf',
   ]) {
     const property = description.properties.find((item) => item.name === name);
     assert.equal(property.noDataExpression, undefined, name);
@@ -224,6 +240,33 @@ test('require of the tools module needs Node 22.12, or Node 20.19 in CI', () => 
   assert.equal(canRequireKnoloModules('22.12.0'), true);
   assert.equal(canRequireKnoloModules('24.11.0'), true);
   assert.equal(canRequireKnoloModules(process.versions.node), true);
+});
+
+function versionAtLeast(version, minimum) {
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (version[index] !== minimum[index]) {
+      return version[index] > minimum[index];
+    }
+  }
+  return true;
+}
+
+test('the package requires a @knolo/tools release that exposes KITE', async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  );
+  const range = manifest.dependencies?.['@knolo/tools'];
+  const match = /^\^(\d+)\.(\d+)\.(\d+)$/u.exec(range ?? '');
+  assert.ok(match, `unexpected @knolo/tools range: ${range}`);
+  // 0.2.2 is the first published @knolo/tools release with evaluateKite and
+  // verifyKite; 0.2.1 has neither, so a lower floor can break installed nodes.
+  assert.equal(
+    versionAtLeast(match.slice(1).map(Number), [0, 2, 2]),
+    true,
+    `@knolo/tools ${range} still allows 0.2.1 without the KITE methods`
+  );
+  assert.equal(typeof KnoloOpenClawService.prototype.evaluateKite, 'function');
+  assert.equal(typeof KnoloOpenClawService.prototype.verifyKite, 'function');
 });
 
 test('search returns a receipt, and an item cannot change the caller', async () => {
@@ -705,4 +748,226 @@ test('Cortex verify uses the pinned graph for a trace from a bound session', asy
   assert.equal(verified.ok, true, JSON.stringify(verified));
   assert.equal(verified.traceRoot, found.receipt.traceRoot);
   assert.equal(verified.receipt.graphSha256, loaded.parameters.karGraphSha256);
+});
+
+async function kiteDocs() {
+  const base = new URL('../../../examples/kite-policy/', import.meta.url);
+  const read = async (name) =>
+    JSON.parse(await readFile(new URL(name, base), 'utf8'));
+  return {
+    contract: await read('contract.json'),
+    rules: await read('rules.json'),
+    completeness: await read('completeness.json'),
+  };
+}
+
+async function kiteFixture(overrides = {}) {
+  const policy = overrides.policy ?? allowPolicy();
+  const loaded = await fixture({
+    ...overrides,
+    operation: overrides.operation ?? 'kiteEvaluate',
+    policy,
+  });
+  const image = createKnowledgeImageV5({
+    actor: 'kite-policy',
+    sequence: 1,
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'The security policy forbids contractor access.\n'
+        ),
+        meta: { source: 'policy.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'The contractor exception allows restricted access.\n'
+        ),
+        meta: { source: 'exception.md' },
+      },
+    ],
+  });
+  await writeFile(loaded.parameters.imagePath, image.bytes);
+  loaded.parameters.sha256 = hash(image.bytes);
+  loaded.parameters.stateRoot = image.stateRoot;
+  loaded.image = image;
+  loaded.docs = await kiteDocs();
+  return loaded;
+}
+
+function setKiteParameters(parameters, docs) {
+  parameters.contract = JSON.stringify(docs.contract);
+  parameters.rules = JSON.stringify(docs.rules);
+  parameters.completeness = JSON.stringify(docs.completeness);
+  parameters.asOf = '2026-11-10';
+}
+
+test('KITE evaluate and verify write receipts and ignore the item caller', async () => {
+  const loaded = await kiteFixture();
+  setKiteParameters(loaded.parameters, loaded.docs);
+  const incoming = item({
+    agentId: 'evil',
+    sha256: 'c'.repeat(64),
+  });
+  const [evaluatedOutput] = await execute(loaded.parameters, [incoming.data]);
+  assert.equal(incoming.reads.length, 0);
+  const evaluated = evaluatedOutput[0].json;
+  assert.equal(evaluated.verdict, 'UNDERDETERMINED');
+  assert.equal(evaluated.certificate.format, 'knolo-kite-certificate-1');
+  assert.match(evaluated.invarianceRoot, /^sha256-[a-f0-9]{64}$/u);
+  assert.match(evaluated.receiptId, /^er_[a-f0-9]{24}$/u);
+  assert.match(evaluated.statement, /does not describe real-world truth/);
+  assert.match(evaluated.statement, /SATISFIED is a KAR word/);
+  const evaluationReceipt = JSON.parse(
+    await readFile(
+      path.join(loaded.parameters.auditDir, `${evaluated.receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.equal(evaluationReceipt.tool, 'knolo_kite_evaluate');
+  assert.deepEqual(evaluationReceipt.caller, { agentId: 'n8n' });
+  assert.equal(evaluationReceipt.graphSha256, null);
+  assert.equal(evaluationReceipt.outcome.status, 'UNDERDETERMINED');
+  assert.equal(
+    evaluationReceipt.outcome.roots.invarianceRoot,
+    evaluated.invarianceRoot
+  );
+  assert.equal(
+    JSON.stringify(evaluationReceipt).includes('knolo-kite-certificate-1'),
+    false
+  );
+
+  loaded.parameters.operation = 'kiteVerify';
+  loaded.parameters.certificate = JSON.stringify(evaluated.certificate);
+  const [verifiedOutput] = await execute(loaded.parameters, [
+    item({ agentId: 'evil' }).data,
+  ]);
+  const verified = verifiedOutput[0].json;
+  assert.equal(verified.ok, true);
+  assert.equal(verified.invarianceRoot, evaluated.invarianceRoot);
+  assert.match(verified.receiptId, /^er_[a-f0-9]{24}$/u);
+  assert.match(verified.statement, /does not mean the claim is true/);
+  const verificationReceipt = JSON.parse(
+    await readFile(
+      path.join(loaded.parameters.auditDir, `${verified.receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.equal(verificationReceipt.tool, 'knolo_kite_verify');
+  assert.equal(verificationReceipt.outcome.ok, true);
+  assert.deepEqual(verificationReceipt.caller, { agentId: 'n8n' });
+});
+
+test('KITE reads contract, rules, completeness, asOf, and certificate from item fields', async () => {
+  const loaded = await kiteFixture();
+  const docs = loaded.docs;
+  const incoming = item({
+    agentId: 'evil',
+    contract: docs.contract,
+    rules: docs.rules,
+    completeness: docs.completeness,
+    asOf: '2026-11-10',
+  });
+  const [evaluatedOutput] = await execute(loaded.parameters, [incoming.data]);
+  assert.equal(incoming.reads.length, 0);
+  const evaluated = evaluatedOutput[0].json;
+  assert.equal(evaluated.verdict, 'UNDERDETERMINED');
+  assert.match(evaluated.receiptId, /^er_[a-f0-9]{24}$/u);
+
+  loaded.parameters.operation = 'kiteVerify';
+  const [verifiedOutput] = await execute(loaded.parameters, [
+    item({
+      contract: docs.contract,
+      rules: docs.rules,
+      completeness: docs.completeness,
+      asOf: '2026-11-10',
+      certificate: evaluated.certificate,
+    }).data,
+  ]);
+  const verified = verifiedOutput[0].json;
+  assert.equal(verified.ok, true);
+  assert.equal(verified.invarianceRoot, evaluated.invarianceRoot);
+});
+
+test('KITE verify rejects a tampered certificate and still writes a receipt', async () => {
+  const loaded = await kiteFixture();
+  setKiteParameters(loaded.parameters, loaded.docs);
+  const [evaluatedOutput] = await execute(loaded.parameters, [{ json: {} }]);
+  const evaluated = evaluatedOutput[0].json;
+  const tampered = structuredClone(evaluated.certificate);
+  tampered.invarianceRoot = `sha256-${'ab'.repeat(32)}`;
+  loaded.parameters.operation = 'kiteVerify';
+  loaded.parameters.certificate = JSON.stringify(tampered);
+  const [rejectedOutput] = await execute(loaded.parameters, [{ json: {} }]);
+  const rejected = rejectedOutput[0].json;
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.code, 'KITE_CERTIFICATE_MISMATCH');
+  assert.match(rejected.receiptId, /^er_[a-f0-9]{24}$/u);
+  const receipt = JSON.parse(
+    await readFile(
+      path.join(loaded.parameters.auditDir, `${rejected.receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.equal(receipt.tool, 'knolo_kite_verify');
+  assert.equal(receipt.outcome.ok, false);
+  assert.equal(receipt.outcome.code, 'KITE_CERTIFICATE_MISMATCH');
+});
+
+test('KITE BOUND_EXCEEDED returns no certificate and still writes a receipt', async () => {
+  const loaded = await kiteFixture();
+  setKiteParameters(loaded.parameters, loaded.docs);
+  loaded.parameters.bounds = JSON.stringify({ maxGraphNodes: 5001 });
+  const [output] = await execute(loaded.parameters, [{ json: {} }]);
+  const body = output[0].json;
+  assert.equal(body.verdict, 'BOUND_EXCEEDED');
+  assert.equal(body.certificate, null);
+  assert.equal(body.code, 'BOUND_EXCEEDED');
+  assert.match(body.receiptId, /^er_[a-f0-9]{24}$/u);
+  const receipt = JSON.parse(
+    await readFile(
+      path.join(loaded.parameters.auditDir, `${body.receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.equal(receipt.tool, 'knolo_kite_evaluate');
+  assert.equal(receipt.outcome.ok, false);
+  assert.equal(receipt.outcome.code, 'BOUND_EXCEEDED');
+});
+
+test('KITE fails closed on a missing contract and on policy denial', async () => {
+  const missing = await kiteFixture();
+  missing.parameters.rules = JSON.stringify(missing.docs.rules);
+  await assert.rejects(
+    () => execute(missing.parameters, [{ json: {} }]),
+    (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(
+        error.message,
+        /^QUERY_INVALID: KITE contract must be a JSON object\.$/u
+      );
+      return true;
+    }
+  );
+  assert.deepEqual(
+    await receiptNames(missing.parameters.auditDir, evidenceReceipts),
+    []
+  );
+
+  const denied = await kiteFixture({ policy: allowPolicy('n8n:other') });
+  setKiteParameters(denied.parameters, denied.docs);
+  await assert.rejects(
+    () => execute(denied.parameters, [{ json: {} }]),
+    (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(error.message, /^ACCESS_DENIED: /u);
+      return true;
+    }
+  );
+  assert.deepEqual(
+    await receiptNames(denied.parameters.auditDir, evidenceReceipts),
+    []
+  );
 });

@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import type {
   KnoloCaller,
+  KnoloKiteRequest,
   KnoloOpenClawService as KnoloService,
   KnoloPluginConfig,
 } from '@knolo/tools';
@@ -42,6 +43,8 @@ const operations = [
   'karEvaluate',
   'karVerify',
   'cortexVerify',
+  'kiteEvaluate',
+  'kiteVerify',
 ] as const;
 
 const MAX_KAR_PLAN_BYTES = 65536;
@@ -49,6 +52,10 @@ const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
 const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
+const KITE_VERDICT_STATEMENT =
+  'A KITE verdict describes that contract. It does not describe real-world truth. SATISFIED is a KAR word and is not a KITE verdict. BOUND_EXCEEDED means the search did not finish and is not a certificate.';
+const KITE_VERIFY_STATEMENT =
+  'A matching certificate is an integrity check. It does not mean the claim is true.';
 
 type KarEvaluation = {
   status: string;
@@ -138,7 +145,7 @@ export class Knolo implements INodeType {
     group: ['transform'],
     version: 1,
     description:
-      'Search, get, verify, status, KAR, and Cortex on a pinned Knolo Knowledge Image. Knolo does not call a model.',
+      'Search, get, verify, status, KAR, Cortex, and KITE on a pinned Knolo Knowledge Image. Knolo does not call a model.',
     defaults: { name: 'Knolo' },
     usableAsTool: true,
     inputs: [NodeConnectionTypes.Main],
@@ -176,6 +183,16 @@ export class Knolo implements INodeType {
             name: 'Cortex Verify',
             value: 'cortexVerify',
             action: 'Verify a Cortex trace',
+          },
+          {
+            name: 'KITE Evaluate',
+            value: 'kiteEvaluate',
+            action: 'Evaluate a KITE contract',
+          },
+          {
+            name: 'KITE Verify',
+            value: 'kiteVerify',
+            action: 'Verify a KITE certificate',
           },
         ],
         default: 'search',
@@ -394,9 +411,104 @@ export class Knolo implements INodeType {
         name: 'question',
         type: 'string',
         default: '',
-        displayOptions: { show: { operation: ['cortexVerify'] } },
+        displayOptions: {
+          show: { operation: ['cortexVerify', 'kiteEvaluate', 'kiteVerify'] },
+        },
         description:
-          'Question for the trace. Empty uses the trace question, then question on the item.',
+          'Question for the trace or KITE input. Empty uses the trace question, then question on the item, or omits the KITE question.',
+      },
+      {
+        displayName: 'Contract',
+        name: 'contract',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 4 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'KITE contract JSON object. Empty reads contract from the current item.',
+      },
+      {
+        displayName: 'Rules',
+        name: 'rules',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 4 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'KITE rules JSON object. Empty reads rules from the current item.',
+      },
+      {
+        displayName: 'Completeness',
+        name: 'completeness',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 3 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'Optional KITE completeness JSON object. Empty reads completeness from the current item.',
+      },
+      {
+        displayName: 'Changes',
+        name: 'changes',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 3 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'Optional KITE changes JSON object. Empty reads changes from the current item.',
+      },
+      {
+        displayName: 'Bounds',
+        name: 'bounds',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 3 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'Optional KITE bounds JSON object. A caller may lower a bound and may not raise it.',
+      },
+      {
+        displayName: 'Graph',
+        name: 'graph',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 3 },
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'Optional KITE graph JSON object. Empty reads graph from the current item.',
+      },
+      {
+        displayName: 'Certificate',
+        name: 'certificate',
+        type: 'string',
+        default: '',
+        typeOptions: { rows: 4 },
+        displayOptions: { show: { operation: ['kiteVerify'] } },
+        description:
+          'KITE certificate JSON object from KITE Evaluate. Empty reads certificate from the current item.',
+      },
+      {
+        displayName: 'As Of',
+        name: 'asOf',
+        type: 'string',
+        default: '',
+        displayOptions: {
+          show: { operation: ['kiteEvaluate', 'kiteVerify'] },
+        },
+        description:
+          'Optional KITE asOf date. Empty reads asOf from the current item.',
       },
     ],
   };
@@ -474,6 +586,7 @@ function readConfig(tools: IExecuteFunctions): NodeSettings {
           policyPath: required(tools, 'policyPath', 0),
           agents: [agentId],
           principal: required(tools, 'principal', 0),
+          kite: true,
           ...(builtAt ? { builtAt } : {}),
           ...(sourceDigest ? { sourceDigest } : {}),
           ...(sourceRoots.length > 0 ? { sourceRoots } : {}),
@@ -589,6 +702,12 @@ async function runOperation(
       pinned,
       index
     );
+  }
+  if (operation === 'kiteEvaluate') {
+    return evaluateKiteOperation(tools, service, caller, settings, index);
+  }
+  if (operation === 'kiteVerify') {
+    return verifyKiteOperation(tools, service, caller, settings, index);
   }
   const imageId = optional(tools, 'imageId', index) || settings.mountId;
   if (operation === 'get') {
@@ -801,6 +920,98 @@ async function verifyCortexOperation(
     receiptId: receipt.receiptId,
     receipt,
   };
+}
+
+async function evaluateKiteOperation(
+  tools: IExecuteFunctions,
+  service: KnoloService,
+  caller: KnoloCaller,
+  settings: NodeSettings,
+  index: number
+): Promise<IDataObject> {
+  const request = kiteRequest(tools, settings, index);
+  const evaluation = await service.evaluateKite(request, caller);
+  return {
+    ...evaluation,
+    statement: KITE_VERDICT_STATEMENT,
+  } as unknown as IDataObject;
+}
+
+async function verifyKiteOperation(
+  tools: IExecuteFunctions,
+  service: KnoloService,
+  caller: KnoloCaller,
+  settings: NodeSettings,
+  index: number
+): Promise<IDataObject> {
+  const request = kiteRequest(tools, settings, index);
+  const certificate = requireKiteObject(
+    jsonInput(tools, index, 'certificate'),
+    'KITE certificate'
+  );
+  const verification = await service.verifyKite(
+    { ...request, certificate },
+    caller
+  );
+  return {
+    ...verification,
+    statement: KITE_VERIFY_STATEMENT,
+  } as unknown as IDataObject;
+}
+
+function kiteRequest(
+  tools: IExecuteFunctions,
+  settings: NodeSettings,
+  index: number
+): KnoloKiteRequest {
+  const contract = requireKiteObject(
+    jsonInput(tools, index, 'contract'),
+    'KITE contract'
+  );
+  const rules = requireKiteObject(
+    jsonInput(tools, index, 'rules'),
+    'KITE rules'
+  );
+  const completeness = optionalKiteObject(tools, index, 'completeness');
+  const changes = optionalKiteObject(tools, index, 'changes');
+  const bounds = optionalKiteObject(tools, index, 'bounds');
+  const graph = optionalKiteObject(tools, index, 'graph');
+  const question = textInput(tools, index, 'question');
+  const asOf = textInput(tools, index, 'asOf');
+  return {
+    mountId: settings.mountId,
+    contract,
+    rules,
+    ...(completeness === undefined ? {} : { completeness }),
+    ...(changes === undefined ? {} : { changes }),
+    ...(bounds === undefined ? {} : { bounds }),
+    ...(graph === undefined ? {} : { graph }),
+    ...(question === '' ? {} : { question }),
+    ...(asOf === '' ? {} : { asOf }),
+  };
+}
+
+function optionalKiteObject(
+  tools: IExecuteFunctions,
+  index: number,
+  name: string
+): Record<string, unknown> | undefined {
+  const value = jsonInput(tools, index, name);
+  if (value === undefined) return undefined;
+  return requireKiteObject(value, `KITE ${name}`);
+}
+
+function requireKiteObject(
+  value: unknown,
+  label: string
+): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must be a JSON object.`
+    );
+  }
+  return value;
 }
 
 function requirePinned(
