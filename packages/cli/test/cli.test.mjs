@@ -3498,3 +3498,24 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('a directory given where a pack is expected is reported as such', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-pack-dir-'));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  mkdirSync(path.join(cwd, 'packdir'));
+  const MESSAGE = /Pack file .*packdir is a directory, not a file\./;
+  const cases = [
+    ['inspect', './packdir'],
+    ['verify', './packdir'],
+    ['diff', './packdir', './dist/knowledge.knolo'],
+    ['diff', './dist/knowledge.knolo', './packdir'],
+    ['migrate', './packdir', '--out', './out.knolo'],
+    ['query', 'hello', '--pack', './packdir'],
+  ];
+  for (const args of cases) {
+    assert.throws(() => runCli(args, cwd), MESSAGE, args.join(' '));
+  }
+  // The real pack file still works for the same commands.
+  assert.match(runCli(['verify', './dist/knowledge.knolo'], cwd), /verified|valid/i);
+});
