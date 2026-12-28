@@ -1,0 +1,12 @@
+{
+  "name": "knolo-letta-agent-sdk-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "@letta-ai/letta-agent-sdk": "0.8.114",
+    "@letta-ai/letta-code": "0.34.124"
+  }
+}

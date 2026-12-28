@@ -141,6 +141,10 @@ operational guides for Knolo.
   Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met. The client is closed
   at the end.
+- [Letta Agent SDK](integrations/letta.md) — a TypeScript example using
+  the Agent SDK's session-scoped `mcpServers` option. Its smoke checks that
+  the SDK discovers Knolo tools, then searches a pinned fixture and verifies
+  the image and persisted receipt without calling a model.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.7` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
