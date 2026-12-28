@@ -209,6 +209,17 @@ function writeAutoSource(authoring, flags, run) {
     }
     throw error;
   }
+  if (flags.json) {
+    const domainPackRoot = run.provenance?.domainPackRoot;
+    console.log(JSON.stringify({
+      ok: true,
+      proposals: run.proposals.length,
+      ...(domainPackRoot ? { domainPackRoot } : {}),
+      output: out,
+      production,
+    }, null, 2));
+    return;
+  }
   console.log(`CEG SOURCE\nwrote            ${out}\nproduction       ${production}`);
 }
 
