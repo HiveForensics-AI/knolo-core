@@ -1,20 +1,45 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createKnowledgeImageV5 } from '@knolo/core';
+import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 
-const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
+const { boxStatus, buildBox, ensureFresh, exportBox, verifyBox } =
+  await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
-async function setup({ autoRebuild } = {}) {
+function sha256Hex(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function openService(output) {
+  const mcp = JSON.parse(
+    await readFile(path.join(output, 'knolo-mcp.json'), 'utf8')
+  );
+  return KnoloOpenClawService.create(mcp);
+}
+
+async function setup({ autoRebuild, withSkill } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-verify-'));
   const grok = path.join(home, 'grok');
   const topicDir = path.join(grok, 'memory-v2', 'topics');
   await mkdir(topicDir, { recursive: true });
   const notePath = path.join(topicDir, 'note.md');
   await writeFile(notePath, 'BOX_VERIFY_PHRASE stays pinned.\n');
+  let skillRoots = [];
+  if (withSkill) {
+    const skillDir = path.join(grok, 'skills', 'refund-notes');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      'BOX_SKILL_PHRASE stays shareable.\n'
+    );
+    skillRoots = [path.join(grok, 'skills')];
+  }
   const config = {
     output: path.join(home, 'out'),
     grokHome: grok,
@@ -22,7 +47,7 @@ async function setup({ autoRebuild } = {}) {
     ...(autoRebuild ? { autoRebuild: true } : {}),
     scopes: {
       files: { roots: [] },
-      skills: { roots: [] },
+      skills: { roots: skillRoots },
       memory: { roots: [path.join(grok, 'memory-v2')] },
       transcripts: { roots: [] },
     },
@@ -284,4 +309,152 @@ test('deny path filters strip NTFS alternate data streams and avoid quadratic tr
   assert.equal(isDeniedPath(adversarial), false);
   assert.equal(isDeniedInitPath(adversarial), false);
   assert.ok(performance.now() - started < 500);
+});
+
+test('verify and status reject a tampered stateRoot even when sha256 matches', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const pinsPath = path.join(config.output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.memory.stateRoot = `sha256-${'f'.repeat(64)}`;
+    const tamperedPins = `${JSON.stringify(pins, null, 2)}\n`;
+    await writeFile(pinsPath, tamperedPins);
+
+    const report = await verifyBox(config);
+    assert.equal(report.ok, false);
+    assert.equal(report.scopes[0].pinMatches, false);
+    assert.equal(report.scopes[0].stale, false);
+    assert.match(report.reason, /memory/);
+    assert.equal(await readFile(pinsPath, 'utf8'), tamperedPins);
+
+    const status = await boxStatus(config);
+    assert.equal(status[0].pinMatches, false);
+
+    const cli = await quietMain(['verify', '--config', configPath]);
+    assert.equal(cli.code, 1);
+    assert.equal(cli.report.ok, false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify and status reject non-V5 bytes even when pins.json matches their sha256', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const imagePath = path.join(config.output, 'memory.v5');
+    const bogus = Buffer.from('not a valid V5 knowledge image\n');
+    await writeFile(imagePath, bogus);
+    const pinsPath = path.join(config.output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.memory.sha256 = sha256Hex(bogus);
+    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
+    const report = await verifyBox(config);
+    assert.equal(report.ok, false);
+    assert.equal(report.scopes[0].pinMatches, false);
+    assert.match(report.reason, /memory/);
+
+    const status = await boxStatus(config);
+    assert.equal(status[0].pinMatches, false);
+
+    const cli = await quietMain(['verify', '--config', configPath]);
+    assert.equal(cli.code, 1);
+    assert.equal(cli.report.ok, false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('build repairs a tampered stateRoot pin and restores verify and export', async () => {
+  const { home, config } = await setup({ withSkill: true });
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const pinsPath = path.join(config.output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.skills.stateRoot = `sha256-${'f'.repeat(64)}`;
+    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
+    assert.equal((await verifyBox(config)).ok, false);
+
+    await buildBox(config, new Date('2026-12-03T01:00:00.000Z'));
+    assert.equal((await verifyBox(config)).ok, true);
+
+    const exported = await exportBox({
+      config,
+      out: path.join(home, 'exported'),
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.equal(exported.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('build repairs a cached image whose policyRoot does not match boxPolicy', async () => {
+  const { home, config } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const foreign = createKnowledgeImageV5({
+      actor: 'knolo-box',
+      policy: { version: 1, default: 'allow' },
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode(
+            'source: memory-v2/topics/note.md\nlocator: lines 1-1\n\nforeign policy\n'
+          ),
+          meta: {
+            scope: 'memory',
+            path: 'memory-v2/topics/note.md',
+            locator: 'lines 1-1',
+          },
+        },
+      ],
+    });
+    await writeFile(path.join(config.output, 'memory.v5'), foreign.bytes);
+    const pinsPath = path.join(config.output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.memory.sha256 = sha256Hex(foreign.bytes);
+    pins.scopes.memory.stateRoot = foreign.stateRoot;
+    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
+    await buildBox(config, new Date('2026-12-03T01:00:00.000Z'));
+    assert.equal((await verifyBox(config)).ok, true);
+    const service = await openService(config.output);
+    const search = await service.search(
+      { query: 'BOX_VERIFY_PHRASE' },
+      { agentId: 'box' }
+    );
+    assert.equal(search.hits.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('ensureFresh still fails closed without hiding a tampered image when sources are unchanged', async () => {
+  const { home, config } = await setup({ autoRebuild: true });
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const imagePath = path.join(config.output, 'memory.v5');
+    const bytes = await readFile(imagePath);
+    bytes[Math.min(32, bytes.length - 1)] ^= 0xff;
+    await writeFile(imagePath, bytes);
+
+    const rebuilt = await ensureFresh(
+      config,
+      new Date('2026-12-03T00:05:00.000Z')
+    );
+    assert.equal(rebuilt, null);
+    assert.equal((await verifyBox(config)).ok, false);
+    await assert.rejects(
+      () => openService(config.output),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });

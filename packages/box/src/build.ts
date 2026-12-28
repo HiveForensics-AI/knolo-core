@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
+import {
+  createKnowledgeImageV5,
+  knowledgePolicyRootV5,
+  mountKnowledgeImageV5,
+  verifyKnowledgeImageV5,
+  type KnowledgePolicyV1,
+} from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
@@ -101,6 +107,7 @@ async function buildBoxUnlocked(
   const auditDir = path.join(config.output, 'audit');
   await mkdir(auditDir, { recursive: true, mode: 0o700 });
   const policy = boxPolicy();
+  const policyRoot = knowledgePolicyRootV5(policy);
   const policyPath = path.join(config.output, 'policy.json');
   const scopes: BoxPins['scopes'] = {};
   const emptyDigests: Partial<Record<BoxScopeName, string>> = {};
@@ -120,7 +127,7 @@ async function buildBoxUnlocked(
     if (
       prior &&
       prior.sourceDigest === corpus.sourceDigest &&
-      (await pinMatches(config.output, corpus.scope, prior))
+      (await pinMatches(config.output, corpus.scope, prior, policyRoot))
     ) {
       scopes[corpus.scope] = prior;
       continue;
@@ -546,11 +553,21 @@ function checkedEmptyDigests(
 async function pinMatches(
   output: string,
   scope: BoxScopeName,
-  pin: BoxPin
+  pin: BoxPin,
+  expectedPolicyRoot?: string
 ): Promise<boolean> {
   try {
     const bytes = await readFile(path.join(output, `${scope}.v5`));
-    return sha256(bytes) === pin.sha256;
+    if (sha256(bytes) !== pin.sha256) return false;
+    // Reuse must also respect the policy the current build will publish.
+    if (expectedPolicyRoot !== undefined) {
+      const image = mountKnowledgeImageV5(bytes);
+      return (
+        image.stateRoot === pin.stateRoot &&
+        image.commit.policyRoot === expectedPolicyRoot
+      );
+    }
+    return verifyKnowledgeImageV5(bytes).stateRoot === pin.stateRoot;
   } catch {
     return false;
   }
