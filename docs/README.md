@@ -112,6 +112,9 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [AutoGen](integrations/autogen.md) — a Python reader using a persistent stdio
+  workbench, pinned images and standard query receipts. A replay-agent smoke
+  checks search, get, verify and failure behavior without a model API.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.7` over stdio.
   A search returns a query receipt and an object id. Verification checks
