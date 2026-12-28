@@ -121,6 +121,65 @@ test('sha256 and a path write one mount and do not call add', async () => {
   }
 });
 
+test('a new mount rejects an audit path blocked by a file or the config', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { digest, imagePath, policyPath } = await writeImage(
+    cwd,
+    imageWith(boxPolicy)
+  );
+  const config = path.join(cwd, 'mcp.json');
+  const before = await readFile(policyPath);
+  const add = (dir) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${digest}`,
+        '--path',
+        imagePath,
+        '--policy',
+        policyPath,
+        '--config',
+        config,
+        '--audit-dir',
+        dir,
+      ],
+      { core, cwd, homeDir: home, print() {} }
+    );
+  for (const dir of [
+    policyPath,
+    path.join(policyPath, 'audit'),
+    'mcp.json',
+    path.join('mcp.json', 'audit'),
+  ]) {
+    await assert.rejects(add(dir), /--audit-dir.*Nothing was written/);
+    await assert.rejects(access(config), { code: 'ENOENT' });
+  }
+  await assert.rejects(
+    runMountCli(
+      [
+        'add',
+        'acme/notes@1.0.0',
+        '--policy',
+        policyPath,
+        '--config',
+        config,
+        '--audit-dir',
+        imagePath,
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd }
+    ),
+    /--audit-dir.*Nothing was written/
+  );
+  assert.deepEqual(await readFile(policyPath), before);
+  const dir = path.join('mcp.json.d', 'new audit');
+  await add(dir);
+  const saved = JSON.parse(await readFile(config, 'utf8'));
+  assert.equal(saved.auditDir, path.resolve(cwd, dir));
+  await assert.rejects(access(saved.auditDir), { code: 'ENOENT' });
+});
+
 test('publisher/slug@version resolves from the lockfile cache', async () => {
   const { cwd, home } = await layout();
   try {
