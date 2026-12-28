@@ -423,6 +423,45 @@ test('a secret override is recorded and a bad license is not overridden', () => 
   assert.equal(expression.ok, true);
 });
 
+test('publish preserves grouped SPDX expressions without changing the image pin', () => {
+  const built = image();
+  const pin = check(built);
+  for (const license of [
+    '(MIT OR Apache-2.0) AND BSD-3-Clause',
+    'MIT AND (Apache-2.0 OR (BSD-3-Clause AND Zlib))',
+    '( MIT OR Apache-2.0 ) AND (ISC OR Zlib)',
+    '(GPL-2.0-only WITH Classpath-exception-2.0 OR MIT) AND Zlib',
+  ]) {
+    const report = check(built, { license });
+    assert.equal(report.ok, true, license);
+    assert.equal(report.license, license);
+    assert.equal(report.sha256, pin.sha256);
+    assert.equal(report.stateRoot, pin.stateRoot);
+  }
+});
+
+test('malformed SPDX groups still block publish with allowFindings', () => {
+  const built = image();
+  for (const license of [
+    '(MIT OR Apache-2.0',
+    'MIT OR Apache-2.0)',
+    'MIT AND ()',
+    '(MIT OR) AND Zlib',
+    '(MIT) (Apache-2.0)',
+    '(MIT AND OR Apache-2.0)',
+    '(MIT OR GPL-2.0-only) WITH Classpath-exception-2.0',
+    'GPL-2.0-only WITH (Classpath-exception-2.0)',
+    '(GPL-2.0-only WITH Classpath-exception-2.0 WITH GCC-exception-3.1)',
+    '(MIT OR Apache-2.0!)',
+    `MIT AND (${'x'.repeat(65)})`,
+  ]) {
+    const report = check(built, { license, allowFindings: true });
+    assert.equal(report.ok, false, license);
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].code, 'license');
+  }
+});
+
 test('matchKnowledgePublishSecretsV5 matches every shared rule without copying secret text', () => {
   const cases = [
     ['private-key', '-----BEGIN PRIVATE KEY-----'],

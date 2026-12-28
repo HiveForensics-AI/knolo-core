@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const releaseVersion = '6.2.1';
-const coreReleaseVersion = '6.2.7';
-const cliReleaseVersion = '6.2.13';
+const coreReleaseVersion = '6.2.8';
+const cliReleaseVersion = '6.2.14';
 const reflexReleaseVersion = '0.2.2';
 const platformVersion = '5.5.1';
 const pythonVersion = '5.6.0';
@@ -136,7 +136,7 @@ assert.match(
 const toolsVersion = '0.2.5';
 const toolsCoreRange = '^6.2.1';
 const toolsKiteCoreRange = '^6.2.3';
-const mcpVersion = '0.2.6';
+const mcpVersion = '0.2.7';
 const openclawVersion = '0.1.0';
 const toolsPackage = readJson('packages/knolo-tools/package.json');
 assert.equal(toolsPackage.name, '@knolo/tools');
@@ -169,7 +169,7 @@ const mcpIndex = readFileSync(
   path.join(root, 'packages/mcp/src/index.ts'),
   'utf8'
 );
-assert.match(mcpIndex, /name: 'knolo', version: '0\.2\.6'/);
+assert.match(mcpIndex, /name: 'knolo', version: '0\.2\.7'/);
 
 const boxPackage = readJson('packages/box/package.json');
 assert.equal(boxPackage.name, '@knolo/box');
