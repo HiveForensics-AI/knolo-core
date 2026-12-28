@@ -160,6 +160,7 @@ operational guides for Knolo.
 - [Langflow](integrations/langflow.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.7` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
+- [Flowise](integrations/flowise.md) — a Flowise Custom MCP flow export and Node.js offline smoke against published `@knolo/mcp@0.2.4`. Knolo does not call a model. A search returns a query receipt.
 - [Dify](integrations/dify.md) — Dify 1.19.0 registers an MCP server by
   an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.7`
   over stdio. Knolo does not call a model. A search returns a query
