@@ -48,6 +48,22 @@ Without a `kar` block the server exposes `knolo_search`, `knolo_get`,
 
 Receipts are integrity checks, not truth claims.
 
+## Smoke test
+
+From the repository root, after building `@knolo/core` and `@knolo/mcp`:
+
+```bash
+node examples/kilo/smoke.mjs
+```
+
+The smoke runs offline. It parses `kilo.jsonc` (JSONC), checks the
+`mcp.servers.knolo` block stays a pinned local stdio server with `codemode:
+false` and an absolute `--config` path, then drives the workspace server over
+stdio against the pinned `examples/glama` image: initialize, tools/list,
+`knolo_status`, a `knolo_search` that returns a `qr_` receipt into the audit
+directory, and a missing config that fails closed. The root `npm test` runs the
+same file.
+
 ## Related
 
 - [Kilo Code integration](../../docs/integrations/kilo-code.md)
