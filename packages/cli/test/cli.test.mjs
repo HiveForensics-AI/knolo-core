@@ -3498,3 +3498,38 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('semantic commands name the sidecar file they cannot read', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sidecar-'));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  mkdirSync(path.join(cwd, 'sd'));
+  writeFileSync(path.join(cwd, 'bad.json'), '{not json', 'utf8');
+  const cases = [
+    ['semantic:inspect', './sd'],
+    ['semantic:validate', './sd'],
+    ['semantic:inspect', './bad.json'],
+    ['semantic:validate', './bad.json'],
+    ['semantic:inspect', './missing.json'],
+    ['semantic:validate', './missing.json'],
+  ];
+  for (const [command, sidecar] of cases) {
+    let message;
+    if (sidecar.endsWith('sd')) {
+      message = /Sidecar file .*sd is a directory, not a file\./;
+    } else if (sidecar.includes('bad')) {
+      message = /Sidecar file .*bad\.json is not JSON: /;
+    } else {
+      message = /Sidecar file not found at .*missing\.json\./;
+    }
+    assert.throws(
+      () =>
+        runCli(
+          [command, '--sidecar', sidecar, '--pack', './dist/knowledge.knolo', '--model', 'm'],
+          cwd
+        ),
+      message,
+      `${command} ${sidecar}`
+    );
+  }
+});
