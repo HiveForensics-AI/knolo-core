@@ -812,7 +812,7 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
   if (!raw) return undefined;
 
   if (raw.startsWith("{")) {
-    return parseSidecar(raw);
+    return parseSidecarText(raw);
   }
 
   if (raw.startsWith("data:")) {
@@ -829,10 +829,25 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
       return undefined;
     }
     if (!decoded.trim()) return undefined;
-    return parseSidecar(decoded);
+    return parseSidecarText(decoded);
   }
 
   return undefined;
+}
+
+// JSON.parse reports a syntax error with a bare SyntaxError. Name the option
+// that carried the text so the caller knows which input was wrong.
+function parseSidecarText(raw: string): SemanticSidecar {
+  try {
+    return parseSidecar(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(
+        'query(...): semantic.sidecarPath must hold a JSON sidecar object.'
+      );
+    }
+    throw error;
+  }
 }
 
 function decodeBase64(input: string): string {
