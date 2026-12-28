@@ -1052,3 +1052,123 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
     await rm(home, { recursive: true, force: true });
   }
 });
+
+async function checkFixture(t) {
+  const { cwd, home } = await layout();
+  t.after(async () => {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  const image = imageWith(boxPolicy);
+  const files = await writeImage(cwd, image);
+  const mount = {
+    id: 'guide',
+    path: files.imagePath,
+    sha256: files.digest,
+    stateRoot: image.stateRoot,
+    policyPath: files.policyPath,
+    agents: ['mcp'],
+    principal: 'box:reader',
+  };
+  const config = path.join(cwd, 'mounts.json');
+  async function save(mounts) {
+    const json = JSON.stringify({
+      agentId: 'mcp',
+      auditDir: path.join(home, 'audit'),
+      mounts,
+    });
+    await writeFile(config, json);
+    return json;
+  }
+  const check = () =>
+    runMountCli(['check', '--config', config], {
+      core,
+      cwd,
+      homeDir: home,
+      print() {},
+      addPack() {
+        assert.fail('unexpected registry call');
+      },
+    });
+  return { mount, config, save, check };
+}
+
+test('mount check reports all broken pins alongside healthy mounts without changing files', async (t) => {
+  const { mount, config, save, check } = await checkFixture(t);
+  const original = await save([
+    { ...mount, id: 'gone', path: mount.path + '.missing' },
+    { ...mount, id: 'drift', sha256: '0'.repeat(64) },
+    { ...mount, id: 'root', stateRoot: 'sha256-' + '0'.repeat(64) },
+    mount,
+  ]);
+  const report = await check();
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.mounts.map((m) => [m.id, m.ok]),
+    [
+      ['gone', false],
+      ['drift', false],
+      ['root', false],
+      ['guide', true],
+    ]
+  );
+  assert.match(report.mounts[0].error, /read image/);
+  assert.match(report.mounts[1].error, /bytes do not match/);
+  assert.match(report.mounts[2].error, /stateRoot does not match/);
+  assert.equal(await readFile(config, 'utf8'), original);
+  await assert.rejects(access(mount.path + '.missing'), { code: 'ENOENT' });
+});
+
+test('mount check verifies the policy file and the pinned V5 image itself', async (t) => {
+  const { mount, save, check } = await checkFixture(t);
+  await save([mount]);
+  assert.equal((await check()).ok, true);
+  await writeFile(
+    mount.policyPath,
+    JSON.stringify({ ...boxPolicy, default: 'allow' })
+  );
+  assert.match((await check()).mounts[0].error, /Policy root does not match/);
+  const invalid = Buffer.from('not a Knowledge Image');
+  await writeFile(mount.path, invalid);
+  await save([{ ...mount, sha256: sha256(invalid) }]);
+  assert.match((await check()).mounts[0].error, /V5 verification/);
+});
+
+test('mount check rejects absent pins, relative paths, ambiguous ids and empty inputs', async (t) => {
+  const { mount, save, check } = await checkFixture(t);
+  await save([
+    { ...mount, stateRoot: undefined },
+    { ...mount, id: 'relative', policyPath: 'policy.json' },
+  ]);
+  assert.deepEqual(
+    (await check()).mounts.map((m) => m.ok),
+    [false, false]
+  );
+  await save([mount, mount]);
+  await assert.rejects(check(), /Duplicate/);
+  await save([]);
+  await assert.rejects(check(), /at least one/);
+  await assert.rejects(
+    runMountCli(['check', '--config', 'file', '--path', 'ignored'], { core }),
+    /Usage/
+  );
+});
+
+test('mount check CLI prints a single JSON report and exits nonzero on drift', async (t) => {
+  const { mount, save, config } = await checkFixture(t);
+  const { spawnSync } = await import('node:child_process');
+  const cli = fileURLToPath(new URL('../bin/knolo.mjs', import.meta.url));
+  const run = () =>
+    spawnSync(process.execPath, [cli, 'mount', 'check', '--config', config], {
+      encoding: 'utf8',
+    });
+  await save([mount]);
+  const good = run();
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(JSON.parse(good.stdout).ok, true);
+  await rm(mount.policyPath);
+  const bad = run();
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.equal(JSON.parse(bad.stdout).ok, false);
+  assert.match(JSON.parse(bad.stdout).mounts[0].error, /read policy/);
+});
