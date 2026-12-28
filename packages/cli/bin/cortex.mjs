@@ -30,6 +30,12 @@ const SUBCOMMAND_FLAGS = new Map([
 
 export async function runCortexCli(args) {
   const sub = args[0];
+  if (sub === 'help') {
+    if (args.length > 1)
+      throw new Error(`Unexpected argument "${args[1]}" for cortex help.\n${USAGE}`);
+    console.log(USAGE);
+    return;
+  }
   const allowed = SUBCOMMAND_FLAGS.get(sub);
   if (!allowed) throw new Error(`Unknown cortex command.\n${USAGE}`);
   const flags = parseFlags(args.slice(1), sub, allowed);
