@@ -6,7 +6,9 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
@@ -238,6 +240,59 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
       await readFile(path.join(out, 'export-report.json'), 'utf8')
     );
     assert.equal(saved.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('repeat export preserves unchanged artifacts and repairs same-size edits', async () => {
+  const { home, output, configPath } = await builtBox({
+    skill: 'Public museum hours: 10 to 6. '.repeat(3000),
+  });
+  const out = path.join(home, 'export');
+  const image = path.join(out, 'skills.v5');
+  const report = path.join(out, 'export-report.json');
+  async function publish(license) {
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      license,
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(
+      JSON.parse(await readFile(report, 'utf8')),
+      JSON.parse(result.stdout)
+    );
+  }
+  try {
+    await publish('MIT');
+    const past = new Date('2001-01-01T00:00:00Z');
+    await utimes(image, past, past);
+    await utimes(report, past, past);
+    await publish('MIT');
+    assert.equal((await stat(image)).mtimeMs, past.getTime());
+    assert.equal((await stat(report)).mtimeMs, past.getTime());
+
+    await publish('Apache-2.0');
+    assert.equal((await stat(image)).mtimeMs, past.getTime());
+    assert.equal(
+      JSON.parse(await readFile(report, 'utf8')).license,
+      'Apache-2.0'
+    );
+
+    const edited = await readFile(image);
+    assert.ok(edited.length > 64 * 1024);
+    edited[edited.length - 1] ^= 1;
+    await writeFile(image, edited);
+    await publish('Apache-2.0');
+    assert.deepEqual(
+      await readFile(image),
+      await readFile(path.join(output, 'skills.v5'))
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

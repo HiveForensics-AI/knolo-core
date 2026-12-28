@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -135,30 +136,31 @@ export async function exportBox(input: {
   };
   if (!report.ok) return report;
 
-  const destinations = [
-    ...copies.map((copy) => copy.destination),
-    path.join(out, 'export-report.json'),
-  ];
-  // Refuse an --out that is not an existing directory (or absent) before any
-  // write, so a symlinked/regular-file --out can never redirect the export.
-  await checkExportDirectory(out);
-  // Every destination is checked before the first byte is written: a rejected
-  // target leaves the export directory exactly as it was.
-  for (const destination of destinations) {
-    await checkExportDestination(destination);
-  }
-
-  const artifacts: Array<{ destination: string; bytes: Uint8Array }> = [
+  const artifacts = [
     ...copies,
     {
       destination: path.join(out, 'export-report.json'),
       bytes: new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`),
     },
   ];
+  await checkExportDirectory(out);
+  // Check every destination before writing, including files we might reuse.
+  const pending = [];
+  for (const artifact of artifacts) {
+    const size = await checkExportDestination(artifact.destination);
+    if (
+      !overrides.size &&
+      size === artifact.bytes.length &&
+      (await matchesExport(artifact.destination, artifact.bytes))
+    ) {
+      continue;
+    }
+    pending.push(artifact);
+  }
   // The report is published last, after every accepted image landed.
   const temps: string[] = [];
   try {
-    for (const artifact of artifacts) {
+    for (const artifact of pending) {
       const temp = await writeExportTemp(out, artifact.bytes);
       temps.push(temp);
       await rename(temp, artifact.destination);
@@ -202,7 +204,9 @@ async function checkExportDirectory(out: string): Promise<void> {
  * is caught here instead of being written through. FIFOs, sockets, devices,
  * and directories are refused for the same reason.
  */
-async function checkExportDestination(destination: string): Promise<void> {
+async function checkExportDestination(
+  destination: string
+): Promise<number | undefined> {
   let info;
   try {
     info = await lstat(destination);
@@ -217,6 +221,38 @@ async function checkExportDestination(destination: string): Promise<void> {
         info.isSymbolicLink() ? 'symlink' : 'non-regular entry'
       }. No export image or report was written.`
     );
+  }
+  return info.size;
+}
+
+async function matchesExport(
+  destination: string,
+  bytes: Uint8Array
+): Promise<boolean> {
+  try {
+    const file = await open(
+      destination,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.size !== bytes.length)
+        return false;
+      if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600)
+        return false;
+      let offset = 0;
+      for await (const chunk of file.createReadStream({ autoClose: false })) {
+        if (!chunk.equals(bytes.subarray(offset, offset + chunk.length)))
+          return false;
+        offset += chunk.length;
+      }
+      return offset === bytes.length;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // A writable directory can still contain an unreadable old export.
+    return false;
   }
 }
 
