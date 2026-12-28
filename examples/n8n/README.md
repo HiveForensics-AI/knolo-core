@@ -11,7 +11,17 @@ its false branch is Not met. The Knolo item also includes `status` and the full
 
 The workflow does not call a model. Mount, pin, caller, policy, and the KAR
 graph pin are node parameters. Replace the placeholder paths before running
-it. An item field named `agentId` does not change the caller.
+it, and replace the placeholder `plan` (`{"version":1}`) with the plan you
+want to evaluate, serialized as JSON. An item field named `agentId` does not
+change the caller.
+
+`smoke.mjs` is an offline smoke test. It loads `kar-branch.json`, checks every
+Knolo-node parameter in the workflow against the parameters `n8n-nodes-knolo`
+actually declares, executes the workflow's own parameters against a temporary
+pinned image with the placeholders replaced, and follows the IF condition to
+Met for a satisfied plan and to Not met for an unsatisfied one. Run it with
+`node examples/n8n/smoke.mjs` from a checkout where the workspace packages are
+built; the root `npm test` runs it too.
 
 Load the node from a checkout of `n8n-nodes-knolo` with
 `N8N_CUSTOM_EXTENSIONS`. npm `n8n-nodes-knolo@0.1.0` does not include KAR,
