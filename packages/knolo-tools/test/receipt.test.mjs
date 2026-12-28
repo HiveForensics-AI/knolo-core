@@ -20,6 +20,7 @@ import {
   KnoloOpenClawService,
   buildVerifiedAnswer,
   citeReceiptBundle,
+  verifyKnoloReceiptBundle,
 } from '../dist/index.js';
 
 const policy = {
@@ -210,6 +211,59 @@ test('citeReceiptBundle returns the core report and a pinned answer', () => {
   assert.equal(answer.pack.byteSha256, bundle.pack.byteSha256);
   assert.equal(answer.pack.stateRoot, bundle.pack.stateRoot);
   assert.equal(answer.pack.reference, 'hiveforensicsai/refund-notes@1.0.0');
+});
+
+test('verifyKnoloReceiptBundle returns the core report without building an answer', () => {
+  const image = imageWith('billing note and shipping note');
+  const bundle = queryBundle(image);
+
+  const report = verifyKnoloReceiptBundle(bundle, image.bytes);
+
+  const direct = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.deepEqual(report, direct);
+  assert.equal(report.ok, true);
+  assert.equal(report.integrity, 'record-and-replay');
+  assert.equal(report.receiptId, bundle.receipt.receiptId);
+  assert.equal(report.principal, bundle.principal);
+  assert.equal(report.redactedCaller, false);
+  assert.equal(report.tool, undefined);
+});
+
+test('citeReceiptBundle report matches the verify-only report', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+
+  const verified = verifyKnoloReceiptBundle(bundle, image.bytes);
+  const { report, answer } = citeReceiptBundle(
+    bundle,
+    image.bytes,
+    rawBytes(bundle)
+  );
+
+  assert.deepEqual(report, verified);
+  assert.equal(answer.pack.byteSha256, bundle.pack.byteSha256);
+});
+
+test('verifyKnoloReceiptBundle rejects a tampered bundle image', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const other = imageWith('a different pack');
+
+  assert.throws(
+    () => verifyKnoloReceiptBundle(bundle, other.bytes),
+    /byte digest mismatch/
+  );
+});
+
+test('verifyKnoloReceiptBundle rejects a flipped pack digest', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  bundle.pack.byteSha256 = '0'.repeat(64);
+
+  assert.throws(
+    () => verifyKnoloReceiptBundle(bundle, image.bytes),
+    /byte digest mismatch/
+  );
 });
 
 test('buildVerifiedAnswer omits reference when the pack has none', () => {

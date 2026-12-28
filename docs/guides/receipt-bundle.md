@@ -130,6 +130,14 @@ field. Old bundles stay valid because they do not carry the new field.
 Unredacted record bytes that the digest covers do not gain or lose fields in
 a minor release.
 
+## Host packages
+
+`@knolo/tools` exports `verifyKnoloReceiptBundle` (returns the core report)
+and `citeReceiptBundle` (returns the report plus a `knolo-verified-answer-v1`
+object). Pass the parsed bundle and the image bytes. The helpers do not read a
+path, contact a registry, or shell out. A failed check throws and returns no
+object.
+
 ## Browser
 
 `verifyKnoloReceiptBundleV1` lives in the `@knolo/core` runtime entry, so a
