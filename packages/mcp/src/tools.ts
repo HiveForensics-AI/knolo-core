@@ -198,17 +198,21 @@ export function registerKnoloTools(
     'knolo_status',
     {
       description:
-        'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
-      inputSchema: z.object({}),
+        'Show the caller-visible, verified Knolo Knowledge Image mounts. By default, check recorded source roots for freshness. Set includeFreshness to false to skip that scan and omit builtAt and stale.',
+      inputSchema: z.object({
+        includeFreshness: z.boolean().nullish(),
+      }),
       annotations: readOnly,
     },
-    async () => {
+    async ({ includeFreshness }) => {
       try {
         await prepare();
+        const caller = callerFrom(server, agentId, sessionId);
         return success({
-          mounts: await service.statusWithFreshness(
-            callerFrom(server, agentId, sessionId)
-          ),
+          mounts:
+            includeFreshness === false
+              ? service.status(caller)
+              : await service.statusWithFreshness(caller),
         });
       } catch (error) {
         return failure(error);
