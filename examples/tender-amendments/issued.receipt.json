@@ -1,0 +1,126 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "a89d13f2f6bd6606bedd592fecd128bb7046579f37a326c3e77edd989c00ec2f",
+    "stateRoot": "sha256-6eb7f5644063dc0ab89a0461836b14b8fb4f0de59e6ea197596c55e85a038f23"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_ec610c5fec334a39ae25df53",
+    "createdAt": "2026-12-20T16:47:32.067Z",
+    "imageId": "files",
+    "byteSha256": "a89d13f2f6bd6606bedd592fecd128bb7046579f37a326c3e77edd989c00ec2f",
+    "stateRoot": "sha256-6eb7f5644063dc0ab89a0461836b14b8fb4f0de59e6ea197596c55e85a038f23",
+    "query": "Lakegate deadline",
+    "match": "all",
+    "hitCount": 3,
+    "durationMs": 4,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-6eb7f5644063dc0ab89a0461836b14b8fb4f0de59e6ea197596c55e85a038f23",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "lakegate",
+              "phrase": false
+            },
+            {
+              "text": "deadline",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-60f535a46b552ed49b9c4c50852c623bac8dc3dc0b33bfec0af75cf4f04adc6f",
+      "hits": [
+        {
+          "objectId": "sha256-f67e640000e3959a843b4f6ca5ba518b6f7b84042f4d0cab16aaab28a07c76c7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7eaae27178c05f50d7a4c736c7b05d8725c131b9cc9f9db8b56f40ca5bb448f4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e73d31cd34fd3e2a67d2e69234f39db4e59e112ff3aa24f33b05183d9f6ab953",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a50067fca48902a9ff9d905497f52bb6c85c1452abed099e6347ac1236f33e43"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-6eb7f5644063dc0ab89a0461836b14b8fb4f0de59e6ea197596c55e85a038f23",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-60f535a46b552ed49b9c4c50852c623bac8dc3dc0b33bfec0af75cf4f04adc6f",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-f67e640000e3959a843b4f6ca5ba518b6f7b84042f4d0cab16aaab28a07c76c7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7eaae27178c05f50d7a4c736c7b05d8725c131b9cc9f9db8b56f40ca5bb448f4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e73d31cd34fd3e2a67d2e69234f39db4e59e112ff3aa24f33b05183d9f6ab953",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-073f6b2a660f96842889edb601fd0b7073e65a23f9d1ba557be919748c84856d"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-f67e640000e3959a843b4f6ca5ba518b6f7b84042f4d0cab16aaab28a07c76c7",
+        "start": 0,
+        "end": 247
+      },
+      {
+        "objectId": "sha256-7eaae27178c05f50d7a4c736c7b05d8725c131b9cc9f9db8b56f40ca5bb448f4",
+        "start": 0,
+        "end": 267
+      },
+      {
+        "objectId": "sha256-e73d31cd34fd3e2a67d2e69234f39db4e59e112ff3aa24f33b05183d9f6ab953",
+        "start": 0,
+        "end": 245
+      }
+    ]
+  }
+}
