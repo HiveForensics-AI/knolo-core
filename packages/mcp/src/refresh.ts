@@ -11,8 +11,11 @@ export type ImageRefresh = () => Promise<void>;
 
 type FileStamp = {
   path: string;
+  dev: bigint;
+  ino: bigint;
   size: bigint;
   mtimeNs: bigint;
+  ctimeNs: bigint;
 };
 
 type LoadedFiles = {
@@ -75,11 +78,11 @@ export async function createImageRefresh(options: {
     } else {
       pinned = new Map();
     }
+    const configStamp = configBefore ?? (await stampFile(options.configPath));
     await options.service.reload(reloaded);
     const images = options.service.mountedFiles();
     const policies = policiesBefore ?? (await stampFiles(policyFiles));
     const graphs = graphsBefore ?? (await stampFiles(graphFiles));
-    const configStamp = configBefore ?? (await stampFile(options.configPath));
     options.graphs.clear();
     for (const [id, graph] of pinned) options.graphs.set(id, graph);
     loaded = { config: configStamp, images, policies, graphs };
@@ -135,8 +138,11 @@ async function filesDrifted(files: readonly FileStamp[]): Promise<boolean> {
       const metadata = await stat(file.path, { bigint: true });
       if (
         !metadata.isFile() ||
+        metadata.dev !== file.dev ||
+        metadata.ino !== file.ino ||
         metadata.size !== file.size ||
-        metadata.mtimeNs !== file.mtimeNs
+        metadata.mtimeNs !== file.mtimeNs ||
+        metadata.ctimeNs !== file.ctimeNs
       ) {
         return true;
       }
@@ -162,8 +168,11 @@ async function stampFiles(paths: readonly string[]): Promise<FileStamp[]> {
       }
       stamps.push({
         path: filePath,
+        dev: metadata.dev,
+        ino: metadata.ino,
         size: metadata.size,
         mtimeNs: metadata.mtimeNs,
+        ctimeNs: metadata.ctimeNs,
       });
     } catch (error) {
       throw new KnoloPluginError(

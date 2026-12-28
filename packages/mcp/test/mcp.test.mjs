@@ -10,6 +10,7 @@ import {
   readdir,
   rename,
   rm,
+  stat,
   unlink,
   utimes,
   writeFile,
@@ -35,7 +36,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { KnoloPluginError } from '@knolo/tools';
+import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 
 let networkCalls = 0;
 function rejectNetwork() {
@@ -3301,5 +3302,215 @@ test('live refresh ignores hidden KAR graph drift and pins newly granted KAR gra
     await client.close();
     await rm(root, { recursive: true, force: true });
     await rm(shared.root, { recursive: true, force: true });
+  }
+});
+
+test('same-size same-mtime atomic replacement of image, policy, config, and KAR graph fails closed', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-inode-swap-'));
+  const workspace = await buildKarWorkspace(root, ['support']);
+  const support = workspace.cases[0];
+  const mount = workspace.mounts[0];
+  const config = {
+    agentId: 'mcp',
+    auditDir: path.join(root, 'audit'),
+    mounts: workspace.mounts,
+  };
+  const fixedTime = new Date(1_700_000_000_000);
+  await Promise.all([
+    utimes(mount.path, fixedTime, fixedTime),
+    utimes(mount.policyPath, fixedTime, fixedTime),
+    utimes(mount.kar.graphPath, fixedTime, fixedTime),
+  ]);
+  const { client, configPath } = await serveFile(config, root);
+  await utimes(configPath, fixedTime, fixedTime);
+  // Trigger one reload so loaded.config records fixedTime exactly.
+  const seeded = await call(client, 'knolo_status', {});
+  assert.notEqual(seeded.isError, true, textOf(seeded));
+  const atomicReplaceSameMtime = async (filePath, bytes, origStat) => {
+    const tmpPath = `${filePath}.swap`;
+    await writeFile(tmpPath, bytes);
+    await utimes(tmpPath, fixedTime, fixedTime);
+    await rename(tmpPath, filePath);
+    const after = await stat(filePath, { bigint: true });
+    assert.equal(after.size, origStat.size);
+    assert.equal(after.mtimeNs, origStat.mtimeNs);
+  };
+  try {
+    const initial = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(initial.isError, true, textOf(initial));
+
+    // 1. Tamper image via atomic rename with identical size and mtime.
+    const origImage = await readFile(mount.path);
+    const origImageStat = await stat(mount.path, { bigint: true });
+    const badImage = Buffer.from(origImage);
+    badImage[badImage.length - 1] ^= 0xff;
+    await atomicReplaceSameMtime(mount.path, badImage, origImageStat);
+    const tamperedImage = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.equal(tamperedImage.isError, true);
+    assert.match(
+      textOf(tamperedImage),
+      /^IMAGE_INVALID: Image support does not match its SHA-256 pin\./
+    );
+    await atomicReplaceSameMtime(mount.path, origImage, origImageStat);
+    const restoredImage = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(restoredImage.isError, true, textOf(restoredImage));
+
+    // 2. Tamper policy via atomic rename with identical size and mtime.
+    const origPolicy = await readFile(mount.policyPath, 'utf8');
+    const origPolicyStat = await stat(mount.policyPath, { bigint: true });
+    const badPolicy = Buffer.from(origPolicy.replace('allow', 'deny!'), 'utf8');
+    await atomicReplaceSameMtime(mount.policyPath, badPolicy, origPolicyStat);
+    const tamperedPolicy = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.equal(tamperedPolicy.isError, true);
+    assert.match(
+      textOf(tamperedPolicy),
+      /^IMAGE_INVALID: Policy for image support is invalid:/
+    );
+    await atomicReplaceSameMtime(
+      mount.policyPath,
+      Buffer.from(origPolicy, 'utf8'),
+      origPolicyStat
+    );
+    const restoredPolicy = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(restoredPolicy.isError, true, textOf(restoredPolicy));
+
+    // 3. Tamper KAR graph via atomic rename with identical size and mtime.
+    const origGraph = await readFile(mount.kar.graphPath);
+    const origGraphStat = await stat(mount.kar.graphPath, { bigint: true });
+    const badGraph = Buffer.from(origGraph);
+    badGraph[badGraph.length - 1] ^= 0xff;
+    await atomicReplaceSameMtime(mount.kar.graphPath, badGraph, origGraphStat);
+    const tamperedGraph = await call(client, 'knolo_kar_evaluate', {
+      mountId: 'support',
+      proposition: support.proposition,
+      plan: support.plan,
+    });
+    assert.equal(tamperedGraph.isError, true);
+    assert.match(
+      textOf(tamperedGraph),
+      /^IMAGE_INVALID: KAR graph for support does not match its SHA-256 pin\./
+    );
+    await atomicReplaceSameMtime(mount.kar.graphPath, origGraph, origGraphStat);
+    const restoredGraph = await call(client, 'knolo_kar_evaluate', {
+      mountId: 'support',
+      proposition: support.proposition,
+      plan: support.plan,
+    });
+    assert.notEqual(restoredGraph.isError, true, textOf(restoredGraph));
+
+    // 4. Replace config via atomic rename with identical size and mtime.
+    const origConfigText = await readFile(configPath, 'utf8');
+    const origConfigStat = await stat(configPath, { bigint: true });
+    const badSha = `${mount.sha256[0] === '0' ? '1' : '0'}${mount.sha256.slice(1)}`;
+    const badConfigText = origConfigText.replace(mount.sha256, badSha);
+    await atomicReplaceSameMtime(
+      configPath,
+      Buffer.from(badConfigText, 'utf8'),
+      origConfigStat
+    );
+    const tamperedConfig = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.equal(tamperedConfig.isError, true);
+    assert.match(
+      textOf(tamperedConfig),
+      /^IMAGE_INVALID: Image support does not match its SHA-256 pin\./
+    );
+    await atomicReplaceSameMtime(
+      configPath,
+      Buffer.from(origConfigText, 'utf8'),
+      origConfigStat
+    );
+    const restoredConfig = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(restoredConfig.isError, true, textOf(restoredConfig));
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('refresh fails before mutating service when configPath disappears after loadConfig', async () => {
+  const [{ createImageRefresh }, { knoloPluginConfig, parseKnoloMcpConfig }] =
+    await Promise.all([
+      import('../dist/refresh.js'),
+      import('../dist/config.js'),
+    ]);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-atomic-stat-'));
+  try {
+    const workspace = await buildKarWorkspace(root, ['support']);
+    const support = workspace.cases[0];
+    const v1Config = parseKnoloMcpConfig({
+      agentId: 'mcp',
+      auditDir: path.join(root, 'audit'),
+      mounts: workspace.mounts,
+    });
+    const v2 = imageWith(['Quarterly hardware rebates are posted on Fridays.']);
+    const v2Path = path.join(root, 'v2.v5');
+    await writeFile(v2Path, v2.bytes);
+    const v2Config = parseKnoloMcpConfig({
+      agentId: 'mcp',
+      auditDir: path.join(root, 'audit'),
+      mounts: [
+        {
+          id: 'support',
+          path: v2Path,
+          sha256: hash(v2.bytes),
+          stateRoot: v2.stateRoot,
+          policyPath: workspace.mounts[0].policyPath,
+          agents: ['mcp'],
+          principal: 'mcp:reader',
+        },
+      ],
+    });
+    const configPath = path.join(root, 'knolo-mcp.json');
+    await writeFile(configPath, `${JSON.stringify(v1Config)}\n`);
+    const pluginConfig = knoloPluginConfig(v1Config);
+    const service = await KnoloOpenClawService.create(pluginConfig);
+    const graphs = new Map([
+      [
+        'support',
+        {
+          mountId: 'support',
+          graph: {},
+          graphSha256: workspace.mounts[0].kar.graphSha256,
+          session: null,
+        },
+      ],
+    ]);
+    const refresh = await createImageRefresh({
+      configPath,
+      agentId: 'mcp',
+      loadConfig: async () => v2Config,
+      service,
+      graphs,
+      pluginConfig,
+      graphPaths: [workspace.mounts[0].kar.graphPath],
+    });
+
+    // Simulate configPath disappearing around the reload: refresh must fail
+    // closed without mutating service mounts or leaving graphs out of sync.
+    await unlink(configPath);
+    await assert.rejects(
+      () => refresh(),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'IMAGE_UNAVAILABLE'
+    );
+    const status = service.status({ agentId: 'mcp' });
+    assert.equal(status[0].stateRoot, support.image.stateRoot);
+    assert.equal(graphs.has('support'), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
