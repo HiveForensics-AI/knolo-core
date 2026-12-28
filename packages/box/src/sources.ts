@@ -42,15 +42,28 @@ const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
 
-export async function digestScopeSources(input: {
+type ScopeInput = {
   scope: BoxScopeName;
   roots: readonly string[];
   grokHome: string;
-}): Promise<{
+};
+
+type ScopeDigest = {
   sourceDigest: string | null;
   missingRoot: boolean;
   blocked?: boolean;
-}> {
+};
+
+export async function digestScopeSources(
+  input: ScopeInput
+): Promise<ScopeDigest> {
+  const { hasChunks, ...digest } = await inspectScopeSources(input);
+  return digest;
+}
+
+export async function inspectScopeSources(
+  input: ScopeInput
+): Promise<ScopeDigest & { hasChunks?: boolean }> {
   const scopes: BoxConfig['scopes'] = {
     files: { roots: [] },
     skills: { roots: [] },
@@ -71,6 +84,7 @@ export async function digestScopeSources(input: {
     return {
       sourceDigest: corpus.sourceDigest,
       missingRoot: scopeMissingRoot(input.roots, corpus),
+      hasChunks: corpus.chunks.length > 0,
     };
   } catch (error) {
     if (error instanceof BoxError && error.code === 'BOX_SECRET') {

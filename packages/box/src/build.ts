@@ -7,7 +7,7 @@ import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
-  digestScopeSources,
+  inspectScopeSources,
   scopeRootsAllMissing,
   utf8,
 } from './sources.js';
@@ -566,7 +566,7 @@ async function readScopeDigest(
   pin: BoxPin | undefined,
   emptyDigest: string | undefined
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
-  const digest = await digestScopeSources({
+  const digest = await inspectScopeSources({
     scope: name,
     roots: config.scopes[name].roots,
     grokHome: config.grokHome,
@@ -574,15 +574,17 @@ async function readScopeDigest(
   if (digest.blocked) {
     return { stale: true, sourceDigest: null, blocked: true };
   }
-  // A recorded empty fingerprint already covers a missing root, so compare
-  // against it. Without one, a missing root alone does not mark the scope.
+  // When all roots were missing at build time there is no empty fingerprint.
+  // The first indexable chunk still needs an image even if a sibling is absent.
   const unchangedEmpty =
     !pin && emptyDigest !== undefined && digest.sourceDigest === emptyDigest;
   const stale = pin
     ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
     : !unchangedEmpty &&
       digest.sourceDigest !== null &&
-      (emptyDigest !== undefined || !digest.missingRoot);
+      (emptyDigest !== undefined ||
+        !digest.missingRoot ||
+        digest.hasChunks === true);
   return {
     stale,
     sourceDigest: digest.sourceDigest,
