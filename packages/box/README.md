@@ -36,6 +36,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
+For an offline handoff, run `knolo-box export --portable --out <new-dir> --license <SPDX>` with a workspace build that lists `--portable` in its help. This mode checks each selected image against the standard Box reader policy, writes that policy as `policy.json` and uses relative paths in `export-report.json`. It refuses existing destinations, private scopes and overrides. Send the trusted image SHA-256 separately. See [Mount the copied image](../../docs/guides/pack-share-mount.md#mount-the-copied-image).
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text

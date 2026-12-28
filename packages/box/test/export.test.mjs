@@ -12,8 +12,12 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox, exportBox } from '../dist/index.js';
+import {
+  createKnowledgeImageV5,
+  knowledgePolicyRootV5,
+  mountKnowledgeImageV5,
+} from '@knolo/core';
+import { BoxError, boxPolicy, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
 import { sliceText } from '../dist/chunk.js';
 
@@ -38,7 +42,7 @@ function quietEnv() {
   return env;
 }
 
-async function builtBox({ skill = CLEAN, memory } = {}) {
+async function builtBox({ skill = CLEAN, memory, file } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
   const skills = path.join(home, 'skills', 'refund-notes');
   await mkdir(skills, { recursive: true });
@@ -49,13 +53,18 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
     await writeFile(path.join(memoryRoot, 'topics', 'note.md'), memory);
   }
   const output = path.join(home, 'box');
+  const files = path.join(home, 'files');
+  if (file) {
+    await mkdir(files);
+    await writeFile(path.join(files, 'note.md'), file);
+  }
   const config = {
     output,
     grokHome: path.join(home, 'grok'),
     agents: ['publisher', 'box'],
     agentId: 'publisher',
     scopes: {
-      files: { roots: [] },
+      files: { roots: file ? [files] : [] },
       skills: { roots: [path.join(home, 'skills')] },
       memory: { roots: memory ? [memoryRoot] : [] },
       transcripts: { roots: [] },
@@ -64,7 +73,7 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
   await buildBox(config);
   const configPath = path.join(home, 'box.config.json');
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  return { home, output, configPath };
+  return { home, output, configPath, config };
 }
 
 async function runExport(home, args) {
@@ -233,6 +242,12 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     );
     assert.equal(report.images[0].sha256, pins.scopes.skills.sha256);
     assert.equal(report.images[0].stateRoot, pins.scopes.skills.stateRoot);
+    assert.equal(report.images[0].path, path.join(out, 'skills.v5'));
+    assert.equal(Object.hasOwn(report, 'policy'), false);
+    assert.deepEqual((await readdir(out)).sort(), [
+      'export-report.json',
+      'skills.v5',
+    ]);
     await assert.rejects(readFile(path.join(out, 'memory.v5')));
     const saved = JSON.parse(
       await readFile(path.join(out, 'export-report.json'), 'utf8')
@@ -240,6 +255,196 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     assert.equal(saved.ok, true);
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+function portableArgs(configPath, out) {
+  return [
+    'export',
+    '--portable',
+    '--config',
+    configPath,
+    '--out',
+    out,
+    '--license',
+    'MIT',
+  ];
+}
+
+test('portable export generates only the standard reader policy and public scope artifacts', async (t) => {
+  const { home, output, configPath } = await builtBox({
+    file: 'A guide for the receiver.',
+    memory: 'Private memory.',
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'exports', 'pack');
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  // The local policy file can have unrelated data. Never distribute it.
+  await writeFile(path.join(output, 'policy.json'), '{"local":"private"}');
+  const result = await runExport(home, portableArgs(configPath, out));
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual((await readdir(out)).sort(), [
+    'export-report.json',
+    'files.v5',
+    'policy.json',
+    'skills.v5',
+  ]);
+  const report = JSON.parse(
+    await readFile(path.join(out, 'export-report.json'), 'utf8')
+  );
+  assert.deepEqual(report, JSON.parse(result.stdout));
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.policy, {
+    path: 'policy.json',
+    policyRoot: knowledgePolicyRootV5(boxPolicy()),
+  });
+  const policy = JSON.parse(
+    await readFile(path.join(out, report.policy.path), 'utf8')
+  );
+  assert.deepEqual(policy, boxPolicy());
+  assert.deepEqual(
+    report.images.map((image) => image.scope),
+    ['skills', 'files']
+  );
+  for (const item of report.images) {
+    assert.equal(item.path, item.scope + '.v5');
+    const bytes = await readFile(path.join(out, item.path));
+    assert.deepEqual(bytes, await readFile(path.join(output, item.path)));
+    assert.equal(item.sha256, pins.scopes[item.scope].sha256);
+    assert.equal(item.stateRoot, pins.scopes[item.scope].stateRoot);
+    assert.equal(
+      mountKnowledgeImageV5(bytes).commit.policyRoot,
+      report.policy.policyRoot
+    );
+  }
+});
+
+test('portable exports never silently widen a requested scope', async (t) => {
+  const { home, configPath } = await builtBox({ file: 'Unselected note.' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'pack');
+  const args = portableArgs(configPath, out);
+  for (const flags of [
+    ['--scope=skills'],
+    ['--scopes', 'skills'],
+    ['--scope', 'skills', 'files'],
+  ]) {
+    const result = await runExport(home, [...args, ...flags]);
+    assert.equal(result.code, 1, flags.join(' '));
+    assert.match(result.stderr, /--scope/);
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
+  }
+  const result = await runExport(home, [...args, '--scope', 'skills']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual((await readdir(out)).sort(), [
+    'export-report.json',
+    'policy.json',
+    'skills.v5',
+  ]);
+});
+
+test('portable export refuses private scopes, overrides and existing destinations', async (t) => {
+  const { home, configPath } = await builtBox({ memory: 'Private memory.' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'pack');
+  const args = portableArgs(configPath, out);
+  for (const flags of [
+    ['--scope', 'memory'],
+    ['--allow-private'],
+    ['--allow-findings'],
+  ]) {
+    const result = await runExport(home, [...args, ...flags]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--portable/);
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
+  }
+  await mkdir(out);
+  await writeFile(path.join(out, 'memory.v5'), 'private');
+  await writeFile(path.join(out, 'policy.json'), 'unrelated');
+  const blocked = await runExport(home, args);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stderr, /new directory/);
+  assert.deepEqual((await readdir(out)).sort(), ['memory.v5', 'policy.json']);
+  assert.equal(
+    await readFile(path.join(out, 'policy.json'), 'utf8'),
+    'unrelated'
+  );
+});
+
+test('portable exports racing for one directory publish exactly one complete selection', async (t) => {
+  const { home, config } = await builtBox({ file: 'Public note.' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const parent = path.join(home, 'exports');
+  const out = path.join(parent, 'pack');
+  const options = { config, out, license: 'MIT', portable: true };
+  const results = await Promise.allSettled(
+    ['files', 'skills'].map((scope) =>
+      exportBox({ ...options, scopes: [scope] })
+    )
+  );
+  const winners = results.filter((result) => result.status === 'fulfilled');
+  assert.equal(winners.length, 1);
+  const saved = JSON.parse(
+    await readFile(path.join(out, 'export-report.json'), 'utf8')
+  );
+  assert.deepEqual(saved, winners[0].value);
+  assert.equal(saved.images.length, 1);
+  assert.deepEqual(await readdir(parent), ['pack']);
+  assert.deepEqual(
+    (await readdir(out)).sort(),
+    ['export-report.json', 'policy.json', saved.images[0].path].sort()
+  );
+});
+
+test('portable export checks every image and omits rejected source paths', async (t) => {
+  const { home, output, config } = await builtBox({ file: 'Public note.' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'pack');
+  const pinsPath = path.join(output, 'pins.json');
+  const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+  const deny = { version: 1, default: 'deny', rules: [] };
+  for (const [policy, scope, source, problem] of [
+    [deny, 'files', 'files/note.md', /policyRoot/],
+    [boxPolicy(), 'skills', 'skills/note.md', /only files chunks/],
+    [boxPolicy(), 'files', '/home/publisher/note.md', /not relative/],
+  ]) {
+    const image = createKnowledgeImageV5({
+      actor: 'knolo-box',
+      policy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode('Public note.'),
+          meta: { scope, path: source },
+        },
+      ],
+    });
+    pins.scopes.files.sha256 = createHash('sha256')
+      .update(image.bytes)
+      .digest('hex');
+    pins.scopes.files.stateRoot = image.stateRoot;
+    await writeFile(path.join(output, 'files.v5'), image.bytes);
+    await writeFile(pinsPath, JSON.stringify(pins));
+    const report = await exportBox({
+      config,
+      out,
+      license: 'MIT',
+      scopes: [],
+      portable: true,
+    });
+    assert.equal(report.ok, false);
+    assert.match(report.findings[0].detail, problem);
+    assert.equal(report.findings[0].scope, 'files');
+    assert.equal(report.images.length, 2);
+    assert.equal(
+      report.images.some((image) => 'path' in image),
+      false
+    );
+    assert.equal('policy' in report, false);
+    assert.equal(JSON.stringify(report).includes('/home/publisher/'), false);
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
   }
 });
 
