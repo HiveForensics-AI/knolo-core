@@ -347,6 +347,14 @@ type MountSnapshot = {
   mtimeNs: bigint;
 };
 
+type VerifiedFile = {
+  byteSha256: string;
+  stateRoot: string;
+  commitDigest: string;
+  policyRoot: string;
+  policyPaths: Set<string>;
+};
+
 type NormalizedConfig = Required<
   Omit<KnoloPluginConfig, 'mounts' | 'grokHome'>
 > & {
@@ -630,17 +638,37 @@ export class KnoloOpenClawService {
       ? [this.requireMount(imageId, caller)]
       : this.selectMounts(undefined, caller);
     const results: KnoloVerification[] = [];
-    for (const mount of mounts) {
-      const checked = await loadMount(mount.config, this.#config.maxImageBytes);
-      const fresh = await sourceFreshness(
-        checked.config,
-        this.#config.grokHome
-      );
+    // Remember only this call's verified pins, not the images or their bytes.
+    const verifiedByPath = new Map<string, VerifiedFile>();
+    for (const { config } of mounts) {
+      let checked = verifiedByPath.get(config.path);
+      if (
+        !checked ||
+        checked.byteSha256 !== config.sha256 ||
+        checked.stateRoot !== config.stateRoot
+      ) {
+        const { image, byteSha256 } = await loadMount(
+          config,
+          this.#config.maxImageBytes
+        );
+        checked = {
+          byteSha256,
+          stateRoot: image.stateRoot,
+          commitDigest: image.commitDigest,
+          policyRoot: image.commit.policyRoot,
+          policyPaths: new Set([config.policyPath]),
+        };
+        verifiedByPath.set(config.path, checked);
+      } else if (!checked.policyPaths.has(config.policyPath)) {
+        await loadPolicy(config, checked.policyRoot);
+        checked.policyPaths.add(config.policyPath);
+      }
+      const fresh = await sourceFreshness(config, this.#config.grokHome);
       results.push({
-        imageId: checked.config.id,
+        imageId: config.id,
         byteSha256: checked.byteSha256,
-        stateRoot: checked.image.stateRoot,
-        commitDigest: checked.image.commitDigest,
+        stateRoot: checked.stateRoot,
+        commitDigest: checked.commitDigest,
         valid: true,
         ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
       });
@@ -1417,23 +1445,30 @@ async function loadMount(
       `Image ${config.id} does not match its state-root pin.`
     );
   }
-  let policy: KnowledgePolicyV1;
+  const policy = await loadPolicy(config, image.commit.policyRoot);
+  return { config, image, policy, byteSha256, size, mtimeNs };
+}
+
+async function loadPolicy(
+  config: KnoloMountConfig,
+  policyRoot: string
+): Promise<KnowledgePolicyV1> {
   try {
     // Windows editors and PowerShell save UTF-8 with a byte order mark, which
     // readFile keeps and JSON.parse rejects.
-    policy = JSON.parse(
+    const policy = JSON.parse(
       (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
     ) as KnowledgePolicyV1;
-    if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
+    if (knowledgePolicyRootV5(policy) !== policyRoot) {
       throw new Error('policy root does not match the image commit');
     }
+    return policy;
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       `Policy for image ${config.id} is invalid: ${safeErrorMessage(error)}`
     );
   }
-  return { config, image, policy, byteSha256, size, mtimeNs };
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {

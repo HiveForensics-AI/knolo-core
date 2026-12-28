@@ -10,6 +10,12 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+`verify(undefined, caller)` returns one row per visible mount in configuration
+order. Within that call, aliases with the same image path, SHA-256 and state
+root share one file verification. Each distinct policy path is checked against
+that image, and source freshness is evaluated per mount. The next call reads
+the files again.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
