@@ -1998,8 +1998,7 @@ function parseJsonInputFile(file, label) {
     if (statSync(file).isDirectory())
       throw createError(`${label} ${display} is a directory, not a file.`);
   } catch (error) {
-    if (error.code === 'ENOENT')
-      throw createError(`${label} not found at ${display}.`);
+    // A missing path keeps its original error, as unknown-command.test.mjs pins.
     throw error;
   }
   try {

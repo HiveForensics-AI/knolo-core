@@ -3510,14 +3510,14 @@ test('direct mode names the JSON file it cannot parse', () => {
   const cases = [
     [['bad.json'], /Input file bad\.json is not JSON: /],
     [['adir'], /Input file adir is a directory, not a file\./],
-    [['nope.json'], /Input file not found at nope\.json\./],
+    [['nope.json'], /ENOENT/],
     [
       ['docs.json', '--embeddings', './v.json', '--model-id', 'm'],
       /Embeddings file v\.json is not JSON: /,
     ],
     [
       ['docs.json', '--embeddings', './nope.json', '--model-id', 'm'],
-      /Embeddings file not found at nope\.json\./,
+      /ENOENT/,
     ],
     [['docs.json', '--agents', './agents'], /Agent file agents\/a\.json is not JSON: /],
   ];
