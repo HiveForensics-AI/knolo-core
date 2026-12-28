@@ -1,0 +1,29 @@
+{
+  "2020": {
+    "source": "https://tigerweb.geo.census.gov/tigerwebmain/Files/acs24/tigerweb_acs24_county_2020_tab20_ct.html",
+    "areas": {
+      "09001": "Fairfield County",
+      "09003": "Hartford County",
+      "09005": "Litchfield County",
+      "09007": "Middlesex County",
+      "09009": "New Haven County",
+      "09011": "New London County",
+      "09013": "Tolland County",
+      "09015": "Windham County"
+    }
+  },
+  "2024": {
+    "source": "https://tigerweb.geo.census.gov/tigerwebmain/Files/acs24/tigerweb_acs24_county_ct.html",
+    "areas": {
+      "09110": "Capitol Planning Region",
+      "09120": "Greater Bridgeport Planning Region",
+      "09130": "Lower Connecticut River Valley Planning Region",
+      "09140": "Naugatuck Valley Planning Region",
+      "09150": "Northeastern Connecticut Planning Region",
+      "09160": "Northwest Hills Planning Region",
+      "09170": "South Central Connecticut Planning Region",
+      "09180": "Southeastern Connecticut Planning Region",
+      "09190": "Western Connecticut Planning Region"
+    }
+  }
+}

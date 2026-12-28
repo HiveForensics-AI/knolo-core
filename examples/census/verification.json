@@ -1,0 +1,26 @@
+{
+  "cli": "6.2.11",
+  "sha256": "6d2ab6d533ac19e7818cf5412658796ce1057d647f373e20109a1f5be87dd2af",
+  "stateRoot": "sha256-d83a2b444fd13d75d28fa1531619460edb8bea6140ee30ab7de8f4670a37110d",
+  "receiptId": "qr_623f59170d164c4c942ec3ea",
+  "verify": {
+    "ok": true,
+    "version": "knolo-receipt-bundle-v1",
+    "type": "openclaw-knolo-query-v1",
+    "receiptId": "qr_623f59170d164c4c942ec3ea",
+    "byteSha256": "6d2ab6d533ac19e7818cf5412658796ce1057d647f373e20109a1f5be87dd2af",
+    "stateRoot": "sha256-d83a2b444fd13d75d28fa1531619460edb8bea6140ee30ab7de8f4670a37110d",
+    "principal": "box:reader",
+    "redactedCaller": true,
+    "integrity": "record-and-replay",
+    "decision": "allow"
+  },
+  "cite": {
+    "version": "knolo-verified-answer-v1",
+    "bundleSha256": "sha256-4a70d9cf9641193073e0c6155d0af38e88785ca26ea6f4f6a2b416c8b1e02e8f",
+    "pack": {
+      "byteSha256": "6d2ab6d533ac19e7818cf5412658796ce1057d647f373e20109a1f5be87dd2af",
+      "stateRoot": "sha256-d83a2b444fd13d75d28fa1531619460edb8bea6140ee30ab7de8f4670a37110d"
+    }
+  }
+}
