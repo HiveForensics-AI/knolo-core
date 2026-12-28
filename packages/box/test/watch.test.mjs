@@ -6,6 +6,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
@@ -547,6 +548,56 @@ test(
       );
     } finally {
       await watcher.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  'watch follows a root recreated with a different Unicode normalization on macOS',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const home = await tempHome();
+    let watcher;
+    try {
+      const { grok, memory, config } = await memoryBox(home);
+      const root = path.join(grok, 'caf\u00e9');
+      const restored = path.join(grok, 'cafe\u0301');
+      await rename(memory, root);
+      // The test needs a volume where both spellings address the same directory.
+      const alias = await stat(restored).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (!alias) {
+        t.skip('volume distinguishes NFC and NFD names');
+        return;
+      }
+      config.scopes.memory.roots = [root];
+      await buildBox(config);
+      watcher = startWatch(config);
+      await waitFor(() => watcher.logs.length > 0, 'watch start');
+      await delay(150);
+      await rm(root, { recursive: true });
+      await delay(400);
+
+      const dir = path.join(restored, 'topics');
+      await mkdir(dir, { recursive: true });
+      const note = path.join(dir, 'note.md');
+      await writeFile(note, 'WATCH_PHRASE restored note.\n');
+      await waitFor(
+        async () =>
+          (await imageText(config.output, 'memory')).includes('restored note'),
+        'root recreated in NFD without polling'
+      );
+      await writeFile(note, 'WATCH_PHRASE edited note.\n');
+      await waitFor(
+        async () =>
+          (await imageText(config.output, 'memory')).includes('edited note'),
+        'edit in the restored root'
+      );
+    } finally {
+      await watcher?.stop();
       await rm(home, { recursive: true, force: true });
     }
   }
