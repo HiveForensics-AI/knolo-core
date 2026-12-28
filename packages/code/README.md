@@ -73,4 +73,17 @@ On the checked fixture, `code-image-tokens-v1` counts 31 tokens for the `routes.
 
 The published tarball `code-0.1.0.tgz` (shasum `1d567732217cc871381156f786a3755a3d63e005`) produced the same two ratios on 2026-11-02: 31 of 275 tokens, and 1,166 returned bytes against 8,612 source bytes. That run is recorded in [the code image doc](../../docs/code/README.md).
 
-The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
+The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, and `.vue`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
+
+## Vue components
+
+Run `knolo-code build --root .` in a Vue project. For a component with a handler named `addItem`, try:
+
+```bash
+knolo-code structure src/Basket.vue
+knolo-code query --path src/Basket.vue --type function addItem
+```
+
+Both inline `<script>` and `<script setup>` contribute to one outline and share the file's chunk limit. A top-level `const addItem = () => …` in setup is searchable without an explicit export. The returned line numbers refer to the original component.
+
+The scanner parses JS, JSX, TS and TSX blocks locally. It skips templates, styles, custom blocks and external `src` references. Only images with indexed Vue symbols list `vue-sfc-v1` in their pin. If Vue cannot parse the component or finds duplicate script blocks of the same kind, the build reports `CODE_INVALID_VUE` with the filename.
