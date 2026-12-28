@@ -6,12 +6,17 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(
+  text: string,
+  markdown: boolean,
+  onFenceMove?: () => void
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
+    let opening = 0;
     for (const [index, line] of lines.entries()) {
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (match?.[1]) {
@@ -19,10 +24,19 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
         const tail = line.slice(match[0].length);
         if (fence) {
           if (marker.startsWith(fence) && /^[ \t]*$/u.test(tail)) {
+            // Move a fence to the next window only if it fits there whole.
+            // Each heading or earlier move restarts the window count.
+            const height = index - opening + 1;
+            const offset = (opening - (breaks.at(-1) ?? 0)) % WINDOW_LINES;
+            if (height <= WINDOW_LINES && offset + height > WINDOW_LINES) {
+              breaks.push(opening);
+              onFenceMove?.();
+            }
             fence = undefined;
           }
         } else if (marker[0] === '~' || !tail.includes('`')) {
           fence = marker;
+          opening = index;
         }
         continue;
       }
