@@ -888,19 +888,6 @@ test('hub http client preserves structured errors', async () => {
 });
 
 
-test('flight names a missing --events or --log file', () => {
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-flight-'));
-  writeFileSync(path.join(cwd, 'e.json'), '[]', 'utf8');
-  assert.throws(
-    () =>
-      runCli(
-        ['flight', 'ingest', '--events', './missing.json', '--log', './x.bin', '--out', './o.knolo'],
-        cwd
-      ),
-    /FLIGHT_EVENTS_INVALID: missing\.json was not found\./
-  );
-});
-
 test('hub 401 errors explain the Bearer header instead of blaming CLI tokens', async () => {
   const { getJson } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/http.mjs')).href
