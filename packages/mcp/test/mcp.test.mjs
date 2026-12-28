@@ -989,6 +989,44 @@ test('KAR graph pins fail before the server connects', async () => {
   );
 });
 
+test('KAR tools size serialized UTF-8 plans without encoding a copy', async (t) => {
+  const { registerKarTools } = await import('../dist/kar-tools.js');
+  const handlers = new Map();
+  const service = {
+    readAuthorizedMount: t.mock.fn(() => ({})),
+    writeEvidenceReceipt: t.mock.fn(),
+  };
+  registerKarTools(
+    { registerTool: (name, _, handler) => handlers.set(name, handler) },
+    { service, agentId: 'mcp', graphs: new Map() }
+  );
+
+  const plan = { note: '東京 "café"\\خط\n' };
+  plan.note += 'x'.repeat(65536 - encoder.encode(JSON.stringify(plan)).length);
+  const over = { note: plan.note + 'x' };
+  const serialized = new Set([JSON.stringify(plan), JSON.stringify(over)]);
+  const encode = TextEncoder.prototype.encode;
+  let copies = 0;
+  t.mock.method(TextEncoder.prototype, 'encode', function (value) {
+    if (serialized.has(value)) copies++;
+    return encode.call(this, value);
+  });
+
+  for (const name of ['knolo_kar_evaluate', 'knolo_kar_verify']) {
+    const invoke = handlers.get(name);
+    const args = { mountId: 'support', proposition: 'test', plan };
+    if (name === 'knolo_kar_verify') args.result = {};
+    assert.match(textOf(await invoke(args)), /^IMAGE_UNAVAILABLE: /);
+    assert.equal(
+      textOf(await invoke({ ...args, plan: over })),
+      'QUERY_INVALID: KAR plan exceeds 65536 UTF-8 bytes.'
+    );
+  }
+  assert.equal(service.readAuthorizedMount.mock.callCount(), 2);
+  assert.equal(service.writeEvidenceReceipt.mock.callCount(), 0);
+  assert.equal(copies, 0);
+});
+
 test('oversized plans and a blocked audit directory return no result', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-fail-'));
   const workspace = await buildKarWorkspace(root, ['support']);

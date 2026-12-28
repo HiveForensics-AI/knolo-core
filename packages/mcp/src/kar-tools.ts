@@ -115,7 +115,7 @@ function assertPlanSize(plan: unknown): void {
       'KAR plan must be a JSON object.'
     );
   }
-  if (new TextEncoder().encode(encoded).length > MAX_KAR_PLAN_BYTES) {
+  if (Buffer.byteLength(encoded, 'utf8') > MAX_KAR_PLAN_BYTES) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `KAR plan exceeds ${MAX_KAR_PLAN_BYTES} UTF-8 bytes.`

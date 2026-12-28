@@ -256,7 +256,9 @@ exits before MCP starts. A call for a mount that has no `kar` block fails
 closed when the three tools are enabled by another mount.
 
 `knolo_kar_evaluate` takes `mountId`, `proposition`, and an inline `plan`
-object of at most 65536 UTF-8 bytes. `SATISFIED` means evidence requirements
+object of at most 65536 UTF-8 bytes. Both KAR tools count the bytes in
+`JSON.stringify(plan)`, including quotes and escape sequences.
+`SATISFIED` means evidence requirements
 were met. It does not mean a claim is proven.
 `UNSATISFIED_EVIDENCE_REQUIREMENTS` is a completed evaluation. The plan is
 parsed by the KAR plan parser. Domain Pack template names are not accepted.
