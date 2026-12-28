@@ -15,6 +15,35 @@ node packages/box/bin/knolo-box.mjs mcp
 
 `mcp` spawns `knolo-mcp --config <output>/knolo-mcp.json` with stdio inherited. The parent does not write to stdout. Logs stay on stderr. A changed image, or a changed `knolo-mcp.json`, is checked on the next tool call. When the file matches the pin in `knolo-mcp.json`, that call serves the new image, `knolo_verify` is valid, and the `knolo_status` `stateRoot` matches `knolo-box status`. A scope removed from that config is no longer served, even when its old image file is still on disk. A file that does not match the pin returns `IMAGE_INVALID` and no hits. An unchanged file stays loaded.
 
+## Preview a build
+
+When a source seems to be missing, preview an explicit build before replacing
+the installed images. From a built checkout, run
+
+```bash
+node packages/box/bin/knolo-box.mjs plan --config box.config.json
+```
+
+`plan` prints the same JSON array that `planBox(config)` returns. It covers all
+four scopes, including those without an image. Each entry has an `id`, a
+`chunks` count, an `action` and counts of paths skipped for `missing-root`,
+`too-large` or `unreadable-image`. The report omits paths and source text.
+
+| Action    | What the next manual build would do                                              |
+| --------- | -------------------------------------------------------------------------------- |
+| `build`   | Create an image for newly indexed text.                                          |
+| `reuse`   | Keep the existing image and pin.                                                 |
+| `rebuild` | Replace the image because its source fingerprint changed.                        |
+| `repair`  | Recreate a missing or damaged image with unchanged sources.                      |
+| `unpin`   | Drop a now-empty scope from pins and mounts. Old image bytes can remain on disk. |
+| `empty`   | Leave an empty scope without a pin.                                              |
+
+The preview reads the same sources and applies the same source checks as
+`build`. It creates no files, even with `autoRebuild` enabled. A successful
+preview exits 0 even if work is pending. Source checks can fail with exit 1.
+The preview takes no lock and tests neither image creation nor output
+permissions. A subsequent build checks everything again under the writer lock.
+
 ## What gets indexed
 
 The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`. A relative path in a config file is resolved against the directory that holds the file, so `build`, `watch`, and the MCP `ensure-fresh` hook read the same roots from any working directory.
