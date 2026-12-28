@@ -57,6 +57,20 @@ _ROOT_FIELDS = (
     "decisionRoot",
     "karRoot",
 )
+_ENVELOPE_FIELDS = [
+    "api",
+    "certificate",
+    "code",
+    "experimental",
+    "frontiers",
+    "image",
+    "plan",
+    "proposition",
+    "selectedEvidence",
+    "status",
+    "version",
+    "witnesses",
+]
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
 
@@ -224,7 +238,11 @@ def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Sess
         raise KarRunError("KAR_PLAN_INVALID", str(error)) from error
     sidecar_value = _validate_sidecar(sidecar)
     rows: list[_ObjectRow] = []
+    seen_ids: set[str] = set()
     for obj in mounted.objects:
+        if obj.id in seen_ids:
+            raise KarRunError("KAR_IMAGE_REJECTED", "The mounted image contains duplicate object IDs.")
+        seen_ids.add(obj.id)
         try:
             meta = _value_to_json(obj.meta)
         except KarRunError:
@@ -441,15 +459,23 @@ def _compare_claim(actual: KarEvaluation, claimed_json: str, proposition: str) -
             _mismatch_reason(actual_certificate, claimed),
             actual.status,
         )
-    if claimed_value.as_object() is None or claimed_value.get("certificate") is None:
+    claimed_obj = claimed_value.as_object()
+    if claimed_obj is None or claimed_value.get("certificate") is None:
         return KarVerification(True, "VERIFIED", "", actual.status)
+    if not only_keys(claimed_obj, _ENVELOPE_FIELDS):
+        return _mismatch(actual, "unexpected evaluation envelope field")
+    api = claimed_value.get("api")
+    if api is not None and api != (actual_value.get("api") or Json.null()):
+        return _mismatch(actual, "api mismatch")
+    version = claimed_value.get("version")
+    if version is not None and version != (actual_value.get("version") or Json.null()):
+        return _mismatch(actual, "version mismatch")
     flag = claimed_value.get("experimental")
     if flag is not None and flag != Json.bool(True):
         return _mismatch(actual, "experimental flag mismatch")
     proposition_json = claimed_value.get("proposition")
-    if proposition_json is not None and proposition_json.as_str() not in (None, proposition):
-        if proposition_json.kind == "string" and proposition_json.as_str() != proposition:
-            return _mismatch(actual, "proposition mismatch")
+    if proposition_json is not None and proposition_json != Json.string(proposition):
+        return _mismatch(actual, "proposition mismatch")
     for field, reason in (
         ("plan", "plan mismatch"),
         ("image", "image identity mismatch"),
@@ -476,9 +502,19 @@ def _mismatch(actual: KarEvaluation, reason: str) -> KarVerification:
 
 
 def _certificate_of(value: Json) -> Json | None:
+    if value.as_object() is None:
+        return None
     certificate = value.get("certificate")
-    if certificate is not None and certificate.as_object() is not None:
-        return _certificate_of(certificate)
+    if certificate is not None:
+        if certificate.as_object() is None:
+            return None
+        return _raw_certificate_of(certificate)
+    return _raw_certificate_of(value)
+
+
+def _raw_certificate_of(value: Json) -> Json | None:
+    if value.as_object() is None or value.get("certificate") is not None:
+        return None
     version = value.get("version")
     status = value.get("status")
     if version is None or version.as_str() != KAR_VERSION or status is None or status.as_str() not in _STATUSES:
