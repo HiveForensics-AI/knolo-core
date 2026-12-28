@@ -2952,6 +2952,21 @@ test('query receipts can be explained and verified', () => {
   assert.match(explained, /"verified": true/);
 });
 
+
+test('skill check names a skill directory that has no SKILL.md', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-skill-md-'));
+  mkdirSync(path.join(cwd, 'empty'));
+  writeFileSync(path.join(cwd, 'a.txt'), 'x', 'utf8');
+  assert.throws(
+    () => runCli(['skill', 'check', './empty'], cwd),
+    /SKILL_PACK: no SKILL\.md in .*empty\./
+  );
+  assert.throws(
+    () => runCli(['skill', 'check', './a.txt'], cwd),
+    /SKILL_PACK: no SKILL\.md in .*a\.txt\./
+  );
+});
+
 test('add updates existing source path', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-'));
   runCli(['init'], cwd);
