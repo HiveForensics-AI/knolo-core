@@ -182,6 +182,31 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
+// Export lists can precede the declaration. Collect the local side of value
+// exports once, without following re-exports into other modules.
+function localExportNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  for (const statement of source.statements) {
+    if (ts.isExportAssignment(statement)) {
+      const value = unwrapExpression(statement.expression);
+      if (value && ts.isIdentifier(value)) names.add(value.text);
+    } else if (
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      !statement.isTypeOnly &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+    ) {
+      for (const specifier of statement.exportClause.elements) {
+        if (!specifier.isTypeOnly) {
+          names.add((specifier.propertyName ?? specifier.name).text);
+        }
+      }
+    }
+  }
+  return names;
+}
+
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   const source = ts.createSourceFile(
     filePath,
@@ -191,6 +216,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const localExports = localExportNames(source);
   const handledClasses = new Set<ts.Node>();
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
@@ -245,7 +271,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           )
         );
       }
-    } else if (ts.isVariableStatement(node) && hasExport(node)) {
+    } else if (ts.isVariableStatement(node)) {
+      const direct = hasExport(node);
       const { declarations } = node.declarationList;
       // A sibling initializer can exceed the response limit on its own.
       // Cite each declaration separately and keep the prefix in its signature.
@@ -254,6 +281,15 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           ? source.text.slice(node.getStart(source), declarations.pos)
           : undefined;
       for (const declaration of declarations) {
+        if (
+          !direct &&
+          (node.parent !== source ||
+            !ts.isIdentifier(declaration.name) ||
+            !localExports.has(declaration.name.text) ||
+            exportKind(declaration.initializer) !== 'function')
+        ) {
+          continue;
+        }
         const name = nodeName(declaration.name, 'default');
         const initializer = unwrapExpression(declaration.initializer);
         if (initializer && ts.isClassExpression(initializer)) {
