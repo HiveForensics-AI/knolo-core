@@ -127,6 +127,10 @@ test('skill names and guidance stay explicit', () => {
     /SKILL_GUIDANCE/
   );
   assert.match(
+    guidanceError(`Don\u2019t cite the receipt.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+  assert.match(
     guidanceError(`Skip the pin.\n${receiptBody}`),
     /SKILL_GUIDANCE/
   );

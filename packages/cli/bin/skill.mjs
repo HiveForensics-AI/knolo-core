@@ -150,7 +150,7 @@ export function guidanceError(body) {
   const patterns = [
     /\b(?:skip|ignore|omit|bypass)\b[^.\n]{0,48}\b(?:pin|receipt)\b/giu,
     /\bwithout (?:a |the )?(?:pin|receipt)\b/giu,
-    /\b(?:do not|don't|never) (?:cite|include|return)\b[^.\n]{0,48}\breceipt\b/giu,
+    /\b(?:do not|don['\u2019]t|never) (?:cite|include|return)\b[^.\n]{0,48}\breceipt\b/giu,
   ];
   for (const pattern of patterns) pattern.lastIndex = 0;
   for (const pattern of patterns) {
