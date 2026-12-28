@@ -7,6 +7,7 @@ import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { it } from '../../../scripts/symlink-support.mjs';
 import { fileURLToPath } from 'node:url';
 
 let networkCalls = 0;
@@ -154,7 +155,7 @@ test('a flipped pack byte returns no chunk text', async () => {
   assert.equal(JSON.stringify(result).includes('kept local note'), false);
 });
 
-test('a symlink outside the root is refused', async () => {
+it('a symlink outside the root is refused', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
   await writeFile(
