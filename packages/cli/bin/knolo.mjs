@@ -35,6 +35,7 @@ import {
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
+import { asciidocToText, isAsciidocPath } from './asciidoc.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -46,7 +47,15 @@ const DEFAULT_CONFIG = {
   output: { path: './dist/knowledge.knolo' },
   query: { topK: 5 },
 };
-const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
+const SUPPORTED_EXTENSIONS = new Set([
+  '.md',
+  '.txt',
+  '.json',
+  '.adoc',
+  '.asciidoc',
+  '.asc',
+]);
+const SUPPORTED_EXTENSIONS_TEXT = '.md, .txt, .json, .adoc, .asciidoc, .asc';
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -462,7 +471,7 @@ Example:
   knolo icp init ./icp-knowledge-canister`,
     'build-pack': `Usage: knolo icp build-pack <docsDir> --out <file>
 
-Build a lexical-only .knolo pack from markdown, text, or JSON docs.
+Build a lexical-only .knolo pack from markdown, text, JSON, or AsciiDoc docs.
 
 Examples:
   knolo icp build-pack ./knowledge --out ./dist/knowledge.knolo
@@ -804,7 +813,9 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError(
+      'No supported files found (' + SUPPORTED_EXTENSIONS_TEXT + ').'
+    );
 
   const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
@@ -836,7 +847,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (stats.isFile()) {
     if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
       throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .txt, or .json.`
+        `Unsupported file type for ${inputPath}. Expected .md, .txt, .json, .adoc, .asciidoc, or .asc.`
       );
     }
     return [{ sourceName, absolutePath: resolved }];
@@ -863,7 +874,10 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    let text = readFileSync(file.absolutePath, 'utf8');
+    // An AsciiDoc file that holds only comments or attribute switches
+    // converts to nothing, so it is skipped like any other empty file.
+    if (isAsciidocPath(file.absolutePath)) text = asciidocToText(text);
     if (!text.trim()) {
       skipped.push(rel);
       continue;
@@ -877,7 +891,7 @@ function buildDocsFromFiles(files, rootDir) {
   }
   if (docs.length === 0) {
     throw createError(
-      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, .json, or AsciiDoc file.`
     );
   }
   return { docs, skipped };
@@ -918,7 +932,9 @@ async function cmdIcpBuildPack(core, args) {
   const resolvedInput = path.resolve(process.cwd(), docsDir);
   const files = await collectNamedFiles('docs', docsDir);
   if (!files.length)
-    throw createError('No supported files found (.md, .txt, .json).');
+    throw createError(
+      'No supported files found (' + SUPPORTED_EXTENSIONS_TEXT + ').'
+    );
 
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
