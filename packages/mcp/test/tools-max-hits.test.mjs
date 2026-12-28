@@ -14,6 +14,30 @@ function fakeServer() {
   };
 }
 
+test('knolo_search skips cancelled work before and after preparation', async () => {
+  const server = fakeServer();
+  const calls = [];
+  const controller = new AbortController();
+  registerKnoloTools(server, {
+    service: {
+      hasKiteMount: () => false,
+      search: () => calls.push('search'),
+    },
+    agentId: 'mcp',
+    maxHits: 2,
+    graphs: new Map(),
+    beforeRead: async () => {
+      calls.push('prepare');
+      controller.abort();
+    },
+  });
+  const search = server.tools.get('knolo_search');
+  const ctx = { mcpReq: { signal: controller.signal } };
+  await search({ query: 'refunds' }, ctx);
+  await search({ query: 'monthly' }, ctx);
+  assert.deepEqual(calls, ['prepare']);
+});
+
 test('registerKnoloTools validates maxHits and enforces maxHits when knolo_search omits limit or passes null', async () => {
   const seenLimits = [];
   const fakeService = {
