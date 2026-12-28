@@ -101,10 +101,12 @@ function createSession(api, flags) {
 }
 
 function inputFrom(flags) {
+  const image = readBoundedChecked(
+    required(flags.image, '--image'),
+    KAR_CLI_MAX_IMAGE_BYTES
+  );
   const input = {
-    image: new Uint8Array(
-      readBounded(required(flags.image, '--image'), KAR_CLI_MAX_IMAGE_BYTES)
-    ),
+    image: new Uint8Array(image),
     contract: readJson(required(flags.contract, '--contract')),
     rules: readJson(required(flags.rules, '--rules')),
   };
@@ -124,8 +126,19 @@ function optionsFrom(flags) {
 
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+function readBoundedChecked(file, maxBytes) {
+  try {
+    return readBounded(file, maxBytes);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`KITE_INPUT_MISSING: ${file} is missing.`);
+    }
+    throw error;
+  }
+}
+
 function readJson(file) {
-  const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
+  const bytes = readBoundedChecked(file, KAR_CLI_MAX_TEXT_BYTES);
   let text;
   try {
     text = FATAL_UTF8_DECODER.decode(bytes);
