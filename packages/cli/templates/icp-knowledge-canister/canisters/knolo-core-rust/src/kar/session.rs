@@ -174,7 +174,7 @@ pub fn verify_kar_dossier_v5(
                 ok: false,
                 code: "KAR_RESULT_MISMATCH".into(),
                 reason: error,
-                status: Some(actual.status_statement.clone()),
+                status: Some(status_of(&actual)),
             }
         }
     };
@@ -278,7 +278,14 @@ fn open_session(
     })?;
     let sidecar_value = validate_sidecar(&sidecar)?;
     let mut rows = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
     for object in &mounted.objects {
+        if !seen_ids.insert(object.id.as_str()) {
+            return Err(KarRunError {
+                code: "KAR_IMAGE_REJECTED".into(),
+                message: format!("duplicate V5 object id {}", object.id),
+            });
+        }
         let text = decode_object_text(&object.bytes);
         let meta = cbor_to_json(&object.meta).map_err(|error| KarRunError {
             code: "KAR_IMAGE_REJECTED".into(),
@@ -610,13 +617,44 @@ fn compare_claim(actual: &KarEvaluation, claimed_json: &str, proposition: &str) 
         };
     }
     let actual_value = parse_json(&actual.json).expect("evaluation JSON");
+    const ENVELOPE_KEYS: &[&str] = &[
+        "api",
+        "certificate",
+        "code",
+        "experimental",
+        "frontiers",
+        "image",
+        "plan",
+        "proposition",
+        "selectedEvidence",
+        "status",
+        "version",
+        "witnesses",
+    ];
+    if let Some(pairs) = envelope.as_object() {
+        for (key, _) in pairs {
+            if !ENVELOPE_KEYS.contains(&key.as_str()) {
+                return mismatch(actual, "unexpected envelope field");
+            }
+        }
+    }
+    if let Some(api) = envelope.get("api") {
+        if api != actual_value.get("api").unwrap_or(&Json::Null) {
+            return mismatch(actual, "api mismatch");
+        }
+    }
+    if let Some(version) = envelope.get("version") {
+        if version != actual_value.get("version").unwrap_or(&Json::Null) {
+            return mismatch(actual, "version mismatch");
+        }
+    }
     if let Some(flag) = envelope.get("experimental") {
         if flag != &Json::Bool(true) {
             return mismatch(actual, "experimental flag mismatch");
         }
     }
-    if let Some(Json::String(value)) = envelope.get("proposition") {
-        if value != proposition {
+    if let Some(value) = envelope.get("proposition") {
+        if value != &Json::String(proposition.to_string()) {
             return mismatch(actual, "proposition mismatch");
         }
     }
@@ -665,25 +703,30 @@ fn claimed_json_object(value: &Json) -> Option<&Json> {
 }
 
 fn certificate_of(input: &Json) -> Option<&Json> {
-    if input.get("certificate").and_then(Json::as_object).is_some() {
-        return certificate_of(input.get("certificate")?);
-    }
-    if input.get("version").and_then(Json::as_str) != Some(KAR_VERSION) {
+    let target = if let Some(inner) = input.get("certificate") {
+        if inner.as_object().is_none() || inner.get("certificate").is_some() {
+            return None;
+        }
+        inner
+    } else {
+        input
+    };
+    if target.get("version").and_then(Json::as_str) != Some(KAR_VERSION) {
         return None;
     }
-    let status = input.get("status").and_then(Json::as_str)?;
+    let status = target.get("status").and_then(Json::as_str)?;
     if !STATUSES.contains(&status) {
         return None;
     }
-    string_array(input.get("evidenceIds")?)?;
-    if !matches!(input.get("choices")?, Json::Array(_))
-        || !matches!(input.get("witnesses")?, Json::Array(_))
+    string_array(target.get("evidenceIds")?)?;
+    if !matches!(target.get("choices")?, Json::Array(_))
+        || !matches!(target.get("witnesses")?, Json::Array(_))
     {
         return None;
     }
-    let frontiers = input.get("frontiers")?;
-    let decision = input.get("decision")?;
-    let roots = input.get("roots")?;
+    let frontiers = target.get("frontiers")?;
+    let decision = target.get("decision")?;
+    let roots = target.get("roots")?;
     for frontier in FRONTIERS {
         string_array(frontiers.get(frontier)?)?;
     }
@@ -696,7 +739,7 @@ fn certificate_of(input: &Json) -> Option<&Json> {
             return None;
         }
     }
-    Some(input)
+    Some(target)
 }
 
 fn string_array(value: &Json) -> Option<()> {

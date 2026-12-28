@@ -185,6 +185,36 @@ fn public_kar_v1_vectors_match() {
             left.get("id").and_then(Json::as_str).unwrap_or("")
         );
     }
+
+    // Forged KAR evaluation envelopes must fail closed.
+    let cert_json = &dossier.certificate_json;
+    let non_string_prop = format!(r#"{{"certificate":{cert_json},"proposition":null}}"#);
+    assert!(!verify_kar_v5(&image, &sidecar, &proposition, &plan, &non_string_prop).ok);
+    let num_prop = format!(r#"{{"certificate":{cert_json},"proposition":123}}"#);
+    assert!(!verify_kar_v5(&image, &sidecar, &proposition, &plan, &num_prop).ok);
+    let forged_api = format!(r#"{{"certificate":{cert_json},"api":"production"}}"#);
+    assert!(!verify_kar_v5(&image, &sidecar, &proposition, &plan, &forged_api).ok);
+    let extra_field = format!(r#"{{"certificate":{cert_json},"claimProven":true}}"#);
+    assert!(!verify_kar_v5(&image, &sidecar, &proposition, &plan, &extra_field).ok);
+    let nested_cert = format!(
+        r#"{{"certificate":{{"certificate":{cert_json},"status":"UNSATISFIED_EVIDENCE_REQUIREMENTS"}}}}"#
+    );
+    let nested_res = verify_kar_v5(&image, &sidecar, &proposition, &plan, &nested_cert);
+    assert!(!nested_res.ok);
+    assert_eq!(nested_res.code, "KAR_RESULT_INVALID");
+
+    let bad_manifest = verify_kar_dossier_v5(
+        &image,
+        &sidecar,
+        &proposition,
+        &plan,
+        "{",
+        &dossier.certificate_json,
+        &dossier.evaluation_json,
+        None,
+    );
+    assert!(!bad_manifest.ok);
+    assert_eq!(bad_manifest.status.as_deref(), Some(evaluation.status.as_str()));
 }
 
 fn decode_hex(text: &str) -> Vec<u8> {
