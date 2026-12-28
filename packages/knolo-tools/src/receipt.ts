@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 import {
   verifyKnoloReceiptBundleV1,
@@ -156,8 +157,11 @@ function isExoticObject(value: object): boolean {
     value instanceof Set ||
     value instanceof Error ||
     ArrayBuffer.isView(value) ||
-    isArrayBuffer(value) ||
-    isSharedArrayBuffer(value)
+    // Keep prototype-only matches; the native check catches cross-realm buffers.
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' &&
+      value instanceof SharedArrayBuffer) ||
+    types.isAnyArrayBuffer(value)
   );
 }
 
