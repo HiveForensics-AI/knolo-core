@@ -69,3 +69,16 @@ test('does not treat indented code before a thematic break as a heading', () => 
     assert.match(result.stderr, /missing anchor #overview/);
   }
 });
+
+test('slugifies multiline Setext headings with inline Markdown', () => {
+  const result = audit(
+    [
+      'An **emphasized** title',
+      'with `code`',
+      '=======================',
+      '',
+      '[Jump](#an-emphasized-title-with-code)',
+    ].join('\n')
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
