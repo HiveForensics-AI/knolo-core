@@ -2753,6 +2753,23 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(topLevel.hits.length, 1);
   assert.equal(topLevel.hits[0].source, 'policy.md');
 
+  // V5 uses the EQL LIMIT even when a V4 default would be invalid.
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [],
+      output: { path: './knowledge.knolo' },
+      query: { topK: 0 },
+    })
+  );
+  const configured = JSON.parse(runCli(['query', expression, '--json'], cwd));
+  assert.equal(configured.resultRoot, topLevel.resultRoot);
+  assert.throws(
+    () => runCli(['query', expression, '--k', '0'], cwd),
+    /V5 queries use EQL LIMIT/
+  );
+
   const receiptPath = path.join(cwd, 'query-result.json');
   const v5Command = JSON.parse(
     runCli(
@@ -2927,6 +2944,25 @@ test('query rejects missing flag values before using the default pack', (t) => {
     }
   }
   assert.equal(existsSync(path.join(cwd, '--json')), false);
+});
+
+test('query still validates the configured topK for V4 packs', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v4-topk-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  const file = path.join(cwd, 'knolo.config.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...config, query: { topK: 0 } }));
+
+  assert.throws(
+    () => runCli(['query', 'hello'], cwd),
+    /--k must be a positive integer/
+  );
+  const result = JSON.parse(
+    runCli(['query', 'hello', '--k', '1', '--json'], cwd)
+  );
+  assert.equal(result.topK, 1);
 });
 
 test('query returns hit from sample doc', () => {

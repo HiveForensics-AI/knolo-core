@@ -1121,11 +1121,6 @@ async function cmdQuery(core, args) {
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
     );
 
-  const topK =
-    opts.k !== undefined ? Number(opts.k) : (config.query?.topK ?? 5);
-  if (!Number.isInteger(topK) || topK <= 0)
-    throw createError('--k must be a positive integer.');
-
   const packBuffer = readFileSync(packPath);
   const bytes = Uint8Array.from(packBuffer);
   if (core.isKnowledgeImageV5?.(bytes)) {
@@ -1135,6 +1130,12 @@ async function cmdQuery(core, args) {
       );
     return await cmdQueryV5(core, bytes, packPath, question, opts);
   }
+
+  const topK =
+    opts.k !== undefined ? Number(opts.k) : (config.query?.topK ?? 5);
+  if (!Number.isInteger(topK) || topK <= 0)
+    throw createError('--k must be a positive integer.');
+
   const kb = await mountPackFromBytes(core, bytes);
   const receiptResult =
     opts.receipt && core.queryWithReceipt
