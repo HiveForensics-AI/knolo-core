@@ -36,12 +36,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json | --stdin> --pack <image | publisher/slug@version>
+       knolo receipt cite <bundle.json | --stdin> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+With --stdin, verify and cite read one UTF-8 JSON bundle from a pipe or redirect (32 MiB max).
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,21 +348,52 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
-async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
-  const bundlePath = positional[0];
-  if (!bundlePath || positional.length !== 1 || !flags.pack)
+function bundleArgs(args) {
+  const { positional, flags } = parseFlags(args, { allowStdin: true });
+  if (flags.stdin && positional.length) {
+    throw new Error('Choose only one receipt input, a file or --stdin.');
+  }
+  if (
+    !flags.pack ||
+    (!flags.stdin && (positional.length !== 1 || !positional[0]))
+  ) {
     throw new Error(usage());
+  }
+  return { flags, bundlePath: positional[0] };
+}
+
+async function readStdinBundle(input = process.stdin) {
+  if (input.isTTY)
+    throw new Error('Pipe a receipt bundle or redirect a file to --stdin.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of input) {
+    size += Buffer.byteLength(chunk);
+    if (size > MAX_JSON_BYTES) {
+      throw new Error(
+        `Receipt bundle is larger than ${MAX_JSON_BYTES} bytes: stdin`
+      );
+    }
+    if (chunk.length)
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  if (!size) throw new Error('Receipt bundle on stdin is empty.');
+  // Decode once, even when a code point crosses chunks. Cite needs the exact input bytes.
+  const raw = Buffer.concat(chunks, size);
+  return { raw, bundle: parseJsonBytes(raw, 'Receipt bundle', 'stdin') };
+}
+
+async function verifyBundle(args, options) {
+  const { flags, bundlePath } = bundleArgs(args);
   if (/^https?:\/\//i.test(flags.pack)) {
     throw new Error('Receipt verify does not contact a registry.');
   }
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
-  const bundle = await readJson(
-    path.resolve(cwd, bundlePath),
-    'Receipt bundle'
-  );
+  const bundle = flags.stdin
+    ? (await readStdinBundle(options.input)).bundle
+    : await readJson(path.resolve(cwd, bundlePath), 'Receipt bundle');
   const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
     cwd,
     homeDir,
@@ -372,19 +404,7 @@ async function verifyBundle(args, options) {
   return report;
 }
 
-async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
-  const bundlePath = positional[0];
-  if (!bundlePath || positional.length !== 1 || !flags.pack) {
-    throw new Error(usage());
-  }
-  if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt cite does not contact a registry.');
-  }
-  const cwd = options.cwd ?? process.cwd();
-  const homeDir = options.homeDir ?? homedir();
-  const core = requiredCore(options.core);
-  const absolute = path.resolve(cwd, bundlePath);
+async function readCiteFile(absolute) {
   let raw;
   try {
     raw = await readFile(absolute);
@@ -402,6 +422,20 @@ async function citeBundle(args, options) {
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
+  return { raw, bundle };
+}
+
+async function citeBundle(args, options) {
+  const { flags, bundlePath } = bundleArgs(args);
+  if (/^https?:\/\//i.test(flags.pack)) {
+    throw new Error('Receipt cite does not contact a registry.');
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const { raw, bundle } = flags.stdin
+    ? await readStdinBundle(options.input)
+    : await readCiteFile(path.resolve(cwd, bundlePath));
   const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
     cwd,
     homeDir,
@@ -623,6 +657,10 @@ async function readJson(filePath, label) {
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  return parseJsonBytes(bytes, label, filePath);
+}
+
+function parseJsonBytes(bytes, label, filePath) {
   const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
@@ -709,11 +747,16 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, { allowStdin = false } = {}) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (allowStdin && arg === '--stdin') {
+      if (flags.stdin) throw new Error('Specify --stdin only once.');
+      flags.stdin = true;
+      continue;
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
