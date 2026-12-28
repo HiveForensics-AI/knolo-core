@@ -101,6 +101,9 @@ export function decodeFrontCodedPage(
     if (compareBytes(previous, current) >= 0) {
       throw new Error('VQF lexicon page terms are not strictly sorted.');
     }
+    if (shared !== sharedPrefixLength(previous, current)) {
+      throw new Error('Non-canonical VQF lexicon shared prefix.');
+    }
     terms.push(decodeString(current));
     previous = current;
   }
@@ -178,10 +181,21 @@ export function lookupLexiconTerm(
 ): number | undefined {
   if (encoded.directory.length === 0) return undefined;
   const maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
+  checkBufferLimit(maxBytes);
   const termBytes = encodeString(term, maxBytes);
   const pageIndex = lookupLexiconPage(encoded.directory, termBytes);
   if (pageIndex < 0) return undefined;
   const entry = encoded.directory[pageIndex];
+  if (
+    !Number.isSafeInteger(entry.offset) ||
+    !Number.isSafeInteger(entry.length) ||
+    entry.offset < 0 ||
+    entry.length <= 0 ||
+    entry.offset > encoded.pages.length ||
+    entry.length > encoded.pages.length - entry.offset
+  ) {
+    throw new RangeError('VQF lexicon page directory entry is out of bounds.');
+  }
   const page = decodeFrontCodedPage(
     encoded.pages.subarray(entry.offset, entry.offset + entry.length),
     { pageSize: encoded.pageSize, maxBytes }
