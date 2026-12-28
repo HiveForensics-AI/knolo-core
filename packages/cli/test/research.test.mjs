@@ -712,3 +712,91 @@ test('research package reports unknown options before value checks and enforces 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('research verify fails closed when composition omits a v5-image cite member', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-no-cite-'));
+  try {
+    const cited = createKnowledgeImageV5({
+      actor: 'knolo-research',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('Alpha inspection of the valve passed on Monday.\n'),
+          meta: { source: 'notes.md' },
+        },
+      ],
+    });
+    writeFileSync(path.join(dir, 'cite.knolo'), cited.bytes);
+    const session = await createCortexSession({ image: cited.bytes });
+    const trace = await askCortex(session, {
+      question: 'valve inspection',
+      mode: 'find_relevant',
+    });
+    const forgedTrace = {
+      ...trace,
+      answer: { ...trace.answer, text: 'invented answer' },
+    };
+    const aliasedComp = createCompositionRecord({
+      host: { kind: 'none' },
+      availability: 'digest',
+      members: [
+        {
+          alias: 'other',
+          kind: 'v5-image',
+          stateRoot: cited.stateRoot,
+          objectRoot: cited.commit.objectRoot,
+          commitDigest: cited.commitDigest,
+          sha256: `sha256-${createHash('sha256').update(cited.bytes).digest('hex')}`,
+        },
+      ],
+    });
+    const pack = createKnowledgeImageV5({
+      actor: 'knolo-research',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'metadata',
+          bytes: Buffer.from('What did the inspection find?'),
+          meta: { role: 'research-pack', agent: 'reviewer' },
+        },
+        {
+          kind: 'metadata',
+          bytes: Buffer.from(JSON.stringify(aliasedComp.record)),
+          meta: {
+            role: 'composition',
+            compositionRoot: aliasedComp.record.compositionRoot,
+            citedStateRoot: cited.stateRoot,
+            traceRoot: trace.receipt.traceRoot,
+          },
+        },
+        {
+          kind: 'metadata',
+          bytes: Buffer.from(JSON.stringify(forgedTrace)),
+          meta: {
+            role: 'cortex-trace',
+            traceRoot: trace.receipt.traceRoot,
+            citedStateRoot: cited.stateRoot,
+          },
+        },
+      ],
+    });
+    writeFileSync(path.join(dir, 'aliased.knolo'), pack.bytes);
+    const verified = run(
+      [
+        'research',
+        'verify',
+        'aliased.knolo',
+        '--cited',
+        'cite.knolo',
+        '--require-material',
+        '--json',
+      ],
+      dir
+    );
+    assert.equal(verified.status, 1);
+    assert.match(verified.stderr, /COMPOSITION_INVALID/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
