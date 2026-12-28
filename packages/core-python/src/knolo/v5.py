@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import math
 import os
 import struct
 from collections import Counter
+from collections.abc import Iterator
 from functools import cmp_to_key
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -214,33 +217,51 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     return plan
 
 
+def _matching_objects(
+    objects: tuple[KnowledgeObjectV5, ...],
+    plan: dict[str, Any],
+) -> Iterator[KnowledgeObjectV5]:
+    terms = plan["search"].split(" ") if plan["search"] is not None else ()
+    for obj in objects:
+        if plan["kind"] is not None and obj.kind != plan["kind"]:
+            continue
+        if any(not _matches_filter(obj, item) for item in plan["filters"]):
+            continue
+        if terms:
+            text = _normalize_query_text(obj.bytes.decode("utf-8", errors="replace"))
+            if not all(term in text for term in terms):
+                continue
+        yield obj
+
+
 def _query_eql(
     image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
     expression: str,
 ) -> KnowledgeQueryResultV5:
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     plan = parse_knowledge_query_v5(expression)
-    matched: list[tuple[KnowledgeObjectV5, tuple[str, ...]]] = []
-    for obj in mounted.objects:
-        if plan["kind"] is not None and obj.kind != plan["kind"]:
-            continue
-        if any(not _matches_filter(obj, item) for item in plan["filters"]):
-            continue
-        if plan["search"] is not None:
-            text = _normalize_query_text(obj.bytes.decode("utf-8", errors="replace"))
-            if not all(term in text for term in plan["search"].split(" ")):
-                continue
-        joined = _resolve_joins(mounted.objects, obj, plan.get("joins", []))
-        if joined is None:
-            continue
-        matched.append((obj, tuple(joined)))
-
-    matched.sort(key=cmp_to_key(lambda left, right: _compare_query_objects(left[0], right[0], plan.get("orderBy"))))
-    selected = matched[: plan["limit"]]
-    hits = tuple(
-        KnowledgeQueryHitV5(obj.id, obj.kind, joined)
-        for obj, joined in selected
-    )
+    matches = _matching_objects(mounted.objects, plan)
+    if "joins" not in plan and "orderBy" not in plan:
+        # Storage order can differ from ID order. Scan all matches, but retain
+        # only the smallest LIMIT IDs, keeping input order for ties.
+        # V5 IDs are ASCII. If even the entire image fits, skip heap bookkeeping.
+        limit = plan["limit"]
+        if limit >= len(mounted.objects):
+            smallest = sorted(matches, key=attrgetter("id"))
+        else:
+            smallest = heapq.nsmallest(limit, matches, key=attrgetter("id"))
+        hits = tuple(KnowledgeQueryHitV5(obj.id, obj.kind) for obj in smallest)
+    else:
+        matched: list[tuple[KnowledgeObjectV5, tuple[str, ...]]] = []
+        for obj in matches:
+            joined = _resolve_joins(mounted.objects, obj, plan.get("joins", []))
+            if joined is not None:
+                matched.append((obj, tuple(joined)))
+        matched.sort(key=cmp_to_key(lambda left, right: _compare_query_objects(left[0], right[0], plan.get("orderBy"))))
+        hits = tuple(
+            KnowledgeQueryHitV5(obj.id, obj.kind, joined)
+            for obj, joined in matched[: plan["limit"]]
+        )
     plan_root = _digest_domain("query-plan", _cbor_encode(plan))
     result_body: dict[str, Any] = {
         "stateRoot": mounted.state_root,
