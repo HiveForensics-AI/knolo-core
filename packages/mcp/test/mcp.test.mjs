@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import fs, {
   mkdir,
   mkdtemp,
   readFile,
@@ -14,6 +14,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1043,6 +1044,68 @@ test('oversized plans and a blocked audit directory return no result', async () 
     assert.equal(failed.structuredContent, undefined);
   } finally {
     await blocked.client.close();
+  }
+});
+
+test('refresh checks a shared image once without dropping either mount', async (t) => {
+  const { config, root, imagePath } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  config.mounts.push({ ...config.mounts[0], id: 'other' });
+  const configPath = path.join(root, 'knolo-mcp.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const { refresh, service } = await openKnoloMcp(configPath);
+  const original = fs.stat;
+  let checks = 0;
+  try {
+    fs.stat = (file, ...args) => {
+      if (file === imagePath) checks++;
+      return original(file, ...args);
+    };
+    syncBuiltinESMExports();
+    await refresh();
+    assert.equal(checks, 1);
+    await stampFile(imagePath, 5_000);
+    await refresh();
+    checks = 0;
+    await refresh();
+    assert.equal(checks, 1);
+    assert.deepEqual(
+      service.status({ agentId: 'mcp' }).map((row) => row.imageId),
+      ['support-policy', 'other']
+    );
+    await writeFile(imagePath, 'changed');
+    await assert.rejects(refresh(), { code: 'IMAGE_INVALID' });
+  } finally {
+    fs.stat = original;
+    syncBuiltinESMExports();
+  }
+});
+
+test('refresh retains conflicting stamps for two aliases of one path', async (t) => {
+  const { config, root, imagePath } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createImageRefresh } = await import('../dist/refresh.js');
+  const configPath = path.join(root, 'knolo-mcp.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const { size, mtimeNs } = await fs.stat(imagePath, { bigint: true });
+  const current = { path: imagePath, size, mtimeNs };
+  const stale = { ...current, mtimeNs: mtimeNs - 1n };
+  for (const stamps of [
+    [current, stale],
+    [stale, current],
+  ]) {
+    const refresh = await createImageRefresh({
+      configPath,
+      agentId: config.agentId,
+      service: { mountedFiles: () => stamps },
+      pluginConfig: config,
+      graphs: new Map(),
+      graphPaths: [],
+      loadConfig: async () => {
+        throw new Error('reloading inconsistent stamps');
+      },
+    });
+    await assert.rejects(refresh(), /reloading inconsistent stamps/);
   }
 });
 
