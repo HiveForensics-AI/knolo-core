@@ -3137,6 +3137,54 @@ test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   );
 });
 
+test('direct mode embeds inline YAML agent lists without splitting quoted text', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agent-lists-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'help', namespace: 'mobile', text: 'Restart.' }])
+  );
+  const agentPath = path.join(cwd, 'agents', 'help.yml');
+  const agent = [
+    'id: help',
+    'version: 1',
+    "systemPrompt: [\"Step 1, check #2\", 'It''s [ready]'] # use both lines",
+    'retrievalDefaults:',
+    '  namespace: [mobile, "通用", "123",]',
+    '  topK: 3',
+    'toolPolicy:',
+    '  mode: allow',
+    '  tools: []',
+  ].join('\n');
+  writeFileSync(agentPath, agent);
+  const args = ['docs.json', 'help.knolo', '--agents', './agents'];
+  runCli(args, cwd);
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const pack = await core.mountPack({
+    src: Uint8Array.from(readFileSync(path.join(cwd, 'help.knolo'))),
+  });
+  const saved = core.getAgent(pack, 'help');
+  assert.deepEqual(saved.systemPrompt, ['Step 1, check #2', "It's [ready]"]);
+  assert.deepEqual(saved.retrievalDefaults.namespace, [
+    'mobile',
+    '通用',
+    '123',
+  ]);
+  assert.deepEqual(saved.toolPolicy.tools, []);
+
+  // A plain number must still fail the same validation as in a block list.
+  writeFileSync(agentPath, agent.replace('"123"', '123'));
+  assert.throws(
+    () => runCli(args, cwd),
+    /namespace must be a non-empty string array/
+  );
+  writeFileSync(agentPath, agent.replace('mobile,', 'mobile,,'));
+  assert.throws(() => runCli(args, cwd), /Invalid YAML list/);
+});
+
 test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
   writeFileSync(
