@@ -224,6 +224,7 @@ function printRootHelp() {
 Usage:
   knolo <command> [options]
   knolo <input.json> [output.knolo] [--agents ./agents] [--embeddings embeddings.json --model-id model]
+  knolo <input.jsonl> [output.knolo] --jsonl  (one document per line, same options)
 
 Commands:
   init                    Initialize knolo.config.json and starter docs
@@ -2073,6 +2074,7 @@ function parseDirectModeArgs(args) {
     if (arg === '--embeddings') flags.embeddingsPath = args[++i];
     else if (arg === '--model-id') flags.modelId = args[++i];
     else if (arg === '--agents') flags.agentsDir = args[++i];
+    else if (arg === '--jsonl') flags.jsonl = true;
     else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg.startsWith('--')) throw createError(`Unknown flag: ${arg}`);
     else positional.push(arg);
@@ -2084,7 +2086,7 @@ async function runDirectMode(core, firstArg, restArgs) {
   const { positional, flags } = parseDirectModeArgs([firstArg, ...restArgs]);
   if (flags.help) {
     console.log(
-      'Usage: knolo <input.json> [output.knolo] [--agents ./agents] [--embeddings embeddings.json --model-id model]'
+      'Usage: knolo <input.json> [output.knolo] [--agents ./agents] [--embeddings embeddings.json --model-id model]\n       knolo <input.jsonl> [output.knolo] --jsonl  (one document per line, same options)'
     );
     return;
   }
@@ -2093,11 +2095,15 @@ async function runDirectMode(core, firstArg, restArgs) {
   const outFile = positional[1] || 'knowledge.knolo';
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
 
-  const docs = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
-  );
-  if (!Array.isArray(docs))
-    throw createError('Input JSON must be an array of docs.');
+  let docs;
+  if (flags.jsonl) {
+    const { readJsonLines } = await import('./json-lines.mjs');
+    docs = await readJsonLines(inFile);
+  } else {
+    docs = JSON.parse(readFileSync(path.resolve(process.cwd(), inFile), 'utf8'));
+    if (!Array.isArray(docs))
+      throw createError('Input JSON must be an array of docs.');
+  }
 
   const options = {};
   if (flags.embeddingsPath || flags.modelId) {

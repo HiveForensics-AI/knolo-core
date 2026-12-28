@@ -307,7 +307,32 @@ Indexes your configured content and outputs:
 dist/knowledge.knolo
 ```
 
-Artifact workflows:
+#### Build directly from JSON Lines
+
+Pass `--jsonl` after the input path to pack a local export without converting
+it into a JSON array. For example, save these two records in `tools.jsonl`.
+
+```jsonl
+{"id":"cables","text":"Store the spare cable here."}
+{"id":"bench","heading":"Workshop","namespace":"tools","text":"Find the caliper in drawer two."}
+```
+
+```bash
+knolo tools.jsonl tools.knolo --jsonl
+knolo query caliper --pack tools.knolo --json
+```
+
+Use one UTF-8 document object per line. Each needs a non-empty string `text`.
+Optional `id`, `heading` and `namespace` fields are strings. LF and CRLF both
+work, the final newline is optional, and the reader tolerates one leading
+UTF-8 BOM. Blank or malformed lines stop the build with a file and line number.
+
+Records keep their order, including for `--embeddings`. The reader consumes
+the file in chunks, while the pack builder still needs all documents in memory.
+The flag works with any filename, including `.ndjson`. Without it, direct mode
+still expects a JSON array. Directory builds still skip `.jsonl` and `.ndjson`.
+
+#### Artifact workflows
 
 ```bash
 knolo inspect dist/knowledge.knolo
