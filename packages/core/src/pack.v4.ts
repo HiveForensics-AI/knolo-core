@@ -126,6 +126,12 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
         !isOptionalNullableString(x.heading) ||
         !isOptionalNullableString(x.docId) ||
         !isOptionalNullableString(x.namespace) ||
+        !Number.isSafeInteger(x.id) ||
+        (x.id as number) < 0 ||
+        Object.is(x.id, -0) ||
+        (x.fieldedText !== undefined &&
+          x.fieldedText !== null &&
+          typeof x.fieldedText !== 'string') ||
         (x.len !== undefined &&
           (typeof x.len !== 'number' ||
             !Number.isSafeInteger(x.len) ||
