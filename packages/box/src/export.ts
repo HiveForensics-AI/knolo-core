@@ -37,34 +37,37 @@ export type BoxExportReport = {
   findings: BoxExportFinding[];
 };
 
-export async function exportBox(input: {
+type ExportOptions = {
   config: BoxConfig;
-  out: string | undefined;
   license: string | undefined;
   scopes: readonly string[];
   allowPrivate?: boolean;
   allowFindings?: boolean;
-}): Promise<BoxExportReport> {
-  if (!input.out?.trim()) {
-    throw new BoxError(
-      'BOX_EXPORT',
-      'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
-    );
-  }
+};
+
+/** Check pinned images without choosing a destination or retaining image bytes. */
+export async function checkBoxExport(
+  input: ExportOptions
+): Promise<BoxExportReport & { checkOnly: true }> {
+  const { report } = await inspectExport(input);
+  return { ...report, checkOnly: true };
+}
+
+async function inspectExport(input: ExportOptions, out?: string) {
   if (!input.license?.trim()) {
     throw new BoxError(
       'BOX_EXPORT',
-      'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and rerun knolo-box export. Nothing was written.'
+      'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and retry. Nothing was written.'
     );
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();
   const confirmations: string[] = [];
   const copies: Array<{ destination: string; bytes: Uint8Array }> = [];
+  let allAccepted = true;
 
   for (const scope of selected) {
     const pin = readScopePin(pins, scope);
@@ -106,17 +109,20 @@ export async function exportBox(input: {
       if (!confirmations.includes(line)) confirmations.push(line);
     }
     findings.push(...report.findings);
-    const destination = path.join(out, `${scope}.v5`);
     const accepted = pinMatches && report.ok;
+    if (!accepted) allAccepted = false;
+    const destination =
+      accepted && out ? path.join(out, `${scope}.v5`) : undefined;
     images.push({
       scope,
       sha256: report.sha256,
       stateRoot: report.stateRoot,
       bytes: report.bytes,
       chunks: report.chunks,
-      ...(accepted ? { path: destination } : {}),
+      ...(destination ? { path: destination } : {}),
     });
-    if (accepted) copies.push({ destination, bytes });
+    // Export must copy the verified bytes, never reopen the file after checking it.
+    if (destination) copies.push({ destination, bytes });
   }
 
   const blocking = findings.some((finding) => {
@@ -124,7 +130,7 @@ export async function exportBox(input: {
     if (finding.code === 'private-scope') return input.allowPrivate !== true;
     return input.allowFindings !== true;
   });
-  const ok = !blocking && copies.length === selected.length;
+  const ok = !blocking && allAccepted;
   const report: BoxExportReport = {
     ok,
     license: input.license.trim(),
@@ -133,6 +139,20 @@ export async function exportBox(input: {
     images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
   };
+  return { report, copies };
+}
+
+export async function exportBox(
+  input: ExportOptions & { out: string | undefined }
+): Promise<BoxExportReport> {
+  if (!input.out?.trim()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
+    );
+  }
+  const out = path.resolve(input.out);
+  const { report, copies } = await inspectExport(input, out);
   if (!report.ok) return report;
 
   const destinations = [
