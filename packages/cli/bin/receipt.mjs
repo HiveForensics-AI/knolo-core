@@ -27,6 +27,7 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
+  if (action === 'list') return listReceipts(args.slice(1), options);
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
@@ -35,11 +36,13 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt list (--audit-dir <dir> | --config <knolo-mcp.json>) [--limit <n>]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+list shows the newest local query and evidence ids (default 20) without verifying them.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
@@ -48,6 +51,93 @@ Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
 --redact omits the caller. It does not remove the query text.
 Evidence verify checks the record digest and the image pins. It does not replay the tool.`;
+}
+
+function parseListArgs(args) {
+  const flags = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const arg = args[i];
+    const value = args[i + 1];
+    if (
+      !['--audit-dir', '--config', '--limit'].includes(arg) ||
+      !value ||
+      value.startsWith('--')
+    ) {
+      throw new Error(usage());
+    }
+    const key = arg === '--audit-dir' ? 'auditDir' : arg.slice(2);
+    if (Object.hasOwn(flags, key)) throw new Error(usage());
+    flags[key] = value;
+  }
+  if (Boolean(flags.auditDir) === Boolean(flags.config))
+    throw new Error(usage());
+  const rawLimit = flags.limit ?? '20';
+  if (
+    !Number.isSafeInteger(Number(rawLimit)) ||
+    !/^[1-9][0-9]*$/.test(rawLimit)
+  ) {
+    throw new Error('--limit must be a positive integer.');
+  }
+  return { ...flags, limit: Number(rawLimit) };
+}
+
+async function listReceipts(args, options) {
+  const flags = parseListArgs(args);
+  const cwd = options.cwd ?? process.cwd();
+  const config = flags.config
+    ? await readJson(path.resolve(cwd, flags.config), 'knolo-mcp.json')
+    : null;
+  const auditDir = resolveAuditDir(flags, config, cwd);
+  const entries = await readAuditDirEntries(auditDir);
+  const receipts = [];
+  let skippedCount = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const receiptId = entry.name.slice(0, -'.json'.length);
+    const type = QUERY_ID.test(receiptId)
+      ? QUERY_VERSION
+      : EVIDENCE_ID.test(receiptId)
+        ? EVIDENCE_VERSION
+        : null;
+    if (!type) continue;
+    // Retention can remove a file between readdir and readJson.
+    const record = await readJson(
+      path.join(auditDir, entry.name),
+      'Receipt'
+    ).catch(() => null);
+    if (
+      record?.receiptId !== receiptId ||
+      record.version !== type ||
+      typeof record.createdAt !== 'string' ||
+      record.createdAt.length !== 24 ||
+      new Date(record.createdAt).toJSON() !== record.createdAt ||
+      typeof record.byteSha256 !== 'string' ||
+      !HEX_64.test(record.byteSha256)
+    ) {
+      skippedCount++;
+      continue;
+    }
+    // Only expose the fields needed to choose a record for export.
+    receipts.push({
+      receiptId,
+      type,
+      createdAt: record.createdAt,
+      byteSha256: record.byteSha256,
+    });
+  }
+  // A stable sort keeps the directory reader's id order for equal timestamps.
+  receipts.sort((a, b) =>
+    a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0
+  );
+  const report = {
+    action: 'list',
+    verified: false,
+    total: receipts.length,
+    skippedCount,
+    receipts: receipts.slice(0, flags.limit),
+  };
+  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  return report;
 }
 
 async function exportReceipt(args, options) {
