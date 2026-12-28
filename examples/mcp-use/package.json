@@ -1,0 +1,14 @@
+{
+  "name": "knolo-mcp-use-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "smoke": "node --test smoke.mjs"
+  },
+  "dependencies": {
+    "@mcp-use/client": "2.6.0"
+  }
+}
