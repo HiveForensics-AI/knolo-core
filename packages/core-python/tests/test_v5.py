@@ -385,3 +385,71 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+def test_v5_eql_distinguishes_missing_meta_keys_from_null(image_bytes: bytes):
+    metas = [
+        {"name": "a", "priority": 2},
+        {"name": "b", "priority": 1},
+        {"name": "c"},
+        {"name": "d", "owner": None},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "task", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    # Missing meta keys sort after present values in both ASC and DESC.
+    assert run("FROM task ORDER BY meta.priority ASC") == ["b", "a", "c", "d"]
+    assert run("FROM task ORDER BY meta.priority DESC") == ["a", "b", "c", "d"]
+    # Explicit null is a present scalar, while a missing key is not.
+    assert run("FROM task ORDER BY meta.owner ASC") == ["d", "a", "b", "c"]
+    assert run("FROM task ORDER BY meta.owner DESC") == ["d", "a", "b", "c"]
+    # WHERE = null matches explicit null, never missing keys.
+    assert run("FROM task WHERE meta.missing = null") == []
+    assert run("FROM task WHERE meta.owner = null") == ["d"]
+    # JOIN on a missing key never matches; JOIN on explicit null matches only explicit null.
+    assert run("FROM task JOIN task ON meta.missing = meta.missing") == []
+    assert run("FROM task JOIN task ON meta.owner = meta.owner") == ["d"]
+
+
+def test_v5_eql_does_not_conflate_booleans_and_integers(image_bytes: bytes):
+    metas = [
+        {"name": "a", "published": True, "count": 2, "val": True},
+        {"name": "b", "published": False, "count": 1, "val": 1},
+        {"name": "c", "published": False, "count": 0, "val": False},
+        {"name": "d", "published": True, "count": 0, "val": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    # WHERE must not treat True == 1 or False == 0.
+    assert run("FROM note WHERE meta.published = 1") == []
+    assert run("FROM note WHERE meta.published = 0") == []
+    assert run("FROM note WHERE meta.count = true") == []
+    assert run("FROM note WHERE meta.count = false") == []
+    # Same-type matches still work.
+    assert run("FROM note WHERE meta.published = true") == ["a", "d"]
+    assert run("FROM note WHERE meta.count = 1") == ["b"]
+    # JOIN must not match booleans with integers.
+    assert run("FROM note JOIN note ON meta.published = meta.count") == []
+    # ORDER BY compares mixed bool/int via scalar_key ("boolean:*" < "number:*"),
+    # matching @knolo/core compareScalars instead of treating True == 1 / False == 0.
+    assert run("FROM note ORDER BY meta.val ASC") == ["c", "a", "d", "b"]
+    assert run("FROM note ORDER BY meta.val DESC") == ["b", "d", "a", "c"]
