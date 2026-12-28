@@ -712,7 +712,23 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
     } catch {
       throw new Error(`Invalid v4 ${name} section JSON.`);
     }
-    if (hasOwnProtoKey(parsed)) {
+    if (name === 'metadata') {
+      if (isPlainObject(parsed)) {
+        if (hasOwn(parsed, '__proto__')) {
+          throw new Error(`Invalid v4 ${name} section JSON.`);
+        }
+        for (const key of Object.keys(parsed)) {
+          if (
+            key !== 'agents' &&
+            hasOwnProtoKey((parsed as Record<string, unknown>)[key])
+          ) {
+            throw new Error(`Invalid v4 ${name} section JSON.`);
+          }
+        }
+      } else if (hasOwnProtoKey(parsed)) {
+        throw new Error(`Invalid v4 ${name} section JSON.`);
+      }
+    } else if (hasOwnProtoKey(parsed)) {
       throw new Error(`Invalid v4 ${name} section JSON.`);
     }
     return parsed;
