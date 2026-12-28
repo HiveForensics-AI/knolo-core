@@ -146,6 +146,9 @@ function compareDottedVersion(left, right) {
 }
 
 function renderTable(rows) {
+  // Cap alignment padding, never the values. One long version should only
+  // enlarge its own row, not every line in the report.
+  const maxPaddingWidth = 64;
   const header = ['NAME', 'PINNED', 'LATEST', 'STATUS'];
   const body = rows.map((row) => [
     row.name,
@@ -158,7 +161,7 @@ function renderTable(rows) {
     for (const cells of body) {
       if (cells[index].length > width) width = cells[index].length;
     }
-    return width;
+    return Math.min(width, maxPaddingWidth);
   });
   const line = (cells) =>
     cells
