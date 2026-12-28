@@ -592,6 +592,7 @@ const KAR_VALUE_FLAGS = new Set([
 function parseArgs(argv) {
   const flags = { planList: [], queryList: [], templateList: [] };
   const positionals = [];
+  const unknownOptions = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--json') flags.json = true;
@@ -600,7 +601,11 @@ function parseArgs(argv) {
     else if (arg.startsWith('--')) {
       const key = arg.slice(2);
       if (!KAR_VALUE_FLAGS.has(key)) {
-        throw new Error(`Unknown kar option "${arg}".\n${USAGE}`);
+        // Record the unknown option and keep parsing so the rejection below
+        // can name the subcommand it was passed to, and so a later stray
+        // token does not hide the unknown-option error.
+        unknownOptions.push(arg);
+        continue;
       }
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
@@ -610,6 +615,15 @@ function parseArgs(argv) {
       flags[key] = value;
       index += 1;
     } else positionals.push(arg);
+  }
+  if (unknownOptions.length > 0) {
+    const unknownOption = unknownOptions[0];
+    const label = positionals[0] ?? '';
+    throw new Error(
+      label
+        ? `Unknown kar option "${unknownOption}" for ${label}.\n${USAGE}`
+        : `Unknown kar option "${unknownOption}".\n${USAGE}`
+    );
   }
   return { command: positionals[0] ?? '', positionals, flags };
 }
