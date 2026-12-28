@@ -1,0 +1,50 @@
+{
+  "before": {
+    "sha256": "5a57dfcdd7717371d42f44c79536d95066b8b0ab6f14a6ed36793ed7ffe77c6d",
+    "state_root": "sha256-e49edad45514b6ca08f2d350a094ff7750bfc7b833ac8b2ed17ddf7cafd3037c"
+  },
+  "after": {
+    "sha256": "35189f2589ee6b864af99bef843fe8f63d373acf64aa1746248bf68328d4f17b",
+    "state_root": "sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059"
+  },
+  "checks": [
+    {
+      "task": "glossary",
+      "eql": "FROM chunk SEARCH \"gamma\""
+    },
+    {
+      "task": "citations",
+      "eql": "FROM chunk SEARCH \"beta\""
+    },
+    {
+      "task": "tools",
+      "eql": "FROM agents"
+    },
+    {
+      "task": "footnotes",
+      "eql": "FROM chunk SEARCH \"omega\""
+    }
+  ],
+  "edges": [
+    {
+      "upstream": "glossary",
+      "downstream": "summary"
+    },
+    {
+      "upstream": "citations",
+      "downstream": "summary"
+    },
+    {
+      "upstream": "summary",
+      "downstream": "review"
+    },
+    {
+      "upstream": "tools",
+      "downstream": "review"
+    },
+    {
+      "upstream": "footnotes",
+      "downstream": "appendix"
+    }
+  ]
+}
