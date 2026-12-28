@@ -488,6 +488,127 @@ test('jsx files are scanned', async () => {
   assert.equal(structure.text.includes('function View'), true);
 });
 
+test('Vue script and setup bindings share one outline and cite the original lines', async () => {
+  const dir = await mkdirTemp();
+  const file = 'Basket.vue';
+  const source = [
+    '<template><button @click="addItem">templateMarker</button></template>',
+    '<script lang="ts">',
+    'export const limit = 5;',
+    '</script>',
+    '<script setup lang="ts" generic="T extends Record<string, any>">',
+    'const addItem = (item: T) => {',
+    '  const localOnly = item.price;',
+    '  return localOnly > limit;',
+    '};',
+    '</script>',
+    '<style>/* styleMarker */</style>',
+  ].join('\r\n');
+  await writeFile(path.join(dir, file), source);
+  const pin = await code.buildCodeImage(dir);
+  assert.ok(pin.chunkers.includes('vue-sfc-v1'));
+  assert.equal(pin.docs, 3);
+  const outline = await code.codeImageStructure(file, dir);
+  assert.equal(outline.ok, true);
+  assert.match(outline.chunks[0].text, /export const limit = 5;/);
+  assert.match(outline.chunks[0].text, /const addItem = \(item: T\) =>/);
+  assert.doesNotMatch(
+    outline.chunks[0].text,
+    /templateMarker|styleMarker|localOnly/
+  );
+  const result = await code.codeImageQuery({
+    root: dir,
+    path: file,
+    type: 'function',
+    query: 'addItem',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  const id = 'chunk/Basket.vue#L6-L9/function/addItem';
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.id),
+    [id]
+  );
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  assert.equal(
+    expanded.chunks[0].text,
+    source.split('\r\n').slice(5, 9).join('\r\n')
+  );
+});
+
+test('Vue scans inline scripts only and keeps setup bindings local to their block', async () => {
+  const dir = await mkdirTemp();
+  const file = 'Panel.vue';
+  await writeFile(
+    path.join(dir, file),
+    [
+      '<!-- <script>function commentMarker() {}</script> -->',
+      '<template><script>function nestedMarker() {}</script></template>',
+      '<script lang="tsx">const internal = 1; export function card() { return <div/>; }</script>',
+      '<script lang="tsx" setup>const icon = () => <span/>;</script>',
+      '<docs>function docsMarker() {}</docs>',
+    ].join('\n')
+  );
+  await writeFile(
+    path.join(dir, 'External.vue'),
+    '<script src="./missing.ts"/>'
+  );
+  await writeFile(path.join(dir, 'Layout.vue'), '<template><slot/></template>');
+  await writeFile(
+    path.join(dir, 'Other.vue'),
+    '<script lang="coffee">function ignored() {}</script>'
+  );
+  await writeFile(path.join(dir, 'plain.js'), 'const privateArrow = () => 3;');
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.map((chunk) => chunk.id),
+    [
+      'structure/Panel.vue',
+      'chunk/Panel.vue#L3-L3/function/card',
+      'chunk/Panel.vue#L4-L4/function/icon',
+      'structure/plain.js',
+    ]
+  );
+  assert.match(chunks[2].text, /<span\/>/);
+  assert.doesNotMatch(JSON.stringify(chunks), /Marker|internal|privateArrow/);
+});
+
+test('Vue enforces the file chunk limit across both scripts', async () => {
+  const dir = await mkdirTemp();
+  const functions = Array.from(
+    { length: code.MAX_CHUNKS_PER_FILE },
+    (_, index) => `function f${index}() {}`
+  ).join('\n');
+  await writeFile(
+    path.join(dir, 'Many.vue'),
+    `<script>${functions}</script>\n<script setup>const last = () => 0;</script>`
+  );
+  await assert.rejects(code.scanWorkspace(dir), {
+    code: 'CODE_TOO_MANY_CHUNKS',
+  });
+});
+
+test('Vue parse errors name the component and leave the last image intact', async () => {
+  const dir = await mkdirTemp();
+  const file = path.join(dir, 'Search.vue');
+  await writeFile(path.join(dir, 'existing.ts'), 'export const value = 3;');
+  const before = await code.buildCodeImage(dir);
+  assert.equal(before.chunkers.includes(code.VUE_CHUNKER), false);
+  for (const bad of [
+    '<script setup>const unfinished = 3;',
+    '<script setup>const a = 1;</script><script setup>const b = 2;</script>',
+  ]) {
+    await writeFile(file, bad);
+    await assert.rejects(code.buildCodeImage(dir), {
+      code: 'CODE_INVALID_VUE',
+      message: /Search\.vue/,
+    });
+    assert.deepEqual((await code.loadCodeImage(dir)).pin, before);
+  }
+});
+
 test('expand returns one verified range', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
