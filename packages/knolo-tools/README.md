@@ -37,6 +37,12 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`citeReceiptBundle(bundle, imageBytes, rawBundle)` checks that `rawBundle`
+decodes to `bundle` before copying or verifying the image. Use the same export
+for both: a full receipt and its caller-redacted copy can share an ID but are
+not interchangeable. Only successful verification returns `{ report, answer }`.
+`answer.bundleSha256` covers the exact bytes of `rawBundle`.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

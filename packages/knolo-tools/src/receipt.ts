@@ -314,9 +314,10 @@ export function citeReceiptBundle(
   rawBundle: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleCitation {
   const snapBundle = snapshotBundleObject(bundle);
+  // Reject a mismatched export before copying or replaying a potentially large image.
+  const answer = buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
   const copiedImage = copyBytesOf(imageBytes, 'Image');
   const report = verifyKnoloReceiptBundleV1(snapBundle, copiedImage);
-  const answer = buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
   return { report, answer };
 }
 
