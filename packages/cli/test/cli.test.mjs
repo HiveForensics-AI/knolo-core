@@ -3498,3 +3498,25 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('inspect, verify and diff reject --pack instead of ignoring it', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-pack-flag-'));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  for (const [command, tail] of [
+    ['inspect', []],
+    ['verify', []],
+    ['diff', ['./dist/knowledge.knolo']],
+  ]) {
+    assert.throws(
+      () => runCli([command, '--pack', './dist/knowledge.knolo', ...tail], cwd),
+      new RegExp(`Unknown flag for ${command}: --pack`)
+    );
+  }
+  assert.throws(
+    () => runCli(['migrate', '--pack', './dist/knowledge.knolo'], cwd),
+    /Unknown flag for migrate: --pack/
+  );
+  // The documented forms are unchanged.
+  assert.match(runCli(['inspect', './dist/knowledge.knolo'], cwd), /"format"/);
+});
