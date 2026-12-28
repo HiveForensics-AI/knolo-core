@@ -130,6 +130,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   }
 }
 
+// Array.isArray throws on a revoked Proxy, so treat that as not an array.
+function isArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function ownProp(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
@@ -148,7 +157,7 @@ export function coverageCasesFromDomainPack(input: {
     };
   }
   const rawPack = ownProp(input, 'pack');
-  if (!isPlainRecord(rawPack) || !isPlainRecord(ownProp(rawPack, 'planTemplates'))) {
+  if (!isPlainRecord(rawPack)) {
     return {
       ok: false,
       diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack', 'Domain pack must provide planTemplates.')],
@@ -162,6 +171,13 @@ export function coverageCasesFromDomainPack(input: {
       writable: true,
       configurable: true,
     });
+  }
+  // Check the copy, so a planTemplates getter is read only once.
+  if (!isPlainRecord(ownProp(ownPack, 'planTemplates'))) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack', 'Domain pack must provide planTemplates.')],
+    };
   }
   const interpreted = interpretDomainPack(ownPack);
   if (!interpreted.ok) {
@@ -207,13 +223,18 @@ function selectTemplates(pack: DomainPackV1, templates: unknown, diagnostics: Ce
   if (templates === undefined) {
     names = [...known].sort(compareText);
   } else {
-    if (!Array.isArray(templates)) {
+    if (!isArray(templates)) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates must be an array of plan template names.'));
       return null;
     }
+    const templateCount = templates.length;
     names = [];
-    for (let index = 0; index < templates.length; index += 1) {
+    for (let index = 0; index < templateCount && templates.length === templateCount; index += 1) {
       names.push(Object.prototype.hasOwnProperty.call(templates, index) ? templates[index] : undefined);
+    }
+    if (templates.length !== templateCount) {
+      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates array mutated during traversal.'));
+      return null;
     }
   }
   if (names.length === 0) {
