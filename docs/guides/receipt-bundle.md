@@ -71,6 +71,28 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Compare results after a rebuild
+
+Run the same query before and after rebuilding the pack. Export each
+receipt and keep both images. To see which authorized objects changed, run
+
+```bash
+knolo receipt diff before.json after.json \
+  --before-pack ./before.v5 --after-pack ./after.v5
+```
+
+Each pack argument accepts the same local file or cached reference as
+`verify`. Both bundles must verify against their respective images and
+share a query plan, principal, and policy. Evidence bundles cannot be
+compared. A failed check exits with an error and prints no JSON.
+
+The JSON report lists each image's state root and authorized object count.
+`added` and `removed` contain object IDs from the authorized results.
+`changed` is true if either list has entries. A change elsewhere in the
+pack can leave both lists empty. The comparison ignores rank, returned
+spans, and caller details. A successful comparison exits zero even when
+`changed` is true.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

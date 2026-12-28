@@ -75,14 +75,14 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
+function queryReceipt(image, principal = 'box:reader', rules = policy) {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
-    policy,
-    'box:reader',
+    rules,
+    principal,
     'query'
   );
   const hit = authorization.allowedHits[0];
@@ -95,7 +95,7 @@ function queryReceipt(image) {
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: 'run-1' },
     query: expression,
-    match: 'all',
+    match: hit ? 'all' : 'none',
     hitCount: authorization.allowedHits.length,
     durationMs: 4,
     queryResult,
@@ -1342,4 +1342,154 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+async function diffFixture(t) {
+  const { cwd, home } = await layout();
+  t.after(async () => {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  async function save(
+    side,
+    image,
+    receipt = queryReceipt(image),
+    principal = 'box:reader',
+    rules = policy
+  ) {
+    const bundle = {
+      version: 'knolo-receipt-bundle-v1',
+      type: receipt.version,
+      pack: { byteSha256: sha256(image.bytes), stateRoot: image.stateRoot },
+      principal,
+      policy: rules,
+      redacted: null,
+      receipt,
+    };
+    await writeFile(path.join(cwd, side + '.v5'), image.bytes);
+    await writeFile(path.join(cwd, side + '.json'), JSON.stringify(bundle));
+    return receipt.authorization?.allowedHits.map((hit) => hit.objectId);
+  }
+  const args = [
+    'diff',
+    'before.json',
+    'after.json',
+    '--before-pack',
+    'before.v5',
+    '--after-pack',
+    'after.v5',
+  ];
+  const printed = [];
+  const run = (argv = args) =>
+    runReceiptCli(argv, {
+      core,
+      cwd,
+      homeDir: home,
+      print: (text) => printed.push(text),
+    });
+  return { cwd, args, save, run, printed };
+}
+
+test('receipt diff compares authorized IDs across verified images without printing the query or caller', async (t) => {
+  const { cwd, args, save } = await diffFixture(t);
+  const before = imageWith('billing old');
+  const after = imageWith('billing new');
+  const removed = await save('before', before);
+  const added = await save('after', after);
+  const result = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    version: 'knolo-receipt-diff-v1',
+    before: { stateRoot: before.stateRoot, count: 1 },
+    after: { stateRoot: after.stateRoot, count: 1 },
+    changed: true,
+    added,
+    removed,
+  });
+});
+
+test('receipt diff ignores unrelated edits and excludes denied hits', async (t) => {
+  const { save, run } = await diffFixture(t);
+  const build = (text) =>
+    core.createKnowledgeImageV5({
+      actor: 'receipt-test',
+      policy,
+      objects: [
+        { kind: 'chunk', bytes: Buffer.from('billing note'), meta: {} },
+        { kind: 'chunk', bytes: Buffer.from(text), meta: {} },
+      ],
+    });
+  const before = build('shipping');
+  const after = build('delivery');
+  await save('before', before);
+  await save('after', after);
+  const result = await run();
+  assert.notEqual(result.before.stateRoot, result.after.stateRoot);
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.added, []);
+  assert.deepEqual(result.removed, []);
+
+  await save('after', after, queryReceipt(after, 'guest'), 'guest');
+  await assert.rejects(run(), /same query plan, principal, and policy/);
+  const other = imageWith('billing private');
+  await save('before', other, queryReceipt(other, 'guest'), 'guest');
+  const hidden = await run();
+  assert.equal(hidden.before.count, 0);
+  assert.equal(hidden.after.count, 0);
+  assert.equal(hidden.changed, false);
+  assert.deepEqual(hidden.removed, []);
+  assert.deepEqual(hidden.added, []);
+});
+
+test('receipt diff rejects incomparable or invalid inputs before printing', async (t) => {
+  const { save, run, args, printed } = await diffFixture(t);
+  const image = imageWith();
+  await save('before', image);
+  await save(
+    'after',
+    image,
+    queryReceiptWithId(
+      image,
+      'qr_0123456789abcdef01234567',
+      'FROM chunk SEARCH "billing" LIMIT 1'
+    )
+  );
+  await assert.rejects(run(), /same query plan, principal, and policy/);
+  const rules = { ...policy, rules: policy.rules.slice(0, 1) };
+  const revised = core.createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy: rules,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('billing note'),
+        meta: { path: 'skills/SKILL.md' },
+      },
+    ],
+  });
+  await save(
+    'after',
+    revised,
+    queryReceipt(revised, 'box:reader', rules),
+    'box:reader',
+    rules
+  );
+  await assert.rejects(run(), /same query plan, principal, and policy/);
+  await save('after', image, evidenceReceipt(image));
+  await assert.rejects(run(), /requires two query bundles/);
+  await save('after', imageWith('billing new'));
+  await assert.rejects(
+    run([...args.slice(0, -1), 'before.v5']),
+    /byteSha256|digest|pin/i
+  );
+  await assert.rejects(
+    run([...args.slice(0, -1), 'https:\/\/example.org/image']),
+    /does not contact a registry/
+  );
+  await assert.rejects(run(args.slice(0, -2)), /Usage/);
+  await assert.rejects(run([...args, '--before-pack', 'after.v5']), /Usage/);
+  assert.deepEqual(printed, []);
 });
