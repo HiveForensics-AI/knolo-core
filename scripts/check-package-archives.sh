@@ -17,7 +17,11 @@ for package_name in \
   '@knolo/mcp' \
   '@knolo/ai-sdk' \
   '@knolo/openai-agents' \
-  'n8n-nodes-knolo'; do
+  'n8n-nodes-knolo' \
+  '@knolo/evidence-gate' \
+  '@knolo/code' \
+  '@knolo/openclaw' \
+  '@knolo/mastra'; do
   npm --cache "$npm_cache_dir" pack --workspace "$package_name" --dry-run --json >/dev/null
   echo "npm archive check passed: $package_name"
 done
