@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
@@ -45,6 +47,86 @@ async function quietMain(argv) {
     console.log = log;
     console.error = error;
   }
+}
+
+for (const autoRebuild of [false, true]) {
+  test(`CLI build reports reused and new pins in one source pass (autoRebuild=${autoRebuild})`, async (t) => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-report-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const notes = path.join(home, 'notes');
+    const skills = path.join(home, 'skills');
+    await mkdir(notes);
+    await mkdir(skills);
+    const note = path.join(notes, 'guide.md');
+    await writeFile(note, 'Public guide.\n');
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: home,
+      agents: ['box'],
+      autoRebuild,
+      scopes: {
+        files: { roots: [notes] },
+        skills: { roots: [skills] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    // Seed a real rebuild record well outside the cooldown, then add a skill.
+    const [prior] = await boxStatus(
+      { ...config, autoRebuild: true },
+      new Date('2000-01-01T00:00:00Z')
+    );
+    assert.equal(prior.lastAutoRebuild.ok, true);
+    await writeFile(path.join(skills, 'SKILL.md'), 'Public skill.\n');
+    const configPath = path.join(home, 'box.json');
+    await writeFile(configPath, JSON.stringify(config));
+    const trace = path.join(home, 'opens.json');
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--trace-event-categories=node.fs.async',
+        `--trace-event-file-pattern=${trace}`,
+        fileURLToPath(new URL('../bin/knolo-box.mjs', import.meta.url)),
+        'build',
+        '--config',
+        configPath,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    const verified = await verifyBox(config, { strict: true });
+    assert.equal(verified.ok, true);
+    assert.deepEqual(
+      report.map((row) => row.id),
+      ['files', 'skills']
+    );
+    assert.equal(report[0].builtAt, prior.builtAt);
+    assert.deepEqual(
+      report,
+      verified.scopes.map((scope) => ({
+        ...scope,
+        lastAutoRebuild: autoRebuild ? prior.lastAutoRebuild : null,
+      }))
+    );
+
+    await writeFile(note, 'Updated guide.\n');
+    const live = await boxStatus({ ...config, autoRebuild: false });
+    assert.deepEqual(
+      live.map((row) => row.stale),
+      [true, false]
+    );
+
+    // Observe the actual CLI process, without replacing filesystem methods.
+    const { traceEvents } = JSON.parse(await readFile(trace, 'utf8'));
+    const opens = (name) =>
+      traceEvents.filter(
+        (event) =>
+          event.name === 'open' && event.args.path?.endsWith(path.sep + name)
+      ).length;
+    assert.ok(opens('skills.v5') > 0, 'check the published image on disk');
+    assert.deepEqual([opens('guide.md'), opens('SKILL.md')], [1, 1]);
+  });
 }
 
 test('verify passes when every image matches its pin', async () => {
