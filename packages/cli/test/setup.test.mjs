@@ -1,3 +1,4 @@
+import { findGitBash } from './test-shell.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -33,15 +34,6 @@ function tempDir() {
 // npm-style .cmd shim, so write one that forwards to the same script. The
 // tests set PATH to the shim directory only, so the wrapper embeds an
 // absolute bash path instead of relying on PATH.
-function bashPath() {
-  if (process.platform !== 'win32') return 'bash';
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    const candidate = path.join(dir, 'bash.exe');
-    if (existsSync(candidate)) return candidate;
-  }
-  return 'bash';
-}
-
 function writeBox(binDir, script) {
   const file = path.join(binDir, 'knolo-box');
   writeFileSync(file, script);
@@ -49,7 +41,7 @@ function writeBox(binDir, script) {
   if (process.platform === 'win32') {
     writeFileSync(
       path.join(binDir, 'knolo-box.cmd'),
-      `@"${bashPath()}" "%~dp0knolo-box" %*\r\n`
+      `@"${findGitBash(process.env.PATH ?? '')}" "%~dp0knolo-box" %*\r\n`
     );
   }
   return file;
