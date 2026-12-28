@@ -13,7 +13,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox, exportBox } from '../dist/index.js';
+import {
+  BoxError,
+  buildBox,
+  exportBox,
+  rebuildChanged,
+  verifyBox,
+} from '../dist/index.js';
 import { main } from '../dist/cli.js';
 import { sliceText } from '../dist/chunk.js';
 
@@ -135,6 +141,49 @@ test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR
       [3, 4],
     ]
   );
+});
+
+test('public pins survive checkout line ending changes but not added lines', async (t) => {
+  const { home, configPath } = await builtBox();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const docs = path.join(home, 'docs');
+  await mkdir(docs);
+  config.scopes.files.roots = [docs];
+  const guide = path.join(docs, 'guide.md');
+  const note = path.join(docs, 'hours.txt');
+  const skill = path.join(home, 'skills', 'refund-notes', 'SKILL.md');
+  await writeFile(guide, '# North\nWeekdays\n## South\nWeekends');
+  await writeFile(note, 'Open\n09:00\n');
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+
+  await writeFile(guide, '# North\r\nWeekdays\r\n## South\r\nWeekends');
+  await writeFile(note, 'Open\r09:00\r\n');
+  await writeFile(skill, CLEAN.replaceAll('\n', '\r\n'));
+  const strict = await verifyBox(config, { strict: true });
+  assert.equal(strict.ok, true, strict.reason);
+  assert.equal(await rebuildChanged(config), null);
+  const reused = await buildBox(config, new Date('2026-12-04T00:00:00Z'));
+  assert.deepEqual(reused.scopes, first.scopes);
+
+  // CR followed by CRLF is two breaks, moving South to line 4.
+  await writeFile(guide, '# North\r\nWeekdays\r\r\n## South\r\nWeekends');
+  const changed = await verifyBox(config, { strict: true });
+  assert.equal(changed.ok, false);
+  assert.match(changed.reason, /files/);
+  await buildBox(config);
+  const out = path.join(home, 'export');
+  const report = await exportBox({
+    config,
+    out,
+    license: 'MIT',
+    scopes: ['files'],
+  });
+  assert.equal(report.ok, true);
+  const image = mountKnowledgeImageV5(
+    await readFile(path.join(out, 'files.v5'))
+  );
+  assert.ok(image.objects.some(({ meta }) => meta.locator === 'lines 4-5'));
 });
 
 test('Markdown citations keep shell comments with their fenced example', async () => {
