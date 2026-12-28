@@ -43,7 +43,13 @@ test('knowledge_policy_v5 blocks queryResult.hits and result.principal getter TO
   // Whitespace-only principal must fail closed.
   assert.throws(
     () =>
-      evaluateKnowledgeQueryPolicyV5(image, queryResult, policy, '   ', 'query'),
+      evaluateKnowledgeQueryPolicyV5(
+        image,
+        queryResult,
+        policy,
+        '   ',
+        'query'
+      ),
     /principal must be non-empty/i
   );
 
@@ -77,7 +83,12 @@ test('knowledge_policy_v5 blocks queryResult.hits and result.principal getter TO
       return principalReads === 1 ? 'alice' : 'mallory';
     },
   });
-  verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, toctouResult);
+  verifyKnowledgeAuthorizationResultV5(
+    image,
+    queryResult,
+    policy,
+    toctouResult
+  );
   assert.equal(principalReads, 1);
 });
 
@@ -133,7 +144,13 @@ test('verifyKnowledgeAuthorizationResultV5 uses canonical CBOR comparison, rejec
   );
   assert.throws(
     () =>
-      evaluateKnowledgeQueryPolicyV5(image, queryResult, argsObj, 'alice', 'query'),
+      evaluateKnowledgeQueryPolicyV5(
+        image,
+        queryResult,
+        argsObj,
+        'alice',
+        'query'
+      ),
     /Malformed V5 knowledge policy/i
   );
 
