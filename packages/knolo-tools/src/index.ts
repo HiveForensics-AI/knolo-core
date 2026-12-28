@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdir,
@@ -1152,7 +1153,7 @@ export class KnoloOpenClawService {
         this.#config.auditDir,
         this.#config.maxAuditRecords,
         this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
+        Buffer.byteLength(serialized, 'utf8'),
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
@@ -1214,7 +1215,7 @@ export class KnoloOpenClawService {
         this.#config.auditDir,
         this.#config.maxAuditRecords,
         this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
+        Buffer.byteLength(serialized, 'utf8'),
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
@@ -1443,7 +1444,7 @@ function normalizeQuery(query: string, maxBytes: number): string {
   const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
-  if (new TextEncoder().encode(normalized).length > maxBytes) {
+  if (Buffer.byteLength(normalized, 'utf8') > maxBytes) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `query exceeds ${maxBytes} UTF-8 bytes.`
@@ -1948,7 +1949,7 @@ function assertKiteJsonSize(name: string, value: unknown): void {
       `${name} must be a JSON value.`
     );
   }
-  if (new TextEncoder().encode(encoded).length > KNOLO_KITE_ARGUMENT_BYTES) {
+  if (Buffer.byteLength(encoded, 'utf8') > KNOLO_KITE_ARGUMENT_BYTES) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `${name} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`
@@ -1957,7 +1958,8 @@ function assertKiteJsonSize(name: string, value: unknown): void {
 }
 
 function assertKiteTextSize(name: string, value: string): void {
-  if (new TextEncoder().encode(value).length > KNOLO_KITE_ARGUMENT_BYTES) {
+  // Preserve implicit string conversion for untyped callers.
+  if (Buffer.byteLength(`${value}`, 'utf8') > KNOLO_KITE_ARGUMENT_BYTES) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `${name} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`

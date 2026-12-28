@@ -11,7 +11,11 @@ import {
   digestDomain,
 } from '@knolo/core';
 
-import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
+import {
+  KNOLO_KITE_ARGUMENT_BYTES,
+  KnoloOpenClawService,
+  KnoloPluginError,
+} from '../dist/index.js';
 
 const encoder = new TextEncoder();
 const principal = 'openclaw:support-agent';
@@ -25,7 +29,7 @@ const policy = {
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
 
-async function fixture() {
+async function fixture(limits = {}) {
   const image = createKnowledgeImageV5({
     policy,
     objects: [
@@ -50,7 +54,8 @@ async function fixture() {
   const policyPath = path.join(root, 'policy.json');
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
-  const service = await KnoloOpenClawService.create({
+  const config = {
+    ...limits,
     mounts: [
       {
         id: 'support',
@@ -63,8 +68,9 @@ async function fixture() {
       },
     ],
     auditDir: path.join(root, 'audit'),
-  });
-  return { root, service };
+  };
+  const service = await KnoloOpenClawService.create(config);
+  return { root, service, config };
 }
 
 function redigest(receipt) {
@@ -82,6 +88,85 @@ async function searchAndRead(root, service, query) {
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
   return { receiptId, receiptPath, receipt };
 }
+
+test('search limits UTF-8 bytes after query normalization', async (t) => {
+  const { root, service } = await fixture({ maxQueryBytes: 9 });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receipt } = await searchAndRead(root, service, '  cafe\u0301  \t茶 ');
+  assert.equal(receipt.query, 'café 茶');
+
+  const encode = t.mock.method(TextEncoder.prototype, 'encode');
+  await assert.rejects(service.search({ query: 'café 茶!' }, caller), {
+    code: 'QUERY_INVALID',
+    message: 'query exceeds 9 UTF-8 bytes.',
+  });
+  assert.equal(encode.mock.callCount(), 0);
+});
+
+for (const kind of ['query', 'evidence']) {
+  test(`${kind} audit limit counts UTF-8 JSON plus the newline without encoding a copy`, async (t) => {
+    const { root, service, config } = await fixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    // IDs and timestamps have fixed widths; keep durationMs fixed too.
+    if (kind === 'query') t.mock.method(Date, 'now', () => 0);
+    const [mount] = config.mounts;
+    const write = async () => {
+      if (kind === 'query') {
+        return (await searchAndRead(root, service, 'café')).receipt;
+      }
+      return service.writeEvidenceReceipt({
+        imageId: mount.id,
+        byteSha256: mount.sha256,
+        stateRoot: mount.stateRoot,
+        caller,
+        tool: 'knolo_kite_evaluate',
+        graphSha256: null,
+        outcome: { status: 'café' },
+      });
+    };
+    const sample = await write();
+    const maxAuditBytes = encoder.encode(`${JSON.stringify(sample)}\n`).length;
+    await service.reload({ ...config, maxAuditBytes });
+    const encode = t.mock.method(TextEncoder.prototype, 'encode');
+    const receipt = await write();
+    encode.mock.restore();
+    const wire = `${JSON.stringify(receipt)}\n`;
+    const file = path.join(config.auditDir, `${receipt.receiptId}.json`);
+    const bytes = await readFile(file);
+    assert.equal(bytes.length, maxAuditBytes);
+    assert.equal(bytes.toString('utf8'), wire);
+
+    await service.reload({ ...config, maxAuditBytes: maxAuditBytes - 1 });
+    await assert.rejects(write, {
+      code: 'AUDIT_UNAVAILABLE',
+      message: /receipt exceeds configured maxAuditBytes/,
+    });
+    assert.deepEqual(await readFile(file), bytes);
+    assert.ok(!encode.mock.calls.some((call) => call.arguments[0] === wire));
+  });
+}
+
+test('KITE counts JSON quotes and raw text in UTF-8 bytes without encoding', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const question = 'é'.repeat(KNOLO_KITE_ARGUMENT_BYTES / 2);
+  const contract = question.slice(1); // Leave two bytes for JSON quotes.
+  const request = { mountId: 'support', rules: [], contract, question };
+  const encode = t.mock.method(TextEncoder.prototype, 'encode');
+  // At the exact limit both arguments pass sizing and reach the mount check.
+  await assert.rejects(service.evaluateKite(request, caller), {
+    code: 'IMAGE_UNAVAILABLE',
+    message: /no KITE opt-in/,
+  });
+  for (const field of ['contract', 'question']) {
+    const over = { ...request, [field]: request[field] + 'x' };
+    await assert.rejects(service.evaluateKite(over, caller), {
+      code: 'QUERY_INVALID',
+      message: `${field} exceeds ${KNOLO_KITE_ARGUMENT_BYTES} UTF-8 bytes.`,
+    });
+  }
+  assert.equal(encode.mock.callCount(), 0);
+});
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
