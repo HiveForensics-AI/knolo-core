@@ -1,0 +1,17 @@
+# Hermes Agent MCP server entry for Knolo.
+# Merge this block into ~/.hermes/config.yaml, then restart Hermes Agent.
+# Hermes discovers the server at startup and registers its tools as
+# mcp_knolo_knolo_search, mcp_knolo_knolo_get, mcp_knolo_knolo_verify and
+# mcp_knolo_knolo_status.
+#
+# Replace /absolute/knolo-mcp.json with the absolute path to a Knolo MCP
+# config pointing at a pinned local Knowledge Image (see examples/glama for
+# a ready-made one). npx and Node 20+ must be on the PATH.
+mcp_servers:
+  knolo:
+    command: "npx"
+    args: ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+    # Hermes filters the environment it passes to MCP subprocesses; the Knolo
+    # server needs no secrets, so no env block is required.
+    timeout: 120          # per-tool-call timeout, seconds
+    connect_timeout: 60   # startup + discovery timeout, seconds
