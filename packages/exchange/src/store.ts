@@ -11,6 +11,10 @@ import {
 import * as path from 'node:path';
 import { KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 } from '@knolo/core';
 import { endpointPath } from './paths.js';
+import { serializeWindowsRenames } from './windows-rename.js';
+
+const replaceFile =
+  process.platform === 'win32' ? serializeWindowsRenames(rename) : rename;
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const ID = /^sha256-[0-9a-f]{64}$/;
@@ -62,7 +66,7 @@ export async function writeBytesAtomic(
   const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await writeFile(temp, bytes);
-    await rename(temp, filePath);
+    await replaceFile(temp, filePath);
   } catch (error) {
     await unlink(temp).catch(() => {});
     throw error;
