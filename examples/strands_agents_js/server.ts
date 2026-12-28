@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Agent, McpClient } from '@strands-agents/sdk';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
-export const PUBLISHED_PACKAGE = '@knolo/mcp@0.2.6';
+export const PUBLISHED_PACKAGE = '@knolo/mcp@0.2.7';
 
 export function mcpConfigPath(): string | undefined {
   const raw = (process.env.KNOLO_MCP_CONFIG ?? '').trim();

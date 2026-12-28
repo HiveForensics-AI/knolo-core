@@ -17,7 +17,7 @@ the snippet from [`mcp.json`](mcp.json) to your Theia settings JSON:
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.7",
         "--config",
         "/absolute/knolo-mcp.json"
       ],

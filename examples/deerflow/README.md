@@ -6,7 +6,7 @@ Stdio MCP configuration, skill file, and offline smoke test for using Knolo Know
 
 ## Files
 
-- [`extensions_config.example.json`](extensions_config.example.json): DeerFlow `extensions_config.json` snippet registering `@knolo/mcp@0.2.6` over `stdio`.
+- [`extensions_config.example.json`](extensions_config.example.json): DeerFlow `extensions_config.json` snippet registering `@knolo/mcp@0.2.7` over `stdio`.
 - [`knolo-mcp.example.json`](knolo-mcp.example.json): Sample Knolo MCP mount configuration (`agentId`, `auditDir`, pinned `sha256` / `stateRoot`, and `policyPath`).
 - [`SKILL.md`](SKILL.md): DeerFlow-compatible skill instructing research subagents to call `knolo_status`, `knolo_search`, `knolo_get`, and `knolo_verify` and cite `receiptId` values.
 - [`smoke.mjs`](smoke.mjs): Offline Node.js smoke test that validates the example configs, builds a temporary V5 Knowledge Image fixture, spawns `@knolo/mcp` over stdio, and verifies `tools/list`, `knolo_status`, `knolo_search`, `knolo_get`, and `knolo_verify`.
@@ -18,8 +18,8 @@ Stdio MCP configuration, skill file, and offline smoke test for using Knolo Know
 Install `@knolo/cli` (or run from this repo) and build/pin a V5 Knowledge Image:
 
 ```bash
-npx -y @knolo/cli@6.2.13 build ./knowledge --out ./knowledge.v5
-npx -y @knolo/cli@6.2.13 inspect ./knowledge.v5
+npx -y @knolo/cli@6.2.14 build ./knowledge --out ./knowledge.v5
+npx -y @knolo/cli@6.2.14 inspect ./knowledge.v5
 ```
 
 Copy [`knolo-mcp.example.json`](knolo-mcp.example.json) to `/absolute/path/to/knolo-mcp.json` and fill in the absolute `path`, `policyPath`, `auditDir`, `sha256`, and `stateRoot` printed by `inspect`.
@@ -37,7 +37,7 @@ Merge `mcpServers.knolo` from [`extensions_config.example.json`](extensions_conf
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.7",
         "--config",
         "/absolute/path/to/knolo-mcp.json"
       ],

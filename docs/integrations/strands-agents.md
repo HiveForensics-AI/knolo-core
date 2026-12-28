@@ -3,10 +3,10 @@
 The Strands Agents SDK can call the published Knolo MCP server over stdio. The TypeScript example is [`examples/strands_agents_js`](../../examples/strands_agents_js/README.md). The Python example is [`examples/strands_agents_python`](../../examples/strands_agents_python/README.md). Knolo does not call a model and does not read an API key.
 
 ```bash
-npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.json
 ```
 
-`@knolo/mcp@0.2.6` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
+`@knolo/mcp@0.2.7` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
 
 ## What a search returns
 
@@ -42,14 +42,14 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 const client = new McpClient({
   transport: new StdioClientTransport({
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.6', '--config', process.env.KNOLO_MCP_CONFIG!],
+    args: ['-y', '@knolo/mcp@0.2.7', '--config', process.env.KNOLO_MCP_CONFIG!],
   }),
 });
 
 const agent = new Agent({ tools: [client] });
 ```
 
-Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.6`.
+Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.7`.
 
 ## Python
 
@@ -68,7 +68,7 @@ client = MCPClient(
     lambda: stdio_client(
         StdioServerParameters(
             command="npx",
-            args=["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"],
+            args=["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"],
         )
     )
 )

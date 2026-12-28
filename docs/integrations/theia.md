@@ -16,7 +16,7 @@ or in the Theia settings JSON:
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.7",
         "--config",
         "/absolute/knolo-mcp.json"
       ],
@@ -29,7 +29,7 @@ or in the Theia settings JSON:
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Theia uses.
-`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.7` is the npm release. The server does not listen on a port.
 There is no remote URL. Theia also supports `env` and remote `serverUrl`
 entries; this local stdio example uses neither.
 

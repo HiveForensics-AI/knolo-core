@@ -14,7 +14,7 @@ Add the `mcpServers.knolo` entry to `~/.kimi-code/mcp.json` (or
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -23,7 +23,7 @@ Add the `mcpServers.knolo` entry to `~/.kimi-code/mcp.json` (or
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Kimi Code uses.
-`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.7` is the npm release. The server does not listen on a port.
 There is no remote URL. A project-level entry with the same name overrides the
 user-level entry; a project entry without connection fields can adjust only
 `enabled`, `deferred`, `enabledTools`, or `disabledTools` (for example
