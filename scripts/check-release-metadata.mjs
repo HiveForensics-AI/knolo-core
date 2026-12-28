@@ -175,7 +175,15 @@ const boxPackage = readJson('packages/box/package.json');
 assert.equal(boxPackage.name, '@knolo/box');
 assert.equal(boxPackage.version, '0.1.4');
 assert.equal(boxPackage.private, undefined);
-assert.equal(boxPackage.dependencies?.['@knolo/core'], toolsCoreRange);
+// Box imports matchKnowledgePublishSecretsV5 even when starting --help.
+const boxCoreRange = '^6.2.6';
+const boxLock = readJson('package-lock.json').packages?.['packages/box'];
+assert.equal(boxPackage.dependencies?.['@knolo/core'], boxCoreRange);
+assert.equal(
+  boxLock?.dependencies?.['@knolo/core'],
+  boxCoreRange,
+  'Update the Box core dependency in package-lock.json.'
+);
 assert.equal(boxPackage.dependencies?.['@knolo/mcp'], '^0.2.3');
 assert.equal(boxPackage.devDependencies?.['@knolo/tools'], '^0.2.1');
 
