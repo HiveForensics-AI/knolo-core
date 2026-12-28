@@ -3137,6 +3137,65 @@ test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   );
 });
 
+test('direct mode reads a UTF-8 BOM on documents, embeddings and JSON agents', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-bom-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const docs = [{ id: 'a', namespace: 'mobile', text: 'Open settings.' }];
+  const template = 'Settings \uFEFF help';
+  const agent = {
+    id: 'mobile.help',
+    version: 1,
+    systemPrompt: { format: 'markdown', template },
+    retrievalDefaults: { namespace: ['mobile'] },
+    toolPolicy: { mode: 'allow', tools: ['search_docs'] },
+  };
+  mkdirSync(path.join(cwd, 'agents'));
+  for (const [file, value] of [
+    ['docs.json', docs],
+    ['vectors.json', { embeddings: [[0.6, 0.8]] }],
+    ['agents/help.json', { agent }],
+  ]) {
+    writeFileSync(path.join(cwd, file), '\uFEFF' + JSON.stringify(value));
+  }
+  runCli(
+    [
+      'docs.json',
+      'mobile.knolo',
+      '--agents',
+      './agents',
+      '--embeddings',
+      'vectors.json',
+      '--model-id',
+      'mobile-v1',
+    ],
+    cwd
+  );
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const pack = await core.mountPack({
+    src: Uint8Array.from(readFileSync(path.join(cwd, 'mobile.knolo'))),
+  });
+  assert.equal(pack.semantic?.modelId, 'mobile-v1');
+  assert.equal(core.getAgent(pack, agent.id).systemPrompt.template, template);
+});
+
+test('direct mode still rejects a second BOM or malformed JSON', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-invalid-bom-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const valid = JSON.stringify([
+    { id: 'a', namespace: 'mobile', text: 'Hello' },
+  ]);
+  for (const input of ['\uFEFF\uFEFF' + valid, '\uFEFF[{']) {
+    writeFileSync(path.join(cwd, 'docs.json'), input);
+    assert.throws(
+      () => runCli(['docs.json', 'bad.knolo'], cwd),
+      /JSON|Unexpected/
+    );
+    assert.equal(existsSync(path.join(cwd, 'bad.knolo')), false);
+  }
+});
+
 test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
   writeFileSync(
