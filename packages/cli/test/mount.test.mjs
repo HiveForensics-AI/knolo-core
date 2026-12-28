@@ -459,7 +459,7 @@ test('a second sha256 mount without --id does not replace the first', async () =
           `Mount pack already serves sha256:${files.digest}`
         ) &&
         error.message.includes('--id') &&
-        error.message.endsWith('Nothing was written.')
+        error.message.endsWith('The mount config was not written.')
     );
     assert.equal(await readFile(configPath, 'utf8'), before);
 
