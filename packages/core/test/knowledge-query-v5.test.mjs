@@ -222,6 +222,46 @@ test('V5 EQL rejects unsupported or unbounded expressions', () => {
   );
 });
 
+test('direct V5 ordering cannot alias an unsupported field to metadata', () => {
+  const image = createKnowledgeImageV5({
+    objects: [1, 2].map((rank) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(`Entry ${rank}`),
+      meta: { rank, projectID: rank },
+    })),
+  });
+  const plan = parseKnowledgeQueryV5('FROM chunk LIMIT 1');
+  // Slicing five characters off data.rank would silently sort by meta.rank.
+  for (const field of ['data.rank', 'bytes', 'meta.', 'ID', 'kind.extra']) {
+    const orderBy = { field, direction: 'asc' };
+    assert.throws(
+      () => queryKnowledgeImageV5(image, { ...plan, orderBy }),
+      /malformed V5 query plan ordering/i,
+      field
+    );
+  }
+  for (const field of ['id', 'kind', 'meta.rank', 'meta.missing']) {
+    const orderBy = { field, direction: 'desc' };
+    const result = queryKnowledgeImageV5(image, { ...plan, orderBy });
+    assert.deepEqual(
+      result,
+      queryKnowledgeImageV5(image, `FROM chunk ORDER BY ${field} DESC LIMIT 1`)
+    );
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+
+  // Direct plans can address a stored metadata key with its exact case.
+  for (const direction of ['asc', 'desc']) {
+    const result = queryKnowledgeImageV5(image, {
+      ...plan,
+      orderBy: { field: 'meta.projectID', direction },
+    });
+    const first = image.objects.find((o) => o.id === result.hits[0].objectId);
+    assert.equal(Number(first.meta.projectID), direction === 'asc' ? 1 : 2);
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+});
+
 test('V5 EQL ordering is deterministic with an object-id tie break', () => {
   const image = createKnowledgeImageV5({
     objects: [
