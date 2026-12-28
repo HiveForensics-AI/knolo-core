@@ -19,6 +19,9 @@ export type Token = { term: string; pos: number };
  * This normalization ensures that accents and case do not affect matching.
  */
 export function normalize(s: string): string {
+  if (typeof s !== 'string') {
+    throw new TypeError('normalize input must be a string.');
+  }
   return s
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
@@ -46,11 +49,16 @@ export function tokenize(text: string): Token[] {
  * separately by tokenize().
  */
 export function parsePhrases(q: string): string[][] {
+  if (typeof q !== 'string') {
+    throw new TypeError('parsePhrases input must be a string.');
+  }
   const parts: string[][] = [];
   const regex = /["“”]([^"“”]+)["“”]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(q)) !== null) {
-    const phrase = match[1].trim().split(/\s+/);
+    const trimmed = match[1].trim();
+    if (!trimmed) continue;
+    const phrase = trimmed.split(/\s+/);
     if (phrase.length > 0) parts.push(phrase);
   }
   return parts;

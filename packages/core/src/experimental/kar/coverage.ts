@@ -3,7 +3,6 @@ import { canonicalize, digest } from './canonicalize.js';
 import { closeFrontiers, type Admission } from './closure.js';
 import { floorMicros } from './cover.js';
 import { karDossierStatusStatement } from './dossier.js';
-import { validatePlan } from './plan.js';
 import { createKarSession, evaluateKar, type KarSession } from './session.js';
 import {
   FRONTIERS,
@@ -296,6 +295,13 @@ export function verifyKarCoverage(input: {
       reason: 'Coverage verification input is invalid.',
     };
   }
+  if (!isRecord(rawManifest)) {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'coverage manifest mismatch',
+    };
+  }
   let manifestCanonical: string;
   try {
     manifestCanonical = canonicalize(rawManifest);
@@ -311,6 +317,13 @@ export function verifyKarCoverage(input: {
       ok: false,
       code: 'KAR_RESULT_MISMATCH',
       reason: 'coverage manifest mismatch',
+    };
+  }
+  if (!isRecord(rawReport)) {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'coverage report mismatch',
     };
   }
   let reportCanonical: string;
@@ -346,6 +359,9 @@ export function verifyKarCoverage(input: {
 }
 
 export function renderKarCoverage(report: KarCoverageReport): string {
+  if (!isRecord(report)) {
+    throw invalid('report', 'Coverage report must be a plain object.');
+  }
   const lines: string[] = [];
   lines.push('EVIDENCE COVERAGE');
   lines.push(`format ${report.format}`);
@@ -432,7 +448,7 @@ function evaluateCase(
     slots: slotsFor(
       session,
       item.proposition,
-      item.plan,
+      evaluation.plan,
       evaluation.status,
       disposition
     ),
@@ -444,11 +460,10 @@ function evaluateCase(
 function slotsFor(
   session: KarSession,
   proposition: string,
-  planInput: unknown,
+  plan: Plan | null,
   status: Status,
   disposition: KarCoverageDisposition
 ): KarCoverageSlot[] {
-  const plan = validatePlan(planInput);
   if (!plan || !closureDecided(status)) return notEvaluatedSlots();
   const resolved = resolveAnchor(proposition, session.nodeById, plan.anchor);
   if (
@@ -600,6 +615,17 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
         'Coverage cases must be a dense array of own data elements.'
       );
     }
+    try {
+      if (input.length !== length) {
+        throw invalid(
+          'cases',
+          'Coverage cases array mutated during traversal.'
+        );
+      }
+    } catch (error) {
+      if (error instanceof KarError) throw error;
+      throw invalid('cases', 'Coverage cases length is unreadable.');
+    }
     const item = desc.value;
     if (!isRecord(item)) {
       throw invalid(`cases[${index}]`, 'Coverage case must be a plain object.');
@@ -631,7 +657,8 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
     if (
       typeof proposition !== 'string' ||
       proposition.length === 0 ||
-      hasControl(proposition)
+      hasControl(proposition) ||
+      hasLoneSurrogate(proposition)
     ) {
       throw invalid(
         `cases[${index}].proposition`,
@@ -740,8 +767,23 @@ function validToken(value: string, max: number): boolean {
     value.length > 0 &&
     value.length <= max &&
     !hasControl(value) &&
+    !hasLoneSurrogate(value) &&
     !/\s/u.test(value)
   );
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function hasControl(value: string): boolean {
@@ -766,11 +808,189 @@ function safeIsArray(value: unknown): value is unknown[] {
   }
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || safeIsArray(value)) return false;
   try {
-    const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasBuiltinBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
