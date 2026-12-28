@@ -603,7 +603,7 @@ function sanitizeName(name: string): string {
 }
 
 function assertPortablePath(filePath: string): void {
-  if (filePath.includes('#') || /[[\]\n\r\0]/u.test(filePath)) {
+  if (/[#\n\r\0]/u.test(filePath)) {
     throw new CodeImageError(
       'CODE_PATH_ESCAPE',
       `${filePath} contains a character the chunk id cannot store.`

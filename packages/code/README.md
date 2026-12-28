@@ -49,6 +49,16 @@ npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
 ```
 
+For file-based routes, pass the literal path and quote it so the shell leaves
+the brackets intact. Copy the chunk id returned by the query into `expand`.
+
+```bash
+npx knolo-code structure --root . 'app/[shop]/[[...slug]]/page.tsx'
+npx knolo-code query --root . --path 'app/[shop]/[[...slug]]/page.tsx' Storefront
+```
+
+The `#` character remains reserved for line ranges in chunk ids.
+
 ## Function-calling sketch
 
 ```json
