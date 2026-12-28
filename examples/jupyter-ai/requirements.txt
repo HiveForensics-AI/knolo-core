@@ -1,0 +1,4 @@
+jupyter-ai-acp-client==0.4.0
+jupyter-ai-persona-manager==0.4.0
+agent-client-protocol==0.12.1
+mcp==1.30.0
