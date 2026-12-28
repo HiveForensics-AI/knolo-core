@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -110,47 +110,108 @@ const rustPackages = [
   },
 ];
 
-function checkNpmPackage({ name, directory, expected }) {
-  const packageRoot = path.join(root, 'packages', directory);
+function normalizeFilesEntry(entry) {
+  let normalized = entry.replace(/\\/gu, '/').trim();
+  while (normalized.startsWith('./')) normalized = normalized.slice(2);
+  while (normalized.startsWith('/')) normalized = normalized.slice(1);
+  while (normalized.endsWith('/') && normalized.length > 1)
+    normalized = normalized.slice(0, -1);
+  return normalized;
+}
+
+export function hasBlockedV6FilesEntry(files) {
+  if (!Array.isArray(files)) return true;
+  return files.some((entry) => {
+    if (typeof entry !== 'string') return true;
+    const raw = entry.trim();
+    if (raw.startsWith('!')) return false;
+    const normalized = normalizeFilesEntry(raw);
+    return (
+      normalized === '*' ||
+      normalized === '**' ||
+      normalized === '.' ||
+      normalized === 'docs' ||
+      normalized === 'docs/*' ||
+      normalized === 'docs/**' ||
+      normalized === 'docs/v6' ||
+      normalized.startsWith('docs/v6/')
+    );
+  });
+}
+
+function isRegularFile(fullPath) {
+  return existsSync(fullPath) && statSync(fullPath).isFile();
+}
+
+export function checkNpmPackage(
+  { name, directory, expected },
+  repoRoot = root
+) {
+  const packageRoot = path.join(repoRoot, 'packages', directory);
   const manifest = JSON.parse(
     readFileSync(path.join(packageRoot, 'package.json'), 'utf8')
   );
-  assert.notEqual(
-    manifest.private,
+  assert.equal(
+    manifest.name,
+    name,
+    `${name}: package.json name does not match expected package name.`
+  );
+  assert.equal(
+    manifest.private === undefined || manifest.private === false,
     true,
     `${name}: package must be publishable.`
   );
+  assert.equal(
+    Array.isArray(manifest.files) &&
+      manifest.files.length > 0 &&
+      manifest.files.every(
+        (entry) => typeof entry === 'string' && entry.trim().length > 0
+      ),
+    true,
+    `${name}: package.json must declare a non-empty files whitelist.`
+  );
   for (const filePath of expected) {
     assert.equal(
-      existsSync(path.join(packageRoot, filePath)),
+      isRegularFile(path.join(packageRoot, filePath)),
       true,
-      `${name}: publication is missing ${filePath}.`
+      `${name}: publication is missing file ${filePath}.`
     );
   }
   assert.equal(
-    (manifest.files ?? []).some((filePath) => filePath.startsWith('docs/v6/')),
+    hasBlockedV6FilesEntry(manifest.files),
     false,
     `${name}: local V6 materials must not be published.`
   );
   console.log(`Package publication source check passed: ${name}.`);
 }
 
-function checkRustPackage({ manifest, expected }) {
-  const packageRoot = path.dirname(path.join(root, manifest));
+export function checkRustPackage({ manifest, expected }, repoRoot = root) {
+  const packageRoot = path.dirname(path.join(repoRoot, manifest));
   for (const filePath of expected) {
     assert.equal(
-      existsSync(path.join(packageRoot, filePath)),
+      isRegularFile(path.join(packageRoot, filePath)),
       true,
-      `${manifest}: publication is missing ${filePath}.`
+      `${manifest}: publication is missing file ${filePath}.`
     );
   }
   console.log(`Crate publication source check passed: ${manifest}.`);
 }
 
-for (const packageInfo of npmPackages) {
-  checkNpmPackage(packageInfo);
+function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 0) {
+    throw new Error(`Unexpected argument: ${args[0]}`);
+  }
+  for (const packageInfo of npmPackages) {
+    checkNpmPackage(packageInfo);
+  }
+  for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
+  console.log('Package publication checks passed.');
 }
 
-for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
-
-console.log('Package publication checks passed.');
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
+}
