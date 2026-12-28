@@ -242,6 +242,32 @@ test('bundleSha256 tracks the raw bytes, not the parsed object', () => {
   assert.equal(b.bundleSha256, `sha256-${sha256(pretty)}`);
 });
 
+test('citeReceiptBundle skips image replay when two valid exports are mixed up', (t) => {
+  const guide = 'Billing guide: museum passes renew every April.';
+  const image = imageWith(guide);
+  const bundle = queryBundle(image);
+  const redacted = structuredClone(bundle);
+  redacted.redacted = { caller: true };
+  delete redacted.receipt.caller;
+  delete redacted.receipt.recordDigest;
+  const raw = rawBytes(redacted);
+
+  // Observe actual document reads, not elapsed time or JSON decoding.
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  const guideReads = () =>
+    decode.mock.calls.filter((call) => call.result === guide).length;
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, raw),
+    /Raw receipt bundle bytes do not match/
+  );
+  assert.equal(guideReads(), 0);
+
+  const { report, answer } = citeReceiptBundle(redacted, image.bytes, raw);
+  assert.ok(guideReads() > 0);
+  assert.equal(report.redactedCaller, true);
+  assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
+});
+
 test('citeReceiptBundle rejects tampered rawBundle bytes that differ from the verified bundle', () => {
   const image = imageWith('billing note');
   const bundle = queryBundle(image);
