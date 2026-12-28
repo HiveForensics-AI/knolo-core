@@ -1045,6 +1045,75 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('plain text keeps a hash line in context regardless of extension case', async (t) => {
+  for (const [name, expected] of [
+    ['log.txt', 'all'],
+    ['log.TXT', 'all'],
+    ['log.TxT', 'all'],
+    ['log.MDX', 'partial'],
+  ]) {
+    await t.test(name, async (t) => {
+      const home = await tempHome();
+      t.after(() => rm(home, { recursive: true, force: true }));
+      const notes = path.join(home, 'notes');
+      await mkdir(notes);
+      const text = 'apricot price\r\n# last delivery\r\norchard batch';
+      await writeFile(path.join(notes, name), text);
+      const config = defaultBoxConfig({ GROK_HOME: home }, home);
+      config.scopes.files.roots = [notes];
+      await buildBox(config);
+      const service = await openService(config.output);
+      const result = await service.search(
+        { query: 'apricot orchard', imageIds: ['files'] },
+        { agentId: 'box', sessionId: 'file-extension-test' }
+      );
+      assert.equal(result.hits.length, expected === 'all' ? 1 : 2);
+      assert.ok(result.hits.every((hit) => hit.match === expected));
+      if (expected === 'all') {
+        assert.equal(
+          result.hits[0].excerpt,
+          'source: notes/' +
+            name +
+            '\nlocator: lines 1-3\n\n' +
+            text.replaceAll('\r\n', '\n')
+        );
+      }
+      await service.verifyReceipt(result.receipts[0].receiptId);
+    });
+  }
+});
+
+test('only changed plain-text boundaries invalidate earlier file fingerprints', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({ GROK_HOME: home }, home);
+  const notes = path.join(home, 'notes');
+  config.scopes.files.roots = [notes];
+  await mkdir(notes);
+  const name = 'report.TXT';
+  const file = path.join(notes, name);
+  const oldDigest = (text) =>
+    createHash('sha256')
+      .update('notes/' + name + '\0' + text + '\0')
+      .digest('hex');
+
+  const unchanged = '# title\none section';
+  await writeFile(file, unchanged);
+  const initial = await buildBox(config);
+  assert.equal(initial.scopes.files.sourceDigest, oldDigest(unchanged));
+
+  const changed = 'first line\n# second line';
+  await writeFile(file, changed);
+  const pins = await buildBox(config);
+  // Simulate the source fingerprint stored by a pre-upgrade build.
+  pins.scopes.files.sourceDigest = oldDigest(changed);
+  await writeFile(path.join(config.output, 'pins.json'), JSON.stringify(pins));
+  const rebuilt = await box.rebuildChanged(config);
+  assert.deepEqual(rebuilt?.scopes, ['files']);
+  assert.equal(rebuilt.ok, true);
+  assert.equal(await box.rebuildChanged(config), null);
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
