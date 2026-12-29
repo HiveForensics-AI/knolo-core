@@ -32,7 +32,9 @@ export function floorMicros(floor: string): number | null {
   const whole = Number(match[1]);
   if (!Number.isSafeInteger(whole)) return null;
   const frac = (match[2] ?? '').padEnd(6, '0');
-  return whole * 1_000_000 + Number(frac);
+  const total = whole * 1_000_000 + Number(frac);
+  if (!Number.isSafeInteger(total)) return null;
+  return total;
 }
 
 function passes(covered: number, required: number, micros: number): boolean {
@@ -41,7 +43,9 @@ function passes(covered: number, required: number, micros: number): boolean {
 }
 
 export function asciiTokens(text: string): string[] {
-  const folded = text.replace(/[A-Z]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 32));
+  const folded = text.replace(/[A-Z]/g, (char) =>
+    String.fromCharCode(char.charCodeAt(0) + 32)
+  );
   return folded.split(/[^0-9a-z]+/).filter((token) => token.length > 0);
 }
 
@@ -109,7 +113,11 @@ function toRational(value: Rat): Rational {
   return { numerator: Number(value.n), denominator: Number(value.d) };
 }
 
-function coverageOf(plan: Plan, chosen: readonly Candidate[], micros: Record<Frontier, number>): {
+function coverageOf(
+  plan: Plan,
+  chosen: readonly Candidate[],
+  micros: Record<Frontier, number>
+): {
   pairs: Record<Frontier, CoveragePair>;
   ok: boolean;
   counts: Record<Frontier, number>;
@@ -126,7 +134,8 @@ function coverageOf(plan: Plan, chosen: readonly Candidate[], micros: Record<Fro
       if (required > 0) {
         const hit = new Set<string>();
         for (const candidate of chosen) {
-          for (const requirement of candidate.requirements.get(frontier) ?? []) {
+          for (const requirement of candidate.requirements.get(frontier) ??
+            []) {
             if (requiredList.includes(requirement)) hit.add(requirement);
           }
         }
@@ -134,7 +143,9 @@ function coverageOf(plan: Plan, chosen: readonly Candidate[], micros: Record<Fro
       }
     } else {
       required = 1;
-      covered = chosen.some((candidate) => candidate.nonempty.has(frontier)) ? 1 : 0;
+      covered = chosen.some((candidate) => candidate.nonempty.has(frontier))
+        ? 1
+        : 0;
     }
     pairs[frontier] = { covered, required };
     counts[frontier] = covered;
@@ -143,7 +154,11 @@ function coverageOf(plan: Plan, chosen: readonly Candidate[], micros: Record<Fro
   return { pairs, ok, counts };
 }
 
-function maskKey(requirements: Map<Frontier, Set<string>>, nonempty: Set<Frontier>, plan: Plan): string {
+function maskKey(
+  requirements: Map<Frontier, Set<string>>,
+  nonempty: Set<Frontier>,
+  plan: Plan
+): string {
   if (plan.coverageMode === 'nonempty') return [...nonempty].sort().join(',');
   const parts: string[] = [];
   for (const frontier of FRONTIERS) {
@@ -155,7 +170,11 @@ function maskKey(requirements: Map<Frontier, Set<string>>, nonempty: Set<Frontie
   return parts.join('|');
 }
 
-function buildCandidates(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>): Candidate[] {
+function buildCandidates(
+  plan: Plan,
+  admissions: readonly Admission[],
+  texts: ReadonlyMap<string, string>
+): Candidate[] {
   const grouped = new Map<string, Candidate>();
   for (const admission of admissions) {
     if (!admission.applicable) continue;
@@ -171,7 +190,8 @@ function buildCandidates(plan: Plan, admissions: readonly Admission[], texts: Re
       grouped.set(admission.evidenceId, candidate);
     }
     candidate.nonempty.add(admission.frontier);
-    const bucket = candidate.requirements.get(admission.frontier) ?? new Set<string>();
+    const bucket =
+      candidate.requirements.get(admission.frontier) ?? new Set<string>();
     for (const requirement of admission.requirements) bucket.add(requirement);
     candidate.requirements.set(admission.frontier, bucket);
   }
@@ -179,12 +199,16 @@ function buildCandidates(plan: Plan, admissions: readonly Admission[], texts: Re
     if (plan.coverageMode === 'nonempty') return candidate.nonempty.size > 0;
     return maskKey(candidate.requirements, candidate.nonempty, plan).length > 0;
   });
-  for (const candidate of candidates) candidate.mask = maskKey(candidate.requirements, candidate.nonempty, plan);
+  for (const candidate of candidates)
+    candidate.mask = maskKey(candidate.requirements, candidate.nonempty, plan);
   candidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return candidates;
 }
 
-function* combinations(items: readonly Candidate[], size: number): Generator<Candidate[]> {
+function* combinations(
+  items: readonly Candidate[],
+  size: number
+): Generator<Candidate[]> {
   const n = items.length;
   if (size === 0) {
     yield [];
@@ -198,40 +222,52 @@ function* combinations(items: readonly Candidate[], size: number): Generator<Can
     while (cursor >= 0 && index[cursor] === n - size + cursor) cursor -= 1;
     if (cursor < 0) return;
     index[cursor] += 1;
-    for (let next = cursor + 1; next < size; next += 1) index[next] = index[next - 1] + 1;
+    for (let next = cursor + 1; next < size; next += 1)
+      index[next] = index[next - 1] + 1;
   }
 }
 
 function betterExp1(
   left: { counts: Record<Frontier, number>; ids: string[] },
-  right: { counts: Record<Frontier, number>; ids: string[] },
+  right: { counts: Record<Frontier, number>; ids: string[] }
 ): boolean {
   for (const frontier of ['F_O', 'F_S', 'F_Q', 'F_T', 'F_A'] as const) {
-    if (left.counts[frontier] !== right.counts[frontier]) return left.counts[frontier] > right.counts[frontier];
+    if (left.counts[frontier] !== right.counts[frontier])
+      return left.counts[frontier] > right.counts[frontier];
   }
-  if (left.ids.length !== right.ids.length) return left.ids.length < right.ids.length;
+  if (left.ids.length !== right.ids.length)
+    return left.ids.length < right.ids.length;
   const a = left.ids.join('\0');
   const b = right.ids.join('\0');
   return a < b;
 }
 
-export function selectCover(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>): CoverOutcome {
+export function selectCover(
+  plan: Plan,
+  admissions: readonly Admission[],
+  texts: ReadonlyMap<string, string>
+): CoverOutcome {
   const micros = {} as Record<Frontier, number>;
-  for (const frontier of FRONTIERS) micros[frontier] = floorMicros(plan.floors[frontier]) ?? 0;
+  for (const frontier of FRONTIERS)
+    micros[frontier] = floorMicros(plan.floors[frontier]) ?? 0;
   const base = buildCandidates(plan, admissions, texts);
   let pool = base;
   if (plan.profile === 'minimum-cover') {
     const best = new Map<string, Candidate>();
     for (const candidate of base) {
       const current = best.get(candidate.mask);
-      if (!current || candidate.id < current.id) best.set(candidate.mask, candidate);
+      if (!current || candidate.id < current.id)
+        best.set(candidate.mask, candidate);
     }
-    pool = [...best.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    pool = [...best.values()].sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    );
   }
 
   const limit = plan.bounds.maxCoverVisits;
   let visits = 0;
-  const exceed = (): CoverOutcome => finish(plan, 'SEARCH_BOUND_EXCEEDED', [], zeroPairs(plan), micros);
+  const exceed = (): CoverOutcome =>
+    finish(plan, 'SEARCH_BOUND_EXCEEDED', [], zeroPairs(plan), micros);
 
   if (plan.profile === 'minimum-cover') {
     const maxSize = Math.min(plan.cardinalityBound, pool.length);
@@ -240,44 +276,92 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
         visits += 1;
         if (visits > limit) return exceed();
         const scored = coverageOf(plan, combo, micros);
-        if (scored.ok) return finish(plan, 'SATISFIED', combo, scored.pairs, micros);
+        if (scored.ok)
+          return finish(plan, 'SATISFIED', combo, scored.pairs, micros);
       }
     }
-    return finish(plan, 'UNSATISFIED_EVIDENCE_REQUIREMENTS', [], zeroPairs(plan), micros);
+    return finish(
+      plan,
+      'UNSATISFIED_EVIDENCE_REQUIREMENTS',
+      [],
+      zeroPairs(plan),
+      micros
+    );
   }
 
-  let best: { combo: Candidate[]; pairs: Record<Frontier, CoveragePair>; counts: Record<Frontier, number> } | null = null;
+  let best: {
+    combo: Candidate[];
+    pairs: Record<Frontier, CoveragePair>;
+    counts: Record<Frontier, number>;
+  } | null = null;
   const maxSize = Math.min(plan.cardinalityBound, pool.length);
   for (let size = 0; size <= maxSize; size += 1) {
-    const feasibleAtSize: { combo: Candidate[]; pairs: Record<Frontier, CoveragePair>; counts: Record<Frontier, number> }[] = [];
+    const feasibleAtSize: {
+      combo: Candidate[];
+      pairs: Record<Frontier, CoveragePair>;
+      counts: Record<Frontier, number>;
+    }[] = [];
     for (const combo of combinations(pool, size)) {
       visits += 1;
       if (visits > limit) return exceed();
       const scored = coverageOf(plan, combo, micros);
-      if (scored.ok) feasibleAtSize.push({ combo, pairs: scored.pairs, counts: scored.counts });
+      if (scored.ok)
+        feasibleAtSize.push({
+          combo,
+          pairs: scored.pairs,
+          counts: scored.counts,
+        });
     }
-    if (plan.profile === 'minimum-cover-redundancy-v1' && feasibleAtSize.length > 0) {
+    if (
+      plan.profile === 'minimum-cover-redundancy-v1' &&
+      feasibleAtSize.length > 0
+    ) {
       feasibleAtSize.sort((left, right) => {
-        const redundancyOrder = compareRat(redundancy(left.combo), redundancy(right.combo));
+        const redundancyOrder = compareRat(
+          redundancy(left.combo),
+          redundancy(right.combo)
+        );
         if (redundancyOrder !== 0) return redundancyOrder;
         const a = left.combo.map((item) => item.id).join('\0');
         const b = right.combo.map((item) => item.id).join('\0');
         return a < b ? -1 : a > b ? 1 : 0;
       });
       const winner = feasibleAtSize[0];
-      return finish(plan, 'SATISFIED', winner.combo, winner.pairs, micros, redundancy(winner.combo));
+      return finish(
+        plan,
+        'SATISFIED',
+        winner.combo,
+        winner.pairs,
+        micros,
+        redundancy(winner.combo)
+      );
     }
     if (plan.profile === 'exp1-lexicographic') {
       for (const item of feasibleAtSize) {
         const ids = item.combo.map((candidate) => candidate.id);
-        if (!best || betterExp1({ counts: item.counts, ids }, { counts: best.counts, ids: best.combo.map((candidate) => candidate.id) })) {
+        if (
+          !best ||
+          betterExp1(
+            { counts: item.counts, ids },
+            {
+              counts: best.counts,
+              ids: best.combo.map((candidate) => candidate.id),
+            }
+          )
+        ) {
           best = item;
         }
       }
     }
   }
   if (best) return finish(plan, 'SATISFIED', best.combo, best.pairs, micros);
-  return finish(plan, 'UNSATISFIED_EVIDENCE_REQUIREMENTS', [], zeroPairs(plan), micros);
+  return finish(
+    plan,
+    'UNSATISFIED_EVIDENCE_REQUIREMENTS',
+    [],
+    zeroPairs(plan),
+    micros
+  );
 }
 
 function zeroPairs(plan: Plan): Record<Frontier, CoveragePair> {
@@ -285,7 +369,10 @@ function zeroPairs(plan: Plan): Record<Frontier, CoveragePair> {
   for (const frontier of FRONTIERS) {
     pairs[frontier] = {
       covered: 0,
-      required: plan.coverageMode === 'requirements' ? plan.requirements[frontier].length : 1,
+      required:
+        plan.coverageMode === 'requirements'
+          ? plan.requirements[frontier].length
+          : 1,
     };
   }
   return pairs;
@@ -297,24 +384,32 @@ function finish(
   combo: readonly Candidate[],
   pairs: Record<Frontier, CoveragePair>,
   micros: Record<Frontier, number>,
-  redundant?: Rat,
+  redundant?: Rat
 ): CoverOutcome {
   const evidenceIds = combo.map((candidate) => candidate.id).sort();
   const choices: EvidenceChoice[] = evidenceIds.map((evidenceId) => {
     const candidate = combo.find((item) => item.id === evidenceId)!;
     return { evidenceId, frontiers: [...candidate.nonempty].sort() };
   });
-  const scored = status === 'SATISFIED' ? { pairs } : { pairs: zeroPairs(plan) };
+  const scored =
+    status === 'SATISFIED' ? { pairs } : { pairs: zeroPairs(plan) };
   // Recompute satisfied coverage from the chosen set so the recorded pairs
   // cannot drift from the combination that won.
-  const recorded = status === 'SATISFIED' ? coverageOf(plan, combo, micros).pairs : scored.pairs;
+  const recorded =
+    status === 'SATISFIED'
+      ? coverageOf(plan, combo, micros).pairs
+      : scored.pairs;
   const decision: Decision = {
     status,
     profile: plan.profile,
     cardinality: status === 'SATISFIED' ? evidenceIds.length : 0,
     coverage: recorded,
   };
-  if (redundant && plan.profile === 'minimum-cover-redundancy-v1' && status === 'SATISFIED') {
+  if (
+    redundant &&
+    plan.profile === 'minimum-cover-redundancy-v1' &&
+    status === 'SATISFIED'
+  ) {
     decision.redundancy = toRational(redundant);
   }
   return { status, evidenceIds, choices, decision };
