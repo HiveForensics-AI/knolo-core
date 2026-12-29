@@ -94,6 +94,8 @@ async function exportReceipt(args, options) {
       ok: true,
       action: 'export',
       out: outPath,
+      receiptId,
+      bundleSha256: `sha256-${digest(serialized)}`,
       redactedCaller: flags.redact,
     })
   );
