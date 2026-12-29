@@ -62,6 +62,20 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   };
 
   const outPath = flags.out ? path.resolve(cwd, flags.out) : undefined;
+
+  function checkSources(files, rootDir) {
+    const sources = excludeOutputReceipt(files, outPath, core);
+    const entries = collectEntriesFromFiles(sources, rootDir);
+    // Let core report invalid options (e.g. --as-of) even on an empty scan.
+    const result = core.checkKnowledgeFreshnessEntriesV1(entries, options);
+    if (sources.length === 0) {
+      throw new Error(
+        `No supported source files found for "${positional[0] ?? CONFIG_FILE}" (${[...SUPPORTED_EXTENSIONS].join(', ')}).`
+      );
+    }
+    return result;
+  }
+
   let receipt;
   if (positional.length === 1) {
     const targetPath = path.resolve(cwd, positional[0]);
@@ -89,22 +103,12 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
         receipt = core.checkKnowledgeFreshnessEntriesV1(entries, options);
       }
     } else if (stats.isDirectory()) {
-      const files = await walkSourceDir(targetPath);
-      const entries = collectEntriesFromFiles(
-        excludeOutputReceipt(files, outPath, core),
-        targetPath
-      );
-      receipt = core.checkKnowledgeFreshnessEntriesV1(entries, options);
+      receipt = checkSources(await walkSourceDir(targetPath), targetPath);
     } else {
       throw new Error(`Target must be a file or directory: ${positional[0]}`);
     }
   } else {
-    const files = await collectConfigSources(cwd);
-    const entries = collectEntriesFromFiles(
-      excludeOutputReceipt(files, outPath, core),
-      cwd
-    );
-    receipt = core.checkKnowledgeFreshnessEntriesV1(entries, options);
+    receipt = checkSources(await collectConfigSources(cwd), cwd);
   }
 
   if (outPath) {

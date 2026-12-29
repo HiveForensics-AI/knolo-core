@@ -28,6 +28,8 @@ When no path is given, `knolo freshness` reads configured sources from `knolo.co
 
 When `--out` is inside the scanned source tree, a valid receipt already at that exact output path is excluded from the next scan. An existing source file at the output path is never overwritten.
 
+If a folder or configured scan finds no `.md`, `.txt`, or `.json` source files after excluding the output receipt, the command exits `1` without writing a receipt. A JSON file with an empty claim list still counts as a source file.
+
 Useful CI gate options:
 
 - `--as-of YYYY-MM-DD`: explicit reference date for deterministic results
