@@ -217,3 +217,100 @@ test('compareReflexVariantsV1 rejects prototype-stripped Error with spoofed Symb
   );
   assert.equal(alphaReads, 1);
 });
+test('compareReflexVariantsV1 fails closed on Proxy length traps, -0 lengths, huge sparse arrays, stripped exotic objects, and throwing Proxy sessions', async () => {
+  const validModel = {
+    modelId: 'm1',
+    async run() {
+      return { failure: false, outputTokens: 2, latencyMs: 1 };
+    },
+  };
+  const validTasks = [{ id: 't1', family: 'qa', query: 'refund policy' }];
+  const validVariants = [{ id: 'v1', model: validModel }];
+
+  const throwingLenTasks = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new Error('length trap');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await assert.rejects(
+    () => compareReflexVariantsV1(throwingLenTasks, validVariants),
+    /Tasks must be an array/
+  );
+
+  const negZeroLenTasks = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await assert.rejects(
+    () => compareReflexVariantsV1(negZeroLenTasks, validVariants),
+    /Tasks must be an array/
+  );
+
+  const hugeSparseTasks = [];
+  hugeSparseTasks[10_000_000] = { id: 't1', family: 'qa', query: 'q' };
+  await assert.rejects(
+    () => compareReflexVariantsV1(hugeSparseTasks, validVariants),
+    /Evaluation tasks require IDs/
+  );
+
+  const throwingLenVariants = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new Error('variant length trap');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await assert.rejects(
+    () => compareReflexVariantsV1(validTasks, throwingLenVariants),
+    /At least one evaluation variant is required/
+  );
+
+  const throwingSession = new Proxy(
+    {},
+    {
+      getOwnPropertyDescriptor() {
+        throw new Error('session trap');
+      },
+    }
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(validTasks, [
+        { id: 'v1', session: throwingSession, model: validModel },
+      ]),
+    /Evaluation variant session must be a Reflex session/
+  );
+
+  const strippedRejected = Object.setPrototypeOf(
+    Promise.reject(new Error('silent')),
+    null
+  );
+  Promise.prototype.then.call(
+    strippedRejected,
+    () => {},
+    () => {}
+  );
+  for (const exotic of [
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(1), null),
+    strippedRejected,
+  ]) {
+    await assert.rejects(
+      () => compareReflexVariantsV1(validTasks, validVariants, exotic),
+      /Comparison options must be an object/
+    );
+  }
+
+  await assert.rejects(
+    () => compareReflexVariantsV1(validTasks, validVariants, { alpha: -0 }),
+    /Comparison alpha must be between 0 and 1/
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(validTasks, validVariants, { riskCeiling: -0 }),
+    /Comparison risk ceiling must be between 0 and 1/
+  );
+});
