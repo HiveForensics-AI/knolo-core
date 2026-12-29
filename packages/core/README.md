@@ -144,14 +144,18 @@ The read-only V5 EQL surface supports bounded object filtering and search with
 verifiable plan and result roots:
 
 ```ts
-import { queryKnowledgeImageV5 } from '@knolo/core';
+import { queryKnowledgeImageV5, verifyKnowledgeQueryResultV5 } from '@knolo/core';
 
 const result = queryKnowledgeImageV5(
   image,
   'FROM chunk SEARCH "retention" LIMIT 20'
 );
+verifyKnowledgeQueryResultV5(image, result);
 console.log(result.planRoot, result.resultRoot, result.hits);
 ```
+
+Verification mounts the supplied bytes once and replays the plan against that
+snapshot. It throws if the state root, plan root, result root or hits differ.
 
 EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
