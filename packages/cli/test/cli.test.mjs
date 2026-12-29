@@ -2753,6 +2753,23 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(topLevel.hits.length, 1);
   assert.equal(topLevel.hits[0].source, 'policy.md');
 
+  const both = JSON.parse(
+    runCli(
+      ['v5', 'query', './knowledge.knolo', 'FROM chunk LIMIT 2', '--json'],
+      cwd
+    )
+  );
+  assert.equal(both.hits.length, 2);
+  assert.deepEqual(
+    both.hits.map((hit) => hit.objectId),
+    both.queryResult.hits.map((hit) => hit.objectId)
+  );
+  for (const hit of both.hits) {
+    const object = image.objects.find((item) => item.id === hit.objectId);
+    assert.equal(hit.source, object.meta.source);
+    assert.equal(hit.snippet, new TextDecoder().decode(object.bytes));
+  }
+
   const receiptPath = path.join(cwd, 'query-result.json');
   const v5Command = JSON.parse(
     runCli(
@@ -2787,6 +2804,63 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   );
   assert.equal(explained.verified, true);
   assert.equal(explained.contract, 'v5-knowledge-image');
+});
+
+test('empty V5 queries decode one image and still emit a verifiable receipt', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-empty-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('@knolo/core');
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing policy'),
+        meta: { source: 'empty-query-probe.md' },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'docs.v5'), image.bytes);
+  const expression = 'FROM chunk SEARCH "absent" LIMIT 1';
+  const probe = `
+    import { pathToFileURL } from 'node:url';
+    const decode = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (...args) {
+      const text = decode.apply(this, args);
+      if (text === 'empty-query-probe.md') console.error(text);
+      return text;
+    };
+    await import(pathToFileURL(process.argv[1]));
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      probe,
+      cliPath,
+      'v5',
+      'query',
+      'docs.v5',
+      expression,
+      '--json',
+      '--receipt',
+      'empty.json',
+    ],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  const receipt = JSON.parse(
+    readFileSync(path.join(cwd, 'empty.json'), 'utf8')
+  );
+  assert.deepEqual(output.hits, []);
+  assert.deepEqual(output.queryResult, receipt);
+  core.verifyKnowledgeQueryResultV5(image, receipt);
+  assert.equal(result.stderr.split('empty-query-probe.md').length - 1, 1);
+  assert.equal(
+    runCli(['query', expression, '--pack', 'docs.v5'], cwd).trim(),
+    'No V5 hits found.'
+  );
 });
 
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
