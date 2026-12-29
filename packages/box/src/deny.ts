@@ -67,8 +67,20 @@ function segmentCandidates(part: string): string[] {
   return [...candidates];
 }
 
+const UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f]/u;
+const LONE_SURROGATE = /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+
+function isMalformedPath(filePath: unknown): boolean {
+  return (
+    typeof filePath !== 'string' ||
+    filePath.trim().length === 0 ||
+    UNSAFE_PATH_CHARS.test(filePath) ||
+    LONE_SURROGATE.test(filePath)
+  );
+}
+
 export function isDeniedInitPath(filePath: string): boolean {
-  if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
+  if (isMalformedPath(filePath)) return true;
   if (isDeniedPath(filePath)) return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
@@ -88,7 +100,7 @@ export function isDeniedInitPath(filePath: string): boolean {
 }
 
 export function isDeniedPath(filePath: string): boolean {
-  if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
+  if (isMalformedPath(filePath)) return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
     for (const candidate of segmentCandidates(part)) {
