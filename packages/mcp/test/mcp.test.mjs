@@ -1816,6 +1816,58 @@ test('knolo_search ignores sentence punctuation around unquoted terms', async ()
   }
 });
 
+test('knolo_search keeps matched delimiters inside unquoted technical terms', async () => {
+  const exact = 'parse() uses items[0], read(items[0]) and count{2}.';
+  const other =
+    'parse(42) and parse(7) use items[01], read(items[01]) and count{2,4}.';
+  const { config } = await fixture({
+    objects: [exact, other, 'A plain parse is possible.'].map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {},
+    })),
+  });
+  const { client, service } = await connected(config);
+  try {
+    for (const [query, term] of [
+      ['parse()', 'parse()'],
+      ['(parse()),', 'parse()'],
+      ['items[0]?', 'items[0]'],
+      ['[read(items[0])].', 'read(items[0])'],
+      ['count{2};', 'count{2}'],
+    ]) {
+      const { hits, receipts } = (await call(client, 'knolo_search', { query }))
+        .structuredContent;
+      assert.deepEqual(
+        hits.map((hit) => hit.excerpt),
+        [exact],
+        query
+      );
+      const { receiptId } = receipts[0];
+      const receipt = JSON.parse(
+        await readFile(path.join(config.auditDir, `${receiptId}.json`), 'utf8')
+      );
+      assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [
+        { text: term, phrase: false },
+      ]);
+      await service.verifyReceipt(receiptId);
+    }
+
+    for (const [query, count] of [
+      ['parse(', 2],
+      ['(parse)', 3],
+      ['parse)?', 3],
+      ['"parse()"', 1],
+      ['parse() OR items[0]', 1],
+    ]) {
+      const result = await call(client, 'knolo_search', { query });
+      assert.equal(result.structuredContent.hits.length, count, query);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
 test('receipts record hit count, duration, and the startup caller', async () => {
   const { config, root } = await fixture();
   const { client, service } = await connected(config);

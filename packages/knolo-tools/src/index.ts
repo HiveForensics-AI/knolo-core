@@ -1749,18 +1749,35 @@ function parseKnoloSearch(query: string): {
   return { mode, terms };
 }
 
+function trimSearchPunctuation(word: string): string {
+  // After dropping wrappers such as the first "(" in "(parse()),", only
+  // keep closing brackets paired with an opener inside the term.
+  const text = word.replace(SEARCH_LEADING_PUNCTUATION, '');
+  const suffix = SEARCH_TRAILING_PUNCTUATION.exec(text);
+  if (!suffix) return text;
+  let end = suffix.index;
+  if (/[)\]}]/u.test(suffix[0])) {
+    const expected: string[] = [];
+    for (let i = 0; i < text.length; i += 1) {
+      const char = text[i];
+      if (char === '(') expected.push(')');
+      else if (char === '[') expected.push(']');
+      else if (char === '{') expected.push('}');
+      else if (char === expected[expected.length - 1]) {
+        expected.pop();
+        if (i >= end) end = i + 1;
+      }
+    }
+  }
+  return text.slice(0, end);
+}
+
 function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   const tokens: KnowledgeTextQueryTermV1[] = [];
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
-    // Sentence punctuation around an unquoted word is not part of the term:
-    // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
-    const text = word
-      .replace(/\s+/gu, ' ')
-      .trim()
-      .replace(SEARCH_LEADING_PUNCTUATION, '')
-      .replace(SEARCH_TRAILING_PUNCTUATION, '');
+    const text = trimSearchPunctuation(word.replace(/\s+/gu, ' ').trim());
     word = '';
     if (text) tokens.push({ text, phrase: false });
   };
