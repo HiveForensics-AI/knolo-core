@@ -1071,6 +1071,51 @@ test('withBuildLock rejects non-finite or out-of-range timing options fail-close
   }
 });
 
+test('withBuildLock rejects invalid output, non-function action, and invalid platform before touching disk', async (t) => {
+  const { home } = await fixture(t);
+  const missingDir = path.join(home, 'never-created');
+
+  for (const badOutput of ['', '   ', null, 42, `${missingDir}\0bad`]) {
+    await assert.rejects(() => withBuildLock(badOutput, async () => 'nope'), {
+      name: 'TypeError',
+      message: /output/i,
+    });
+  }
+  for (const badAction of [null, undefined, 'fn', 123, {}]) {
+    await assert.rejects(() => withBuildLock(missingDir, badAction), {
+      name: 'TypeError',
+      message: /action/i,
+    });
+  }
+  for (const badPlatform of ['', '   ', 123, null]) {
+    await assert.rejects(
+      () =>
+        withBuildLock(missingDir, async () => 'nope', {
+          platform: badPlatform,
+        }),
+      { name: 'TypeError', message: /platform/i }
+    );
+  }
+  assert.ok(!(await readdir(home)).includes('never-created'));
+});
+
+test('withBuildLock surfaces BOX_BUSY when waitMs expires on Windows EPERM after EEXIST even with zero windowsEpermWaitMs', async (t) => {
+  const { config } = await fixture(t);
+  const run = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EEXIST', 'EPERM'],
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 1,
+      retryMs: 25,
+      windowsEpermWaitMs: 0,
+    },
+  });
+  const outcome = await run.result();
+  assert.equal(outcome.error?.code, 'BOX_BUSY');
+});
+
 if (process.platform === 'win32') {
   test('buildBox recovers from transient Windows lock EPERM and EBUSY with default options', async (t) => {
     const { config, note } = await fixture(t);
