@@ -221,3 +221,32 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def test_query_rejects_duplicate_postings_term():
+    # The TypeScript legacy postings reader throws "Duplicate V4 posting
+    # term." for a second stream with the same term id. Python previously
+    # scored such packs with the second stream's document frequency while
+    # accumulating both streams' term frequencies: alpha below scored
+    # 0.815/0.603 instead of 0.215/0.159 for the equivalent single stream.
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 2, "avgBlockLen": 1.5}},
+        [["alpha", 1], ["beta", 2]],
+        [1, 1, 1, 0, 0, 1, 2, 1, 0, 0],
+        [{"text": "alpha", "len": 1}, {"text": "beta alpha", "len": 2}],
+    )
+    pack = mount_pack_from_bytes(payload)
+    with pytest.raises(InvalidPackError, match="duplicate postings term"):
+        query(pack, "alpha")
+
+    # A duplicate stream for a term outside the query is rejected too,
+    # matching the TypeScript reader, which validates every stream.
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 2, "avgBlockLen": 1.5}},
+        [["alpha", 1], ["beta", 2]],
+        [2, 2, 1, 0, 0, 2, 1, 1, 0, 0, 1, 1, 1, 0, 0],
+        [{"text": "alpha", "len": 1}, {"text": "beta alpha", "len": 2}],
+    )
+    pack = mount_pack_from_bytes(payload)
+    with pytest.raises(InvalidPackError, match="duplicate postings term"):
+        query(pack, "alpha")

@@ -187,12 +187,20 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
     uses_offset_block_ids = pack.meta.version >= 3
     postings = pack.postings
     cursor = 0
+    seen_term_ids: set[int] = set()
 
     while cursor < len(postings):
         term_id = postings[cursor]
         cursor += 1
         if term_id == 0:
             continue
+        # The TypeScript legacy postings reader throws on a duplicate term
+        # stream. Without this check the second stream overwrote the
+        # term's document frequency while its term frequencies still
+        # accumulated, silently inflating scores.
+        if term_id in seen_term_ids:
+            raise InvalidPackError("duplicate postings term")
+        seen_term_ids.add(term_id)
 
         relevant = term_id in term_ids
         term_df = 0
