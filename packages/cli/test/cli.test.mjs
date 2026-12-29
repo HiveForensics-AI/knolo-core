@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   readFileSync,
   rmSync,
   statSync,
@@ -14,7 +15,8 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -435,6 +437,104 @@ test('build produces default pack', () => {
   const output = runCli(['build'], cwd);
   assert.match(output, /indexed 1 files/);
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+});
+
+test('dev follows replaced configs, source files and new subdirectories', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-dev-'));
+  const filename = 'knolo.config.json';
+  const output = 'live/cache/notes.knolo';
+  const config = (...sources) =>
+    JSON.stringify({
+      version: 1,
+      sources: sources.map((path, i) => ({ name: `notes${i}`, path })),
+      output: { path: sources[0] === 'old' ? 'dist/first.knolo' : output },
+    });
+  const write = (name, data) => writeFileSync(path.join(cwd, name), data);
+  const replace = (name, data) => {
+    write('save.tmp', data);
+    renameSync(path.join(cwd, 'save.tmp'), path.join(cwd, name));
+  };
+
+  mkdirSync(path.join(cwd, 'old'));
+  mkdirSync(path.join(cwd, 'live'));
+  write('old/note.md', 'First note');
+  write('live/note.md', 'Second note');
+  write(filename, config('old'));
+
+  const child = spawn(process.execPath, [cliPath, 'dev'], {
+    cwd,
+    windowsHide: true,
+  });
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  t.after(async () => {
+    child.kill('SIGKILL');
+    await closed;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  let log = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (chunk) => {
+      log += chunk;
+    });
+  }
+  async function waitFor(marker) {
+    const deadline = Date.now() + 8000;
+    while (!log.includes(marker)) {
+      if (child.exitCode !== null || Date.now() > deadline)
+        assert.fail(`Waiting for ${marker}, got: ${log}`);
+      await delay(25);
+    }
+    log = '';
+  }
+
+  const { mountPack } = await import('@knolo/core/node');
+  async function expectBuild(text) {
+    await waitFor('build completed');
+    const kb = await mountPack({ src: path.join(cwd, output) });
+    assert.ok(
+      kb.blocks.some((block) => block.includes(text)),
+      text
+    );
+  }
+
+  await waitFor('Watching for changes');
+  write(filename, config('live'));
+  await expectBuild('Second note');
+  write('live/note.md', 'Edited second note');
+  await expectBuild('Edited second note');
+
+  mkdirSync(path.join(cwd, 'live/new'));
+  write('live/new/guide.md', 'New guide');
+  await expectBuild('New guide');
+  write('live/new/guide.md', 'Edited guide');
+  await expectBuild('Edited guide');
+
+  // Neither the old source nor writing the pack inside the new one is a trigger.
+  write('old/note.md', 'Inactive');
+  await delay(650);
+  assert.doesNotMatch(log, /rebuild|change detected/);
+
+  // A nested root must not pin the parent in place on Windows.
+  replace(filename, config('live', 'live/new'));
+  await expectBuild('Edited guide');
+  const live = path.join(cwd, 'live');
+  const away = path.join(cwd, 'away');
+  renameSync(live, away);
+  await waitFor('rebuild failed');
+  renameSync(away, live);
+  await expectBuild('Edited guide');
+
+  replace(filename, '{');
+  await waitFor('rebuild failed');
+  replace(filename, config('later/guide.md'));
+  await waitFor('rebuild failed');
+  mkdirSync(path.join(cwd, 'later'));
+  write('later/guide.md', 'Recovered');
+  await expectBuild('Recovered');
+  replace('later/guide.md', 'Atomic save');
+  await expectBuild('Atomic save');
+  write('later/guide.md', 'After atomic save');
+  await expectBuild('After atomic save');
 });
 
 test('build skips empty source files instead of failing', () => {
