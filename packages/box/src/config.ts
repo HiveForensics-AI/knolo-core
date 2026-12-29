@@ -137,9 +137,27 @@ export async function loadBoxConfig(
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
-  // Relative paths in the file are relative to the file, not to the shell
-  // that runs the command. The MCP autoRebuild hook and a background watch
-  // start from another working directory with the same --config path.
+  const paths = resolveBoxPaths(record, configPath, home, base);
+  const identity = resolveIdentity(record, env);
+  const agents = Object.hasOwn(record, 'agents')
+    ? agentList(record.agents)
+    : base.agents;
+  return {
+    ...paths,
+    agents,
+    agentId: identity.agentId,
+    ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
+    autoRebuild: identity.autoRebuild,
+  };
+}
+
+export function resolveBoxPaths(
+  record: Record<string, unknown>,
+  configPath: string,
+  home: string,
+  base: BoxConfig
+) {
+  // A background watch or MCP rebuild can start outside the config directory.
   const configDir = path.dirname(path.resolve(configPath));
   const rawGrokHome = Object.hasOwn(record, 'grokHome')
     ? checkedPathString(record.grokHome, 'grokHome')
@@ -148,10 +166,6 @@ export async function loadBoxConfig(
     configDir,
     expandPath(rawGrokHome, home, base.grokHome)
   );
-  const identity = resolveIdentity(record, env);
-  const agents = Object.hasOwn(record, 'agents')
-    ? agentList(record.agents)
-    : base.agents;
   const scopes = defaultScopes(grokHome);
   if (Object.hasOwn(record, 'scopes') && record.scopes !== undefined) {
     if (
@@ -182,10 +196,6 @@ export async function loadBoxConfig(
   return {
     output: path.resolve(configDir, expandPath(rawOutput, home, grokHome)),
     grokHome,
-    agents,
-    agentId: identity.agentId,
-    ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
-    autoRebuild: identity.autoRebuild,
     configPath: path.resolve(configPath),
     scopes,
   };

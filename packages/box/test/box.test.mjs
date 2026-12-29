@@ -2523,6 +2523,53 @@ test('init merge retains implicit roots under a config-relative grokHome', async
   assert.match(await indexedText(after.output), /PROJECT_SKILL/);
 });
 
+test('init merge returns buildable paths while preserving the stored root spellings', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const project = path.join(home, 'project');
+  const configPath = path.join(project, 'box.json');
+  const roots = ['./docs', '~/guides', '$GROK_HOME/routes'];
+  for (const [dir, text] of [
+    [path.join(project, 'docs'), 'North tram timetable'],
+    [path.join(home, 'guides'), 'East train guide'],
+    [path.join(project, 'workspace', 'routes'), 'South ferry schedule'],
+  ]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'route.md'), text);
+  }
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      output: './out',
+      grokHome: './workspace',
+      scopes: { files: { roots } },
+    })
+  );
+  const merged = await initBox({
+    configPath,
+    home,
+    roots: [],
+    env: {},
+    tolerant: true,
+    merge: true,
+  });
+  const stored = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(stored.scopes.files.roots, roots);
+  assert.equal(stored.output, './out');
+  assert.equal(stored.grokHome, './workspace');
+  const loaded = await loadBoxConfig(configPath, {}, home);
+  assert.equal(merged.output, loaded.output);
+  assert.equal(merged.configPath, loaded.configPath);
+  assert.equal(merged.grokHome, loaded.grokHome);
+  assert.deepEqual(merged.scopes, loaded.scopes);
+  const pins = await buildBox(merged);
+  const text = await indexedText(loaded.output);
+  assert.match(text, /North tram timetable/);
+  assert.match(text, /East train guide/);
+  assert.match(text, /South ferry schedule/);
+  assert.deepEqual((await buildBox(loaded)).scopes.files, pins.scopes.files);
+});
+
 test('init merge compares a relative root with its discovered real path', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
