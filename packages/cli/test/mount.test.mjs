@@ -173,6 +173,74 @@ test('publisher/slug@version resolves from the lockfile cache', async () => {
   }
 });
 
+test('mount add reuses the exact version pinned by its first @latest install', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = imageWith(boxPolicy, 'Public tram timetable');
+  const { digest, policyPath } = await writeImage(cwd, image);
+  const registry = 'https://hub.example.test';
+  const artifact = 'https://files.example.test/tram.v5';
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(String(url));
+    if (String(url) === artifact) return new Response(image.bytes);
+    return Response.json({
+      name: 'city/tram',
+      version: '1.2.0',
+      format: 'V5',
+      sha256: digest,
+      stateRoot: image.stateRoot,
+      sizeBytes: image.bytes.length,
+      url: artifact,
+    });
+  });
+  const config = path.join(cwd, 'mcp.json');
+  const options = {
+    core,
+    cwd,
+    homeDir: home,
+    env: { KNOLO_HUB_URL: registry },
+    print: () => {},
+  };
+  const flags = [
+    '--config',
+    config,
+    '--policy',
+    policyPath,
+    '--audit-dir',
+    'audit',
+  ];
+  const mount = (version) =>
+    runMountCli(['add', `city/tram@${version}`, ...flags], options);
+  const first = await mount('latest');
+  const lock = path.join(cwd, 'knolo.lock.json');
+  const pin = await readFile(lock, 'utf8');
+  assert.equal(JSON.parse(pin).packs['city/tram'].version, '1.2.0');
+  const installed = await readFile(config, 'utf8');
+  assert.deepEqual(requests, [
+    `${registry}/api/v1/packs/city/tram/latest`,
+    artifact,
+  ]);
+  requests.length = 0;
+  assert.deepEqual(await mount('latest'), first);
+  await assert.rejects(mount('2.0.0'), /Lockfile pins city\/tram at 1\.2\.0/);
+  const cached = cachePath(home, digest);
+  await writeFile(cached, imageWith(boxPolicy, 'New timetable').bytes);
+  await assert.rejects(mount('latest'), /Image bytes do not match the pin/);
+  assert.equal(await readFile(config, 'utf8'), installed);
+  assert.deepEqual(requests, []);
+
+  await rm(cached);
+  assert.deepEqual(await mount('latest'), first);
+  assert.deepEqual(requests, [
+    `${registry}/api/v1/packs/city/tram/1.2.0`,
+    artifact,
+  ]);
+  assert.equal(await readFile(lock, 'utf8'), pin);
+  assert.equal(await readFile(config, 'utf8'), installed);
+});
+
 test('a pin mismatch writes nothing', async () => {
   const { cwd, home } = await layout();
   try {
