@@ -532,6 +532,39 @@ test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => 
   }
 });
 
+test(
+  'build preserves literal backslashes in POSIX filenames',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-backslash-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const ids = ['docs/guide/intro.md', 'docs/guide\\intro.md'];
+    const texts = ['# Nested guide\n', '# Literal backslash\n'];
+    mkdirSync(path.join(cwd, 'docs', 'guide'), { recursive: true });
+    for (const [i, id] of ids.entries()) {
+      writeFileSync(path.join(cwd, id), texts[i]);
+    }
+    runCli(['init'], cwd);
+    runCli(['build'], cwd);
+
+    const bytes = Uint8Array.from(
+      readFileSync(path.join(cwd, 'dist/knowledge.knolo'))
+    );
+    const { manifest } = core.inspectPackV4(bytes.buffer);
+    const pack = core.parsePackV4(bytes.buffer);
+    assert.deepEqual(
+      manifest.sources.map((source) => source.id),
+      ids
+    );
+    assert.deepEqual(pack.docIds, ids);
+    assert.deepEqual(pack.headings, ['intro.md', 'guide\\intro.md']);
+    assert.deepEqual(pack.blocks, texts);
+  }
+);
+
 test('inspect and verify expose the v4 container', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v4-inspect-'));
   runCli(['init'], cwd);
