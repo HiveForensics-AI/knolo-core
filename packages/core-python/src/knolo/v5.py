@@ -31,6 +31,7 @@ _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
+_MISSING_FIELD = object()  # None represents an explicit EQL null scalar.
 
 
 def mount_knowledge_image_v5(
@@ -371,7 +372,7 @@ def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return obj.meta.get(field[5:], _MISSING_FIELD)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
