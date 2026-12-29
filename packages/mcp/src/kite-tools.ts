@@ -96,12 +96,35 @@ function ownField(record: object, key: string): unknown {
     : undefined;
 }
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f-\u009f]/;
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const nonBlankString = z
   .string()
   .min(1)
-  .refine((value) => value.trim().length > 0, {
-    message: 'Value must not be blank.',
-  });
+  .refine(
+    (value) =>
+      value.trim().length > 0 &&
+      !CONTROL_CHAR_PATTERN.test(value) &&
+      !hasLoneSurrogate(value),
+    {
+      message:
+        'Value must be a non-blank string without control characters or lone surrogates.',
+    }
+  );
 
 export function registerKiteTools(
   server: McpServer,
@@ -141,17 +164,27 @@ export function registerKiteTools(
     );
   }
   const agentId = ownField(options, 'agentId');
-  if (typeof agentId !== 'string' || !agentId.trim()) {
+  if (
+    typeof agentId !== 'string' ||
+    !agentId.trim() ||
+    CONTROL_CHAR_PATTERN.test(agentId) ||
+    hasLoneSurrogate(agentId)
+  ) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration requires a non-empty agentId.'
+      'KITE tool registration requires a valid non-empty agentId.'
     );
   }
   const sessionId = ownField(options, 'sessionId');
-  if (sessionId !== undefined && typeof sessionId !== 'string') {
+  if (
+    sessionId !== undefined &&
+    (typeof sessionId !== 'string' ||
+      CONTROL_CHAR_PATTERN.test(sessionId) ||
+      hasLoneSurrogate(sessionId))
+  ) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration sessionId must be a string when present.'
+      'KITE tool registration sessionId must be a valid string when present.'
     );
   }
   const prepare = ownField(options, 'prepare');
