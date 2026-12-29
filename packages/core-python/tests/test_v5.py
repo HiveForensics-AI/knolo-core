@@ -13,6 +13,7 @@ from knolo import (
     InvalidKnowledgeImageError,
     KnowledgeObjectV5,
     mount_knowledge_image_v5,
+    parse_knowledge_query_v5,
     query_knowledge_image_v5,
     verify_knowledge_image_v5,
 )
@@ -134,6 +135,25 @@ def test_v5_query_rejects_invalid_bounds(image_bytes: bytes):
         query_knowledge_image_v5(image, "FROM metadata LIMIT 0")
     with pytest.raises(ValueError):
         query_knowledge_image_v5(image, "FROM metadata WHERE bytes = \"x\"")
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "FROM * LIMIT \u0661\u0660\u0660",  # Arabic-Indic digits: TS lexer is ASCII-only
+        "FROM caf\u00e9",
+        'FROM * WHERE meta. = "x"',  # empty meta key
+        'FROM * WHERE meta.caf\u00e9 = "x"',
+        "FROM * WHERE meta.count = \u0661\u0662\u0663",
+        "FROM * ORDER BY meta.",
+    ],
+)
+def test_v5_eql_rejects_non_ascii_tokens_and_empty_meta_key(expression: str):
+    # The TypeScript reference lexer only accepts [A-Za-z0-9_.*-] word tokens
+    # and meta.<key> requires a non-empty ASCII key; Python must not accept
+    # expressions the reference rejects (plan roots would diverge).
+    with pytest.raises(ValueError):
+        parse_knowledge_query_v5(expression)
 
 
 def test_v5_rejects_unsupported_required_segment_flags(image_bytes: bytes):
