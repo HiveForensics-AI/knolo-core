@@ -374,9 +374,14 @@ function parseHeading(
   if (!match) return undefined;
   const id = match[1] ?? '';
   const kind = match[2] as CodeKind;
-  const path = id.startsWith('structure/')
-    ? id.slice('structure/'.length)
-    : id.slice('chunk/'.length, id.indexOf('#'));
+  let path: string;
+  if (id.startsWith('structure/')) {
+    path = id.slice('structure/'.length);
+  } else {
+    const hashIndex = id.indexOf('#');
+    if (hashIndex <= 'chunk/'.length) return undefined;
+    path = id.slice('chunk/'.length, hashIndex);
+  }
   return {
     id,
     path,
