@@ -1802,7 +1802,9 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
       if (text) tokens.push({ text, phrase: true });
       continue;
     }
-    if (/\s/u.test(char)) {
+    // Pasted text can mark word breaks with U+200B, outside JS whitespace.
+    // Keep it literal in phrases and leave joiners (U+200C/U+200D) intact.
+    if (char === '\u200b' || /\s/u.test(char)) {
       pushWord();
       cursor += 1;
       continue;
