@@ -13,7 +13,17 @@ export const KAR_SATISFIED_STATEMENT =
 export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const own = (o: object, k: string) =>
+  Object.hasOwn(o, k) ? (o as Record<string, unknown>)[k] : undefined;
+
 export function assertPlanSize(plan: unknown): void {
+  if (!isRecord(plan))
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR plan must be a JSON object.'
+    );
   let encoded: string;
   try {
     const serialized = JSON.stringify(plan);
@@ -140,36 +150,42 @@ export async function verifyEvidence(input: {
   };
 }) {
   assertPlanSize(input.plan);
-  if ((input.result === undefined) === (input.dossier === undefined)) {
+  const result = own(input, 'result');
+  const dossier = own(input, 'dossier');
+  if ((result === undefined) === (dossier === undefined))
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Provide exactly one of result or dossier.'
     );
-  }
+  if (
+    (result !== undefined && !isRecord(result)) ||
+    (dossier !== undefined && !isRecord(dossier))
+  )
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `KAR ${result !== undefined ? 'result' : 'dossier'} must be a JSON object.`
+    );
   const mount = input.service.readAuthorizedMount(input.mountId, input.caller);
   const pinned = requireGraph(input.graphs, input.mountId);
-  const dossier = input.dossier;
+  const ev = dossier ? own(dossier, 'evaluation') : undefined;
+  const md = dossier ? own(dossier, 'evidenceMarkdown') : undefined;
   const verdict = dossier
     ? verifyKarDossier({
         image: mount.image,
         graph: pinned.graph,
         plan: input.plan,
         proposition: input.proposition,
-        manifest: dossier.manifest,
-        certificate: dossier.certificate,
-        ...(dossier.evaluation === undefined
-          ? {}
-          : { evaluation: dossier.evaluation }),
-        ...(dossier.evidenceMarkdown === undefined
-          ? {}
-          : { evidenceMarkdown: dossier.evidenceMarkdown }),
+        manifest: own(dossier, 'manifest'),
+        certificate: own(dossier, 'certificate'),
+        ...(ev === undefined ? {} : { evaluation: ev }),
+        ...(md === undefined ? {} : { evidenceMarkdown: md as string }),
       })
     : verifyKar({
         image: mount.image,
         graph: pinned.graph,
         proposition: input.proposition,
         plan: input.plan,
-        result: input.result,
+        result,
       });
   const receipt = await input.service.writeEvidenceReceipt({
     imageId: mount.id,
