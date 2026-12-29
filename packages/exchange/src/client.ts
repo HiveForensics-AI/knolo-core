@@ -78,11 +78,16 @@ export async function publishExchangeOffer(
     via?: string;
   }
 ): Promise<{ offerId: string }> {
+  assertNonNegativeSafeInt(input.now, 'now');
+  const ttl = input.ttlMs ?? 300_000;
+  assertPositiveSafeInt(ttl, 'ttlMs');
+  if (input.now > Number.MAX_SAFE_INTEGER - ttl) {
+    throw new Error('V5 exchange expiresAt exceeds safe integer range.');
+  }
   const identity = await loadExchangeIdentity(config);
   const peer = peerByName(config, input.to);
   const imageBytes = new Uint8Array(await readFile(input.imagePath));
   const described = describeKnowledgeExchangeArtifactV1(imageBytes);
-  const ttl = input.ttlMs ?? 300_000;
   const offer = await signKnowledgeExchangeOfferWithEd25519(
     createKnowledgeExchangeOfferV1({
       sender: config.identity.principal,
@@ -154,6 +159,12 @@ export async function pullExchangeOffer(
     ttlMs?: number;
   }
 ): Promise<ExchangePullResult> {
+  assertNonNegativeSafeInt(input.now, 'now');
+  const ttl = input.ttlMs ?? 300_000;
+  assertPositiveSafeInt(ttl, 'ttlMs');
+  if (input.now > Number.MAX_SAFE_INTEGER - ttl) {
+    throw new Error('V5 exchange expiresAt exceeds safe integer range.');
+  }
   const identity = await loadExchangeIdentity(config);
   const homeDir = input.homeDir ?? knoloHome();
   const peerUrl = resolvePeerUrl(config, input.from);
@@ -687,6 +698,25 @@ function httpFailure(status: number, body: Uint8Array): Error {
     // The body was not the JSON error envelope.
   }
   return new Error(`V5 exchange request failed with status ${status}.`);
+}
+
+function assertNonNegativeSafeInt(value: number, label: string): void {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
+    throw new Error(
+      `V5 exchange ${label} must be a non-negative safe integer.`
+    );
+  }
+}
+
+function assertPositiveSafeInt(value: number, label: string): void {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`V5 exchange ${label} must be a positive safe integer.`);
+  }
 }
 
 function randomNonce(): Uint8Array {
