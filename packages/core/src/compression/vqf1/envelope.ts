@@ -24,6 +24,109 @@ export const VQF_OBJECT_CODEC_KIND = 1;
 export const VQF_EVENT_CODEC_KIND = 2;
 export const VQF_QUERY_INDEX_CODEC_KIND = 3;
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    checkBufferLimit(byteLength);
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch (err) {
+    if (err instanceof RangeError) throw err;
+    return null;
+  }
+}
+
 export type VqfEnvelopeStatistics =
   VqfObjectStatistics | VqfEventStatistics | VqfQueryIndexStatistics;
 
@@ -50,11 +153,31 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 export function isVqfEnvelope(bytes: Uint8Array): boolean {
-  return (
-    bytes instanceof Uint8Array &&
-    bytes.length >= 4 &&
-    equalBytes(bytes.subarray(0, 4), ENVELOPE_MAGIC)
-  );
+  if (!bytes || typeof bytes !== 'object' || !ArrayBuffer.isView(bytes)) {
+    return false;
+  }
+  try {
+    if (typedArrayTagGetter?.call(bytes) !== 'Uint8Array') return false;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(bytes) as ArrayBufferLike)
+      : bytes.buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return false;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return false;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(bytes))
+      : bytes.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(bytes))
+      : bytes.byteLength;
+    if (byteLength < 4) return false;
+    const magic = new Uint8Array(buffer, byteOffset, 4);
+    return equalBytes(magic, ENVELOPE_MAGIC);
+  } catch {
+    return false;
+  }
 }
 
 function physicalDigest(body: Uint8Array): Uint8Array {
@@ -99,10 +222,10 @@ export function encodeVqfEnvelope(
   logicalPayload: Uint8Array,
   options: VqfEnvelopeEncodeOptions = {}
 ): VqfEncodedEnvelope {
-  if (!(logicalPayload instanceof Uint8Array))
-    throw new Error('Expected VQF logical payload bytes.');
-  checkBufferLimit(logicalPayload.length);
-  const encoded = codecBody(codecKind, logicalPayload, options);
+  const payload = copyNonDetachedUint8Array(logicalPayload);
+  if (!payload) throw new Error('Expected VQF logical payload bytes.');
+  checkBufferLimit(payload.length);
+  const encoded = codecBody(codecKind, payload, options);
   if (encoded.bytes.length > 512 * 1024 * 1024 - VQF_ENVELOPE_HEADER_SIZE)
     throw new RangeError('VQF physical envelope exceeds the segment limit.');
   const writer = new VqfByteWriter(512 * 1024 * 1024);
@@ -110,13 +233,13 @@ export function encodeVqfEnvelope(
   writer.writeByte(ENVELOPE_VERSION);
   writer.writeByte(codecKind);
   writer.writeUint16LE(0);
-  writer.writeUint64LE(logicalPayload.length);
+  writer.writeUint64LE(payload.length);
   writer.writeUint64LE(encoded.bytes.length);
   writer.writeBytes(physicalDigest(encoded.bytes));
   writer.writeBytes(encoded.bytes);
   return {
     bytes: writer.finish(),
-    logicalPayload: logicalPayload.slice(),
+    logicalPayload: payload,
     body: encoded.bytes,
     statistics: encoded.statistics,
   };
@@ -130,12 +253,12 @@ export function decodeVqfEnvelope(
   body: Uint8Array;
   statistics: VqfEnvelopeStatistics;
 } {
-  if (!(bytes instanceof Uint8Array))
-    throw new Error('Expected VQF envelope bytes.');
-  checkBufferLimit(bytes.length);
-  if (bytes.length < VQF_ENVELOPE_HEADER_SIZE)
+  const snapped = copyNonDetachedUint8Array(bytes);
+  if (!snapped) throw new Error('Expected VQF envelope bytes.');
+  checkBufferLimit(snapped.length);
+  if (snapped.length < VQF_ENVELOPE_HEADER_SIZE)
     throw new Error('Truncated VQF envelope.');
-  const reader = new VqfByteReader(bytes);
+  const reader = new VqfByteReader(snapped);
   if (!equalBytes(reader.readBytes(4), ENVELOPE_MAGIC))
     throw new Error('Invalid VQF envelope magic.');
   if (reader.readByte() !== ENVELOPE_VERSION)
@@ -149,8 +272,8 @@ export function decodeVqfEnvelope(
   const bodyLength = reader.readUint64LE();
   if (
     logicalLength > BigInt(512 * 1024 * 1024) ||
-    bodyLength > BigInt(bytes.length - VQF_ENVELOPE_HEADER_SIZE) ||
-    bodyLength !== BigInt(bytes.length - VQF_ENVELOPE_HEADER_SIZE)
+    bodyLength > BigInt(snapped.length - VQF_ENVELOPE_HEADER_SIZE) ||
+    bodyLength !== BigInt(snapped.length - VQF_ENVELOPE_HEADER_SIZE)
   ) {
     throw new Error('Invalid VQF envelope lengths.');
   }
