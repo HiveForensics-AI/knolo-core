@@ -1741,9 +1741,9 @@ function parseKnoloSearch(query: string): {
     ) {
       continue;
     }
-    const key = `${token.phrase ? '1' : '0'}\0${token.text}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // Once retained, a quoted word matches the same text as its plain form.
+    if (seen.has(token.text)) continue;
+    seen.add(token.text);
     terms.push(token);
   }
   return { mode, terms };

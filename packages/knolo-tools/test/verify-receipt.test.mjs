@@ -104,6 +104,33 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('mixing quoted and plain copies of a word does not boost its rank', async () => {
+  const { root, service } = await fixture();
+  try {
+    const search = (query) => service.search({ query, limit: 1 }, caller);
+    const control = await search('refunds OR payroll');
+    for (const query of [
+      'refunds OR "refunds" OR payroll',
+      '"refunds" OR refunds OR payroll',
+      'refunds OR payroll OR "payroll"',
+    ]) {
+      const result = await search(query);
+      assert.equal(result.hits[0].objectId, control.hits[0].objectId, query);
+      const { receiptId } = result.receipts[0];
+      const receipt = JSON.parse(
+        await readFile(path.join(root, 'audit', `${receiptId}.json`), 'utf8')
+      );
+      assert.deepEqual(
+        receipt.queryResult.plan.textQuery.terms.map((term) => term.text),
+        ['refunds', 'payroll']
+      );
+      await service.verifyReceipt(receiptId);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {
