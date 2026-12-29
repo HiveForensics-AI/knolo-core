@@ -1,0 +1,9 @@
+{
+  "receive": {
+    "senders": ["editor"],
+    "kinds": ["knowledge-image"],
+    "maxBytes": 1048576,
+    "namespaces": ["ci.release"]
+  },
+  "adopt": "deny"
+}
