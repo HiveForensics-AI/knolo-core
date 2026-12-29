@@ -12,3 +12,6 @@ categories = ["data-structures", "text-processing"]
 [lib]
 name = "knolo_core_rust"
 path = "src/lib.rs"
+
+[dependencies]
+unicode-normalization = "0.1"
