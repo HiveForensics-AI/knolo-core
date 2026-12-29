@@ -2908,6 +2908,119 @@ for (const version of ['v4', 'v5']) {
   });
 }
 
+test('export writes the documents of a pack back to files', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-export-'));
+  const read = (...names) => readFileSync(path.join(cwd, ...names), 'utf8');
+  const files = {
+    'docs/guide.md': '\uFEFF# Guide\r\n\r\nLines of Windows.\r\n',
+    'docs/deep/er/Größe.md': 'No line end',
+    'docs/data.json': '{ "a": 1 }\n\n\n',
+  };
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs'), { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+    writeFileSync(path.join(cwd, name), text);
+  }
+  runCli(['build'], cwd);
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const pack = readFileSync(path.join(cwd, 'dist/knowledge.knolo'));
+  writeFileSync(
+    path.join(cwd, 'image.v5'),
+    (await core.migrateV4ToV5(pack)).image
+  );
+
+  for (const file of ['dist/knowledge.knolo', 'image.v5']) {
+    const out = `from-${path.basename(file)}`;
+    assert.match(runCli(['export', file, '--out', out], cwd), /wrote 3 files/);
+    for (const [name, text] of Object.entries(files)) {
+      assert.equal(read(out, name), text);
+      const args = ['export', file, '--source', name];
+      assert.equal(runCli(args, cwd), text);
+    }
+    assert.throws(
+      () => runCli(['export', file, '--out', out], cwd),
+      /is not empty/
+    );
+  }
+  assert.deepEqual(
+    runCli(['export', '--list'], cwd).trim().split('\n').sort(),
+    Object.keys(files).sort()
+  );
+  assert.throws(
+    () => runCli(['export', '--source', 'docs/other.md'], cwd),
+    /has no document "docs\/other\.md"/
+  );
+  for (const args of [[], ['--out', 'x', '--list'], ['--to', 'x']])
+    assert.throws(
+      () => runCli(['export', ...args], cwd),
+      /Usage: knolo export/
+    );
+});
+
+test('export rebuilds the files of a box image from its chunks', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-export-box-'));
+  const example = path.resolve('../../examples/windows-node-ci-pack');
+  const image = path.join(example, 'verification/skills.v5');
+  runCli(['export', image, '--out', 'out'], cwd);
+  const names = runCli(['export', image, '--list'], cwd).trim().split('\n');
+  assert.equal(names.length, 5);
+  for (const name of names)
+    assert.equal(
+      readFileSync(path.join(cwd, 'out', name), 'utf8'),
+      // Git can check the example out with other line ends.
+      readFileSync(path.join(example, name), 'utf8').replaceAll('\r\n', '\n')
+    );
+});
+
+test('export keeps every document of an untrusted pack in the folder', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-export-names-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const expected = {
+    '../../outside.md': 'outside.md',
+    '/etc/absolute.md': 'etc/absolute.md',
+    'C:\\temp\\drive.md': 'C_/temp/drive.md',
+    'https://example.com/page?a=1': 'https_/example.com/page_a=1',
+    guide: 'guide-2',
+    'guide/setup.md': 'guide/setup.md',
+    'Readme.md': 'Readme.md',
+    'readme.md': 'readme-2.md',
+    './readme.md': 'readme-3.md',
+    '..': 'document.txt',
+  };
+  const docs = Object.keys(expected).map((id) => ({ id, text: `is ${id}` }));
+  writeFileSync(path.join(cwd, 'pack.knolo'), await core.buildPack(docs));
+  const output = runCli(['export', 'pack.knolo', '--out', 'in/out'], cwd);
+  assert.match(output, /readme\.md is now readme-2\.md/);
+  for (const [id, name] of Object.entries(expected))
+    assert.equal(
+      readFileSync(path.join(cwd, 'in/out', name), 'utf8'),
+      `is ${id}`
+    );
+  assert.deepEqual(readdirSync(cwd).sort(), ['in', 'pack.knolo']);
+  assert.deepEqual(readdirSync(path.join(cwd, 'in')), ['out']);
+
+  // Line numbers that no real file has, and chunks without them.
+  const chunk = (text, locator) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(text),
+    meta: { source: 'notes.md', locator },
+  });
+  const { bytes } = core.createKnowledgeImageV5({
+    objects: [
+      chunk('one', 'lines 4000000000-4000000001'),
+      chunk('two', 'lines 0-1'),
+    ],
+  });
+  writeFileSync(path.join(cwd, 'image.v5'), bytes);
+  const text = runCli(['export', 'image.v5', '--source', 'notes.md'], cwd);
+  assert.deepEqual(text.split('\n\n').sort(), ['one', 'two']);
+});
+
 test('query rejects missing flag values before using the default pack', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-flags-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

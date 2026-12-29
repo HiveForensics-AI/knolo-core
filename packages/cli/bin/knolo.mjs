@@ -63,6 +63,7 @@ const SUBCOMMANDS = new Set([
   'inspect',
   'migrate',
   'verify',
+  'export',
   'explain',
   'receipt',
   'diff',
@@ -244,6 +245,7 @@ Commands:
   inspect <pack>          Inspect pack format, sections, and manifest
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
+  export <pack>           Write the documents of a pack back to files
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, or cite a portable receipt bundle
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
@@ -304,6 +306,7 @@ ${describeRegistryListPages('packs')}
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
+    export: `${EXPORT_USAGE}\n\n--out writes every document of the pack below a new or empty folder. --list prints the names of the documents, and --source prints the text of one. The pack is a V4 pack or a V5 image. The default is dist/knowledge.knolo.`,
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
@@ -1388,6 +1391,50 @@ async function cmdMigrate(core, args) {
   );
 }
 
+const EXPORT_USAGE =
+  'Usage: knolo export [<pack.knolo|image.v5>] --out <folder> | --list | --source <name>';
+
+async function cmdExport(core, args) {
+  const { positional, flags } = parseFlagArgs(args, { booleanFlags: ['list'] });
+  const [mode, ...others] = Object.keys(flags);
+  if (
+    !['out', 'list', 'source'].includes(mode) ||
+    others.length > 0 ||
+    positional.length > 1
+  )
+    throw createError(EXPORT_USAGE);
+
+  const file = positional[0] ?? 'dist/knowledge.knolo';
+  const packPath = path.resolve(process.cwd(), file);
+  if (!existsSync(packPath))
+    throw createError(`Pack file not found at ${file}.`);
+  const bytes = Uint8Array.from(readFileSync(packPath));
+  const { documentsOfImage, documentsOfPack, writeDocuments } =
+    await import('./export-docs.mjs');
+  const documents = core.isKnowledgeImageV5?.(bytes)
+    ? documentsOfImage(core.mountKnowledgeImageV5(bytes))
+    : documentsOfPack(await mountPackFromBytes(core, bytes));
+
+  if (flags.list) {
+    for (const { id } of documents) console.log(id);
+  } else if (flags.source) {
+    const found = documents.find(({ id }) => id === flags.source);
+    if (!found)
+      throw createError(
+        `${file} has no document "${flags.source}". "knolo export ${file} --list" prints all names.`
+      );
+    process.stdout.write(found.text);
+  } else {
+    const written = writeDocuments(documents, flags.out);
+    const renamed = written.filter(({ id, file: name }) => id !== name);
+    for (const { id, file: name } of renamed.slice(0, 10))
+      console.log(`• ${id} is now ${name}`);
+    if (renamed.length > 10)
+      console.log(`• ${renamed.length - 10} more files have another name`);
+    console.log(`✔ wrote ${written.length} files to ${flags.out}`);
+  }
+}
+
 async function cmdExplain(core, args) {
   const { positional, flags } = parsePackCommandArgs(args, 'explain');
   const receiptPath = positional[0];
@@ -2227,6 +2274,7 @@ async function main() {
       if (command === 'inspect') return await cmdInspect(core, commandArgs);
       if (command === 'migrate') return await cmdMigrate(core, commandArgs);
       if (command === 'verify') return await cmdVerify(core, commandArgs);
+      if (command === 'export') return await cmdExport(core, commandArgs);
       if (command === 'explain') return await cmdExplain(core, commandArgs);
       if (command === 'diff') return await cmdDiff(core, commandArgs);
       if (command === 'dev') return await cmdDev(core);
