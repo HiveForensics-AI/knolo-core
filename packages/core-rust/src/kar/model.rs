@@ -1029,7 +1029,7 @@ mod tests {
     use super::*;
     use crate::kar::json::parse_json;
 
-    fn plan_with(max_cover_visits: i64, min_authority: &str) -> Json {
+    fn plan_with(max_cover_visits: i64, min_authority: &str) -> Option<Json> {
         parse_json(&format!(
             r#"{{
               "version": 1,
@@ -1055,14 +1055,15 @@ mod tests {
               "lexical": null
             }}"#
         ))
-        .expect("plan json")
+        .ok()
     }
 
     #[test]
     fn plan_bounds_reject_unsafe_integers() {
-        assert!(validate_plan(&plan_with(MAX_SAFE_INTEGER, "null")).is_some());
-        assert!(validate_plan(&plan_with(MAX_SAFE_INTEGER + 1, "null")).is_none());
-        assert!(validate_plan(&plan_with(8, "-1")).is_some());
-        assert!(validate_plan(&plan_with(8, "-9007199254740992")).is_none());
+        assert!(validate_plan(&plan_with(MAX_SAFE_INTEGER, "null").expect("plan json")).is_some());
+        // Unsafe integers are now rejected by the JSON parser itself.
+        assert!(plan_with(MAX_SAFE_INTEGER + 1, "null").is_none());
+        assert!(validate_plan(&plan_with(8, "-1").expect("plan json")).is_some());
+        assert!(plan_with(8, "-9007199254740992").is_none());
     }
 }

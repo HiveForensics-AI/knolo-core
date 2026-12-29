@@ -56,10 +56,16 @@ impl Json {
     }
 }
 
+/// Claimed certificates/manifests/worlds are untrusted input: cap nesting so
+/// deeply nested JSON returns an error instead of overflowing the stack.
+/// Legitimate KAR/KITE documents nest well under this (fixtures: <= 8).
+const MAX_JSON_DEPTH: usize = 128;
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
 pub fn parse_json(input: &str) -> Result<Json, String> {
     let mut parser = Parser { input, index: 0 };
     parser.skip();
-    let value = parser.value()?;
+    let value = parser.value(0)?;
     parser.skip();
     if parser.index != parser.input.len() {
         return Err("trailing JSON".into());
@@ -108,7 +114,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn value(&mut self) -> Result<Json, String> {
+    fn value(&mut self, depth: usize) -> Result<Json, String> {
         self.skip();
         let byte = *self
             .input
@@ -120,8 +126,8 @@ impl<'a> Parser<'a> {
             b't' => self.literal("true", Json::Bool(true)),
             b'f' => self.literal("false", Json::Bool(false)),
             b'"' => Ok(Json::String(self.string()?)),
-            b'[' => self.array(),
-            b'{' => self.object(),
+            b'[' => self.array(depth),
+            b'{' => self.object(depth),
             b'-' | b'0'..=b'9' => self.number(),
             _ => Err("invalid JSON value".into()),
         }
@@ -136,7 +142,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn array(&mut self) -> Result<Json, String> {
+    fn array(&mut self, depth: usize) -> Result<Json, String> {
+        if depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting is too deep".into());
+        }
         self.index += 1;
         let mut items = Vec::new();
         self.skip();
@@ -144,7 +153,7 @@ impl<'a> Parser<'a> {
             return Ok(Json::Array(items));
         }
         loop {
-            items.push(self.value()?);
+            items.push(self.value(depth + 1)?);
             self.skip();
             if self.eat(b']') {
                 return Ok(Json::Array(items));
@@ -155,7 +164,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn object(&mut self) -> Result<Json, String> {
+    fn object(&mut self, depth: usize) -> Result<Json, String> {
+        if depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting is too deep".into());
+        }
         self.index += 1;
         let mut pairs = Vec::new();
         self.skip();
@@ -172,7 +184,7 @@ impl<'a> Parser<'a> {
             if !self.eat(b':') {
                 return Err("JSON object missing colon".into());
             }
-            let value = self.value()?;
+            let value = self.value(depth + 1)?;
             if pairs.iter().any(|(name, _): &(String, Json)| name == &key) {
                 return Err("duplicate JSON key".into());
             }
@@ -274,6 +286,9 @@ impl<'a> Parser<'a> {
             let parsed = token
                 .parse::<i64>()
                 .map_err(|_| format!("JSON integer out of range: {token}"))?;
+            if !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&parsed) {
+                return Err("KAR JSON numbers must be safe integers".into());
+            }
             return Ok(Json::Int(parsed));
         }
         let number: f64 = token
@@ -368,6 +383,9 @@ impl<'a> Parser<'a> {
             .input
             .get(self.index..end)
             .ok_or_else(|| "truncated JSON unicode escape".to_string())?;
+        if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("invalid JSON unicode escape".into());
+        }
         let value =
             u16::from_str_radix(text, 16).map_err(|_| "invalid JSON unicode escape".to_string())?;
         self.index = end;
@@ -476,6 +494,36 @@ fn write_string(value: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeply_nested_json_is_an_error_not_a_stack_overflow() {
+        let depth = 10_000;
+        let input = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(parse_json(&input).is_err());
+        let input = format!("{{\"a\":{}}}", "[".repeat(depth) + &"]".repeat(depth));
+        assert!(parse_json(&input).is_err());
+        // Ordinary nesting still parses.
+        assert!(parse_json("[[[[1]]]]").is_ok());
+    }
+
+    #[test]
+    fn unicode_escape_requires_four_hex_digits() {
+        // u16::from_str_radix accepts a leading '+', so "\u+041" used to parse as "A".
+        assert!(parse_json(r#""\u+041""#).is_err());
+        assert_eq!(
+            parse_json(r#""A""#).expect("valid escape"),
+            Json::String("A".into())
+        );
+    }
+
+    #[test]
+    fn plain_integer_must_be_a_safe_integer_like_other_number_forms() {
+        assert!(parse_json("9007199254740991").is_ok());
+        assert!(parse_json("-9007199254740991").is_ok());
+        assert!(parse_json("9007199254740993").is_err());
+        assert!(parse_json("-9007199254740993").is_err());
+        assert!(parse_json("9007199254740993.0").is_err());
+    }
 
     #[test]
     fn line_separators_stay_literal() {
