@@ -1,0 +1,176 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "408093a2261ce60763723b173d11b4feb56d4eaf2075f01c02f20e2ce0befeb8",
+    "stateRoot": "sha256-a0800377ee6ba166dbf746f981aa883c62084a268327e474c145dd7e5c00142f"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_4f8add4afcd843c4831fe8aa",
+    "createdAt": "2026-12-23T08:13:58.691Z",
+    "imageId": "skills",
+    "byteSha256": "408093a2261ce60763723b173d11b4feb56d4eaf2075f01c02f20e2ce0befeb8",
+    "stateRoot": "sha256-a0800377ee6ba166dbf746f981aa883c62084a268327e474c145dd7e5c00142f",
+    "query": "NATS JetStream Raft R3 AckExplicit MaxAckPending AckWait WorkQueue retention",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 36,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-a0800377ee6ba166dbf746f981aa883c62084a268327e474c145dd7e5c00142f",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "nats",
+              "phrase": false
+            },
+            {
+              "text": "jetstream",
+              "phrase": false
+            },
+            {
+              "text": "raft",
+              "phrase": false
+            },
+            {
+              "text": "ackexplicit",
+              "phrase": false
+            },
+            {
+              "text": "maxackpending",
+              "phrase": false
+            },
+            {
+              "text": "ackwait",
+              "phrase": false
+            },
+            {
+              "text": "workqueue",
+              "phrase": false
+            },
+            {
+              "text": "retention",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-d7e055995d91a5ed1414e5cce0981b1a84c926d382e6d45f90f1d870ae3f0a3d",
+      "hits": [
+        {
+          "objectId": "sha256-a559d7481b7905a8e80bf5f4cfb48ccc02ce04c2e40e0e5f2f7f2241fb0119ca",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5b7d4762145c86edbef7de620b95ae09e9e7cf98ba4b95cde9b4400a6a96a34a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ec5028e05a0a0a6eb6105d67912851aa0056457a1139cd07128e29cc1829d95e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-34f134e63340b63b235b70fa940ed978096a8ebe9b675c1ef982ac7c47410223",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7266a028239917b3042438d9bc6af89d522fd4ee2911183e5667414c48e1fae7",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-0c06ddd3362c2e0198f2d7e7ce685401b59e4115bf718f3d263c9727a49b3d20"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-a0800377ee6ba166dbf746f981aa883c62084a268327e474c145dd7e5c00142f",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-d7e055995d91a5ed1414e5cce0981b1a84c926d382e6d45f90f1d870ae3f0a3d",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-a559d7481b7905a8e80bf5f4cfb48ccc02ce04c2e40e0e5f2f7f2241fb0119ca",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5b7d4762145c86edbef7de620b95ae09e9e7cf98ba4b95cde9b4400a6a96a34a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ec5028e05a0a0a6eb6105d67912851aa0056457a1139cd07128e29cc1829d95e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-34f134e63340b63b235b70fa940ed978096a8ebe9b675c1ef982ac7c47410223",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7266a028239917b3042438d9bc6af89d522fd4ee2911183e5667414c48e1fae7",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-6132f7255486b5ec3edad8c9ba37fd02907bd92a4e372822781ae3e72f79f20b"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-a559d7481b7905a8e80bf5f4cfb48ccc02ce04c2e40e0e5f2f7f2241fb0119ca",
+        "start": 0,
+        "end": 908
+      },
+      {
+        "objectId": "sha256-5b7d4762145c86edbef7de620b95ae09e9e7cf98ba4b95cde9b4400a6a96a34a",
+        "start": 0,
+        "end": 363
+      },
+      {
+        "objectId": "sha256-ec5028e05a0a0a6eb6105d67912851aa0056457a1139cd07128e29cc1829d95e",
+        "start": 0,
+        "end": 840
+      },
+      {
+        "objectId": "sha256-34f134e63340b63b235b70fa940ed978096a8ebe9b675c1ef982ac7c47410223",
+        "start": 0,
+        "end": 856
+      },
+      {
+        "objectId": "sha256-7266a028239917b3042438d9bc6af89d522fd4ee2911183e5667414c48e1fae7",
+        "start": 0,
+        "end": 306
+      }
+    ]
+  }
+}
