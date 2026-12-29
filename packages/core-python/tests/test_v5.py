@@ -385,3 +385,9 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+@pytest.mark.parametrize("min_score", [10**400, -(10**400)], ids=["positive", "negative"])
+def test_lexical_query_rejects_unrepresentable_min_score(image_bytes, min_score):
+    with pytest.raises(ValueError, match="min_score must be finite"):
+        query_knowledge_image_v5(image_bytes, "hello", min_score=min_score)
