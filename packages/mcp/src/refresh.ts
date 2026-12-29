@@ -17,9 +17,7 @@ type FileStamp = {
 
 type LoadedFiles = {
   config: FileStamp;
-  images: readonly FileStamp[];
-  policies: readonly FileStamp[];
-  graphs: readonly FileStamp[];
+  dependencies: readonly FileStamp[];
 };
 
 export async function createImageRefresh(options: {
@@ -35,20 +33,18 @@ export async function createImageRefresh(options: {
   // A rejected reload leaves the previous image loaded and unserved.
   let loaded: LoadedFiles = {
     config: await stampFile(options.configPath),
-    images: options.service.mountedFiles(),
-    policies: await stampFiles(
-      uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
-    ),
-    graphs: await stampFiles(uniquePaths(options.graphPaths)),
+    dependencies: [
+      ...options.service.mountedFiles(),
+      ...(await stampFiles(policyPaths(options.pluginConfig))),
+      ...(await stampFiles(uniquePaths(options.graphPaths))),
+    ],
   };
   let tail: Promise<void> = Promise.resolve();
 
   const refreshOnce = async (): Promise<void> => {
     if (
-      !(await filesDrifted([loaded.config])) &&
-      !(await filesDrifted(loaded.images)) &&
-      !(await filesDrifted(loaded.policies)) &&
-      !(await filesDrifted(loaded.graphs))
+      !(await fileDrifted(loaded.config)) &&
+      !(await filesDrifted(loaded.dependencies))
     ) {
       return;
     }
@@ -82,7 +78,10 @@ export async function createImageRefresh(options: {
     const configStamp = configBefore ?? (await stampFile(options.configPath));
     options.graphs.clear();
     for (const [id, graph] of pinned) options.graphs.set(id, graph);
-    loaded = { config: configStamp, images, policies, graphs };
+    loaded = {
+      config: configStamp,
+      dependencies: [...images, ...policies, ...graphs],
+    };
   };
 
   return () => {
@@ -99,7 +98,7 @@ function uniquePaths(paths: readonly string[]): string[] {
   return [...new Set(paths)];
 }
 
-function policyPaths(config: KnoloMcpConfig): string[] {
+function policyPaths(config: KnoloMcpConfig | KnoloPluginConfig): string[] {
   return uniquePaths(config.mounts.map((mount) => mount.policyPath));
 }
 
@@ -129,20 +128,34 @@ async function tryStampFiles(
   }
 }
 
+// A steady-state request checks every mount. Bound the number of outstanding
+// stats even with a large config, and drain the batch before starting a reload.
+const DRIFT_BATCH_SIZE = 8;
+
+async function fileDrifted(file: FileStamp): Promise<boolean> {
+  try {
+    const metadata = await stat(file.path, { bigint: true });
+    return (
+      !metadata.isFile() ||
+      metadata.size !== file.size ||
+      metadata.mtimeNs !== file.mtimeNs
+    );
+  } catch {
+    return true;
+  }
+}
+
 async function filesDrifted(files: readonly FileStamp[]): Promise<boolean> {
-  for (const file of files) {
-    try {
-      const metadata = await stat(file.path, { bigint: true });
-      if (
-        !metadata.isFile() ||
-        metadata.size !== file.size ||
-        metadata.mtimeNs !== file.mtimeNs
-      ) {
-        return true;
-      }
-    } catch {
-      return true;
+  // One image and its policy cost less to check directly than to batch.
+  if (files.length <= 2) {
+    for (const file of files) {
+      if (await fileDrifted(file)) return true;
     }
+    return false;
+  }
+  for (let i = 0; i < files.length; i += DRIFT_BATCH_SIZE) {
+    const batch = files.slice(i, i + DRIFT_BATCH_SIZE);
+    if ((await Promise.all(batch.map(fileDrifted))).some(Boolean)) return true;
   }
   return false;
 }
