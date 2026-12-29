@@ -18,6 +18,13 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
+const searchAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
 function ownOption(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
     ? record[key]
@@ -111,7 +118,7 @@ export function registerKnoloTools(
         imageIds: z.array(z.string().min(1)).nullish(),
         limit: z.number().int().min(1).nullish(),
       }),
-      annotations: readOnly,
+      annotations: searchAnnotations,
     },
     async ({ query, imageIds, limit }) => {
       try {
