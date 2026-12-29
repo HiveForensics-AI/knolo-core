@@ -1,0 +1,2 @@
+pocketflow==0.0.3
+mcp==2.3.0
