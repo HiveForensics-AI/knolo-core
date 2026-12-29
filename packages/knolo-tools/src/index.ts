@@ -190,6 +190,7 @@ export type KnoloSearchResult = {
     planRoot: string;
     resultRoot: string;
     match: KnoloSearchMatch;
+    hitCount: number;
   }>;
 };
 
@@ -511,6 +512,7 @@ export class KnoloOpenClawService {
         planRoot: queryResult.planRoot,
         resultRoot: queryResult.resultRoot,
         match,
+        hitCount,
       });
       for (const returnedHit of returned) {
         const hit = authorization.allowedHits.find(
