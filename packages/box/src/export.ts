@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -73,7 +73,6 @@ export async function exportBox(input: {
     }
     const imagePath = path.join(input.config.output, `${scope}.v5`);
     const bytes = await readScopeImage(imagePath, scope);
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
     let report;
     try {
       report = checkKnowledgePublishV5(bytes, {
@@ -85,6 +84,7 @@ export async function exportBox(input: {
       const message = error instanceof Error ? error.message : 'invalid image';
       throw new BoxError('BOX_EXPORT', message);
     }
+    const { sha256 } = report;
     const pinMatches =
       sha256 === pin.sha256 && report.stateRoot === pin.stateRoot;
     if (sha256 !== pin.sha256) {
@@ -110,7 +110,7 @@ export async function exportBox(input: {
     const accepted = pinMatches && report.ok;
     images.push({
       scope,
-      sha256: report.sha256,
+      sha256,
       stateRoot: report.stateRoot,
       bytes: report.bytes,
       chunks: report.chunks,

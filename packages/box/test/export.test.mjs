@@ -231,7 +231,9 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     const pins = JSON.parse(
       await readFile(path.join(output, 'pins.json'), 'utf8')
     );
-    assert.equal(report.images[0].sha256, pins.scopes.skills.sha256);
+    const actual = createHash('sha256').update(copy).digest('hex');
+    assert.equal(report.images[0].sha256, actual);
+    assert.equal(actual, pins.scopes.skills.sha256);
     assert.equal(report.images[0].stateRoot, pins.scopes.skills.stateRoot);
     await assert.rejects(readFile(path.join(out, 'memory.v5')));
     const saved = JSON.parse(
@@ -551,7 +553,7 @@ test('a pin mismatch writes nothing', async () => {
     const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
     pins.scopes.skills.sha256 = '0'.repeat(64);
     await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
-    const result = await runExport(home, [
+    const args = [
       'export',
       '--config',
       configPath,
@@ -559,13 +561,23 @@ test('a pin mismatch writes nothing', async () => {
       out,
       '--license',
       'Apache-2.0',
-    ]);
+    ];
+    const result = await runExport(home, args);
     assert.equal(result.code, 1);
     const report = JSON.parse(result.stdout);
-    assert.equal(
-      report.findings.some((finding) => finding.code === 'pin'),
-      true
+    const source = await readFile(path.join(output, 'skills.v5'));
+    const actual = createHash('sha256').update(source).digest('hex');
+    const mismatch = report.findings.find((finding) => finding.code === 'pin');
+    assert.ok(mismatch);
+    assert.ok(
+      mismatch.detail.includes(`pinned ${'0'.repeat(64)}, actual ${actual}`)
     );
+    assert.equal(report.images[0].sha256, actual);
+    assert.equal(report.images[0].path, undefined);
+    const override = await runExport(home, [...args, '--allow-findings']);
+    assert.equal(override.code, 1);
+    assert.equal(JSON.parse(override.stdout).images[0].path, undefined);
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
     assert.match(result.stderr, /pins\.json/);
     assert.match(result.stderr, /knolo-box (verify|build)/);
     assert.match(result.stderr, /Nothing was written/);
