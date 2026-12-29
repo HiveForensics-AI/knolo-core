@@ -21,13 +21,20 @@ A valid receipt establishes integrity/replay, not factual truth, relevance or pe
 
 ## Run
 
-Requirements: Node 20+, npm, Python 3.12, Kestra OSS 1.3.17 + compatible Shell Commands plugin. The actual upstream npm package versions are pinned in package-lock.json. Install dependencies once with `npm ci --ignore-scripts --no-audit --no-fund` and run the example thereafter without network or model calls.
+Requirements: Node 20+, npm, Python 3.12, Kestra OSS 1.3.17 + compatible Shell Commands plugin.
 
-Render the template with your absolute checkout path; the rendering helper JSON-quotes the administrator-selected path as YAML-safe text. Do not let untrusted users choose the checkout path. Then import the generated YAML into your **local** Kestra instance and execute each of the four allowed scenarios.
+Start at the **repository root**. The example has its own lockfile outside the root npm workspaces. Install its local binaries, run the four unit tests and render the flow from the example directory:
 
 ```sh
+cd examples/kestra-verified-handoff
+npm ci --ignore-scripts --no-audit --no-fund
+python3 -m unittest -v orchestrate_test.py
 python3 render_flow.py > flow.yml
 ```
+
+The renderer embeds the absolute path of this example directory. The Process worker must see the checkout and its installed dependencies at that same path, with `python3` and `node` on its PATH. Use a trusted, administrator-selected location. If the path changes, render and import the flow again.
+
+Import `examples/kestra-verified-handoff/flow.yml` into local Kestra and execute `examples.knolo / verified_knolo_handoff` once for each `scenario` above. Expect one SUCCESS and three deliberate FAILED runs. For each HOLD, confirm that `verify_and_review` succeeded and `stop_handoff` failed without a release.
 
 Inspect task states and output files for each execution. See `orchestrate.py` for the independent receipt and relevance checks. A direct Python run validates the underlying scripts but does not demonstrate a Kestra execution. See the validation record for precisely what was actually run.
 
