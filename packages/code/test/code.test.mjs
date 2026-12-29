@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -170,7 +170,89 @@ test('a symlink outside the root is refused', async () => {
   });
 });
 
-test('oversized files and chunk caps fail closed', async () => {
+test('a file that cannot be indexed is left out and named', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'app.ts'),
+    'export function startServer() { return 1; }\n'
+  );
+  await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
+  await writeFile(
+    path.join(dir, 'latin1.py'),
+    Buffer.from([0x23, 0x20, 0xe9, 0x0a])
+  );
+  const functions = Array.from(
+    { length: 201 },
+    (_, index) => `export function f${index}() { return ${index}; }`
+  ).join('\n');
+  await writeFile(path.join(dir, 'many.ts'), `${functions}\n`);
+  const skipped = [
+    { path: 'big.ts', error: 'CODE_FILE_TOO_LARGE' },
+    { path: 'latin1.py', error: 'CODE_INVALID_UTF8' },
+    { path: 'many.ts', error: 'CODE_TOO_MANY_CHUNKS' },
+  ];
+
+  const built = await code.codeImageBuild(dir);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.skipped, skipped);
+  assert.equal(built.skippedCount, 3);
+
+  const status = await code.codeImageStatus(dir);
+  assert.deepEqual(status.skipped, skipped);
+  assert.equal(status.skippedCount, 3);
+
+  const found = await code.codeImageQuery({ root: dir, query: 'startServer' });
+  assert.ok(found.chunks.some((chunk) => chunk.path === 'app.ts'));
+  const { pack } = await code.loadCodeImage(dir);
+  assert.deepEqual([...new Set(pack.docIds)], ['app.ts']);
+
+  const missing = await code.codeImageStructure('many.ts', dir);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'CODE_NOT_FOUND');
+  assert.match(missing.message, /many\.ts was left out.*CODE_TOO_MANY_CHUNKS/);
+});
+
+test('an image without skipped files does not mention them', async () => {
+  const dir = await tempSample();
+  const built = await code.codeImageBuild(dir);
+  assert.equal('skipped' in built, false);
+  assert.equal('skippedCount' in built, false);
+  assert.equal('skipped' in (await code.loadCodeImage(dir)).pin, false);
+});
+
+test('a long list of skipped files is cut and still counted', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'app.ts'), 'export const ready = 1;\n');
+  for (let index = 0; index < 120; index += 1) {
+    const name = `${String(index).padStart(3, '0')}-${'n'.repeat(150)}.py`;
+    await writeFile(path.join(dir, name), Buffer.from([0xff]));
+  }
+  const built = await code.codeImageBuild(dir);
+  assert.equal(built.skippedCount, 120);
+  assert.ok(built.skipped.length > 0 && built.skipped.length < 120);
+  assert.ok(bytes(JSON.stringify(built)) <= code.MAX_RESPONSE_BYTES);
+});
+
+test('a pin with a malformed skipped list is refused', async () => {
+  const dir = await tempSample();
+  await code.buildCodeImage(dir);
+  const file = path.join(dir, '.knolo/workspace.pin.json');
+  const pin = JSON.parse(await readFile(file, 'utf8'));
+  for (const skipped of [
+    null,
+    {},
+    ['a.ts'],
+    [{ path: 'a.ts' }],
+    [{ path: 1, error: 'X' }],
+  ]) {
+    await writeFile(file, JSON.stringify({ ...pin, skipped }));
+    await assert.rejects(code.loadCodeImage(dir), {
+      code: 'CODE_PIN_MISMATCH',
+    });
+  }
+});
+
+test('a build fails when no file can be indexed', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
@@ -178,7 +260,7 @@ test('oversized files and chunk caps fail closed', async () => {
     assert.equal(error.code, 'CODE_FILE_TOO_LARGE');
     return true;
   });
-  await writeFile(path.join(dir, 'big.ts'), 'export const small = 1;\n');
+  await rm(path.join(dir, 'big.ts'));
   const functions = Array.from(
     { length: 201 },
     (_, index) => `export function f${index}() { return ${index}; }`
@@ -313,6 +395,491 @@ test('python line ranges end at the last line of the block', async () => {
     'main L16-L17',
     'put L12-L13',
   ]);
+});
+
+async function chunksOf(file, lines) {
+  const root = await mkdirTemp();
+  await writeFile(path.join(root, file), lines.join('\n'));
+  const chunks = await code.scanWorkspace(root);
+  return {
+    items: chunks.filter((chunk) => chunk.kind !== 'structure'),
+    structure: chunks.find((chunk) => chunk.kind === 'structure').text,
+  };
+}
+
+const places = (items) =>
+  items
+    .map((item) => `${item.kind} ${item.name} ${item.start}-${item.end}`)
+    .sort();
+
+test('rust items keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('lib.rs', [
+    '//! Crate docs.', // 1
+    'use std::fmt;',
+    '',
+    '/// A cached page.',
+    '#[derive(Debug, Clone)]', // 5
+    'pub struct Page<T> {',
+    '    pub body: T,',
+    '}',
+    '',
+    'impl<T: fmt::Debug> fmt::Display for Page<T> {', // 10
+    "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {",
+    '        write!(f, "{:?}", self.body)',
+    '    }',
+    '}',
+    '', // 15
+    'pub trait Store {',
+    '    /// Read one page.',
+    '    fn read(&self, key: &str) -> Option<Page<u8>>;',
+    '    fn has(&self, key: &str) -> bool { self.read(key).is_some() }',
+    '}', // 20
+    '',
+    'pub enum Mode { Fast, Slow }',
+    'pub(crate) const LIMIT: usize = { 4 * 2 };',
+    'const PRIVATE: u8 = 1;',
+    'pub type Pages = Vec<Page<u8>>;', // 25
+    'mod inner {',
+    '    pub async unsafe fn load() {}',
+    '}',
+    'macro_rules! page { ($n:ident) => { fn $n() {} fn not_an_item() {} }; }',
+    'extern "C" { fn c_read(len: usize) -> i32; }', // 30
+  ]);
+  assert.deepEqual(places(items), [
+    'class Mode 22-22',
+    'class Page 10-14',
+    'class Page 4-8',
+    'class Store 16-20',
+    'export LIMIT 23-23',
+    'export Pages 25-25',
+    'function c_read 30-30',
+    'function load 27-27',
+    'function page 29-29',
+    'method fmt 11-13',
+    'method has 19-19',
+    'method read 17-18',
+  ]);
+  const page = items.find((item) => item.start === 4);
+  assert.ok(page.text.startsWith('/// A cached page.\n#[derive('));
+  assert.ok(page.text.endsWith('pub body: T,\n}'));
+  assert.match(structure, /^pub struct Page<T> \{$/m);
+  assert.match(structure, /^impl<T: fmt::Debug> fmt::Display for Page<T> \{$/m);
+  assert.match(structure, /fn has\(&self, key: &str\) -> bool$/m);
+  assert.doesNotMatch(structure, /write!|is_some|Read one page|not_an_item/);
+});
+
+test('rust braces in strings, chars, comments, and const generics do not end an item', async () => {
+  const { items } = await chunksOf('lib.rs', [
+    "pub fn tricky<'a, const N: usize>(x: &'a str) -> Wrap<{ N + 1 }>", // 1
+    'where',
+    '    [(); { N }]: Sized,',
+    '{',
+    '    let a = "} // \\" {"; // }', // 5
+    '    let b = r##"} "# fn fake() {} "##;',
+    "    let c = ['}', '\\'', '\\u{7d}', b'{' as char];",
+    "    /* } /* nested } */ } */ let r#type = 'x';",
+    '    fn nested() {}',
+    '    Wrap', // 10
+    '}',
+    'pub fn r#match() {}',
+  ]);
+  assert.deepEqual(places(items), [
+    'function match 12-12',
+    'function nested 9-9',
+    'function tricky 1-11',
+  ]);
+});
+
+test('rust names the type of an impl block', async () => {
+  const headers = {
+    'impl Page {}': 'Page',
+    "impl<'a, F> Run for &'a mut store::Page<F> where F: for<'b> Fn(&'b u8) -> u8 {}":
+      'Page',
+    'impl<T: Fn() -> u8> dyn Handler<T> {}': 'Handler',
+    'unsafe impl<T> Send for [T] {}': 'T',
+    'impl !Sync for Page {}': 'Page',
+  };
+  for (const [header, name] of Object.entries(headers)) {
+    const { items } = await chunksOf('lib.rs', [header]);
+    assert.deepEqual(places(items), [`class ${name} 1-1`], header);
+  }
+});
+
+test('rust doc comments follow inner attributes, and a const block can hold items', async () => {
+  const { items } = await chunksOf('lib.rs', [
+    '#![allow(dead_code)]', // 1
+    '/// Not the crate, but the type.',
+    'pub type Id = u64;',
+    'const _: () = {',
+    '    fn check<T: Send>() {}', // 5
+    '    impl Sealed for Id { fn seal() {} }',
+    '};',
+    'interface! {', // 8
+    '    fn first(),',
+    '}',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Id 6-6',
+    'export Id 2-3',
+    'function check 5-5',
+    'function first 9-9',
+    'method seal 6-6',
+  ]);
+});
+
+test('a cargo build directory is left out', async () => {
+  const root = await mkdirTemp();
+  const tag = 'Signature: 8a477f597d28d172789f06886806bc55\n';
+  for (const [directory, file] of [
+    ['target', 'generated.rs'],
+    ['src/target', 'aim.rs'],
+  ]) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(path.join(root, directory, file), 'pub fn found() {}\n');
+  }
+  await writeFile(path.join(root, 'target/CACHEDIR.TAG'), tag);
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    [...new Set(chunks.map((chunk) => chunk.path))],
+    ['src/target/aim.rs']
+  );
+});
+
+test('go declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('cache.go', [
+    'package cache // import "example.com/cache"', // 1
+    'import "io"',
+    '',
+    '// Not a doc comment, because a blank line follows.',
+    '', // 5
+    '// Page is a cached page.',
+    '//go:generate stringer',
+    'type Page[T any] struct {',
+    '\tBody T `json:"body"` // }',
+    '}', // 10
+    '',
+    'type (',
+    '\t// Store reads pages.',
+    '\tStore interface {',
+    '\t\tRead(key string) (*Page[int], error)', // 15
+    '\t}',
+    '\tstate int',
+    '\tPages = []Page[int]',
+    ')',
+    '', // 20
+    'const (',
+    '\tsmall = iota',
+    '\tLarge',
+    ')',
+    'const hidden = 1', // 25
+    'var ErrFull, errOther = io.EOF,',
+    '\tio.ErrUnexpectedEOF',
+    '',
+    '// Read returns one page.',
+    'func (p *Page[T]) Read(b []byte) (n int, err error) {', // 30
+    '\ttype local struct{}',
+    '\treturn copy(b, "} func Fake() {"), nil',
+    '}',
+    'func New(f func() struct{}) interface{ Close() error } { return nil }',
+    'func asm(x int) map[string]interface{}', // 35
+    'func Map[K comparable, V interface{ ~int | ~string }](',
+    '\tm map[K]V,',
+    ') chan struct{} {',
+    "\tif c := '{'; c == '\\'' { return nil }",
+    '\treturn nil /* } */', // 40
+    '}',
+    'const Usage = `usage:',
+    '\tcache <dir>',
+    '`',
+    'type Row [4]int', // 45
+    'type List[T any] = []T',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Page 6-10',
+    'class Row 45-45',
+    'class Store 13-16',
+    'class state 17-17',
+    'export ErrFull 26-27',
+    'export Large 21-24',
+    'export List 46-46',
+    'export Pages 18-18',
+    'export Usage 42-44',
+    'function Map 36-41',
+    'function New 34-34',
+    'function asm 35-35',
+    'method Read 29-33',
+  ]);
+  const page = items.find((item) => item.name === 'Page');
+  assert.ok(page.text.startsWith('// Page is a cached page.\n'));
+  assert.match(structure, /^type Page\[T any\] struct \{$/m);
+  assert.match(structure, /^type Store interface \{$/m);
+  assert.match(
+    structure,
+    /^func \(p \*Page\[T\]\) Read\(b \[\]byte\) \(n int, err error\)$/m
+  );
+  assert.match(
+    structure,
+    /^func New\(f func\(\) struct\{\}\) interface\{ Close\(\) error \}$/m
+  );
+  assert.doesNotMatch(structure, /Store reads|local|Fake|return/);
+});
+
+test('go code in a vendor directory is left out', async () => {
+  const root = await mkdirTemp();
+  for (const directory of ['vendor/example.com/x', 'shop/vendor']) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(
+      path.join(root, directory, 'x.go'),
+      'package x\n\nfunc Find() {}\n'
+    );
+  }
+  await writeFile(
+    path.join(root, 'vendor/modules.txt'),
+    '# example.com/x v1\n'
+  );
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    [...new Set(chunks.map((chunk) => chunk.path))],
+    ['shop/vendor/x.go']
+  );
+});
+
+test('java declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('Cart.java', [
+    'package shop;', // 1
+    'import java.util.*;',
+    '',
+    '/** Holds the items. */',
+    '@Entity(name = "}") // the table', // 5
+    'public final class Cart<T extends Item> implements Iterable<T> {',
+    '    static final int[] SIZES = { 1, 2 }, NONE = {};',
+    '    private final Comparator<T> order = new Comparator<>() {',
+    '        public int compare(T a, T b) { return 0; }',
+    '    };', // 10
+    "    char open = '{', quote = '\\'';",
+    '    static { check("Cart"); }',
+    '',
+    '    /** Makes an empty cart. */',
+    '    // Used by the tests.', // 15
+    '    public Cart() {}',
+    '',
+    '    /* Not a doc comment. */',
+    '    @Override',
+    '    public @Nullable(when = { 1 }) Map<String, T> find(String key) throws Missing {', // 20
+    '        class Local { void inner() {} }',
+    '        return null; // }',
+    '    }',
+    '    abstract <R> R[] map(Function<? super T, R> by);',
+    '    String help() { return """', // 25
+    '        "Use" \\""" }',
+    '        """; }',
+    '',
+    '    enum Status {',
+    '        OPEN { boolean done() { return false; } }, PAID(1);', // 30
+    '        Status(int... code) {}',
+    '    }',
+    '}',
+    '',
+    'record Price(int cents, @Min(0) int tax) {', // 35
+    '    Price { check(cents); }',
+    '}',
+    '@interface Route {',
+    '    String[] value() default { "/" };',
+    '}', // 40
+    '/// Finds things.',
+    '/// Fast.',
+    'sealed interface Finder permits A, B { default int limit() { return 5; } }',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Cart 4-33',
+    'class Finder 41-43',
+    'class Price 35-37',
+    'class Route 38-40',
+    'class Status 29-32',
+    'method Cart 14-16',
+    'method Price 36-36',
+    'method Status 31-31',
+    'method find 19-23',
+    'method help 25-27',
+    'method limit 43-43',
+    'method map 24-24',
+    'method value 39-39',
+  ]);
+  assert.match(structure, /^public Cart\(\)$/m);
+  assert.match(structure, /^ {8}OPEN , PAID\(1\);$/m);
+  assert.match(
+    structure,
+    /^ {4}abstract <R> R\[\] map\(Function<\? super T, R> by\);$/m
+  );
+  assert.match(structure, /^ {4}enum Status \{$/m);
+  assert.match(
+    structure,
+    /^ {4}private final Comparator<T> order = new Comparator<>\(\) ;$/m
+  );
+  assert.doesNotMatch(structure, /return|Holds|compare\(|Local|check/);
+});
+
+test('c# declarations keep their kinds, line ranges, and doc comments', async () => {
+  const { items, structure } = await chunksOf('Cart.cs', [
+    'using System;', // 1
+    '[assembly: CLSCompliant(true)]',
+    'namespace Shop',
+    '{',
+    '    /// <summary>Holds the items.</summary>', // 5
+    '    [Table("}")] // the table',
+    '    public sealed class Cart<T>(int size) : List<T>(size), IDisposable where T : new()',
+    '    {',
+    "        private readonly (int, char)[] _marks = { (1, '}'), (2, '\\'') };",
+    '        public string Name { get; init; } = "cart";', // 10
+    '        Func<int, int> twice = (x) => { return x * 2; };',
+    '        public const string Path = @"C:\\", Help = $"{{ {Quote("}")} {size:0\'}\'}";',
+    '',
+    '        /// <summary>The number of items.</summary>',
+    '        public int Total', // 15
+    '        {',
+    '            get { return total; }',
+    '            private set => total = value;',
+    '        }',
+    '        public event EventHandler Changed { add { } remove { } }', // 20
+    '        public T this[int index] => items[index];',
+    '        public static bool operator <(Cart<T> a, Cart<T> b) => false;',
+    '        public static explicit operator string(Cart<T> cart) => cart.Name;',
+    '        static Cart() { }',
+    '        ~Cart() => Close();', // 25
+    '',
+    '        [Obsolete("use Find"), Route("/{id}")]',
+    '        public async Task<(T item, int at)> @get<K>([NotNull] K key, Func<K, bool> by = null)',
+    '            where K : struct, IEquatable<K>',
+    '        {', // 30
+    '            int Local(int a) { return a; }',
+    '            var help = $$"""',
+    '                "}" { {{Local(1) switch { 1 => "}", _ => """x""" }}} """";',
+    '            return default; // }',
+    '        }', // 35
+    '        void IDisposable.Dispose() { }',
+    '        (int, int) Pair() => (1, 2);',
+    '        protected abstract void Close();',
+    '',
+    '        enum Status { Open, Paid = 1 << 2 }', // 40
+    '    }',
+    '',
+    '    public record Price(int Cents, string Currency = "{");',
+    '    readonly ref struct Row { public fixed byte Data[8]; }',
+    '    public delegate Task<bool> Check<in T>(T item);', // 45
+    '    static class Extensions',
+    '    {',
+    '        extension<T>(Cart<T> cart) { public bool IsEmpty => cart.Total == 0; }',
+    '    }',
+    '}', // 50
+  ]);
+  assert.deepEqual(places(items), [
+    'class Cart 5-41',
+    'class Check 45-45',
+    'class Extensions 46-49',
+    'class Price 43-43',
+    'class Row 44-44',
+    'class Status 40-40',
+    'method Cart 24-24',
+    'method Cart 25-25',
+    'method Changed 20-20',
+    'method Close 38-38',
+    'method Dispose 36-36',
+    'method IsEmpty 48-48',
+    'method Pair 37-37',
+    'method Total 14-19',
+    'method get 27-35',
+    'method operator 22-22',
+    'method operator 23-23',
+    'method this 21-21',
+  ]);
+  assert.match(
+    structure,
+    /^ {8}public string Name \{ get; init; \} = "cart";$/m
+  );
+  assert.match(structure, /^ {8}Func<int, int> twice = \(x\) => ;$/m);
+  assert.match(structure, /^public int Total$/m);
+  assert.match(structure, /^ {8}enum Status \{ Open, Paid = 1 << 2 \}$/m);
+  assert.doesNotMatch(structure, /return|Holds|Local|total|items\[index\]/);
+});
+
+test('c# code under #if keeps its brackets in order', async () => {
+  const { items } = await chunksOf('Client.cs', [
+    '#region It\'s the "client', // 1
+    '#if NET',
+    'public class Client(int size)',
+    '#else',
+    'public class Client', // 5
+    '#endif',
+    '{',
+    '#if NET',
+    '    void Send(Span<byte> data) { }',
+    '    void Close() { }', // 10
+    '#elif LEGACY',
+    '    void Send(byte[] data) { }',
+    '#endif',
+    '#if NET',
+    '    void Open(int port) {', // 15
+    '#else',
+    '    void Open() {',
+    '#endif',
+    '#if false',
+    '        never { closed', // 20
+    '#endif',
+    '    }',
+    '    int Port =>',
+    '#if NET',
+    '        Read(1);', // 25
+    '#else',
+    '        Find(2);',
+    '#endif',
+    '}',
+    '#endregion', // 30
+  ]);
+  assert.deepEqual(places(items), [
+    'class Client 3-29',
+    'method Close 10-10',
+    'method Open 15-22',
+    'method Port 23-25',
+    'method Send 12-12',
+    'method Send 9-9',
+  ]);
+});
+
+test('c# files with top-level statements keep their functions', async () => {
+  const { items } = await chunksOf('Program.cs', [
+    'using var host = Host.Create(args);', // 1
+    'foreach (var item in items) { Print(item); }',
+    'if (items.Count == 0) { return; } else { Print(1); }',
+    'await foreach (var item in Read()) { }',
+    'app.MapGet("/", async (int id) => { await Find(id); });', // 5
+    'static async Task<int> Find(int id)',
+    '{',
+    '    return id;',
+    '}',
+    'void Print(object item) => Console.WriteLine(item);', // 10
+    'class Item { int Id() => 1; }',
+  ]);
+  assert.deepEqual(places(items), [
+    'class Item 11-11',
+    'function Find 6-9',
+    'function Print 10-10',
+    'method Id 11-11',
+  ]);
+});
+
+test('c# code that nuget generated in obj is left out', async () => {
+  const root = await mkdirTemp();
+  const source = 'class A { }\n';
+  for (const directory of ['app/obj', 'game/obj']) {
+    await mkdir(path.join(root, directory), { recursive: true });
+    await writeFile(path.join(root, directory, 'A.cs'), source);
+  }
+  await writeFile(path.join(root, 'app/obj/project.assets.json'), '{}');
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    chunks.filter(({ kind }) => kind === 'class').map(({ path }) => path),
+    ['game/obj/A.cs']
+  );
 });
 
 test('structure signatures omit class and arrow bodies', async () => {
