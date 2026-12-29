@@ -28,6 +28,18 @@ export function writeUVarint(value: number | bigint, output: number[]): void {
   if (!Array.isArray(output)) {
     throw new TypeError('VQF varint output must be an array.');
   }
+  // The output is a byte accumulator: reject sparse arrays and non-byte
+  // elements up front so appended bytes never land past holes (which
+  // downstream Uint8Array conversion would silently turn into zeros).
+  for (let index = 0; index < output.length; index += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(output, index) ||
+      !isUnsignedSafeInteger(output[index]) ||
+      output[index] > 0xff
+    ) {
+      throw new TypeError('VQF varint output must be a dense array of bytes.');
+    }
+  }
   let remaining = asU64(value);
   do {
     const byte = Number(remaining & 0x7fn);
