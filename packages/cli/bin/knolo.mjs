@@ -34,6 +34,10 @@ import {
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
+import {
+  prepareSemanticQuery,
+  SEMANTIC_QUERY_HELP,
+} from './semantic-query.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -420,6 +424,7 @@ The example adapter is examples/persona-chat.`,
       'Usage: knolo semantic:validate --pack <path> --sidecar <path> --model <id>',
   };
   console.log(help[command] ?? 'Unknown command.');
+  if (command === 'query') console.log(SEMANTIC_QUERY_HELP);
 }
 
 function printIcpHelp() {
@@ -1083,8 +1088,10 @@ function parseQueryArgs(args) {
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--json') opts.json = true;
-    else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
+    if (arg === '--json' || arg === '--semantic') opts[arg.slice(2)] = true;
+    else if (
+      ['--pack', '--k', '--receipt', '--sidecar', '--endpoint'].includes(arg)
+    ) {
       const value = args[++i];
       if (!value || value.startsWith('--'))
         throw createError(`Missing value for ${arg}`);
@@ -1093,6 +1100,9 @@ function parseQueryArgs(args) {
       throw createError(`Unknown flag for query: ${arg}`);
     else positional.push(arg);
   }
+  if (opts.sidecar) opts.semantic = true;
+  if (opts.endpoint && !opts.semantic)
+    throw createError('--endpoint needs --semantic or --sidecar.');
   return { positional, opts };
 }
 
@@ -1109,7 +1119,7 @@ async function cmdQuery(core, args) {
   const question = positional.join(' ').trim();
   if (!question)
     throw createError(
-      'Usage: knolo query <question> [--pack <path>] [--k <number>] [--json]'
+      'Usage: knolo query <question> [--pack <path>] [--k <number>] [--semantic] [--json]'
     );
 
   const config = existsSync(path.resolve(process.cwd(), CONFIG_FILE))
@@ -1128,6 +1138,8 @@ async function cmdQuery(core, args) {
 
   const packBuffer = readFileSync(packPath);
   const bytes = Uint8Array.from(packBuffer);
+  if (opts.semantic && core.isKnowledgeImageV5?.(bytes))
+    throw createError('--semantic works with V4 packs, not with V5 images.');
   if (core.isKnowledgeImageV5?.(bytes)) {
     if (opts.k !== undefined)
       throw createError(
@@ -1136,9 +1148,28 @@ async function cmdQuery(core, args) {
     return await cmdQueryV5(core, bytes, packPath, question, opts);
   }
   const kb = await mountPackFromBytes(core, bytes);
+  const semantic = opts.semantic
+    ? await prepareSemanticQuery({
+        core,
+        pack: kb,
+        question,
+        sidecarPath: path.resolve(
+          process.cwd(),
+          opts.sidecar || `${packPath}.semantic.json`
+        ),
+        createProvider: async (modelId) => {
+          const OllamaEmbeddingProvider = await loadOllamaProvider();
+          return new OllamaEmbeddingProvider({
+            modelId,
+            endpoint: opts.endpoint,
+          });
+        },
+      })
+    : undefined;
+  const queryOptions = { topK, semantic };
   const receiptResult =
     opts.receipt && core.queryWithReceipt
-      ? core.queryWithReceipt(kb, question, { topK })
+      ? core.queryWithReceipt(kb, question, queryOptions)
       : null;
   if (receiptResult && opts.receipt) {
     writeFileSync(
@@ -1146,7 +1177,7 @@ async function cmdQuery(core, args) {
       `${JSON.stringify(receiptResult.receipt, null, 2)}\n`
     );
   }
-  const rawHits = receiptResult?.hits ?? core.query(kb, question, { topK });
+  const rawHits = receiptResult?.hits ?? core.query(kb, question, queryOptions);
   const hits = rawHits.map((hit) => ({
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
@@ -1170,6 +1201,7 @@ async function cmdQuery(core, args) {
           question,
           packPath,
           topK,
+          semantic: semantic && { modelId: semantic.sidecar.modelId },
           hits,
           receipt: receiptResult?.receipt,
           contextPatch: patch,
@@ -1678,7 +1710,7 @@ async function loadOllamaProvider() {
   const pkg = await tryImport('@knolo/semantic-ollama');
   if (pkg?.OllamaEmbeddingProvider) return pkg.OllamaEmbeddingProvider;
   throw createError(
-    'Could not load @knolo/semantic-ollama. Build packages/semantic-ollama first.'
+    'Could not load @knolo/semantic-ollama. Install it where the CLI is, for example with "npm install --global @knolo/cli @knolo/semantic-ollama".'
   );
 }
 
