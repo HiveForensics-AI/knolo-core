@@ -100,6 +100,20 @@ such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
 parentheses: removing them can change the license terms. The check validates
 expression structure, not membership in the SPDX license list.
 
+After verification, `listObjects()` returns fresh summaries in image order
+without copying payloads or metadata. Use `getObjects()` to fetch only the
+objects you select:
+
+```ts
+import { openKnowledgeImageV5 } from '@knolo/core';
+
+const reader = openKnowledgeImageV5(image);
+const ids = reader.listObjects()
+  .filter(({ kind, byteLength }) => kind === 'chunk' && byteLength <= 4096)
+  .map(({ id }) => id);
+const chunks = reader.getObjects(ids);
+```
+
 Single-writer transactions with detached snapshot readers are available through
 `KnowledgeImageStoreV5`:
 
