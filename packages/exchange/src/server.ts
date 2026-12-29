@@ -512,17 +512,19 @@ export function parseRange(
   if (!match)
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   const start = Number(match[1]);
-  const end = match[2] ? Number(match[2]) : size - 1;
+  const requestedEnd = match[2] ? Number(match[2]) : size - 1;
   if (
     !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
+    !Number.isSafeInteger(requestedEnd) ||
     start < 0 ||
-    end < start ||
-    end >= size
+    start >= size ||
+    requestedEnd < start
   ) {
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   }
-  return { start, end };
+  // RFC 9110 section 14.1.2: a last-byte-pos past the end of the
+  // representation is replaced by the last available byte.
+  return { start, end: Math.min(requestedEnd, size - 1) };
 }
 
 function contentHeaders(
