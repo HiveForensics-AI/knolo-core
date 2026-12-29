@@ -99,4 +99,28 @@ test('revoked proxies and throwing getters on summary fail closed in verifyKnowl
     () => verifyKnowledgeSyncSummaryV5(base, throwingSummary),
     /V5 sync summary root mismatch/i
   );
+
+  const { proxy: revokedParents, revoke: revokeParents } = Proxy.revocable(
+    [],
+    {}
+  );
+  revokeParents();
+  assert.throws(
+    () =>
+      verifyKnowledgeSyncSummaryV5(base, {
+        ...createKnowledgeSyncSummaryV1(base),
+        parents: revokedParents,
+      }),
+    /V5 sync summary root mismatch/i
+  );
+
+  const { proxy: revokedBytes, revoke: revokeBytes } = Proxy.revocable(
+    base.bytes,
+    {}
+  );
+  revokeBytes();
+  assert.throws(
+    () => createKnowledgeSyncSummaryV1({ ...base, bytes: revokedBytes }),
+    /Malformed V5 remote knowledge image bytes/i
+  );
 });

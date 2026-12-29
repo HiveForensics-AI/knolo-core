@@ -91,6 +91,9 @@ export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBuff
       throw new Error('V5 sync summary root mismatch.');
     }
     parents = ownProp(summary, 'parents');
+    if (!Array.isArray(parents)) {
+      throw new Error('V5 sync summary root mismatch.');
+    }
     version = ownProp(summary, 'version');
     summaryRoot = ownProp(summary, 'summaryRoot');
     stateRoot = ownProp(summary, 'stateRoot');
@@ -103,9 +106,6 @@ export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBuff
   }
   if (hasOwnKeyringRoot && keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
     throw new Error('Malformed V5 sync keyring root.');
-  }
-  if (!Array.isArray(parents)) {
-    throw new Error('V5 sync summary root mismatch.');
   }
   const expected = createKnowledgeSyncSummaryV1(input, keyringRoot as Digest | undefined);
   let parentsMatch = false;
@@ -177,14 +177,22 @@ function mountVerifiedSyncImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint
     } catch {
       throw new Error('Malformed V5 sync knowledge image.');
     }
-    if (
-      !(bytes instanceof Uint8Array)
-      && !(bytes instanceof ArrayBuffer)
-      && (typeof SharedArrayBuffer === 'undefined' || !(bytes instanceof SharedArrayBuffer))
-    ) {
+    let isBinary = false;
+    try {
+      isBinary =
+        bytes instanceof Uint8Array ||
+        bytes instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== 'undefined' &&
+          bytes instanceof SharedArrayBuffer);
+    } catch {
+      isBinary = false;
+    }
+    if (!isBinary) {
       throw new Error('Malformed V5 remote knowledge image bytes.');
     }
-    const mounted = mountKnowledgeImageV5(bytes);
+    const mounted = mountKnowledgeImageV5(
+      bytes as Uint8Array | ArrayBufferLike
+    );
     if (mounted.stateRoot !== stateRoot || mounted.commitDigest !== commitDigest) {
       throw new Error('V5 fast-forward remote image does not match its bytes.');
     }
