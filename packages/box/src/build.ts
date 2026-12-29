@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
+import {
+  createKnowledgeImageV5,
+  knowledgePolicyRootV5,
+  openKnowledgeImageV5,
+  type KnowledgePolicyV1,
+} from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
@@ -101,6 +106,7 @@ async function buildBoxUnlocked(
   const auditDir = path.join(config.output, 'audit');
   await mkdir(auditDir, { recursive: true, mode: 0o700 });
   const policy = boxPolicy();
+  const expectedPolicyRoot = knowledgePolicyRootV5(policy);
   const policyPath = path.join(config.output, 'policy.json');
   const scopes: BoxPins['scopes'] = {};
   const emptyDigests: Partial<Record<BoxScopeName, string>> = {};
@@ -120,7 +126,7 @@ async function buildBoxUnlocked(
     if (
       prior &&
       prior.sourceDigest === corpus.sourceDigest &&
-      (await pinMatches(config.output, corpus.scope, prior))
+      (await pinMatches(config.output, corpus.scope, prior, expectedPolicyRoot))
     ) {
       scopes[corpus.scope] = prior;
       continue;
@@ -171,6 +177,7 @@ export async function boxStatus(
 ): Promise<BoxScopeStatus[]> {
   const lastAutoRebuild = await ensureFresh(config, now);
   const pins = await readPins(config.output);
+  const policyRoot = await readPolicyRoot(config.output);
   const scopes: BoxScopeStatus[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
@@ -185,7 +192,7 @@ export async function boxStatus(
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
+      pinMatches: await pinMatches(config.output, name, pin, policyRoot),
       stale: digest.stale,
       lastAutoRebuild,
     });
@@ -219,6 +226,7 @@ export async function verifyBox(
 ): Promise<BoxVerifyReport> {
   const strict = options.strict === true;
   const pins = await readPins(config.output);
+  const policyRoot = await readPolicyRoot(config.output);
   const scopes: BoxVerifyScope[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
@@ -233,7 +241,7 @@ export async function verifyBox(
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
+      pinMatches: await pinMatches(config.output, name, pin, policyRoot),
       stale: digest.stale,
     });
   }
@@ -546,13 +554,35 @@ function checkedEmptyDigests(
 async function pinMatches(
   output: string,
   scope: BoxScopeName,
-  pin: BoxPin
+  pin: BoxPin,
+  policyRoot: string | null
 ): Promise<boolean> {
+  if (!policyRoot) return false;
   try {
     const bytes = await readFile(path.join(output, `${scope}.v5`));
-    return sha256(bytes) === pin.sha256;
+    if (sha256(bytes) !== pin.sha256) return false;
+    const image = openKnowledgeImageV5(bytes);
+    return (
+      image.stateRoot === pin.stateRoot &&
+      image.commit.policyRoot === policyRoot
+    );
   } catch {
     return false;
+  }
+}
+
+async function readPolicyRoot(output: string): Promise<string | null> {
+  try {
+    const raw = (
+      await readFile(path.join(output, 'policy.json'), 'utf8')
+    ).replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return knowledgePolicyRootV5(parsed as KnowledgePolicyV1);
+  } catch {
+    return null;
   }
 }
 
