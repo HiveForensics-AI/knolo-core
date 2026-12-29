@@ -595,8 +595,15 @@ function scriptKind(filePath: string): ts.ScriptKind {
 }
 
 function sanitizeName(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9_$]/gu, '_').replace(/^_+/u, '');
-  const token = cleaned.slice(0, 64);
+  // Leading underscores are part of the identifier (`__init__`, `_evict`),
+  // so keep them. Only trim the underscores that stand in for characters a
+  // chunk id cannot store, such as the dash in a quoted `'-x'` member name.
+  const prefix = /^_*/u.exec(name)?.[0] ?? '';
+  const rest = name
+    .slice(prefix.length)
+    .replace(/[^A-Za-z0-9_$]/gu, '_')
+    .replace(/^_+/u, '');
+  const token = `${prefix}${rest}`.slice(0, 64);
   if (!token) return 'anon';
   if (!/^[A-Za-z_$]/u.test(token)) return `n_${token}`.slice(0, 64);
   return token;
