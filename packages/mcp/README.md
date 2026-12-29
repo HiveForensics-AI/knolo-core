@@ -354,11 +354,11 @@ The server runs the command, then refreshes the installed image and config
 using the same pin checks described above. The command must update the image
 and its matching pins in the MCP config. Its stdout and stderr are discarded.
 A run is killed after `timeoutMs`, together with the processes it started.
-Calls that arrive while a rebuild is running wait for that run instead of
-starting another one. A spawn error, a nonzero exit, or a timeout does not
-fail the tool call. Changed files still have to pass pin validation. The
-hook does not inspect sources. The command decides whether a rebuild is
-needed.
+For an unchanged hook, calls that arrive during a rebuild share that run,
+even if it finishes while they read the config. A call arriving after the
+run finishes starts a new one. A spawn error, a nonzero exit, or a timeout
+does not fail the tool call. Changed files still have to pass pin validation.
+The command decides whether a rebuild is needed.
 
 For [knolo-box](../../docs/box/README.md), set `autoRebuild: true` in
 `box.config.json` and run `knolo-box build --config /absolute/box.config.json`.

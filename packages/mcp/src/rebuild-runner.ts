@@ -1,17 +1,35 @@
-import { runConfiguredRebuild } from './auto-rebuild.js';
+import {
+  DEFAULT_REBUILD_TIMEOUT_MS,
+  runConfiguredRebuild,
+  type RebuildSpec,
+} from './auto-rebuild.js';
 
-type RebuildSpec = Parameters<typeof runConfiguredRebuild>[0];
+function sameHook(a: RebuildSpec, b: RebuildSpec): boolean {
+  return (
+    a.command === b.command &&
+    (a.timeoutMs ?? DEFAULT_REBUILD_TIMEOUT_MS) ===
+      (b.timeoutMs ?? DEFAULT_REBUILD_TIMEOUT_MS) &&
+    a.args.length === b.args.length &&
+    a.args.every((arg, i) => arg === b.args[i])
+  );
+}
 
-// Tool calls that arrive while a rebuild is running wait for that run
-// instead of starting another process that writes the same image.
-export function createRebuildRunner(): (spec: RebuildSpec) => Promise<void> {
-  let running: Promise<void> | undefined;
-  return (spec) => {
+export function createRebuildRunner(
+  loadSpec: () => Promise<RebuildSpec | undefined>
+): () => Promise<void> {
+  let running: { spec: RebuildSpec; done: Promise<void> } | undefined;
+  return async () => {
+    // The active hook can finish while the config is being read.
+    const onArrival = running;
+    const spec = await loadSpec();
+    if (!spec) return;
+    if (onArrival && sameHook(onArrival.spec, spec)) return onArrival.done;
     if (!running) {
-      running = runConfiguredRebuild(spec).finally(() => {
+      const done = runConfiguredRebuild(spec).finally(() => {
         running = undefined;
       });
+      running = { spec, done };
     }
-    return running;
+    return running.done;
   };
 }

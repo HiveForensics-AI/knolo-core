@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import childProcess, { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
-import {
+import { syncBuiltinESMExports } from 'node:module';
+import fsPromises, {
   mkdir,
   mkdtemp,
   readFile,
@@ -2582,6 +2584,72 @@ test('concurrent calls share one running rebuild hook', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const [name, nextArg, expected] of [
+  ['unchanged', '--version', ['--version']],
+  ['changed', '--help', ['--version', '--help']],
+  ['disabled', null, ['--version']],
+]) {
+  test(`a read arriving during a rebuild handles a late config read with the hook ${name}`, async () => {
+    const { config, root } = await fixture();
+    config.autoRebuild = { command: process.execPath, args: ['--version'] };
+    const { client, configPath } = await serveFile(config, root);
+    const originalSpawn = childProcess.spawn;
+    const originalRead = fsPromises.readFile;
+    const firstChild = new EventEmitter();
+    let started;
+    const running = new Promise((resolve) => {
+      started = resolve;
+    });
+    const runs = [];
+    try {
+      childProcess.spawn = (command, args) => {
+        runs.push(args[0]);
+        if (runs.length === 1) {
+          started();
+          return firstChild;
+        }
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit('close', 0));
+        return child;
+      };
+      syncBuiltinESMExports();
+      const first = call(client, 'knolo_status');
+      await running;
+      if (nextArg !== '--version') {
+        if (nextArg) config.autoRebuild.args = [nextArg];
+        else delete config.autoRebuild;
+        await writeFile(configPath, JSON.stringify(config));
+      }
+      let delayed = false;
+      fsPromises.readFile = async (file, ...args) => {
+        const data = await originalRead(file, ...args);
+        if (file === configPath && !delayed) {
+          delayed = true;
+          firstChild.emit('close', 0);
+          await first;
+        }
+        return data;
+      };
+      syncBuiltinESMExports();
+      const second = await call(client, 'knolo_search', { query: 'refunds' });
+      assert.notEqual((await first).isError, true);
+      assert.equal(second.structuredContent.hits.length, 1);
+      assert.equal(delayed, true);
+      assert.deepEqual(runs, expected);
+      const later = await call(client, 'knolo_status');
+      assert.notEqual(later.isError, true);
+      assert.deepEqual(runs, nextArg ? [...expected, nextArg] : expected);
+    } finally {
+      firstChild.emit('close', 0);
+      childProcess.spawn = originalSpawn;
+      fsPromises.readFile = originalRead;
+      syncBuiltinESMExports();
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test('search and status run a configured rebuild hook', async () => {
   const { config, root } = await fixture();
