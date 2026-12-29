@@ -1,0 +1,14 @@
+{
+  "sourceUrl": "https://example.org/bounty/synthetic-knowledge-pack",
+  "observedAt": "2026-12-20T13:00:00Z",
+  "deadline": "2026-12-28T23:59:00Z",
+  "acceptanceCriteria": "Publish an original pack and include two reproducible receipt examples.",
+  "aiAllowed": false,
+  "entrantEligible": true,
+  "funding": "promised",
+  "rewardType": "contest",
+  "rewardMinor": 75000,
+  "currency": "USD",
+  "payoutRails": ["paypal", "wise-hkd-bank"],
+  "competingWork": false
+}
