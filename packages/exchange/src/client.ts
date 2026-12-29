@@ -60,6 +60,273 @@ import {
   writeBytesAtomic,
 } from './store.js';
 
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const OFFER_ID_PATTERN = /^sha256-[0-9a-f]{64}$/;
+
+function isErrorInstance(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (isErrorInstance(value)) return true;
+  if (
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+    Symbol.toStringTag in value
+  ) {
+    return true;
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  if (REGEXP_SOURCE_GET) {
+    try {
+      REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (MAP_SIZE_GET) {
+    try {
+      MAP_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Map */
+    }
+  }
+  if (SET_SIZE_GET) {
+    try {
+      SET_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Set */
+    }
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  return false;
+}
+
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function snapshotPullConfig(
+  config: Record<string, unknown>,
+  from: string
+): ExchangeConfig {
+  const rawIdentity = ownProp(config, 'identity');
+  if (!isPlainRecord(rawIdentity)) {
+    throw new Error('V5 exchange identity config is malformed.');
+  }
+  const snapshotIdentity = {
+    principal: ownProp(rawIdentity, 'principal'),
+    keyId: ownProp(rawIdentity, 'keyId'),
+    privateKeyPath: ownProp(rawIdentity, 'privateKeyPath'),
+    keyringPath: ownProp(rawIdentity, 'keyringPath'),
+  } as ExchangeConfig['identity'];
+
+  const rawTls = ownProp(config, 'tls');
+  if (!isPlainRecord(rawTls)) {
+    throw new Error('V5 exchange tls config is malformed.');
+  }
+  const caPath = ownProp(rawTls, 'caPath');
+  if (
+    caPath !== undefined &&
+    (typeof caPath !== 'string' || !caPath.trim() || caPath.includes('\0'))
+  ) {
+    throw new Error('V5 exchange caPath must be a non-empty string.');
+  }
+  const snapshotTls = (
+    caPath === undefined ? {} : { caPath }
+  ) as ExchangeConfig['tls'];
+
+  const rawPolicy = ownProp(config, 'policy');
+  if (!isPlainRecord(rawPolicy)) {
+    throw new Error('V5 exchange policy config is malformed.');
+  }
+  const rawReceive = ownProp(rawPolicy, 'receive');
+  if (!isPlainRecord(rawReceive)) {
+    throw new Error('V5 exchange receive policy is malformed.');
+  }
+  const snapshotReceive = {
+    senders: ownProp(rawReceive, 'senders'),
+    kinds: ownProp(rawReceive, 'kinds'),
+    maxBytes: ownProp(rawReceive, 'maxBytes'),
+    namespaces: ownProp(rawReceive, 'namespaces'),
+  } as ExchangeConfig['policy']['receive'];
+
+  const snapshotPeers = Object.create(null) as ExchangeConfig['peers'];
+  if (!from.includes('://')) {
+    const rawPeers = ownProp(config, 'peers');
+    if (!isPlainRecord(rawPeers)) {
+      throw new Error('V5 exchange peers config is malformed.');
+    }
+    if (Object.prototype.hasOwnProperty.call(rawPeers, from)) {
+      const rawPeer = rawPeers[from];
+      if (!isPlainRecord(rawPeer)) {
+        throw new Error(`V5 exchange peer ${from} is malformed.`);
+      }
+      snapshotPeers[from] = {
+        principal: ownProp(rawPeer, 'principal') as string,
+        keyId: ownProp(rawPeer, 'keyId') as string,
+        url: ownProp(rawPeer, 'url') as string,
+      };
+    }
+  }
+
+  return {
+    identity: snapshotIdentity,
+    tls: snapshotTls,
+    peers: snapshotPeers,
+    policy: {
+      receive: snapshotReceive,
+      adopt: 'deny',
+    },
+  } as ExchangeConfig;
+}
+
 export type ExchangePullResult = {
   cachePath: string;
   sha256: string;
@@ -154,64 +421,118 @@ export async function pullExchangeOffer(
     ttlMs?: number;
   }
 ): Promise<ExchangePullResult> {
-  const identity = await loadExchangeIdentity(config);
-  const homeDir = input.homeDir ?? knoloHome();
-  const peerUrl = resolvePeerUrl(config, input.from);
-  await assertOfferUnused(homeDir, input.offerId);
+  if (!isPlainRecord(config)) {
+    throw new Error('V5 exchange config must be an object.');
+  }
+  if (!isPlainRecord(input)) {
+    throw new Error('V5 exchange pull input must be an object.');
+  }
+  const inputRecord = input as Record<string, unknown>;
+  const offerId = ownProp(inputRecord, 'offerId');
+  const from = ownProp(inputRecord, 'from');
+  const now = ownProp(inputRecord, 'now');
+  const rawHomeDir = ownProp(inputRecord, 'homeDir');
+  const rawTtlMs = ownProp(inputRecord, 'ttlMs');
+
+  if (typeof offerId !== 'string' || !OFFER_ID_PATTERN.test(offerId)) {
+    throw new Error('Malformed V5 exchange offer id.');
+  }
+  if (typeof from !== 'string' || !from.trim() || from.includes('\0')) {
+    throw new Error('V5 exchange pull from must be a non-empty string.');
+  }
+  if (
+    typeof now !== 'number' ||
+    !Number.isSafeInteger(now) ||
+    Object.is(now, -0) ||
+    now < 0
+  ) {
+    throw new Error(
+      'V5 exchange pull now must be a non-negative safe integer.'
+    );
+  }
+  if (
+    rawHomeDir !== undefined &&
+    (typeof rawHomeDir !== 'string' ||
+      !rawHomeDir.trim() ||
+      rawHomeDir.includes('\0'))
+  ) {
+    throw new Error('Malformed V5 exchange home directory.');
+  }
+  const ttlMs = rawTtlMs === undefined ? 300_000 : rawTtlMs;
+  if (
+    typeof ttlMs !== 'number' ||
+    !Number.isSafeInteger(ttlMs) ||
+    Object.is(ttlMs, -0) ||
+    ttlMs < 1 ||
+    !Number.isSafeInteger(now + ttlMs)
+  ) {
+    throw new Error('V5 exchange pull ttlMs must be a positive safe integer.');
+  }
+
+  const snapshotConfig = snapshotPullConfig(
+    config as unknown as Record<string, unknown>,
+    from
+  );
+  const identity = await loadExchangeIdentity(snapshotConfig);
+  const homeDir =
+    rawHomeDir === undefined ? knoloHome() : (rawHomeDir as string);
+  const peerUrl = resolvePeerUrl(snapshotConfig, from);
+  await assertOfferUnused(homeDir, offerId);
   try {
     const fetched = await httpsJson(
-      `${peerUrl}/v1/offers/${encodeURIComponent(input.offerId)}`,
-      { method: 'GET', caPath: config.tls.caPath }
+      `${peerUrl}/v1/offers/${encodeURIComponent(offerId)}`,
+      { method: 'GET', caPath: snapshotConfig.tls.caPath }
     );
     if (fetched.status !== 200) throw httpFailure(fetched.status, fetched.body);
     const offer = decodeKnowledgeExchangeOfferV1(fetched.body);
-    if (offer.offerId !== input.offerId)
+    if (offer.offerId !== offerId)
       throw new Error('V5 exchange offer ID mismatch.');
     await verifyKnowledgeExchangeOfferWithEd25519(
       offer,
       identity.keyring,
-      input.now,
+      now,
       globalThis.crypto,
-      config.identity.principal
+      snapshotConfig.identity.principal
     );
-    const policy = evaluateReceivePolicy(config.policy.receive, offer);
+    const policy = evaluateReceivePolicy(snapshotConfig.policy.receive, offer);
     if (!policy.ok) throw new Error('V5 exchange policy denied.');
     const decision = await acceptDecision(
-      config,
+      snapshotConfig,
       identity,
       offer,
       peerUrl,
-      input.now,
-      input.ttlMs ?? 300_000
+      now,
+      ttlMs
     );
     const cached = await readMatchingCache(homeDir, offer);
     const imageBytes =
-      cached ?? (await downloadBlob(config, peerUrl, offer, decision, homeDir));
+      cached ??
+      (await downloadBlob(snapshotConfig, peerUrl, offer, decision, homeDir));
     const image = await acceptKnowledgeExchangeTransferWithEd25519(
       offer,
       imageBytes,
       identity.keyring,
       new KnowledgeSyncReplayCacheV1(),
-      input.now,
+      now,
       globalThis.crypto,
-      config.identity.principal
+      snapshotConfig.identity.principal
     ).catch(async (error: unknown) => {
       await rm(partialPath(homeDir, offer.offerId), { force: true });
       throw error;
     });
     const committed = await commitAcceptedExchange(
-      config,
+      snapshotConfig,
       identity,
       offer,
       imageBytes,
       image.stateRoot,
       homeDir,
-      input.now
+      now
     );
     await rm(partialPath(homeDir, offer.offerId), { force: true });
     return committed;
   } catch (error) {
-    await abandonOfferClaim(homeDir, input.offerId);
+    await abandonOfferClaim(homeDir, offerId);
     throw error;
   }
 }
@@ -233,7 +554,23 @@ export async function abandonOfferClaim(
     const claim = offerClaimPath(homeDir, offerId);
     await rm(claim, { force: true });
     await rmdir(path.dirname(claim)).catch(() => undefined);
-    return true;
+    if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return true;
   });
   if (removed)
     await rmdir(path.join(homeDir, 'exchange')).catch(() => undefined);
