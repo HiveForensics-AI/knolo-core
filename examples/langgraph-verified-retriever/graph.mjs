@@ -65,27 +65,109 @@ function safeIsArray(value) {
   }
 }
 
+function hasExoticObjectBrand(value) {
+  const probes = [
+    () => Date.prototype.getTime.call(value),
+    () => Map.prototype.has.call(value, undefined),
+    () => Set.prototype.has.call(value, undefined),
+    () => RegExp.prototype.exec.call(value, ''),
+  ];
+  for (const probe of probes) {
+    try {
+      probe();
+      return true;
+    } catch {
+      // Not this exotic built-in brand.
+    }
+  }
+  return false;
+}
+
 function assertReadableObject(value, label) {
   if (value === null || value === undefined || typeof value !== 'object') {
     throw new TypeError(`${label} must be a non-null plain object.`);
   }
-  if (safeIsArray(value)) {
-    throw new TypeError(`${label} must not be an array.`);
-  }
+  let proto;
   try {
-    Object.getPrototypeOf(value);
-  } catch {
+    if (Array.isArray(value)) {
+      throw new TypeError(`${label} must not be an array.`);
+    }
+    proto = Object.getPrototypeOf(value);
+  } catch (err) {
+    if (
+      err instanceof TypeError &&
+      err.message === `${label} must not be an array.`
+    ) {
+      throw err;
+    }
     throw new TypeError(`${label} is not readable.`);
+  }
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    hasExoticObjectBrand(value)
+  ) {
+    throw new TypeError(`${label} must be a non-null plain object.`);
   }
   return value;
 }
 
 function safeReadProp(obj, key, label) {
   try {
+    if (!Object.hasOwn(obj, key)) {
+      return undefined;
+    }
     return obj[key];
   } catch {
     throw new TypeError(`Cannot read ${label}.${key}.`);
   }
+}
+
+function snapshotStringArray(value, label, maxLen = 256) {
+  let len;
+  try {
+    if (!Array.isArray(value)) {
+      throw new TypeError(`${label} must be an array.`);
+    }
+    len = value.length;
+  } catch (err) {
+    if (
+      err instanceof TypeError &&
+      err.message === `${label} must be an array.`
+    ) {
+      throw err;
+    }
+    throw new TypeError(`${label} is not readable.`);
+  }
+  if (
+    typeof len !== 'number' ||
+    Object.is(len, -0) ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > maxLen
+  ) {
+    throw new RangeError(
+      `${label} length must be a safe integer between 0 and ${maxLen}.`
+    );
+  }
+  const out = [];
+  for (let i = 0; i < len; i += 1) {
+    let hasIndex;
+    let item;
+    try {
+      hasIndex = Object.hasOwn(value, i);
+      item = hasIndex ? value[i] : undefined;
+    } catch {
+      throw new TypeError(`${label}[${i}] is not readable.`);
+    }
+    if (!hasIndex) {
+      throw new TypeError(`${label} must not contain sparse holes.`);
+    }
+    if (typeof item !== 'string') {
+      throw new TypeError(`${label}[${i}] must be a string.`);
+    }
+    out.push(item);
+  }
+  return out;
 }
 
 function safeOwnKeys(obj, label) {
@@ -104,7 +186,9 @@ export function validateTopK(value) {
     value < 1 ||
     value > 1000
   ) {
-    throw new RangeError('topK must be a positive safe integer between 1 and 1000.');
+    throw new RangeError(
+      'topK must be a positive safe integer between 1 and 1000.'
+    );
   }
   return value;
 }
@@ -133,18 +217,17 @@ export function extractQueryTerms(text, minLength = 3) {
   return kept;
 }
 
-export async function verifyPinnedImageFile({
-  imagePath,
-  expectedSha256,
-  expectedStateRoot,
-}) {
-  const resolvedPath = path.resolve(requireNonEmptyString(imagePath, 'imagePath'));
+export async function verifyPinnedImageFile(rawParams) {
+  const params = assertReadableObject(rawParams, 'pin');
+  const resolvedPath = path.resolve(
+    requireNonEmptyString(safeReadProp(params, 'imagePath', 'pin'), 'imagePath')
+  );
   const normalizedSha256 = requireNonEmptyString(
-    expectedSha256,
+    safeReadProp(params, 'expectedSha256', 'pin'),
     'expectedSha256'
   ).toLowerCase();
   const normalizedStateRoot = requireNonEmptyString(
-    expectedStateRoot,
+    safeReadProp(params, 'expectedStateRoot', 'pin'),
     'expectedStateRoot'
   );
 
@@ -188,20 +271,27 @@ export async function verifyPinnedImageFile({
  * runs offline with zero external package downloads. README.md shows the exact
  * drop-in wiring for `@langchain/langgraph`'s `StateGraph`.
  */
-export function compileStateGraph({
-  nodes,
-  edges,
-  conditionalEdges = {},
-  entryNode,
-  maxSteps = 16,
-}) {
-  const safeNodes = assertReadableObject(nodes, 'nodes');
-  const safeEdges = assertReadableObject(edges, 'edges');
+export function compileStateGraph(rawSpec) {
+  const spec = assertReadableObject(rawSpec, 'graphSpec');
+  const safeNodes = assertReadableObject(
+    safeReadProp(spec, 'nodes', 'graphSpec'),
+    'nodes'
+  );
+  const safeEdges = assertReadableObject(
+    safeReadProp(spec, 'edges', 'graphSpec'),
+    'edges'
+  );
+  const rawConditional = safeReadProp(spec, 'conditionalEdges', 'graphSpec');
   const safeConditional = assertReadableObject(
-    conditionalEdges,
+    rawConditional === undefined ? {} : rawConditional,
     'conditionalEdges'
   );
-  const startNode = requireNonEmptyString(entryNode, 'entryNode');
+  const startNode = requireNonEmptyString(
+    safeReadProp(spec, 'entryNode', 'graphSpec'),
+    'entryNode'
+  );
+  const rawMaxSteps = safeReadProp(spec, 'maxSteps', 'graphSpec');
+  const maxSteps = rawMaxSteps === undefined ? 16 : rawMaxSteps;
   if (
     typeof maxSteps !== 'number' ||
     Object.is(maxSteps, -0) ||
@@ -219,9 +309,10 @@ export function compileStateGraph({
         'input.question'
       );
       const rawSteps = safeReadProp(input, 'steps', 'input');
-      if (rawSteps !== undefined && !safeIsArray(rawSteps)) {
-        throw new TypeError('input.steps must be an array when provided.');
-      }
+      const initialSteps =
+        rawSteps === undefined
+          ? []
+          : snapshotStringArray(rawSteps, 'input.steps');
 
       let state = {
         question,
@@ -233,7 +324,7 @@ export function compileStateGraph({
         grade: null,
         answer: null,
         disclaimer: RECEIPT_INTEGRITY_DISCLAIMER,
-        steps: rawSteps ? [...rawSteps] : [],
+        steps: initialSteps,
       };
 
       let current = startNode;
@@ -257,18 +348,28 @@ export function compileStateGraph({
             key === 'constructor' ||
             key === 'prototype'
           ) {
-            throw new TypeError(`Disallowed state key "${key}" in patch(${current}).`);
+            throw new TypeError(
+              `Disallowed state key "${key}" in patch(${current}).`
+            );
           }
           const val = safeReadProp(patch, key, `patch(${current})`);
-          if (key === 'steps' && safeIsArray(val)) {
-            nextState.steps = [...state.steps, ...val];
+          if (key === 'steps') {
+            const addedSteps = snapshotStringArray(
+              val,
+              `patch(${current}).steps`
+            );
+            nextState.steps = [...state.steps, ...addedSteps];
           } else {
             nextState[key] = val;
           }
         }
         state = nextState;
 
-        const router = safeReadProp(safeConditional, current, 'conditionalEdges');
+        const router = safeReadProp(
+          safeConditional,
+          current,
+          'conditionalEdges'
+        );
         if (typeof router === 'function') {
           current = router(state);
         } else {
@@ -292,7 +393,10 @@ export function compileStateGraph({
 export async function createKnoloLangGraphNodes(rawConfig) {
   const cfg = assertReadableObject(rawConfig, 'config');
   const imagePath = path.resolve(
-    requireNonEmptyString(safeReadProp(cfg, 'imagePath', 'config'), 'config.imagePath')
+    requireNonEmptyString(
+      safeReadProp(cfg, 'imagePath', 'config'),
+      'config.imagePath'
+    )
   );
   const expectedSha256 = requireNonEmptyString(
     safeReadProp(cfg, 'sha256', 'config'),
@@ -303,10 +407,16 @@ export async function createKnoloLangGraphNodes(rawConfig) {
     'config.stateRoot'
   );
   const policyPath = path.resolve(
-    requireNonEmptyString(safeReadProp(cfg, 'policyPath', 'config'), 'config.policyPath')
+    requireNonEmptyString(
+      safeReadProp(cfg, 'policyPath', 'config'),
+      'config.policyPath'
+    )
   );
   const auditDir = path.resolve(
-    requireNonEmptyString(safeReadProp(cfg, 'auditDir', 'config'), 'config.auditDir')
+    requireNonEmptyString(
+      safeReadProp(cfg, 'auditDir', 'config'),
+      'config.auditDir'
+    )
   );
   const rawMountId = safeReadProp(cfg, 'mountId', 'config');
   const mountId = requireNonEmptyString(
@@ -484,7 +594,9 @@ export async function createKnoloLangGraphNodes(rawConfig) {
     const question = safeReadProp(safeState, 'question', 'state');
 
     if (receiptVerified !== true) {
-      throw new Error('Refusing to grade documents without a verified receipt.');
+      throw new Error(
+        'Refusing to grade documents without a verified receipt.'
+      );
     }
     if (!safeIsArray(docs) || docs.length === 0) {
       return {

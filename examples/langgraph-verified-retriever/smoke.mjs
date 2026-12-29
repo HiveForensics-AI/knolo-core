@@ -9,7 +9,14 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,6 +27,7 @@ import {
   createKnoloLangGraphNodes,
   createVerifiedRetrievalGraph,
   validateTopK,
+  verifyPinnedImageFile,
 } from './graph.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -61,7 +69,12 @@ test('retrieves from pinned V5 image via @knolo/langchain, records and verifies 
     question: 'What is the annual enterprise refund window?',
   });
 
-  assert.deepEqual(result.steps, ['retrieve', 'verifyReceipt', 'grade', 'answer']);
+  assert.deepEqual(result.steps, [
+    'retrieve',
+    'verifyReceipt',
+    'grade',
+    'answer',
+  ]);
   assert.equal(result.grade, 'supported');
   assert.match(result.receiptId, RECEIPT_ID_RE);
   assert.equal(result.receiptVerified, true);
@@ -69,7 +82,10 @@ test('retrieves from pinned V5 image via @knolo/langchain, records and verifies 
 
   // Documents came from @knolo/langchain KnoLoRetriever on V5.
   assert.ok(result.documents.length >= 1);
-  assert.equal(result.documents[0].metadata.compatibility, 'knowledge-image-v5');
+  assert.equal(
+    result.documents[0].metadata.compatibility,
+    'knowledge-image-v5'
+  );
   assert.equal(result.documents[0].metadata.v5Query.stateRoot, pins.stateRoot);
   assert.match(result.documents[0].metadata.v5Query.planRoot, STATE_ROOT_RE);
   assert.match(result.documents[0].metadata.v5Query.resultRoot, STATE_ROOT_RE);
@@ -119,7 +135,12 @@ test('routes unmatched question to abstain while still recording and verifying t
     question: 'zzzz wwww qqqq nonexistent',
   });
 
-  assert.deepEqual(result.steps, ['retrieve', 'verifyReceipt', 'grade', 'abstain']);
+  assert.deepEqual(result.steps, [
+    'retrieve',
+    'verifyReceipt',
+    'grade',
+    'abstain',
+  ]);
   assert.equal(result.grade, 'insufficient');
   assert.match(result.receiptId, RECEIPT_ID_RE);
   assert.equal(result.receiptVerified, true);
@@ -144,8 +165,12 @@ test('produces deterministic documents, citations, and query roots across repeat
     topK: 2,
   });
 
-  const first = await graph.invoke({ question: 'monthly plans refund 14 days' });
-  const second = await graph.invoke({ question: 'monthly plans refund 14 days' });
+  const first = await graph.invoke({
+    question: 'monthly plans refund 14 days',
+  });
+  const second = await graph.invoke({
+    question: 'monthly plans refund 14 days',
+  });
 
   assert.deepEqual(first.steps, second.steps);
   assert.equal(first.grade, second.grade);
@@ -287,7 +312,16 @@ test('rejects invalid topK (including -0) and handles revoked Proxy inputs fail-
   const pins = await loadGlamaPins();
   const { auditDir } = await makeTempAudit(t);
 
-  for (const invalid of [-0, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '2', null]) {
+  for (const invalid of [
+    -0,
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '2',
+    null,
+  ]) {
     assert.throws(() => validateTopK(invalid), RangeError);
     await assert.rejects(
       () =>
@@ -304,7 +338,10 @@ test('rejects invalid topK (including -0) and handles revoked Proxy inputs fail-
     );
   }
 
-  const { proxy: revokedConfig, revoke: revokeConfig } = Proxy.revocable({}, {});
+  const { proxy: revokedConfig, revoke: revokeConfig } = Proxy.revocable(
+    {},
+    {}
+  );
   revokeConfig();
   await assert.rejects(
     () => createVerifiedRetrievalGraph(revokedConfig),
@@ -444,4 +481,93 @@ test('example README and integration doc pin current package versions and includ
       /A receipt is an integrity check; it does not mean a claim is proven\./
     );
   }
+});
+
+test('rejects non-plain objects, inherited prototype properties, prototype node names, and hostile steps arrays', async (t) => {
+  const pins = await loadGlamaPins();
+  const { auditDir } = await makeTempAudit(t);
+
+  // Non-plain objects and null/revoked-Proxy params fail closed before destructuring.
+  await assert.rejects(() => verifyPinnedImageFile(null), TypeError);
+  await assert.rejects(() => verifyPinnedImageFile(new Date()), TypeError);
+  const { proxy: revokedPin, revoke: revokePin } = Proxy.revocable({}, {});
+  revokePin();
+  await assert.rejects(() => verifyPinnedImageFile(revokedPin), TypeError);
+
+  assert.throws(() => compileStateGraph(null), TypeError);
+  assert.throws(() => compileStateGraph(new Map()), TypeError);
+  const { proxy: revokedSpec, revoke: revokeSpec } = Proxy.revocable({}, {});
+  revokeSpec();
+  assert.throws(() => compileStateGraph(revokedSpec), TypeError);
+
+  // Prototype-chain node names like 'toString' must not resolve to Object.prototype.toString.
+  const protoGraph = compileStateGraph({
+    entryNode: 'toString',
+    nodes: {},
+    edges: {},
+  });
+  await assert.rejects(
+    () => protoGraph.invoke({ question: 'refunds' }),
+    /Unknown graph node "toString"/
+  );
+
+  // Inherited prototype fields like Object.create({ receiptVerified: true }) are rejected.
+  const bundle = await createKnoloLangGraphNodes({
+    mountId: 'glama-demo',
+    imagePath: path.join(glamaDir, 'demo.v5'),
+    sha256: pins.sha256,
+    stateRoot: pins.stateRoot,
+    policyPath: path.join(glamaDir, 'policy.json'),
+    auditDir,
+  });
+  const forgedState = Object.create({
+    receiptVerified: true,
+    documents: [],
+    question: 'refunds',
+    receiptId: 'qr_000000000000000000000000',
+    receiptMeta: { stateRoot: pins.stateRoot, byteSha256: pins.sha256 },
+  });
+  await assert.rejects(() => bundle.nodes.grade(forgedState), TypeError);
+  assert.throws(() => bundle.nodes.answer(forgedState), TypeError);
+  assert.throws(() => bundle.nodes.abstain(forgedState), TypeError);
+  await assert.rejects(
+    () => createVerifiedRetrievalGraph(new Date()),
+    TypeError
+  );
+
+  // Sparse arrays and hostile-length Proxies for input.steps fail closed.
+  const graph = await createVerifiedRetrievalGraph({
+    mountId: 'glama-demo',
+    imagePath: path.join(glamaDir, 'demo.v5'),
+    sha256: pins.sha256,
+    stateRoot: pins.stateRoot,
+    policyPath: path.join(glamaDir, 'policy.json'),
+    auditDir,
+  });
+  const sparse = [];
+  sparse[2] = 'x';
+  await assert.rejects(
+    () => graph.invoke({ question: 'refunds', steps: sparse }),
+    TypeError
+  );
+  const throwingLenSteps = new Proxy([], {
+    get(target, prop) {
+      if (prop === 'length') throw new Error('boom-len');
+      return Reflect.get(target, prop);
+    },
+  });
+  await assert.rejects(
+    () => graph.invoke({ question: 'refunds', steps: throwingLenSteps }),
+    TypeError
+  );
+  const negZeroLenSteps = new Proxy([], {
+    get(target, prop) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop);
+    },
+  });
+  await assert.rejects(
+    () => graph.invoke({ question: 'refunds', steps: negZeroLenSteps }),
+    RangeError
+  );
 });

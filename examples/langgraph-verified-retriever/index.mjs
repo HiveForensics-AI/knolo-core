@@ -17,7 +17,9 @@ const repoRoot = path.resolve(here, '../..');
 const glamaDir = path.join(repoRoot, 'examples/glama');
 const jsonMode = process.argv.includes('--json');
 
-const pins = JSON.parse(await readFile(path.join(glamaDir, 'pins.json'), 'utf8'));
+const pins = JSON.parse(
+  await readFile(path.join(glamaDir, 'pins.json'), 'utf8')
+);
 const workDir = await mkdtemp(path.join(tmpdir(), 'knolo-langgraph-demo-'));
 
 try {
@@ -82,14 +84,22 @@ try {
     console.log('1) Supported query:');
     console.log(`   Steps:           ${supported.steps.join(' -> ')}`);
     console.log(`   Grade:           ${supported.grade}`);
-    console.log(`   Receipt ID:      ${supported.receiptId} (verified=${supported.receiptVerified})`);
-    console.log(`   Citations:       ${supported.answer.citations.map((c) => c.objectId).join(', ')}`);
-    console.log(`   Answer excerpt:  ${supported.answer.text.replace(/\s+/g, ' ').slice(0, 140)}`);
+    console.log(
+      `   Receipt ID:      ${supported.receiptId} (verified=${supported.receiptVerified})`
+    );
+    console.log(
+      `   Citations:       ${supported.answer.citations.map((c) => c.objectId).join(', ')}`
+    );
+    console.log(
+      `   Answer excerpt:  ${supported.answer.text.replace(/\s+/g, ' ').slice(0, 140)}`
+    );
     console.log('');
     console.log('2) Unmatched query:');
     console.log(`   Steps:           ${unmatched.steps.join(' -> ')}`);
     console.log(`   Grade:           ${unmatched.grade}`);
-    console.log(`   Receipt ID:      ${unmatched.receiptId} (verified=${unmatched.receiptVerified})`);
+    console.log(
+      `   Receipt ID:      ${unmatched.receiptId} (verified=${unmatched.receiptVerified})`
+    );
     console.log(`   Answer:          ${unmatched.answer.text}`);
     console.log('');
     console.log(supported.answer.disclaimer);
