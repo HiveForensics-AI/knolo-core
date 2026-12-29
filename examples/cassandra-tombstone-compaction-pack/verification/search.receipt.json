@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "c2f1cf8bf2c520d73a7702ff7c8b798c3edf87b0ebb09b78cc984f0ffab50358",
+    "stateRoot": "sha256-fa641e4725bae84c17e5d062638a6145c44576716cadcff5367eda5890711378"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_40fda3b7538c4259a9859de1",
+    "createdAt": "2026-12-23T08:14:45.280Z",
+    "imageId": "skills",
+    "byteSha256": "c2f1cf8bf2c520d73a7702ff7c8b798c3edf87b0ebb09b78cc984f0ffab50358",
+    "stateRoot": "sha256-fa641e4725bae84c17e5d062638a6145c44576716cadcff5367eda5890711378",
+    "query": "Cassandra tombstone gc_grace_seconds repair zombie data TWCS LCS compaction LOCAL_QUORUM",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 74,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-fa641e4725bae84c17e5d062638a6145c44576716cadcff5367eda5890711378",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "cassandra",
+              "phrase": false
+            },
+            {
+              "text": "tombstone",
+              "phrase": false
+            },
+            {
+              "text": "gc_grace_seconds",
+              "phrase": false
+            },
+            {
+              "text": "repair",
+              "phrase": false
+            },
+            {
+              "text": "zombie",
+              "phrase": false
+            },
+            {
+              "text": "data",
+              "phrase": false
+            },
+            {
+              "text": "twcs",
+              "phrase": false
+            },
+            {
+              "text": "lcs",
+              "phrase": false
+            },
+            {
+              "text": "compaction",
+              "phrase": false
+            },
+            {
+              "text": "local_quorum",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-9403730f2237005ebba22f8dd2fffa3a4cddf5106ac2ca7474069f8b39ead2bd",
+      "hits": [
+        {
+          "objectId": "sha256-9eed3dc51a275e0e3b2f49dbd78314bf372704895b92072ebeeb91773827fe5c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9371d4350decaf0b3c3e005cbaeabecfba078f60c2bda008f855bcbafe2c9708",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dcdbb87f2f799de3d2efea36fd0776d200bffab240922da207e9d41833dbcd6c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0d1d620e98f3f0988434723f9cd7a00b486d18dfaecd0b8a0103cad2d97983f1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-41728316636c5bfbe0a675393c75e2242f2a46ecd5951ba4fc53225f757a35b8",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-8eced94bc88e9cba1609025e6350ddb50ce32391741bde2a8d99f03e5d887f71"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-fa641e4725bae84c17e5d062638a6145c44576716cadcff5367eda5890711378",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-9403730f2237005ebba22f8dd2fffa3a4cddf5106ac2ca7474069f8b39ead2bd",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-9eed3dc51a275e0e3b2f49dbd78314bf372704895b92072ebeeb91773827fe5c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9371d4350decaf0b3c3e005cbaeabecfba078f60c2bda008f855bcbafe2c9708",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dcdbb87f2f799de3d2efea36fd0776d200bffab240922da207e9d41833dbcd6c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0d1d620e98f3f0988434723f9cd7a00b486d18dfaecd0b8a0103cad2d97983f1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-41728316636c5bfbe0a675393c75e2242f2a46ecd5951ba4fc53225f757a35b8",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-41c1e4ca78e5e4e74cabdc656f1f96c46d1d3420daf7717cfc01b16efd036f40"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-9eed3dc51a275e0e3b2f49dbd78314bf372704895b92072ebeeb91773827fe5c",
+        "start": 0,
+        "end": 1122
+      },
+      {
+        "objectId": "sha256-9371d4350decaf0b3c3e005cbaeabecfba078f60c2bda008f855bcbafe2c9708",
+        "start": 0,
+        "end": 895
+      },
+      {
+        "objectId": "sha256-dcdbb87f2f799de3d2efea36fd0776d200bffab240922da207e9d41833dbcd6c",
+        "start": 0,
+        "end": 412
+      },
+      {
+        "objectId": "sha256-0d1d620e98f3f0988434723f9cd7a00b486d18dfaecd0b8a0103cad2d97983f1",
+        "start": 0,
+        "end": 985
+      },
+      {
+        "objectId": "sha256-41728316636c5bfbe0a675393c75e2242f2a46ecd5951ba4fc53225f757a35b8",
+        "start": 0,
+        "end": 303
+      }
+    ]
+  }
+}
