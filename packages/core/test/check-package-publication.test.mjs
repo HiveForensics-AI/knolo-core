@@ -104,3 +104,40 @@ test('checkNpmPackage verifies manifest name, string private flag, and normalize
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hasForbiddenV6Files fails closed on revoked Proxy and handles sparse arrays cleanly', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable([], {});
+  revoke();
+  assert.equal(hasForbiddenV6Files(revoked), true);
+
+  const sparse = [];
+  sparse[5_000_000] = './docs/v6/secret.md';
+  assert.equal(hasForbiddenV6Files(sparse), true);
+
+  const safeSparse = [];
+  safeSparse[5_000_000] = 'dist/index.js';
+  assert.equal(hasForbiddenV6Files(safeSparse), false);
+});
+
+test('checkNpmPackage rejects invalid UTF-8 in package.json', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-pub-utf8-'));
+  try {
+    const pkgDir = path.join(dir, 'packages', 'demo');
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(path.join(pkgDir, 'README.md'), '# demo\n', 'utf8');
+    writeFileSync(
+      path.join(pkgDir, 'package.json'),
+      Buffer.from([0x7b, 0xff, 0xfe, 0x7d])
+    );
+    assert.throws(
+      () =>
+        checkNpmPackage(
+          { name: '@knolo/demo', directory: 'demo', expected: ['README.md'] },
+          dir
+        ),
+      TypeError
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

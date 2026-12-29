@@ -110,28 +110,59 @@ const rustPackages = [
   },
 ];
 
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
 export function hasForbiddenV6Files(files) {
-  if (!Array.isArray(files)) return false;
-  return files.some((entry) => {
-    if (typeof entry !== 'string') return false;
+  let keys;
+  try {
+    if (!Array.isArray(files)) return false;
+    keys = Object.keys(files);
+  } catch {
+    return true;
+  }
+  for (const key of keys) {
+    let entry;
+    try {
+      entry = files[key];
+    } catch {
+      return true;
+    }
+    if (typeof entry !== 'string') continue;
     const normalized = entry
       .trim()
       .replaceAll('\\', '/')
       .replace(/^(\.\/)+/u, '')
       .replace(/^\/+/u, '')
       .replace(/\/+$/u, '');
-    return (
+    if (
       normalized === 'docs' ||
       normalized === 'docs/v6' ||
       normalized.startsWith('docs/v6/')
-    );
-  });
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function checkNpmPackage({ name, directory, expected }, rootDir = root) {
   const packageRoot = path.join(rootDir, 'packages', directory);
   const manifest = JSON.parse(
-    readFileSync(path.join(packageRoot, 'package.json'), 'utf8')
+    utf8Decoder.decode(readFileSync(path.join(packageRoot, 'package.json')))
+  );
+  let isObject = false;
+  try {
+    isObject =
+      manifest !== null &&
+      typeof manifest === 'object' &&
+      !Array.isArray(manifest);
+  } catch {
+    isObject = false;
+  }
+  assert.equal(
+    isObject,
+    true,
+    `${name}: package.json must contain a JSON object.`
   );
   assert.equal(
     manifest.name,
