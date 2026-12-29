@@ -662,3 +662,4 @@ test('knolo search subprocess produces zero partial stdout on cursor cycle and i
     }
   }
 });
+import './cli-artifacts-fatal-utf8.test.mjs';
