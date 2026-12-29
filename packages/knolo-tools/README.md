@@ -37,6 +37,10 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`verify` uses the mounts, image size limit and Box source home in effect when
+it starts. If the host reloads the service during verification, the next
+call uses the new settings.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

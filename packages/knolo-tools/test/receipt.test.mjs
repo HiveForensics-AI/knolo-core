@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fsPromises, {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -53,6 +60,60 @@ function imageWith(text) {
     ],
   });
 }
+
+test('verify keeps the original mount limits across a concurrent reload', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-verify-reload-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const policyPath = path.join(root, 'policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  const caller = { agentId: 'reader' };
+  const config = { auditDir: path.join(root, 'audit'), mounts: [] };
+  for (const [id, text] of [
+    ['guide', 'Guide'],
+    ['routes', 'Tram route. '.repeat(500)],
+  ]) {
+    const image = imageWith(text);
+    const file = path.join(root, `${id}.v5`);
+    await writeFile(file, image.bytes);
+    config.mounts.push({
+      id,
+      path: file,
+      policyPath,
+      agents: [caller.agentId],
+      principal: 'box:reader',
+      sha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+    });
+  }
+  const service = await KnoloOpenClawService.create(config);
+  const before = await service.verify(undefined, caller);
+  const [guide] = config.mounts;
+  const next = {
+    ...config,
+    mounts: [guide],
+    maxImageBytes: (await readFile(guide.path)).length,
+  };
+  const originalRead = fsPromises.readFile;
+  let reloaded = false;
+  try {
+    // Switch configs after the first read, before verify advances to routes.
+    fsPromises.readFile = async (file, ...args) => {
+      const data = await originalRead(file, ...args);
+      if (!reloaded && file === guide.path) {
+        reloaded = true;
+        await service.reload(next);
+      }
+      return data;
+    };
+    syncBuiltinESMExports();
+    assert.deepEqual(await service.verify(undefined, caller), before);
+    assert.equal(reloaded, true);
+  } finally {
+    fsPromises.readFile = originalRead;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await service.verify(undefined, caller), [before[0]]);
+});
 
 function queryBundle(image, text = 'billing note') {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
