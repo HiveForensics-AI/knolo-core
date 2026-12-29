@@ -1736,7 +1736,7 @@ function parseKnoloSearch(query: string): {
     }
     if (
       !token.phrase &&
-      (token.text.length < MIN_SEARCH_TERM_LENGTH ||
+      (Array.from(token.text).length < MIN_SEARCH_TERM_LENGTH ||
         SEARCH_STOPWORDS.has(token.text))
     ) {
       continue;
