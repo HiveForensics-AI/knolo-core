@@ -883,6 +883,51 @@ test('an absent sibling root stays fresh until a real root changes', async () =>
   }
 });
 
+test('Tools keeps Box source roots until an explicit reload', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  await mkdir(docs);
+  const guide = path.join(docs, 'guide.md');
+  await writeFile(guide, 'Public tram timetable.\n');
+  await buildBox({
+    output,
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [docs] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  });
+  const config = JSON.parse(
+    await readFile(path.join(output, 'knolo-mcp.json'), 'utf8')
+  );
+  const service = await KnoloOpenClawService.create(config);
+  const caller = { agentId: config.agentId };
+  const roots = config.mounts[0].sourceRoots;
+  const check = async (stale) => {
+    const [status] = await service.statusWithFreshness(caller);
+    const [verified] = await service.verify('files', caller);
+    assert.equal(status.stale, stale);
+    assert.equal(verified.stale, stale);
+    assert.equal(verified.valid, true);
+  };
+  await check(false);
+  roots[0] = path.join(home, 'other');
+  await check(false);
+  await service.reload(config);
+  await check(true);
+  roots[0] = docs;
+  await check(true);
+  await service.reload(config);
+  await check(false);
+  await writeFile(guide, 'Updated public tram timetable.\n');
+  await check(true);
+});
+
 test('an empty computer does not walk the home directory', async () => {
   const home = await tempHome();
   try {

@@ -6,6 +6,10 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
+For Box mounts, `create` and `reload` copy the configured `sourceRoots`.
+`statusWithFreshness` and `verify` check the current files under those roots.
+To change which directories they check, call `reload` with the new config.
+
 Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
