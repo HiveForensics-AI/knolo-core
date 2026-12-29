@@ -216,6 +216,10 @@ operational guides for Knolo.
 - [Warp](integrations/warp.md) — a local stdio server for Warp. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
+- [Anthropic TypeScript / JavaScript SDK](integrations/anthropic-js.md) —
+  official `@anthropic-ai/sdk` `mcpTools` stdio integration over published
+  `@knolo/mcp@0.2.5`. A search returns a query receipt. Verification checks the
+  image. `SATISFIED` means evidence requirements were met.
 - [Vercel AI SDK](integrations/ai-sdk.md) — `@knolo/ai-sdk` tools over
   `@knolo/tools`. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.

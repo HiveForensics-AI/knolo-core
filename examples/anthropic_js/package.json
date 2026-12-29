@@ -1,0 +1,12 @@
+{
+  "name": "knolo-anthropic-js-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
+    "@modelcontextprotocol/sdk": "1.26.0"
+  }
+}
