@@ -443,22 +443,49 @@ const appleDouble = Buffer.from(
   'hex'
 );
 
-test('both builds skip AppleDouble metadata and keep real ._ files', (t) => {
+test('both builds preserve pack bytes with AppleDouble metadata', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mac-docs-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   runCli(['init'], cwd);
   const docs = path.join(cwd, 'docs');
   mkdirSync(path.join(docs, 'nested'));
-  writeFileSync(path.join(docs, 'nested', '._notes.txt'), 'ok');
-  writeFileSync(path.join(docs, 'nested', '._guide.md'), appleDouble);
-  writeFileSync(path.join(docs, '._hello.md'), appleDouble);
+  writeFileSync(path.join(docs, 'nested', '._notes.txt'), 'offline boarding');
   writeFileSync(path.join(docs, '._real.json'), '{"text":"manual"}');
 
-  for (const args of [
-    ['build'],
-    ['icp', 'build-pack', 'docs', '--out', 'legacy.knolo'],
-  ]) {
+  const core = await import(
+    pathToFileURL(path.resolve('../core/dist/index.js')).href
+  );
+  const builds = [
+    { args: ['build'], out: 'dist/knowledge.knolo', prefix: 'docs/' },
+    {
+      args: ['icp', 'build-pack', 'docs', '--out', 'legacy.knolo'],
+      out: 'legacy.knolo',
+      prefix: '',
+    },
+  ];
+  function build({ args, out }) {
+    const file = path.join(cwd, out);
+    rmSync(file, { force: true });
     assert.match(runCli(args, cwd), /indexed 3 files/);
+    return readFileSync(file);
+  }
+
+  const clean = builds.map(build);
+  mkdirSync(path.join(docs, '__MACOSX'));
+  writeFileSync(path.join(docs, '__MACOSX', '._hello.md'), appleDouble);
+  writeFileSync(path.join(docs, 'nested', '._guide.md'), appleDouble);
+  for (const [i, command] of builds.entries()) {
+    const bytes = build(command);
+    assert.deepEqual(bytes, clean[i]);
+    const pack = await core.mountPack({ src: Uint8Array.from(bytes) });
+    assert.deepEqual(
+      pack.docIds,
+      ['._real.json', 'hello.md', 'nested/._notes.txt'].map(
+        (id) => command.prefix + id
+      )
+    );
+    const [hit] = core.query(pack, 'boarding', { topK: 1 });
+    assert.equal(hit.text, 'offline boarding');
   }
 });
 
@@ -468,11 +495,16 @@ test('an AppleDouble-only folder gives the no-files diagnostic', (t) => {
   runCli(['init'], cwd);
   rmSync(path.join(cwd, 'docs/hello.md'));
   writeFileSync(path.join(cwd, 'docs/._hello.md'), appleDouble);
-  assert.throws(() => runCli(['build'], cwd), /no supported files found/i);
-  assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
+  for (const [args, out] of [
+    [['build'], 'dist/knowledge.knolo'],
+    [['icp', 'build-pack', 'docs', '--out', 'legacy.knolo'], 'legacy.knolo'],
+  ]) {
+    assert.throws(() => runCli(args, cwd), /no supported files found/i);
+    assert.equal(existsSync(path.join(cwd, out)), false);
+  }
 });
 
-test('direct mode skips AppleDouble before parsing agent files', (t) => {
+test('AppleDouble files do not hide real ._ agents', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mac-agents-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const agents = path.join(cwd, 'agents');
@@ -482,15 +514,34 @@ test('direct mode skips AppleDouble before parsing agent files', (t) => {
     JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
   );
   writeFileSync(
-    path.join(agents, 'mobile.yaml'),
+    path.join(agents, '._custom.yaml'),
     readFileSync(path.resolve('../../examples/agents/mobile-support.yaml'))
   );
+  const args = ['docs.json', 'out.knolo', '--agents', 'agents'];
+  const out = path.join(cwd, 'out.knolo');
+  runCli(args, cwd);
+  const clean = readFileSync(out);
+  rmSync(out);
+
   writeFileSync(path.join(agents, '._extra.json'), appleDouble);
   writeFileSync(path.join(agents, '._mobile.yaml'), appleDouble);
-  assert.match(
-    runCli(['docs.json', 'out.knolo', '--agents', 'agents'], cwd),
-    /wrote out\.knolo/
+  runCli(args, cwd);
+  const bytes = readFileSync(out);
+  assert.deepEqual(bytes, clean);
+  const core = await import(
+    pathToFileURL(path.resolve('../core/dist/index.js')).href
   );
+  const pack = await core.mountPack({ src: Uint8Array.from(bytes) });
+  assert.equal(
+    core.getAgent(pack, 'mobile.support').name,
+    'Mobile Support Agent'
+  );
+
+  // A malformed user file must still reach the JSON parser.
+  rmSync(out);
+  writeFileSync(path.join(agents, '._broken.json'), '{');
+  assert.throws(() => runCli(args, cwd), { stderr: /\bJSON\b/ });
+  assert.equal(existsSync(out), false);
 });
 
 test('build skips empty source files instead of failing', () => {
