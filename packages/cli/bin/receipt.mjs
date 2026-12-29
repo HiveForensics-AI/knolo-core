@@ -668,9 +668,10 @@ async function readLock(cwd) {
 async function writeNewFile(filePath, text, { batch = false } = {}) {
   refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  // A valid output name can already use the filesystem's entire filename limit.
   const tempPath = path.join(
     path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.next`
+    `.knolo-${randomUUID()}.next`
   );
   try {
     await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
