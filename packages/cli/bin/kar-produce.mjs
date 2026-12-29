@@ -64,6 +64,9 @@ async function runDomain(positionals, flags) {
     console.log(DOMAIN_USAGE.trim());
     return;
   }
+  if (positionals.length > 2) {
+    throw new Error(`Unexpected kar domain argument "${positionals[2]}".\n${DOMAIN_USAGE}`);
+  }
   const authoring = await loadAuthoring();
   const directory = positionals[1] ?? flags.domain;
   if (!directory) throw new Error('Missing domain directory.');
