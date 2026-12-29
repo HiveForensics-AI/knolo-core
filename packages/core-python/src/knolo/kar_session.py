@@ -447,8 +447,12 @@ def _compare_claim(actual: KarEvaluation, claimed_json: str, proposition: str) -
     if flag is not None and flag != Json.bool(True):
         return _mismatch(actual, "experimental flag mismatch")
     proposition_json = claimed_value.get("proposition")
-    if proposition_json is not None and proposition_json.as_str() not in (None, proposition):
-        if proposition_json.kind == "string" and proposition_json.as_str() != proposition:
+    if proposition_json is not None:
+        # The proposition is a string binding in the KAR envelope. A
+        # non-string value (number, bool, null, object, array) must not be
+        # silently accepted: as_str() returns None for those kinds, which
+        # previously bypassed the equality check entirely.
+        if proposition_json.kind != "string" or proposition_json.as_str() != proposition:
             return _mismatch(actual, "proposition mismatch")
     for field, reason in (
         ("plan", "plan mismatch"),
