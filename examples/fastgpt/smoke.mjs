@@ -52,26 +52,58 @@ function assertPositiveSafeInt(value, label) {
   return value;
 }
 
-function validateFastGptConfigShape(rawConfig) {
-  if (rawConfig === null || rawConfig === undefined || typeof rawConfig !== 'object') {
-    throw new TypeError('mcp-config.json root must be an object.');
+function isPlainObjectSafe(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return false;
   }
-  if (safeIsArray(rawConfig)) {
-    throw new TypeError('mcp-config.json root must not be an array.');
-  }
-  let servers;
-  let server;
-  let command;
-  let args;
+  let proto;
   try {
-    Object.getPrototypeOf(rawConfig);
-    servers = rawConfig.mcpServers;
-    server = servers?.knolo;
-    command = server?.command;
-    args = server?.args;
+    if (Array.isArray(value)) return false;
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  for (const probe of [
+    () => Date.prototype.getTime.call(value),
+    () => Map.prototype.has.call(value, undefined),
+    () => Set.prototype.has.call(value, undefined),
+    () => RegExp.prototype.exec.call(value, ''),
+  ]) {
+    try {
+      probe();
+      return false;
+    } catch {
+      // Not this exotic built-in brand.
+    }
+  }
+  return true;
+}
+
+function ownPropSafe(obj, key) {
+  try {
+    return Object.hasOwn(obj, key) ? obj[key] : undefined;
   } catch {
     throw new TypeError('mcp-config.json object is not readable.');
   }
+}
+
+function validateFastGptConfigShape(rawConfig) {
+  if (!isPlainObjectSafe(rawConfig)) {
+    throw new TypeError('mcp-config.json root must be a plain object.');
+  }
+  const servers = ownPropSafe(rawConfig, 'mcpServers');
+  if (!isPlainObjectSafe(servers)) {
+    throw new TypeError('mcp-config.json must define mcpServers.');
+  }
+  const server = ownPropSafe(servers, 'knolo');
+  if (!isPlainObjectSafe(server)) {
+    throw new TypeError('mcp-config.json must define mcpServers.knolo.');
+  }
+  const command = ownPropSafe(server, 'command');
+  const args = ownPropSafe(server, 'args');
   if (!server || typeof server !== 'object' || safeIsArray(server)) {
     throw new TypeError('mcp-config.json must define mcpServers.knolo.');
   }
@@ -190,13 +222,31 @@ test('FastGPT mcp-config.json and workflow-toolset.json match pinned @knolo/mcp@
   const { proxy: revoked, revoke } = Proxy.revocable({}, {});
   revoke();
   assert.throws(() => validateFastGptConfigShape(revoked), TypeError);
-  for (const invalid of [-0, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '2']) {
+  assert.throws(() => validateFastGptConfigShape(new Date()), TypeError);
+  assert.throws(
+    () =>
+      validateFastGptConfigShape(
+        Object.create({ mcpServers: mcpConfig.mcpServers })
+      ),
+    TypeError
+  );
+  for (const invalid of [
+    -0,
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '2',
+  ]) {
     assert.throws(() => assertPositiveSafeInt(invalid, 'limit'), RangeError);
   }
 });
 
 test('FastGPT stdio MCP integration searches pinned demo image, writes verified receipt, and supports knolo_get', async (t) => {
-  const pins = JSON.parse(await readFile(path.join(demoDir, 'pins.json'), 'utf8'));
+  const pins = JSON.parse(
+    await readFile(path.join(demoDir, 'pins.json'), 'utf8')
+  );
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'knolo-fastgpt-smoke-'));
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
 
@@ -266,10 +316,12 @@ test('FastGPT stdio MCP integration searches pinned demo image, writes verified 
   const [initResp, listResp, statusResp, verifyResp, searchResp] =
     session.responses;
   assert.ok(initResp.result?.protocolVersion);
-  assert.deepEqual(
-    listResp.result.tools.map((tool) => tool.name).sort(),
-    ['knolo_get', 'knolo_search', 'knolo_status', 'knolo_verify']
-  );
+  assert.deepEqual(listResp.result.tools.map((tool) => tool.name).sort(), [
+    'knolo_get',
+    'knolo_search',
+    'knolo_status',
+    'knolo_verify',
+  ]);
 
   const statusData = JSON.parse(statusResp.result.content[0].text);
   assert.equal(statusData.mounts[0].imageId, 'glama-demo');
@@ -330,7 +382,9 @@ test('FastGPT stdio MCP integration searches pinned demo image, writes verified 
 });
 
 test('FastGPT stdio MCP fails closed on missing/relative config, tampered image/pins, and unwritable auditDir', async (t) => {
-  const pins = JSON.parse(await readFile(path.join(demoDir, 'pins.json'), 'utf8'));
+  const pins = JSON.parse(
+    await readFile(path.join(demoDir, 'pins.json'), 'utf8')
+  );
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'knolo-fastgpt-fail-'));
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
 
@@ -399,7 +453,8 @@ test('FastGPT stdio MCP fails closed on missing/relative config, tampered image/
   assert.notEqual(resBytes.status, 0, 'tampered image bytes must fail closed');
 
   // 4. Tampered sha256 pin
-  const badSha = pins.sha256.slice(0, -1) + (pins.sha256.endsWith('0') ? '1' : '0');
+  const badSha =
+    pins.sha256.slice(0, -1) + (pins.sha256.endsWith('0') ? '1' : '0');
   const badShaCfg = await writeCfg('tampered-sha.json', { sha256: badSha });
   const resSha = spawnSync(process.execPath, [mcpBin, '--config', badShaCfg], {
     cwd: repoRoot,
@@ -410,11 +465,17 @@ test('FastGPT stdio MCP fails closed on missing/relative config, tampered image/
   // 5. Tampered stateRoot pin
   const badRoot =
     pins.stateRoot.slice(0, -1) + (pins.stateRoot.endsWith('0') ? '1' : '0');
-  const badRootCfg = await writeCfg('tampered-root.json', { stateRoot: badRoot });
-  const resRoot = spawnSync(process.execPath, [mcpBin, '--config', badRootCfg], {
-    cwd: repoRoot,
-    encoding: 'utf8',
+  const badRootCfg = await writeCfg('tampered-root.json', {
+    stateRoot: badRoot,
   });
+  const resRoot = spawnSync(
+    process.execPath,
+    [mcpBin, '--config', badRootCfg],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    }
+  );
   assert.notEqual(resRoot.status, 0, 'tampered stateRoot pin must fail closed');
 
   // 6. Unwritable auditDir -> AUDIT_UNAVAILABLE
@@ -443,7 +504,10 @@ test('FastGPT stdio MCP fails closed on missing/relative config, tampered image/
       },
     },
   ]);
-  assert.match(JSON.stringify(blockedSession.responses[1]), /AUDIT_UNAVAILABLE/);
+  assert.match(
+    JSON.stringify(blockedSession.responses[1]),
+    /AUDIT_UNAVAILABLE/
+  );
 });
 
 test('FastGPT README and integration doc pin @knolo/mcp@0.2.7 and include integrity disclaimer', async () => {
