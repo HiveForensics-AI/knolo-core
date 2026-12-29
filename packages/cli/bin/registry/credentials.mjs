@@ -75,7 +75,7 @@ export async function promptForToken({ input = process.stdin, output = process.s
   if (forceStdin || !input.isTTY) {
     const chunks = [];
     for await (const chunk of input) chunks.push(Buffer.from(chunk));
-    return Buffer.concat(chunks).toString('utf8').trim();
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)).trim();
   }
 
   const readline = createInterface({ input, output });

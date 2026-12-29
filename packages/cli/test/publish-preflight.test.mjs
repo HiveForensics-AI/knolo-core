@@ -355,3 +355,4 @@ test('normalizeCategories allows empty arrays when min is 0 and validates bounds
     RangeError
   );
 });
+import './credentials-stdin-fatal-utf8.test.mjs';
