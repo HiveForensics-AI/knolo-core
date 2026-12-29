@@ -1,0 +1,39 @@
+placeholder parity {
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_f1916f38246c48489d3ae1da",
+  "byteSha256": "fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6",
+  "stateRoot": "sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b",
+  "principal": "box:reader",
+  "redactedCaller": true,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+ {"version":"knolo-verified-answer-v1","bundleSha256":"sha256-8f0a7bcd16a6c6c997a73b7662884b930a8fa189d51e6ec8367307199231b18d","pack":{"byteSha256":"fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6","stateRoot":"sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b"}}
+plural branch {
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_72f0d8163f574543bc779bf6",
+  "byteSha256": "fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6",
+  "stateRoot": "sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b",
+  "principal": "box:reader",
+  "redactedCaller": true,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+ {"version":"knolo-verified-answer-v1","bundleSha256":"sha256-34765d2959da6934119bf718af2da233eb2219100eb2171878b10a0b93ea56f1","pack":{"byteSha256":"fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6","stateRoot":"sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b"}}
+bidirectional checkout {
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_f440ae89392349999d2e57e2",
+  "byteSha256": "fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6",
+  "stateRoot": "sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b",
+  "principal": "box:reader",
+  "redactedCaller": true,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+ {"version":"knolo-verified-answer-v1","bundleSha256":"sha256-ee1315994e6dc8ccbd20a1e2c8b2e08f3bf3f08f5a8657b98470a921b0fde536","pack":{"byteSha256":"fcb75dc8b8cf21ac8688c56567d8fcc8c9733bd91d927bc18d6e2ca30f58b9b6","stateRoot":"sha256-e583e275afb91caad69d5f95a0d13bfd73bed09bf679dd885bca97200f25cb3b"}}
