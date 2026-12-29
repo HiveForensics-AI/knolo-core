@@ -648,8 +648,8 @@ export class KnoloOpenClawService {
     return results;
   }
 
-  status(caller: KnoloCaller): KnoloStatus[] {
-    return this.selectMounts(undefined, caller).map((mount) => ({
+  status(caller: KnoloCaller, imageIds?: string[]): KnoloStatus[] {
+    return this.selectMounts(imageIds, caller).map((mount) => ({
       imageId: mount.config.id,
       stateRoot: mount.image.stateRoot,
       source: 'local',
@@ -657,8 +657,11 @@ export class KnoloOpenClawService {
     }));
   }
 
-  async statusWithFreshness(caller: KnoloCaller): Promise<KnoloStatus[]> {
-    const rows = this.status(caller);
+  async statusWithFreshness(
+    caller: KnoloCaller,
+    imageIds?: string[]
+  ): Promise<KnoloStatus[]> {
+    const rows = this.status(caller, imageIds);
     const grokHome = this.#config.grokHome;
     return Promise.all(
       rows.map(async (row) => {

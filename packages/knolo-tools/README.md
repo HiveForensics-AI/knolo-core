@@ -6,9 +6,17 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
-Caller identity is an argument of `search`, `get`, `verify`, `status`, and
-`readAuthorizedMount`. The host must supply that identity from its own
-configuration or attestation. Tool arguments are not a caller.
+Caller identity is an argument of `search`, `get`, `verify`, `status`,
+`statusWithFreshness`, and `readAuthorizedMount`. The host must supply that
+identity from its own configuration or attestation. Tool arguments are not a
+caller.
+
+`status(caller, imageIds?)` and `statusWithFreshness(caller, imageIds?)`
+return all caller-visible mounts when `imageIds` is omitted. To select a
+subset, pass a nonempty array of unique image IDs. As with `search`, an empty
+list fails with `QUERY_INVALID` and a mount the caller cannot access fails
+with `ACCESS_DENIED`. `statusWithFreshness` validates the entire selection
+before scanning source roots and scans only the selected mounts.
 
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
