@@ -1,0 +1,9 @@
+# Core local-first Python runtime (install from repo with `pip install -e packages/core-python`)
+# Optional host SDKs (install whichever framework you run):
+# AutoGen (>= 0.4) with optional MCP stdio support:
+autogen-agentchat>=0.4.0
+autogen-core>=0.4.0
+autogen-ext[mcp]>=0.4.0
+
+# Or AG2 (uncomment if using AG2 instead of AutoGen 0.4+):
+# ag2>=0.7.0
