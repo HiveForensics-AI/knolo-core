@@ -1,4 +1,9 @@
+import { hasOwnProp, isPlainRecord } from './record.js';
+
+export const MAX_EXCHANGE_URL_LENGTH = 2_048;
+
 const OFFER_ID = /^sha256-[0-9a-f]{64}$/;
+const REFLECT_GET_OWN_PROPERTY_DESCRIPTOR = Reflect.getOwnPropertyDescriptor;
 
 export type ExchangeAgentCard = {
   url: string;
@@ -7,34 +12,49 @@ export type ExchangeAgentCard = {
   };
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-  if (
-    value instanceof Date ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof RegExp ||
-    value instanceof Error ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
-    return false;
+function ownDataProp(
+  record: object,
+  key: string,
+  errorMessage: string
+): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = REFLECT_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+  } catch {
+    throw new Error(errorMessage);
   }
-  return true;
+  if (
+    !desc ||
+    !desc.enumerable ||
+    hasOwnProp(desc, 'get') ||
+    hasOwnProp(desc, 'set')
+  ) {
+    return undefined;
+  }
+  return desc.value;
 }
 
 export function buildExchangeAgentCard(input: {
   url: string;
   offerId: string;
 }): ExchangeAgentCard {
-  if (!isRecord(input))
+  if (!isPlainRecord(input))
     throw new Error('V5 exchange agent card must be an object.');
+  const url = requireHttps(
+    ownDataProp(input, 'url', 'V5 exchange agent card url must be https.')
+  );
+  const offerId = requireOfferId(
+    ownDataProp(
+      input,
+      'offerId',
+      'V5 exchange agent card offer id is malformed.'
+    )
+  );
   return {
-    url: requireHttps(ownProp(input, 'url')),
+    url,
     capabilities: {
       'knolo.exchange/offer': {
-        offerId: requireOfferId(ownProp(input, 'offerId')),
+        offerId,
       },
     },
   };
@@ -44,25 +64,35 @@ export function readExchangeOfferRef(card: unknown): {
   url: string;
   offerId: string;
 } {
-  if (!isRecord(card))
+  if (!isPlainRecord(card))
     throw new Error('V5 exchange agent card must be an object.');
-  const capabilities = ownProp(card, 'capabilities');
-  if (!isRecord(capabilities)) {
+  const capabilities = ownDataProp(
+    card,
+    'capabilities',
+    'V5 exchange agent card has no offer.'
+  );
+  if (!isPlainRecord(capabilities)) {
     throw new Error('V5 exchange agent card has no offer.');
   }
-  const offer = ownProp(capabilities, 'knolo.exchange/offer');
-  if (!isRecord(offer))
+  const offer = ownDataProp(
+    capabilities,
+    'knolo.exchange/offer',
+    'V5 exchange agent card has no offer.'
+  );
+  if (!isPlainRecord(offer)) {
     throw new Error('V5 exchange agent card has no offer.');
-  return {
-    url: requireHttps(ownProp(card, 'url')),
-    offerId: requireOfferId(ownProp(offer, 'offerId')),
-  };
-}
-
-function ownProp(record: object, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? (record as Record<string, unknown>)[key]
-    : undefined;
+  }
+  const url = requireHttps(
+    ownDataProp(card, 'url', 'V5 exchange agent card url must be https.')
+  );
+  const offerId = requireOfferId(
+    ownDataProp(
+      offer,
+      'offerId',
+      'V5 exchange agent card offer id is malformed.'
+    )
+  );
+  return { url, offerId };
 }
 
 const LONE_SURROGATE =
@@ -112,6 +142,7 @@ function hasDotSegment(rawPath: string): boolean {
 function requireHttps(value: unknown): string {
   if (
     typeof value !== 'string' ||
+    value.length > MAX_EXCHANGE_URL_LENGTH ||
     !/^https:\/\/(?!\/)/i.test(value) ||
     /[\u0000-\u0020\u007F-\u009F]|\s/.test(value) ||
     LONE_SURROGATE.test(value) ||
@@ -122,7 +153,8 @@ function requireHttps(value: unknown): string {
     throw new Error('V5 exchange agent card url must be https.');
   const afterScheme = value.slice('https://'.length);
   const slashAt = afterScheme.indexOf('/');
-  const authority = slashAt === -1 ? afterScheme : afterScheme.slice(0, slashAt);
+  const authority =
+    slashAt === -1 ? afterScheme : afterScheme.slice(0, slashAt);
   const rawPath = slashAt === -1 ? '' : afterScheme.slice(slashAt);
   if (
     authority.includes('@') ||
