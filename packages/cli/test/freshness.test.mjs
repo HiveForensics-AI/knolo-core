@@ -39,6 +39,7 @@ test('knolo freshness --help prints usage without requiring a pack or config', (
   const res = runCli(['freshness', '--help'], cwd);
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /Usage: knolo freshness/);
+  assert.match(res.stdout, /\.jsonl, \.ndjson/);
   assert.match(res.stdout, /does not verify claim truth/);
 });
 
@@ -417,4 +418,102 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
   assert.equal(byId['inherit-parent'].source, 'catalog/base.csv');
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
+});
+
+test('explicit JSON Lines files audit the same claims as a JSON array and produce verifiable receipts', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-jsonl-');
+  const rows = [
+    {
+      claim_id: 'promo',
+      owner: 'sales',
+      source: '优惠',
+      review_by: '2026-11-30',
+    },
+    { claimId: 'price', owner: 'ops', source: 'rates', reviewBy: '2027-04-01' },
+    { id: 'refund', source: 'terms', review_by: '2026-12-25' },
+    { owner: 'billing', review_by: '2026-02-30' },
+  ];
+  const flags = ['--as-of', '2026-12-20', '--json'];
+  writeFileSync(path.join(cwd, 'prices.json'), JSON.stringify(rows));
+  const control = runCli(['freshness', 'prices.json', ...flags], cwd);
+  const expected = JSON.parse(control.stdout);
+  const records = rows.map((row) => JSON.stringify(row));
+  const input = '\uFEFF' + records.join('\r\n \t\r\n') + '\r\n';
+  writeFileSync(path.join(cwd, 'prices.jsonl'), input);
+  const run = runCli(
+    ['freshness', 'prices.jsonl', ...flags, '--out', 'receipt.json'],
+    cwd
+  );
+  assert.equal(run.status, 1, run.stderr);
+  const actual = JSON.parse(run.stdout);
+  assert.deepEqual(actual.summary, expected.summary);
+  for (const key of ['entries', 'findings']) {
+    assert.deepEqual(
+      actual[key],
+      expected[key].map((entry) => ({
+        ...entry,
+        path: 'prices.jsonl',
+        subjectId: `prices.jsonl#${entry.claimId}`,
+      }))
+    );
+  }
+  assert.ok(actual.entries.some((entry) => entry.claimId === 'claim-4'));
+  const verify = runCli(['freshness', 'verify', 'receipt.json', '--json'], cwd);
+  assert.equal(verify.status, 0, verify.stderr);
+  const verified = JSON.parse(verify.stdout);
+  assert.equal(verified.receiptDigest, actual.receiptDigest);
+  assert.equal(verified.receiptOk, false);
+  assert.equal(verified.replayedImage, false);
+
+  writeFileSync(path.join(cwd, 'prices.jsonl'), records.join('\n'));
+  const repeat = runCli(['freshness', 'prices.jsonl', ...flags], cwd);
+  assert.equal(repeat.status, run.status);
+  assert.deepEqual(JSON.parse(repeat.stdout), actual);
+});
+
+test('freshness reads explicit NDJSON config paths but leaves directory discovery unchanged', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-ndjson-');
+  const dir = path.join(cwd, 'docs');
+  mkdirSync(dir);
+  const row = { owner: 'ops', source: 'policy', review_by: '2027-04-01' };
+  writeFileSync(path.join(dir, 'policy.json'), JSON.stringify(row));
+  writeFileSync(
+    path.join(dir, 'prices.NDJSON'),
+    JSON.stringify({ ...row, id: 'basic' })
+  );
+  writeFileSync(path.join(dir, 'unrelated.jsonl'), 'not a claim');
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      sources: [{ name: 'prices', path: 'docs/prices.NDJSON' }],
+    })
+  );
+  const flags = ['--as-of', '2026-12-20', '--json'];
+  const configured = runCli(['freshness', ...flags], cwd);
+  assert.equal(configured.status, 0, configured.stderr);
+  assert.deepEqual(
+    JSON.parse(configured.stdout).entries.map((entry) => entry.subjectId),
+    ['docs/prices.NDJSON#basic']
+  );
+  const folder = runCli(['freshness', 'docs', ...flags], cwd);
+  assert.equal(folder.status, 0, folder.stderr);
+  assert.deepEqual(
+    JSON.parse(folder.stdout).entries.map((entry) => entry.subjectId),
+    ['policy.json']
+  );
+});
+
+test('freshness reports physical JSON Lines errors without replacing an earlier receipt', async (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-jsonl-errors-');
+  const { runFreshnessCli } = await import('../bin/freshness.mjs');
+  const output = path.join(cwd, 'receipt.json');
+  writeFileSync(output, 'keep');
+  for (const invalid of ['{', 'null', '42', 'true', '"text"', '[]']) {
+    writeFileSync(path.join(cwd, 'broken.jsonl'), `{}\r\n\r\n${invalid}\r\n`);
+    await assert.rejects(
+      runFreshnessCli(['broken.jsonl', '--out', 'receipt.json'], { core, cwd }),
+      /broken\.jsonl.*line 3/
+    );
+    assert.equal(readFileSync(output, 'utf8'), 'keep');
+  }
 });
