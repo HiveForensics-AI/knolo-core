@@ -18,9 +18,13 @@ import { canonicalCbor, digestDomain } from '@knolo/core';
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run') || process.env.REFLEX_DRY_RUN === '1';
+// npm runs this script in the workspace even when invoked from the repo root.
+const invocationDir = process.env.INIT_CWD ?? process.cwd();
+const outputArg = args.find((value) => value !== '--dry-run');
 const outputPath =
-  args.find((value) => value !== '--dry-run') ??
-  '/tmp/knolo-reflex-gemma4-e2b-benchmark.json';
+  outputArg === undefined
+    ? '/tmp/knolo-reflex-gemma4-e2b-benchmark.json'
+    : resolve(invocationDir, outputArg);
 const modelIds = (
   process.env.REFLEX_MODELS ??
   process.env.REFLEX_MODEL ??
@@ -43,10 +47,7 @@ const fixture = JSON.parse(
   )
 );
 const tasksPath = process.env.REFLEX_TASKS_FILE
-  ? resolve(
-      process.env.INIT_CWD ?? process.cwd(),
-      process.env.REFLEX_TASKS_FILE
-    )
+  ? resolve(invocationDir, process.env.REFLEX_TASKS_FILE)
   : new URL('../fixtures/tasks-expanded.json', import.meta.url);
 const rawDataset = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
 if (!Array.isArray(rawDataset))
