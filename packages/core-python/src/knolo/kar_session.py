@@ -712,12 +712,14 @@ def _evidence_row(session: _Session, evidence_id: str, frontier: str) -> Json:
 
 
 def _why_selected(session: _Session, proposition: str, evaluation: Json) -> list[str]:
+    if evaluation.kind != "object":
+        return []
     plan_json_value = evaluation.get("plan")
     if plan_json_value is None:
         return []
     plan = validate_plan(plan_json_value)
     certificate = evaluation.get("certificate")
-    if plan is None or certificate is None:
+    if plan is None or certificate is None or certificate.kind != "object":
         return []
     status = certificate.get("status").as_str() if certificate.get("status") is not None else ""  # type: ignore[union-attr]
     evidence_json = certificate.get("evidenceIds")
@@ -734,9 +736,26 @@ def _why_selected(session: _Session, proposition: str, evaluation: Json) -> list
     closed = close_frontiers(session.graph, plan, commitment.nodes, session.indexes)
     if closed is None:
         return []
-    witnesses_match = canonicalize(
-        Json.array([witness_json(item) for item in closed.witnesses])
-    ) == canonicalize(certificate.get("witnesses") or Json.null())
+    recomputed = evaluate_bound(
+        BoundInputs(
+            image_input=Json.null(),
+            graph_input=graph_json(session.graph),
+            query=proposition,
+            plan_input=plan_json_value,
+            prepared=session.prepared,
+            graph=session.graph,
+            indexes=session.indexes,
+            knowledge_root=session.prepared.knowledge_root,
+            semantic_root=session.semantic_root,
+        )
+    )
+    certificate_matches = (
+        canonicalize(certificate_json(recomputed)) == canonicalize(certificate)
+        and canonicalize(Json.array([witness_json(item) for item in closed.witnesses]))
+        == canonicalize(certificate.get("witnesses") or Json.null())
+        and canonicalize(frontiers_from(recomputed))
+        == canonicalize(certificate.get("frontiers") or Json.null())
+    )
     lines: list[str] = []
     seen: list[str] = []
     for witness in closed.witnesses:
@@ -747,7 +766,7 @@ def _why_selected(session: _Session, proposition: str, evaluation: Json) -> list
         if witness.evidence_id not in evidence_ids:
             continue
         requirements: list[str] = []
-        if witnesses_match:
+        if certificate_matches:
             for admission in closed.admissions:
                 if (
                     admission.evidence_id == witness.evidence_id
@@ -759,7 +778,7 @@ def _why_selected(session: _Session, proposition: str, evaluation: Json) -> list
                             requirements.append(requirement)
             requirements.sort(key=_units)
         necessary = None
-        if witnesses_match and status == "SATISFIED":
+        if certificate_matches and status == "SATISFIED":
             remaining = [item for item in evidence_ids if item != witness.evidence_id]
             necessary = not covers_plan(
                 plan, closed.admissions, session.prepared.texts, remaining
