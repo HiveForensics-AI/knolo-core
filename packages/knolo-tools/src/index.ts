@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdir,
@@ -1501,6 +1502,18 @@ function readExcerpt(
       );
     }
     const trim = incompleteUtf8SuffixLength(excerpt);
+    if (trim === excerpt.length) {
+      // Only blame the cap if a complete character fits in the requested range.
+      const limit = Math.min(requested, start + 4);
+      for (let next = end + 1; next <= limit; next++) {
+        if (isUtf8(bytes.subarray(start, next))) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `Increase maxExcerptBytes to at least ${next - start} bytes to fit the first UTF-8 character.`
+          );
+        }
+      }
+    }
     if (!trim || trim >= excerpt.length) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',

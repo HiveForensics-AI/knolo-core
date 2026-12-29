@@ -317,6 +317,94 @@ test('search excerpts and subsequent pages preserve leading U+FEFF', async () =>
   }
 });
 
+test('search and get report maxExcerptBytes when the first character cannot fit', async (t) => {
+  for (const character of ['é', '東', '𝄞']) {
+    const width = encoder.encode(character).length;
+    const bytes = encoder.encode(`${character} ledger`);
+    const { config, root, image } = await fixture({
+      objects: [{ kind: 'chunk', bytes, meta: {} }],
+    });
+    t.after(() => rm(root, { force: true, recursive: true }));
+    const request = {
+      imageId: 'support-policy',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    };
+    const search = (client) =>
+      call(client, 'knolo_search', { query: 'ledger' });
+    const small = await connected({ ...config, maxExcerptBytes: width - 1 });
+    t.after(() => small.client.close());
+    for (const response of [
+      await search(small.client),
+      await call(small.client, 'knolo_get', request),
+    ]) {
+      assert.equal(response.isError, true);
+      assert.match(
+        textOf(response),
+        new RegExp(`^QUERY_INVALID: .*maxExcerptBytes.*${width} bytes`)
+      );
+    }
+
+    const { client, service } = await connected({
+      ...config,
+      maxExcerptBytes: width,
+    });
+    t.after(() => client.close());
+    const [hit] = (await search(client)).structuredContent.hits;
+    assert.equal(hit.excerpt, character);
+    assert.equal(hit.end, width);
+    const page = (await call(client, 'knolo_get', request)).structuredContent;
+    assert.equal(page.content, character);
+    assert.equal(page.end, width);
+    await service.verifyReceipt(hit.receiptId);
+  }
+});
+
+test('get distinguishes a small page after ASCII from an incomplete or malformed UTF-8 range', async () => {
+  const bytes = Uint8Array.of(
+    ...encoder.encode('A東'),
+    0xe0,
+    0x80,
+    0x80,
+    0xf0,
+    0x90
+  );
+  const { config, root, image } = await fixture({
+    maxExcerptBytes: 1,
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  try {
+    const get = (start, end) =>
+      call(client, 'knolo_get', {
+        imageId: 'support-policy',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        start,
+        end,
+      });
+    const first = (await get(0)).structuredContent;
+    assert.equal(first.content, 'A');
+    assert.equal(first.end, 1);
+    assert.match(
+      textOf(await get(first.end, 4)),
+      /^QUERY_INVALID: .*maxExcerptBytes.*3 bytes/
+    );
+    for (const range of [
+      [1, 2],
+      [1, 3],
+      [2, 4],
+      [4, 7],
+      [7, 9],
+    ]) {
+      assert.match(textOf(await get(...range)), /^IMAGE_INVALID:/);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('startup fails closed on pin and policy mismatches', async () => {
   const wrongHash = await fixture({
     sha256: 'a'.repeat(64),
