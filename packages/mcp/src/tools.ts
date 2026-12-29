@@ -2,6 +2,8 @@ import {
   KNOLO_SEARCH_DESCRIPTION,
   KnoloPluginError,
   type KnoloOpenClawService,
+  type KnoloStatus,
+  type KnoloVerification,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -17,6 +19,24 @@ const readOnly = {
   idempotentHint: true,
   openWorldHint: false,
 } as const;
+
+const mountRow = z.object({
+  imageId: z.string(),
+  stateRoot: z.string(),
+  builtAt: z.string().optional(),
+  stale: z.boolean().optional(),
+});
+
+const verificationRow = mountRow.extend({
+  byteSha256: z.string(),
+  commitDigest: z.string(),
+  valid: z.literal(true),
+}) satisfies z.ZodType<KnoloVerification>;
+
+const statusRow = mountRow.extend({
+  source: z.literal('local'),
+  status: z.literal('ready'),
+}) satisfies z.ZodType<KnoloStatus>;
 
 function ownOption(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -178,6 +198,7 @@ export function registerKnoloTools(
       inputSchema: z.object({
         imageId: z.string().min(1).nullish(),
       }),
+      outputSchema: z.object({ results: z.array(verificationRow) }),
       annotations: readOnly,
     },
     async ({ imageId }) => {
@@ -200,6 +221,7 @@ export function registerKnoloTools(
       description:
         'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
       inputSchema: z.object({}),
+      outputSchema: z.object({ mounts: z.array(statusRow) }),
       annotations: readOnly,
     },
     async () => {
