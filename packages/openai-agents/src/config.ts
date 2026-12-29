@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -16,6 +16,9 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const MAX_CONFIG_BYTES = 1024 * 1024;
+const isSafeAbs = (value: string) =>
+  !value.includes('\0') && path.isAbsolute(value);
 
 const identifierSchema = z
   .string()
@@ -88,14 +91,14 @@ export const knoloOpenAIAgentsConfigSchema = z
   })
   .strict()
   .superRefine((config, context) => {
-    if (!path.isAbsolute(config.auditDir)) {
+    if (!isSafeAbs(config.auditDir)) {
       context.addIssue({
         code: 'custom',
         path: ['auditDir'],
         message: 'auditDir must be an absolute path.',
       });
     }
-    if (config.grokHome && !path.isAbsolute(config.grokHome)) {
+    if (config.grokHome && !isSafeAbs(config.grokHome)) {
       context.addIssue({
         code: 'custom',
         path: ['grokHome'],
@@ -113,21 +116,21 @@ export const knoloOpenAIAgentsConfigSchema = z
       } else {
         seenMountIds.add(mount.id);
       }
-      if (!path.isAbsolute(mount.path)) {
+      if (!isSafeAbs(mount.path)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'path'],
           message: 'mount path must be an absolute path.',
         });
       }
-      if (!path.isAbsolute(mount.policyPath)) {
+      if (!isSafeAbs(mount.policyPath)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'policyPath'],
           message: 'policyPath must be an absolute path.',
         });
       }
-      if (mount.kar && !path.isAbsolute(mount.kar.graphPath)) {
+      if (mount.kar && !isSafeAbs(mount.kar.graphPath)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'kar', 'graphPath'],
@@ -135,7 +138,7 @@ export const knoloOpenAIAgentsConfigSchema = z
         });
       }
       mount.sourceRoots?.forEach((root, rootIndex) => {
-        if (!path.isAbsolute(root)) {
+        if (!isSafeAbs(root)) {
           context.addIssue({
             code: 'custom',
             path: ['mounts', index, 'sourceRoots', rootIndex],
@@ -200,7 +203,7 @@ export function knoloPluginConfig(
 export async function loadKnoloOpenAIAgentsConfigFile(
   filePath: string
 ): Promise<KnoloOpenAIAgentsConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (typeof filePath !== 'string' || !isSafeAbs(filePath)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo config path must be absolute.'
@@ -208,8 +211,22 @@ export async function loadKnoloOpenAIAgentsConfigFile(
   }
   let raw: Buffer;
   try {
-    raw = await readFile(filePath);
+    const handle = await open(filePath, 'r');
+    try {
+      const info = await handle.stat({ bigint: true });
+      if (!info.isFile())
+        throw new KnoloPluginError(
+          'IMAGE_UNAVAILABLE',
+          'Knolo config path must be a regular file.'
+        );
+      if (info.size > BigInt(MAX_CONFIG_BYTES))
+        throw new KnoloPluginError('IMAGE_INVALID', 'Knolo config too large.');
+      raw = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo config: ${
@@ -217,6 +234,8 @@ export async function loadKnoloOpenAIAgentsConfigFile(
       }`
     );
   }
+  if (raw.byteLength > MAX_CONFIG_BYTES)
+    throw new KnoloPluginError('IMAGE_INVALID', 'Knolo config too large.');
   let text: string;
   try {
     text = UTF8.decode(raw);
