@@ -197,6 +197,8 @@ export type BoxVerifyScope = {
   id: BoxScopeName;
   stateRoot: string;
   builtAt: string;
+  pinnedSha256: string;
+  actualSha256: string | null;
   pinMatches: boolean;
   stale: boolean;
 };
@@ -233,7 +235,7 @@ export async function verifyBox(
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
+      ...(await checkPin(config.output, name, pin)),
       stale: digest.stale,
     });
   }
@@ -252,7 +254,9 @@ export async function verifyBox(
       strict,
       scopes,
       reason: `Image does not match its pin: ${mismatched
-        .map((scope) => scope.id)
+        .map(({ id, actualSha256 }) =>
+          actualSha256 === null ? `${id} (missing or unreadable)` : id
+        )
         .join(', ')}.`,
     };
   }
@@ -543,17 +547,24 @@ function checkedEmptyDigests(
   return digests;
 }
 
+async function checkPin(output: string, scope: BoxScopeName, pin: BoxPin) {
+  const bytes = await readFile(path.join(output, `${scope}.v5`)).catch(
+    () => null
+  );
+  const actualSha256 = bytes === null ? null : sha256(bytes);
+  return {
+    pinnedSha256: pin.sha256,
+    actualSha256,
+    pinMatches: actualSha256 !== null && actualSha256 === pin.sha256,
+  };
+}
+
 async function pinMatches(
   output: string,
   scope: BoxScopeName,
   pin: BoxPin
 ): Promise<boolean> {
-  try {
-    const bytes = await readFile(path.join(output, `${scope}.v5`));
-    return sha256(bytes) === pin.sha256;
-  } catch {
-    return false;
-  }
+  return (await checkPin(output, scope, pin)).pinMatches;
 }
 
 function sha256(bytes: Uint8Array): string {
