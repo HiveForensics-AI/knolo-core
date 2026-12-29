@@ -190,35 +190,78 @@ function readLengthDelimited(
   return reader.readBytes(length);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function snapshotPositions(rawPositions: unknown): number[] {
+  if (!Array.isArray(rawPositions)) {
+    throw new Error('Expected VQF posting positions.');
+  }
+  const length = rawPositions.length;
+  const positions: number[] = [];
+  for (let i = 0; i < length; i++) {
+    if (!hasOwn(rawPositions, i)) {
+      throw new Error('Expected VQF posting positions.');
+    }
+    const position = rawPositions[i];
+    if (
+      typeof position !== 'number' ||
+      !Number.isSafeInteger(position) ||
+      Object.is(position, -0) ||
+      position < 0
+    ) {
+      throw new RangeError('Invalid VQF posting position.');
+    }
+    positions.push(position);
+  }
+  positions.sort((a, b) => a - b);
+  for (let i = 1; i < positions.length; i++) {
+    if (positions[i] <= positions[i - 1]) {
+      throw new Error('VQF posting positions must be strictly increasing.');
+    }
+  }
+  return positions;
+}
+
 function canonicalDocuments(
   documents: VqfLexicalDocument[]
 ): VqfLexicalDocument[] {
   if (!Array.isArray(documents)) {
     throw new Error('Expected VQF posting documents.');
   }
-  const sorted = documents.map((document) => {
-    if (!document || typeof document !== 'object') {
+  const length = documents.length;
+  const sorted: VqfLexicalDocument[] = [];
+  for (let i = 0; i < length; i++) {
+    if (!hasOwn(documents, i)) {
+      throw new Error('Expected VQF posting documents.');
+    }
+    const document = documents[i];
+    if (
+      !isPlainObject(document) ||
+      !hasOwn(document, 'blockId') ||
+      !hasOwn(document, 'positions')
+    ) {
       throw new Error('Expected VQF posting document.');
     }
     const blockId = document.blockId;
-    if (!Number.isSafeInteger(blockId) || blockId < 0) {
+    if (
+      typeof blockId !== 'number' ||
+      !Number.isSafeInteger(blockId) ||
+      Object.is(blockId, -0) ||
+      blockId < 0
+    ) {
       throw new RangeError('Invalid VQF posting block id.');
     }
-    if (!Array.isArray(document.positions)) {
-      throw new Error('Expected VQF posting positions.');
-    }
-    const positions = [...document.positions].sort((a, b) => a - b);
-    for (let i = 0; i < positions.length; i++) {
-      const position = positions[i];
-      if (!Number.isSafeInteger(position) || position < 0) {
-        throw new RangeError('Invalid VQF posting position.');
-      }
-      if (i > 0 && position <= positions[i - 1]) {
-        throw new Error('VQF posting positions must be strictly increasing.');
-      }
-    }
-    return { blockId, positions };
-  });
+    const positions = snapshotPositions(document.positions);
+    sorted.push({ blockId, positions });
+  }
   sorted.sort((a, b) => a.blockId - b.blockId);
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].blockId === sorted[i - 1].blockId) {
@@ -228,33 +271,56 @@ function canonicalDocuments(
   return sorted;
 }
 
-function canonicalizeStreams(streams: VqfLexicalStream[]): VqfLexicalStream[] {
+function canonicalizeStreams(
+  streams: VqfLexicalStream[],
+  maxTerms?: number
+): VqfLexicalStream[] {
   if (!Array.isArray(streams)) throw new Error('Expected VQF lexical streams.');
+  const length = streams.length;
+  if (maxTerms !== undefined && length > maxTerms) {
+    throw new RangeError('VQF lexical index exceeds the term limit.');
+  }
   const seenIds = new Set<number>();
   const seenTerms = new Set<string>();
-  return streams.map((stream) => {
-    if (!stream || typeof stream !== 'object') {
+  const canonical: VqfLexicalStream[] = [];
+  for (let i = 0; i < length; i++) {
+    if (!hasOwn(streams, i)) {
+      throw new Error('Expected VQF lexical streams.');
+    }
+    const stream = streams[i];
+    if (
+      !isPlainObject(stream) ||
+      !hasOwn(stream, 'termId') ||
+      !hasOwn(stream, 'term') ||
+      !hasOwn(stream, 'documents')
+    ) {
       throw new Error('Expected VQF lexical stream.');
     }
     const termId = stream.termId;
-    if (!Number.isSafeInteger(termId) || termId < 1) {
+    if (
+      typeof termId !== 'number' ||
+      !Number.isSafeInteger(termId) ||
+      termId < 1
+    ) {
       throw new RangeError('Invalid VQF posting term id.');
     }
     if (seenIds.has(termId)) throw new Error('Duplicate VQF posting term id.');
     seenIds.add(termId);
-    if (typeof stream.term !== 'string') {
+    const term = stream.term;
+    if (typeof term !== 'string') {
       throw new Error('Expected VQF lexicon term.');
     }
-    if (seenTerms.has(stream.term)) {
+    if (seenTerms.has(term)) {
       throw new Error('Duplicate VQF lexicon term.');
     }
-    seenTerms.add(stream.term);
-    return {
+    seenTerms.add(term);
+    canonical.push({
       termId,
-      term: stream.term,
-      documents: canonicalDocuments(stream.documents),
-    };
-  });
+      term,
+      documents: canonicalDocuments(stream.documents as VqfLexicalDocument[]),
+    });
+  }
+  return canonical;
 }
 
 function writePostingList(
@@ -582,10 +648,7 @@ function encodeBody(
   options: VqfLexicalIndexOptions,
   limits: IndexLimits
 ): VqfEncodedLexicalIndex {
-  if (streams.length > limits.maxTerms) {
-    throw new RangeError('VQF lexical index exceeds the term limit.');
-  }
-  const canonical = canonicalizeStreams(streams);
+  const canonical = canonicalizeStreams(streams, limits.maxTerms);
   const resolved = resolveVqfPhraseOptions(options);
   const unfactored = serializeLexicalIndex(
     canonical,
