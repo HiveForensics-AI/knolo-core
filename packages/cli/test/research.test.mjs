@@ -712,3 +712,4 @@ test('research package reports unknown options before value checks and enforces 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+import './research-fatal-utf8-v2.test.mjs';
