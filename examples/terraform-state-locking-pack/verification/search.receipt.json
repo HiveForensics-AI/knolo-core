@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "0f12630c3d189a9b1b08c5dad66aaafeeae62b6c64600d515ace69a7f7e0ac22",
+    "stateRoot": "sha256-39ef8d0a10e9b338318bfd97476d49b2f9d2ba51e0fcd8850d450392ffb342b5"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_2b2161dd77b849ceb6100a1d",
+    "createdAt": "2026-12-23T02:46:26.370Z",
+    "imageId": "skills",
+    "byteSha256": "0f12630c3d189a9b1b08c5dad66aaafeeae62b6c64600d515ace69a7f7e0ac22",
+    "stateRoot": "sha256-39ef8d0a10e9b338318bfd97476d49b2f9d2ba51e0fcd8850d450392ffb342b5",
+    "query": "state lock force-unlock moved block drift remote backend encryption",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 34,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-39ef8d0a10e9b338318bfd97476d49b2f9d2ba51e0fcd8850d450392ffb342b5",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "state",
+              "phrase": false
+            },
+            {
+              "text": "lock",
+              "phrase": false
+            },
+            {
+              "text": "force-unlock",
+              "phrase": false
+            },
+            {
+              "text": "moved",
+              "phrase": false
+            },
+            {
+              "text": "block",
+              "phrase": false
+            },
+            {
+              "text": "drift",
+              "phrase": false
+            },
+            {
+              "text": "remote",
+              "phrase": false
+            },
+            {
+              "text": "backend",
+              "phrase": false
+            },
+            {
+              "text": "encryption",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-b429dbb0448af0ed3de924a422d2d5b292f7898295176596b9824588402e91d3",
+      "hits": [
+        {
+          "objectId": "sha256-a820997126e2b9f50920dda340adb842807706f823318218b52a6c93a6ebf1a7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-df1c2c368f543454ab919e4556ceb062fa286d0edfe2ba6f8973e8d9043315d5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f1d3fc36a715d1f39bf4fadcbf628e8c0e766efc028e27585d639b6a15fa42a3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-91512d0cb527ad9d09a0fc5820be111ee3431a3756145291082246e614e0c275",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5b872135558819c759144da9b4a6df35c20c1256886e692a9e22d1f3398d7c4a",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-d303cb68802d3c54095ce2791773a7b938c9909496ee074f19fa619552079585"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-39ef8d0a10e9b338318bfd97476d49b2f9d2ba51e0fcd8850d450392ffb342b5",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-b429dbb0448af0ed3de924a422d2d5b292f7898295176596b9824588402e91d3",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-a820997126e2b9f50920dda340adb842807706f823318218b52a6c93a6ebf1a7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-df1c2c368f543454ab919e4556ceb062fa286d0edfe2ba6f8973e8d9043315d5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f1d3fc36a715d1f39bf4fadcbf628e8c0e766efc028e27585d639b6a15fa42a3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-91512d0cb527ad9d09a0fc5820be111ee3431a3756145291082246e614e0c275",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-5b872135558819c759144da9b4a6df35c20c1256886e692a9e22d1f3398d7c4a",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-d6c80790ccabfd10503a9e9dd4960ce3bdec150cdabfdf2bc9d89a794a4948fb"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-a820997126e2b9f50920dda340adb842807706f823318218b52a6c93a6ebf1a7",
+        "start": 0,
+        "end": 845
+      },
+      {
+        "objectId": "sha256-df1c2c368f543454ab919e4556ceb062fa286d0edfe2ba6f8973e8d9043315d5",
+        "start": 0,
+        "end": 344
+      },
+      {
+        "objectId": "sha256-f1d3fc36a715d1f39bf4fadcbf628e8c0e766efc028e27585d639b6a15fa42a3",
+        "start": 0,
+        "end": 278
+      },
+      {
+        "objectId": "sha256-91512d0cb527ad9d09a0fc5820be111ee3431a3756145291082246e614e0c275",
+        "start": 0,
+        "end": 307
+      },
+      {
+        "objectId": "sha256-5b872135558819c759144da9b4a6df35c20c1256886e692a9e22d1f3398d7c4a",
+        "start": 0,
+        "end": 277
+      }
+    ]
+  }
+}
