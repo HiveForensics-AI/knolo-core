@@ -36,6 +36,39 @@ test('V5 policy evaluation is root-bound and deny-precedence', () => {
   assert.throws(() => evaluateKnowledgeQueryPolicyV5(image, query, { version: 1, default: 'allow' }, 'alice'), /policy root/i);
 });
 
+test('V5 child images commit an explicit policy and otherwise inherit the parent root', () => {
+  const parentPolicy = { version: 1, default: 'allow' };
+  const policy = { version: 1, default: 'deny' };
+  const baseImage = createKnowledgeImageV5({
+    policy: parentPolicy,
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('Public timetable'), meta: {} }],
+  });
+  const options = { baseImage, objects: [] };
+  const inherited = createKnowledgeImageV5(options);
+  const child = createKnowledgeImageV5({ ...options, policy });
+  assert.equal(inherited.commit.policyRoot, knowledgePolicyRootV5(parentPolicy));
+  assert.equal(child.commit.policyRoot, knowledgePolicyRootV5(policy));
+  assert.notEqual(child.stateRoot, inherited.stateRoot);
+  assert.deepEqual(child.commit.parents, [baseImage.commitDigest]);
+
+  const query = queryKnowledgeImageV5(child.bytes, 'FROM chunk SEARCH "timetable"');
+  assert.equal(query.hits.length, 1);
+  const result = evaluateKnowledgeQueryPolicyV5(child.bytes, query, policy, 'reader');
+  assert.equal(result.decision, 'deny');
+  verifyKnowledgeAuthorizationResultV5(child.bytes, query, policy, result);
+  assert.throws(
+    () => evaluateKnowledgeQueryPolicyV5(child.bytes, query, parentPolicy, 'reader'),
+    /policy root/i
+  );
+
+  const overridden = createKnowledgeImageV5({
+    ...options,
+    policy: parentPolicy,
+    commitOverrides: { policyRoot: knowledgePolicyRootV5(policy) },
+  });
+  assert.deepEqual(overridden.bytes, child.bytes);
+});
+
 test('V5 default-deny policy preserves existing image compatibility', () => {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('hello'), meta: {} }] });
   const query = queryKnowledgeImageV5(image, 'FROM metadata SEARCH "hello"');
