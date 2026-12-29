@@ -221,3 +221,27 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def test_oversized_block_len_is_clamped_not_left_to_overflow_scoring():
+    # An untrusted legacy pack may carry an arbitrary-precision `len`. It must
+    # not flow into BM25 float arithmetic and raise OverflowError at query
+    # time; oversized values fall back to the real tokenized block length.
+    def frame(value: object) -> bytes:
+        raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
+        return struct.pack("<I", len(raw)) + raw
+
+    meta = {"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 1, "avgBlockLen": 1.0}}
+    lexicon = {"a": 1}
+    postings = [1, 1, 1, 0, 0]
+    blocks = [{"text": "a", "len": 10 ** 400}]
+    payload = (
+        frame(meta)
+        + frame(lexicon)
+        + struct.pack("<I", len(postings))
+        + b"".join(struct.pack("<I", x) for x in postings)
+        + frame(blocks)
+    )
+    pack = mount_pack_from_bytes(payload)
+    assert pack.block_token_lens[0] == 1  # clamped to real token count
+    assert len(query(pack, "a")) >= 1  # no OverflowError
