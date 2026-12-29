@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mountPack } from '../packages/core/dist/index.js';
+import { buildPack, mountPack } from '../packages/core/dist/index.js';
 import { evaluatePack, loadQueries } from './evaluator.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,4 +25,20 @@ for (const [name, version] of profileCases) {
 for (const name of ['truncated.knolo', 'section-digest.knolo']) {
   await assert.rejects(async () => mountPack({ src: await readFile(path.join(root, 'conformance/packs/corrupted', name)) }), /invalid|mismatch|truncated/i, `${name} must fail closed`);
 }
+
+// One source occupying several hit slots (duplicate document ids) must be
+// scored once: recall and nDCG are ratios and cannot exceed 1.
+const duplicateSourcePack = await buildPack([
+  { id: 'big.md', namespace: 'docs', heading: 'One', text: 'alpha beta gamma one' },
+  { id: 'big.md', namespace: 'docs', heading: 'Two', text: 'alpha beta gamma two' },
+  { id: 'other.md', namespace: 'docs', heading: 'Other', text: 'alpha beta gamma other' },
+]);
+const duplicateSource = await evaluatePack(duplicateSourcePack, [
+  { id: 'dup', query: 'alpha beta', options: { topK: 5 }, relevant: ['big.md'] },
+]);
+assert.equal(duplicateSource.rows[0].hits.length, 3);
+assert.equal(duplicateSource.rows[0].metrics.hitCount, 3);
+assert.equal(duplicateSource.rows[0].metrics.relevantCount, 1);
+assert.equal(duplicateSource.rows[0].metrics.recallAtK, 1);
+assert.equal(duplicateSource.rows[0].metrics.ndcgAtK, 1);
 console.log('TrustBench conformance passed.');
