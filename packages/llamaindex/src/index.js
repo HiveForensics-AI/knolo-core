@@ -51,10 +51,11 @@ export class KnoLoRetriever {
   }
 
   async retrieve(queryText) {
+    const text = validateQueryText(queryText);
     const topK = validateTopK(this.topK);
-    if (this.image || this.imagePath) return this._getV5Results(queryText);
+    if (this.image || this.imagePath) return this._getV5Results(text);
     const pack = await this._getPack();
-    const hits = query(pack, queryText, { topK });
+    const hits = query(pack, text, { topK });
     return hits.map((hit) => ({
       node: {
         text: hit.text,
@@ -102,6 +103,13 @@ export class KnoLoRetriever {
       };
     });
   }
+}
+
+function validateQueryText(queryText) {
+  if (typeof queryText !== 'string') {
+    throw new TypeError('KnoLoRetriever query text must be a string.');
+  }
+  return queryText;
 }
 
 function validateTopK(topK) {
