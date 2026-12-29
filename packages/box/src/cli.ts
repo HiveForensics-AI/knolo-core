@@ -148,7 +148,7 @@ async function assertMcpConfig(configPath: string): Promise<void> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(
-      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+      new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath)).replace(/^\uFEFF/, '')
     );
   } catch {
     throw new BoxError(
