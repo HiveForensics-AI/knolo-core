@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 
 PINNED_VERSION = "1.2.4"
@@ -86,7 +87,8 @@ def main() -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(args.log, "rb").read()
+    with open(args.log, "rb") as handle:
+        raw = handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": "pyulog", "version": PINNED_VERSION},
@@ -168,6 +170,17 @@ def field_names(dataset) -> list[str]:
     return [str(name) for name in data.keys()]
 
 
+def _finite_int(value, *, allow_bool: bool = False) -> int | None:
+    if isinstance(value, bool) and not allow_bool:
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def changes(dataset, field: str, kind: str, render) -> list[dict]:
     if not hasattr(dataset, "list_value_changes") or field not in field_names(dataset):
         return []
@@ -177,12 +190,14 @@ def changes(dataset, field: str, kind: str, render) -> list[dict]:
         return []
     events = []
     for timestamp, value in pairs:
-        if int(value) < 0:
+        ts = _finite_int(timestamp)
+        parsed = _finite_int(value)
+        if ts is None or parsed is None or parsed < 0:
             continue
-        fields = render(int(value))
+        fields = render(parsed)
         if fields is None:
             continue
-        events.append(make_event(kind, int(timestamp), fields))
+        events.append(make_event(kind, ts, fields))
     return events
 
 
@@ -197,16 +212,19 @@ def flag_edges(dataset, field: str, rising: str, falling: str, fields: dict) -> 
     events = []
     previous = None
     for timestamp, value in pairs:
-        current = int(value)
+        ts = _finite_int(timestamp)
+        current = _finite_int(value, allow_bool=True)
+        if ts is None or current is None:
+            continue
         if previous is None:
             previous = current
             if current != 0:
-                events.append(make_event(rising, int(timestamp), dict(fields)))
+                events.append(make_event(rising, ts, dict(fields)))
             continue
         if previous == 0 and current != 0:
-            events.append(make_event(rising, int(timestamp), dict(fields)))
+            events.append(make_event(rising, ts, dict(fields)))
         elif previous != 0 and current == 0:
-            events.append(make_event(falling, int(timestamp), dict(fields)))
+            events.append(make_event(falling, ts, dict(fields)))
         previous = current
     return events
 
@@ -220,13 +238,20 @@ def battery_changes(dataset) -> list[dict]:
     events = []
     below = False
     for stamp, value in zip(stamps, remaining):
+        if isinstance(value, bool):
+            continue
         try:
             level = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(level):
+            continue
+        ts = _finite_int(stamp)
+        if ts is None:
             continue
         now = level < 0.2
         if now and not below:
-            events.append(make_event("battery-threshold", int(stamp), {"level": "low"}))
+            events.append(make_event("battery-threshold", ts, {"level": "low"}))
         below = now
     return events
 
