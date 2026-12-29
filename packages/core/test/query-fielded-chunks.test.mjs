@@ -58,3 +58,29 @@ test('V4 uses all field positions for terms indexed in another block', async () 
   assert.ok(score('near') > score('adjacent'));
   assert.ok(score('adjacent') > score('far'));
 });
+
+test('query expansion honors a one-character minimum in the receipt plan', async () => {
+  const docs = [
+    { id: 'overview', text: 'Vitamins C B6' },
+    { id: 'c', text: 'C dosage' },
+    { id: 'b6', text: 'B6 dosage' },
+  ];
+  for (const format of [3, 4]) {
+    const pack = await mount(docs, format);
+    function sources(queryExpansion) {
+      const { hits, receipt } = queryWithReceipt(pack, 'vitamins', {
+        queryExpansion,
+      });
+      assert.equal(
+        receipt.plan.options.queryExpansion.minTermLength,
+        queryExpansion?.minTermLength ?? 3
+      );
+      verifyReceipt(receipt, pack);
+      return hits.map((hit) => hit.source).sort();
+    }
+    assert.deepEqual(sources({ minTermLength: 1 }), ['b6', 'c', 'overview']);
+    assert.deepEqual(sources({ minTermLength: 2 }), ['b6', 'overview']);
+    assert.deepEqual(sources(), ['overview']);
+    assert.deepEqual(sources({ enabled: false, minTermLength: 1 }), ['overview']);
+  }
+});

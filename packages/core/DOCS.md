@@ -148,7 +148,7 @@ type QueryOptions = {
     docs?: number;             // top seed docs, default 3
     terms?: number;            // expanded lexical terms, default 4
     weight?: number;           // tf scaling for expansion terms, default 0.35
-    minTermLength?: number;    // default 3
+    minTermLength?: number;    // default 3; set to 1 to include terms like C
   };
   semantic?: {
     enabled?: boolean;         // default false
