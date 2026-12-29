@@ -24,7 +24,12 @@ export type ExchangeConfig = {
   policy: { receive: ExchangeReceivePolicy; adopt: 'deny' | 'allow' };
 };
 
+export const MAX_POLICY_ARRAY_LENGTH = 10_000;
+export const MAX_POLICY_STRING_LENGTH = 4_096;
+
 const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
+// Mirrors the Core knowledge-exchange V1 namespace grammar (1..128 ASCII).
+const NAMESPACE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 export function loadExchangeConfig(configPath: string): ExchangeConfig {
@@ -60,9 +65,17 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     );
   }
   const senders = asStringArray(receive.senders, 'policy.receive.senders');
+  if (senders.length > MAX_POLICY_ARRAY_LENGTH) {
+    throw new Error(
+      `V5 exchange policy.receive.senders exceeds maximum length of ${MAX_POLICY_ARRAY_LENGTH}.`
+    );
+  }
   if (
     senders.length === 0 ||
-    senders.some((sender) => !PRINCIPAL.test(sender))
+    senders.some(
+      (sender) =>
+        sender.length > MAX_POLICY_STRING_LENGTH || !PRINCIPAL.test(sender)
+    )
   ) {
     throw new Error('V5 exchange policy senders are malformed.');
   }
@@ -70,8 +83,25 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     receive.namespaces,
     'policy.receive.namespaces'
   );
+  if (namespaces.length > MAX_POLICY_ARRAY_LENGTH) {
+    throw new Error(
+      `V5 exchange policy.receive.namespaces exceeds maximum length of ${MAX_POLICY_ARRAY_LENGTH}.`
+    );
+  }
   if (namespaces.some((namespace) => !namespace.trim())) {
     throw new Error('V5 exchange policy namespaces are malformed.');
+  }
+  if (
+    namespaces.some((namespace) => namespace.length > MAX_POLICY_STRING_LENGTH)
+  ) {
+    throw new Error(
+      `V5 exchange policy.receive.namespaces entry exceeds maximum length of ${MAX_POLICY_STRING_LENGTH}.`
+    );
+  }
+  if (namespaces.some((namespace) => !NAMESPACE.test(namespace))) {
+    throw new Error(
+      'V5 exchange policy.receive.namespaces entry must match the Core V1 namespace grammar (1-128 ASCII characters: an alphanumeric first character, then alphanumerics, ".", "_", ":" or "-").'
+    );
   }
   const maxBytes = asPositive(receive.maxBytes, 'policy.receive.maxBytes');
   const peers = parsePeers(record.peers);
