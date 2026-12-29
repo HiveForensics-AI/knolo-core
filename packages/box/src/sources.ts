@@ -190,6 +190,14 @@ function sessionTimestamp(value: string) {
   return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
+// An older build may have pinned the same bytes as one passage. Invalidate
+// just the scopes where the new splitter actually introduced a boundary.
+function fileSlices(text: string, markdown: boolean, digest: Hash) {
+  return sliceText(text, markdown, (line) => {
+    digest.update(`box:setext-v1:${line}\0`);
+  });
+}
+
 async function collectFiles(
   config: BoxConfig,
   scope: 'files' | 'skills' | 'memory'
@@ -242,8 +250,10 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    const markdown = path.extname(file.abs).toLowerCase() !== '.txt';
+    if (!markdown && !file.abs.endsWith('.txt'))
+      digest.update('box:plain-v1\0');
+    for (const slice of fileSlices(text, markdown, digest)) {
       chunks.push({
         scope,
         source: file.source,
@@ -337,8 +347,28 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
-    for (const slice of sliceText(text, true)) {
-      const locator = `lines ${slice.startLine}-${slice.endLine}`;
+    // Box exports already have a citation. Keep it attached to the passage
+    // when a second Box uses the image as a bundled skill.
+    const meta = object.meta;
+    const prefix =
+      meta &&
+      (meta.scope === 'files' || meta.scope === 'skills') &&
+      typeof meta.path === 'string' &&
+      typeof meta.locator === 'string'
+        ? citationHeader({ source: meta.path, locator: meta.locator, body: '' })
+        : '';
+    const header = prefix && text.startsWith(prefix) ? prefix : '';
+    if (header) digest.update('box:embedded-citation-v1\0');
+    const offset = header ? 3 : 0;
+    const markdown =
+      !header || !String(meta?.path).toLowerCase().endsWith('.txt');
+    for (const slice of fileSlices(
+      text.slice(header.length),
+      markdown,
+      digest
+    )) {
+      const start = slice.startLine === 1 ? 1 : slice.startLine + offset;
+      const locator = `lines ${start}-${slice.endLine + offset}`;
       chunks.push({
         scope: 'skills',
         source: imageSource,
@@ -346,7 +376,7 @@ async function bundledSkillChunks(
         text: citationHeader({
           source: imageSource,
           locator,
-          body: slice.text,
+          body: header + slice.text,
         }),
       });
     }
