@@ -59,7 +59,9 @@ or KAR graph returns `IMAGE_INVALID`, does not serve the previous image on that
 call, and leaves the previously loaded mounts intact if the config rolls back.
 A config file that cannot be read fails that call. `agentId`, `sessionId`, and
 `maxHits` stay at the values from process start. KAR graphs are authorized with
-that same startup `agentId`.
+that same startup `agentId`. The temporary graph check loads only mounts
+with a KAR graph visible to that agent. The live reload still verifies every
+configured image and policy before replacing any mount.
 
 An optional top-level `autoRebuild` object, `{ "command", "args" }`, runs a
 local command without a shell before `knolo_search` and `knolo_status`. A run

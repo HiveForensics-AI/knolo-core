@@ -65,12 +65,21 @@ export async function createImageRefresh(options: {
       reloaded.grokHome = next.grokHome;
     }
     const policyFiles = policyPaths(config);
-    const graphFiles = karPaths(config, options.agentId);
+    const graphPaths = new Map<string, string>();
+    for (const mount of config.mounts) {
+      if (mount.kar && mount.agents.includes(options.agentId)) {
+        graphPaths.set(mount.id, mount.kar.graphPath);
+      }
+    }
+    const graphFiles = uniquePaths([...graphPaths.values()]);
     const policiesBefore = await tryStampFiles(policyFiles);
     const graphsBefore = await tryStampFiles(graphFiles);
     let pinned: Map<string, PinnedKarGraph>;
     if (graphFiles.length > 0) {
-      const candidate = await KnoloOpenClawService.create(reloaded);
+      const candidate = await KnoloOpenClawService.create({
+        ...reloaded,
+        mounts: reloaded.mounts.filter((mount) => graphPaths.has(mount.id)),
+      });
       pinned = await pinConfiguredGraphs(config, candidate, options.agentId);
     } else {
       pinned = new Map();
@@ -101,14 +110,6 @@ function uniquePaths(paths: readonly string[]): string[] {
 
 function policyPaths(config: KnoloMcpConfig): string[] {
   return uniquePaths(config.mounts.map((mount) => mount.policyPath));
-}
-
-function karPaths(config: KnoloMcpConfig, agentId: string): string[] {
-  return uniquePaths(
-    config.mounts.flatMap((mount) =>
-      mount.kar && mount.agents.includes(agentId) ? [mount.kar.graphPath] : []
-    )
-  );
 }
 
 async function tryStampFile(filePath: string): Promise<FileStamp | null> {

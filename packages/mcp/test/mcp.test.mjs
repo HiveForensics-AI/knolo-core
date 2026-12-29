@@ -1253,6 +1253,55 @@ test('a service created without a config path keeps the startup image', async ()
   }
 });
 
+test('KAR refresh loads unrelated images and policies only during the live reload', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-mixed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = await buildKarWorkspace(root, ['support']);
+  const notes = await writeImageMount(
+    root,
+    'notes',
+    imageWith(['Public notes']),
+    allowPolicy()
+  );
+  const { client, configPath } = await serveFile(
+    {
+      agentId: 'mcp',
+      auditDir: path.join(root, 'audit'),
+      mounts: [notes, ...workspace.mounts],
+    },
+    root
+  );
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const read = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  try {
+    await stampFile(configPath, 5000);
+    const status = await call(client, 'knolo_status');
+    assert.notEqual(status.isError, true, textOf(status));
+    assert.deepEqual(
+      status.structuredContent.mounts.map((m) => m.imageId).sort(),
+      ['notes', 'support']
+    );
+    for (const file of [notes.path, notes.policyPath]) {
+      assert.equal(
+        read.mock.calls.filter((c) => c.arguments[0] === file).length,
+        1,
+        file
+      );
+    }
+    await writeFile(notes.path, 'not a V5 image');
+    const rejected = await call(client, 'knolo_status');
+    assert.equal(rejected.isError, true);
+    assert.match(textOf(rejected), /^IMAGE_INVALID:/);
+    assert.equal(rejected.structuredContent, undefined);
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+    await client.close();
+  }
+});
+
 test('a changed KAR graph is checked before evaluate', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-refresh-kar-'));
   const workspace = await buildKarWorkspace(root, ['support']);
