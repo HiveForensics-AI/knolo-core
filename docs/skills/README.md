@@ -16,6 +16,8 @@ refund-policy/
 
 The name uses lowercase letters, digits, and single hyphens. `SKILL.md` starts with frontmatter that has `name` and `description` only. The directory name matches `name`.
 
+The CLI accepts a leading UTF-8 byte order mark (BOM) and CRLF line endings in `SKILL.md`. The pack and its SHA-256 pin preserve the original file bytes.
+
 `knowledge/` holds `.md`, `.txt`, and `.json` files. A skill can contain 100 of those files, and each file can be at most 1 MiB. Dotfiles, `node_modules`, and symlinks are refused or skipped: dotfiles and `node_modules` are skipped, and a symlink fails the check. The pack records the relative path inside `knowledge/`. It does not record a home directory or a computer layout.
 
 ## Commands
