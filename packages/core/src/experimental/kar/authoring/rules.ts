@@ -284,21 +284,13 @@ function matchExact(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
   for (const span of spans) {
     const excerpt = evidence.text.slice(span.start, span.end);
     const hit = hitOf(rule, evidence, span.start, span.end, excerpt);
-    if (rule.kind === 'date' || rule.dateField) {
-      const found = findDate(evidence.text, span.end, limits.maxSpanLength);
-      if (!found) {
-        missingDate = true;
-        continue;
-      }
-      hit.date = found.date;
-      hit.end = found.end;
-      hit.excerpt = evidence.text.slice(span.start, found.end);
+    if (!captureDate(hit, limits)) {
+      missingDate = true;
+      continue;
     }
     hits.push(hit);
   }
-  if (missingDate) {
-    diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `rules.${rule.id}`, `Rule "${rule.id}" found a date cue without an explicit date.`));
-  }
+  if (missingDate) diagnostics.push(missingDateCue(rule));
   if (hits.length > cap) {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
     hits.length = cap;
@@ -324,6 +316,7 @@ function matchRegex(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
     return [];
   }
   const hits: Hit[] = [];
+  let missingDate = false;
   let match: RegExpExecArray | null;
   while ((match = expression.exec(evidence.text)) !== null) {
     if (hits.length >= cap) {
@@ -335,9 +328,30 @@ function matchRegex(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
     const end = start + match[0].length;
     const line = lineAt(evidence.text, start);
     if (rule.excludePattern && line.text.includes(rule.excludePattern)) continue;
-    hits.push(hitOf(rule, evidence, start, end, evidence.text.slice(start, end)));
+    const hit = hitOf(rule, evidence, start, end, evidence.text.slice(start, end));
+    if (!captureDate(hit, limits)) {
+      missingDate = true;
+      continue;
+    }
+    hits.push(hit);
   }
+  if (missingDate) diagnostics.push(missingDateCue(rule));
   return hits;
+}
+
+/** Extends a date cue to its first date, in or after the cue. False when there is none. */
+function captureDate(hit: Hit, limits: ProducerLimits): boolean {
+  if (hit.rule.kind !== 'date' && !hit.rule.dateField) return true;
+  const found = findDate(hit.evidence.text, hit.start, hit.end - hit.start + limits.maxSpanLength);
+  if (!found) return false;
+  hit.date = found.date;
+  hit.end = Math.max(hit.end, found.end);
+  hit.excerpt = hit.evidence.text.slice(hit.start, hit.end);
+  return true;
+}
+
+function missingDateCue(rule: DomainRule): CegDiagnostic {
+  return diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `rules.${rule.id}`, `Rule "${rule.id}" found a date cue without an explicit date.`);
 }
 
 const CLAUSE_MODAL_WORDS = new Set(['shall', 'must', 'will', 'may']);

@@ -51,6 +51,13 @@ const BIGINT_VALUE_OF =
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
   return HAS_OWN.call(obj, key);
@@ -189,6 +196,22 @@ function hasExoticBrand(value: object): boolean {
       /* not BigInt */
     }
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
   return false;
 }
 
@@ -230,6 +253,14 @@ export function makeContextPatch(
   }
   const limit = limits[budget as keyof typeof limits];
   const hitLength = hits.length;
+  if (
+    typeof hitLength !== 'number' ||
+    !Number.isSafeInteger(hitLength) ||
+    hitLength < 0 ||
+    Object.is(hitLength, -0)
+  ) {
+    throw new TypeError('Context patch hits array has invalid length.');
+  }
   const count = Math.min(hitLength, limit.snippets);
   const snippets: Array<{ text: string; source?: string }> = [];
   for (let i = 0; i < count; i++) {
@@ -240,11 +271,20 @@ export function makeContextPatch(
       throw new TypeError('Context patch hits must not contain sparse holes.');
     }
     const h = hits[i];
+    if (hits.length !== hitLength) {
+      throw new TypeError('Context patch hits array mutated during traversal.');
+    }
     const text = isPlainObject(h) && hasOwn(h, 'text') ? h.text : undefined;
+    if (hits.length !== hitLength) {
+      throw new TypeError('Context patch hits array mutated during traversal.');
+    }
     if (typeof text !== 'string') {
       throw new TypeError('Each context patch hit must be a plain object with own string text.');
     }
     const source = hasOwn(h, 'source') ? h.source : undefined;
+    if (hits.length !== hitLength) {
+      throw new TypeError('Context patch hits array mutated during traversal.');
+    }
     if (source !== undefined && typeof source !== 'string') {
       throw new TypeError('Context patch hit source must be a string when provided.');
     }

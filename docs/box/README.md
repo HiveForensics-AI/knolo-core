@@ -14,7 +14,7 @@ npm `latest` for `@knolo/box` is `0.1.4` and includes `export`. `@knolo/box@0.1.
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin MCP entry is `npx -y @knolo/box@0.1.4 mcp`. That pin matches npm `latest`. Setup from the published CLI is `npx -y @knolo/cli@6.2.13 setup`.
+The plugin MCP entry is `npx -y @knolo/box@0.1.4 mcp`. That pin matches npm `latest`. Setup from the published CLI is `npx -y @knolo/cli@6.2.14 setup`.
 
 ## Scopes
 

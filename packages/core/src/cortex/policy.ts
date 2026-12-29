@@ -44,6 +44,16 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
 const NOOP = () => {};
@@ -138,6 +148,36 @@ function isBuiltInNonRecord(value: object): boolean {
     return true;
   } catch {
     // not a boxed String
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    // not a boxed Symbol
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      // not a boxed BigInt
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   try {
     if (HAS_OWN.call(value, Symbol.toStringTag)) return true;

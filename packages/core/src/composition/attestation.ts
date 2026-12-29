@@ -1080,7 +1080,12 @@ function signaturePayload(
 }
 
 function requireTime(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0
+  ) {
     throw new CompositionError(
       'ATTESTATION_INVALID',
       `${path} must be a safe integer.`,

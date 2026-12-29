@@ -38,6 +38,66 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: (value: unknown) => boolean }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
+const NOOP_BRAND = (): void => {};
+const WEAK_PROBE_BRAND: object = {};
+const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
+const MAP_HAS_BRAND = Map.prototype.has;
+const SET_HAS_BRAND = Set.prototype.has;
+const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
+const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
+const WEAK_REF_DEREF_BRAND =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN_BRAND = Promise.prototype.then;
+const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
+const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
+const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF_BRAND =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+const RECORD_BRAND_PROBES: Array<[Function | undefined, unknown[]]> = [
+  [DATE_VALUE_OF_BRAND, []],
+  [MAP_HAS_BRAND, [undefined]],
+  [SET_HAS_BRAND, [undefined]],
+  [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
+  [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
+  [WEAK_REF_DEREF_BRAND, []],
+  [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
+  [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
+  [REGEXP_SOURCE_BRAND, []],
+  [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+  [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+  [DATA_VIEW_BYTE_LENGTH_BRAND, []],
+  [BOOLEAN_VALUE_OF_BRAND, []],
+  [NUMBER_VALUE_OF_BRAND, []],
+  [STRING_VALUE_OF_BRAND, []],
+  [SYMBOL_VALUE_OF_BRAND, []],
+  [BIGINT_VALUE_OF_BRAND, []],
+];
+
+function hasExoticRecordBrand(value: object): boolean {
+  for (const [fn, args] of RECORD_BRAND_PROBES) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  return false;
+}
 
 function own(value: object, key: string | number | symbol): boolean {
   return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
@@ -58,12 +118,22 @@ function isErrorInstance(value: unknown): boolean {
   return value instanceof Error;
 }
 
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   try {
     if (isErrorInstance(value)) return false;
     if (own(value, Symbol.toStringTag)) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    if (hasExoticRecordBrand(value)) return false;
     return true;
   } catch {
     return false;
@@ -337,6 +407,10 @@ export type CompositionVerification =
 
 export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]): Digest {
   const items = requireDenseArray(files, 'files');
+  if (items.length > COMPOSITION_MAX_FILES) {
+    throw new CompositionError('COMPOSITION_INVALID', `files accepts at most ${COMPOSITION_MAX_FILES} entries.`, 'files');
+  }
+  const seen = new Set<string>();
   const rows = items.map((file, index) => {
     if (!isPlainObject(file)) {
       throw new CompositionError('COMPOSITION_INVALID', `files[${index}] must be an object.`, 'files');
@@ -345,6 +419,10 @@ export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]
     if (!validRelativePath(filePath)) {
       throw new CompositionError('COMPOSITION_INVALID', `files[${index}].path is invalid.`, 'files');
     }
+    if (seen.has(filePath)) {
+      throw new CompositionError('COMPOSITION_DUPLICATE', `files repeats ${filePath}.`, 'files');
+    }
+    seen.add(filePath);
     return { path: filePath, sha256: requireDigest(ownField(file, 'sha256'), `files[${index}].sha256`) };
   });
   rows.sort((left, right) => compareUtf16(left.path, right.path));
@@ -648,7 +726,7 @@ function normalizeMember(
   const alias = requireToken(ownField(input, 'alias'), 'members.alias', 'host');
   const kind = ownField(input, 'kind');
   if (typeof kind !== 'string' || !MEMBER_KINDS.includes(kind as MemberKind)) {
-    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${String(kind)}.`, alias);
+    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${describeValue(kind)}.`, alias);
   }
   const typedKind = kind as MemberKind;
   const rawRole = ownField(input, 'role');
@@ -1442,7 +1520,7 @@ function bindKar(binder: (image: Uint8Array, graph: Uint8Array) => KarBinding, i
     };
   } catch (error) {
     if (error instanceof CompositionError) throw error;
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', error instanceof Error ? error.message : String(error), alias, error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', describeValue(error instanceof Error ? error.message : error), alias, error);
   }
 }
 

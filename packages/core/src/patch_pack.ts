@@ -1,8 +1,9 @@
+import { withPatchOpReason } from './patch_op_problem.js';
 import { createPackFingerprint } from './semantic/sidecar.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import type { BuildInputDoc } from './builder.js';
 import type { Pack } from './pack.runtime.js';
-import { createLivePack, type LivePack } from './live.js';
+import { replayPatchOps, type LivePack } from './live.js';
 
 /** A complete replacement for one stable-id document in a patch stream. */
 export type PatchUpsertV1 = {
@@ -141,7 +142,7 @@ export function createPatchPack(
 
 export function appendPatch(pack: PatchPack, op: PatchOpV1): PatchPack {
   const current = normalizePatchPack(pack);
-  const nextOp = normalizePatchOp(op);
+  const nextOp = withPatchOpReason(op, 'op', () => normalizePatchOp(op));
   return {
     version: 1,
     baseFingerprint: current.baseFingerprint,
@@ -192,22 +193,7 @@ export async function applyPatchPack(
     );
   }
 
-  const live = await createLivePack(base);
-  for (const op of normalized.ops) {
-    if (op.op === 'upsert') {
-      await live.addDocument(op.doc);
-    } else {
-      // A remove for an already-absent id is intentionally idempotent when
-      // replaying independently produced patch streams.
-      try {
-        await live.removeDocument(op.id);
-      } catch (error) {
-        if (!(error instanceof Error) || !/unknown id/i.test(error.message))
-          throw error;
-      }
-    }
-  }
-  return live;
+  return replayPatchOps(base, normalized.ops);
 }
 
 function normalizePatchPack(input: unknown): PatchPack {
@@ -226,7 +212,9 @@ function normalizePatchPack(input: unknown): PatchPack {
     );
   }
   const ops = snapshotDenseArray(rawOps, 'Invalid patch pack ops')
-    .map(normalizePatchOp)
+    .map((op, index) =>
+      withPatchOpReason(op, `ops[${index}]`, () => normalizePatchOp(op))
+    )
     .sort(comparePatchOps);
   return { version: 1, baseFingerprint, ops };
 }

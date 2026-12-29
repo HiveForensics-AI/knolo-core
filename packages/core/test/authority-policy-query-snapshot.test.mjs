@@ -44,22 +44,18 @@ test('verifyKnowledgeAuthorityEnvelopeV5 snapshots policy once to block rules ge
   const query = queryKnowledgeImageV5(image, 'FROM chunk SEARCH "secret"');
 
   // Craft a forged authorization claiming alice is allowed on this deny-all image.
-  let setupReads = 0;
-  const setupGetterPolicy = { version: 1, default: 'deny' };
-  Object.defineProperty(setupGetterPolicy, 'rules', {
-    enumerable: true,
-    configurable: true,
-    get() {
-      setupReads += 1;
-      return setupReads === 1 ? [] : allowPolicy.rules;
-    },
-  });
-  const forgedAuth = evaluateKnowledgeQueryPolicyV5(
+  const realDenyAuth = evaluateKnowledgeQueryPolicyV5(
     image,
     query,
-    setupGetterPolicy,
+    denyPolicy,
     'alice'
   );
+  const forgedAuth = {
+    ...realDenyAuth,
+    decision: 'allow',
+    allowedHits: query.hits,
+    deniedHits: [],
+  };
   assert.equal(forgedAuth.decision, 'allow');
   const { envelope, options } = makeEnvAndOpts(forgedAuth);
 

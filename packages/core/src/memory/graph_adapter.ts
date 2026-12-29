@@ -14,6 +14,10 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
   if (!isPlainObject(memory)) {
     throw new Error('Memory engram must be a plain object.');
   }
+  const rawVersion = ownField(memory, 'version');
+  if (rawVersion !== undefined && rawVersion !== 1) {
+    throw new Error('Memory version must be 1.');
+  }
   const rawId = ownField(memory, 'id');
   const memoryLabel = memoryNodeLabel(rawId as string);
   if (!memoryLabel) {
@@ -76,6 +80,15 @@ function memoryNodeLabel(id: string): string {
   return normalizeClaimLabel(`memory ${normalizedId}`);
 }
 
+function isNewerProvenance(
+  ts: number,
+  actor: string,
+  prev: { ts: number; actor: string }
+): boolean {
+  if (ts !== prev.ts) return ts > prev.ts;
+  return compareCodeUnits(actor, prev.actor) > 0;
+}
+
 function upsertNode(
   nodeOps: Map<string, ClaimNodeOp>,
   label: string,
@@ -84,7 +97,8 @@ function upsertNode(
 ): void {
   if (!label) return;
   const id = computeNodeId(label);
-  if (nodeOps.has(id)) return;
+  const prev = nodeOps.get(id);
+  if (prev && !isNewerProvenance(ts, actor, prev)) return;
   nodeOps.set(id, {
     op: 'upsert_node',
     id,
@@ -107,7 +121,8 @@ function upsertEdge(
   const from = computeNodeId(fromLabel);
   const to = computeNodeId(toLabel);
   const id = computeEdgeId(from, relation, to);
-  if (edgeOps.has(id)) return;
+  const prev = edgeOps.get(id);
+  if (prev && !isNewerProvenance(ts, actor, prev)) return;
 
   edgeOps.set(id, {
     op: 'add_edge',
@@ -161,6 +176,13 @@ const BIGINT_VALUE_OF =
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
   return HAS_OWN.call(obj, key);
@@ -299,6 +321,22 @@ function hasExoticBrand(value: object): boolean {
       /* not BigInt */
     }
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
   return false;
 }
 
@@ -366,13 +404,33 @@ function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
     if (typeof ts !== 'number' || !Number.isFinite(ts) || Object.is(ts, -0)) {
       throw new Error('Memory link timestamp must be a finite number.');
     }
+    const version = ownField(link, 'version');
     const actor = ownField(link, 'actor');
     const relation = ownField(link, 'relation');
     const from = ownField(link, 'from');
     const to = ownField(link, 'to');
     const id = ownField(link, 'id');
+    const confidence = ownField(link, 'confidence');
     if (memoryLinks.length !== len) {
       throw new Error('Memory links array mutated during traversal.');
+    }
+    if (version !== undefined && version !== 1) {
+      throw new Error('Memory link version must be 1.');
+    }
+    if (from !== undefined && typeof from !== 'string') {
+      throw new Error('Memory link from must be a string.');
+    }
+    if (
+      confidence !== undefined &&
+      (typeof confidence !== 'number' ||
+        !Number.isFinite(confidence) ||
+        Object.is(confidence, -0) ||
+        confidence < 0 ||
+        confidence > 1)
+    ) {
+      throw new Error(
+        'Memory link confidence must be a finite number between 0 and 1.'
+      );
     }
     if (
       typeof actor !== 'string' ||
@@ -388,11 +446,12 @@ function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
     copy.push({
       version: 1,
       id,
-      from: typeof from === 'string' ? from : '',
+      from: from ?? '',
       to,
       relation,
       ts,
       actor,
+      ...(confidence !== undefined ? { confidence } : {}),
     });
   }
   if (memoryLinks.length !== len) {
