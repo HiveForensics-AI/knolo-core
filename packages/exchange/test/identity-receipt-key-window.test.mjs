@@ -135,4 +135,14 @@ test('verifyExchangeReceiptSignature fails closed on revoked proxies and throwin
     () => verifyExchangeReceiptSignature(receipt, revokedKeyring, 1500),
     /signing key is missing/i
   );
+
+  const { proxy: revokedKeys, revoke: revokeKeys } = Proxy.revocable(
+    keyring.keys,
+    {}
+  );
+  revokeKeys();
+  await assert.rejects(
+    () => verifyExchangeReceiptSignature(receipt, { keys: revokedKeys }, 1500),
+    /signing key is missing/i
+  );
 });

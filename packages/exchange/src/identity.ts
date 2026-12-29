@@ -301,19 +301,20 @@ export async function verifyExchangeReceiptSignature(
   if (!keyring || typeof keyring !== 'object') {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
-  let rawKeys: unknown;
+  let rawKeys: unknown[];
   let expectedKeyringRoot: unknown;
   try {
     if (Array.isArray(keyring)) {
       throw new Error('V5 exchange receipt signing key is missing.');
     }
     const keyringRecord = keyring as unknown as Record<string, unknown>;
-    rawKeys = ownField(keyringRecord, 'keys');
+    const candidateKeys = ownField(keyringRecord, 'keys');
+    if (!Array.isArray(candidateKeys)) {
+      throw new Error('V5 exchange receipt signing key is missing.');
+    }
+    rawKeys = candidateKeys;
     expectedKeyringRoot = ownField(keyringRecord, 'keyringRoot');
   } catch {
-    throw new Error('V5 exchange receipt signing key is missing.');
-  }
-  if (!Array.isArray(rawKeys)) {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
   const snapKeyringRoot = ownField(snapshotRecord, 'keyringRoot');
