@@ -71,7 +71,7 @@ async function mixedAudienceFixture() {
   await writeFile(sharedPath, sharedImage.bytes);
   await writeFile(privatePath, privateImage.bytes);
 
-  const service = await KnoloOpenClawService.create({
+  const config = {
     auditDir,
     mounts: [
       {
@@ -93,10 +93,43 @@ async function mixedAudienceFixture() {
         principal: 'box:reader',
       },
     ],
-  });
+  };
+  const service = await KnoloOpenClawService.create(config);
 
-  return { root, service, sharedImage, privateImage };
+  return { root, service, sharedImage, privateImage, config };
 }
+
+test('implicit selection follows the last successful reload order and audience', async () => {
+  const { root, service, config } = await mixedAudienceFixture();
+  try {
+    const [skills] = config.mounts;
+    const guide = { ...skills, id: 'shared-guide', agents: ['owner'] };
+    const visible = (agentId) =>
+      service.status({ agentId }).map((row) => row.imageId);
+    await service.reload({ ...config, mounts: [skills, guide] });
+    assert.deepEqual(visible('owner'), ['shared-skills', 'shared-guide']);
+    assert.deepEqual(visible('helper'), ['shared-skills']);
+
+    await service.reload({
+      ...config,
+      mounts: [{ ...guide, agents: ['helper'] }, skills],
+    });
+    assert.deepEqual(visible('helper'), ['shared-guide', 'shared-skills']);
+    assert.deepEqual(visible('owner'), ['shared-skills']);
+
+    await assert.rejects(
+      service.reload({
+        ...config,
+        mounts: [skills, { ...guide, sha256: '0'.repeat(64) }],
+      }),
+      { code: 'IMAGE_INVALID' }
+    );
+    assert.deepEqual(visible('helper'), ['shared-guide', 'shared-skills']);
+    assert.deepEqual(visible('owner'), ['shared-skills']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('omitted imageIds scopes status, verify, and search to caller-visible mounts', async () => {
   const { root, service, sharedImage, privateImage } =

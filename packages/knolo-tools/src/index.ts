@@ -844,9 +844,12 @@ export class KnoloOpenClawService {
   ): MountSnapshot[] {
     assertCaller(caller);
     if (imageIds === undefined) {
-      const visible = this.#config.mounts
-        .filter((mount) => mount.agents.includes(caller.agentId))
-        .map((mount) => this.requireMount(mount.id, caller));
+      const visible: MountSnapshot[] = [];
+      for (const mount of this.#mounts.values()) {
+        if (mount.config.agents.includes(caller.agentId)) {
+          visible.push(mount);
+        }
+      }
       if (!visible.length) {
         throw new KnoloPluginError(
           'ACCESS_DENIED',
