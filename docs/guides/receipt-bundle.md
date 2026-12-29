@@ -54,6 +54,10 @@ knolo receipt export --all \
   --redact
 ```
 
+Batch export reads each policy file on first use and reuses it for receipts
+with the same resolved policy path. If the file changes during export, run
+a new export to pick up the change.
+
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
