@@ -1,0 +1,13 @@
+Nightlink Quay Depot | Direct trips
+Each row is a direct trip from Quay to Depot. Times are hours, minutes and seconds from the start of its UTC service date.
+For a walk-up passenger require pickup_type and drop_off_type both zero. A one forbids the corresponding action.
+This is the complete trip list for this example.
+
+trip_id,service_id,departure,arrival,pickup_type,drop_off_type
+N70,FRIDAY,24:06:00,24:23:00,0,0
+N71,LATE,24:08:00,24:25:00,0,0
+N72,FRIDAY,24:09:00,24:26:00,1,0
+N73,SATURDAY,00:10:00,00:27:00,0,1
+N74,EXTRA,24:12:00,24:29:00,0,0
+N75,SATURDAY,00:15:00,00:31:00,0,0
+END trips

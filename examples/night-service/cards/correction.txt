@@ -1,0 +1,7 @@
+Nightlink Quay Depot | Calendar changes | Correction
+This is the complete replacement list for the original bulletin. Apply it instead of appending to the original entries.
+Use 1 to add a service and 2 to remove one. The key is the service ID and service date.
+
+service_date,service_id,exception_type
+20270205,LATE,2
+END changes

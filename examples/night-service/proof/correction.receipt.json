@@ -1,0 +1,130 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "393ae4d9e8b3cdf2e3b4af95523c47244dfb76442683a74ca612392d9a0949d8",
+    "stateRoot": "sha256-8f5827206954678bed90f0d5998a4de7ae7ac4a0394e5e4c9a6d219d28c63cec"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_63a9efd70c034bf79a4a55b7",
+    "createdAt": "2026-12-13T22:59:16.855Z",
+    "imageId": "timetable",
+    "byteSha256": "393ae4d9e8b3cdf2e3b4af95523c47244dfb76442683a74ca612392d9a0949d8",
+    "stateRoot": "sha256-8f5827206954678bed90f0d5998a4de7ae7ac4a0394e5e4c9a6d219d28c63cec",
+    "query": "Nightlink Quay Depot",
+    "match": "all",
+    "hitCount": 3,
+    "durationMs": 2,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-8f5827206954678bed90f0d5998a4de7ae7ac4a0394e5e4c9a6d219d28c63cec",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "nightlink",
+              "phrase": false
+            },
+            {
+              "text": "quay",
+              "phrase": false
+            },
+            {
+              "text": "depot",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-3858e7405b8c792bcd85e2e8c4355119fafd361721ad11be7a89e4ff331854f6",
+      "hits": [
+        {
+          "objectId": "sha256-50389d8ef02b405b9481be7f4f74e079ee27eabe79b5b3287437021be728e5f7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-17c634d15c0bd4f5889d4d434037aeb3ed1256c7da061053af4d0fd83013befc",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9a6dc405d70ac0655dc5a547721e6c1997712e09956b011c423baed353535ddd",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-2b82b7c103d922a07cd9f409e0a3185dea1adc3004581ab146b7cde7e7d2e6bd"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-8f5827206954678bed90f0d5998a4de7ae7ac4a0394e5e4c9a6d219d28c63cec",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-3858e7405b8c792bcd85e2e8c4355119fafd361721ad11be7a89e4ff331854f6",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-50389d8ef02b405b9481be7f4f74e079ee27eabe79b5b3287437021be728e5f7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-17c634d15c0bd4f5889d4d434037aeb3ed1256c7da061053af4d0fd83013befc",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9a6dc405d70ac0655dc5a547721e6c1997712e09956b011c423baed353535ddd",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-d8a84ed38c461fd26a124d7cfcacbad558ffce85c256514fa9951ddd05d56d4e"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-50389d8ef02b405b9481be7f4f74e079ee27eabe79b5b3287437021be728e5f7",
+        "start": 0,
+        "end": 638
+      },
+      {
+        "objectId": "sha256-17c634d15c0bd4f5889d4d434037aeb3ed1256c7da061053af4d0fd83013befc",
+        "start": 0,
+        "end": 374
+      },
+      {
+        "objectId": "sha256-9a6dc405d70ac0655dc5a547721e6c1997712e09956b011c423baed353535ddd",
+        "start": 0,
+        "end": 426
+      }
+    ]
+  }
+}

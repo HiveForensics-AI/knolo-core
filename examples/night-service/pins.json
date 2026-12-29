@@ -1,0 +1,10 @@
+{
+  "original": {
+    "sha256": "8f349bbe6780bec3840d186762aaaf1264e6d5cc8ccb32b143602281a08e42f4",
+    "stateRoot": "sha256-a1ee97a13f291c78c43961f260127c3b5495bbf3e71b8cc2cb3a8d36f54b921f"
+  },
+  "correction": {
+    "sha256": "393ae4d9e8b3cdf2e3b4af95523c47244dfb76442683a74ca612392d9a0949d8",
+    "stateRoot": "sha256-8f5827206954678bed90f0d5998a4de7ae7ac4a0394e5e4c9a6d219d28c63cec"
+  }
+}

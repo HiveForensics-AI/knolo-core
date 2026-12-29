@@ -1,0 +1,10 @@
+Nightlink Quay Depot | Service dates
+This synthetic UTC timetable covers service dates 20270205 and 20270206 only.
+Apply exceptions to the service date before converting times above 24 hours to a clock date.
+These are all base services in the fixture. A date exception can add an extra service.
+
+service_date,service_id
+20270205,FRIDAY
+20270205,LATE
+20270206,SATURDAY
+END service
