@@ -43,6 +43,12 @@ async function fixture() {
         ),
         meta: {},
       },
+      {
+        kind: 'chunk',
+        // Matching both the path and first line would outrank refunds.
+        bytes: encoder.encode('𠮷野\n𠮷野町'),
+        meta: { path: '𠮷野.md' },
+      },
     ],
   });
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
@@ -75,13 +81,50 @@ function redigest(receipt) {
   };
 }
 
-async function searchAndRead(root, service, query) {
-  const result = await service.search({ query }, caller);
+async function searchAndRead(root, service, query, limit) {
+  const result = await service.search({ query, limit }, caller);
   const receiptId = result.receipts[0].receiptId;
   const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-  return { receiptId, receiptPath, receipt };
+  return { hits: result.hits, receiptId, receiptPath, receipt };
 }
+
+test('search counts Unicode code points for unquoted terms', async () => {
+  const { root, service } = await fixture();
+  try {
+    const mixed = await searchAndRead(root, service, '𠮷野 OR refunds', 1);
+    assert.equal(mixed.hits.length, 1);
+    assert.match(mixed.hits[0].excerpt, /refunds/);
+    assert.equal(mixed.receipt.match, 'any');
+    assert.deepEqual(mixed.receipt.queryResult.plan.textQuery.terms, [
+      { text: 'refunds', phrase: false },
+    ]);
+    await service.verifyReceipt(mixed.receiptId);
+
+    const short = await searchAndRead(root, service, '𠮷野');
+    assert.equal(short.hits.length, 0);
+    assert.equal(short.receipt.match, 'none');
+    assert.deepEqual(short.receipt.queryResult.plan.textQuery.terms, []);
+    await service.verifyReceipt(short.receiptId);
+
+    for (const [query, term] of [
+      ['"𠮷野"', { text: '𠮷野', phrase: true }],
+      ['𠮷野町', { text: '𠮷野町', phrase: false }],
+    ]) {
+      const { hits, receipt, receiptId } = await searchAndRead(
+        root,
+        service,
+        query
+      );
+      assert.equal(hits.length, 1, query);
+      assert.equal(receipt.match, 'all', query);
+      assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [term]);
+      await service.verifyReceipt(receiptId);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
