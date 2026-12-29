@@ -36,12 +36,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version | sha256:hex>
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version | sha256:hex> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
-Verify checks that bundle against a local image file or a lockfile cache entry.
+Verify checks that bundle against a local image file or a cached image.
+Use sha256: followed by 64 lowercase hex digits to select a cached image without a lockfile.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -439,19 +440,25 @@ async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   ) {
     throw new Error('Receipt bundle pack reference does not match --pack.');
   }
+  if (resolved.byDigest && bundle?.pack?.byteSha256 !== resolved.sha256) {
+    throw new Error('Receipt bundle does not match the requested digest.');
+  }
   let bytes;
   try {
     bytes = await readImage(resolved.filePath);
   } catch (error) {
-    if (resolved.reference && error?.code === 'ENOENT') {
+    if (resolved.sha256 && error?.code === 'ENOENT') {
       throw new Error(
-        `Pack ${resolved.reference} is not in the local cache. Receipt ${action} does not contact a registry.`
+        `Pack ${spec} is not in the local cache. Receipt ${action} does not contact a registry.`
       );
     }
     throw error;
   }
   const sha256 = digest(bytes);
   if (resolved.sha256 && resolved.sha256 !== sha256) {
+    if (resolved.byDigest) {
+      throw new Error('Image bytes do not match the requested digest.');
+    }
     throw new Error('Image bytes do not match the lockfile pin.');
   }
   if (resolved.stateRoot) {
@@ -469,6 +476,13 @@ async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
 }
 
 async function resolvePack(spec, cwd, homeDir, action) {
+  if (spec.startsWith('sha256:')) {
+    const sha256 = spec.slice('sha256:'.length);
+    if (!HEX_64.test(sha256)) {
+      throw new Error('Expected sha256: followed by 64 lowercase hex digits.');
+    }
+    return { filePath: cachePath(homeDir, sha256), sha256, byDigest: true };
+  }
   const packMatch = PACK_REF.exec(spec);
   if (!packMatch) {
     return {
