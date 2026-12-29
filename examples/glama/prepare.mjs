@@ -12,7 +12,7 @@ const names = (await readdir(docsDir))
 const encoder = new TextEncoder();
 const objects = [];
 for (const name of names) {
-  const text = await readFile(path.join(docsDir, name), 'utf8');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path.join(docsDir, name)));
   objects.push({
     kind: 'chunk',
     bytes: encoder.encode(text),
