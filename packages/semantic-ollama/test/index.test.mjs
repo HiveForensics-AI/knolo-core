@@ -178,3 +178,41 @@ test('rejects malformed vectors and non-fallback modern errors', async () => {
     errorRestore();
   }
 });
+
+test('rejects malformed constructor options instead of failing per request', () => {
+  for (const timeoutMs of [0, -5, NaN, Infinity, 2 ** 31]) {
+    assert.throws(
+      () => new OllamaEmbeddingProvider({ timeoutMs }),
+      /timeoutMs must be a positive finite number/,
+      `timeoutMs=${timeoutMs}`
+    );
+  }
+  for (const endpoint of [
+    '',
+    '   ',
+    'not-a-url',
+    'file:///etc/passwd',
+    'http://user:secret@ollama:11434',
+    'http://ollama:11434?x=1',
+    'http://ollama:11434#frag',
+  ]) {
+    assert.throws(
+      () => new OllamaEmbeddingProvider({ endpoint }),
+      /endpoint must be a valid http\(s\) URL/,
+      `endpoint=${endpoint}`
+    );
+  }
+  for (const modelId of ['', '   ']) {
+    assert.throws(
+      () => new OllamaEmbeddingProvider({ modelId }),
+      /modelId must be a non-empty string/
+    );
+  }
+  // Trailing slashes and a reverse-proxy path prefix stay valid.
+  const provider = new OllamaEmbeddingProvider({
+    endpoint: 'http://ollama:11434/proxy///',
+    timeoutMs: 5_000,
+  });
+  assert.equal(provider.endpoint, 'http://ollama:11434/proxy');
+  assert.equal(provider.timeoutMs, 5_000);
+});
