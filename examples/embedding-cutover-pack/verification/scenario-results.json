@@ -1,0 +1,343 @@
+[
+  {
+    "name": "complete",
+    "status": "eligible-for-quality-gates",
+    "blockers": [],
+    "help": []
+  },
+  {
+    "name": "same-dimension-other-model",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "contract-identity",
+        "reason": "candidate incompatible vector doc-a"
+      }
+    ],
+    "help": [
+      {
+        "query": "contract identity gate",
+        "skill": "embedding-contract",
+        "objectId": "sha256-5adf9090c94a78ab6c2ada566bf52848f2ade11ac4196921f77971328789d36a",
+        "start": 0,
+        "end": 1164
+      }
+    ]
+  },
+  {
+    "name": "equal-count-missing-and-deleted",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate unexpected/deleted deleted-doc"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate missing doc-b"
+      }
+    ],
+    "help": [
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      }
+    ]
+  },
+  {
+    "name": "stale-version",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate stale doc-a"
+      }
+    ],
+    "help": [
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      }
+    ]
+  },
+  {
+    "name": "duplicate-record",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate duplicate doc-a"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate missing doc-b"
+      }
+    ],
+    "help": [
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      }
+    ]
+  },
+  {
+    "name": "unapplied-events",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate watermark disagrees with source barrier"
+      }
+    ],
+    "help": [
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      }
+    ]
+  },
+  {
+    "name": "cross-wired-shadow",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "atomic-routing",
+        "reason": "candidate route or encoder unavailable/mismatched"
+      }
+    ],
+    "help": [
+      {
+        "query": "atomic routing gate",
+        "skill": "shadow-routing",
+        "objectId": "sha256-4a7030430cfe57dd633a48a08609d4f7ed085575a94a3495d42aa36a2cb09f98",
+        "start": 0,
+        "end": 1005
+      }
+    ]
+  },
+  {
+    "name": "same-dimension-wrong-query-metric",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "contract-identity",
+        "reason": "candidate query/index contract mismatch"
+      }
+    ],
+    "help": [
+      {
+        "query": "contract identity gate",
+        "skill": "embedding-contract",
+        "objectId": "sha256-5adf9090c94a78ab6c2ada566bf52848f2ade11ac4196921f77971328789d36a",
+        "start": 0,
+        "end": 1164
+      }
+    ]
+  },
+  {
+    "name": "same-dimension-wrong-input-format",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "contract-identity",
+        "reason": "candidate query/index contract mismatch"
+      }
+    ],
+    "help": [
+      {
+        "query": "contract identity gate",
+        "skill": "embedding-contract",
+        "objectId": "sha256-5adf9090c94a78ab6c2ada566bf52848f2ade11ac4196921f77971328789d36a",
+        "start": 0,
+        "end": 1164
+      }
+    ]
+  },
+  {
+    "name": "stale-rollback",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "reversible-cutover",
+        "reason": "rollback watermark disagrees with source barrier"
+      },
+      {
+        "gate": "reversible-cutover",
+        "reason": "atomic rollback drill not evidenced"
+      }
+    ],
+    "help": [
+      {
+        "query": "reversible cutover gate",
+        "skill": "rollback-readiness",
+        "objectId": "sha256-b8dd2f25aaaed66e1eef6a504b542c50bb7531fb96e39db4cae0be788ee931d8",
+        "start": 0,
+        "end": 1014
+      }
+    ]
+  },
+  {
+    "name": "missing-old-encoder",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "reversible-cutover",
+        "reason": "rollback route or encoder unavailable/mismatched"
+      }
+    ],
+    "help": [
+      {
+        "query": "reversible cutover gate",
+        "skill": "rollback-readiness",
+        "objectId": "sha256-b8dd2f25aaaed66e1eef6a504b542c50bb7531fb96e39db4cae0be788ee931d8",
+        "start": 0,
+        "end": 1014
+      }
+    ]
+  },
+  {
+    "name": "shared-generation",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "atomic-routing",
+        "reason": "generations are not isolated or switch is not atomic"
+      }
+    ],
+    "help": [
+      {
+        "query": "atomic routing gate",
+        "skill": "shadow-routing",
+        "objectId": "sha256-4a7030430cfe57dd633a48a08609d4f7ed085575a94a3495d42aa36a2cb09f98",
+        "start": 0,
+        "end": 1005
+      }
+    ]
+  },
+  {
+    "name": "non-atomic-switch",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "atomic-routing",
+        "reason": "generations are not isolated or switch is not atomic"
+      }
+    ],
+    "help": [
+      {
+        "query": "atomic routing gate",
+        "skill": "shadow-routing",
+        "objectId": "sha256-4a7030430cfe57dd633a48a08609d4f7ed085575a94a3495d42aa36a2cb09f98",
+        "start": 0,
+        "end": 1005
+      }
+    ]
+  },
+  {
+    "name": "missing-candidate-evidence",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "atomic-routing",
+        "reason": "candidate route or encoder unavailable/mismatched"
+      },
+      {
+        "gate": "contract-identity",
+        "reason": "candidate query/index contract mismatch"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate watermark disagrees with source barrier"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate inventory missing"
+      }
+    ],
+    "help": [
+      {
+        "query": "atomic routing gate",
+        "skill": "shadow-routing",
+        "objectId": "sha256-4a7030430cfe57dd633a48a08609d4f7ed085575a94a3495d42aa36a2cb09f98",
+        "start": 0,
+        "end": 1005
+      },
+      {
+        "query": "contract identity gate",
+        "skill": "embedding-contract",
+        "objectId": "sha256-5adf9090c94a78ab6c2ada566bf52848f2ade11ac4196921f77971328789d36a",
+        "start": 0,
+        "end": 1164
+      },
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      }
+    ]
+  },
+  {
+    "name": "missing-source-evidence",
+    "status": "blocked",
+    "blockers": [
+      {
+        "gate": "inventory-barrier",
+        "reason": "missing source snapshot or barrier"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate watermark disagrees with source barrier"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate unexpected/deleted doc-a"
+      },
+      {
+        "gate": "inventory-barrier",
+        "reason": "candidate unexpected/deleted doc-b"
+      },
+      {
+        "gate": "reversible-cutover",
+        "reason": "rollback watermark disagrees with source barrier"
+      },
+      {
+        "gate": "reversible-cutover",
+        "reason": "rollback unexpected/deleted doc-a"
+      },
+      {
+        "gate": "reversible-cutover",
+        "reason": "rollback unexpected/deleted doc-b"
+      }
+    ],
+    "help": [
+      {
+        "query": "inventory barrier gate",
+        "skill": "backfill-reconciliation",
+        "objectId": "sha256-9a37efcbc7523ac9c60322e291204ad2a8ca49e0eeaf10fcc3f6c51b31909ab6",
+        "start": 0,
+        "end": 1087
+      },
+      {
+        "query": "reversible cutover gate",
+        "skill": "rollback-readiness",
+        "objectId": "sha256-b8dd2f25aaaed66e1eef6a504b542c50bb7531fb96e39db4cae0be788ee931d8",
+        "start": 0,
+        "end": 1014
+      }
+    ]
+  }
+]
