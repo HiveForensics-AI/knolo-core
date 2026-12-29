@@ -1103,6 +1103,24 @@ exit 0
 
   writeFileSync(
     configPath,
+    JSON.stringify({
+      grokHome: '~/cash$$',
+      scopes: { skills: { roots: ['${GROK_HOME}/skills'] } },
+    })
+  );
+  const literal = [];
+  await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    dir: path.join(home, 'cash$$', 'skills'),
+    env: { HOME: home, PATH: bin, KNOLO_BOX_LOG: log },
+    print() {},
+    printError: (line) => literal.push(line),
+  });
+  assert.deepEqual(literal, []);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 3);
+
+  writeFileSync(
+    configPath,
     `${JSON.stringify({
       scopes: { skills: { roots: ['~/.knolo/skills'] } },
     })}\n`

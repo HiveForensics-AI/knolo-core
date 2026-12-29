@@ -2417,6 +2417,37 @@ test('tolerant init names the scanned root when no skill folder exists', async (
   }
 });
 
+test('Box keeps dollar signs in the Grok home when expanding roots and output', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const [dir, text] of [
+    ['cash$$', 'Blue timetable'],
+    ['cash$', 'Red timetable'],
+  ]) {
+    const notes = path.join(home, dir, 'notes');
+    await mkdir(notes, { recursive: true });
+    await writeFile(path.join(notes, 'route.md'), text);
+  }
+  const configPath = path.join(home, 'box.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      grokHome: '~/cash$$',
+      output: '${GROK_HOME}/public',
+      scopes: { files: { roots: ['$GROK_HOME/notes'] } },
+    })
+  );
+  const config = await loadBoxConfig(configPath, {}, home);
+  await buildBox(config);
+  const text = await indexedText(config.output);
+  assert.match(text, /Blue timetable/);
+  assert.doesNotMatch(text, /Red timetable/);
+  assert.equal(config.output, path.join(home, 'cash$$', 'public'));
+  assert.deepEqual(config.scopes.files.roots, [
+    path.join(home, 'cash$$', 'notes'),
+  ]);
+});
+
 for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
   test(`init merge preserves implicit source roots with ${placeholder}`, async () => {
     const home = await tempHome();
