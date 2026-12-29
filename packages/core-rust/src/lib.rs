@@ -279,11 +279,10 @@ fn parse_lexicon(json: &str) -> Result<HashMap<String, u32>, KnoloError> {
     let s = compact(json);
     let mut i = 0usize;
     while let Some(start) = s[i..].find("[\"") {
-        let abs = i + start + 2;
+        let abs = i + start + 1;
         let rest = &s[abs..];
-        let end = rest.find('"').ok_or_else(|| KnoloError::InvalidPack("lexicon key".into()))?;
-        let key = rest[..end].to_string();
-        let rest2 = &rest[end + 1..];
+        let (key, consumed) = scan_json_string(rest).ok_or_else(|| KnoloError::InvalidPack("lexicon key".into()))?;
+        let rest2 = &rest[consumed..];
         let comma = rest2.find(',').ok_or_else(|| KnoloError::InvalidPack("lexicon comma".into()))?;
         let rest3 = &rest2[comma + 1..];
         let mut n = String::new();
@@ -297,7 +296,7 @@ fn parse_lexicon(json: &str) -> Result<HashMap<String, u32>, KnoloError> {
         if !n.is_empty() {
             map.insert(key, n.parse::<u32>().map_err(|_| KnoloError::InvalidPack("lexicon tid".into()))?);
         }
-        i = abs + end + 1;
+        i = abs + consumed;
     }
     Ok(map)
 }
@@ -306,17 +305,15 @@ fn parse_blocks(json: &str) -> Result<ParsedBlocks, KnoloError> {
     let s = compact(json);
     if s.starts_with("[\"") {
         let mut texts = Vec::new();
-        let mut i = 2usize;
+        let mut i = 1usize;
         while i < s.len() {
-            if let Some(end) = s[i..].find('"') {
-                let piece = &s[i..i + end];
-                texts.push(unescape(piece));
-                i += end + 1;
-                if let Some(next) = s[i..].find('"') {
-                    i += next + 1;
-                } else {
-                    break;
-                }
+            let Some((piece, consumed)) = scan_json_string(&s[i..]) else {
+                break;
+            };
+            texts.push(piece);
+            i += consumed;
+            if let Some(next) = s[i..].find('"') {
+                i += next;
             } else {
                 break;
             }
@@ -381,16 +378,34 @@ fn split_top_level_objects(s: &str) -> Result<Vec<String>, KnoloError> {
 fn parse_string_or_null(obj: &str, key: &str) -> Option<String> {
     let needle = format!("\"{}\":", key);
     let idx = obj.find(&needle)? + needle.len();
-    let tail = &obj[idx..];
+    let tail = obj[idx..].trim_start();
     if tail.starts_with("null") {
         return None;
     }
-    if !tail.starts_with('"') {
+    scan_json_string(tail).map(|(value, _)| value)
+}
+
+/// Scan one JSON string starting at its opening quote.
+/// Returns the unescaped value and the bytes consumed, including both quotes.
+/// A naive `find('"')` stops at an escaped quote, so track the escape state.
+fn scan_json_string(text: &str) -> Option<(String, usize)> {
+    let mut chars = text.char_indices();
+    if chars.next()?.1 != '"' {
         return None;
     }
-    let rest = &tail[1..];
-    let end = rest.find('"')?;
-    Some(unescape(&rest[..end]))
+    let mut escaped = false;
+    for (position, ch) in chars {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '"' => return Some((unescape(&text[1..position]), position + 1)),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_u32_field(json: &str, key: &str) -> Result<u32, KnoloError> {
