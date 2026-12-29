@@ -1,10 +1,44 @@
 import { digest } from './canonicalize.js';
-import { FRONTIERS, type EvidenceBinding, type Frontier, type Graph, type Image } from './types.js';
+import {
+  FRONTIERS,
+  type EvidenceBinding,
+  type Frontier,
+  type Graph,
+  type Image,
+} from './types.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROOT = /^sha256-[0-9a-f]{64}$/;
 
-function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+function isValidDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [
+    31,
+    leap ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+  return day <= daysInMonth[month - 1];
+}
+
+function onlyKeys(
+  value: Record<string, unknown>,
+  allowed: readonly string[]
+): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
@@ -25,7 +59,8 @@ export function prepareImage(input: unknown): PreparedImage | null {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
     const row = item as Record<string, unknown>;
     if (!onlyKeys(row, ['id', 'text'])) return null;
-    if (typeof row.id !== 'string' || row.id.length === 0 || seen.has(row.id)) return null;
+    if (typeof row.id !== 'string' || row.id.length === 0 || seen.has(row.id))
+      return null;
     if (typeof row.text !== 'string') return null;
     seen.add(row.id);
     evidence.push({ id: row.id, text: row.text });
@@ -43,14 +78,47 @@ function sortId<T extends { id: string }>(rows: T[]): T[] {
 export function prepareGraph(input: unknown): Graph | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const raw = input as Record<string, unknown>;
-  if (!onlyKeys(raw, ['version', 'knowledgeRoot', 'provenance', 'nodes', 'relations', 'bindings'])) return null;
-  if (raw.version !== 1 || typeof raw.knowledgeRoot !== 'string' || !ROOT.test(raw.knowledgeRoot)) return null;
-  if (!raw.provenance || typeof raw.provenance !== 'object' || Array.isArray(raw.provenance)) return null;
+  if (
+    !onlyKeys(raw, [
+      'version',
+      'knowledgeRoot',
+      'provenance',
+      'nodes',
+      'relations',
+      'bindings',
+    ])
+  )
+    return null;
+  if (
+    raw.version !== 1 ||
+    typeof raw.knowledgeRoot !== 'string' ||
+    !ROOT.test(raw.knowledgeRoot)
+  )
+    return null;
+  if (
+    !raw.provenance ||
+    typeof raw.provenance !== 'object' ||
+    Array.isArray(raw.provenance)
+  )
+    return null;
   const provenanceRaw = raw.provenance as Record<string, unknown>;
   if (!onlyKeys(provenanceRaw, ['producer', 'note'])) return null;
-  if (typeof provenanceRaw.producer !== 'string' || provenanceRaw.producer.length === 0) return null;
-  if (provenanceRaw.note !== undefined && typeof provenanceRaw.note !== 'string') return null;
-  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.relations) || !Array.isArray(raw.bindings)) return null;
+  if (
+    typeof provenanceRaw.producer !== 'string' ||
+    provenanceRaw.producer.length === 0
+  )
+    return null;
+  if (
+    provenanceRaw.note !== undefined &&
+    typeof provenanceRaw.note !== 'string'
+  )
+    return null;
+  if (
+    !Array.isArray(raw.nodes) ||
+    !Array.isArray(raw.relations) ||
+    !Array.isArray(raw.bindings)
+  )
+    return null;
 
   const nodes: { id: string }[] = [];
   const nodeIds = new Set<string>();
@@ -59,7 +127,8 @@ export function prepareGraph(input: unknown): Graph | null {
     const row = item as Record<string, unknown>;
     if (!onlyKeys(row, ['id'])) return null;
     const id = row.id;
-    if (typeof id !== 'string' || id.length === 0 || nodeIds.has(id)) return null;
+    if (typeof id !== 'string' || id.length === 0 || nodeIds.has(id))
+      return null;
     nodeIds.add(id);
     nodes.push({ id });
   }
@@ -70,12 +139,23 @@ export function prepareGraph(input: unknown): Graph | null {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
     const row = item as Record<string, unknown>;
     if (!onlyKeys(row, ['id', 'from', 'relation', 'to'])) return null;
-    if (typeof row.id !== 'string' || row.id.length === 0 || relationIds.has(row.id)) return null;
+    if (
+      typeof row.id !== 'string' ||
+      row.id.length === 0 ||
+      relationIds.has(row.id)
+    )
+      return null;
     if (typeof row.from !== 'string' || !nodeIds.has(row.from)) return null;
     if (typeof row.to !== 'string' || !nodeIds.has(row.to)) return null;
-    if (typeof row.relation !== 'string' || row.relation.length === 0) return null;
+    if (typeof row.relation !== 'string' || row.relation.length === 0)
+      return null;
     relationIds.add(row.id);
-    relations.push({ id: row.id, from: row.from, relation: row.relation, to: row.to });
+    relations.push({
+      id: row.id,
+      from: row.from,
+      relation: row.relation,
+      to: row.to,
+    });
   }
 
   const bindings: EvidenceBinding[] = [];
@@ -99,18 +179,46 @@ export function prepareGraph(input: unknown): Graph | null {
   };
 }
 
-function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<string>): EvidenceBinding | null {
+function normalizeBinding(
+  item: unknown,
+  nodeIds: Set<string>,
+  bindingIds: Set<string>
+): EvidenceBinding | null {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const row = item as Record<string, unknown>;
-  if (!onlyKeys(row, ['id', 'nodeId', 'evidenceId', 'requirements', 'authority', 'unauthorized', 'validFrom', 'validUntil', 'provenance'])) return null;
-  if (typeof row.id !== 'string' || row.id.length === 0 || bindingIds.has(row.id)) return null;
+  if (
+    !onlyKeys(row, [
+      'id',
+      'nodeId',
+      'evidenceId',
+      'requirements',
+      'authority',
+      'unauthorized',
+      'validFrom',
+      'validUntil',
+      'provenance',
+    ])
+  )
+    return null;
+  if (
+    typeof row.id !== 'string' ||
+    row.id.length === 0 ||
+    bindingIds.has(row.id)
+  )
+    return null;
   if (typeof row.nodeId !== 'string' || !nodeIds.has(row.nodeId)) return null;
-  if (typeof row.evidenceId !== 'string' || row.evidenceId.length === 0) return null;
+  if (typeof row.evidenceId !== 'string' || row.evidenceId.length === 0)
+    return null;
   if (!Array.isArray(row.requirements)) return null;
   const requirements: string[] = [];
   const seenReq = new Set<string>();
   for (const requirement of row.requirements) {
-    if (typeof requirement !== 'string' || requirement.length === 0 || seenReq.has(requirement)) return null;
+    if (
+      typeof requirement !== 'string' ||
+      requirement.length === 0 ||
+      seenReq.has(requirement)
+    )
+      return null;
     seenReq.add(requirement);
     requirements.push(requirement);
   }
@@ -122,7 +230,11 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
     requirements,
   };
   if (row.authority !== undefined) {
-    if (typeof row.authority !== 'number' || !Number.isInteger(row.authority)) return null;
+    if (
+      typeof row.authority !== 'number' ||
+      !Number.isSafeInteger(row.authority)
+    )
+      return null;
     binding.authority = row.authority;
   }
   if (row.unauthorized !== undefined) {
@@ -130,29 +242,38 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
     if (row.unauthorized === true) binding.unauthorized = true;
   }
   if (row.validFrom !== undefined) {
-    if (typeof row.validFrom !== 'string' || !DATE.test(row.validFrom)) return null;
+    if (typeof row.validFrom !== 'string' || !isValidDate(row.validFrom))
+      return null;
     binding.validFrom = row.validFrom;
   }
   if (row.validUntil !== undefined) {
-    if (typeof row.validUntil !== 'string' || !DATE.test(row.validUntil)) return null;
+    if (typeof row.validUntil !== 'string' || !isValidDate(row.validUntil))
+      return null;
     binding.validUntil = row.validUntil;
   }
   if (row.provenance !== undefined) {
-    if (typeof row.provenance !== 'string' || row.provenance.length === 0) return null;
+    if (typeof row.provenance !== 'string' || row.provenance.length === 0)
+      return null;
     binding.provenance = row.provenance;
   }
   return binding;
 }
 
 export function isFrontier(value: unknown): value is Frontier {
-  return typeof value === 'string' && (FRONTIERS as readonly string[]).includes(value);
+  return (
+    typeof value === 'string' &&
+    (FRONTIERS as readonly string[]).includes(value)
+  );
 }
 
 export function semanticRootOf(graph: Graph): string {
   return digest({ knowledgeRoot: graph.knowledgeRoot, graph });
 }
 
-export function unresolvedEvidence(graph: Graph, texts: Map<string, string>): boolean {
+export function unresolvedEvidence(
+  graph: Graph,
+  texts: Map<string, string>
+): boolean {
   for (const binding of graph.bindings) {
     if (!texts.has(binding.evidenceId)) return true;
   }
