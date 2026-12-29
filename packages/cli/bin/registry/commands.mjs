@@ -1387,18 +1387,25 @@ async function stageArtifactCopy(sourcePath, outputPath, cwd) {
 }
 
 async function commitStagedFiles(entries) {
-  const targets = new Set();
-  const records = entries.map((entry) => {
-    if (targets.has(entry.targetPath))
-      throw new Error(`Install paths must be unique: ${entry.targetPath}`);
-    targets.add(entry.targetPath);
-    return {
-      ...entry,
-      backupPath: `${entry.targetPath}.backup-${process.pid}-${randomUUID()}`,
-      hadOriginal: false,
-      committed: false,
-    };
-  });
+  const targets = [];
+  for (const { targetPath, tempPath } of entries) {
+    // Each staged sibling has a unique suffix, so the filesystem can resolve aliases even before the targets exist.
+    const suffix = tempPath.slice(targetPath.length);
+    for (const other of targets) {
+      if (other === targetPath || (await pathExists(other + suffix))) {
+        throw new Error(
+          `Install paths must be unique: ${targetPath} and ${other}`
+        );
+      }
+    }
+    targets.push(targetPath);
+  }
+  const records = entries.map((entry) => ({
+    ...entry,
+    backupPath: `${entry.targetPath}.backup-${process.pid}-${randomUUID()}`,
+    hadOriginal: false,
+    committed: false,
+  }));
 
   try {
     for (const record of records) {
