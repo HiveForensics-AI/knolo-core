@@ -1,0 +1,12 @@
+{
+  "name": "knolo-dexto-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --test smoke.mjs"
+  },
+  "dependencies": {
+    "@dexto/core": "1.25.4",
+    "@knolo/mcp": "0.2.7"
+  }
+}

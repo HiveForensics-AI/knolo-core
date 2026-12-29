@@ -121,6 +121,9 @@ operational guides for Knolo.
   `@knolo/openai-agents` tools. Knolo does not call a model. A search returns
   a query receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/openai-agents@0.1.3` is published. `@knolo/openai-agents@0.1.0` does not include the KITE host tools.
+- [Dexto](../examples/dexto/README.md) — two local Knolo servers share the
+  same tool names. Bind calls to a Dexto connection and check each search
+  hit against its own receipt.
 - [Strands Agents SDK](integrations/strands-agents.md) — TypeScript and Python
   smokes that call published `@knolo/mcp@0.2.7` over stdio through Strands
   `McpClient` / `MCPClient`. Knolo does not call a model. A search returns a
