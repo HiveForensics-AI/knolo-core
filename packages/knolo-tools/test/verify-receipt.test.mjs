@@ -104,6 +104,40 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('skipping partial search records a replayable all-terms miss', async () => {
+  const { root, service } = await fixture();
+  try {
+    const query = '"enterprise refunds" payroll';
+    const result = await service.search({ query, allowPartial: false }, caller);
+    assert.deepEqual(result.hits, []);
+    const [summary] = result.receipts;
+    assert.equal(summary.match, 'none');
+    const file = path.join(root, 'audit', `${summary.receiptId}.json`);
+    const receipt = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(receipt.queryResult.plan.textQuery.mode, 'all');
+    assert.equal(receipt.hitCount, 0);
+    await service.verifyReceipt(summary.receiptId);
+
+    for (const [request, match, count] of [
+      [{ query }, 'partial', 2],
+      [{ query, allowPartial: true }, 'partial', 2],
+      [{ query: 'enterprise OR payroll', allowPartial: false }, 'any', 2],
+      [{ query: 'the of', allowPartial: false }, 'none', 0],
+    ]) {
+      const { hits, receipts } = await service.search(request, caller);
+      assert.equal(hits.length, count);
+      assert.equal(receipts[0].match, match);
+      await service.verifyReceipt(receipts[0].receiptId);
+    }
+    await assert.rejects(
+      service.search({ query, allowPartial: 'false' }, caller),
+      { code: 'QUERY_INVALID' }
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {

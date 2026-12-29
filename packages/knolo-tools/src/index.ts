@@ -164,6 +164,8 @@ export type KnoloSearchRequest = {
   query: string;
   imageIds?: string[];
   limit?: number;
+  /** Set false to skip implicit partial matches. Explicit OR still works. */
+  allowPartial?: boolean;
 };
 
 export type KnoloSearchHit = {
@@ -420,6 +422,13 @@ export class KnoloOpenClawService {
   ): Promise<KnoloSearchResult> {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
+    const allowPartial = request.allowPartial ?? true;
+    if (typeof allowPartial !== 'boolean') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'allowPartial must be a boolean.'
+      );
+    }
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
@@ -436,6 +445,7 @@ export class KnoloOpenClawService {
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
+        allowPartial &&
         plan.textQuery?.mode === 'all' &&
         plan.textQuery.terms.length > 0 &&
         queryResult.hits.length === 0

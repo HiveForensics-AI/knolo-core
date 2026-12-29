@@ -1816,6 +1816,72 @@ test('knolo_search ignores sentence punctuation around unquoted terms', async ()
   }
 });
 
+test('knolo_search can skip partial hits on each image', async () => {
+  const { config, root } = await fixture();
+  const other = await fixture({
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('Monthly refunds.'), meta: {} },
+    ],
+  });
+  config.mounts.push({ ...other.config.mounts[0], id: 'monthly' });
+  const { client, service } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const search = tools.find((tool) => tool.name === 'knolo_search');
+    assert.ok(search.inputSchema.properties.allowPartial);
+    const query = 'monthly refunds';
+    const result = await call(client, 'knolo_search', {
+      query,
+      allowPartial: false,
+    });
+    assert.notEqual(result.isError, true);
+    const { hits, receipts } = result.structuredContent;
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].imageId, 'monthly');
+    assert.deepEqual(
+      receipts.map((r) => [r.imageId, r.match]),
+      [
+        ['support-policy', 'none'],
+        ['monthly', 'all'],
+      ]
+    );
+    for (const { receiptId } of receipts) {
+      await service.verifyReceipt(receiptId);
+    }
+
+    const defaults = await call(client, 'knolo_search', {
+      query,
+      allowPartial: null,
+    });
+    assert.equal(defaults.structuredContent.hits.length, 3);
+    assert.equal(defaults.structuredContent.receipts[0].match, 'partial');
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(other.root, { recursive: true, force: true });
+  }
+});
+
+test('knolo_search rejects partial hits from an older service', async () => {
+  const { config, root } = await fixture();
+  const { client, service } = await connected(config);
+  try {
+    const search = service.search.bind(service);
+    service.search = (request, ...args) =>
+      search({ ...request, allowPartial: undefined }, ...args);
+    const result = await call(client, 'knolo_search', {
+      query: 'monthly refunds',
+      allowPartial: false,
+    });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^QUERY_INVALID: Update @knolo\/tools/);
+    assert.equal(result.structuredContent, undefined);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('receipts record hit count, duration, and the startup caller', async () => {
   const { config, root } = await fixture();
   const { client, service } = await connected(config);
