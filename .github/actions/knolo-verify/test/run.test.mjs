@@ -908,6 +908,60 @@ test('an empty selection fails closed', () => {
   }
 });
 
+test('wildcard pack expansion and ..-prefixed workspace filenames work cleanly', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-glob-'));
+  try {
+    mkdirSync(path.join(dir, 'packs'), { recursive: true });
+    writeFileSync(path.join(dir, 'packs', 'alpha.knolo'), 'a');
+    writeFileSync(path.join(dir, 'packs', 'beta.knolo'), 'b');
+    const dotdotName = '..notes.knolo';
+    writeFileSync(path.join(dir, dotdotName), 'base');
+
+    git(dir, ['init']);
+    git(dir, ['config', 'user.email', 'test@example.com']);
+    git(dir, ['config', 'user.name', 'Test']);
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'init']);
+
+    const fake = path.join(dir, 'fake-knolo.mjs');
+    writeFileSync(
+      fake,
+      `const args = process.argv.slice(2);
+if (args[0] === 'verify') {
+  console.log(JSON.stringify({ verified: true, stateRoot: 'sha256-${'0'.repeat(64)}' }));
+} else if (args[0] === 'diff') {
+  console.log(JSON.stringify({ equal: true, a: { packDigest: 'sha256-${'0'.repeat(64)}' } }));
+} else {
+  process.exit(1);
+}
+`
+    );
+
+    const globResult = runRunner(dir, { packs: 'packs/*.knolo' }, fake);
+    assert.equal(globResult.status, 0, JSON.stringify(globResult.results));
+    assert.deepEqual(
+      globResult.results.map((row) => row.artifact),
+      ['packs/alpha.knolo', 'packs/beta.knolo']
+    );
+
+    const dotdotResult = runRunner(
+      dir,
+      { packs: dotdotName, 'diff-base': 'HEAD' },
+      fake
+    );
+    assert.equal(dotdotResult.status, 0, JSON.stringify(dotdotResult.results));
+    assert.deepEqual(
+      dotdotResult.results.map((row) => [row.check, row.artifact, row.status]),
+      [
+        ['pack verify', dotdotName, 'pass'],
+        ['pack diff', dotdotName, 'pass'],
+      ]
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function spawnRunner(workspace, temp, inputs) {
   const summary = path.join(temp, `summary-${inputs.packs}.md`);
   const output = path.join(temp, `output-${inputs.packs}.txt`);
