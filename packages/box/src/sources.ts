@@ -438,7 +438,12 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
           const raw = await readFile(chatFile.realPath, 'utf8');
           let turn = 0;
           let keptBytes = 0;
-          for (const line of raw.split('\n')) {
+          let offset = 0;
+          while (offset < raw.length && keptBytes < SESSION_BYTE_CAP) {
+            const newline = raw.indexOf('\n', offset);
+            const end = newline < 0 ? raw.length : newline;
+            const line = raw.slice(offset, end);
+            offset = end + 1;
             if (!line.trim()) continue;
             let row: { type?: unknown; content?: unknown };
             try {

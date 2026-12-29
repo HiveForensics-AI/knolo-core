@@ -2927,6 +2927,33 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
+test('transcripts keep the last unterminated turn and stop parsing at the exact session cap', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const session = path.join(home, 'sessions', 'example');
+  await mkdir(session, { recursive: true });
+  await writeFile(path.join(session, 'summary.json'), '{}');
+  const chat = path.join(session, 'chat_history.jsonl');
+  const row = (content) => JSON.stringify({ type: 'user', content });
+  const full = Array.from({ length: 8 }, (_, i) =>
+    row(sized(`turn-${i}`, 8192))
+  ).join('\r\n');
+  const input = { scope: 'transcripts', roots: [session], grokHome: home };
+  await writeFile(chat, `${full}\n`);
+  const expected = await box.digestScopeSources(input);
+  assert.ok(expected.sourceDigest);
+  await writeFile(chat, `\ninvalid\r\n${full}`);
+  assert.deepEqual(await box.digestScopeSources(input), expected);
+
+  const tail = row('beyond the session limit');
+  await writeFile(chat, `${full}\n${tail}\n`);
+  const parse = t.mock.method(JSON, 'parse');
+  assert.deepEqual(await box.digestScopeSources(input), expected);
+  const parsed = parse.mock.calls.map((call) => call.arguments[0]);
+  assert.ok(parsed.includes(row(sized('turn-7', 8192))));
+  assert.ok(!parsed.includes(tail));
+});
+
 test('overlapping transcript roots and a symlinked summary index a session once', async () => {
   const home = await tempHome();
   try {
