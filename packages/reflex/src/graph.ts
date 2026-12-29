@@ -145,6 +145,15 @@ export function validateReflexLogicalGraphV1(
   }
 
   const requires = new Map<string, string[]>();
+  const conflictPeers = new Map<string, Set<string>>();
+  const addConflictPeer = (left: string, right: string): void => {
+    let leftPeers = conflictPeers.get(left);
+    if (!leftPeers) {
+      leftPeers = new Set<string>();
+      conflictPeers.set(left, leftPeers);
+    }
+    leftPeers.add(right);
+  };
   const resolveAtomRelation = (
     owner: ReflexAtomV1,
     relation: string
@@ -182,11 +191,14 @@ export function validateReflexLogicalGraphV1(
         );
       }
       conflictSet.add(targetId);
+      addConflictPeer(atomId, targetId);
+      addConflictPeer(targetId, atomId);
     }
     requires.set(atomId, dependencies);
   }
   const visiting = new Set<string>();
   const visited = new Set<string>();
+  const postOrder: string[] = [];
   for (const startId of atoms.keys()) {
     if (visited.has(startId)) continue;
     const stack: Array<{ id: string; nextIndex: number }> = [
@@ -209,9 +221,18 @@ export function validateReflexLogicalGraphV1(
       } else {
         visiting.delete(frame.id);
         visited.add(frame.id);
+        postOrder.push(frame.id);
         stack.pop();
       }
     }
+  }
+  if (conflictPeers.size > 0) {
+    assertConsistentDependencyClosures(
+      atoms,
+      requires,
+      conflictPeers,
+      postOrder
+    );
   }
 
   const bundleKeys = new Set<string>();
@@ -266,6 +287,58 @@ export function validateReflexLogicalGraphV1(
         throw err;
       }
       throw new Error('Reflex projection bytes must be valid UTF-8.');
+    }
+  }
+}
+
+function assertConsistentDependencyClosures(
+  atoms: Map<string, ReflexAtomV1>,
+  requires: Map<string, string[]>,
+  conflictPeers: Map<string, Set<string>>,
+  postOrder: string[]
+): void {
+  const bitOf = new Map<string, bigint>();
+  const bitToIndex = new Map<bigint, number>();
+  const conflictIds: string[] = [];
+  for (const atomId of conflictPeers.keys()) {
+    const bit = 1n << BigInt(conflictIds.length);
+    bitOf.set(atomId, bit);
+    bitToIndex.set(bit, conflictIds.length);
+    conflictIds.push(atomId);
+  }
+  const conflictMasks = conflictIds.map((atomId) => {
+    let mask = 0n;
+    for (const peerId of conflictPeers.get(atomId) ?? []) {
+      mask |= bitOf.get(peerId) ?? 0n;
+    }
+    return mask;
+  });
+  const closureMasks = new Map<string, bigint>();
+  for (const atomId of postOrder) {
+    let accMask = bitOf.get(atomId) ?? 0n;
+    for (const depId of requires.get(atomId) ?? []) {
+      const depMask = closureMasks.get(depId) ?? 0n;
+      if (depMask === 0n) continue;
+      if (accMask === 0n) {
+        accMask = depMask;
+        continue;
+      }
+      let remaining = depMask & ~accMask;
+      while (remaining !== 0n) {
+        const lsb = remaining & -remaining;
+        remaining ^= lsb;
+        const idx = bitToIndex.get(lsb);
+        if (idx !== undefined && (conflictMasks[idx] & accMask) !== 0n) {
+          const atom = atoms.get(atomId);
+          throw new Error(
+            `Reflex atom dependency closure contains conflicting atoms: ${atom?.key ?? atomId}`
+          );
+        }
+      }
+      accMask |= depMask;
+    }
+    if (accMask !== 0n) {
+      closureMasks.set(atomId, accMask);
     }
   }
 }
