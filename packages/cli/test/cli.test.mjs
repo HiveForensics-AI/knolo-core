@@ -2809,6 +2809,66 @@ test('inspect and verify recognize V5 images without mounting them as V4 packs',
   assert.equal(verified.format, 'v5-knowledge-image');
 });
 
+test('build, explain, and direct mode accept UTF-8 BOM JSON files', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-bom-'));
+  runCli(['init'], cwd);
+
+  // Windows editors and PowerShell write knolo.config.json with a BOM.
+  const configPath = path.join(cwd, 'knolo.config.json');
+  writeFileSync(configPath, `\uFEFF${readFileSync(configPath, 'utf8')}`);
+  const output = runCli(['build'], cwd);
+  assert.match(output, /indexed 1 files/);
+  assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+
+  runCli(['query', 'hello', '--receipt', './receipt.json', '--json'], cwd);
+  const receiptPath = path.join(cwd, 'receipt.json');
+  writeFileSync(receiptPath, `\uFEFF${readFileSync(receiptPath, 'utf8')}`);
+  const explained = runCli(
+    ['explain', './receipt.json', '--pack', './dist/knowledge.knolo'],
+    cwd
+  );
+  assert.match(explained, /"verified": true/);
+
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    `\uFEFF${JSON.stringify([
+      { id: 'a', namespace: 'mobile', text: 'hello world' },
+    ])}`
+  );
+  writeFileSync(
+    path.join(cwd, 'embeddings.json'),
+    `\uFEFF${JSON.stringify([[1, 0, 0]])}`
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'agents', 'mobile-support.json'),
+    `\uFEFF${JSON.stringify({
+      id: 'mobile.support',
+      version: 1,
+      name: 'Mobile Support Agent',
+      description: 'Answers mobile support questions.',
+      systemPrompt: { format: 'markdown', template: 'You are support.' },
+      retrievalDefaults: { namespace: ['mobile'], topK: 5 },
+      toolPolicy: { mode: 'allow', tools: ['search_docs'] },
+    })}`
+  );
+  const direct = runCli(
+    [
+      'docs.json',
+      'direct.knolo',
+      '--agents',
+      './agents',
+      '--embeddings',
+      'embeddings.json',
+      '--model-id',
+      'test-model',
+    ],
+    cwd
+  );
+  assert.match(direct, /wrote direct\.knolo/);
+});
+
+
 test('v5 compress and decompress are explicit and report byte statistics', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-'));
   const core = await import(
