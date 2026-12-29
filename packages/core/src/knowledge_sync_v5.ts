@@ -158,7 +158,13 @@ function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Ui
   return mountKnowledgeImageV5(input);
 }
 
-function sameStrings(left: string[], right: string[]): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
+function sameStrings(left: unknown[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (!Object.prototype.hasOwnProperty.call(left, index) || left[index] !== right[index]) return false;
+  }
+  return true;
+}
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
 function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'stateRoot' in input && 'objects' in input; }
 function isValidDigest(value: unknown): value is Digest { return typeof value === 'string' && SHA256_DIGEST.test(value); }

@@ -92,17 +92,42 @@ export async function startKnoloMcpCli(
       `agentId ${opened.config.agentId} is not listed in any mount's agents array.`
     );
   }
-  serveStdio(() => opened.createServer());
+  serveStdio(() => opened.createServer(), {
+    onerror: (error) => {
+      console.error(`knolo-mcp: ${formatStartupFailure(error)}`);
+    },
+  });
   console.error('knolo-mcp: serving stdio');
 }
 
+function formatStartupFailure(error: unknown): string {
+  try {
+    if (error instanceof KnoloPluginError) {
+      const code = error.code;
+      const message = error.message;
+      if (
+        typeof code === 'string' &&
+        code.trim().length > 0 &&
+        typeof message === 'string'
+      ) {
+        return `${code}: ${message}`;
+      }
+      return 'IMAGE_UNAVAILABLE: Knolo startup failed.';
+    }
+    if (
+      error instanceof Error &&
+      typeof error.message === 'string' &&
+      error.message.trim().length > 0
+    ) {
+      return error.message;
+    }
+  } catch {
+    return 'IMAGE_UNAVAILABLE: Knolo startup failed.';
+  }
+  return 'unknown error';
+}
+
 export function reportKnoloMcpFailure(error: unknown): never {
-  const message =
-    error instanceof KnoloPluginError
-      ? `${error.code}: ${error.message}`
-      : error instanceof Error
-        ? error.message
-        : 'unknown error';
-  console.error(`knolo-mcp: ${message}`);
+  console.error(`knolo-mcp: ${formatStartupFailure(error)}`);
   process.exit(1);
 }

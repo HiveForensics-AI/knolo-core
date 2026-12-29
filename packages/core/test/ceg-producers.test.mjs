@@ -54,6 +54,33 @@ test('domain packs preserve support, opposition, qualification, time, authority,
   }
 });
 
+test('exact phrases skip excluded lines before counting matches', () => {
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'excluded-cap',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{
+      id: 'record.v1', autoAccept: true, concept: 'record', maxMatches: 1,
+      kind: 'phrase', pattern: 'payment', excludePattern: 'draft',
+    }],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const run = (text) => runRuleProducer({
+    pack: interpreted.pack,
+    image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+  });
+  const result = run('draft payment\ndraft payment\npayment due');
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.run.observations.map((item) => item.span), [{ start: 28, end: 35 }]);
+  const overflow = run('draft payment\ndraft payment\npayment due\npayment late');
+  assert.equal(overflow.ok, false);
+  assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
+});
+
 test('an exact rule over its match cap fails the run instead of truncating', () => {
   const pack = (count) => interpretDomainPack({
     format: 'ceg-domain-1',
@@ -93,6 +120,33 @@ test('metadataExists matches a present key even when its value is empty', () => 
   const ran = runRuleProducer({ pack: interpreted.pack, image: image.bytes });
   assert.equal(ran.ok, true);
   assert.equal(ran.run.observations.length, 1);
+});
+
+test('section match limits require the target heading', () => {
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'section-cap',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{
+      id: 'record.v1', autoAccept: true, concept: 'record', maxMatches: 1,
+      kind: 'section', pattern: 'Step', targetPattern: 'Procedure',
+    }],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const run = (text) => runRuleProducer({
+    pack: interpreted.pack,
+    image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+  });
+  const result = run('# Step\n# Step');
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.deepEqual(result.run.observations, []);
+  const overflow = run('# Step\n# Step\n# Procedure');
+  assert.equal(overflow.ok, false);
+  assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
 test('rule order, metadata key order, and cache hits stay byte-identical', () => {
@@ -217,6 +271,49 @@ test('regex packs reject catastrophic patterns and do not execute them', () => {
   assert.equal(rejected.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_INVALID'), true);
 });
 
+test('a regex date rule captures its date like an exact one', () => {
+  const run = (text, dateRule) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'regex-date',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'tenant', kind: 'record' }, { name: 'termination', kind: 'record' }],
+      relations: ['permits'],
+      rules: [
+        {
+          id: 'termination.v1', kind: 'phrase', pattern: 'may terminate', autoAccept: true,
+          relation: { from: 'tenant', type: 'permits', to: 'termination' },
+          binding: { concept: 'termination', requirements: ['right'] },
+        },
+        { id: 'start.v1', kind: 'date', dateField: 'validFrom', ...dateRule },
+      ],
+      planTemplates: {},
+    });
+    assert.equal(interpreted.ok, true, JSON.stringify(interpreted.diagnostics));
+    const result = runRuleProducer({
+      pack: interpreted.pack,
+      image: imageFrom('ceg-producers', [{ source: 'lease.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    return {
+      validFrom: result.run.fragment.bindings[0].validFrom,
+      excerpts: result.run.observations.filter((item) => item.ruleId === 'start.v1').map((item) => item.excerpt),
+      codes: result.run.diagnostics.map((item) => item.code),
+    };
+  };
+  const text = 'The tenant may terminate. This lease is effective on 2026-02-01 and is reviewed on 2027-02-01.';
+  const expected = { validFrom: '2026-02-01', excerpts: ['effective on 2026-02-01'], codes: [] };
+  assert.deepEqual(run(text, { pattern: 'effective on' }), expected);
+  assert.deepEqual(run(text, { pattern: 'effective (?:on|from)', patternMode: 'regex' }), expected);
+  assert.deepEqual(run(text, { pattern: 'effective on \\d{4}-\\d{2}-\\d{2}', patternMode: 'regex' }), expected);
+  assert.deepEqual(run('The tenant may terminate. This lease is effective on signature.', { pattern: 'effective on', patternMode: 'regex' }), {
+    validFrom: undefined,
+    excerpts: [],
+    codes: ['CEG_PRODUCER_INCOMPLETE_REFERENCE'],
+  });
+});
+
 test('frozen domain pack roots stay put when policyClass is optional', () => {
   const frozen = {
     contracts: 'sha256-f691628a70e0a28b6ddec59b7803c5326f7a17deddeb3c67af39516c382e4d07',
@@ -231,6 +328,36 @@ test('frozen domain pack roots stay put when policyClass is optional', () => {
     const loaded = domain(id);
     assert.equal(authoring.domainPackRoot(loaded.pack), root, id);
   }
+});
+
+test('clause match limits count only the requested heading', () => {
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'clause-cap',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{
+      id: 'record.v1', autoAccept: true, concept: 'record', maxMatches: 1,
+      kind: 'clause', pattern: 'party-modal-verb', headingContext: 'Payment',
+    }],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const run = (text) => runRuleProducer({
+    pack: interpreted.pack,
+    image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+  });
+  const result = run('# Delivery\nThe vendor shall ship goods.\n# Payment\nThe buyer shall pay fees.');
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.deepEqual(result.run.observations.map((item) => item.excerpt), ['The buyer shall pay fees.']);
+  const empty = run('# Delivery\nThe vendor shall ship goods.\nThe vendor shall ship parts.\n# Payment');
+  assert.equal(empty.ok, true, JSON.stringify(empty.diagnostics));
+  assert.deepEqual(empty.run.observations, []);
+  const overflow = run('# Payment\nThe buyer shall pay fees.\nThe buyer shall pay taxes.');
+  assert.equal(overflow.ok, false);
+  assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
 test('policy class keeps review and observation matches out of committed source', () => {
