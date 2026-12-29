@@ -29,7 +29,7 @@
   },
   "scripts": {
     "build": "node -e \"console.log('llamaindex adapter uses source exports')\"",
-    "test": "node --test test/llamaindex.test.mjs && tsc --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2022 test/types.mts"
+    "test": "npm run build --workspace @knolo/core && node --test test/llamaindex.test.mjs && tsc --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2022 test/types.mts"
   },
   "dependencies": {
     "@knolo/core": "^6.0.0"
