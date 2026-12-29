@@ -3498,3 +3498,30 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('hub credentials load with a UTF-8 BOM', async (t) => {
+  const { loadCredentials, saveCredentials } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/credentials.mjs'))
+      .href
+  );
+  const homeDir = mkdtempSync(
+    path.join(tmpdir(), 'knolo-cli-bom-credentials-')
+  );
+  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: path.join(homeDir, '.config') };
+  const token = 'kno_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+  await saveCredentials({ registry: 'https://hub.example.test', token, env });
+  const credentialsPath = path.join(
+    homeDir,
+    '.config',
+    'knolo',
+    'credentials.json'
+  );
+  writeFileSync(
+    credentialsPath,
+    `\uFEFF${readFileSync(credentialsPath, 'utf8')}`
+  );
+  const loaded = await loadCredentials({ env });
+  assert.equal(loaded.registry, 'https://hub.example.test');
+  assert.equal(loaded.token, token);
+});

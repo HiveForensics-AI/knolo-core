@@ -49,7 +49,7 @@ export async function loadCredentials({ env = process.env, homeDir = homedir() }
 
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('Invalid JSON in knolo credentials.');
   }

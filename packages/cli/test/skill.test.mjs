@@ -1391,3 +1391,30 @@ test('runSkillCli rejects unknown options, cross-subcommand flags, and extra pos
     await assert.rejects(() => runSkillCli(args), pattern);
   }
 });
+
+test('skill install accepts UTF-8 BOM in pack manifest and policy JSON', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const packDir = path.join(root, 'pack');
+  const policyPath = path.join(packDir, 'policy.json');
+  const bomPolicy = Buffer.from(`\uFEFF${readFileSync(policyPath, 'utf8')}`);
+  writeFileSync(policyPath, bomPolicy);
+  const manifestPath = path.join(packDir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.policySha256 = createHash('sha256').update(bomPolicy).digest('hex');
+  writeFileSync(manifestPath, `\uFEFF${JSON.stringify(manifest, null, 2)}\n`);
+  await installSkill(undefined, {
+    pack: packDir,
+    dir: path.join(root, 'installed'),
+    env: { HOME: path.join(root, 'home'), PATH: '' },
+    print() {},
+    printError() {},
+  });
+  assert.equal(
+    existsSync(path.join(root, 'installed', 'refund-policy', 'manifest.json')),
+    true
+  );
+});

@@ -397,7 +397,9 @@ async function evalCommand(imageArg, flags) {
     failUnmet: true,
   });
   const fixtures = JSON.parse(
-    (await readUserFile(flags.fixtures, MAX_FILE_BYTES)).toString('utf8')
+    (await readUserFile(flags.fixtures, MAX_FILE_BYTES))
+      .toString('utf8')
+      .replace(/^\uFEFF/, '')
   );
   const result = scoreFixtures(inspected, fixtures);
   const body = {
@@ -421,10 +423,14 @@ async function evalCommand(imageArg, flags) {
 export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   const files = await listPackFiles(dir);
   const consentFile = JSON.parse(
-    (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
+    (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES))
+      .toString('utf8')
+      .replace(/^\uFEFF/, '')
   );
   const profile = JSON.parse(
-    (await readFile(path.join(dir, 'persona.json'))).toString('utf8')
+    (await readFile(path.join(dir, 'persona.json')))
+      .toString('utf8')
+      .replace(/^\uFEFF/, '')
   );
   if (!profile || typeof profile.name !== 'string' || !NAME.test(profile.name)) {
     throw new Error(
