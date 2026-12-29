@@ -172,12 +172,33 @@ async function calibrate(args) {
 function normalizeInput(input) {
   return {
     ...input,
-    sources: (input.sources ?? []).map((source) => ({
-      ...source,
-      bytes: source.bytes
-        ? Uint8Array.from(Buffer.from(source.bytes, 'base64'))
-        : new TextEncoder().encode(source.text ?? ''),
-    })),
+    sources: (input.sources ?? []).map((source) => {
+      if (!source.bytes) {
+        return {
+          ...source,
+          bytes: new TextEncoder().encode(source.text ?? ''),
+        };
+      }
+      if (
+        typeof source.bytes !== 'string' ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(source.bytes) ||
+        (source.bytes.endsWith('=') && source.bytes.length % 4 !== 0)
+      ) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
+      const stripped = source.bytes.replace(/=+$/, '');
+      if (stripped.length % 4 === 1) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
+      const decoded = Buffer.from(source.bytes, 'base64');
+      if (decoded.toString('base64').replace(/=+$/, '') !== stripped) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
+      return {
+        ...source,
+        bytes: Uint8Array.from(decoded),
+      };
+    }),
   };
 }
 
