@@ -1,0 +1,6 @@
+# Optional packages for live AutoGen (0.7.5) MCP sessions.
+# The offline smoke test (python examples/autogen/smoke.py) runs with Python
+# 3.10+ stdlib, workspace packages/core-python, and workspace packages/mcp.
+autogen-agentchat==0.7.5
+autogen-ext[mcp]==0.7.5
+mcp==1.29.0
