@@ -201,20 +201,19 @@ async function readRegularFileBoundedNoFollow(
       throw onNotFile();
     }
     if (info.size > maxBytes) throw onTooLarge();
+    const scratchSize = Math.min(READ_CHUNK_BYTES, maxBytes + 1);
+    const scratch = new Uint8Array(scratchSize);
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
-      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
-      const chunk = Buffer.allocUnsafe(want);
-      const { bytesRead } = await handle.read(chunk, 0, want, null);
+      const want = Math.min(scratchSize, maxBytes - total + 1);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > maxBytes) throw onTooLarge();
-      chunks.push(
-        bytesRead === want
-          ? new Uint8Array(chunk.buffer, chunk.byteOffset, bytesRead)
-          : new Uint8Array(chunk.subarray(0, bytesRead))
-      );
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
     }
     const out = new Uint8Array(total);
     let offset = 0;

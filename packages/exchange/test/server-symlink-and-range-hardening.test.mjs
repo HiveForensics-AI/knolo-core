@@ -398,3 +398,129 @@ test('W8-BUG-01: server refuses symlinked TLS PEMs and symlinked blobs on POST /
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('W8-BUG-01: multi-chunk blob and TLS cert reads copy each chunk into an owned Uint8Array without corruption', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-w8-server-chunks-'));
+  let server;
+  try {
+    const tls = await createTlsAndKeys(root);
+    const store = path.join(root, 'store');
+    const homeDir = path.join(root, 'home');
+    mkdirSync(path.join(store, 'blobs'), { recursive: true });
+    mkdirSync(path.join(store, 'offers'), { recursive: true });
+    mkdirSync(homeDir, { recursive: true });
+
+    // Multi-chunk TLS cert PEM (> 135 KiB, spanning 3 64 KiB reads) with the
+    // server certificate in chunk 0 followed by trailing PEM comments.
+    const certPemText = (await import('node:fs')).readFileSync(
+      tls.cert,
+      'utf8'
+    );
+    const paddingLine = `# ${'p'.repeat(1020)}\n`;
+    const multiChunkCertPath = path.join(root, 'multi-chunk-tls.crt');
+    writeFileSync(
+      multiChunkCertPath,
+      certPemText + paddingLine.repeat(140),
+      'utf8'
+    );
+
+    const cfgPath = path.join(root, 'exchange.json');
+    const makeCfg = (principal) => ({
+      identity: {
+        principal,
+        keyId: `${principal}-1`,
+        privateKeyPath: tls.pems[principal],
+        keyringPath: tls.keyring,
+      },
+      listen: '127.0.0.1:0',
+      tls: { cert: multiChunkCertPath, key: tls.key, ca: tls.cert },
+      store,
+      peers: {},
+      policy: {
+        adopt: 'deny',
+        receive: {
+          senders: ['agent-b'],
+          kinds: ['knowledge-image'],
+          namespaces: ['default'],
+          maxBytes: 1024 * 1024,
+        },
+      },
+    });
+    writeFileSync(cfgPath, JSON.stringify(makeCfg('agent-a')));
+    const config = loadExchangeConfig(cfgPath);
+    server = await startExchangeServer(config, { homeDir, now: () => NOW });
+
+    // Multi-chunk blob: 140,000 bytes (> 2 * 65,536 -> 3 full/partial reads)
+    // with distinct byte values per chunk so any buffer reuse corrupts chunk 0/1.
+    const blobBytes = new Uint8Array(140_000);
+    for (let i = 0; i < blobBytes.length; i += 1) {
+      const chunkIdx = Math.floor(i / 65_536);
+      blobBytes[i] = ((chunkIdx + 1) * 53 + (i % 251)) & 0xff;
+    }
+    const sha256 = createHash('sha256').update(blobBytes).digest('hex');
+    writeFileSync(blobPath(store, sha256), blobBytes);
+
+    const senderIdentity = await loadExchangeIdentity(config);
+    const offer = await signKnowledgeExchangeOfferWithEd25519(
+      createKnowledgeExchangeOfferV1({
+        sender: 'agent-a',
+        recipient: 'agent-b',
+        artifactKind: 'knowledge-image',
+        sha256,
+        sizeBytes: blobBytes.length,
+        stateRoot: `sha256-${'22'.repeat(32)}`,
+        algorithm: 'Ed25519',
+        keyId: 'agent-a-1',
+        keyringRoot: KEYRING_ROOT,
+        nonce: new Uint8Array(16).fill(3),
+        issuedAt: NOW,
+        expiresAt: NOW + 60_000,
+      }),
+      senderIdentity.privateKey,
+      globalThis.crypto
+    );
+    const offerWire = encodeKnowledgeExchangeOfferV1(offer);
+
+    // 1) POST /v1/offers exercises assertBlob multi-chunk reader + sha256 check.
+    const postRes = await httpsJson(`${server.url}/v1/offers`, {
+      method: 'POST',
+      body: offerWire,
+      headers: { 'content-type': 'application/cbor' },
+      caPath: tls.cert,
+    });
+    assert.equal(postRes.status, 201);
+
+    // 2) GET /v1/blobs/:sha256 exercises sendBlob multi-chunk reader end-to-end.
+    const bCfgPath = path.join(root, 'agent-b.json');
+    writeFileSync(bCfgPath, JSON.stringify(makeCfg('agent-b')));
+    const bIdentity = await loadExchangeIdentity(loadExchangeConfig(bCfgPath));
+    const decision = await signKnowledgeExchangeDecisionWithEd25519(
+      createKnowledgeExchangeDecisionV1({
+        offer,
+        decision: 'accept',
+        algorithm: 'Ed25519',
+        keyId: 'agent-b-1',
+        keyringRoot: KEYRING_ROOT,
+        nonce: new Uint8Array(16).fill(4),
+        issuedAt: NOW,
+        expiresAt: NOW + 30_000,
+      }),
+      bIdentity.privateKey,
+      globalThis.crypto
+    );
+    const decisionHeader = Buffer.from(
+      encodeKnowledgeExchangeDecisionV1(decision)
+    ).toString('base64url');
+    const getRes = await httpsJson(`${server.url}/v1/blobs/${sha256}`, {
+      method: 'GET',
+      headers: { 'knolo-decision': decisionHeader },
+      caPath: tls.cert,
+    });
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.body.length, blobBytes.length);
+    assert.deepEqual(getRes.body, blobBytes);
+  } finally {
+    if (server) await server.close().catch(() => {});
+    rmSync(root, { recursive: true, force: true });
+  }
+});
