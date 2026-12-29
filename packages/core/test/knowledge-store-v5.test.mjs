@@ -45,6 +45,19 @@ test('V5 transaction rollback releases the single writer slot', () => {
   next.rollback();
 });
 
+test('V5 store snapshots stay detached when initialized from a Node Buffer', () => {
+  const original = genesis();
+  const input = Buffer.from(original.bytes);
+  const store = new KnowledgeImageStoreV5(input);
+  const snapshot = store.snapshot();
+  snapshot.bytes[0] ^= 0xff;
+  assert.equal(store.snapshot().stateRoot, original.stateRoot);
+  assert.equal(input[0], original.bytes[0]);
+
+  input.fill(0);
+  assert.deepEqual(store.snapshot().bytes, original.bytes);
+});
+
 test('V5 store snapshots are detached from internal state', () => {
   const store = new KnowledgeImageStoreV5(genesis());
   const snapshot = store.snapshot();
