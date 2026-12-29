@@ -208,7 +208,8 @@ function collectLiteral(name, value, visit) {
 function collect(name, value, visit) {
   let entries;
   try {
-    entries = lines(value).flatMap(expandPattern);
+    // Overlapping patterns share a check, but never deduplicate across checks.
+    entries = new Set(lines(value).flatMap(expandPattern));
   } catch (error) {
     rows.push(failed(name, name, error));
     return;
