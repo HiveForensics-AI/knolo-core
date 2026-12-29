@@ -228,3 +228,40 @@ test('verifyReceipt rejects mismatched receiptId, forged version, non-string que
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('verifyReceipt binds returned entries to the authorized hits', async () => {
+  const { root, service } = await fixture();
+  try {
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise OR payroll'
+    );
+    assert.equal(receipt.returned.length, 2);
+    await service.verifyReceipt(receiptId);
+
+    // Each entry below names an authorized object with an in-range span,
+    // so per-entry checks alone accepted all of them before this binding.
+    const forged = [
+      [],
+      [receipt.returned[0]],
+      [receipt.returned[0], receipt.returned[0]],
+      [...receipt.returned, receipt.returned[0]],
+      [...receipt.returned].reverse(),
+      receipt.returned.map((entry) => ({ ...entry, start: 3, end: 3 })),
+    ];
+    for (const returned of forged) {
+      await writeFile(
+        receiptPath,
+        JSON.stringify(redigest({ ...receipt, returned }))
+      );
+      await assert.rejects(
+        service.verifyReceipt(receiptId),
+        (error) =>
+          error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

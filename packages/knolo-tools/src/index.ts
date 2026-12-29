@@ -792,7 +792,18 @@ export class KnoloOpenClawService {
         'Knolo receipt returned entries are invalid.'
       );
     }
-    for (const entry of receipt.returned) {
+    // Search writes one `returned` entry per authorized hit, in hit
+    // order. Checking each entry in isolation would let a receipt claim
+    // evidence was returned for fewer hits than authorized, repeat one
+    // hit in place of another, or reorder them, while still verifying.
+    if (receipt.returned.length !== authorization.allowedHits.length) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt returned entries do not match the authorized hits.'
+      );
+    }
+    for (let index = 0; index < receipt.returned.length; index += 1) {
+      const entry = receipt.returned[index];
       if (
         !entry ||
         typeof entry !== 'object' ||
@@ -805,14 +816,10 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      if (
-        !authorization.allowedHits.some(
-          (hit) => hit.objectId === entry.objectId
-        )
-      ) {
+      if (entry.objectId !== authorization.allowedHits[index].objectId) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
-          'Knolo receipt returned an unauthorized object.'
+          'Knolo receipt returned entries do not match the authorized hits.'
         );
       }
       const object = mount.image.objects.find(
@@ -821,7 +828,7 @@ export class KnoloOpenClawService {
       if (
         !object ||
         entry.start < 0 ||
-        entry.end < entry.start ||
+        entry.end <= entry.start ||
         entry.end > object.bytes.length
       ) {
         throw new KnoloPluginError(
