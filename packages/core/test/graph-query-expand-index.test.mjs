@@ -70,3 +70,32 @@ test('expandQueryWithGraph scales linearly on large claim graphs without O(V) no
     'nonexistent_token'
   );
 });
+
+test('expandQueryWithGraph still visits the first label when exact matches fill the candidate limit', () => {
+  // maxExtraTerms 1 allows 4 candidates, and bravo..echo already use all of them.
+  const labelToId = {
+    bravo: 'n2',
+    charlie: 'n3',
+    delta: 'n4',
+    echo: 'n5',
+    alphabet: 'n1',
+  };
+  const nodes = [
+    ...Object.entries(labelToId).map(([label, id]) => ({ id, label })),
+    { id: 'n9', label: 'zulu' },
+  ];
+  const edges = [{ id: 'e1', from: 'n1', p: 'is', to: 'n9', evidence: [0] }];
+  const pack = {
+    claimGraph: {
+      version: 1,
+      nodes,
+      edges,
+      index: { labelToId, out: { n1: ['e1'] } },
+    },
+  };
+  const query = 'alpha bravo charlie delta echo';
+  assert.equal(
+    expandQueryWithGraph(pack, query, { maxExtraTerms: 1 }),
+    `${query} zulu`
+  );
+});

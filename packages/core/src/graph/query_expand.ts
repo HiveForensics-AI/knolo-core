@@ -47,8 +47,19 @@ export function expandQueryWithGraph(
       const nodeId = rawLabelToId[token];
       if (typeof nodeId === 'string') candidateNodeIds.add(nodeId);
     }
-    if (candidateNodeIds.size < candidateLimit) {
-      const sortedTokens = [...qSet].sort(compareCodeUnits);
+    const sortedTokens = [...qSet].sort(compareCodeUnits);
+    if (candidateNodeIds.size >= candidateLimit) {
+      // Exact matches alone filled the limit. The prefix scan still visits the
+      // first label in code-unit order before it stops, so keep that candidate.
+      let firstLabel: string | undefined;
+      for (const labelNorm of Object.keys(rawLabelToId)) {
+        if (typeof rawLabelToId[labelNorm] !== 'string') continue;
+        if (firstLabel === undefined || labelNorm < firstLabel)
+          firstLabel = labelNorm;
+      }
+      if (firstLabel !== undefined && firstLabel.startsWith(sortedTokens[0]))
+        candidateNodeIds.add(rawLabelToId[firstLabel]);
+    } else {
       const tokenBuckets: [string, string][][] = sortedTokens.map(() => []);
       for (const labelNorm of Object.keys(rawLabelToId)) {
         const nodeId = rawLabelToId[labelNorm];
