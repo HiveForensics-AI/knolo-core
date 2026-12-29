@@ -32,6 +32,49 @@ def server_args() -> list[str]:
     return list(parsed)
 
 
+
+def _resolve_command_and_args(config: Path) -> tuple[str, list[str]]:
+    config_path = Path(config)
+    if not config_path.is_absolute():
+        raise ValueError("KNOLO_MCP_CONFIG must be an absolute path.")
+    command = os.environ.get("KNOLO_MCP_COMMAND", "npx").strip()
+    if not command:
+        raise ValueError("KNOLO_MCP_COMMAND must be a non-empty string.")
+    args = server_args()
+    config_text = str(config_path)
+    updated: list[str] = []
+    config_count = 0
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--config":
+            if (
+                index + 1 >= len(args)
+                or not args[index + 1].strip()
+                or args[index + 1].startswith("-")
+            ):
+                raise ValueError("KNOLO_MCP_ARGS --config is missing a path.")
+            config_count += 1
+            if config_count > 1:
+                raise ValueError("KNOLO_MCP_ARGS must not repeat --config.")
+            updated.extend(["--config", config_text])
+            index += 2
+        elif arg.startswith("--config="):
+            if not arg[len("--config="):].strip():
+                raise ValueError("KNOLO_MCP_ARGS --config is missing a path.")
+            config_count += 1
+            if config_count > 1:
+                raise ValueError("KNOLO_MCP_ARGS must not repeat --config.")
+            updated.extend(["--config", config_text])
+            index += 1
+        else:
+            updated.append(arg)
+            index += 1
+    if config_count == 0:
+        updated.extend(["--config", config_text])
+    return command, updated
+
+
 def knolo_command(config: Path) -> list[str]:
-    command = os.environ.get("KNOLO_MCP_COMMAND", "npx")
-    return [command, *server_args(), "--config", str(config)]
+    command, args = _resolve_command_and_args(config)
+    return [command, *args]
