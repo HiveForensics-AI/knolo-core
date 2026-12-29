@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -16,6 +16,7 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const MAX_CONFIG_BYTES = 1024 * 1024;
 
 const identifierSchema = z
   .string()
@@ -208,8 +209,22 @@ export async function loadKnoloOpenAIAgentsConfigFile(
   }
   let raw: Buffer;
   try {
+    const info = await stat(filePath);
+    if (info.size > MAX_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo config exceeds the maximum size limit (${MAX_CONFIG_BYTES} bytes).`
+      );
+    }
     raw = await readFile(filePath);
+    if (raw.byteLength > MAX_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo config exceeds the maximum size limit (${MAX_CONFIG_BYTES} bytes).`
+      );
+    }
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo config: ${
