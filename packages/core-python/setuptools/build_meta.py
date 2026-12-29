@@ -206,7 +206,7 @@ def _iter_sdist_paths() -> Iterable[Path]:
         "dist",
     }
     for path in ROOT.rglob("*"):
-        if any(part in skip_dirs for part in path.parts):
+        if any(part in skip_dirs for part in path.relative_to(ROOT).parts):
             continue
         if path.is_dir():
             continue

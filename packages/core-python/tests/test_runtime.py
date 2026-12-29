@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import struct
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -117,6 +118,25 @@ def _pyproject_version() -> str:
         if key == "version":
             return value.strip("\"'")
     raise AssertionError("pyproject.toml [project] has no version")
+
+
+@pytest.mark.parametrize("parent", ["dist", "env", "checkout"])
+def test_sdist_filters_only_paths_inside_project(tmp_path, monkeypatch, parent):
+    backend = _load_build_backend()
+    root = tmp_path / parent / "core-python"
+    monkeypatch.setattr(backend, "ROOT", root)
+    included = {"README.md", "pyproject.toml", "setuptools/build_meta.py", "src/knolo/runtime.py"}
+    excluded = {"dist/old.tar.gz", "src/knolo/__pycache__/runtime.pyc", ".venv/bin/python"}
+    for name in included | excluded:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture", encoding="utf-8")
+
+    output = tmp_path / "artifacts"
+    archive = backend.build_sdist(output)
+    with tarfile.open(output / archive, "r:gz") as sdist:
+        prefix = f"knolo-{__version__}/"
+        assert set(sdist.getnames()) == {prefix + name for name in included | {"PKG-INFO"}}
 
 
 def test_non_editable_wheel_uses_top_level_package_paths(tmp_path):
