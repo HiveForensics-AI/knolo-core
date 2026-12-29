@@ -68,8 +68,10 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 
 `--pack` is an image file, or `publisher/slug@version` resolved through
 `knolo.lock.json` and the local cache. A missing cache entry stops. Verify
-does not call the registry. The image bytes must match `pack.byteSha256`, and
-the mounted `stateRoot` must match the pin.
+does not call the registry. The image bytes must match `pack.byteSha256`.
+For a cached reference, `verify` and `cite` check the lockfile's byte pin
+and compare its optional `stateRoot` with the root returned by bundle
+verification before printing a result or writing a citation.
 
 ## Redaction
 
