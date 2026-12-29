@@ -36,6 +36,7 @@ import {
   parseCegSource,
 } from '@knolo/core/kar/authoring';
 import { KnoloPluginError } from '@knolo/tools';
+import { mcpCliEnv } from './mcp-cli-env.mjs';
 
 let networkCalls = 0;
 function rejectNetwork() {
@@ -598,7 +599,12 @@ test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
   assert.notEqual(failed.code, 0);
   assert.match(failed.stderr, /IMAGE_INVALID/);
 
-  const missing = await runUntilExit([binPath]);
+  const fromEnv = await runUntilExit([binPath], mcpCliEnv(configPath));
+  assert.equal(fromEnv.stdout, '');
+  assert.equal(fromEnv.code, 0, fromEnv.stderr);
+  assert.match(fromEnv.stderr, /knolo-mcp: serving stdio/);
+
+  const missing = await runUntilExit([binPath], mcpCliEnv());
   assert.equal(missing.stdout, '');
   assert.notEqual(missing.code, 0);
   assert.match(missing.stderr, /QUERY_INVALID/);
@@ -1908,8 +1914,9 @@ async function waitFor(read, predicate) {
   throw new Error('timed out waiting for an MCP response');
 }
 
-function runUntilExit(args) {
+function runUntilExit(args, env = process.env) {
   const child = spawn(process.execPath, args, {
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   child.stdin.end();
@@ -1928,7 +1935,7 @@ function runUntilExit(args) {
       child.kill();
       reject(new Error(`timed out\n${stderr}`));
     }, 8000);
-    child.on('exit', (code) => {
+    child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { mcpCliEnv } from './mcp-cli-env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const demoDir = path.join(repoRoot, 'examples/glama');
@@ -22,6 +23,7 @@ function run(args, options = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, {
       cwd: options.cwd ?? repoRoot,
+      env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -34,10 +36,11 @@ function run(args, options = {}) {
     child.stderr.on('data', (chunk) => {
       stderr += chunk;
     });
-    child.on('exit', (code) => {
+    child.on('close', (code) => {
       resolve({ code, stdout, stderr, child });
     });
     if (options.send) options.send(child);
+    else child.stdin.end();
   });
 }
 
@@ -144,7 +147,7 @@ test('the Glama start command lists the four read-only tools', async () => {
 });
 
 test('a start with no config still fails closed', async () => {
-  const missing = await run([binPath]);
+  const missing = await run([binPath], { env: mcpCliEnv() });
   assert.equal(missing.stdout, '');
   assert.notEqual(missing.code, 0);
   assert.match(missing.stderr, /QUERY_INVALID/);
