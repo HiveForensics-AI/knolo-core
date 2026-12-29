@@ -1,3 +1,4 @@
+import { withPlanReason } from './plan_problem.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -406,6 +407,10 @@ function compareUtf8Text(left: string, right: string): number {
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
+  withPlanReason(plan, () => checkPlan(plan));
+}
+
+function checkPlan(plan: KnowledgeQueryPlanV1): void {
   if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
     throw new Error('Malformed V5 query plan.');
   // A caller can pass a plan object directly, so check what the EQL parser would have checked.
@@ -638,18 +643,17 @@ function wholeWordCount(haystack: string, term: string): number {
   while (from <= haystack.length - needle.length) {
     const index = haystack.indexOf(needle, from);
     if (index < 0) break;
-    const before = index === 0 ? '' : (haystack[index - 1] ?? '');
+    // indexOf returns UTF-16 offsets. A neighboring letter can occupy two
+    // code units, so test only the code point touching each edge. A combining
+    // mark belongs to the letter before it, so it is part of the word too.
     const afterIndex = index + needle.length;
-    const after =
-      afterIndex >= haystack.length ? '' : (haystack[afterIndex] ?? '');
-    if (!isLetter(before) && !isLetter(after)) count += 1;
+    const before = haystack.slice(Math.max(0, index - 2), index);
+    const after = haystack.slice(afterIndex, afterIndex + 2);
+    if (!/(?:\p{L}|\p{M})$/u.test(before) && !/^(?:\p{L}|\p{M})/u.test(after))
+      count += 1;
     from = index + 1;
   }
   return count;
-}
-
-function isLetter(char: string): boolean {
-  return char !== '' && /\p{L}/u.test(char);
 }
 
 function createJoinResolver(
@@ -711,7 +715,7 @@ function compareScalars(left: FieldKey, right: FieldKey): number {
   }
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
-  return scalarKey(left).localeCompare(scalarKey(right));
+  return compareUtf8Text(scalarKey(left), scalarKey(right));
 }
 
 function isScalar(value: unknown): value is KnowledgeQueryScalarV1 | bigint {

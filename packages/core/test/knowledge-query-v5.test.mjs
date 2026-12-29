@@ -594,6 +594,44 @@ test('textQuery matches whole words and leaves EQL substring search in id order'
   assert.equal(replay.resultRoot, whole.resultRoot);
 });
 
+function matchingTexts(texts, plan) {
+  const image = createKnowledgeImageV5({
+    objects: texts.map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const result = queryKnowledgeImageV5(image, plan);
+  verifyKnowledgeQueryResultV5(image, result);
+  return result.hits.map((hit) => {
+    const object = image.objects.find((object) => object.id === hit.objectId);
+    return new TextDecoder().decode(object.bytes);
+  });
+}
+
+test('textQuery checks the full Unicode letter on either side of a word', () => {
+  const texts = [
+    '𠮷野家本店',
+    '野家本店𠮷',
+    '吉野家本店',
+    '野家本店吉',
+    '📍野家本店📍',
+    'x.野家本店.y',
+  ];
+  const hits = matchingTexts(texts, textPlan(['野家本店']));
+  assert.deepEqual(hits.sort(), ['x.野家本店.y', '📍野家本店📍']);
+  const substring = matchingTexts(texts, 'FROM chunk SEARCH "野家本店"');
+  assert.equal(substring.length, texts.length);
+});
+
+test('embedded phrases beside supplementary letters do not boost title rank', () => {
+  const body = 'annual refund𝑠 and annual refund𝑠\nannual refund';
+  const title = 'annual refund';
+  const plan = { ...textPlan([{ text: title, phrase: true }]), limit: 1 };
+  assert.deepEqual(matchingTexts([body, title], plan), [title]);
+});
+
 test('textQuery treats digits and underscores as word boundaries', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -723,4 +761,52 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   );
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
+});
+
+test('limited grouped queries preserve mixed-scalar ordering and Unicode word boundaries', () => {
+  const encoder = new TextEncoder();
+  const rows = [
+    [-2n, 'probe', 'missing'],
+    [-1n, 'probe', 'guide'],
+    [0n, 'probe\u0301', 'guide'],
+    [1n, '\u{10400}probe', 'guide'],
+    [2n, 'probe\u{10400}', 'guide'],
+    [10n, 'probe', 'guide'],
+    [false, 'probe', 'guide'],
+    [true, 'probe', 'guide'],
+    [null, 'probe', 'guide'],
+    ['\uE000', 'probe', 'guide'],
+    ['\u{10000}', 'probe', 'guide'],
+    [undefined, 'probe', 'guide'],
+  ];
+  const image = createKnowledgeImageV5({
+    objects: [
+      ...rows.map(([rank, body, ref]) => ({
+        kind: 'chunk',
+        bytes: encoder.encode(body),
+        meta: rank === undefined ? { ref } : { rank, ref },
+      })),
+      { kind: 'source', bytes: new Uint8Array(), meta: { ref: 'GUIDE' } },
+    ],
+  });
+  const objects = new Map(image.objects.map((object) => [object.id, object]));
+  const ascending = [-1n, 10n, false, true, null, '\uE000', '\u{10000}'];
+  for (const direction of ['asc', 'desc']) {
+    const present = direction === 'asc' ? ascending : [...ascending].reverse();
+    const expected = [...present, undefined];
+    for (const limit of [1, 3, expected.length]) {
+      const plan = {
+        ...parseKnowledgeQueryV5(
+          `FROM chunk JOIN source ON meta.ref = meta.ref ORDER BY meta.rank ${direction} LIMIT ${limit}`
+        ),
+        textQuery: textPlan(['probe']).textQuery,
+      };
+      const result = queryKnowledgeImageV5(image, plan);
+      assert.deepEqual(
+        result.hits.map((hit) => objects.get(hit.objectId).meta.rank),
+        expected.slice(0, limit)
+      );
+      verifyKnowledgeQueryResultV5(image, result);
+    }
+  }
 });
