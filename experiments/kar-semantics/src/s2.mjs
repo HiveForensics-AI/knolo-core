@@ -138,8 +138,14 @@ function loadCache(file) {
   if (!file || !existsSync(file)) return map;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line) continue;
-    const row = JSON.parse(line);
-    map.set(row.key, row.value);
+    try {
+      const row = JSON.parse(line);
+      if (row && typeof row === 'object' && typeof row.key === 'string') {
+        map.set(row.key, row.value);
+      }
+    } catch {
+      // Skip malformed cache lines.
+    }
   }
   return map;
 }
