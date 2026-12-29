@@ -96,3 +96,54 @@ test('core-load-hook guards non-function nextResolve, throwing getters, single-r
   assert.equal(resolved.url, 'file:///repo/dist/chunk.js?knolo-epoch=5');
   assert.equal(Object.prototype.hasOwnProperty.call(resolved, 'format'), false);
 });
+
+test('core-load-hook guards hostile Proxy spread traps and reads inherited format once', async () => {
+  const hostileProxy = new Proxy(
+    { url: 'file:///repo/dist/chunk.js' },
+    {
+      ownKeys() {
+        throw new Error('hostile ownKeys');
+      },
+    }
+  );
+  const fromProxy = await resolve(
+    './chunk.js',
+    { parentURL: 'file:///repo/dist/index.js?knolo-epoch=7' },
+    async () => hostileProxy
+  );
+  assert.equal(fromProxy, hostileProxy);
+
+  const throwingGetterNext = { url: 'file:///repo/dist/chunk.js' };
+  Object.defineProperty(throwingGetterNext, 'extra', {
+    enumerable: true,
+    get() {
+      throw new Error('hostile enumerable getter');
+    },
+  });
+  const fromGetter = await resolve(
+    './chunk.js',
+    { parentURL: 'file:///repo/dist/index.js?knolo-epoch=7' },
+    async () => throwingGetterNext
+  );
+  assert.equal(fromGetter, throwingGetterNext);
+
+  let formatReads = 0;
+  const proto = {};
+  Object.defineProperty(proto, 'format', {
+    get() {
+      formatReads += 1;
+      return formatReads === 1 ? 'module' : 'commonjs';
+    },
+  });
+  const inheritedFormatNext = Object.assign(Object.create(proto), {
+    url: 'file:///repo/dist/chunk.js',
+  });
+  const fromInherited = await resolve(
+    './chunk.js',
+    { parentURL: 'file:///repo/dist/index.js?knolo-epoch=7' },
+    async () => inheritedFormatNext
+  );
+  assert.equal(fromInherited.url, 'file:///repo/dist/chunk.js?knolo-epoch=7');
+  assert.equal(fromInherited.format, 'module');
+  assert.equal(formatReads, 1);
+});

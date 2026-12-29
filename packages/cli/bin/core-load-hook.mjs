@@ -84,13 +84,16 @@ export async function resolve(specifier, context, nextResolve) {
   const nextEpochs = nextUrl.searchParams.getAll('knolo-epoch');
   if (nextEpochs.length === 1 && nextEpochs[0] === epoch) return next;
   nextUrl.searchParams.set('knolo-epoch', epoch);
-  const result = { ...next, shortCircuit: true, url: nextUrl.href };
   try {
-    if (next.format !== undefined) {
-      result.format = next.format;
+    const result = { ...next, shortCircuit: true, url: nextUrl.href };
+    if (!Object.prototype.hasOwnProperty.call(result, 'format')) {
+      const format = next.format;
+      if (format !== undefined) {
+        result.format = format;
+      }
     }
+    return result;
   } catch {
     return next;
   }
-  return result;
 }
