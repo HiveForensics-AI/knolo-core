@@ -6,6 +6,8 @@ import {
   verifyKnowledgeQueryResultV5,
 } from '../dist/index.js';
 
+const utf8 = (text) => new TextEncoder().encode(text);
+
 test('V5 EQL hash-join matches normalized strings, booleans, nulls, integers, and multi-join deduplication deterministically', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -17,7 +19,7 @@ test('V5 EQL hash-join matches normalized strings, booleans, nulls, integers, an
           active: true,
           tag: null,
         },
-        text: 'primary chunk',
+        bytes: utf8('primary chunk'),
       },
       {
         kind: 'chunk',
@@ -25,22 +27,22 @@ test('V5 EQL hash-join matches normalized strings, booleans, nulls, integers, an
           topic: 'unmatched',
           rev: 99,
         },
-        text: 'orphan chunk',
+        bytes: utf8('orphan chunk'),
       },
       {
         kind: 'note',
         meta: { topic: 'alpha case', rev: 7, active: true, tag: null },
-        text: 'note one',
+        bytes: utf8('note one'),
       },
       {
         kind: 'note',
         meta: { topic: 'ALPHA\tCASE', rev: 7, active: true, tag: null },
-        text: 'note two',
+        bytes: utf8('note two'),
       },
       {
         kind: 'summary',
         meta: { topic: 'alpha case', rev: 7 },
-        text: 'summary one',
+        bytes: utf8('summary one'),
       },
     ],
   });
@@ -100,9 +102,13 @@ test('V5 EQL hash-join matches brute-force join results on multi-bucket images a
     objects.push({
       kind: 'chunk',
       meta: { topic, idx: i },
-      text: `chunk ${i}`,
+      bytes: utf8(`chunk ${i}`),
     });
-    objects.push({ kind: 'note', meta: { topic, ref: i }, text: `note ${i}` });
+    objects.push({
+      kind: 'note',
+      meta: { topic, ref: i },
+      bytes: utf8(`note ${i}`),
+    });
   }
   const image = createKnowledgeImageV5({ objects });
   const result = queryKnowledgeImageV5(
