@@ -25,7 +25,7 @@ const policy = {
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
 
-async function fixture() {
+async function fixture(extraObjects = []) {
   const image = createKnowledgeImageV5({
     policy,
     objects: [
@@ -43,6 +43,7 @@ async function fixture() {
         ),
         meta: {},
       },
+      ...extraObjects,
     ],
   });
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
@@ -102,6 +103,55 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('search resolves ranked hits in one pass over the mounted objects', async (t) => {
+  const texts = Array.from({ length: 8 }, (_, i) =>
+    'orchard '.repeat(i + 1).trim()
+  );
+  const { root, service } = await fixture(
+    texts.map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {},
+    }))
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Count only excerpt lookups on the mount, not Core's independent query replay.
+  const { objects } = service.readAuthorizedMount('support', caller).image;
+  let reads = 0;
+  objects.forEach((object, i) => {
+    Object.defineProperty(objects, i, {
+      get() {
+        reads++;
+        return object;
+      },
+    });
+  });
+  const miss = await service.search({ query: 'zebra' }, caller);
+  assert.equal(miss.hits.length, 0);
+  assert.equal(reads, 0);
+  const { hits, receipts } = await service.search(
+    { query: 'orchard', limit: 8 },
+    caller
+  );
+  assert.deepEqual(
+    hits.map((hit) => hit.excerpt),
+    texts.reverse()
+  );
+  assert.ok(
+    reads <= objects.length,
+    `${reads} reads for ${objects.length} objects`
+  );
+  const { receiptId } = receipts[0];
+  const receipt = JSON.parse(
+    await readFile(path.join(root, 'audit', `${receiptId}.json`), 'utf8')
+  );
+  assert.deepEqual(
+    receipt.returned,
+    hits.map(({ objectId, start, end }) => ({ objectId, start, end }))
+  );
+  await service.verifyReceipt(receiptId);
 });
 
 test('verifyReceipt rejects query text that names a different search', async () => {
