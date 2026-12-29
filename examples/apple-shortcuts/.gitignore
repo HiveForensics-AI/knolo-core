@@ -1,0 +1,4 @@
+.build/
+.swiftpm/
+Sources/KnoloShortcuts/Resources/
+Tests/Generated/
