@@ -39,6 +39,25 @@ function collectMarkdownFiles(directory) {
   return files;
 }
 
+// Fenced examples contain literal links and headings. Keep line breaks so
+// prose on either side of an example stays on separate lines.
+function readMarkdown(filename) {
+  let fence = '';
+  return readFileSync(filename, 'utf8').replace(/^[^\r\n]+/gm, (line) => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && /^[ \t]*$/.test(marker[2]))
+        fence = '';
+      return '';
+    }
+    if (!marker) return line;
+    // A backtick fence cannot have a backtick in its info string.
+    if (marker[1][0] === '`' && marker[2].includes('`')) return line;
+    fence = marker[1];
+    return '';
+  });
+}
+
 function headingSlugs(markdown) {
   const slugs = new Set();
   const counts = new Map();
@@ -74,7 +93,7 @@ const linkPattern =
   /(!?)\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g;
 
 for (const filename of markdownFiles) {
-  const markdown = readFileSync(filename, 'utf8');
+  const markdown = readMarkdown(filename);
   const sourceRelative = path.relative(root, filename);
   const sourceSlugs = headingSlugs(markdown);
 
@@ -99,7 +118,7 @@ for (const filename of markdownFiles) {
 
     if (!fragment || !/\.mdx?$/i.test(resolved)) continue;
     const targetMarkdown =
-      resolved === filename ? markdown : readFileSync(resolved, 'utf8');
+      resolved === filename ? markdown : readMarkdown(resolved);
     const targetSlugs =
       resolved === filename ? sourceSlugs : headingSlugs(targetMarkdown);
     assert.equal(
