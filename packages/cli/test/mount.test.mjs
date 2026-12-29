@@ -910,6 +910,98 @@ test('mount add reports actionable guidance when no principal allows both query 
   }
 });
 
+for (const reason of ['query-only', 'mismatched', 'replaced']) {
+  test(`a ${reason} policy leaves no registry pin blocking a mount retry`, async (t) => {
+    const { cwd, home } = await layout();
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const mismatch = reason !== 'query-only';
+    const policy = path.join(cwd, 'policy.json');
+    const queryOnly = { ...boxPolicy, rules: [boxPolicy.rules[0]] };
+    const first = imageWith(
+      reason === 'replaced' ? boxPolicy : queryOnly,
+      'Public tram timetable'
+    );
+    const second = imageWith(boxPolicy, 'Updated public tram timetable');
+    const registry = 'https://hub.example.test';
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const { hostname, pathname } = new URL(url);
+      const version = pathname.split('/').at(-1);
+      const image = version === '1.0.0' ? first : second;
+      requests.push(String(url));
+      if (hostname === 'files.example.test') {
+        if (reason === 'replaced' && version === '1.0.0') {
+          await writeFile(
+            policy,
+            JSON.stringify({ ...boxPolicy, default: 'allow' })
+          );
+        }
+        return new Response(image.bytes);
+      }
+      return Response.json({
+        name: 'acme/notes',
+        version,
+        format: 'V5',
+        sha256: sha256(image.bytes),
+        stateRoot: image.stateRoot,
+        sizeBytes: image.bytes.length,
+        url: `https://files.example.test/${version}`,
+      });
+    });
+    const config = path.join(cwd, 'mcp.json');
+    const lock = path.join(cwd, 'knolo.lock.json');
+    const original = JSON.stringify({ registry, packs: {} });
+    if (mismatch) await writeFile(lock, original);
+    const lines = [];
+    const add = (version) =>
+      runMountCli(
+        [
+          'add',
+          `acme/notes@${version}`,
+          '--config',
+          config,
+          '--policy',
+          policy,
+          '--audit-dir',
+          'audit',
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          env: { KNOLO_HUB_URL: registry },
+          print: (line) => lines.push(line),
+        }
+      );
+    await writeFile(policy, JSON.stringify(mismatch ? boxPolicy : queryOnly));
+    await assert.rejects(
+      add('1.0.0'),
+      mismatch ? /Policy root does not match/ : /Policy allows no principal/
+    );
+    assert.deepEqual(lines, []);
+    if (mismatch) assert.equal(await readFile(lock, 'utf8'), original);
+    else await assert.rejects(access(lock), { code: 'ENOENT' });
+    await assert.rejects(access(config), { code: 'ENOENT' });
+    await assert.rejects(access(cachePath(home, sha256(first.bytes))), {
+      code: 'ENOENT',
+    });
+    assert.equal(requests.length, mismatch ? 2 : 0);
+
+    await writeFile(policy, JSON.stringify(boxPolicy));
+    const retry = await add('1.0.1');
+    assert.equal(retry.stateRoot, second.stateRoot);
+    assert.equal(retry.principal, 'box:reader');
+    assert.deepEqual(
+      lines.map((line) => JSON.parse(line)),
+      [retry]
+    );
+    const saved = JSON.parse(await readFile(lock, 'utf8'));
+    assert.equal(saved.packs['acme/notes'].version, '1.0.1');
+    assert.equal(saved.packs['acme/notes'].sha256, sha256(second.bytes));
+  });
+}
+
 test('mount add reads policy and lockfile saved with a UTF-8 byte order mark', async () => {
   const { cwd, home } = await layout();
   try {
