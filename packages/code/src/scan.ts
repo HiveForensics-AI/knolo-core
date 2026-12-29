@@ -87,10 +87,10 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
-      path.extname(file) === '.py'
-        ? scanPython(relative, text)
-        : scanTypeScript(relative, text);
+    const python = path.extname(file) === '.py';
+    const extracted = python
+      ? scanPython(relative, text)
+      : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
       throw new CodeImageError(
         'CODE_TOO_MANY_CHUNKS',
@@ -98,7 +98,12 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       );
     }
     chunks.push(...extracted);
-    chunks.push(structureChunk(relative, text, extracted));
+    // JS/TS class signatures already include their members. Python class
+    // signatures contain just the header, so keep separate method lines.
+    const outline = python
+      ? extracted
+      : extracted.filter((chunk) => chunk.kind !== 'method');
+    chunks.push(structureChunk(relative, text, outline));
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -378,6 +383,17 @@ function signatureOf(source: ts.SourceFile, node: ts.Node): string {
   for (const range of ranges) {
     if (range.start < cursor || range.end > end) continue;
     text += source.text.slice(cursor, range.start);
+    // Keep compact members searchable, including #private and [computed]
+    // names. The preceding identifier can end in a UTF-16 surrogate pair.
+    if (
+      range.end < end &&
+      /[^\s;,}]/u.test(source.text[range.end] ?? '') &&
+      /[\p{ID_Continue}$\u200c\u200d]$/u.test(
+        source.text.slice(Math.max(start, range.start - 2), range.start)
+      )
+    ) {
+      text += ' ';
+    }
     cursor = range.end;
   }
   text += source.text.slice(cursor, end);
