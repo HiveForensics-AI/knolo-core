@@ -112,7 +112,15 @@ assert result.hits[0].object_id == hits[0].object_id
 Use `search_knowledge_image_v5` for free text. It applies the existing tokenizer,
 ranking, `kind`, `min_score` and `top_k` options. Use `execute_knowledge_query_v5`
 for EQL, including multiline expressions. Invalid EQL raises `ValueError`.
-Set result limits in EQL with `LIMIT`.
+Set result limits in EQL with `LIMIT`. For an agent tool, publish separate
+operations for the search box and query editor. Pass the original string
+to the selected operation. A JSON array of tokens raises `ValueError` in
+lexical search. An empty or whitespace-only string returns an empty list.
+
+Run `python -m pytest -q tests/test_v5_query_routes.py` from
+`packages/core-python` to check both routes. The test compares the EQL
+object IDs and roots to the shared `conformance/v5/query-v1.fixture.json`
+on six input forms, including a mounted image and a filesystem path.
 
 The original `query_knowledge_image_v5` retains automatic detection for
 existing callers. A leading `FROM ` can switch its result from a list to a

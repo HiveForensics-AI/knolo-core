@@ -81,6 +81,8 @@ def search_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5]:
     """Rank plain text lexically, even when it begins with FROM."""
+    if not isinstance(query, str):
+        raise ValueError("V5 lexical search: query must be a string")
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("V5 lexical search: top_k must be a positive integer")
     if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
