@@ -42,44 +42,43 @@ export function verifyReflexImageV1(
   input: ArrayBufferLike | Uint8Array,
   limits: ReflexVerificationLimits = {}
 ): ReflexVerificationResult {
-  if (!isValidBinaryImageInput(input)) {
+  const imageBytes = snapshotBinaryImageInput(input);
+  if (!imageBytes) {
     throw new Error('Reflex image input must be a Uint8Array or ArrayBuffer.');
   }
   if (!isPlainLimitsRecord(limits)) {
     throw new Error('Invalid Reflex verification limits.');
   }
   const limitRecord = limits as Record<string, unknown>;
+  const snappedLimits: Record<string, unknown> = Object.create(null);
   for (const key of Object.keys(limitRecord)) {
     if (!ALLOWED_LIMIT_KEYS.has(key)) {
       throw new Error(`Unknown Reflex verification limit: ${key}.`);
     }
+    snappedLimits[key] = limitRecord[key];
   }
   const maxObjects = resolveLimit(
-    ownLimit(limitRecord, 'maxObjects'),
+    snappedLimits.maxObjects,
     10_000,
     'maxObjects'
   );
-  const maxAtoms = resolveLimit(
-    ownLimit(limitRecord, 'maxAtoms'),
-    10_000,
-    'maxAtoms'
-  );
+  const maxAtoms = resolveLimit(snappedLimits.maxAtoms, 10_000, 'maxAtoms');
   const maxBundles = resolveLimit(
-    ownLimit(limitRecord, 'maxBundles'),
+    snappedLimits.maxBundles,
     2_000,
     'maxBundles'
   );
   const maxProjections = resolveLimit(
-    ownLimit(limitRecord, 'maxProjections'),
+    snappedLimits.maxProjections,
     10_000,
     'maxProjections'
   );
   const maxObjectBytes = resolveLimit(
-    ownLimit(limitRecord, 'maxObjectBytes'),
+    snappedLimits.maxObjectBytes,
     1_048_576,
     'maxObjectBytes'
   );
-  const reader = openKnowledgeImageV5(input);
+  const reader = openKnowledgeImageV5(imageBytes);
   const image = reader.materialize();
   if (image.objects.length > maxObjects)
     throw new Error('Reflex object limit exceeded.');
@@ -138,13 +137,56 @@ export function verifyReflexImageV1(
   };
 }
 
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)!.get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)!.get!;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const ARRAY_IS_ARRAY = Array.isArray;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)!.get!;
+const IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
+  'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : null;
+
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
 const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
@@ -182,82 +224,172 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
   }
 }
 
-function isPlainLimitsRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-  if (
-    value instanceof Error ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
-    return false;
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+  } catch {
+    return true;
   }
-  if (
-    typeof SharedArrayBuffer === 'function' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function isValidBinaryImageInput(
-  value: unknown
-): value is ArrayBufferLike | Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (TYPED_ARRAY_TAG) {
+  if (IS_ERROR) {
     try {
-      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') {
-        const buffer = TYPED_ARRAY_BUFFER
-          ? TYPED_ARRAY_BUFFER.call(value)
-          : (value as Uint8Array).buffer;
-        return !isDetachedArrayBuffer(buffer);
-      }
+      if (IS_ERROR(value)) return true;
     } catch {
-      // Not a TypedArray.
+      return true;
     }
-  } else if (value instanceof Uint8Array) {
-    return !isDetachedArrayBuffer(value.buffer);
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (WEAKREF_DEREF) {
+    try {
+      WEAKREF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_SENTINEL);
+      return true;
+    } catch {}
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
       ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return !isDetachedArrayBuffer(value);
-    } catch {
-      // Not an ArrayBuffer.
-    }
-  } else if (value instanceof ArrayBuffer) {
-    return !isDetachedArrayBuffer(value);
+      return true;
+    } catch {}
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
       SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
       return true;
-    } catch {
-      // Not a SharedArrayBuffer.
-    }
+    } catch {}
+  }
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {}
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
   }
   return false;
 }
 
-function ownMeta(object: KnowledgeObjectV1, key: string): unknown {
-  const meta = object.meta as Record<string, unknown> | null | undefined;
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
-    return undefined;
+function isPlainLimitsRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
+    let proto: unknown = Object.getPrototypeOf(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (HAS_OWN(proto, Symbol.toStringTag) || HAS_OWN(proto, 'constructor')) {
+        const parent = Object.getPrototypeOf(proto);
+        if (
+          parent !== null ||
+          HAS_OWN(proto, Symbol.toStringTag) ||
+          typeof (proto as { constructor?: unknown }).constructor !==
+            'function' ||
+          (proto as { constructor: Function }).constructor.name !== 'Object'
+        ) {
+          return false;
+        }
+        break;
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+  } catch {
+    return false;
   }
-  return Object.prototype.hasOwnProperty.call(meta, key)
-    ? meta[key]
-    : undefined;
+  return !hasBuiltinBrand(value);
 }
 
-function ownLimit(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+function snapshotBinaryImageInput(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object') return null;
+  if (
+    TYPED_ARRAY_TAG &&
+    TYPED_ARRAY_BUFFER &&
+    TYPED_ARRAY_BYTE_OFFSET &&
+    TYPED_ARRAY_BYTE_LENGTH
+  ) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') {
+        const buffer = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
+        if (isDetachedArrayBuffer(buffer)) return null;
+        const offset = TYPED_ARRAY_BYTE_OFFSET.call(value) as number;
+        const length = TYPED_ARRAY_BYTE_LENGTH.call(value) as number;
+        return Uint8Array.prototype.slice.call(
+          new Uint8Array(buffer, offset, length)
+        );
+      }
+    } catch {
+      // Not a TypedArray.
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      if (isDetachedArrayBuffer(value)) return null;
+      return Uint8Array.prototype.slice.call(
+        new Uint8Array(value as ArrayBuffer)
+      );
+    } catch {
+      // Not an ArrayBuffer.
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return Uint8Array.prototype.slice.call(
+        new Uint8Array(value as SharedArrayBuffer)
+      );
+    } catch {
+      // Not a SharedArrayBuffer.
+    }
+  }
+  return null;
+}
+
+function ownMeta(object: KnowledgeObjectV1, key: string): unknown {
+  const meta = object.meta as Record<string, unknown> | null | undefined;
+  if (!meta || typeof meta !== 'object') {
+    return undefined;
+  }
+  try {
+    if (ARRAY_IS_ARRAY(meta)) return undefined;
+    return HAS_OWN(meta, key) ? meta[key] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function resolveLimit(value: unknown, fallback: number, name: string): number {
