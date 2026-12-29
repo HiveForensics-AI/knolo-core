@@ -34,8 +34,12 @@ the number of allowed hits, and `durationMs`, the time spent in the query
 and the policy check. Verify checks `hitCount` against that result and does
 not replay the clock. Receipts written before those fields still verify.
 `caller.agentId` is the identity the host passed in. Tool arguments cannot
-set it. EQL plans with no `textQuery` stay substring matches in object id
-order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
+set it. Search captures the caller when the search starts, so reusing the
+same object for a later run does not change pending receipts. Evidence
+writes also capture the caller and outcome before entering the audit queue.
+
+EQL plans with no `textQuery` stay substring matches in object id order.
+The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,

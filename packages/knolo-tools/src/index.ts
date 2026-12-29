@@ -420,6 +420,8 @@ export class KnoloOpenClawService {
   ): Promise<KnoloSearchResult> {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
+    // A host can reuse its caller object while this search waits on the audit queue.
+    caller = { ...caller };
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
@@ -1101,8 +1103,9 @@ export class KnoloOpenClawService {
         'Evidence receipt graph hash is invalid.'
       );
     }
+    const snapshot = structuredClone(input);
     return this.enqueueAudit(() =>
-      this.writeEvidenceReceiptUnlocked(input, assertCurrent)
+      this.writeEvidenceReceiptUnlocked(snapshot, assertCurrent)
     );
   }
 
