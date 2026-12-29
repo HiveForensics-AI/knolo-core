@@ -945,7 +945,9 @@ class _CborReader:
         return self.data[start : self.offset]
 
 
-def _cbor_encode(value: Any) -> bytes:
+def _cbor_encode(value: Any, depth: int = 1) -> bytes:
+    if isinstance(value, (list, dict)) and depth > _MAX_CBOR_DEPTH:
+        raise InvalidKnowledgeImageError("V5 CBOR nesting exceeds the limit")
     if value is None:
         return b"\xf6"
     if value is False:
@@ -960,14 +962,23 @@ def _cbor_encode(value: Any) -> bytes:
     if isinstance(value, int) and not isinstance(value, bool):
         return _cbor_length(0 if value >= 0 else 1, value if value >= 0 else -1 - value)
     if isinstance(value, list):
-        return _cbor_length(4, len(value)) + b"".join(_cbor_encode(item) for item in value)
+        return _cbor_length(4, len(value)) + b"".join(
+            _cbor_encode(item, depth + 1) for item in value
+        )
     if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise InvalidKnowledgeImageError("V5 CBOR map keys must be unique text")
         entries = sorted(value.items(), key=lambda item: item[0].encode("utf-8"))
-        return _cbor_length(5, len(entries)) + b"".join(_cbor_encode(key) + _cbor_encode(item) for key, item in entries)
+        return _cbor_length(5, len(entries)) + b"".join(
+            _cbor_encode(key, depth + 1) + _cbor_encode(item, depth + 1)
+            for key, item in entries
+        )
     raise InvalidKnowledgeImageError("unsupported value in V5 canonical CBOR")
 
 
 def _cbor_length(major: int, length: int) -> bytes:
+    if length < 0 or length > 0xFFFFFFFFFFFFFFFF:
+        raise InvalidKnowledgeImageError("V5 CBOR integer exceeds 64-bit range")
     if length < 24:
         return bytes([(major << 5) | length])
     if length <= 0xFF:
