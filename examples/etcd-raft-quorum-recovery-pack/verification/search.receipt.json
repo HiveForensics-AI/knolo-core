@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "b90039fd8c451253cdbf3986b10822a12e17410429155e894729d23b51876a89",
+    "stateRoot": "sha256-cb2b4a7decb47b2b848d57fa527b0419f38ac4dc4ec2ed83b4602cec6f774532"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_cac1ac32d43c4c45b3759743",
+    "createdAt": "2026-12-23T08:13:39.797Z",
+    "imageId": "skills",
+    "byteSha256": "b90039fd8c451253cdbf3986b10822a12e17410429155e894729d23b51876a89",
+    "stateRoot": "sha256-cb2b4a7decb47b2b848d57fa527b0419f38ac4dc4ec2ed83b4602cec6f774532",
+    "query": "etcd Raft quorum NOSPACE alarm compaction defrag snapshot restore fdatasync",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 58,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-cb2b4a7decb47b2b848d57fa527b0419f38ac4dc4ec2ed83b4602cec6f774532",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "etcd",
+              "phrase": false
+            },
+            {
+              "text": "raft",
+              "phrase": false
+            },
+            {
+              "text": "quorum",
+              "phrase": false
+            },
+            {
+              "text": "nospace",
+              "phrase": false
+            },
+            {
+              "text": "alarm",
+              "phrase": false
+            },
+            {
+              "text": "compaction",
+              "phrase": false
+            },
+            {
+              "text": "defrag",
+              "phrase": false
+            },
+            {
+              "text": "snapshot",
+              "phrase": false
+            },
+            {
+              "text": "restore",
+              "phrase": false
+            },
+            {
+              "text": "fdatasync",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-e3362c0069fa1df1dc351c4685085f48a806b5d07849fe6bcbae1cca835816c8",
+      "hits": [
+        {
+          "objectId": "sha256-405b9d198dabc5a2ba97d6f66abeb3e7af85e997922ff032bbad68d243d9020a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0094212e46f52bc810d77ad7116afebea32222d307edb153280dc03e03bb80dd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f45172ea6344c4566f6c8281b58c4496e2f7313afa925d7461c5458988150fad",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-57b657473542331fa3a785958b93bf1b50c27a7a67524544fb83fbbced617b6d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-191199fc1bf8cad7e17e94ea8ad5c1b6c72d4dd5e04efe50b130e64023fd0af5",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-1c77ef8899f58a83bbf1154682ebf424301f1cbc4e5e39c1ced8187bb28e9065"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-cb2b4a7decb47b2b848d57fa527b0419f38ac4dc4ec2ed83b4602cec6f774532",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-e3362c0069fa1df1dc351c4685085f48a806b5d07849fe6bcbae1cca835816c8",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-405b9d198dabc5a2ba97d6f66abeb3e7af85e997922ff032bbad68d243d9020a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0094212e46f52bc810d77ad7116afebea32222d307edb153280dc03e03bb80dd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f45172ea6344c4566f6c8281b58c4496e2f7313afa925d7461c5458988150fad",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-57b657473542331fa3a785958b93bf1b50c27a7a67524544fb83fbbced617b6d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-191199fc1bf8cad7e17e94ea8ad5c1b6c72d4dd5e04efe50b130e64023fd0af5",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-c8cb559c483e311068296b99880b8228123b54d5ef899752494b9a95d9546779"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-405b9d198dabc5a2ba97d6f66abeb3e7af85e997922ff032bbad68d243d9020a",
+        "start": 0,
+        "end": 439
+      },
+      {
+        "objectId": "sha256-0094212e46f52bc810d77ad7116afebea32222d307edb153280dc03e03bb80dd",
+        "start": 0,
+        "end": 995
+      },
+      {
+        "objectId": "sha256-f45172ea6344c4566f6c8281b58c4496e2f7313afa925d7461c5458988150fad",
+        "start": 0,
+        "end": 329
+      },
+      {
+        "objectId": "sha256-57b657473542331fa3a785958b93bf1b50c27a7a67524544fb83fbbced617b6d",
+        "start": 0,
+        "end": 881
+      },
+      {
+        "objectId": "sha256-191199fc1bf8cad7e17e94ea8ad5c1b6c72d4dd5e04efe50b130e64023fd0af5",
+        "start": 0,
+        "end": 873
+      }
+    ]
+  }
+}
