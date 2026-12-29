@@ -61,23 +61,57 @@ function safeIsArray(value) {
   }
 }
 
+function hasExoticObjectBrand(value) {
+  const probes = [
+    () => Date.prototype.getTime.call(value),
+    () => Map.prototype.has.call(value, undefined),
+    () => Set.prototype.has.call(value, undefined),
+    () => RegExp.prototype.exec.call(value, ''),
+  ];
+  for (const probe of probes) {
+    try {
+      probe();
+      return true;
+    } catch {
+      // Not this exotic built-in brand.
+    }
+  }
+  return false;
+}
+
 function assertReadableObject(value, label) {
   if (value === null || value === undefined || typeof value !== 'object') {
     throw new TypeError(`${label} must be a non-null plain object.`);
   }
-  if (safeIsArray(value)) {
-    throw new TypeError(`${label} must not be an array.`);
-  }
+  let proto;
   try {
-    Object.getPrototypeOf(value);
-  } catch {
+    if (Array.isArray(value)) {
+      throw new TypeError(`${label} must not be an array.`);
+    }
+    proto = Object.getPrototypeOf(value);
+  } catch (err) {
+    if (
+      err instanceof TypeError &&
+      err.message === `${label} must not be an array.`
+    ) {
+      throw err;
+    }
     throw new TypeError(`${label} is not readable.`);
+  }
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    hasExoticObjectBrand(value)
+  ) {
+    throw new TypeError(`${label} must be a non-null plain object.`);
   }
   return value;
 }
 
 function safeReadProp(obj, key, label) {
   try {
+    if (!Object.hasOwn(obj, key)) {
+      return undefined;
+    }
     return obj[key];
   } catch {
     throw new TypeError(`Cannot read ${label}.${key}.`);
@@ -122,20 +156,17 @@ export function extractQueryTerms(text, minLength = 3) {
   return kept;
 }
 
-export async function verifyPinnedImage({
-  imagePath,
-  expectedSha256,
-  expectedStateRoot,
-}) {
+export async function verifyPinnedImage(rawParams) {
+  const params = assertReadableObject(rawParams, 'pin');
   const resolvedPath = path.resolve(
-    requireNonEmptyString(imagePath, 'imagePath')
+    requireNonEmptyString(safeReadProp(params, 'imagePath', 'pin'), 'imagePath')
   );
   const sha256 = requireNonEmptyString(
-    expectedSha256,
+    safeReadProp(params, 'expectedSha256', 'pin'),
     'expectedSha256'
   ).toLowerCase();
   const stateRoot = requireNonEmptyString(
-    expectedStateRoot,
+    safeReadProp(params, 'expectedStateRoot', 'pin'),
     'expectedStateRoot'
   );
   if (!HEX_64_RE.test(sha256)) {
@@ -157,7 +188,12 @@ export async function verifyPinnedImage({
       `PIN_STATE_ROOT_MISMATCH: actual ${image.stateRoot} !== pinned ${stateRoot}.`
     );
   }
-  return { imagePath: resolvedPath, byteSha256: actualSha256, stateRoot, image };
+  return {
+    imagePath: resolvedPath,
+    byteSha256: actualSha256,
+    stateRoot,
+    image,
+  };
 }
 
 export class StartEvent {

@@ -30,6 +30,7 @@ import {
   StartEvent,
   createKnoloWorkflow,
   validateTopK,
+  verifyPinnedImage,
 } from './workflow.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -93,7 +94,9 @@ async function runMcpStdioSession(configPath, calls) {
         }
         if (Date.now() - started > timeoutMs) {
           clearInterval(timer);
-          reject(new Error(`Timeout waiting for MCP response id ${id}: ${stderrBuf}`));
+          reject(
+            new Error(`Timeout waiting for MCP response id ${id}: ${stderrBuf}`)
+          );
         }
       }, 25);
     });
@@ -132,7 +135,9 @@ test('mcp-config.json pins @knolo/mcp@0.2.7 and stdio server passes end-to-end p
     '--config must point to an absolute path'
   );
 
-  const pins = JSON.parse(await readFile(path.join(demoDir, 'pins.json'), 'utf8'));
+  const pins = JSON.parse(
+    await readFile(path.join(demoDir, 'pins.json'), 'utf8')
+  );
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'knolo-llw-mcp-'));
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
 
@@ -337,7 +342,9 @@ test('mcp-config.json pins @knolo/mcp@0.2.7 and stdio server passes end-to-end p
 });
 
 test('event-driven workflow on @knolo/llamaindex retrieves, verifies receipt, and handles abstain and tamper fail-closed', async (t) => {
-  const pins = JSON.parse(await readFile(path.join(demoDir, 'pins.json'), 'utf8'));
+  const pins = JSON.parse(
+    await readFile(path.join(demoDir, 'pins.json'), 'utf8')
+  );
   const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'knolo-llw-wf-'));
   t.after(() => rm(tmpRoot, { recursive: true, force: true }));
   const auditDir = path.join(tmpRoot, 'audit');
@@ -402,13 +409,29 @@ test('event-driven workflow on @knolo/llamaindex retrieves, verifies receipt, an
   );
 
   // -0 and revoked Proxy input validation.
-  for (const invalid of [-0, 0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '3', null]) {
+  for (const invalid of [
+    -0,
+    0,
+    -2,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '3',
+    null,
+  ]) {
     assert.throws(() => validateTopK(invalid), RangeError);
   }
   const { proxy: revoked, revoke } = Proxy.revocable({}, {});
   revoke();
   await assert.rejects(() => createKnoloWorkflow(revoked), TypeError);
   await assert.rejects(() => workflow.run(revoked), TypeError);
+  await assert.rejects(() => createKnoloWorkflow(new Date()), TypeError);
+  await assert.rejects(
+    () => workflow.run(Object.create({ question: 'refunds' })),
+    TypeError
+  );
+  await assert.rejects(() => verifyPinnedImage(null), TypeError);
+  await assert.rejects(() => verifyPinnedImage(revoked), TypeError);
 });
 
 test('README and integration doc pin current versions and include receipt integrity disclaimer', async () => {
