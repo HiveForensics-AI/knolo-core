@@ -360,9 +360,10 @@ export function selectReflexContextV1(
     const requiredAtomIds = getRequiredAtomIds(bundle);
     const triggerAtomIds = getTriggerAtomIds(bundle);
     const triggerMatched =
-      bundle.triggerMode === 'any'
+      triggerAtomIds.length > 0 &&
+      (bundle.triggerMode === 'any'
         ? triggerAtomIds.some((atomId) => candidateSet.has(atomId))
-        : triggerAtomIds.every((atomId) => candidateSet.has(atomId));
+        : triggerAtomIds.every((atomId) => candidateSet.has(atomId)));
     if (
       !triggerMatched ||
       !requiredAtomIds.every((atomId) => isApplicable(session, atomId))
@@ -581,11 +582,37 @@ export function validateReflexOutputV1(
   } = {}
 ): ReflexOutputValidation {
   const errors: string[] = [];
-  const schema = options.schema ?? {
-    type: 'object',
-    required: options.requiredFields ?? [],
-  };
-  validateAgainstSchema(output, schema, '$', errors);
+  if (!isRecord(options)) {
+    return {
+      valid: false,
+      errors: ['Reflex output validation options must be a plain object.'],
+    };
+  }
+  const hasSchema = own(options, 'schema') && options.schema !== undefined;
+  const schema = hasSchema
+    ? options.schema
+    : {
+        type: 'object',
+        required:
+          own(options, 'requiredFields') &&
+          Array.isArray(options.requiredFields)
+            ? options.requiredFields
+            : [],
+      };
+  if (!isRecord(schema)) {
+    return {
+      valid: false,
+      errors: ['Reflex output schema must be a plain object.'],
+    };
+  }
+  validateAgainstSchema(
+    output,
+    schema,
+    '$',
+    errors,
+    new Set<object>(),
+    new Set<object>()
+  );
   return { valid: errors.length === 0, errors };
 }
 
@@ -768,73 +795,124 @@ function renderAtom(atom: ReflexAtomV1): string {
   return `${atom.type}: ${atom.key}\n${stableStringify(atom.body)}`;
 }
 
+const VALID_SCHEMA_TYPES = new Set([
+  'object',
+  'array',
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'null',
+]);
+
 function validateAgainstSchema(
   value: unknown,
   schema: Record<string, unknown>,
   path: string,
-  errors: string[]
+  errors: string[],
+  seenValues: Set<object>,
+  seenSchemas: Set<object>
 ): void {
-  const enumValues = own(schema, 'enum') ? schema.enum : undefined;
-  if (
-    Array.isArray(enumValues) &&
-    !enumValues.some((item) => Object.is(item, value))
-  )
-    errors.push(`${path} must match one of the declared values.`);
-  if (own(schema, 'const') && !Object.is(schema.const, value))
-    errors.push(`${path} must match the declared constant.`);
-  const schemaType = own(schema, 'type') ? schema.type : undefined;
-  if (typeof schemaType === 'string' && !matchesType(value, schemaType)) {
-    errors.push(`${path} must be a ${schemaType}.`);
+  if (seenSchemas.has(schema)) {
+    errors.push(`${path} schema contains a circular reference.`);
     return;
   }
-  if (schemaType === 'object' && isRecord(value)) {
-    const required =
-      own(schema, 'required') && Array.isArray(schema.required)
-        ? schema.required
-        : [];
-    for (let index = 0; index < required.length; index += 1) {
-      if (!own(required, index)) continue;
-      const field = required[index];
-      if (typeof field === 'string' && !own(value, field))
-        errors.push(`${path}.${field} is required.`);
-    }
-    const properties =
-      own(schema, 'properties') && isRecord(schema.properties)
-        ? schema.properties
-        : {};
-    for (const [key, childSchema] of Object.entries(properties)) {
-      if (own(value, key) && isRecord(childSchema))
-        validateAgainstSchema(
-          value[key],
-          childSchema,
-          `${path}.${key}`,
-          errors
-        );
-    }
-    if (
-      own(schema, 'additionalProperties') &&
-      schema.additionalProperties === false
-    ) {
-      for (const key of Object.keys(value)) {
-        if (!own(properties, key))
-          errors.push(`${path}.${key} is not allowed.`);
-      }
+  if (value !== null && typeof value === 'object') {
+    if (seenValues.has(value)) {
+      errors.push(`${path} contains a circular reference.`);
+      return;
     }
   }
-  const itemsSchema = own(schema, 'items') ? schema.items : undefined;
-  if (schemaType === 'array' && Array.isArray(value) && isRecord(itemsSchema)) {
-    for (let index = 0; index < value.length; index += 1) {
-      if (!own(value, index)) {
-        errors.push(`${path}[${index}] is missing.`);
-        continue;
+  seenSchemas.add(schema);
+  if (value !== null && typeof value === 'object') seenValues.add(value);
+  try {
+    const enumValues = own(schema, 'enum') ? schema.enum : undefined;
+    if (
+      Array.isArray(enumValues) &&
+      !enumValues.some((item) => Object.is(item, value))
+    )
+      errors.push(`${path} must match one of the declared values.`);
+    if (own(schema, 'const') && !Object.is(schema.const, value))
+      errors.push(`${path} must match the declared constant.`);
+    const schemaType = own(schema, 'type') ? schema.type : undefined;
+    if (schemaType !== undefined) {
+      if (
+        typeof schemaType !== 'string' ||
+        !VALID_SCHEMA_TYPES.has(schemaType)
+      ) {
+        errors.push(`${path} uses unsupported schema type.`);
+        return;
       }
-      validateAgainstSchema(
-        value[index],
-        itemsSchema,
-        `${path}[${index}]`,
-        errors
-      );
+      if (!matchesType(value, schemaType)) {
+        errors.push(`${path} must be a ${schemaType}.`);
+        return;
+      }
     }
+    const hasObjectKeywords =
+      own(schema, 'required') ||
+      own(schema, 'properties') ||
+      own(schema, 'additionalProperties');
+    if ((schemaType === 'object' || hasObjectKeywords) && isRecord(value)) {
+      const required =
+        own(schema, 'required') && Array.isArray(schema.required)
+          ? schema.required
+          : [];
+      for (let index = 0; index < required.length; index += 1) {
+        if (!own(required, index)) continue;
+        const field = required[index];
+        if (typeof field === 'string' && !own(value, field))
+          errors.push(`${path}.${field} is required.`);
+      }
+      const properties =
+        own(schema, 'properties') && isRecord(schema.properties)
+          ? schema.properties
+          : {};
+      for (const [key, childSchema] of Object.entries(properties)) {
+        if (own(value, key) && isRecord(childSchema))
+          validateAgainstSchema(
+            value[key],
+            childSchema,
+            `${path}.${key}`,
+            errors,
+            seenValues,
+            seenSchemas
+          );
+      }
+      if (
+        own(schema, 'additionalProperties') &&
+        schema.additionalProperties === false
+      ) {
+        for (const key of Object.keys(value)) {
+          if (!own(properties, key))
+            errors.push(`${path}.${key} is not allowed.`);
+        }
+      }
+    }
+    const itemsSchema = own(schema, 'items') ? schema.items : undefined;
+    if (
+      (schemaType === 'array' || itemsSchema !== undefined) &&
+      Array.isArray(value)
+    ) {
+      for (let index = 0; index < value.length; index += 1) {
+        if (!own(value, index)) {
+          errors.push(`${path}[${index}] is missing.`);
+          continue;
+        }
+        if (isRecord(itemsSchema)) {
+          validateAgainstSchema(
+            value[index],
+            itemsSchema,
+            `${path}[${index}]`,
+            errors,
+            seenValues,
+            seenSchemas
+          );
+        }
+      }
+    }
+  } finally {
+    seenSchemas.delete(schema);
+    if (value !== null && typeof value === 'object') seenValues.delete(value);
   }
 }
 
@@ -842,8 +920,13 @@ function matchesType(value: unknown, type: string): boolean {
   if (type === 'object') return isRecord(value);
   if (type === 'array') return Array.isArray(value);
   if (type === 'null') return value === null;
-  if (type === 'integer') return Number.isInteger(value);
-  return typeof value === type;
+  if (type === 'integer')
+    return typeof value === 'number' && Number.isSafeInteger(value);
+  if (type === 'number')
+    return typeof value === 'number' && Number.isFinite(value);
+  if (type === 'string') return typeof value === 'string';
+  if (type === 'boolean') return typeof value === 'boolean';
+  return false;
 }
 
 function contextDigest(context: string): string {
@@ -892,11 +975,74 @@ export function computeReflexSelectionPolicyDigestV1(
   );
 }
 
+function samePlainValue(
+  expected: unknown,
+  candidate: unknown,
+  seen: Set<object>
+): boolean {
+  if (
+    expected === null ||
+    typeof expected === 'string' ||
+    typeof expected === 'boolean'
+  ) {
+    return expected === candidate;
+  }
+  if (typeof expected === 'number') {
+    return (
+      typeof candidate === 'number' &&
+      Number.isFinite(candidate) &&
+      Object.is(expected, candidate)
+    );
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(candidate) || seen.has(candidate)) return false;
+    if (candidate.length !== expected.length) return false;
+    seen.add(candidate);
+    try {
+      for (let i = 0; i < expected.length; i += 1) {
+        if (!own(candidate, i)) return false;
+        const desc = Object.getOwnPropertyDescriptor(candidate, i);
+        if (!desc || 'get' in desc || 'set' in desc) return false;
+        if (!samePlainValue(expected[i], desc.value, seen)) return false;
+      }
+      return true;
+    } finally {
+      seen.delete(candidate);
+    }
+  }
+  if (isRecord(expected)) {
+    if (!isPlainRecord(candidate) || seen.has(candidate)) return false;
+    if (own(candidate, 'toJSON')) return false;
+    const expectedKeys = Object.keys(expected);
+    const candidateKeys = Object.keys(candidate);
+    if (candidateKeys.length !== expectedKeys.length) return false;
+    seen.add(candidate);
+    try {
+      for (const key of expectedKeys) {
+        if (!own(candidate, key)) return false;
+        const desc = Object.getOwnPropertyDescriptor(candidate, key);
+        if (!desc || !desc.enumerable || 'get' in desc || 'set' in desc) {
+          return false;
+        }
+        if (!samePlainValue(expected[key], desc.value, seen)) return false;
+      }
+      return true;
+    } finally {
+      seen.delete(candidate);
+    }
+  }
+  return false;
+}
+
 function sameReceipt(
   left: ReflexSelectionReceiptV1,
   right: ReflexSelectionReceiptV1
 ): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  try {
+    return samePlainValue(left, right, new Set<object>());
+  } catch {
+    return false;
+  }
 }
 
 function isSession(value: unknown): value is ReflexSessionV1 {
@@ -935,8 +1081,203 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+const REFLEX_HAS_OWN = Object.prototype.hasOwnProperty;
+const REFLEX_GET_PROTO = Object.getPrototypeOf;
+const REFLEX_OBJ_TO_STRING = Object.prototype.toString;
+const REFLEX_APPLY = Reflect.apply;
+const REFLEX_ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const REFLEX_DATE_GET_TIME = Date.prototype.getTime;
+const REFLEX_MAP_HAS = Map.prototype.has;
+const REFLEX_SET_HAS = Set.prototype.has;
+const REFLEX_WEAK_MAP_HAS = WeakMap.prototype.has;
+const REFLEX_WEAK_SET_HAS = WeakSet.prototype.has;
+const REFLEX_PROMISE_THEN = Promise.prototype.then;
+const REFLEX_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const REFLEX_AB_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const REFLEX_SAB_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const REFLEX_TA_TAG = Object.getOwnPropertyDescriptor(
+  REFLEX_GET_PROTO(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const REFLEX_DV_BUF = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const REFLEX_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const REFLEX_FR_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const REFLEX_BOXED_VALUE_OF = [
+  String.prototype.valueOf,
+  Number.prototype.valueOf,
+  Boolean.prototype.valueOf,
+  Symbol.prototype.valueOf,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype.valueOf] : []),
+];
+const REFLEX_WEAK_PROBE: object = {};
+const REFLEX_NOOP = (): void => {};
+
+function hasReflexBuiltinBrand(value: object): boolean {
+  if (REFLEX_ERROR_IS_ERROR) {
+    try {
+      if (REFLEX_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLEX_APPLY(REFLEX_HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLEX_APPLY(REFLEX_OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLEX_APPLY(REFLEX_DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_WEAK_MAP_HAS, value, [REFLEX_WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_WEAK_SET_HAS, value, [REFLEX_WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLEX_APPLY(REFLEX_PROMISE_THEN, value, [REFLEX_NOOP, REFLEX_NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REFLEX_REGEXP_SOURCE) {
+    try {
+      REFLEX_APPLY(REFLEX_REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (REFLEX_AB_LEN) {
+    try {
+      REFLEX_APPLY(REFLEX_AB_LEN, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (REFLEX_SAB_LEN) {
+    try {
+      REFLEX_APPLY(REFLEX_SAB_LEN, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (REFLEX_TA_TAG) {
+    try {
+      if (REFLEX_APPLY(REFLEX_TA_TAG, value, []) !== undefined) return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (REFLEX_DV_BUF) {
+    try {
+      REFLEX_APPLY(REFLEX_DV_BUF, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (REFLEX_WEAK_REF_DEREF) {
+    try {
+      REFLEX_APPLY(REFLEX_WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (REFLEX_FR_UNREGISTER) {
+    try {
+      REFLEX_APPLY(REFLEX_FR_UNREGISTER, value, [REFLEX_WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of REFLEX_BOXED_VALUE_OF) {
+    try {
+      REFLEX_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = REFLEX_GET_PROTO(value);
+    if (
+      proto !== Object.prototype &&
+      proto !== null &&
+      REFLEX_APPLY(REFLEX_HAS_OWN, proto, [Symbol.toStringTag])
+    ) {
+      return false;
+    }
+    return !hasReflexBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  try {
+    const proto = REFLEX_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function snapshotMrsConfig(value: unknown): ReflexRuntimeMRSConfigV1 {
