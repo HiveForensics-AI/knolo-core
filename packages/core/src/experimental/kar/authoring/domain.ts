@@ -173,6 +173,13 @@ export function interpretDomainPack(value: unknown): InterpretedDomain {
   if (description !== undefined) pack.description = description;
   if (limits) pack.limits = limits;
   if (fixtures) pack.fixtures = fixtures;
+  // maxPackBytes is a documented producer ceiling; enforce it on the canonical pack.
+  const effective = { ...PRODUCER_LIMITS, ...(limits ?? {}) };
+  const packBytes = new TextEncoder().encode(canonicalize(pack)).length;
+  if (packBytes > effective.maxPackBytes) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_LIMIT', 'pack', `Domain pack is ${packBytes} bytes; maxPackBytes is ${effective.maxPackBytes}.`));
+    return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
+  }
   return { ok: true, pack, diagnostics: sortDiagnostics(diagnostics) };
 }
 
