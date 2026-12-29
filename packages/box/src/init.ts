@@ -7,7 +7,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import {
+  defaultBoxConfig,
+  expandPath,
+  type BoxConfig,
+  type BoxEnvironment,
+} from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -46,7 +51,7 @@ export type InitRequest = {
   transcripts?: string;
   files?: string;
   home: string;
-  env?: NodeJS.ProcessEnv;
+  env?: BoxEnvironment;
   tolerant?: boolean;
   agentId?: string;
   autoRebuild?: boolean;

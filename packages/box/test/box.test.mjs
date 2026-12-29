@@ -72,6 +72,27 @@ async function tempHome() {
   return mkdtemp(path.join(os.tmpdir(), 'knolo-box-'));
 }
 
+test('Box declarations accept plain environment maps without ambient Node types', async () => {
+  const { default: ts } = await import('typescript');
+  const entry = fileURLToPath(
+    new URL('./fixtures/consumer.mts', import.meta.url)
+  );
+  const program = ts.createProgram([entry], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    types: [],
+    noEmit: true,
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  assert.deepEqual(
+    diagnostics.map((d) =>
+      ts.flattenDiagnosticMessageText(d.messageText, '\n')
+    ),
+    []
+  );
+});
+
 async function indexedText(output) {
   const names = (await readdir(output)).filter((name) => name.endsWith('.v5'));
   const parts = [];
