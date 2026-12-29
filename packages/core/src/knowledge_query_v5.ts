@@ -481,12 +481,7 @@ function matchesPlan(
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
-    const actual =
-      filter.field === 'id'
-        ? object.id
-        : filter.field === 'kind'
-          ? object.kind
-          : object.meta[filter.field.slice(5)];
+    const actual = queryField(object, filter.field);
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
   }
   if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
@@ -630,11 +625,30 @@ function resolveJoins(
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
-  return field === 'id'
-    ? object.id
-    : field === 'kind'
-      ? object.kind
-      : object.meta[field.slice(5)];
+  try {
+  if (field === 'id') return object.id;
+  if (field === 'kind') return object.kind;
+  const metaKey = field.slice(5);
+  return Object.prototype.hasOwnProperty.call(object.meta, metaKey)
+    ? object.meta[metaKey]
+    : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function compareNumberAndBigInt(num: number, big: bigint): number {
+  if (!Number.isFinite(num)) {
+    return compareUtf8Text(
+      scalarKey(num as KnowledgeQueryScalarV1),
+      scalarKey(big as unknown as KnowledgeQueryScalarV1)
+    );
+  }
+  if (Number.isInteger(num)) {
+    const asBig = BigInt(num);
+    return asBig < big ? -1 : asBig > big ? 1 : 0;
+  }
+  const floored = BigInt(Math.floor(num));
+  return floored < big ? -1 : 1;
 }
 function compareScalars(left: unknown, right: unknown): number {
   const leftMissing = !isScalar(left);
@@ -644,14 +658,12 @@ function compareScalars(left: unknown, right: unknown): number {
   if (left === right) return 0;
   if (typeof left === 'number' && typeof right === 'number')
     return left < right ? -1 : 1;
-  if (
-    (typeof left === 'number' || typeof left === 'bigint') &&
-    (typeof right === 'number' || typeof right === 'bigint')
-  ) {
-    const leftInteger = typeof left === 'bigint' ? left : BigInt(left);
-    const rightInteger = typeof right === 'bigint' ? right : BigInt(right);
-    return leftInteger < rightInteger ? -1 : 1;
-  }
+  if (typeof left === 'bigint' && typeof right === 'bigint')
+    return left < right ? -1 : 1;
+  if (typeof left === 'number' && typeof right === 'bigint')
+    return compareNumberAndBigInt(left, right);
+  if (typeof left === 'bigint' && typeof right === 'number')
+    return -compareNumberAndBigInt(right, left);
   if (typeof left === 'string' && typeof right === 'string')
     return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
   if (typeof left === 'boolean' && typeof right === 'boolean')
@@ -674,6 +686,8 @@ function isScalar(value: unknown): value is KnowledgeQueryScalarV1 | bigint {
 function sameScalar(actual: unknown, expected: unknown): boolean {
   if (typeof actual === 'bigint' && typeof expected === 'number')
     return Number.isSafeInteger(expected) && actual === BigInt(expected);
+  if (typeof actual === 'number' && typeof expected === 'bigint')
+    return Number.isSafeInteger(actual) && BigInt(actual) === expected;
   if (typeof actual === 'string' && typeof expected === 'string')
     return normalizeQueryText(actual) === expected;
   return (
