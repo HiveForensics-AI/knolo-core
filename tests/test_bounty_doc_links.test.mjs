@@ -65,3 +65,23 @@ test('preserves cross-document checks and ignores external URLs', () => {
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /missing anchor docs\/other\.md#no-such-heading/);
 });
+
+test('skips both versioned documentation trees on the host filesystem', () => {
+  const result = audit('[valid](docs/current.md)', {
+    'docs/current.md': '# Current',
+    'docs/v6/nested/archive.md': '[missing](v6-missing.md)',
+    'docs/v5.5/archive.md': '[missing](v55-missing.md)',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /passed for 2 Markdown files/);
+});
+
+test('still checks similarly named paths and nested documentation trees', () => {
+  const result = audit('# Guide', {
+    'docs/v60/active.md': '[missing](v60-missing.md)',
+    'examples/docs/v6/active.md': '[missing](example-missing.md)',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /missing target v60-missing\.md/);
+  assert.match(result.stderr, /missing target example-missing\.md/);
+});

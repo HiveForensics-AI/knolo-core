@@ -24,6 +24,8 @@ jobs:
           cache: npm
       - name: Install pinned workspace dependencies
         run: npm ci
+      - name: Test documentation links with native paths
+        run: node --test tests/test_bounty_doc_links.test.mjs
       - name: Test @knolo/core
         run: npm run test --workspace @knolo/core
       - name: Build @knolo/box CLI test fixture
