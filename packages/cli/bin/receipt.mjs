@@ -710,10 +710,19 @@ function overwriteError(filePath) {
 }
 
 function parseFlags(args) {
+  if (!Array.isArray(args)) {
+    throw new Error('Receipt arguments must be an array of strings.');
+  }
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = Object.assign(Object.create(null), { redact: false, all: false });
   for (let index = 0; index < args.length; index += 1) {
+    if (!Object.hasOwn(args, index) || typeof args[index] !== 'string') {
+      throw new Error('Receipt arguments must be strings.');
+    }
     const arg = args[index];
+    if (arg.includes('\0')) {
+      throw new Error('Receipt arguments must not contain NUL bytes.');
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
@@ -732,17 +741,36 @@ function parseFlags(args) {
       arg === '--principal' ||
       arg === '--pack'
     ) {
-      const value = args[index + 1];
-      if (!value || value.startsWith('--'))
+      const key =
+        arg === '--audit-dir'
+          ? 'auditDir'
+          : arg === '--out-dir'
+            ? 'outDir'
+            : arg === '--pack-ref'
+              ? 'packRef'
+              : arg.slice(2);
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate option ${arg}.`);
+      }
+      const hasValue = Object.hasOwn(args, index + 1);
+      const value = hasValue ? args[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.includes('\0') ||
+        value.startsWith('--') ||
+        (value.startsWith('-') && value.length > 1)
+      ) {
         throw new Error(`${arg} requires a value.`);
+      }
       index += 1;
-      if (arg === '--audit-dir') flags.auditDir = value;
-      else if (arg === '--out-dir') flags.outDir = value;
-      else if (arg === '--pack-ref') flags.packRef = value;
-      else flags[arg.slice(2)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     positional.push(arg);
   }
   return { positional, flags };
@@ -753,5 +781,10 @@ function digest(bytes) {
 }
 
 function messageOf(error) {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return '[unprintable]';
+  }
 }
