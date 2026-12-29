@@ -174,6 +174,12 @@ node packages/cli/bin/knolo.mjs mount add "sha256:${pin}" \
   --audit-dir "$HOME/audit"
 ```
 
+Adding the same mount ID, SHA-256 and state root again refreshes the paths in
+place. It keeps the KAR graph, KITE settings, source freshness fields and
+any existing reader principal the policy still allows. Pass `--agent` to
+update the agent list or omit it to keep the current list. Replacing the
+image with a different pin starts a new mount without the old metadata.
+
 ## Ask the server
 
 A start with no config fails closed:

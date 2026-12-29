@@ -422,6 +422,89 @@ test('a missing digest does not contact add', async () => {
   }
 });
 
+test('refreshing the same pin keeps its position, graph, tools and freshness', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const policy = {
+    ...boxPolicy,
+    rules: [
+      ...boxPolicy.rules,
+      ...boxPolicy.rules.map((rule) => ({ ...rule, principal: 'aaa:reader' })),
+    ],
+  };
+  const image = imageWith(policy);
+  const { imagePath, digest, policyPath } = await writeImage(
+    cwd,
+    image,
+    policy
+  );
+  const configPath = path.join(cwd, 'knolo-mcp.json');
+  const mount = {
+    id: 'pack',
+    path: imagePath,
+    sha256: digest,
+    stateRoot: image.stateRoot,
+    policyPath,
+    agents: ['mcp', 'reviewer'],
+    principal: 'box:reader',
+    kar: {
+      graphPath: path.join(cwd, 'graph.json'),
+      graphSha256: 'a'.repeat(64),
+    },
+    kite: {},
+    builtAt: '2026-12-01T00:00:00Z',
+    sourceDigest: 'b'.repeat(64),
+    sourceRoots: [path.join(cwd, 'notes')],
+  };
+  const sibling = { ...mount, id: 'other', principal: 'unlisted:reader' };
+  const config = {
+    agentId: 'mcp',
+    auditDir: path.join(home, 'audit'),
+    mounts: [mount, sibling],
+  };
+  await writeFile(configPath, JSON.stringify(config));
+  const add = (pin, file, ...flags) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${pin}`,
+        '--config',
+        configPath,
+        '--policy',
+        policyPath,
+        '--path',
+        file,
+        ...flags,
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+    );
+  const moved = path.join(cwd, 'moved.v5');
+  await writeFile(moved, image.bytes);
+  const report = await add(digest, moved);
+  assert.equal(report.principal, mount.principal);
+  const refreshed = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(refreshed.mounts, [{ ...mount, path: moved }, sibling]);
+  await add(digest, moved, '--id', 'pack', '--agent', 'operator');
+  const reassigned = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(reassigned.mounts, [
+    { ...mount, path: moved, agents: ['mcp', 'operator'] },
+    sibling,
+  ]);
+
+  const repaired = await add(digest, imagePath, '--id', 'other');
+  assert.equal(repaired.principal, 'aaa:reader');
+  const next = imageWith(policy, 'different content');
+  await writeFile(moved, next.bytes);
+  const replacement = await add(sha256(next.bytes), moved, '--id', 'pack');
+  assert.equal(replacement.principal, 'aaa:reader');
+  const replaced = JSON.parse(await readFile(configPath, 'utf8'));
+  const updated = replaced.mounts.find((item) => item.id === 'pack');
+  assert.equal(updated.stateRoot, next.stateRoot);
+  for (const key of ['kar', 'kite', 'builtAt', 'sourceDigest', 'sourceRoots'])
+    assert.equal(Object.hasOwn(updated, key), false);
+});
+
 test('a second sha256 mount without --id does not replace the first', async () => {
   const { cwd, home } = await layout();
   try {
