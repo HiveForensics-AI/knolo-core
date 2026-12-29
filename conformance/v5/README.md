@@ -16,6 +16,12 @@ The base64 fixtures are checked-in byte fixtures, not generated test output:
   `sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059`.
 - `runtime-diagnostics-studio-v1.fixture.json` binds the shared image to the
   TypeScript and Rust KIP-0025 diagnostics root and KIP-0026 management root.
+- `eql-order-null.fixture.json` (with `eql-order-null.fixture.base64`) freezes
+  the KIP-0018 `ORDER BY` order of a stored `null` beside integer metadata,
+  with the plan and result roots for both directions and for the matching
+  `WHERE` cases. A stored `null` is a present scalar, so it follows the
+  integers; the TypeScript and Python runtimes both load these bytes and must
+  derive the same order and roots.
 
 TypeScript and Rust tests load these exact bytes and compare verification or
 migration output byte-for-byte, including the diagnostics and Studio snapshot
