@@ -134,9 +134,13 @@ function produceRun(pack: DomainPackV1, catalog: EvidenceCatalog, limits: Produc
     dates.set(hit.evidence.id, bucket);
   }
   for (const [evidenceId, bucket] of dates) {
-    if (bucket.validFrom.size > 1 || bucket.validUntil.size > 1) {
-      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}`, 'More than one explicit date was found. None was applied.'));
+    // Only the ambiguous field is dropped; the other field can still be unambiguous.
+    if (bucket.validFrom.size > 1) {
+      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}.validFrom`, 'More than one explicit date was found. None was applied.'));
       bucket.validFrom.clear();
+    }
+    if (bucket.validUntil.size > 1) {
+      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}.validUntil`, 'More than one explicit date was found. None was applied.'));
       bucket.validUntil.clear();
     }
     const from = [...bucket.validFrom][0];

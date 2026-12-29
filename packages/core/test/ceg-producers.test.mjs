@@ -122,6 +122,36 @@ test('metadataExists matches a present key even when its value is empty', () => 
   assert.equal(ran.run.observations.length, 1);
 });
 
+test('an ambiguous date drops only its own field', () => {
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'ambiguous-date',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [
+      { id: 'bind.v1', kind: 'phrase', pattern: 'effective', autoAccept: true, binding: { concept: 'record', requirements: [] } },
+      { id: 'from.v1', kind: 'date', pattern: 'effective', dateField: 'validFrom', autoAccept: true },
+      { id: 'until.v1', kind: 'date', pattern: 'until', dateField: 'validUntil', autoAccept: true },
+    ],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const image = imageFrom('ceg-producers', [
+    { source: 'doc.md', text: 'effective 2020-01-01 until 2025-01-01 effective 2021-01-01' },
+  ]);
+  const ran = runRuleProducer({ pack: interpreted.pack, image: image.bytes });
+  assert.equal(ran.ok, true);
+  const binding = ran.run.fragment.bindings[0];
+  assert.equal(binding.validFrom, undefined);
+  assert.equal(binding.validUntil, '2025-01-01');
+  assert.equal(
+    ran.run.diagnostics.filter((item) => item.code === 'CEG_PRODUCER_AMBIGUOUS_DATE').length,
+    1
+  );
+});
+
 test('section match limits require the target heading', () => {
   const interpreted = interpretDomainPack({
     format: 'ceg-domain-1',
