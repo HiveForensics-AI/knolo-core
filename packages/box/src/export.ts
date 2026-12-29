@@ -142,6 +142,7 @@ export async function exportBox(input: {
   // Refuse an --out that is not an existing directory (or absent) before any
   // write, so a symlinked/regular-file --out can never redirect the export.
   await checkExportDirectory(out);
+  await checkUnselectedPrivateImages(out, selected);
   // Every destination is checked before the first byte is written: a rejected
   // target leaves the export directory exactly as it was.
   for (const destination of destinations) {
@@ -192,6 +193,32 @@ async function checkExportDirectory(out: string): Promise<void> {
       `--out ${out} must be a directory or absent. It is a ${
         info.isSymbolicLink() ? 'symlink' : 'non-directory entry'
       }. No export image or report was written.`
+    );
+  }
+}
+
+/**
+ * A reused directory must not silently retain an earlier private export
+ * while the new report lists only the currently selected scopes. Refuse
+ * rather than deleting existing files; explicitly selecting a private scope
+ * still goes through the normal publish check and override requirement.
+ */
+async function checkUnselectedPrivateImages(
+  out: string,
+  selected: readonly BoxScopeName[]
+): Promise<void> {
+  for (const scope of SCOPE_NAMES) {
+    if (SHAREABLE_SCOPES.includes(scope) || selected.includes(scope)) continue;
+    const name = `${scope}.v5`;
+    try {
+      await lstat(path.join(out, name));
+    } catch (error) {
+      if (isEnoent(error)) continue;
+      throw error;
+    }
+    throw new BoxError(
+      'BOX_EXPORT',
+      `Export directory already contains unselected private image ${name}. Choose a different --out directory or explicitly include that scope with --allow-private. No export image or report was written.`
     );
   }
 }
