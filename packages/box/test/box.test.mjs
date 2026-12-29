@@ -45,6 +45,7 @@ const {
   BoxError,
   SESSION_COUNT_CAP,
   boxStatus,
+  boxStatusReport,
   buildBox,
   chatFileTooLarge,
   defaultBoxConfig,
@@ -1337,7 +1338,7 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
   const help = await run([binPath, '--help']);
   assert.equal(help.code, 0);
   assert.equal(help.stdout, '');
-  assert.match(help.stderr, /knolo-box build\|status\|mcp\|init/);
+  assert.match(help.stderr, /knolo-box build\|status\|status-report\|mcp\|init/);
   const missing = await run([binPath]);
   assert.equal(missing.code, 1);
   const unknown = await run([binPath, 'query']);
@@ -1381,6 +1382,16 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
     const again = await run([binPath, 'status', '--config', configPath]);
     assert.equal(again.code, 0);
     assert.equal(JSON.parse(again.stdout)[0].stateRoot, status[0].stateRoot);
+    const report = await run([
+      binPath,
+      'status-report',
+      '--config',
+      configPath,
+    ]);
+    assert.equal(report.code, 0, report.stderr);
+    const statusReport = JSON.parse(report.stdout);
+    assert.equal(statusReport.scopes[0].id, 'memory');
+    assert.equal(statusReport.lastAutoRebuild, null);
     assert.equal(await main(['build', '--config']), 1);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -2185,6 +2196,23 @@ test('an unchanged empty scope is rebuilt once', async () => {
     const config = await loadBoxConfig(configPath, {}, home);
     const first = await boxStatus(config, new Date('2026-11-04T03:00:00.000Z'));
     assert.equal(first.length, 0);
+    const firstReport = await boxStatusReport(
+      config,
+      new Date('2026-11-04T03:00:00.000Z')
+    );
+    assert.deepEqual(firstReport.scopes, []);
+    assert.deepEqual(firstReport.lastAutoRebuild, {
+      at: '2026-11-04T03:00:00.000Z',
+      ok: true,
+    });
+    const cliReport = await run([
+      binPath,
+      'status-report',
+      '--config',
+      configPath,
+    ]);
+    assert.equal(cliReport.code, 0, cliReport.stderr);
+    assert.deepEqual(JSON.parse(cliReport.stdout), firstReport);
     const pins = JSON.parse(
       await readFile(path.join(config.output, 'pins.json'), 'utf8')
     );
@@ -2233,6 +2261,15 @@ test('an unchanged empty scope is rebuilt once', async () => {
       await readFile(path.join(config.output, 'auto-rebuild.json'), 'utf8')
     );
     assert.equal(held.at, '2026-11-04T03:00:09.000Z');
+
+    await writeFile(note, '-----BEGIN PRIVATE KEY-----\n');
+    const failed = await boxStatusReport(
+      config,
+      new Date('2026-11-04T03:00:15.000Z')
+    );
+    assert.deepEqual(failed.scopes, []);
+    assert.equal(failed.lastAutoRebuild.ok, false);
+    assert.match(failed.lastAutoRebuild.reason, /No new image was written/);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
