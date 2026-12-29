@@ -1508,7 +1508,7 @@ export function renderPackInfo(body) {
     `pulls       ${pack.pulls ?? 0}`,
     `stars       ${pack.stars ?? 0}`,
     `topics      ${Array.isArray(pack.topics) ? pack.topics.join(', ') : ''}`,
-    `latest      ${latest.version || ''}`,
+    `latest      ${latest.version || ''}${latest.yanked === true ? ' (yanked)' : ''}`,
     `sha256      ${latest.sha256 || pack.sha256 || ''}`,
   ];
   const privatePack =

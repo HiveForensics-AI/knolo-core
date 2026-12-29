@@ -197,8 +197,9 @@ structure have all been verified:
 knolo add acme/refund-policy@1.2.0
 ```
 
-Successful installs are cached by SHA-256 and recorded in
-`knolo.lock.json`. A yanked version or an existing conflicting pin requires
+`knolo info acme/refund-policy` marks the latest version with `(yanked)` if
+it has been withdrawn. Successful installs are cached by SHA-256 and recorded
+in `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
 `knolo outdated` compares those pins with the registry and reports a newer
