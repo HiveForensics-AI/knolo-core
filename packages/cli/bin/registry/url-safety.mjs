@@ -433,20 +433,43 @@ function buildNodeRequest(currentUrl, hopInit, addresses, connectDnsLookup) {
           resHeaders.set(k, String(v));
         }
       }
-      const webStream = Readable.toWeb(res);
-      const response = new Response(webStream, {
-        status: res.statusCode || 0,
-        statusText: res.statusMessage || '',
-        headers: resHeaders,
-      });
-      // Response.url is read-only via constructor; attach a readable override.
-      const finalUrl = currentUrl.toString();
-      Object.defineProperty(response, 'url', {
-        value: finalUrl,
-        enumerable: true,
-        configurable: true,
-      });
-      resolve(response);
+      // The Fetch Response constructor forbids a body for 204, 205 and 304
+      // (they are always bodyless), so passing a stream throws and the throw
+      // would escape the request callback as an uncaught exception.
+      // Drain the Node response instead and answer with a null body.
+      const status = res.statusCode || 0;
+      const bodyless = status === 204 || status === 205 || status === 304;
+      try {
+        let response;
+        if (bodyless) {
+          res.resume();
+          response = new Response(null, {
+            status,
+            statusText: res.statusMessage || '',
+            headers: resHeaders,
+          });
+        } else {
+          const webStream = Readable.toWeb(res);
+          response = new Response(webStream, {
+            status,
+            statusText: res.statusMessage || '',
+            headers: resHeaders,
+          });
+        }
+        // Response.url is read-only via constructor; attach a readable override.
+        const finalUrl = currentUrl.toString();
+        Object.defineProperty(response, 'url', {
+          value: finalUrl,
+          enumerable: true,
+          configurable: true,
+        });
+        resolve(response);
+      } catch (err) {
+        // Never let an adaptation failure escape the callback: abort the
+        // response and reject the request promise instead.
+        res.destroy();
+        reject(err);
+      }
     });
     req.on('error', reject);
     if (body !== undefined && body !== null) {

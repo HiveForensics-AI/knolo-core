@@ -456,6 +456,46 @@ test('pinned Node transport rejects a live re-resolution that rebinds to loopbac
   }
 });
 
+test('pinned Node transport handles bodyless HTTP statuses 204, 205 and 304', async () => {
+  // The Fetch Response constructor throws for a body on 204/205/304. The
+  // adapter must not pass one, must not crash the process, and must still
+  // return the status, headers and URL.
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const code = Number(new URL(req.url, 'http://x').searchParams.get('code'));
+    hits.push(code);
+    if (code === 304) {
+      res.writeHead(304, { etag: '"v1"', 'x-empty': '1' });
+      res.end();
+      return;
+    }
+    res.writeHead(code, { 'x-empty': '1' });
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const uncaught = [];
+  const onUncaught = (err) => uncaught.push(err);
+  process.on('uncaughtException', onUncaught);
+  try {
+    const dnsLookup = lookupReturning([{ address: '127.0.0.1', family: 4 }]);
+    for (const code of [204, 205, 304]) {
+      const url = `http://pinned.example.test:${port}/empty?code=${code}`;
+      const response = await safeFetch(url, {}, { dnsLookup, allowHttp: true, allowPrivate: true, maxRedirects: 0 });
+      assert.equal(response.status, code);
+      assert.equal(response.url, url);
+      assert.equal(response.headers.get('x-empty'), '1');
+      if (code === 304) assert.equal(response.headers.get('etag'), '"v1"');
+      assert.equal(await response.text(), '', `status ${code} must read as an empty body`);
+    }
+    assert.deepEqual(hits, [204, 205, 304]);
+    assert.deepEqual(uncaught, [], 'no uncaught exception may escape the response callback');
+  } finally {
+    process.removeListener('uncaughtException', onUncaught);
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('pinned lookup only hands back validated addresses', async () => {
   // Exercises the internal pinned lookup through a fake fetch path that does
   // not need a network: validation resolves one public IP; no second lookup.
