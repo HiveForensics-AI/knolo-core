@@ -210,8 +210,32 @@ export function verifyKnowledgeAuthorizationResultV5(
   const principal = ownField(result, 'principal') as string;
   const action = ownField(result, 'action') as KnowledgePolicyActionV1;
   const expected = evaluateKnowledgeQueryPolicyV5(input, queryResult, policy, principal, action);
-  const resultSnapshot = snapshotPlainTree(result);
-  if (JSON.stringify(expected) !== JSON.stringify(resultSnapshot)) throw new Error('V5 authorization result root mismatch.');
+  // Compare canonical bytes, so a result that was re-serialized with another key order still verifies.
+  if (!sameBytes(authorizationBytes(expected), authorizationBytes(snapshotPlainTree(result)))) {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+}
+
+// Undefined fields count as absent, as they do in JSON and in verifyKnowledgeQueryResultV5.
+function authorizationBytes(value: unknown): Uint8Array {
+  const omitUndefined = (entry: unknown): CborValue => {
+    if (Array.isArray(entry)) return entry.map(omitUndefined);
+    if (!entry || typeof entry !== 'object') return entry as CborValue;
+    const out: { [key: string]: CborValue } = Object.create(null);
+    for (const [key, child] of Object.entries(entry)) {
+      if (child !== undefined) out[key] = omitUndefined(child);
+    }
+    return out;
+  };
+  try {
+    return canonicalCbor(omitUndefined(value));
+  } catch {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
 function snapshotPlainTree(value: unknown, seen = new WeakSet<object>()): unknown {

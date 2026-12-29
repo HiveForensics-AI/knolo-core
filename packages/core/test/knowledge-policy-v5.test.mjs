@@ -44,3 +44,46 @@ test('V5 default-deny policy preserves existing image compatibility', () => {
   assert.equal(result.allowedHits.length, 0);
   assert.equal(result.deniedHits.length, 1);
 });
+
+test('V5 authorization verification does not depend on key order', () => {
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [
+      { effect: 'deny', action: 'query', principal: 'alice', kind: 'claims' },
+      { effect: 'allow', action: 'query', principal: 'alice' },
+    ],
+  };
+  const image = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('alpha chunk'), meta: {} },
+      { kind: 'claims', bytes: new TextEncoder().encode('alpha claim'), meta: {} },
+    ],
+  });
+  const query = queryKnowledgeImageV5(image, 'FROM * SEARCH "alpha" LIMIT 10');
+  const result = evaluateKnowledgeQueryPolicyV5(image, query, policy, 'alice');
+  const verify = (value) => verifyKnowledgeAuthorizationResultV5(image, query, policy, value);
+  const reverseKeys = (value) => {
+    if (Array.isArray(value)) return value.map(reverseKeys);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).reverse().map(([key, child]) => [key, reverseKeys(child)]));
+  };
+  const reordered = reverseKeys(result);
+  assert.notEqual(JSON.stringify(reordered), JSON.stringify(result));
+  verify(reordered);
+  verify({ ...reordered, note: undefined });
+
+  const hits = (change) => ({ ...reordered, allowedHits: reordered.allowedHits.map((hit) => ({ ...hit, ...change })) });
+  for (const tampered of [
+    { ...reordered, note: 'extra' },
+    { ...reordered, note: null },
+    { ...reordered, decision: 'allow' },
+    { ...reordered, allowedHits: reordered.deniedHits, deniedHits: reordered.allowedHits },
+    hits({ joinedObjectIds: null }),
+    hits({ extra: 1.5 }),
+    JSON.parse(`{"__proto__":{"forged":true},${JSON.stringify(reordered).slice(1)}`),
+  ]) {
+    assert.throws(() => verify(tampered), /V5 authorization result root mismatch/);
+  }
+});
