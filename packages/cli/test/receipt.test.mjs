@@ -888,7 +888,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  imageId = 'skills'
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -903,7 +904,7 @@ function queryReceiptWithId(
     version: 'openclaw-knolo-query-v1',
     receiptId,
     createdAt: '2026-12-01T00:00:00.000Z',
-    imageId: 'skills',
+    imageId,
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
@@ -923,6 +924,92 @@ function queryReceiptWithId(
     ),
   };
 }
+
+test('batch export --image-id selects an exact mount even when two IDs share bytes', async (t) => {
+  const { cwd, home, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const alias = queryReceiptWithId(
+    imageWith(),
+    'qr_000000000000000000000002',
+    'FROM chunk SEARCH "billing" LIMIT 5',
+    'skills-archive'
+  );
+  await writeFile(
+    path.join(cwd, 'audit', `${alias.receiptId}.json`),
+    JSON.stringify(alias)
+  );
+  const args = [
+    'export',
+    '--all',
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+  ];
+  const manifest = await run([
+    ...args,
+    '--image-id',
+    'skills',
+    '--out',
+    'selected',
+    '--redact',
+  ]);
+  assert.equal(manifest.exportedCount, 1);
+  assert.equal(manifest.entries[0].imageId, 'skills');
+  assert.equal(manifest.entries[0].pack.byteSha256, alias.byteSha256);
+  assert.equal(manifest.skippedCount, 1);
+  assert.deepEqual(manifest.skipped, [
+    { file: `${alias.receiptId}.json`, reason: 'other-image' },
+  ]);
+  const { file } = manifest.entries[0];
+  assert.deepEqual((await readdir(path.join(cwd, 'selected'))).sort(), [
+    'manifest.json',
+    file,
+  ]);
+  const report = await run([
+    'verify',
+    path.join('selected', file),
+    '--pack',
+    'skills.v5',
+  ]);
+  assert.equal(report.ok, true);
+  assert.equal(report.redactedCaller, true);
+
+  const none = await run([...args, '--image-id', 'SKILLS', '--out', 'none']);
+  assert.equal(none.exportedCount, 0);
+  assert.equal(none.skippedCount, 2);
+  assert.deepEqual(await readdir(path.join(cwd, 'none')), ['manifest.json']);
+
+  delete alias.imageId;
+  await writeFile(
+    path.join(cwd, 'audit', `${alias.receiptId}.json`),
+    JSON.stringify(alias)
+  );
+  await assert.rejects(
+    run([...args, '--image-id', 'skills', '--out', 'invalid']),
+    /Missing image ID/
+  );
+  await assert.rejects(access(path.join(cwd, 'invalid')), { code: 'ENOENT' });
+});
+
+test('--image-id cannot silently scope the wrong receipt command', async () => {
+  for (const args of [
+    ['export', 'qr_0123456789abcdef01234567'],
+    ['verify', 'bundle.json', '--pack', 'skills.v5'],
+    ['cite', 'bundle.json', '--pack', 'skills.v5'],
+    ['export', '--all', '--image-id', 'files'],
+  ]) {
+    await assert.rejects(
+      runReceiptCli([...args, '--image-id', 'skills']),
+      /--image-id/
+    );
+  }
+  await assert.rejects(
+    runReceiptCli(['export', '--all', '--image-id', '  ']),
+    /--image-id/
+  );
+});
 
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();

@@ -35,7 +35,7 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --all [--image-id <id>] [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
@@ -51,11 +51,13 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 }
 
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'export');
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
   }
+  if (flags.imageId !== undefined)
+    throw new Error('--image-id requires --all.');
   const receiptId = positional[0];
   if (!receiptId || positional.length !== 1) throw new Error(usage());
   if (!QUERY_ID.test(receiptId) && !EVIDENCE_ID.test(receiptId)) {
@@ -181,6 +183,17 @@ async function exportAllReceipts(flags, options) {
       throw new Error(
         `Receipt id does not match ${entry.name}. Nothing was written.`
       );
+    }
+    if (flags.imageId !== undefined) {
+      if (typeof record.imageId !== 'string' || !record.imageId.trim()) {
+        throw new Error(
+          `Missing image ID in ${entry.name}. Nothing was written.`
+        );
+      }
+      if (record.imageId !== flags.imageId) {
+        skipped.push({ file: entry.name, reason: 'other-image' });
+        continue;
+      }
     }
     const bundle = await buildAndValidateBundle(record, {
       config,
@@ -709,7 +722,7 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, action) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -723,6 +736,7 @@ function parseFlags(args) {
       continue;
     }
     if (
+      (action === 'export' && arg === '--image-id') ||
       arg === '--audit-dir' ||
       arg === '--config' ||
       arg === '--policy' ||
@@ -736,7 +750,12 @@ function parseFlags(args) {
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
-      if (arg === '--audit-dir') flags.auditDir = value;
+      if (arg === '--image-id') {
+        if (!value.trim() || flags.imageId !== undefined) {
+          throw new Error('--image-id requires one nonblank ID.');
+        }
+        flags.imageId = value;
+      } else if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;

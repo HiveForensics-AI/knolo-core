@@ -54,6 +54,13 @@ knolo receipt export --all \
   --redact
 ```
 
+If several mounts share the audit directory, add `--image-id skills` to
+export only queries recorded for `skills`. The ID must match exactly, even
+when two mounts use identical image bytes. Other IDs appear as `other-image`
+in the manifest's `skipped` list and do not need a policy or a mounted image.
+If nothing matches, only the manifest is written. The filter uses the
+recorded ID, not a specific revision or verified provenance.
+
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
