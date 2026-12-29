@@ -105,6 +105,28 @@ The report omits query text, caller, principal, object IDs and excerpts.
 It does not issue a receipt for the candidate. Keep the original pin with
 the original citation. Run a new search to cite the replacement.
 
+### Check a batch before changing the mount
+
+For a single-pack export, pass the manifest from the earlier `export --all`
+example. Keep the listed bundles next to the manifest.
+
+```bash
+knolo receipt impact --all ./exported-receipts/manifest.json \
+  --pack ./skills.v5 --candidate ./next.v5
+```
+
+The command checks the exact bytes of each listed bundle against its digest
+and verifies the bundle against the original pack. An empty list, a missing
+file or a bundle from another image fails the whole run with exit 1 and no
+partial report. A manifest covers only its listed entries. Keep it with the
+export, since it cannot prove that no records were omitted.
+
+`reports` follows manifest order. `checkedCount` counts verified queries,
+`changedCount` counts those that changed and `skippedCount` repeats the
+number of items skipped at export. Exit 3 means at least one query changed.
+For each changed query, use `receiptId` and `missingSpanIndexes` to review
+the affected citations, even when the hit count stayed the same.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

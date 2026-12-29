@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   link,
+  lstat,
   rmdir,
   stat,
   unlink,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -39,12 +41,14 @@ function usage() {
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt impact <bundle.json> --pack <image | publisher/slug@version> --candidate <local-image>
+       knolo receipt impact --all <manifest.json> --pack <image | publisher/slug@version> --candidate <local-image>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 impact replays a verified query with the same policy and principal on a local candidate.
+Use impact --all to check every query listed in a single-pack export manifest.
 It exits 3 if the decision or ordered allowed hits change, 0 if unchanged, and 1 on error.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -366,39 +370,127 @@ async function verifyBundle(args, options, action) {
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
-  const bundle = await readJson(
-    path.resolve(cwd, bundlePath),
-    'Receipt bundle'
-  );
-  const bytes = await readBundleImage(bundle, flags.pack, action, {
-    cwd,
-    homeDir,
-    core,
-  });
-  const verified = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  const report = impact
-    ? await previewImpact(
-        core,
-        verified,
-        bundle,
-        path.resolve(cwd, flags.candidate)
-      )
-    : verified;
+  const input = path.resolve(cwd, bundlePath);
+  let original;
+  let candidate;
+  async function check(bundle) {
+    if (original && PACK_REF.test(flags.pack)) {
+      checkReference(bundle, flags.pack);
+    }
+    original ??= await readBundleImage(bundle, flags.pack, action, {
+      cwd,
+      homeDir,
+      core,
+    });
+    const verified = core.verifyKnoloReceiptBundleV1(bundle, original);
+    if (!impact) return verified;
+    if (verified.type !== QUERY_VERSION) {
+      throw new Error(
+        'Receipt impact requires a query bundle. Evidence tools cannot be replayed.'
+      );
+    }
+    if (!candidate) {
+      const bytes = await readImage(path.resolve(cwd, flags.candidate));
+      candidate = {
+        image: core.mountKnowledgeImageV5(bytes),
+        byteSha256: digest(bytes),
+      };
+    }
+    return previewImpact(core, verified, bundle, candidate);
+  }
+
+  const report =
+    impact && flags.all
+      ? await previewManifest(input, check)
+      : await check(await readJson(input, 'Receipt bundle'));
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
 
-// Verify the bundle against its original pin first. Reuse its checked plan
-// and principal for a separate, read-only query on the proposed replacement.
-async function previewImpact(core, verified, bundle, candidatePath) {
-  if (verified.type !== QUERY_VERSION) {
+// An export lists its own files. Never scan the directory or follow an
+// arbitrary path from the manifest. Only publish a complete comparison.
+async function previewManifest(input, check) {
+  const manifest = await readJson(input, 'Receipt export manifest');
+  if (
+    manifest?.version !== EXPORT_MANIFEST_VERSION ||
+    !Array.isArray(manifest.entries) ||
+    manifest.entries.length === 0 ||
+    manifest.exportedCount !== manifest.entries.length ||
+    !Array.isArray(manifest.skipped) ||
+    manifest.skippedCount !== manifest.skipped.length ||
+    typeof manifest.redactedCaller !== 'boolean'
+  ) {
     throw new Error(
-      'Receipt impact requires a query bundle. Evidence tools cannot be replayed.'
+      'Expected a non-empty receipt export manifest with matching counts.'
     );
   }
+  const seen = new Set();
+  const reports = [];
+  for (const entry of manifest.entries) {
+    try {
+      const bundle = await readManifestBundle(
+        input,
+        entry,
+        manifest.redactedCaller,
+        seen
+      );
+      reports.push(await check(bundle));
+    } catch (error) {
+      throw new Error(
+        `Receipt export entry ${reports.length + 1} failed. ${messageOf(error)}`,
+        { cause: error }
+      );
+    }
+  }
+  const changedCount = reports.filter((report) => report.changed).length;
+  return {
+    version: 'knolo-receipt-impact-batch-v1',
+    changed: changedCount > 0,
+    checkedCount: reports.length,
+    changedCount,
+    skippedCount: manifest.skippedCount,
+    reports,
+  };
+}
+
+async function readManifestBundle(input, entry, redactedCaller, seen) {
+  const id = entry?.receiptId;
+  if (
+    typeof id !== 'string' ||
+    !QUERY_ID.test(id) ||
+    entry.file !== id + '.receipt.json' ||
+    entry.type !== QUERY_VERSION ||
+    typeof entry.bundleSha256 !== 'string'
+  ) {
+    throw new Error('Invalid receipt export manifest entry.');
+  }
+  if (seen.has(id)) throw new Error('Duplicate receipt in export manifest.');
+  seen.add(id);
+  const file = path.join(path.dirname(input), entry.file);
+  const bundle = await readJson(file, 'Receipt bundle', entry.bundleSha256);
+  if (
+    bundle?.receipt?.receiptId !== id ||
+    bundle.type !== entry.type ||
+    bundle.principal !== entry.principal ||
+    !isDeepStrictEqual(bundle.pack, entry.pack) ||
+    entry.redactedCaller !== redactedCaller ||
+    (bundle.redacted?.caller === true) !== entry.redactedCaller ||
+    (bundle.receipt.imageId ?? null) !== entry.imageId ||
+    (bundle.receipt.createdAt ?? null) !== entry.createdAt
+  ) {
+    throw new Error('Receipt bundle does not match the export manifest entry.');
+  }
+  return bundle;
+}
+
+// Reuse the verified plan and principal for a separate, read-only query.
+function previewImpact(
+  core,
+  verified,
+  bundle,
+  { image: candidate, byteSha256 }
+) {
   const { queryResult, authorization, returned } = bundle.receipt;
-  const bytes = await readImage(candidatePath);
-  const candidate = core.mountKnowledgeImageV5(bytes);
   const result = core.queryKnowledgeImageV5(candidate, queryResult.plan);
   const next = core.evaluateKnowledgeQueryPolicyV5(
     candidate,
@@ -437,7 +529,7 @@ async function previewImpact(core, verified, bundle, candidatePath) {
       allowedHits: before.length,
     },
     candidate: {
-      byteSha256: digest(bytes),
+      byteSha256,
       stateRoot: candidate.stateRoot,
       decision: next.decision,
       allowedHits: after.length,
@@ -508,15 +600,19 @@ async function citeBundle(args, options) {
   return answer;
 }
 
-async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
-  const resolved = await resolvePack(spec, cwd, homeDir, action);
+function checkReference(bundle, reference) {
   if (
     bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
+    reference &&
+    bundle.pack.reference !== reference
   ) {
     throw new Error('Receipt bundle pack reference does not match --pack.');
   }
+}
+
+async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+  const resolved = await resolvePack(spec, cwd, homeDir, action);
+  checkReference(bundle, resolved.reference);
   let bytes;
   try {
     bytes = await readImage(resolved.filePath);
@@ -685,21 +781,34 @@ async function readImage(filePath) {
   return bytes;
 }
 
-async function readJson(filePath, label) {
+async function readJson(filePath, label, expectedDigest) {
   let bytes;
   try {
-    const metadata = await stat(filePath);
+    const metadata =
+      expectedDigest === undefined
+        ? await stat(filePath)
+        : await lstat(filePath);
     if (!metadata.isFile()) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
+  }
+  if (
+    expectedDigest !== undefined &&
+    'sha256-' + digest(bytes) !== expectedDigest
+  ) {
+    throw new Error(
+      'Receipt bundle digest does not match the export manifest.'
+    );
   }
   const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
@@ -716,7 +825,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -793,7 +904,7 @@ function parseFlags(args, impact = false) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (impact && arg.startsWith('--')) {
-      if (arg !== '--pack' && arg !== '--candidate')
+      if (arg !== '--pack' && arg !== '--candidate' && arg !== '--all')
         throw new Error(`Unknown option ${arg}.`);
       if (flags[arg.slice(2)]) throw new Error(`Duplicate option ${arg}.`);
     }

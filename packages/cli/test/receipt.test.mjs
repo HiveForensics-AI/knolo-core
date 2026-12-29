@@ -745,6 +745,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /receipt impact .*--candidate/);
+  assert.match(result.stdout, /receipt impact --all <manifest.json>/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
@@ -1545,4 +1546,202 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+async function impactExport(t) {
+  const { cwd, home } = await layout();
+  for (const dir of [cwd, home])
+    t.after(() => rm(dir, { recursive: true, force: true }));
+  const build = (first) =>
+    core.createKnowledgeImageV5({
+      actor: 'receipt-test',
+      policy,
+      objects: [first, 'shipping terms'].map((text) => ({
+        kind: 'chunk',
+        bytes: Buffer.from(text),
+        meta: {},
+      })),
+    });
+  const image = build('billing terms');
+  const ids = ['qr_000000000000000000000001', 'qr_000000000000000000000002'];
+  const write = (name, data) => writeFile(path.join(cwd, name), data);
+  await mkdir(path.join(cwd, 'audit'));
+  for (const [i, word] of ['billing', 'shipping'].entries()) {
+    const record = queryReceiptWithId(
+      image,
+      ids[i],
+      'FROM chunk SEARCH "' + word + '" LIMIT 5'
+    );
+    await write('audit/' + ids[i] + '.json', JSON.stringify(record));
+  }
+  await write('audit/notes.txt', 'not a query');
+  await write('policy.json', JSON.stringify(policy));
+  await write('original.v5', image.bytes);
+  await write('next.v5', build('billing changes').bytes);
+  const manifest = await runReceiptCli(
+    [
+      'export',
+      '--all',
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+      '--redact',
+      '--out',
+      'saved',
+    ],
+    { core, cwd, homeDir: home, print: () => {} }
+  );
+  const args = [
+    'impact',
+    '--all',
+    'saved/manifest.json',
+    '--pack',
+    'original.v5',
+    '--candidate',
+    'next.v5',
+  ];
+  return { cwd, home, ids, write, image, manifest, args };
+}
+
+test('impact --all checks a real batch and reads each image once', async (t) => {
+  const { cwd, home, ids, write, image, args } = await impactExport(t);
+  const result = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 3, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.version, 'knolo-receipt-impact-batch-v1');
+  assert.equal(report.changed, true);
+  assert.equal(report.checkedCount, 2);
+  assert.equal(report.changedCount, 1);
+  assert.equal(report.skippedCount, 1);
+  assert.deepEqual(
+    report.reports.map((r) => [r.receiptId, r.missingSpanIndexes]),
+    [
+      [ids[0], [0]],
+      [ids[1], []],
+    ]
+  );
+  assert.doesNotMatch(
+    result.stdout,
+    /billing|shipping|box:reader|notes.txt|auditDir/
+  );
+  await write('next.v5', image.bytes);
+  const reader = t.mock.method(fsPromises, 'readFile');
+  syncBuiltinESMExports();
+  try {
+    const stable = await runReceiptCli(args, {
+      core,
+      cwd,
+      homeDir: home,
+      print: () => {},
+    });
+    assert.equal(stable.changed, false);
+    assert.equal(stable.changedCount, 0);
+    const images = reader.mock.calls
+      .map((call) => path.basename(call.arguments[0]))
+      .filter((name) => name.endsWith('.v5'));
+    assert.deepEqual(images, ['original.v5', 'next.v5']);
+  } finally {
+    reader.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('impact --all prints no partial results for an incomplete or inconsistent export', async (t) => {
+  const { cwd, home, manifest, write, args } = await impactExport(t);
+  const [one, two] = manifest.entries;
+  const prints = [];
+  const reject = async (change, pattern) => {
+    await write(
+      'saved/manifest.json',
+      JSON.stringify({ ...manifest, ...change })
+    );
+    await assert.rejects(
+      runReceiptCli(args, {
+        core,
+        cwd,
+        homeDir: home,
+        print: (s) => prints.push(s),
+      }),
+      pattern
+    );
+    assert.deepEqual(prints, []);
+  };
+  await reject({ version: 'other' }, /manifest/i);
+  await reject({ entries: [], exportedCount: 0 }, /manifest/i);
+  await reject({ exportedCount: 1 }, /manifest/i);
+  await reject({ entries: [one, one] }, /duplicate/i);
+  await reject(
+    { entries: [one, { ...two, file: '../' + two.file }] },
+    /entry/i
+  );
+  await reject(
+    { entries: [one, { ...two, principal: 'box:other' }] },
+    /match/i
+  );
+  const second = 'saved/' + two.file;
+  const extra = Buffer.concat([
+    await readFile(path.join(cwd, second)),
+    Buffer.from('\n'),
+  ]);
+  await write(second, extra);
+  await reject({}, /digest/i);
+  const relabeled = JSON.parse(extra);
+  relabeled.receipt.returned = [{ objectId: '0'.repeat(64), start: 0, end: 1 }];
+  const invalid = JSON.stringify(relabeled);
+  await write(second, invalid);
+  await reject(
+    { entries: [one, { ...two, bundleSha256: 'sha256-' + sha256(invalid) }] },
+    /returned|span/i
+  );
+  await rm(path.join(cwd, second));
+  const result = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /entry 2 .*not found/i);
+  if (process.platform !== 'win32') {
+    await fsPromises.symlink(one.file, path.join(cwd, second));
+    await reject({}, /regular file/i);
+  }
+});
+
+test('impact --all checks later pack references even when the original is cached', async (t) => {
+  const { cwd, home, manifest, image, write, args } = await impactExport(t);
+  const sha = sha256(image.bytes);
+  const cached = cachePath(home, sha);
+  await mkdir(path.dirname(cached), { recursive: true });
+  await writeFile(cached, image.bytes);
+  await write(
+    'knolo.lock.json',
+    JSON.stringify({
+      packs: {
+        'hiveforensicsai/billing': {
+          version: '1.0.0',
+          sha256: sha,
+          stateRoot: image.stateRoot,
+        },
+      },
+    })
+  );
+  args[args.indexOf('original.v5')] = 'hiveforensicsai/billing@1.0.0';
+  const run = () =>
+    runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+  assert.equal((await run()).checkedCount, 2);
+
+  const entry = manifest.entries[1];
+  const name = 'saved/' + entry.file;
+  const bundle = JSON.parse(await readFile(path.join(cwd, name), 'utf8'));
+  bundle.pack.reference = 'hiveforensicsai/billing@2.0.0';
+  entry.pack = bundle.pack;
+  const bytes = JSON.stringify(bundle);
+  entry.bundleSha256 = 'sha256-' + sha256(bytes);
+  await write(name, bytes);
+  await write('saved/manifest.json', JSON.stringify(manifest));
+  await assert.rejects(run(), /entry 2 .*pack reference/i);
 });
