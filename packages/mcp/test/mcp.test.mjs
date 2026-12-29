@@ -278,6 +278,42 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_search advertises and applies the server maxHits in tools/list', async () => {
+  const objects = Array.from({ length: 9 }, (_, i) => ({
+    kind: 'chunk',
+    bytes: encoder.encode(`Refunds for plan ${i}.`),
+    meta: { namespace: 'support' },
+  }));
+  for (const [overrides, expected] of [
+    [{}, 8],
+    [{ maxHits: 2 }, 2],
+  ]) {
+    const { root, config } = await fixture({ objects, ...overrides });
+    const { client } = await connected(config);
+    try {
+      const { tools } = await client.listTools();
+      const search = tools.find((tool) => tool.name === 'knolo_search');
+      const { limit, imageIds } = search.inputSchema.properties;
+      assert.equal(limit.default, expected);
+      assert.match(limit.description, /omitted or null/i);
+      assert.match(limit.description, /lowered/i);
+      assert.match(imageIds.description, /nonempty/i);
+
+      for (const args of [{}, { limit: null }, { limit: 50 }]) {
+        const result = await call(client, 'knolo_search', {
+          query: 'refunds',
+          ...args,
+        });
+        assert.notEqual(result.isError, true);
+        assert.equal(result.structuredContent.hits.length, expected);
+      }
+    } finally {
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';

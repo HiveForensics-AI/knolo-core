@@ -300,8 +300,9 @@ keeps. Each is a positive integer. A value above its maximum is
 | `maxAuditRecords` | `10000`               | `1000000`             | Receipt files kept in `auditDir`               |
 | `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of receipt files in `auditDir`     |
 
-A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. It is not
-an error. Without `limit`, a search returns up to `maxHits` hits. The query
+In `tools/list`, `knolo_search` exposes the configured `maxHits` as
+`inputSchema.properties.limit.default`. Omitting `limit` or passing `null`
+uses this value. A higher `limit` is lowered to `maxHits`, not rejected. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
