@@ -10,7 +10,7 @@ import {
   domainPackRoot,
   type DomainPackV1,
 } from './domain.js';
-import { isRealDate } from './model.js';
+import { isDigitAt, isDigitBefore, isRealDate } from './model.js';
 import {
   canonicalRun,
   emptySource,
@@ -125,12 +125,12 @@ export function validateModelProposals(input: {
     };
     const quote = quoteText(item, input.catalog, evidenceId);
     if (typeof item.validFrom === 'string') {
-      if (!isRealDate(item.validFrom) || !quote.includes(item.validFrom)) {
+      if (!isRealDate(item.validFrom) || !quoteHasDate(item, input.catalog, evidenceId, quote, item.validFrom)) {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `bindings[${index}].validFrom`, 'A model date was not present in the quoted evidence.'));
       } else binding.validFrom = item.validFrom;
     }
     if (typeof item.validUntil === 'string') {
-      if (!isRealDate(item.validUntil) || !quote.includes(item.validUntil)) {
+      if (!isRealDate(item.validUntil) || !quoteHasDate(item, input.catalog, evidenceId, quote, item.validUntil)) {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `bindings[${index}].validUntil`, 'A model date was not present in the quoted evidence.'));
       } else binding.validUntil = item.validUntil;
     }
@@ -281,6 +281,40 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
     }
   }
   return true;
+}
+
+// A date only counts when it is written on its own in the quoted evidence, not as part
+// of a longer number such as 10050-06-15. The quote may itself be a slice of that number,
+// so the characters around the quote in the evidence text are checked as well. Without
+// evidence text (no catalog) only the quote can be checked. With a catalog, grounded()
+// has already found the quote in the text, so a quote that cannot be placed is not accepted.
+function quoteHasDate(item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, evidenceId: string, quote: string, date: string): boolean {
+  const text = catalog?.objects.find((candidate) => candidate.id === evidenceId)?.text;
+  for (let at = quote.indexOf(date); at !== -1; at = quote.indexOf(date, at + 1)) {
+    const end = at + date.length;
+    if (isDigitBefore(quote, at) || isDigitAt(quote, end)) continue;
+    if (text === undefined) return true;
+    // Stops at the first occurrence where the date stands on its own.
+    for (const start of quoteStarts(item, text, quote)) {
+      if (!isDigitBefore(text, start + at) && !isDigitAt(text, start + end)) return true;
+    }
+  }
+  return false;
+}
+
+// Where the quote sits in the evidence text, one occurrence at a time. With a span,
+// grounded() only accepts the binding when the span holds exactly the quote (or, without
+// a quote, the quote is the span slice), so the span start is the only place. Without a
+// span, grounded() only checks that the quote occurs somewhere, so every occurrence counts.
+// A span whose slice differs from the quote cannot pass grounded(), so it places nothing.
+function* quoteStarts(item: Record<string, unknown>, text: string, quote: string): Generator<number> {
+  if (quote.length === 0) return;
+  const span = spanOf(item);
+  if (span) {
+    if (text.slice(span.start, span.end) === quote) yield span.start;
+    return;
+  }
+  for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) yield at;
 }
 
 function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, evidenceId: string): string {
