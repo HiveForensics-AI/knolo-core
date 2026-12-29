@@ -435,6 +435,86 @@ test('a small exported function stays expandable beside a large sibling', async 
   );
 });
 
+test('an overload-only search term expands to the implementation', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function read(x: Uint8Array): number;',
+    "export function read(x: 'azure'): number;",
+    '// This comment belongs to the source range, not the outline.',
+    'export function read(x: Uint8Array | string) {',
+    '  return x.length;',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'api.ts'), api + '\n');
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    type: 'function',
+    query: 'azure',
+    topK: 1,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/api.ts#L1-L6/function/read');
+  assert.equal(hit.text, api);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, hit.text);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  const outline = await code.codeImageStructure('api.ts', dir);
+  assert.equal(outline.ok, true);
+  assert.equal(outline.chunks[0].text.match(/function read/g)?.length, 3);
+  assert.doesNotMatch(outline.chunks[0].text, /return |comment/);
+});
+
+test('constructor and method overloads stay in their class and scope', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Reader {',
+    '  constructor(x: string);',
+    '  constructor(x: string | number) {}',
+    '  static read(x: string): string;',
+    '  static read(x: string) { return x; }',
+    '  read(x: number): number;',
+    '  read(x: number) { return x; }',
+    '}',
+    'declare function read(x: string): string;',
+    'declare function read(x: number): number;',
+    'function other() {}',
+  ];
+  await writeFile(path.join(dir, 'reader.ts'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const calls = chunks.filter((c) => ['function', 'method'].includes(c.kind));
+  assert.deepEqual(
+    calls.map((c) => [c.name, c.start, c.end]),
+    [
+      ['constructor', 2, 3],
+      ['read', 4, 5],
+      ['read', 6, 7],
+      ['read', 9, 9],
+      ['read', 10, 10],
+      ['other', 11, 11],
+    ]
+  );
+  assert.equal(calls[1].text, lines.slice(3, 5).join('\r\n').trim());
+});
+
+test('large gaps between overloads leave short implementations expandable', async () => {
+  const dir = await mkdirTemp();
+  const body = 'function load(n: number) { return n; }';
+  await writeFile(
+    path.join(dir, 'gap.ts'),
+    ['function load(n: number): number;', '// ' + '測'.repeat(6000), body].join(
+      '\n'
+    )
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const fns = chunks.filter((c) => c.kind === 'function');
+  assert.equal(fns.length, 2);
+  assert.equal(fns[1].text, body);
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [
