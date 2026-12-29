@@ -330,7 +330,7 @@ def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
         return False
     if isinstance(actual, str) and isinstance(expected, str):
         return _normalize_query_text(actual) == expected
-    return actual == expected
+    return _same_scalar(actual, expected)
 
 
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
@@ -396,6 +396,10 @@ def _is_scalar(value: Any) -> bool:
 def _same_scalar(left: Any, right: Any) -> bool:
     if isinstance(left, str) and isinstance(right, str):
         return _normalize_query_text(left) == _normalize_query_text(right)
+    # Python treats True == 1 and False == 0, but V5 scalars keep booleans
+    # distinct from numbers (matching the TypeScript reference `===`).
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
     return left == right
 
 
