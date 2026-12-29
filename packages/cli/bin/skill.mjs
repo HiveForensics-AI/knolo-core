@@ -632,7 +632,7 @@ async function buildFromFiles(loaded, files, queryFlag) {
       policy,
       objects,
     });
-    const query = queryFlag ?? (await defaultQuery(files));
+    const query = queryFlag ?? defaultQuery(objects);
     assertQuery(query);
     const result = core.queryKnowledgeImageV5(
       image,
@@ -726,19 +726,21 @@ async function listKnowledge(dir) {
   return files;
 }
 
-async function defaultQuery(files) {
-  const text = (await readFile(files[0].full)).toString('utf8');
-  const words = text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length >= 3)
-    .slice(0, 3);
-  if (words.length === 0) {
-    throw new Error(
-      'SKILL_CHECK: pass --query. The first knowledge file has no words.'
-    );
+function defaultQuery(objects) {
+  // Use the same bytes as the image, in source order. Keep terms in one chunk.
+  for (const { bytes } of objects) {
+    const text = bytes.toString('utf8').toLowerCase();
+    const words = [];
+    for (const [word] of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+      if (word.length < 3) continue;
+      words.push(word);
+      if (words.length === 3) break;
+    }
+    if (words.length > 0) return words.join(' ');
   }
-  return words.join(' ');
+  throw new Error(
+    'SKILL_CHECK: pass --query. No knowledge file has default query terms.'
+  );
 }
 
 function assertQuery(query) {
