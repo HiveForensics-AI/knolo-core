@@ -7,7 +7,7 @@ import path from 'node:path';
 const spec = JSON.parse(process.argv[2]);
 const rename = fs.rename;
 const mkdir = fs.mkdir;
-const writeFile = fs.writeFile;
+const open = fs.open;
 const rmdir = fs.rmdir;
 let paused = false;
 let contended = false;
@@ -49,11 +49,26 @@ async function pause() {
     process.send({ event: 'paused' });
   });
 }
+const writeFile = fs.writeFile;
+const paths = new WeakMap();
+fs.open = async (...args) => {
+  const file = await open(...args);
+  paths.set(file, args[0]);
+  return file;
+};
 fs.writeFile = async (...args) => {
+  const target = paths.get(args[0]) ?? args[0];
+  if (
+    spec.failStage &&
+    target === path.join(spec.config.output, spec.failStage)
+  ) {
+    await writeFile(args[0], args[1].slice(0, 4), args[2]);
+    throw Object.assign(new Error('partial staging write'), { code: 'ENOSPC' });
+  }
   if (
     spec.pauseStage &&
     !paused &&
-    String(args[0]) === path.join(spec.config.output, spec.pauseStage)
+    target === path.join(spec.config.output, spec.pauseStage)
   )
     await pause();
   return writeFile(...args);

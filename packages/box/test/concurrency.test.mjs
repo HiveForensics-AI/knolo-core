@@ -266,6 +266,22 @@ test('publication failure restores the previous generation and releases exclusio
   await consistent(config.output);
 });
 
+test('a partial staging write leaves the previous generation intact and no temp files', async (t) => {
+  const { config, note } = await fixture(t);
+  const before = await consistent(config.output);
+  await writeFile(note, 'Updated public timetable.\n');
+  const failed = await start(t, {
+    config,
+    failStage: 'files.v5.next',
+  }).result();
+  assert.equal(failed.error.code, 'ENOSPC');
+  assert.deepEqual(await consistent(config.output), before);
+
+  const retry = await buildBox(config);
+  assert.notEqual(retry.scopes.files.sha256, before.scopes.files.sha256);
+  assert.deepEqual(await consistent(config.output), retry);
+});
+
 test('failed first publication removes the new policy and image before retry', async (t) => {
   const { config, home } = await fixture(t);
   config.output = path.join(home, 'first-build');
