@@ -278,6 +278,47 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('status and verify advertise required pins and optional freshness in tools/list', async (t) => {
+  const { config, root } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  config.grokHome = root;
+  const builtAt = '2026-11-04T00:00:00.000Z';
+  config.mounts.push({
+    ...config.mounts[0],
+    id: 'files',
+    builtAt,
+    sourceRoots: [path.join(root, 'docs')],
+    sourceDigest: 'ab'.repeat(32),
+  });
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    for (const [name, key, fields] of [
+      ['knolo_status', 'mounts', ['source', 'status']],
+      ['knolo_verify', 'results', ['byteSha256', 'commitDigest', 'valid']],
+    ]) {
+      const schema = tools.find((tool) => tool.name === name).outputSchema;
+      assert.deepEqual(schema?.required, [key]);
+      const rows = schema.properties[key];
+      assert.equal(rows.type, 'array');
+      assert.deepEqual(
+        rows.items.required.toSorted(),
+        ['imageId', 'stateRoot', ...fields].sort()
+      );
+      assert.equal(rows.items.properties.builtAt.type, 'string');
+      assert.equal(rows.items.properties.stale.type, 'boolean');
+      const result = await call(client, name, {});
+      assert.notEqual(result.isError, true, textOf(result));
+      const [plain, tracked] = result.structuredContent[key];
+      assert.equal(Object.hasOwn(plain, 'stale'), false);
+      assert.equal(tracked.builtAt, builtAt);
+      assert.equal(tracked.stale, true);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
