@@ -524,12 +524,22 @@ function applicable(
     }
   }
   if (policy.minAuthority !== undefined) {
-    const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
-    if (
-      typeof authority !== 'number' ||
-      !Number.isFinite(authority) ||
-      authority < policy.minAuthority
-    )
+    const rawAuthority = hasOwn(meta, 'authority') ? meta.authority : undefined;
+    // V5 images store integer metadata as CBOR integers, which mount back as bigint. Convert only inside the safe integer range: Number(2n ** 53n) is finite but lossy, so
+    // outside [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] treat authority as missing
+    // (undefined) and let the checks below fail closed.
+    const authority =
+      typeof rawAuthority === 'bigint'
+        ? rawAuthority >= BigInt(Number.MIN_SAFE_INTEGER) &&
+          rawAuthority <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(rawAuthority)
+            : undefined
+          : rawAuthority;
+      if (
+        typeof authority !== 'number' ||
+        !Number.isFinite(authority) ||
+        authority < policy.minAuthority
+      )
       return false;
   }
   return true;
