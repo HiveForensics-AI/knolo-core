@@ -69,6 +69,11 @@ is the canonical VQF encoder; Rust and Python consume the shared compressed
 fixtures. VQF lexical postings and the optional query-index sidecar remain
 provisional and are not the default V5 serialization path.
 
+For an initial image with distinct object IDs, `createKnowledgeImageV5`
+uses the sorted object order for its default events. Repeated inputs still
+produce separate events, and incremental commits generate events only for
+their own inputs.
+
 Composition and attestation are a separate entry, `@knolo/core/composition`.
 A composition record cites images, packs, KAR sidecars, Domain Packs, bounded
 excerpts, and nested records. It does not change `stateRoot` or `KARRoot`, and

@@ -10,6 +10,7 @@ import {
   V5_MAX_CBOR_DEPTH,
   digestDomain,
   inspectKnowledgeImageV5,
+  knowledgeObjectIdV1,
   migrateV4ToV5,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
@@ -47,6 +48,32 @@ test('V4 claims and agents migrate as traceable JSON objects', async () => {
   const image = mountKnowledgeImageV5(migration.image);
   assert.deepEqual(image.objects.map((object) => object.kind).sort(), ['agents', 'chunk', 'chunk', 'claims', 'metadata', 'source', 'source']);
   assert.equal(migration.receipt.stateRoot, 'sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059');
+});
+
+test('initial V5 events reuse the sorted object order without losing repeated inputs', () => {
+  const objects = Array.from({ length: 32 }, (_, i) => ({
+    kind: 'chunk', bytes: new TextEncoder().encode(`public note ${i}`), meta: {},
+  }));
+  const first = createKnowledgeImageV5({ objects });
+  const reversed = createKnowledgeImageV5({ objects: [...objects].reverse() });
+  const expectedIds = objects.map(knowledgeObjectIdV1).sort();
+  const orderedEvents = (image) => image.events.slice().sort((a, b) => a.actorCounter - b.actorCounter);
+  assert.deepEqual(
+    orderedEvents(first).map(({ actorCounter, target }) => [actorCounter, target]),
+    expectedIds.map((id, index) => [index + 1, id])
+  );
+  assert.deepEqual(reversed.bytes, first.bytes);
+
+  const inputs = [objects[0], objects[1], objects[0]];
+  const repeated = createKnowledgeImageV5({ objects: inputs });
+  assert.equal(repeated.objects.length, 2);
+  assert.deepEqual(orderedEvents(repeated).map((event) => event.target), inputs.map(knowledgeObjectIdV1).sort());
+  const repeatedId = knowledgeObjectIdV1(objects[0]);
+
+  const next = createKnowledgeImageV5({ baseImage: first, objects: [objects[0]] });
+  assert.equal(next.objects.length, first.objects.length);
+  assert.equal(next.events.length, first.events.length + 1);
+  assert.equal(next.events.find((e) => e.parents.includes(first.commitDigest)).target, repeatedId);
 });
 
 test('V5 canonical CBOR and state roots are deterministic', () => {
