@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import struct
 from collections import Counter
 from functools import cmp_to_key
@@ -31,6 +32,10 @@ _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
+_EQL_WORD_RE = re.compile(r"^[A-Za-z0-9_.*-]+$")
+_EQL_UINT_RE = re.compile(r"^[0-9]+$")
+_EQL_INT_RE = re.compile(r"^-?[0-9]+$")
+_EQL_META_FIELD_RE = re.compile(r"^meta\.[A-Za-z0-9_-]+$")
 
 
 def mount_knowledge_image_v5(
@@ -190,7 +195,7 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     limit = 100
     if _is_word(tokens, cursor, "LIMIT"):
         cursor += 1
-        if cursor >= len(tokens) or tokens[cursor][0] != "word" or not tokens[cursor][1].isdigit():
+        if cursor >= len(tokens) or tokens[cursor][0] != "word" or not _EQL_UINT_RE.fullmatch(tokens[cursor][1]):
             raise ValueError("V5 EQL LIMIT requires a positive integer")
         limit = int(tokens[cursor][1])
         cursor += 1
@@ -292,7 +297,7 @@ def _lex_query(expression: str) -> list[tuple[str, str]]:
         while cursor < len(expression) and not expression[cursor].isspace() and expression[cursor] != "=":
             cursor += 1
         value = expression[start:cursor]
-        if not value or not all(char.isalnum() or char in "_.*-" for char in value):
+        if not value or not _EQL_WORD_RE.fullmatch(value):
             raise ValueError(f"Invalid V5 EQL token: {value}")
         tokens.append(("word", value))
     return tokens
@@ -316,7 +321,7 @@ def _parse_literal(token: tuple[str, str]) -> Any:
         return False
     if value == "null":
         return None
-    if value.isdigit() or (value.startswith("-") and value[1:].isdigit()):
+    if _EQL_INT_RE.fullmatch(value):
         number = int(value)
         if -(2**53) < number < 2**53:
             return number
@@ -414,7 +419,7 @@ def _normalize_query_text(value: str) -> str:
 
 
 def _supported_field(field: str) -> bool:
-    return field.lower() in ("id", "kind") or (field.lower().startswith("meta.") and all(char.isalnum() or char in "_-" for char in field[5:]))
+    return field.lower() in ("id", "kind") or bool(_EQL_META_FIELD_RE.fullmatch(field))
 
 
 def _normalize_field(field: str) -> str:
