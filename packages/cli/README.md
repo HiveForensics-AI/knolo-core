@@ -330,6 +330,12 @@ knolo v5 query ./dist/knowledge.v5 \
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
 
+Use `knolo explain` for a result saved with `knolo query --receipt`.
+For an MCP audit record, run `knolo receipt export` first. Supply the
+exported bundle to both `knolo receipt verify` and `knolo receipt cite`.
+If someone sends you the citation alone, ask for the original bundle and
+the matching image so you can rerun the check locally.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.

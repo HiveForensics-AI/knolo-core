@@ -430,7 +430,51 @@ async function citeBundle(args, options) {
   return answer;
 }
 
+// Several commands save JSON called a receipt. Give the next step without
+// echoing questions, principals or any other data from the supplied file.
+function rejectMisplacedReceipt(input) {
+  if (
+    input?.version === 'receipt-v1' &&
+    typeof input.packDigest === 'string' &&
+    Array.isArray(input.hits)
+  ) {
+    throw new Error(
+      'This is a V4 query receipt. Use knolo explain <receipt.json> --pack <pack.knolo>.'
+    );
+  }
+  if (
+    input?.version === 1 &&
+    input.plan?.source === 'knowledge-image-v5' &&
+    typeof input.resultRoot === 'string' &&
+    Array.isArray(input.hits)
+  ) {
+    throw new Error(
+      'This is a V5 query result. Use knolo explain <result.json> --pack <image.v5>.'
+    );
+  }
+  if (
+    (input?.version === QUERY_VERSION || input?.version === EVIDENCE_VERSION) &&
+    typeof input.receiptId === 'string'
+  ) {
+    const principal =
+      input.version === EVIDENCE_VERSION ? ' --principal <id>' : '';
+    throw new Error(
+      'This is an audit record. Export a bundle first with ' +
+        `knolo receipt export <receipt-id> --config <knolo-mcp.json>${principal} --out <bundle.json>.`
+    );
+  }
+  if (
+    input?.version === ANSWER_VERSION &&
+    typeof input.bundleSha256 === 'string'
+  ) {
+    throw new Error(
+      'This is a citation. Supply the original receipt bundle used by knolo receipt cite.'
+    );
+  }
+}
+
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+  rejectMisplacedReceipt(bundle);
   const resolved = await resolvePack(spec, cwd, homeDir, action);
   if (
     bundle?.pack?.reference &&
