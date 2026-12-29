@@ -16,6 +16,8 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -2793,6 +2795,46 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
     assert.equal(found.hits.length, 1);
     assert.match(found.hits[0].excerpt, /knowledge\.v5/);
   } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('files and skills skip covered roots but revisit children under a wider root', async () => {
+  const { collectCorpora } = await import('../dist/sources.js');
+  const home = await tempHome();
+  const original = fs.readdir;
+  try {
+    const parent = path.join(home, 'notes');
+    const child = path.join(parent, 'sub');
+    await mkdir(child, { recursive: true });
+    await writeFile(path.join(child, 'SKILL.md'), '# Sample skill\n');
+    await writeFile(path.join(parent, 'note.txt'), 'Parent note\n');
+    const collect = (roots) =>
+      collectCorpora({
+        grokHome: path.join(home, 'grok'),
+        scopes: {
+          files: { roots },
+          skills: { roots },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      });
+    const single = await collect([parent]);
+    const realChild = await realpath(child);
+    let reads = 0;
+    fs.readdir = (dir, ...args) => {
+      if (dir === realChild) reads += 1;
+      return original(dir, ...args);
+    };
+    syncBuiltinESMExports();
+    assert.deepEqual(await collect([parent, child]), single);
+    assert.equal(reads, 2, 'one child read per scope');
+    reads = 0;
+    await collect([child, parent]);
+    assert.equal(reads, 4, 'each wider walk has its own symlink boundary');
+  } finally {
+    fs.readdir = original;
+    syncBuiltinESMExports();
     await rm(home, { recursive: true, force: true });
   }
 });

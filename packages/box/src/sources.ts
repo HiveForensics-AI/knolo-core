@@ -203,7 +203,10 @@ async function collectFiles(
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
-  for (const root of config.scopes[scope].roots) {
+  const roots = config.scopes[scope].roots;
+  const covered =
+    scope !== 'memory' && roots.length > 1 ? new Set<string>() : undefined;
+  for (const root of roots) {
     let realRoot: string;
     try {
       const info = await lstat(root);
@@ -216,7 +219,9 @@ async function collectFiles(
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
     }
-    await walk(realRoot, async (abs) => {
+    // Only skip whole roots: a wider walk has a different symlink boundary.
+    if (covered?.has(realRoot)) continue;
+    const directories = await walk(realRoot, async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
       if (seenFiles.has(abs)) return;
       seenFiles.add(abs);
@@ -231,6 +236,9 @@ async function collectFiles(
       const source = displayPath(abs, config, realRoot);
       files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
     });
+    if (covered) {
+      for (const directory of directories) covered.add(directory);
+    }
   }
   // The digest depends on order. Sort by the exact bytes fed into the hash.
   files.sort((left, right) => Buffer.compare(left.key, right.key));
@@ -603,7 +611,7 @@ function wantedFile(
 async function walk(
   root: string,
   visit: (abs: string) => Promise<void>
-): Promise<void> {
+): Promise<Set<string>> {
   const seen = new Set<string>();
   async function descend(directory: string): Promise<void> {
     const realDirectory = await realpath(directory);
@@ -642,6 +650,7 @@ async function walk(
     }
   }
   await descend(root);
+  return seen;
 }
 
 async function resolveAllowedSidecar(
