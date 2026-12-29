@@ -34,6 +34,8 @@ function planProblem(plan: unknown): string | undefined {
     return 'filters must be an array, which can be empty.';
   if (plan.search !== null && !isText(plan.search))
     return 'search must be a non-empty string, or null.';
+  if (typeof plan.search === 'string' && plan.search.trim().length === 0)
+    return 'search must not be blank.';
   if (plan.orderBy !== undefined) {
     const orderBy = plan.orderBy;
     if (!isRecord(orderBy) || typeof orderBy.field !== 'string')
