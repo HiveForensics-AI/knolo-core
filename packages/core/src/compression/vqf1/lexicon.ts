@@ -5,6 +5,114 @@ import { compareBytes, decodeString, encodeString } from './table_utils.js';
 export const DEFAULT_VQF_LEXICON_PAGE_SIZE = 128;
 export const MAX_VQF_LEXICON_PAGE_SIZE = 4096;
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8ArrayBounded(
+  value: unknown,
+  maxBytes: number
+): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    if (byteLength > maxBytes) {
+      throw new RangeError('VQF lexicon page exceeds the byte limit.');
+    }
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch (err) {
+    if (err instanceof RangeError) throw err;
+    return null;
+  }
+}
+
 export type VqfLexiconPageDirectoryEntry = {
   firstTerm: string;
   firstTermBytes: Uint8Array;
@@ -21,7 +129,9 @@ export type VqfEncodedLexiconPages = {
 
 export function requirePageSize(pageSize: number): number {
   if (
+    typeof pageSize !== 'number' ||
     !Number.isSafeInteger(pageSize) ||
+    Object.is(pageSize, -0) ||
     pageSize < 1 ||
     pageSize > MAX_VQF_LEXICON_PAGE_SIZE
   ) {
@@ -74,13 +184,11 @@ export function decodeFrontCodedPage(
   const pageSize = requirePageSize(options.pageSize);
   const maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
   checkBufferLimit(maxBytes);
-  if (!(bytes instanceof Uint8Array)) {
+  const copied = copyNonDetachedUint8ArrayBounded(bytes, maxBytes);
+  if (!copied) {
     throw new Error('Expected VQF lexicon page bytes.');
   }
-  if (bytes.length > maxBytes) {
-    throw new RangeError('VQF lexicon page exceeds the byte limit.');
-  }
-  const reader = new VqfByteReader(bytes, maxBytes);
+  const reader = new VqfByteReader(copied, maxBytes);
   const firstLength = reader.readUVarintNumber(reader.remaining);
   let previous = reader.readBytes(firstLength);
   const terms = [decodeString(previous)];
