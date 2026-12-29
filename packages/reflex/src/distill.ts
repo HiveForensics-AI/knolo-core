@@ -87,38 +87,59 @@ export type ReflexExtractionRecordV1 = {
   extractionRoot: string;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export function validateReflexExtractionRecordV1(
   record: unknown
 ): asserts record is ReflexExtractionRecordV1 {
   if (!record || typeof record !== 'object' || Array.isArray(record))
     throw new Error('Invalid Reflex extraction record.');
   const value = record as Record<string, unknown>;
-  if (value.schema !== 'knolo.reflex.extraction-record/v1')
+  if (
+    !own(value, 'schema') ||
+    value.schema !== 'knolo.reflex.extraction-record/v1'
+  )
     throw new Error('Invalid Reflex extraction record schema.');
   for (const field of ['recordId', 'family', 'query', 'teacherOutput']) {
-    if (typeof value[field] !== 'string' || !value[field].trim())
+    if (
+      !own(value, field) ||
+      typeof value[field] !== 'string' ||
+      !(value[field] as string).trim()
+    )
       throw new Error(`Extraction record ${field} is required.`);
   }
   if (
+    !own(value, 'teacherRecordRoot') ||
     typeof value.teacherRecordRoot !== 'string' ||
     !DIGEST_PATTERN.test(value.teacherRecordRoot)
   )
     throw new Error('Extraction record teacher root is invalid.');
   if (
+    !own(value, 'clusterId') ||
     typeof value.clusterId !== 'string' ||
     !DIGEST_PATTERN.test(value.clusterId)
   )
     throw new Error('Extraction record cluster ID is invalid.');
-  if (
-    !Array.isArray(value.sourceIds) ||
-    value.sourceIds.some(
-      (id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id)
-    )
-  )
+  if (!own(value, 'sourceIds') || !Array.isArray(value.sourceIds))
     throw new Error('Extraction record sourceIds are invalid.');
-  if (value.accepted !== true)
+  for (let i = 0; i < value.sourceIds.length; i += 1) {
+    if (
+      !own(value.sourceIds, i) ||
+      typeof value.sourceIds[i] !== 'string' ||
+      !DIGEST_PATTERN.test(value.sourceIds[i])
+    )
+      throw new Error('Extraction record sourceIds are invalid.');
+  }
+  if (!own(value, 'accepted') || value.accepted !== true)
     throw new Error('Extraction record must be accepted.');
-  if (!value.provenance || typeof value.provenance !== 'object')
+  if (
+    !own(value, 'provenance') ||
+    !value.provenance ||
+    typeof value.provenance !== 'object' ||
+    Array.isArray(value.provenance)
+  )
     throw new Error('Extraction record provenance is required.');
   const teacherRecord = {
     schema: 'knolo.reflex.teacher-record/v1' as const,
@@ -134,7 +155,7 @@ export function validateReflexExtractionRecordV1(
     ...teacherRecord,
     recordRoot: value.teacherRecordRoot,
   });
-  const extraction = value.extraction;
+  const extraction = own(value, 'extraction') ? value.extraction : undefined;
   if (
     !extraction ||
     typeof extraction !== 'object' ||
@@ -142,16 +163,29 @@ export function validateReflexExtractionRecordV1(
   )
     throw new Error('Extraction record extraction is required.');
   const extractionValue = extraction as Record<string, unknown>;
-  if (!Array.isArray(extractionValue.atoms))
+  if (!own(extractionValue, 'atoms') || !Array.isArray(extractionValue.atoms))
     throw new Error('Extraction record atoms are required.');
-  for (const atom of extractionValue.atoms) validateReflexAtomV1(atom);
+  for (let i = 0; i < extractionValue.atoms.length; i += 1) {
+    if (!own(extractionValue.atoms, i))
+      throw new Error('Extraction record atoms are invalid.');
+    validateReflexAtomV1(extractionValue.atoms[i]);
+  }
   if (
-    extractionValue.triggerAtomKeys !== undefined &&
-    (!Array.isArray(extractionValue.triggerAtomKeys) ||
-      extractionValue.triggerAtomKeys.some((key) => typeof key !== 'string'))
-  )
-    throw new Error('Extraction record trigger keys are invalid.');
+    own(extractionValue, 'triggerAtomKeys') &&
+    extractionValue.triggerAtomKeys !== undefined
+  ) {
+    if (!Array.isArray(extractionValue.triggerAtomKeys))
+      throw new Error('Extraction record trigger keys are invalid.');
+    for (let i = 0; i < extractionValue.triggerAtomKeys.length; i += 1) {
+      if (
+        !own(extractionValue.triggerAtomKeys, i) ||
+        typeof extractionValue.triggerAtomKeys[i] !== 'string'
+      )
+        throw new Error('Extraction record trigger keys are invalid.');
+    }
+  }
   if (
+    own(extractionValue, 'behaviorSignature') &&
     extractionValue.behaviorSignature !== undefined &&
     (typeof extractionValue.behaviorSignature !== 'string' ||
       !extractionValue.behaviorSignature.trim())
@@ -171,6 +205,7 @@ export function validateReflexExtractionRecordV1(
   if (value.clusterId !== expectedClusterId)
     throw new Error('Extraction record cluster ID mismatch.');
   if (
+    !own(value, 'extractionRoot') ||
     typeof value.extractionRoot !== 'string' ||
     !DIGEST_PATTERN.test(value.extractionRoot) ||
     value.extractionRoot !==
