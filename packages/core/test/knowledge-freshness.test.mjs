@@ -190,6 +190,19 @@ test('packed claim lists reject invalid rows at their original index', () => {
   }
 });
 
+test('a malformed claim without a source path identifies its packed object', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'editor',
+    objects: [
+      { kind: 'claims', bytes: encoder.encode('[{}, null]'), meta: {} },
+    ],
+  });
+  assert.throws(
+    () => checkKnowledgeImageFreshnessV5(image.bytes, { asOf: '2026-12-20' }),
+    { message: `Claim entry 1 in ${image.objects[0].id} must be an object.` }
+  );
+});
+
 test('plain source arrays and bracketed prose still use file metadata', () => {
   const meta = { owner: 'sales', source: 'catalog', review_by: '2027-03-01' };
   const image = createKnowledgeImageV5({
