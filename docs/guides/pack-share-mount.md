@@ -176,6 +176,10 @@ node packages/cli/bin/knolo.mjs mount add "sha256:${pin}" \
 
 ## Ask the server
 
+All mounts in a config share one `auditDir`. Pass `--audit-dir` when creating
+that config. For later additions, omit it or name the same directory. To keep
+receipts in a different directory, use a separate `--config` file.
+
 A start with no config fails closed:
 
 ```bash

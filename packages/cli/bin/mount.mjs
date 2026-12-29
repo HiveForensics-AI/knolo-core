@@ -46,6 +46,18 @@ async function addMount(args, options) {
   const configPath = path.resolve(cwd, flags.config);
   const policyPath = path.resolve(cwd, flags.policy);
   const loaded = await readConfig(configPath);
+  if (loaded.existed && flags.auditDir) {
+    const current = loaded.value.auditDir;
+    if (
+      typeof current !== 'string' ||
+      !path.isAbsolute(current) ||
+      path.relative(current, path.resolve(cwd, flags.auditDir)) !== ''
+    ) {
+      throw new Error(
+        '--audit-dir must match the auditDir shared by all mounts. Omit --audit-dir or use a separate --config. Nothing was written.'
+      );
+    }
+  }
   const resolved = await resolveImage({
     ref,
     flags,
