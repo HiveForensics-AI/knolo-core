@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
-import { buildPack, createCortex, createKnowledgeImageV5 } from '../dist/index.js';
+import { buildPack, createCortex, createKnowledgeImageV5, migrateV4ToV5 } from '../dist/index.js';
 import {
   CortexError,
   askCortex,
@@ -119,6 +119,51 @@ test('a model answer is cited only from selected evidence', async () => {
   assert.equal(trace.answer.citations[0].evidenceId, trace.selectedEvidence[0].id);
   const verified = await verifyCortexAnswer({ image: bytes, question: trace.question, result: trace });
   assert.equal(verified.ok, true, verified.message);
+});
+
+test('compare_sources counts distinct migrated documents even with identical excerpts', async () => {
+  const docs = ['alpha.txt', 'beta.txt'].map((id) => ({ id, text: 'Valve passed.' }));
+  const { image } = await migrateV4ToV5(await buildPack(docs));
+  const session = await createCortexSession({
+    image,
+    model: {
+      synthesizeAnswer({ evidence }) {
+        assert.deepEqual(evidence.map((item) => item.source).sort(), ['alpha.txt', 'beta.txt']);
+        return { text: 'Both report a pass.', citations: evidence.map(({ id }) => ({ evidenceId: id })) };
+      },
+    },
+  });
+  const result = await askCortex(session, { question: 'valve', mode: 'compare_sources' });
+  assert.equal(result.selectedEvidence.length, 2);
+  assert.equal(result.selectedEvidence[0].sourceDigest, result.selectedEvidence[1].sourceDigest);
+  assert.equal(result.answer.status, 'ANSWERED');
+  assert.equal(result.answer.citations.length, 2);
+  assert.equal((await verifyCortexAnswer({ image, question: result.question, result })).ok, true);
+});
+
+test('compare_sources counts a Box path once before and after synthesis', async () => {
+  const objects = ['Valve passed.', 'Valve checked.'].map((text) => ({
+    kind: 'chunk', bytes: encoder.encode(text), meta: { path: 'notes/log.md' },
+  }));
+  let calls = 0;
+  const model = {
+    synthesizeAnswer({ evidence }) {
+      calls++;
+      const cited = evidence.filter(({ excerpt }) => excerpt !== 'Valve repaired.');
+      return { text: 'Checked.', citations: cited.map(({ id }) => ({ evidenceId: id })) };
+    },
+  };
+  for (const extra of [false, true]) {
+    if (extra) objects.push({ kind: 'chunk', bytes: encoder.encode('Valve repaired.'), meta: { path: 'notes/repair.md' } });
+    const image = createKnowledgeImageV5({ objects }).bytes;
+    const session = await createCortexSession({ image, model });
+    const result = await askCortex(session, { question: 'valve', mode: 'compare_sources' });
+    assert.equal(calls, extra ? 1 : 0);
+    assert.equal(result.answer.status, 'PARTIAL');
+    assert.equal(result.answer.gaps.at(-1).reason, 'need-two-sources');
+    assert.equal(result.answer.citations.length, extra ? 2 : 0);
+    assert.equal((await verifyCortexAnswer({ image, question: result.question, result })).ok, true);
+  }
 });
 
 test('compare_sources with one source stays partial', async () => {
