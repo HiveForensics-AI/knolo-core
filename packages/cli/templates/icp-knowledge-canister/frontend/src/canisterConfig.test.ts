@@ -31,4 +31,20 @@ describe('canister config helpers', () => {
     expect(resolveNetwork(undefined, 'knolo.example')).toBe('ic');
     expect(resolveReplicaHost('knolo.example', undefined)).toBe(IC_REPLICA_HOST);
   });
+
+  it('detects IPv6 loopback, *.localhost subdomains, uppercase, and trailing-dot localhost', () => {
+    for (const host of ['::1', '[::1]', 'app.localhost', 'LOCALHOST', 'localhost.']) {
+      expect(isLocalPage(host)).toBe(true);
+      expect(resolveNetwork(undefined, host)).toBe('local');
+      expect(resolveReplicaHost(host, undefined)).toBe(LOCAL_REPLICA_HOST);
+    }
+    expect(isLocalPage('evil-localhost')).toBe(false);
+    expect(isLocalPage('notlocalhost.example')).toBe(false);
+  });
+
+  it('ignores non-string runtime override values safely', () => {
+    expect(resolveCanisterId(123 as unknown as string, 'bbbbb-bb')).toBe('bbbbb-bb');
+    expect(resolveNetwork(42 as unknown as string, 'knolo.example')).toBe('ic');
+    expect(resolveReplicaHost('knolo.example', 99 as unknown as string)).toBe(IC_REPLICA_HOST);
+  });
 });
