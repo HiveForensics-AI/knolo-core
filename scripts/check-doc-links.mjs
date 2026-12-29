@@ -55,9 +55,12 @@ function headingSlugs(markdown) {
       // 'Querying & Results' becomes 'querying--results'.
       .replace(/\s/g, '-');
     if (!heading) continue;
-    const count = counts.get(heading) ?? 0;
-    counts.set(heading, count + 1);
-    slugs.add(count === 0 ? heading : `${heading}-${count}`);
+    // An explicit heading can already occupy a generated suffix (e.g. "API-1").
+    let suffix = counts.get(heading) ?? 0;
+    let slug = suffix ? `${heading}-${suffix}` : heading;
+    while (slugs.has(slug)) slug = `${heading}-${++suffix}`;
+    counts.set(heading, suffix + 1);
+    slugs.add(slug);
   }
   return slugs;
 }
