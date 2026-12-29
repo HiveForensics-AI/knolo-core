@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import type {
@@ -45,6 +45,8 @@ const operations = [
 ] as const;
 
 const MAX_KAR_PLAN_BYTES = 65536;
+const MAX_KAR_GRAPH_BYTES = 250 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
 const CORTEX_VERIFY_STATEMENT =
@@ -496,9 +498,25 @@ async function pinKarGraph(
     );
   }
   const authorized = service.readAuthorizedMount(mountId, { agentId });
+  if (!path.isAbsolute(karGraphPath)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KAR graph path for ${mountId} must be an absolute path.`
+    );
+  }
   let bytes: Uint8Array;
   try {
+    const metadata = await stat(karGraphPath);
+    if (!metadata.isFile()) {
+      throw new Error('graph path must be a regular file');
+    }
+    if (metadata.size > MAX_KAR_GRAPH_BYTES) {
+      throw new Error(`graph exceeds ${MAX_KAR_GRAPH_BYTES} bytes`);
+    }
     bytes = new Uint8Array(await readFile(karGraphPath));
+    if (bytes.byteLength > MAX_KAR_GRAPH_BYTES) {
+      throw new Error(`graph exceeds ${MAX_KAR_GRAPH_BYTES} bytes`);
+    }
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -514,9 +532,18 @@ async function pinKarGraph(
       `KAR graph for ${mountId} does not match its SHA-256 pin.`
     );
   }
+  let graphText: string;
+  try {
+    graphText = UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KAR graph for ${mountId} is not valid UTF-8.`
+    );
+  }
   let graph: unknown;
   try {
-    graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    graph = JSON.parse(graphText.replace(/^\uFEFF/, '')) as unknown;
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -820,16 +847,27 @@ function requirePinned(
 // identity, even when no KAR evaluation ran. It verifies only with the graph.
 function bindsGraph(answer: unknown): boolean {
   if (!isRecord(answer)) return false;
-  const evaluations = answer.karEvaluations;
-  if (Array.isArray(evaluations) && evaluations.length > 0) return true;
+  if (
+    Object.hasOwn(answer, 'karEvaluations') &&
+    Array.isArray(answer.karEvaluations) &&
+    answer.karEvaluations.length > 0
+  ) {
+    return true;
+  }
+  if (!Object.hasOwn(answer, 'image') || !isRecord(answer.image)) return false;
   return (
-    isRecord(answer.image) && typeof answer.image.knowledgeRoot === 'string'
+    Object.hasOwn(answer.image, 'knowledgeRoot') &&
+    typeof answer.image.knowledgeRoot === 'string'
   );
 }
 
 function questionOf(answer: unknown, supplied: string): string {
   if (supplied !== '') return supplied;
-  if (isRecord(answer) && typeof answer.question === 'string') {
+  if (
+    isRecord(answer) &&
+    Object.hasOwn(answer, 'question') &&
+    typeof answer.question === 'string'
+  ) {
     return answer.question;
   }
   return '';
@@ -874,13 +912,19 @@ function assertPlanSize(plan: unknown): void {
 
 function dossierInput(value: unknown): KarDossierInput | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value) || !('manifest' in value) || !('certificate' in value)) {
+  if (
+    !isRecord(value) ||
+    !Object.hasOwn(value, 'manifest') ||
+    !Object.hasOwn(value, 'certificate')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'KAR dossier must be a JSON object with manifest and certificate.'
     );
   }
-  const evidence = value.evidenceMarkdown;
+  const evidence = Object.hasOwn(value, 'evidenceMarkdown')
+    ? value.evidenceMarkdown
+    : undefined;
   if (
     evidence !== undefined &&
     evidence !== null &&
@@ -891,12 +935,13 @@ function dossierInput(value: unknown): KarDossierInput | undefined {
       'KAR dossier evidenceMarkdown must be a string.'
     );
   }
+  const evaluation = Object.hasOwn(value, 'evaluation')
+    ? value.evaluation
+    : undefined;
   return {
     manifest: value.manifest,
     certificate: value.certificate,
-    ...(value.evaluation === undefined || value.evaluation === null
-      ? {}
-      : { evaluation: value.evaluation }),
+    ...(evaluation === undefined || evaluation === null ? {} : { evaluation }),
     ...(typeof evidence === 'string' ? { evidenceMarkdown: evidence } : {}),
   };
 }
