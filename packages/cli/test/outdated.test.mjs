@@ -372,3 +372,37 @@ test('collectRegistryList and describeRegistryListPages reject path traversal se
   assert.deepEqual(ok.items, []);
   assert.equal(fetchCalls, 1);
 });
+
+test('a registry version with terminal controls is rejected, not printed', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-esc-latest-'));
+  await assert.rejects(
+    () =>
+      runOutdated([], {
+        cwd,
+        packs: {
+          'acme/refund-policy': { version: '1.0.0', sha256: PIN },
+        },
+        fetchImpl: async () =>
+          jsonResponse(infoBody('2.0.0\u001b[2J\u001b[Hpwned', LATEST)),
+      }),
+    /invalid latest version/
+  );
+});
+
+test('a lockfile version with terminal controls is rejected, not printed', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-esc-pin-'));
+  await assert.rejects(
+    () =>
+      runOutdated([], {
+        cwd,
+        packs: {
+          'acme/refund-policy': {
+            version: '1.0.0\u001b[2J\u001b[Hpwned',
+            sha256: PIN,
+          },
+        },
+        fetchImpl: async () => jsonResponse(infoBody('2.0.0', LATEST)),
+      }),
+    /needs a version and sha256/
+  );
+});
