@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -40,6 +41,64 @@ test('knolo freshness --help prints usage without requiring a pack or config', (
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /Usage: knolo freshness/);
   assert.match(res.stdout, /does not verify claim truth/);
+});
+
+test('freshness reports no supported sources for an empty folder or an unsupported config', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-no-sources-');
+  const docs = path.join(cwd, 'docs');
+  mkdirSync(docs);
+  const empty = runCli(['freshness', './docs'], cwd);
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /No supported.*docs/);
+  assert.match(empty.stderr, /\.md.*\.txt.*\.json/);
+  assert.equal(empty.stdout, '');
+
+  writeFileSync(path.join(docs, 'prices.csv'), 'plan,price\nbasic,19\n');
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({ sources: [{ name: 'prices', path: './docs' }] })
+  );
+  const out = path.join(cwd, 'result.json');
+  const args = ['freshness', '--json', '--out', out];
+  const unsupported = runCli(args, cwd);
+  assert.equal(unsupported.status, 1);
+  assert.match(unsupported.stderr, /No supported.*knolo\.config\.json/);
+  assert.equal(unsupported.stdout, '');
+  assert.equal(existsSync(out), false);
+
+  // A supported input with zero claims is still an input.
+  writeFileSync(path.join(docs, 'claims.json'), '{"claims":[]}');
+  const supported = runCli(args, cwd);
+  assert.equal(supported.status, 0, supported.stderr);
+  assert.equal(JSON.parse(supported.stdout).summary.checked, 0);
+});
+
+test('freshness leaves the previous report alone when the last source disappears', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-last-source-');
+  const source = path.join(cwd, 'policy.md');
+  writeFileSync(
+    source,
+    'owner: support\nsource: handbook\nreview_by: 2027-03-01\n\nRefunds.'
+  );
+  const args = [
+    'freshness',
+    '.',
+    '--as-of',
+    '2026-12-20',
+    '--out',
+    'report.json',
+  ];
+  const first = runCli(args, cwd);
+  assert.equal(first.status, 0, first.stderr);
+  const report = path.join(cwd, 'report.json');
+  const before = readFileSync(report, 'utf8');
+
+  rmSync(source);
+  const second = runCli(args, cwd);
+  assert.equal(second.status, 1);
+  assert.match(second.stderr, /No supported/);
+  assert.equal(second.stdout, '');
+  assert.equal(readFileSync(report, 'utf8'), before);
 });
 
 test('pre-pack folder audit catches expired discount and missing refund owner, then passes when fixed', (t) => {
