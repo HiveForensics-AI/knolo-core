@@ -17,6 +17,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   canonicalCbor,
@@ -2551,6 +2552,148 @@ test('an absent sibling root stays fresh until a real source changes', async () 
     }
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a live MCP server recovers the last Box mount after the rebuild interval', async () => {
+  const { StdioClientTransport } =
+    await import('@modelcontextprotocol/client/stdio');
+  const box = await import('../../box/dist/index.js');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-box-'));
+  const client = new Client({ name: 'knolo-mcp-test', version: '0.0.0' });
+  try {
+    const notes = path.join(home, 'notes');
+    const note = path.join(notes, 'note.md');
+    const text = 'Marigold ledger tracks indigo parcels.';
+    const output = path.join(home, 'out');
+    const boxPath = path.join(home, 'box.json');
+    const configPath = path.join(output, 'knolo-mcp.json');
+    const sharedPath = path.join(output, 'knolo-mcp-shared.json');
+    await mkdir(notes);
+    await writeFile(note, text);
+    await writeFile(
+      boxPath,
+      JSON.stringify({
+        output,
+        grokHome: path.join(home, 'grok'),
+        autoRebuild: true,
+        scopes: {
+          files: { roots: [notes] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      })
+    );
+    const boxConfig = await box.loadBoxConfig(boxPath, {}, home);
+    await box.buildBox(boxConfig);
+    const initial = await mcp.loadKnoloMcpConfigFile(configPath);
+    assert.equal(initial.mounts[0].id, 'files');
+    const shared = await mcp.loadKnoloMcpConfigFile(sharedPath);
+    assert.equal(shared.mounts[0].id, 'files');
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [binPath, '--config', configPath],
+      })
+    );
+    const search = () => call(client, 'knolo_search', { query: 'marigold' });
+    const first = await search();
+    assert.notEqual(first.isError, true, textOf(first));
+    const hit = first.structuredContent.hits[0];
+    assert.equal(hit.excerpt.split('\n\n').at(-1), text);
+
+    function assertEmpty(result) {
+      assert.equal(result.isError, true);
+      assert.match(textOf(result), /^IMAGE_INVALID: .*mounts/);
+      assert.equal(result.structuredContent, undefined);
+      assert.equal(JSON.stringify(result).includes(text), false);
+    }
+    await writeFile(note, '');
+    assertEmpty(await call(client, 'knolo_status'));
+    const empty = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(empty.mounts, []);
+    assert.deepEqual(empty.autoRebuild, initial.autoRebuild);
+    await assert.rejects(readFile(sharedPath), { code: 'ENOENT' });
+    assertEmpty(await search());
+    await writeFile(note, text);
+    await delay(2_050);
+    const status = await call(client, 'knolo_status');
+    assert.notEqual(status.isError, true, textOf(status));
+    const [restored] = status.structuredContent.mounts;
+    assert.equal(restored.imageId, 'files');
+    assert.equal(restored.stale, false);
+    assert.notEqual(restored.builtAt, initial.mounts[0].builtAt);
+    const recovered = await search();
+    assert.notEqual(recovered.isError, true, textOf(recovered));
+    assert.equal(recovered.structuredContent.hits[0].excerpt, hit.excerpt);
+  } finally {
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('only the current fully validated config can run a rebuild hook', async () => {
+  const { config, root } = await fixture();
+  const marker = path.join(root, 'ran.txt');
+  const hook = (label) => ({
+    command: process.execPath,
+    args: [
+      '-e',
+      "require('node:fs').appendFileSync(process.argv[1], process.argv[2])",
+      marker,
+      label,
+    ],
+  });
+  const { client, configPath } = await serveFile(
+    { ...config, autoRebuild: hook('initial') },
+    root
+  );
+  try {
+    const status = () => call(client, 'knolo_status');
+    assert.notEqual((await status()).isError, true);
+    assert.equal(await readFile(marker, 'utf8'), 'initial');
+    await unlink(marker);
+    await unlink(configPath);
+    assert.match(textOf(await status()), /^IMAGE_UNAVAILABLE:/);
+    await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+    const empty = { ...config, mounts: [], autoRebuild: hook('current') };
+    for (const invalid of [
+      '{',
+      JSON.stringify({ ...empty, auditDir: 'relative' }),
+      JSON.stringify({ ...empty, unexpected: true }),
+      JSON.stringify({
+        ...empty,
+        autoRebuild: { ...hook('bad'), timeoutMs: 0 },
+      }),
+      JSON.stringify({
+        ...empty,
+        mounts: [...config.mounts, ...config.mounts],
+      }),
+      JSON.stringify({ ...config, mounts: [] }),
+    ]) {
+      await writeFile(configPath, invalid);
+      assert.match(textOf(await status()), /^IMAGE_INVALID:/);
+      await assert.rejects(readFile(marker), { code: 'ENOENT' });
+    }
+    await writeFile(configPath, JSON.stringify(config));
+    assert.notEqual((await status()).isError, true);
+    await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+    await writeFile(configPath, JSON.stringify(empty));
+    const strictError = { code: 'IMAGE_INVALID' };
+    assert.throws(() => mcp.parseKnoloMcpConfig(empty), strictError);
+    await assert.rejects(openKnoloMcp(configPath), strictError);
+    const cold = await runUntilExit([binPath, '--config', configPath]);
+    assert.notEqual(cold.code, 0);
+    assert.match(cold.stderr, /IMAGE_INVALID: .*mounts/);
+    await assert.rejects(readFile(marker), { code: 'ENOENT' });
+    assert.match(textOf(await status()), /^IMAGE_INVALID: .*mounts/);
+    assert.equal(await readFile(marker, 'utf8'), 'current');
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -933,6 +933,42 @@ test('an empty computer does not walk the home directory', async () => {
   }
 });
 
+test('an empty primary config needs a rebuild hook and cannot launch MCP', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const output = path.join(home, 'out');
+  const primary = path.join(output, 'knolo-mcp.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      output,
+      grokHome: path.join(home, 'grok'),
+      autoRebuild: true,
+    })
+  );
+  const config = await loadBoxConfig(configPath, {}, home);
+  await buildBox(config);
+  const raw = JSON.parse(await readFile(primary, 'utf8'));
+  assert.deepEqual(raw.mounts, []);
+  assert.equal(raw.autoRebuild.command, process.execPath);
+  assert.deepEqual(raw.autoRebuild.args.slice(1), [
+    'ensure-fresh',
+    '--config',
+    configPath,
+  ]);
+  await assert.rejects(readFile(path.join(output, 'knolo-mcp-shared.json')), {
+    code: 'ENOENT',
+  });
+  assert.equal(await main(['mcp', '--config', configPath], {}, home), 1);
+  await assert.rejects(openService(output), { code: 'IMAGE_INVALID' });
+
+  await buildBox({ ...config, autoRebuild: false });
+  await assert.rejects(readFile(primary), { code: 'ENOENT' });
+  await buildBox({ ...config, configPath: undefined });
+  await assert.rejects(readFile(primary), { code: 'ENOENT' });
+});
+
 test('a symlink into a denied directory is not indexed', async () => {
   const home = await tempHome();
   try {

@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import {
   knoloPluginConfig,
   loadKnoloMcpConfigFile,
+  loadKnoloMcpRebuildHook,
   type KnoloMcpConfig,
   parseKnoloMcpConfig,
 } from './config.js';
@@ -86,12 +87,10 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
     try {
-      const current = await loadKnoloMcpConfigFile(configPath);
-      if (current.autoRebuild) {
-        await rebuild(current.autoRebuild);
-      }
+      const hook = await loadKnoloMcpRebuildHook(configPath);
+      if (hook) await rebuild(hook);
     } catch {
-      // A hook that cannot be read leaves the loaded image in place.
+      // Never fall back to a previous hook. Strict refresh decides what can be served.
     }
     await refresh();
   };
