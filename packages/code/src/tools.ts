@@ -236,6 +236,17 @@ export async function codeImageExpand(
         'chunkId must be a non-empty string.'
       );
     }
+    // Validate before the cache lookup: canonicalJson encodes NaN and
+    // Infinity as null and -0 as 0, so an invalid offset would otherwise
+    // collide with a cached valid expand and skip sliceUtf8's checks.
+    for (const offset of [input.start, input.end]) {
+      if (offset !== undefined && !isByteOffset(offset)) {
+        throw new CodeImageError(
+          'CODE_RANGE',
+          'The range must be integer byte offsets.'
+        );
+      }
+    }
     const loaded = await loadCodeImage(resolveRoot(input.root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
       chunkId: input.chunkId,
@@ -426,15 +437,16 @@ function sourceDigest(docId: string, text: string): string {
   return `sha256-${createHash('sha256').update(`${docId}\n${text}`, 'utf8').digest('hex')}`;
 }
 
+function isByteOffset(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    !Object.is(value, -0)
+  );
+}
+
 function sliceUtf8(text: string, start: number, end: number): string {
-  if (
-    typeof start !== 'number' ||
-    typeof end !== 'number' ||
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    Object.is(start, -0) ||
-    Object.is(end, -0)
-  ) {
+  if (!isByteOffset(start) || !isByteOffset(end)) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range must be integer byte offsets.'
