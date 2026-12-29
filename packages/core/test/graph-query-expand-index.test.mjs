@@ -39,10 +39,18 @@ test('expandQueryWithGraph scales linearly on large claim graphs without O(V) no
   const edges = [];
   const labelToId = {};
   const out = {};
+  // Count reads instead of timing them, so the result is the same everywhere.
+  let idReads = 0;
   for (let i = 0; i < N; i += 1) {
     const id = `n${String(i).padStart(5, '0')}`;
     const label = `term${String(i).padStart(5, '0')}`;
-    nodes.push({ id, label });
+    nodes.push({
+      get id() {
+        idReads += 1;
+        return id;
+      },
+      label,
+    });
     labelToId[label] = id;
   }
   for (let i = 0; i < 40; i += 1) {
@@ -64,11 +72,18 @@ test('expandQueryWithGraph scales linearly on large claim graphs without O(V) no
     result,
     'term0000 term0001 term0002 term0003 term0004 term09980 term09981 term09982 term09983 term09984 term09985 term09986 term09987 term09988 term09989 term09990 term09991 term09992 term09993 term09994 term09995 term09996 term09997 term09998 term09999'
   );
+  assert.ok(
+    idReads <= 3 * N,
+    `read ${idReads} node ids for ${N} nodes; expected a few per node`
+  );
+
   // Early return when no candidate nodes match
+  idReads = 0;
   assert.equal(
     expandQueryWithGraph(pack, 'nonexistent_token'),
     'nonexistent_token'
   );
+  assert.equal(idReads, 0);
 });
 
 test('expandQueryWithGraph still visits the first label when exact matches fill the candidate limit', () => {
