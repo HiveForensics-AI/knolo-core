@@ -201,6 +201,12 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
+`knolo mount add` checks each image against `maxImageBytes` in the target
+MCP config. The default is 250 MiB, including for new configs. An existing
+config can set a limit of up to 512 MiB. If the image exceeds the limit,
+the command leaves the config unchanged and skips installation. The Hub's
+250 MiB download limit still applies.
+
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
 bytes or change the lockfile.
