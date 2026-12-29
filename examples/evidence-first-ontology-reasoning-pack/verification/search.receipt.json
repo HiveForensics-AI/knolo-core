@@ -1,0 +1,112 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "4c77af7dfe1b4f42a8f42c73a8d4ab9111d87f31cbc9d638d88cc1a56d750ecc",
+    "stateRoot": "sha256-66bd43eca01891335fc61ad5e440b8a4961355f458a8961176150e45d36566b5"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_a2f64ebbcd954b02b2a3e74d",
+    "createdAt": "2026-12-23T04:13:13.726Z",
+    "imageId": "skills",
+    "byteSha256": "4c77af7dfe1b4f42a8f42c73a8d4ab9111d87f31cbc9d638d88cc1a56d750ecc",
+    "stateRoot": "sha256-66bd43eca01891335fc61ad5e440b8a4961355f458a8961176150e45d36566b5",
+    "query": "evidence sufficiency gate withhold judgment",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 54,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-66bd43eca01891335fc61ad5e440b8a4961355f458a8961176150e45d36566b5",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "evidence",
+              "phrase": false
+            },
+            {
+              "text": "sufficiency",
+              "phrase": false
+            },
+            {
+              "text": "gate",
+              "phrase": false
+            },
+            {
+              "text": "withhold",
+              "phrase": false
+            },
+            {
+              "text": "judgment",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-296f6144b277a4eb7311e70ce6ce36a572c4f15b0cf4f93367604e844ec74f19",
+      "hits": [
+        {
+          "objectId": "sha256-b4532725d27ab309e111daf5c49374249b8dfd0b9f9094f0d4c50e49d6323c4b",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-14e978b84afb7b107bfc89e809433bf54cb8e5221fd54049b2ebe5e11309af50"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-66bd43eca01891335fc61ad5e440b8a4961355f458a8961176150e45d36566b5",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-296f6144b277a4eb7311e70ce6ce36a572c4f15b0cf4f93367604e844ec74f19",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-b4532725d27ab309e111daf5c49374249b8dfd0b9f9094f0d4c50e49d6323c4b",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-98743ea7f900b0d59caa9f729d26e45dc5845cdac2fe119010174722f6695fad"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-b4532725d27ab309e111daf5c49374249b8dfd0b9f9094f0d4c50e49d6323c4b",
+        "start": 0,
+        "end": 575
+      }
+    ]
+  }
+}
