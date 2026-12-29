@@ -1,0 +1,11 @@
+# mcp_agent.config.yaml
+execution_engine: asyncio
+logger:
+  transports: [console]
+  level: info
+
+mcp:
+  servers:
+    knolo:
+      command: "npx"
+      args: ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
