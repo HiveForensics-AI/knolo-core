@@ -324,7 +324,7 @@ const hits = query(pack, userQuery, {
 
 ### Tight vs. scattered matches
 
-Proximity bonus favors blocks where all query terms co-occur in a small span.
+The proximity bonus favors blocks where all distinct normalized query terms occur in a small span. A partial match can still rank, but it receives no proximity bonus. Repeated query terms count once.
 
 ### Diversity
 
