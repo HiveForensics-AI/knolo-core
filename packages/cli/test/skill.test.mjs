@@ -316,6 +316,35 @@ test('knowledge check, pack, publish, and install follow the pin', (t) => {
     path.join(root, 'catalog', 'refund-policy', 'manifest.json')
   );
 
+  // Reformatting keeps the image policy root but changes the file pin.
+  const compact = JSON.stringify(JSON.parse(policy));
+  const manifestB = JSON.parse(manifest);
+  const compactPin = createHash('sha256').update(compact).digest('hex');
+  assert.notEqual(compactPin, manifestB.policySha256);
+  writeFileSync(path.join(root, 'pack-b', 'policy.json'), compact);
+  writeFileSync(
+    path.join(root, 'pack-b', 'manifest.json'),
+    JSON.stringify({ ...manifestB, policySha256: compactPin })
+  );
+  const policyConflict = run(
+    ['skill', 'publish', 'pack-b', '--hub', 'catalog', '--json'],
+    root
+  );
+  assert.notEqual(policyConflict.status, 0);
+  assert.match(policyConflict.stderr, /SKILL_HUB: .*different pin/);
+  assert.equal(policyConflict.stdout, '');
+  assert.equal(
+    readFileSync(
+      path.join(root, 'catalog', 'refund-policy', 'policy.json'),
+      'utf8'
+    ),
+    policy
+  );
+  assert.deepEqual(
+    readFileSync(path.join(root, 'catalog', 'refund-policy', 'manifest.json')),
+    catalogManifest
+  );
+
   writeFileSync(
     path.join(skillDir, 'knowledge', 'policy.md'),
     'Annual enterprise refunds are denied after review.\n'

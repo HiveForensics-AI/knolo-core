@@ -49,7 +49,7 @@ dist/refund-policy.knolo-skill/
 
 `knowledge.v5` is omitted when `knowledge/` has no packed files. `manifest.json` stores the format `knolo-skill-pack-v1`, the skill SHA-256, the policy SHA-256, and, when an image exists, the image SHA-256 and state root. The same files produce the same hashes and the same state root. `pack` refuses to overwrite its output directory.
 
-`publish <pack>` sends the pack to `https://hub.knolo.dev` with the stored `kno_…` token. Publishing the same pin again leaves the catalog row unchanged. Publishing a different pin for the same name fails, and the catalog row stays as it was. `publish <pack> --hub <dir>` copies that directory to `<hub>/<name>/` and does not call the hub. `--hub` and `--registry` cannot be combined.
+`publish <pack>` sends the pack to `https://hub.knolo.dev` with the stored `kno_…` token. Publishing the same pin again leaves the catalog row unchanged. Publishing a different pin for the same name fails, and the catalog row stays as it was. `publish <pack> --hub <dir>` copies that directory to `<hub>/<name>/` and does not call the hub. The local catalog compares the skill, policy, and optional image pins. Reformatting `policy.json` changes its file pin even if the image policy root stays the same. `--hub` and `--registry` cannot be combined.
 
 `search <query>` and `list` read the public skill catalog with the rule below. Search filters the combined catalog on this machine and does not send the query. List prints every `publisher/name` from the pages that were read. `info <publisher>/<name>` reads one catalog row, including the archive SHA-256 and Blob URL. A missing skill exits non-zero. None of these commands send a token.
 
