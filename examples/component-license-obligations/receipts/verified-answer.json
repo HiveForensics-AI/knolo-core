@@ -1,0 +1,9 @@
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-2ffcf88bfcdb32d44ae0aa5defd064bda0f55721e4f4a37b7fa563ba05b88805",
+  "pack": {
+    "byteSha256": "c1a63dc50099ea7274e900c37f934560467d66c9bf431ee498aca24695855d0b",
+    "stateRoot": "sha256-2633267442c802d104c055b1e28fbec10331044c20dc697dd8b23187819e1f30",
+    "reference": "saltdad-blog/component-license-obligations@1.0.0"
+  }
+}
