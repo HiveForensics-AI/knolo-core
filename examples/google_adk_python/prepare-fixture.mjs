@@ -4,10 +4,32 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createKnowledgeImageV5 } from '@knolo/core';
 
+const args = process.argv.slice(2);
+if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  process.stdout.write(
+    'Usage: node examples/google_adk_python/prepare-fixture.mjs [destination-dir]\n'
+  );
+  process.exit(0);
+}
+if (args.length > 1) {
+  throw new Error(
+    'Usage: node examples/google_adk_python/prepare-fixture.mjs [destination-dir]'
+  );
+}
+let destination;
+if (args.length === 1) {
+  const rawDest = args[0];
+  if (rawDest.startsWith('-')) {
+    throw new Error(`Unknown option: ${rawDest}`);
+  }
+  if (!rawDest.trim()) {
+    throw new Error('Destination directory must be a non-empty path.');
+  }
+  destination = path.resolve(rawDest);
+} else {
+  destination = await mkdtemp(path.join(tmpdir(), 'knolo-adk-'));
+}
 const encoder = new TextEncoder();
-const destination = process.argv[2]
-  ? path.resolve(process.argv[2])
-  : await mkdtemp(path.join(tmpdir(), 'knolo-adk-'));
 await mkdir(destination, { recursive: true });
 
 const policy = {
