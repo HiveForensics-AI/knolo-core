@@ -17,30 +17,20 @@
       <label>Image <input id="image" type="file" /></label>
     </p>
     <p><button id="check" type="button">Check</button></p>
-    <pre id="out"></pre>
+    <pre id="out" role="status"></pre>
     <script type="module">
       import { verifyKnoloReceiptBundleV1 } from '../../packages/core/dist/index.js';
+      import { bindCheck } from './check.mjs';
 
-      const out = document.querySelector('#out');
-      document.querySelector('#check').addEventListener('click', async () => {
-        const bundleFile = document.querySelector('#bundle').files[0];
-        const imageFile = document.querySelector('#image').files[0];
-        if (!bundleFile || !imageFile) {
-          out.textContent = 'Choose a bundle and an image.';
-          return;
-        }
-        try {
-          const bundle = JSON.parse(await bundleFile.text());
-          const image = new Uint8Array(await imageFile.arrayBuffer());
-          out.textContent = JSON.stringify(
-            verifyKnoloReceiptBundleV1(bundle, image),
-            null,
-            2
-          );
-        } catch (error) {
-          out.textContent = error instanceof Error ? error.message : String(error);
-        }
-      });
+      bindCheck(
+        {
+          bundle: document.querySelector('#bundle'),
+          image: document.querySelector('#image'),
+          check: document.querySelector('#check'),
+          out: document.querySelector('#out'),
+        },
+        verifyKnoloReceiptBundleV1
+      );
     </script>
   </body>
 </html>

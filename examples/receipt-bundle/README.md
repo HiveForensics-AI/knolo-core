@@ -23,3 +23,12 @@ node examples/receipt-bundle/verify.mjs bundle.json image.v5
 A receipt is an integrity check. It does not mean a claim is proven. An
 evidence bundle checks the record digest and the image pins. It does not
 replay the tool.
+
+Changing either file clears the previous report. If you click Check again
+while a read is pending, only the latest request can display its result.
+
+Run the UI state tests from the repository root with
+`node --test examples/receipt-bundle/check.test.mjs`. These tests use a
+stand-in for the verifier and do not require a workspace build. For a
+browser check, verify a pair, replace either file and confirm the report
+clears immediately. Click Check to evaluate the new pair.
