@@ -1232,11 +1232,16 @@ export function assertSkillPutUrl(value) {
   return url.toString();
 }
 
-function isPrivateSkillHost(host) {
-  const normalized = host.replace(/^\[|\]$/g, '');
+export function isPrivateSkillHost(host) {
+  if (typeof host !== 'string') return false;
+  const unbracketed = host.replace(/^\[|\]$/g, '');
+  const zoneIndex = unbracketed.indexOf('%');
+  const normalized =
+    zoneIndex >= 0 ? unbracketed.slice(0, zoneIndex) : unbracketed;
   const version = isIP(normalized);
-  if (version === 4) return isPrivateSkillIpv4(normalized);
+  if (version === 4) return zoneIndex < 0 && isPrivateSkillIpv4(normalized);
   if (version !== 6) return false;
+  if (zoneIndex >= 0) return true;
   const words = parseSkillIpv6Words(normalized);
   if (!words) return true;
   const first = words[0];
@@ -1245,6 +1250,27 @@ function isPrivateSkillHost(host) {
     words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
   const uniqueLocal = (first & 0xfe00) === 0xfc00;
   const linkLocal = (first & 0xffc0) === 0xfe80;
+  const siteLocal = (first & 0xffc0) === 0xfec0;
+  const multicast = (first & 0xff00) === 0xff00;
+  const discard =
+    first === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0;
+  const documentation = first === 0x2001 && words[1] === 0x0db8;
+  const teredo = first === 0x2001 && words[1] === 0x0000;
+  const nat64WellKnown =
+    first === 0x0064 &&
+    words[1] === 0xff9b &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0;
+  const nat64Local =
+    first === 0x0064 && words[1] === 0xff9b && words[2] === 0x0001;
+  const ipv4Compatible = words.slice(0, 6).every((word) => word === 0);
+  const ipv4Translated =
+    words.slice(0, 4).every((word) => word === 0) &&
+    words[4] === 0xffff &&
+    words[5] === 0;
+  const sixToFour = first === 0x2002;
   const mappedIpv4 =
     words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
   const mappedAddress = mappedIpv4
@@ -1255,6 +1281,16 @@ function isPrivateSkillHost(host) {
     loopback ||
     uniqueLocal ||
     linkLocal ||
+    siteLocal ||
+    multicast ||
+    discard ||
+    documentation ||
+    teredo ||
+    nat64WellKnown ||
+    nat64Local ||
+    ipv4Compatible ||
+    ipv4Translated ||
+    sixToFour ||
     (mappedAddress ? isPrivateSkillIpv4(mappedAddress) : false)
   );
 }
