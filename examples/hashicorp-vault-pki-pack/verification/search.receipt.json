@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "d4480e3a47da0207b3b0d3b20c229bf3405d6eff33483f842237524868343804",
+    "stateRoot": "sha256-3ad55cfbd611b9b2ac5831da76cf8cd3dd9f9cb4cbdca428accb8f4823cca839"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_6f2d175f6f624b66af2d12aa",
+    "createdAt": "2026-12-23T08:15:59.377Z",
+    "imageId": "skills",
+    "byteSha256": "d4480e3a47da0207b3b0d3b20c229bf3405d6eff33483f842237524868343804",
+    "stateRoot": "sha256-3ad55cfbd611b9b2ac5831da76cf8cd3dd9f9cb4cbdca428accb8f4823cca839",
+    "query": "Vault OpenBao PKI intermediate CA AppRole OIDC Raft auto-unseal audit device",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 36,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-3ad55cfbd611b9b2ac5831da76cf8cd3dd9f9cb4cbdca428accb8f4823cca839",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "vault",
+              "phrase": false
+            },
+            {
+              "text": "openbao",
+              "phrase": false
+            },
+            {
+              "text": "pki",
+              "phrase": false
+            },
+            {
+              "text": "intermediate",
+              "phrase": false
+            },
+            {
+              "text": "approle",
+              "phrase": false
+            },
+            {
+              "text": "oidc",
+              "phrase": false
+            },
+            {
+              "text": "raft",
+              "phrase": false
+            },
+            {
+              "text": "auto-unseal",
+              "phrase": false
+            },
+            {
+              "text": "audit",
+              "phrase": false
+            },
+            {
+              "text": "device",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-af897d734b8861a01a1a86992bac5c04c016e4fb7f8946981f9236c3b484dd38",
+      "hits": [
+        {
+          "objectId": "sha256-86394315e97cf428a1591a82b9c58a3b8ca770314acac23c7790c0c8e9f95e1b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0557b4e22864a90fe02d45d411fc397950bc43b74b7327c450081c0d8d33d1f5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a01c1d265f9dcf49a23f9461754b1bdb6b9d24317ee9709d1d5fbc7abfa0b06b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-40842fb664a5b89838eda534ba8689234a4a6a74db76ffde65da1ef669818693",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f2e4ea3712a55b08537c2b87e01322c936a796514e8697c2b71c22cd07e5e4ba",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-50d9679104eb1a2b46eaf414a0ffa5599112fda6d126bfaec93fb8126669c728"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-3ad55cfbd611b9b2ac5831da76cf8cd3dd9f9cb4cbdca428accb8f4823cca839",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-af897d734b8861a01a1a86992bac5c04c016e4fb7f8946981f9236c3b484dd38",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-86394315e97cf428a1591a82b9c58a3b8ca770314acac23c7790c0c8e9f95e1b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0557b4e22864a90fe02d45d411fc397950bc43b74b7327c450081c0d8d33d1f5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a01c1d265f9dcf49a23f9461754b1bdb6b9d24317ee9709d1d5fbc7abfa0b06b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-40842fb664a5b89838eda534ba8689234a4a6a74db76ffde65da1ef669818693",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f2e4ea3712a55b08537c2b87e01322c936a796514e8697c2b71c22cd07e5e4ba",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-cc676cc68c37f2067ffa0f1f47252ce6f7871762f456585f7acaface7aed348f"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-86394315e97cf428a1591a82b9c58a3b8ca770314acac23c7790c0c8e9f95e1b",
+        "start": 0,
+        "end": 986
+      },
+      {
+        "objectId": "sha256-0557b4e22864a90fe02d45d411fc397950bc43b74b7327c450081c0d8d33d1f5",
+        "start": 0,
+        "end": 368
+      },
+      {
+        "objectId": "sha256-a01c1d265f9dcf49a23f9461754b1bdb6b9d24317ee9709d1d5fbc7abfa0b06b",
+        "start": 0,
+        "end": 783
+      },
+      {
+        "objectId": "sha256-40842fb664a5b89838eda534ba8689234a4a6a74db76ffde65da1ef669818693",
+        "start": 0,
+        "end": 424
+      },
+      {
+        "objectId": "sha256-f2e4ea3712a55b08537c2b87e01322c936a796514e8697c2b71c22cd07e5e4ba",
+        "start": 0,
+        "end": 1081
+      }
+    ]
+  }
+}
