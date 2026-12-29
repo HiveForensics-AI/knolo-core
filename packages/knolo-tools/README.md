@@ -20,6 +20,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+For a zero-byte object, `get` without `start` or `end` returns `content: ""`
+with both offsets set to `0`. An explicit empty range, including a request
+starting at the end of an object, still returns `QUERY_INVALID`.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
