@@ -844,7 +844,7 @@ async function signConsent(dir, consent) {
   const digest = crypto.createHash('sha256').update(canonical(signed)).digest();
   let signature;
   try {
-    signature = crypto.sign(null, digest, pem.toString('utf8'));
+    signature = crypto.sign(null, digest, UTF8_DECODER.decode(pem));
   } catch {
     throw new Error('invalid creator signature');
   }
@@ -960,7 +960,7 @@ function queryWords(prompt) {
 function checkedExcerpt(object) {
   const bytes = Buffer.from(object.bytes);
   const digest = `sha256-${sha256(bytes)}`;
-  const excerpt = bytes.toString('utf8');
+  const excerpt = UTF8_DECODER.decode(bytes);
   const again = `sha256-${sha256(Buffer.from(excerpt, 'utf8'))}`;
   if (again !== digest) throw new Error('excerpt hash mismatch');
   return {
