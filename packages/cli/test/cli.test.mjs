@@ -551,6 +551,42 @@ test('inspect and verify expose the v4 container', () => {
   assert.equal(verified.verified, true);
 });
 
+test('inspect and verify default to the configured build output', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-config-output-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const config = path.join(cwd, 'knolo.config.json');
+  const docs = path.join(cwd, 'docs');
+  mkdirSync(docs);
+  const build = (output) => {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        version: 1,
+        sources: [{ name: 'manual', path: 'docs' }],
+        output: { path: output },
+      })
+    );
+    runCli(['build'], cwd);
+  };
+  writeFileSync(path.join(docs, 'one.md'), 'Original manual.');
+  build('dist/knowledge.knolo');
+  writeFileSync(path.join(docs, 'two.md'), 'Second chapter.');
+  build('artifacts/current manual.knolo');
+  for (const command of ['inspect', 'verify']) {
+    assert.equal(JSON.parse(runCli([command], cwd)).blocks, 2);
+    const explicit = runCli([command, 'dist/knowledge.knolo'], cwd);
+    assert.equal(JSON.parse(explicit).blocks, 1);
+  }
+  rmSync(path.join(cwd, 'artifacts/current manual.knolo'));
+  for (const command of ['inspect', 'verify']) {
+    assert.throws(() => runCli([command], cwd), /current manual\.knolo/);
+  }
+  rmSync(config);
+  for (const command of ['inspect', 'verify']) {
+    assert.equal(JSON.parse(runCli([command], cwd)).blocks, 1);
+  }
+});
+
 test('hub search maps filters and renders compact pack rows', async () => {
   const { runHubSearch } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
