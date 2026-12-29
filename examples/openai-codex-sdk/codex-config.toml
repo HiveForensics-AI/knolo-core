@@ -1,0 +1,8 @@
+# Codex CLI and @openai/codex-sdk MCP server config (~/.codex/config.toml).
+# Replace /absolute/knolo-mcp.json with the absolute path to your pinned config.
+# Knolo does not call a model and does not read an OPENAI_API_KEY.
+# A receipt is an integrity check. It does not mean a claim is proven.
+[mcp_servers.knolo]
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
+enabled = true
