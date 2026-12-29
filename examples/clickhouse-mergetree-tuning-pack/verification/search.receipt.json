@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "1c9ee16f55e614065eee12e63536a82da67cfec90bf6339af9a4bbd8ded9b24b",
+    "stateRoot": "sha256-f2b41d291e282ddc1400d5b88d6b519acbe334484313be32d6f607361f916935"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_6f5244a92e254da4aefce874",
+    "createdAt": "2026-12-23T03:02:10.322Z",
+    "imageId": "skills",
+    "byteSha256": "1c9ee16f55e614065eee12e63536a82da67cfec90bf6339af9a4bbd8ded9b24b",
+    "stateRoot": "sha256-f2b41d291e282ddc1400d5b88d6b519acbe334484313be32d6f607361f916935",
+    "query": "ClickHouse MergeTree ORDER BY sparse index Too many parts ReplacingMergeTree FINAL",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 47,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-f2b41d291e282ddc1400d5b88d6b519acbe334484313be32d6f607361f916935",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "clickhouse",
+              "phrase": false
+            },
+            {
+              "text": "mergetree",
+              "phrase": false
+            },
+            {
+              "text": "order",
+              "phrase": false
+            },
+            {
+              "text": "sparse",
+              "phrase": false
+            },
+            {
+              "text": "index",
+              "phrase": false
+            },
+            {
+              "text": "too",
+              "phrase": false
+            },
+            {
+              "text": "many",
+              "phrase": false
+            },
+            {
+              "text": "parts",
+              "phrase": false
+            },
+            {
+              "text": "replacingmergetree",
+              "phrase": false
+            },
+            {
+              "text": "final",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-3afe848bd4580d01f6191bf6474f6c27af2ad9421fa3f3334be0f9c2f0900b96",
+      "hits": [
+        {
+          "objectId": "sha256-1bb2e5fe9492cd9127f3e77ad1af4562b7ae92239cee3cda45d2aa9818891efb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-90742d024ac65fc26d81f65619d6dde5db43c61d87ee9b09d151b05769d23986",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1db96632334adea2a6e09fbd0a1f9d621ac6a1ec4116976c8b069e832fcbcd9d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-976ea91717a8246a65119bc5d93446e0fba5983c3a48ae5c9d797697c8fab357",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f9b68fe7f51d4ab37e98421a8dc69abbcc596c1ab957ac189383b55cac3db701",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-d7adee8011f8987ab2e6ff5837898cbf4126861436fc5f88bef8279dd9dd5ca5"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-f2b41d291e282ddc1400d5b88d6b519acbe334484313be32d6f607361f916935",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-3afe848bd4580d01f6191bf6474f6c27af2ad9421fa3f3334be0f9c2f0900b96",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-1bb2e5fe9492cd9127f3e77ad1af4562b7ae92239cee3cda45d2aa9818891efb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-90742d024ac65fc26d81f65619d6dde5db43c61d87ee9b09d151b05769d23986",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1db96632334adea2a6e09fbd0a1f9d621ac6a1ec4116976c8b069e832fcbcd9d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-976ea91717a8246a65119bc5d93446e0fba5983c3a48ae5c9d797697c8fab357",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f9b68fe7f51d4ab37e98421a8dc69abbcc596c1ab957ac189383b55cac3db701",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-07c08ceae4367a3657deab8b4ef6d974ba68af3d92debe632e4f554cb560c931"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-1bb2e5fe9492cd9127f3e77ad1af4562b7ae92239cee3cda45d2aa9818891efb",
+        "start": 0,
+        "end": 390
+      },
+      {
+        "objectId": "sha256-90742d024ac65fc26d81f65619d6dde5db43c61d87ee9b09d151b05769d23986",
+        "start": 0,
+        "end": 1005
+      },
+      {
+        "objectId": "sha256-1db96632334adea2a6e09fbd0a1f9d621ac6a1ec4116976c8b069e832fcbcd9d",
+        "start": 0,
+        "end": 357
+      },
+      {
+        "objectId": "sha256-976ea91717a8246a65119bc5d93446e0fba5983c3a48ae5c9d797697c8fab357",
+        "start": 0,
+        "end": 743
+      },
+      {
+        "objectId": "sha256-f9b68fe7f51d4ab37e98421a8dc69abbcc596c1ab957ac189383b55cac3db701",
+        "start": 0,
+        "end": 1001
+      }
+    ]
+  }
+}
