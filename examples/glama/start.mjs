@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
-const pins = JSON.parse(await readFile(path.join(here, 'pins.json'), 'utf8'));
+const pins = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path.join(here, 'pins.json'))));
 const auditDir = '/tmp/knolo-audit';
 await mkdir(auditDir, { recursive: true });
 const configPath = path.join(auditDir, 'knolo-mcp.json');
