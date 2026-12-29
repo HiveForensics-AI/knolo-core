@@ -729,6 +729,46 @@ async function testSemanticRerankRespectsConfidenceAndForce() {
     'weak-lex',
     'expected force=true to apply semantic rerank regardless of confidence'
   );
+
+  const sidecar = {
+    version: 1,
+    packFingerprint: createPackFingerprint(pack),
+    modelId: 'test-model',
+    dimension: 2,
+    metric: 'cosine',
+    createdAt: '2026-01-01T00:00:00Z',
+    blocks: [
+      { blockId: 0, vector: [1, 0] },
+      { blockId: 1, vector: [0, 1] },
+    ],
+  };
+  const scores = (minSemanticScore, source = {}) =>
+    query(pack, 'alpha omega', {
+      topK: 2,
+      queryExpansion: { enabled: false },
+      semantic: {
+        enabled: true,
+        queryEmbedding: new Float32Array([0, 1]),
+        force: true,
+        blend: { enabled: true, wLex: 0.25, wSem: 0.75 },
+        minSemanticScore,
+        ...source,
+      },
+    }).map(({ source, score, evidence }) => [
+      source,
+      score,
+      evidence.semanticScore,
+      evidence.blendedScore,
+    ]);
+  assert.deepEqual(scores(0), scores(undefined));
+  assert.equal(scores(0)[0][0], 'weak-lex');
+  for (const threshold of [0.5, 1]) {
+    assert.deepEqual(scores(threshold), scores(threshold, { sidecar }));
+    assert.deepEqual(scores(threshold), [
+      ['strong-lex', 1, 0, 1],
+      ['weak-lex', 0.75, 1, 0.75],
+    ]);
+  }
 }
 
 async function testSemanticRerankErrorAndDefaults() {
