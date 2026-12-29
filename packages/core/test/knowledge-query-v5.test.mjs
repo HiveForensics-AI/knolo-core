@@ -147,6 +147,23 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('V5 query execution and verification reject unsupported filter operators', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(image, 'FROM * WHERE kind = "metadata"');
+  assert.equal(result.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, result);
+
+  const plan = {
+    ...result.plan,
+    filters: [{ field: 'kind', op: '!=', value: 'metadata' }],
+  };
+  assert.throws(() => queryKnowledgeImageV5(image, plan), /filter.*=/i);
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(image, { ...result, plan }),
+    /filter.*=/i
+  );
+});
+
 test('an executable plan object is validated before it runs', () => {
   const image = createKnowledgeImageV5({
     objects: [

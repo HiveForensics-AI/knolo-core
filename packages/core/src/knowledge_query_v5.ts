@@ -443,6 +443,10 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
       (typeof plan.search !== 'string' || plan.search.length === 0))
   )
     throw new Error('Malformed V5 query plan.');
+  for (const filter of plan.filters) {
+    if (filter?.op !== '=')
+      throw new Error('V5 query plan filters must use the "=" operator.');
+  }
   if (
     plan.orderBy !== undefined &&
     (!plan.orderBy ||
