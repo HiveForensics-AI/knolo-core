@@ -221,3 +221,41 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def _pack_bytes(meta, lexicon, blocks) -> bytes:
+    def section(payload) -> bytes:
+        raw = json.dumps(payload).encode("utf-8")
+        return struct.pack("<I", len(raw)) + raw
+
+    postings = [1, 1, 1, 0, 0]
+    return (
+        section(meta)
+        + section(lexicon)
+        + struct.pack("<I", len(postings))
+        + b"".join(struct.pack("<I", value) for value in postings)
+        + section(blocks)
+    )
+
+
+@pytest.mark.parametrize("constant", [float("nan"), float("inf"), float("-inf")])
+def test_rejects_legacy_pack_with_non_json_constants(constant):
+    # json.loads accepts NaN/Infinity literals that JSON.parse in the
+    # TypeScript reader rejects; a pack carrying one must not mount just
+    # because the field happens to be ignored.
+    meta = {
+        "version": 3,
+        "stats": {"docs": 1, "blocks": 1, "terms": 1, "avgBlockLen": 1},
+        "extra": constant,
+    }
+    with pytest.raises(InvalidPackError):
+        mount_pack_from_bytes(_pack_bytes(meta, [["alpha", 1]], [{"text": "alpha", "len": 1}]))
+
+
+def test_rejects_legacy_pack_with_unsafe_lexicon_id():
+    # The TypeScript reader requires lexicon ids to be non-negative safe
+    # integers; an id beyond that can never appear in the u32 postings
+    # stream, so the term would mount but stay unsearchable.
+    meta = {"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 1, "avgBlockLen": 1}}
+    with pytest.raises(InvalidPackError):
+        mount_pack_from_bytes(_pack_bytes(meta, [["alpha", 2**60]], [{"text": "alpha", "len": 1}]))
