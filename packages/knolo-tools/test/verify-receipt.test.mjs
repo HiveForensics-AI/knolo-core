@@ -83,6 +83,33 @@ async function searchAndRead(root, service, query) {
   return { receiptId, receiptPath, receipt };
 }
 
+test('search records elapsed milliseconds even when the wall clock moves', async (t) => {
+  const { root, service } = await fixture();
+  try {
+    for (const [wallDelta, elapsedNs, expectedMs] of [
+      [5012, 12_750_000n, 12],
+      [-2988, 12_750_000n, 12],
+      [1, 999_999n, 0],
+    ]) {
+      let wall = 1_700_000_000_000;
+      let ticks = 1_000_000_000n;
+      t.mock.method(Date, 'now', () => (wall += wallDelta));
+      t.mock.method(process.hrtime, 'bigint', () => (ticks += elapsedNs));
+      const { receiptId, receipt } = await searchAndRead(
+        root,
+        service,
+        'enterprise refunds'
+      );
+      t.mock.restoreAll();
+      assert.equal(receipt.durationMs, expectedMs);
+      await service.verifyReceipt(receiptId);
+    }
+  } finally {
+    t.mock.restoreAll();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
   try {
