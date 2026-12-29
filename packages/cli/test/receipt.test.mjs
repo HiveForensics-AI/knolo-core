@@ -1343,3 +1343,95 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('receipt subcommands reject flags belonging to other receipt subcommands', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const receiptId = JSON.parse(
+      await readFile(path.join(cwd, 'refund.receipt.json'), 'utf8')
+    ).receipt.receiptId;
+    const opts = { core, cwd, homeDir: home, print: () => {} };
+
+    // verify only accepts --pack
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'verify',
+          'refund.receipt.json',
+          '--pack',
+          'skills.v5',
+          '--out',
+          'ignored.json',
+        ],
+        opts
+      ),
+      /Unknown option --out/
+    );
+    await assert.rejects(
+      runReceiptCli(
+        ['verify', 'refund.receipt.json', '--pack', 'skills.v5', '--redact'],
+        opts
+      ),
+      /Unknown option --redact/
+    );
+
+    // cite only accepts --pack and --out
+    await assert.rejects(
+      runReceiptCli(
+        ['cite', 'refund.receipt.json', '--pack', 'skills.v5', '--redact'],
+        opts
+      ),
+      /Unknown option --redact/
+    );
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'cite',
+          'refund.receipt.json',
+          '--pack',
+          'skills.v5',
+          '--policy',
+          'policy.json',
+        ],
+        opts
+      ),
+      /Unknown option --policy/
+    );
+
+    // export rejects --pack, and single-receipt export rejects --out-dir
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'export',
+          receiptId,
+          '--config',
+          'knolo-mcp.json',
+          '--pack',
+          'skills.v5',
+        ],
+        opts
+      ),
+      /Unknown option --pack/
+    );
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'export',
+          receiptId,
+          '--config',
+          'knolo-mcp.json',
+          '--out-dir',
+          'out-dir',
+        ],
+        opts
+      ),
+      /--out-dir requires --all/
+    );
+    await assert.rejects(access(path.join(cwd, 'ignored.json')));
+    await assert.rejects(access(path.join(cwd, 'out-dir')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
