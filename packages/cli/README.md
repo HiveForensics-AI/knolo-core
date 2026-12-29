@@ -348,6 +348,32 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Compare two V5 images
+
+Before replacing a pinned image, check whether a rebuild changed the file,
+the committed state, or the set of records.
+
+```bash
+knolo v5 diff original.v5 rebuilt.v5
+knolo v5 diff original.v5 rebuilt.v5 --ids
+```
+
+Both commands mount and verify the two local files and print JSON. A
+successful comparison exits zero even when the files differ. An unreadable
+or invalid image fails the command without printing a partial report.
+
+| What you see | What it tells you |
+| --- | --- |
+| `sameBytes` is false and `sameState` is true | The file SHA-256 changed while the state root stayed the same. Compression can do this. The old byte pin no longer matches. |
+| The state changed with zero additions and removals | Inspect `changedCommitFields`. A change to the commit sequence alone can produce this result. |
+| Both images have the same object count but `objects.added` is positive | At least one object ID was replaced. Object IDs cover kind, bytes and metadata. |
+
+The counts describe ID sets in the two snapshots. With `--ids` the report
+also lists sorted `addedIds` and `removedIds` for objects and events. An
+event ID includes its transaction ID, so a new batch can change events
+even for retained objects. No common ancestor is required. The report
+omits payloads, metadata values and paths.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
