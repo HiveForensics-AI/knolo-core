@@ -3155,7 +3155,7 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
     [
       'id: mobile.support',
       'version: 1',
-      'name: Mobile Support Agent',
+      'name: "Mobile # Support Agent"',
       'description: >-',
       '  Answers mobile',
       '  support questions.',
@@ -3191,6 +3191,7 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
     src: Uint8Array.from(readFileSync(path.join(cwd, 'knowledge.knolo'))),
   });
   const agent = coreModule.getAgent(pack, 'mobile.support');
+  assert.equal(agent.name, 'Mobile # Support Agent');
   assert.equal(agent.description, 'Answers mobile support questions.');
   assert.equal(agent.systemPrompt.format, 'markdown');
   assert.equal(
