@@ -1,0 +1,141 @@
+{
+  "nodes": [
+    {
+      "id": "customMCP_0",
+      "position": {
+        "x": 160,
+        "y": 240
+      },
+      "type": "customNode",
+      "data": {
+        "id": "customMCP_0",
+        "label": "Custom MCP",
+        "version": 1,
+        "name": "customMCP",
+        "type": "CustomMCP",
+        "baseClasses": [
+          "CustomMCP",
+          "Tool"
+        ],
+        "category": "Tools (MCP)",
+        "description": "Connect Flowise to the local pinned Knolo MCP server over stdio.",
+        "inputParams": [
+          {
+            "label": "MCP Server Config",
+            "name": "mcpServerConfig",
+            "type": "code",
+            "hideCodeExecute": true,
+            "placeholder": "{\"command\": \"npx\", \"args\": [\"-y\", \"@knolo/mcp@0.2.7\", \"--config\", \"/absolute/knolo-mcp.json\"]}",
+            "id": "customMCP_0-input-mcpServerConfig-code"
+          },
+          {
+            "label": "Available Actions",
+            "name": "mcpActions",
+            "type": "asyncMultiOptions",
+            "loadMethod": "listActions",
+            "refresh": true,
+            "id": "customMCP_0-input-mcpActions-asyncMultiOptions"
+          }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "mcpServerConfig": "{\n  \"command\": \"npx\",\n  \"args\": [\n    \"-y\",\n    \"@knolo/mcp@0.2.7\",\n    \"--config\",\n    \"/absolute/knolo-mcp.json\"\n  ]\n}",
+          "mcpActions": [
+            "knolo_search",
+            "knolo_get",
+            "knolo_verify",
+            "knolo_status"
+          ]
+        },
+        "outputAnchors": [
+          {
+            "id": "customMCP_0-output-customMCP-CustomMCP|Tool",
+            "name": "customMCP",
+            "label": "Custom MCP",
+            "type": "CustomMCP | Tool"
+          }
+        ],
+        "outputs": {},
+        "selected": false
+      },
+      "width": 300,
+      "height": 340
+    },
+    {
+      "id": "toolAgent_0",
+      "position": {
+        "x": 600,
+        "y": 220
+      },
+      "type": "customNode",
+      "data": {
+        "id": "toolAgent_0",
+        "label": "Tool Agent",
+        "version": 2,
+        "name": "toolAgent",
+        "type": "AgentExecutor",
+        "baseClasses": [
+          "AgentExecutor",
+          "BaseChain",
+          "Runnable"
+        ],
+        "category": "Agents",
+        "description": "Host-owned Tool Agent connected to Knolo MCP tools. Configure the chat model in Flowise.",
+        "inputParams": [
+          {
+            "label": "System Message",
+            "name": "systemMessage",
+            "type": "string",
+            "rows": 4,
+            "optional": true,
+            "id": "toolAgent_0-input-systemMessage-string"
+          }
+        ],
+        "inputAnchors": [
+          {
+            "label": "Tools",
+            "name": "tools",
+            "type": "Tool",
+            "list": true,
+            "id": "toolAgent_0-input-tools-Tool"
+          },
+          {
+            "label": "Tool Calling Chat Model",
+            "name": "model",
+            "type": "BaseChatModel",
+            "id": "toolAgent_0-input-model-BaseChatModel"
+          }
+        ],
+        "inputs": {
+          "tools": [
+            "{{customMCP_0.data.instance}}"
+          ],
+          "model": "",
+          "systemMessage": "Answer from knolo_search and knolo_get results. Include each receipt id and object id in the reply. A receipt is an integrity check; it does not mean a claim is proven."
+        },
+        "outputAnchors": [
+          {
+            "id": "toolAgent_0-output-toolAgent-AgentExecutor|BaseChain|Runnable",
+            "name": "toolAgent",
+            "label": "Tool Agent",
+            "type": "AgentExecutor | BaseChain | Runnable"
+          }
+        ],
+        "outputs": {},
+        "selected": false
+      },
+      "width": 300,
+      "height": 420
+    }
+  ],
+  "edges": [
+    {
+      "source": "customMCP_0",
+      "sourceHandle": "customMCP_0-output-customMCP-CustomMCP|Tool",
+      "target": "toolAgent_0",
+      "targetHandle": "toolAgent_0-input-tools-Tool",
+      "type": "buttonedge",
+      "id": "customMCP_0-customMCP_0-output-customMCP-CustomMCP|Tool-toolAgent_0-toolAgent_0-input-tools-Tool"
+    }
+  ]
+}
