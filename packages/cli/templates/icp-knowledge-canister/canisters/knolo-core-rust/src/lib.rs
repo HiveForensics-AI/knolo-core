@@ -1815,7 +1815,7 @@ fn build_migration_image(pack: &Pack, source_digest: &str) -> Result<MigrationRe
             ("legacyBlockId".into(), CborValue::UInt(index as u64)),
             ("namespace".into(), pack.namespaces.get(index).and_then(|value| value.clone()).map(CborValue::Text).unwrap_or(CborValue::Null)),
             ("sourceObject".into(), CborValue::Text(source_id.clone())),
-            ("span".into(), CborValue::Map(vec![("end".into(), CborValue::UInt(text.len() as u64)), ("start".into(), CborValue::UInt(0))])),
+            ("span".into(), CborValue::Map(vec![("end".into(), CborValue::UInt(text.encode_utf16().count() as u64)), ("start".into(), CborValue::UInt(0))])),
         ]);
         let chunk_body = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(source_bytes.clone())), ("kind".into(), CborValue::Text("chunk".into())), ("meta".into(), chunk_meta.clone())]);
         let chunk_id = digest_domain("object", &encode_cbor(&chunk_body));
