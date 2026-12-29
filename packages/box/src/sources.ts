@@ -242,6 +242,7 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
+    markLoneCrLines(digest, text);
     const markdown = file.abs.endsWith('.txt') === false;
     for (const slice of sliceText(text, markdown)) {
       chunks.push({
@@ -274,6 +275,11 @@ async function collectFiles(
     sourceDigest: digest.digest('hex'),
     skipped,
   };
+}
+
+function markLoneCrLines(digest: Hash, text: string): void {
+  // Older images counted lone CR as text, even when the source bytes match.
+  if (/\r(?!\n)/u.test(text)) digest.update('\0box:lone-cr-lines-v1\0');
 }
 
 async function bundledSkillChunks(
@@ -337,6 +343,7 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
+    markLoneCrLines(digest, text);
     for (const slice of sliceText(text, true)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({

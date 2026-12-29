@@ -1097,6 +1097,91 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('LF and CRLF keep their existing source fingerprint', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  const docs = path.join(config.grokHome, 'docs');
+  await mkdir(docs, { recursive: true });
+  config.scopes.files.roots = [docs];
+  const text = '# North\nWeekdays\r\n## South\r\nWeekends';
+  await writeFile(path.join(docs, 'tram.md'), text);
+  const pins = await buildBox(config);
+  const digest = createHash('sha256').update(`docs/tram.md\0${text}\0`);
+  assert.equal(pins.scopes.files.sourceDigest, digest.digest('hex'));
+});
+
+for (const source of ['SKILL.md', 'knowledge.v5']) {
+  test(`build refreshes a legacy lone CR pin from ${source} once`, async (t) => {
+    const home = await tempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const config = defaultBoxConfig({}, home);
+    const dir = path.join(config.grokHome, 'skills', 'transit');
+    await mkdir(dir, { recursive: true });
+    const text = '# North\rWeekdays\r## South\rWeekends';
+    const skill = source === 'SKILL.md' ? text : '';
+    await writeFile(path.join(dir, 'SKILL.md'), skill);
+    const label = `skills/transit/${source}`;
+    const policy = box.boxPolicy();
+    const digest = createHash('sha256').update(
+      `skills/transit/SKILL.md\0${skill}\0`
+    );
+    if (source === 'knowledge.v5') {
+      const { bytes } = createKnowledgeImageV5({
+        actor: 'tram-guide',
+        policy,
+        objects: [
+          {
+            kind: 'chunk',
+            bytes: Buffer.from(text),
+            meta: { path: 'tram.md' },
+          },
+        ],
+      });
+      await writeFile(path.join(dir, source), bytes);
+      await writeFile(path.join(dir, 'policy.json'), JSON.stringify(policy));
+      digest.update(`${label}\0`).update(bytes).update('\0');
+    }
+
+    // Box 0.1.2 stored the entire CR-delimited source as a single line.
+    const legacy = createKnowledgeImageV5({
+      actor: 'knolo-box',
+      policy,
+      objects: [
+        {
+          kind: 'chunk',
+          meta: { scope: 'skills', path: label, locator: 'lines 1-1' },
+          bytes: Buffer.from(`source: ${label}\nlocator: lines 1-1\n\n${text}`),
+        },
+      ],
+    });
+    const skills = {
+      sha256: createHash('sha256').update(legacy.bytes).digest('hex'),
+      stateRoot: legacy.stateRoot,
+      builtAt: '2026-12-01T00:00:00.000Z',
+      sourceDigest: digest.digest('hex'),
+    };
+    await mkdir(config.output, { recursive: true });
+    await writeFile(path.join(config.output, 'skills.v5'), legacy.bytes);
+    await writeFile(
+      path.join(config.output, 'pins.json'),
+      JSON.stringify({ version: 1, scopes: { skills }, skipped: [] })
+    );
+    const strict = await box.verifyBox(config, { strict: true });
+    assert.equal(strict.scopes[0].pinMatches, true);
+    assert.equal(strict.scopes[0].stale, true);
+    assert.equal(strict.ok, false);
+    const rebuilt = await buildBox(config, new Date('2026-12-02T00:00:00Z'));
+    assert.notEqual(rebuilt.scopes.skills.stateRoot, legacy.stateRoot);
+    const indexed = await indexedText(config.output);
+    assert.match(indexed, /lines 1-2\n\n# North\nWeekdays/);
+    assert.match(indexed, /lines 3-4\n\n## South\nWeekends/);
+    assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+    const again = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+    assert.deepEqual(again.scopes.skills, rebuilt.scopes.skills);
+  });
+}
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
