@@ -105,7 +105,7 @@ knolo kar package --image knowledge.knolo --graph knowledge.kar.json --out dist/
 knolo kar package verify dist/my-knowledge-kar/
 ```
 
-`knolo kar graph inspect` reads a sidecar without an image. `knolo kar inspect` still opens a session and expects `--image` and `--graph`.
+`knolo kar graph inspect` reads a sidecar without an image. With `--plan plan.json`, it lists mapped and unmapped relations and prints readiness diagnostics, including warnings for unbound requirements. `knolo kar inspect` still opens a session and expects `--image` and `--graph`.
 
 ## Producers and domain packs
 
