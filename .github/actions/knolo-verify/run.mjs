@@ -6,165 +6,182 @@
 import { spawnSync } from 'node:child_process';
 import {
   closeSync,
+  existsSync,
   mkdtempSync,
   openSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
-
-const input = readInputs();
-const failOnDiff = booleanInput(input['fail-on-diff'], false);
-const wantSummary = booleanInput(input.summary, true);
-const attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
+let failOnDiff = false;
+let wantSummary = true;
+let attestationArgs = [];
 const rows = [];
 
-collect('packs', input.packs, (file) => {
-  rows.push(check('pack verify', file, ['verify', file], acceptPack));
-  if (input['diff-base'])
-    rows.push(diffAgainstBase(file, String(input['diff-base'])));
-});
-collect('images', input.images, (file) => {
-  rows.push(check('v5 health', file, ['v5', 'health', file], acceptHealth));
-});
-collect('kar-packages', input['kar-packages'], (file) => {
-  rows.push(
-    check(
-      'kar package verify',
-      file,
-      ['kar', 'package', 'verify', file],
-      acceptMarked('KAR BUNDLE VERIFIED')
-    )
-  );
-});
-collectLiteral('kar-graphs', input['kar-graphs'], (entry) => {
-  const [image, graph] = pair(entry, 2, 'kar-graphs');
-  rows.push(
-    check(
-      'kar graph check',
-      label([image, graph]),
-      ['kar', 'graph', 'check', '--image', image, '--graph', graph],
-      acceptMarked('CEG BOUND')
-    )
-  );
-});
-collect('kar-dossiers', input['kar-dossiers'], (file) => {
-  rows.push(
-    check(
-      'kar dossier verify',
-      file,
-      ['kar', 'dossier', 'verify', file],
-      acceptExact(['VERIFIED'])
-    )
-  );
-});
-collect('kar-coverage', input['kar-coverage'], (file) => {
-  rows.push(
-    check(
-      'kar coverage verify',
-      file,
-      ['kar', 'coverage', 'verify', file],
-      acceptExact(['VERIFIED'])
-    )
-  );
-});
-collect('compositions', input.compositions, (file) => {
-  rows.push(
-    check(
-      'compose verify',
-      file,
-      ['compose', 'verify', file],
-      acceptExact(['VERIFIED', 'VERIFIED digest-bound'])
-    )
-  );
-});
-collect('attestations', input.attestations, (file) => {
-  rows.push(
-    check(
-      'verify-attestation',
-      file,
-      ['verify-attestation', file, ...attestationArgs],
-      acceptExact(['VERIFIED', 'VERIFIED content-only'])
-    )
-  );
-});
-collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
-  const [image, answer, graph] = pair(entry, [2, 3], 'cortex-traces');
-  const args = ['cortex', 'verify', '--image', image, '--answer', answer];
-  if (graph) args.push('--graph', graph);
-  rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
-});
-collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
-  if (!versionAtLeast(input['cli-version'], '6.2.11')) {
-    throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
-  }
-  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
-  rows.push(
-    check(
-      'receipt bundle verify',
-      label([bundle, image]),
-      ['receipt', 'verify', bundle, '--pack', image],
-      acceptReceiptBundle
-    )
-  );
-});
+function main() {
+  const input = readInputs();
+  failOnDiff = booleanInput(input['fail-on-diff'], false);
+  wantSummary = booleanInput(input.summary, true);
+  attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
 
-collectLiteral('flight-logs', input['flight-logs'], (entry) => {
-  const [image, log] = pair(entry, 2, 'flight-logs');
-  rows.push(
-    check(
-      'flight verify-log',
-      label([image, log]),
-      ['flight', 'verify-log', '--image', image, '--log', log],
-      acceptMarked('FLIGHT LOG VERIFIED')
-    )
-  );
-});
-collectLiteral('diff-pairs', input['diff-pairs'], (entry) => {
-  const [left, right] = pair(entry, 2, 'diff-pairs');
-  rows.push(
-    check(
-      'pack diff',
-      label([left, right]),
-      argsForDiff(left, right),
-      acceptPackDiff
-    )
-  );
-});
-collectLiteral('kar-graph-diffs', input['kar-graph-diffs'], (entry) => {
-  const [before, after] = pair(entry, 2, 'kar-graph-diffs');
-  rows.push(
-    check(
-      'kar graph diff',
-      label([before, after]),
-      ['kar', 'graph', 'diff', before, after],
-      acceptGraphDiff
-    )
-  );
-});
-
-if (rows.length === 0) {
-  rows.push({
-    artifact: '(none)',
-    check: 'selection',
-    status: 'fail',
-    root: '',
-    detail: 'Select at least one artifact.',
+  collect('packs', input.packs, (file) => {
+    rows.push(check('pack verify', file, ['verify', file], acceptPack));
+    if (input['diff-base'])
+      rows.push(diffAgainstBase(file, String(input['diff-base'])));
   });
+  collect('images', input.images, (file) => {
+    rows.push(check('v5 health', file, ['v5', 'health', file], acceptHealth));
+  });
+  collect('kar-packages', input['kar-packages'], (file) => {
+    rows.push(
+      check(
+        'kar package verify',
+        file,
+        ['kar', 'package', 'verify', file],
+        acceptMarked('KAR BUNDLE VERIFIED')
+      )
+    );
+  });
+  collectLiteral('kar-graphs', input['kar-graphs'], (entry) => {
+    const [image, graph] = pair(entry, 2, 'kar-graphs');
+    rows.push(
+      check(
+        'kar graph check',
+        label([image, graph]),
+        ['kar', 'graph', 'check', '--image', image, '--graph', graph],
+        acceptMarked('CEG BOUND')
+      )
+    );
+  });
+  collect('kar-dossiers', input['kar-dossiers'], (file) => {
+    rows.push(
+      check(
+        'kar dossier verify',
+        file,
+        ['kar', 'dossier', 'verify', file],
+        acceptExact(['VERIFIED'])
+      )
+    );
+  });
+  collect('kar-coverage', input['kar-coverage'], (file) => {
+    rows.push(
+      check(
+        'kar coverage verify',
+        file,
+        ['kar', 'coverage', 'verify', file],
+        acceptExact(['VERIFIED'])
+      )
+    );
+  });
+  collect('compositions', input.compositions, (file) => {
+    rows.push(
+      check(
+        'compose verify',
+        file,
+        ['compose', 'verify', file],
+        acceptExact(['VERIFIED', 'VERIFIED digest-bound'])
+      )
+    );
+  });
+  collect('attestations', input.attestations, (file) => {
+    rows.push(
+      check(
+        'verify-attestation',
+        file,
+        ['verify-attestation', file, ...attestationArgs],
+        acceptExact(['VERIFIED', 'VERIFIED content-only'])
+      )
+    );
+  });
+  collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
+    const [image, answer, graph] = pair(entry, [2, 3], 'cortex-traces');
+    const args = ['cortex', 'verify', '--image', image, '--answer', answer];
+    if (graph) args.push('--graph', graph);
+    rows.push(
+      check('cortex verify', label([image, answer]), args, acceptCortex)
+    );
+  });
+  collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
+    if (!versionAtLeast(input['cli-version'], '6.2.11')) {
+      throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
+    }
+    const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+    rows.push(
+      check(
+        'receipt bundle verify',
+        label([bundle, image]),
+        ['receipt', 'verify', bundle, '--pack', image],
+        acceptReceiptBundle
+      )
+    );
+  });
+
+  collectLiteral('flight-logs', input['flight-logs'], (entry) => {
+    const [image, log] = pair(entry, 2, 'flight-logs');
+    rows.push(
+      check(
+        'flight verify-log',
+        label([image, log]),
+        ['flight', 'verify-log', '--image', image, '--log', log],
+        acceptMarked('FLIGHT LOG VERIFIED')
+      )
+    );
+  });
+  collectLiteral('diff-pairs', input['diff-pairs'], (entry) => {
+    const [left, right] = pair(entry, 2, 'diff-pairs');
+    rows.push(
+      check(
+        'pack diff',
+        label([left, right]),
+        argsForDiff(left, right),
+        acceptPackDiff
+      )
+    );
+  });
+  collectLiteral('kar-graph-diffs', input['kar-graph-diffs'], (entry) => {
+    const [before, after] = pair(entry, 2, 'kar-graph-diffs');
+    rows.push(
+      check(
+        'kar graph diff',
+        label([before, after]),
+        ['kar', 'graph', 'diff', before, after],
+        acceptGraphDiff
+      )
+    );
+  });
+
+  if (rows.length === 0) {
+    rows.push({
+      artifact: '(none)',
+      check: 'selection',
+      status: 'fail',
+      root: '',
+      detail: 'Select at least one artifact.',
+    });
+  }
+
+  const passed = rows.every(
+    (row) => row.status === 'pass' || row.status === 'changed'
+  );
+  const resultsPath = writeResults(rows);
+  writeSummary(rows);
+  setOutput('passed', passed ? 'true' : 'false');
+  setOutput('results', resultsPath);
+  process.exit(passed ? 0 : 1);
 }
 
-const passed = rows.every(
-  (row) => row.status === 'pass' || row.status === 'changed'
-);
-const resultsPath = writeResults(rows);
-writeSummary(rows);
-setOutput('passed', passed ? 'true' : 'false');
-setOutput('results', resultsPath);
-process.exit(passed ? 0 : 1);
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
+}
 
 function readInputs() {
   const raw = process.env.INPUTS_JSON;
@@ -229,12 +246,19 @@ function lines(value) {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
+export function splitRootAndSegments(absolute, pathTools = path) {
+  const { root } = pathTools.parse(absolute);
+  const tail = absolute.slice(root.length);
+  const segments = tail.split(/[\\/]+/).filter((part) => part.length > 0);
+  return { root, segments };
+}
+
 function expandPattern(entry) {
   if (!/[*?]/.test(entry)) return [path.resolve(workspace, entry)];
   const absolute = path.resolve(workspace, entry);
-  const segments = absolute.split(path.sep).filter((part) => part.length > 0);
+  const { root, segments } = splitRootAndSegments(absolute, path);
   const found = [];
-  walk(path.parse(absolute).root, segments, 0, found);
+  walk(root, segments, 0, found);
   return found.length > 0 ? found.sort() : [absolute];
 }
 
@@ -272,8 +296,8 @@ function walk(dir, segments, index, found) {
 function globToRegExp(segment) {
   let pattern = '^';
   for (const char of segment) {
-    if (char === '*') pattern += '[^/]*';
-    else if (char === '?') pattern += '[^/]';
+    if (char === '*') pattern += '[^/\\\\]*';
+    else if (char === '?') pattern += '[^/\\\\]';
     else pattern += char.replace(/[\\^$+.|(){}\[\]]/g, '\\$&');
   }
   return new RegExp(`${pattern}$`);
@@ -327,7 +351,8 @@ function check(name, artifact, args, accept) {
   const result = knolo(args);
   const stdout = result.stdout ?? '';
   const stderr = result.stderr ?? '';
-  const code = result.status ?? 1;
+  const spawnError = result.error ? result.error.message : '';
+  const code = result.error ? 1 : (result.status ?? 1);
   let accepted;
   try {
     accepted = accept({ code, stdout, stderr });
@@ -347,8 +372,18 @@ function check(name, artifact, args, accept) {
     detail:
       accepted.ok || accepted.status === 'changed'
         ? ''
-        : clip(accepted.detail || stderr || stdout),
+        : clip(accepted.detail || stderr || stdout || spawnError),
   };
+}
+
+export function escapesWorkspace(relative, pathTools = path) {
+  return (
+    relative === '..' ||
+    relative.startsWith(`..${pathTools.sep}`) ||
+    relative.startsWith('../') ||
+    relative.startsWith('..\\') ||
+    pathTools.isAbsolute(relative)
+  );
 }
 
 function diffAgainstBase(file, ref) {
@@ -362,7 +397,7 @@ function diffAgainstBase(file, ref) {
     );
   }
   const relative = path.relative(workspace, path.resolve(workspace, file));
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (escapesWorkspace(relative, path)) {
     return failed(
       file,
       'pack diff',
@@ -557,22 +592,101 @@ function gitObjectExists(spec) {
   return result.status === 0;
 }
 
-function knolo(args) {
+export function resolveKnoloInvocation({
+  execPath = process.execPath,
+  env = process.env,
+  platform = process.platform,
+  exists = existsSync,
+  readText = (file) => readFileSync(file, 'utf8'),
+} = {}) {
   // The test harness opts in. A workflow KNOLO_BIN must not replace the CLI
   // installed for cli-version.
-  const bin =
-    process.env.KNOLO_VERIFY_TEST_BIN === '1' && process.env.KNOLO_BIN
-      ? process.env.KNOLO_BIN
-      : 'knolo';
-  const script = bin.endsWith('.mjs') || bin.endsWith('.js');
-  return spawnSync(
-    script ? process.execPath : bin,
-    script ? [bin, ...args] : args,
-    {
-      cwd: workspace,
-      encoding: 'utf8',
+  if (env.KNOLO_VERIFY_TEST_BIN === '1' && env.KNOLO_BIN) {
+    const bin = env.KNOLO_BIN;
+    const script = bin.endsWith('.mjs') || bin.endsWith('.js');
+    return script
+      ? { command: execPath, prefixArgs: [bin] }
+      : { command: bin, prefixArgs: [] };
+  }
+  if (platform !== 'win32') {
+    return { command: 'knolo', prefixArgs: [] };
+  }
+  const pathTools = path.win32;
+  const rawPath = env.PATH ?? env.Path ?? '';
+  const candidates = [
+    env.NPM_CONFIG_PREFIX ?? env.npm_config_prefix ?? '',
+    ...rawPath.split(pathTools.delimiter),
+    env.APPDATA ? pathTools.join(env.APPDATA, 'npm') : '',
+    pathTools.dirname(execPath),
+  ]
+    .map((entry) =>
+      String(entry)
+        .trim()
+        .replace(/^"+|"+$/g, '')
+    )
+    .filter((entry) => entry.length > 0);
+
+  const seen = new Set();
+  for (const dir of candidates) {
+    const key = dir.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const exe = pathTools.join(dir, 'knolo.exe');
+    if (exists(exe)) {
+      return { command: exe, prefixArgs: [] };
     }
-  );
+    const directMjs = pathTools.join(
+      dir,
+      'node_modules',
+      '@knolo',
+      'cli',
+      'bin',
+      'knolo.mjs'
+    );
+    if (exists(directMjs)) {
+      return { command: execPath, prefixArgs: [directMjs] };
+    }
+    const parentMjs = pathTools.resolve(
+      dir,
+      '..',
+      'node_modules',
+      '@knolo',
+      'cli',
+      'bin',
+      'knolo.mjs'
+    );
+    if (exists(parentMjs)) {
+      return { command: execPath, prefixArgs: [parentMjs] };
+    }
+    const cmdShim = pathTools.join(dir, 'knolo.cmd');
+    if (exists(cmdShim)) {
+      try {
+        const text = readText(cmdShim);
+        const match = /%~?dp0%\\([^\r\n"]+\.m?js)/i.exec(text);
+        if (match) {
+          const target = pathTools.resolve(dir, match[1]);
+          const parentRoot = pathTools.resolve(dir, '..');
+          const rel = pathTools.relative(parentRoot, target);
+          if (!escapesWorkspace(rel, pathTools) && exists(target)) {
+            return { command: execPath, prefixArgs: [target] };
+          }
+        }
+      } catch {
+        // Fall through to the next PATH entry.
+      }
+    }
+  }
+
+  return { command: 'knolo', prefixArgs: [] };
+}
+
+function knolo(args) {
+  const { command, prefixArgs } = resolveKnoloInvocation();
+  return spawnSync(command, [...prefixArgs, ...args], {
+    cwd: workspace,
+    encoding: 'utf8',
+  });
 }
 
 function parseJson(stdout, detail) {
@@ -630,8 +744,7 @@ function failed(artifact, checkName, error) {
 function display(file) {
   const absolute = path.resolve(workspace, String(file));
   const relative = path.relative(workspace, absolute);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
-    return String(file);
+  if (!relative || escapesWorkspace(relative, path)) return String(file);
   return relative.split(path.sep).join('/');
 }
 
