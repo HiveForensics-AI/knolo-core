@@ -3043,6 +3043,89 @@ function makeTestSkillImage(phrase, scope) {
   });
 }
 
+test('freshness matches build pins across files, bundled skills and sessions', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const notes = path.join(home, 'notes');
+  const topics = path.join(home, 'memory', 'topics');
+  await mkdir(notes);
+  await mkdir(topics, { recursive: true });
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [notes, path.join(home, 'missing')] },
+      skills: { roots: [path.join(home, 'skills')] },
+      memory: { roots: [path.join(home, 'memory')] },
+      transcripts: { roots: [path.join(home, 'sessions')] },
+    },
+  };
+  for (const name of ['a', 'b']) {
+    const skill = path.join(home, 'skills', name);
+    const session = path.join(home, 'sessions', name);
+    await mkdir(skill, { recursive: true });
+    await mkdir(session, { recursive: true });
+    await writeFile(path.join(notes, name + '.md'), '# ' + name);
+    await writeFile(path.join(topics, name + '.md'), name);
+    await writeFile(path.join(skill, 'SKILL.md'), '# Skill ' + name);
+    await writeFile(path.join(skill, 'policy.json'), '{"version":1}');
+    await writeFile(
+      path.join(skill, 'knowledge.v5'),
+      makeTestSkillImage('Bundled ' + name).bytes
+    );
+    await writeFile(
+      path.join(session, 'summary.json'),
+      JSON.stringify({ generated_title: name })
+    );
+    await writeFile(
+      path.join(session, 'chat_history.jsonl'),
+      JSON.stringify({ type: 'user', content: 'Question ' + name })
+    );
+  }
+  const pins = await buildBox(config);
+  for (const [scope, { roots }] of Object.entries(config.scopes)) {
+    assert.ok(pins.scopes[scope].sourceDigest, scope);
+    const digest = await box.digestScopeSources({
+      scope,
+      roots,
+      grokHome: home,
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: pins.scopes[scope].sourceDigest,
+      missingRoot: scope === 'files',
+    });
+  }
+});
+
+test('freshness checks every source and propagates blocked chat turns', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const marker = '-----BEGIN PRIVATE KEY-----\nnot-a-real-key';
+  for (const name of ['a', 'b']) {
+    const dir = path.join(home, name);
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'note.txt'), name === 'b' ? marker : 'ok');
+    await writeFile(path.join(dir, 'SKILL.md'), '# Skill ' + name);
+    await writeFile(path.join(dir, 'policy.json'), '{"version":1}');
+    await writeFile(
+      path.join(dir, 'knowledge.v5'),
+      makeTestSkillImage(name === 'a' ? marker : 'ok').bytes
+    );
+    await writeFile(path.join(dir, 'summary.json'), '{}');
+    await writeFile(
+      path.join(dir, 'chat_history.jsonl'),
+      JSON.stringify({ type: 'user', content: name === 'b' ? marker : 'ok' })
+    );
+  }
+  for (const scope of ['files', 'skills', 'transcripts']) {
+    assert.deepEqual(
+      await box.digestScopeSources({ scope, roots: [home], grokHome: home }),
+      { sourceDigest: null, missingRoot: false, blocked: true }
+    );
+  }
+});
+
 test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
   const home = await tempHome();
   try {

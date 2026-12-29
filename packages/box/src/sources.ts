@@ -65,9 +65,11 @@ export async function digestScopeSources(input: {
     scopes,
   };
   try {
-    const corpora = await collectCorpora(config);
-    const corpus = corpora.find((item) => item.scope === input.scope);
-    if (!corpus) return { sourceDigest: null, missingRoot: true };
+    const corpus = await scanScope(
+      await resolveHome(config),
+      input.scope,
+      'digest'
+    );
     return {
       sourceDigest: corpus.sourceDigest,
       missingRoot: scopeMissingRoot(input.roots, corpus),
@@ -125,27 +127,50 @@ export function isUnreadableSource(error: unknown): boolean {
   );
 }
 
-export async function collectCorpora(
-  config: BoxConfig
-): Promise<ScopeCorpus[]> {
+async function resolveHome(config: BoxConfig): Promise<BoxConfig> {
   // Scope roots are walked through realpath, so file paths are always
   // resolved. Resolve grokHome the same way, or a grokHome reached through a
   // symlink (macOS /var -> /private/var, a symlinked home) never contains
   // those paths and every source label falls back to the scope-root form.
-  const resolved: BoxConfig = {
+  return {
     ...config,
     grokHome: await realpathOrSelf(config.grokHome),
   };
+}
+
+export async function collectCorpora(
+  config: BoxConfig
+): Promise<ScopeCorpus[]> {
+  const resolved = await resolveHome(config);
   const corpora: ScopeCorpus[] = [];
   for (const scope of ['skills', 'files', 'memory', 'transcripts'] as const) {
-    const corpus =
-      scope === 'transcripts'
-        ? await collectTranscripts(resolved)
-        : await collectFiles(resolved, scope);
-    assertNoSecrets(corpus.chunks);
-    corpora.push(corpus);
+    corpora.push(await scanScope(resolved, scope, 'build'));
   }
   return corpora;
+}
+
+type ScanMode = 'build' | 'digest';
+
+async function scanScope(
+  config: BoxConfig,
+  scope: BoxScopeName,
+  mode: ScanMode
+): Promise<ScopeCorpus> {
+  const corpus =
+    scope === 'transcripts'
+      ? await collectTranscripts(config, mode)
+      : await collectFiles(config, scope, mode);
+  if (mode === 'build') assertNoSecrets(corpus.chunks);
+  return corpus;
+}
+
+// Freshness checks need the same citation and secret checks as a build,
+// but can release each file or session before reading the next one.
+function finishSource(chunks: IndexedChunk[], mode: ScanMode): void {
+  if (mode === 'digest') {
+    assertNoSecrets(chunks);
+    chunks.length = 0;
+  }
 }
 
 export function selectNewestSessions<
@@ -192,7 +217,8 @@ function sessionTimestamp(value: string) {
 
 async function collectFiles(
   config: BoxConfig,
-  scope: 'files' | 'skills' | 'memory'
+  scope: 'files' | 'skills' | 'memory',
+  mode: ScanMode
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
   const files: Array<{
@@ -267,6 +293,7 @@ async function collectFiles(
         ))
       );
     }
+    finishSource(chunks, mode);
   }
   return {
     scope,
@@ -354,7 +381,10 @@ async function bundledSkillChunks(
   return chunks;
 }
 
-async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
+async function collectTranscripts(
+  config: BoxConfig,
+  mode: ScanMode
+): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
   const found: Array<{
     dir: string;
@@ -475,6 +505,8 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         }
       }
     }
+    // Keep BOX_SECRET outside the best-effort chat read above.
+    finishSource(chunks, mode);
   }
   return {
     scope: 'transcripts',
