@@ -136,6 +136,9 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.7` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [nanobot](integrations/nanobot.md) — a native stdio MCP registry smoke
+  that searches a pinned image and independently replays its query receipt.
+  No model call is required.
 - [AgentScope](integrations/agentscope.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.7` over stdio through AgentScope `MCPClient`.
   Knolo does not call a model. A search returns a query receipt.
