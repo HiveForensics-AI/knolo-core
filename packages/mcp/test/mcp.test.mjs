@@ -1046,6 +1046,38 @@ test('oversized plans and a blocked audit directory return no result', async () 
   }
 });
 
+test('file-backed search and status validate each unchanged config only once', async (t) => {
+  const { knoloMcpConfigSchema } = await import('../dist/config.js');
+  const { config, root } = await fixture();
+  const opened = await serveFile(config, root);
+  const parse = t.mock.method(knoloMcpConfigSchema, 'safeParse');
+  const { client, configPath } = opened;
+  t.after(async () => {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const statusId = async () => {
+    const result = await call(client, 'knolo_status', {});
+    return result.structuredContent.mounts[0].imageId;
+  };
+  assert.equal(await statusId(), 'support-policy');
+  const search = await call(client, 'knolo_search', { query: 'refunds' });
+  assert.equal(search.structuredContent.hits.length, 1);
+  assert.equal(parse.mock.callCount(), 0);
+
+  opened.config.mounts[0].id = 'caller-edit';
+  await stampFile(configPath, 5_000);
+  assert.equal(await statusId(), 'support-policy');
+  assert.equal(parse.mock.callCount(), 0);
+
+  config.mounts[0].id = 'revised-policy';
+  await writeFile(configPath, `${JSON.stringify(config)}\n`);
+  await stampFile(configPath, 10_000);
+  assert.equal(await statusId(), 'revised-policy');
+  assert.equal(await statusId(), 'revised-policy');
+  assert.equal(parse.mock.callCount(), 1);
+});
+
 test('a rebuilt image that matches its new pin is served on the next call', async () => {
   const { config, root, imagePath } = await fixture({ maxHits: 1 });
   const { client, configPath } = await serveFile(config, root);
