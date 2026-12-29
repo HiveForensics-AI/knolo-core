@@ -2,7 +2,7 @@
 //! The world snapshot is the derivation input. This module does not search an image.
 //! A passing replay means the certificate matches the declared rules and changes.
 
-use crate::kar::json::{parse_json, Json};
+use crate::kar::json::{parse_json, utf16_cmp, Json};
 use crate::{digest_domain, encode_cbor, CborValue};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,14 +144,14 @@ pub fn verify_kite_certificate(world_json: &str, certificate_json: &str) -> Kite
 
 fn derive_world(world: &World) -> KiteDerivation {
     let mut obligation_ids: Vec<String> = world.obligations.iter().map(|item| item.id.clone()).collect();
-    obligation_ids.sort();
+    obligation_ids.sort_by(|left, right| utf16_cmp(left, right));
     let mut source_partitions: Vec<String> = world
         .obligations
         .iter()
         .filter(|item| item.met)
         .flat_map(|item| item.sources.clone())
         .collect();
-    source_partitions.sort();
+    source_partitions.sort_by(|left, right| utf16_cmp(left, right));
     source_partitions.dedup();
     let mut negative_collections: Vec<String> = world
         .rules
@@ -159,7 +159,7 @@ fn derive_world(world: &World) -> KiteDerivation {
         .iter()
         .map(|rule| rule.collection.clone())
         .collect();
-    negative_collections.sort();
+    negative_collections.sort_by(|left, right| utf16_cmp(left, right));
     negative_collections.dedup();
     let met = world
         .obligations
@@ -402,7 +402,7 @@ fn invariance_root(world: &World) -> String {
 
 fn invariance_value(world: &World) -> CborValue {
     let mut obligations = world.obligations.clone();
-    obligations.sort_by(|left, right| left.id.cmp(&right.id));
+    obligations.sort_by(|left, right| utf16_cmp(&left.id, &right.id));
     CborValue::Map(vec![
         ("asOf".into(), optional_text(&world.as_of)),
         (
@@ -454,7 +454,7 @@ fn invariance_value(world: &World) -> CborValue {
                     .iter()
                     .map(|item| {
                         let mut sources = item.sources.clone();
-                        sources.sort();
+                        sources.sort_by(|left, right| utf16_cmp(left, right));
                         CborValue::Map(vec![
                             ("hitIds".into(), text_array(&item.hit_ids)),
                             ("id".into(), CborValue::Text(item.id.clone())),
