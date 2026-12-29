@@ -12,6 +12,11 @@ from typing import Iterable
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
 _MAX_SAFE = 9007199254740991
+_MAX_DEPTH = 128
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
 
 
 class JsonError(ValueError):
@@ -31,14 +36,24 @@ class Json:
 
     @staticmethod
     def bool(value: bool) -> "Json":
+        if not isinstance(value, bool):
+            raise JsonError("JSON bool must be a bool")
         return Json("bool", value)
 
     @staticmethod
     def int(value: int) -> "Json":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise JsonError("JSON int must be an integer")
+        if value < _I64_MIN or value > _I64_MAX:
+            raise JsonError(f"JSON integer out of range: {value}")
         return Json("int", value)
 
     @staticmethod
     def string(value: str) -> "Json":
+        if not isinstance(value, str):
+            raise JsonError("JSON string must be a str")
+        if _has_surrogate(value):
+            raise JsonError("raw surrogate code point in JSON string")
         return Json("string", value)
 
     @staticmethod
@@ -116,9 +131,11 @@ def utf16_cmp(left: str, right: str) -> int:
 
 
 def parse_json(text: str) -> Json:
+    if not isinstance(text, str):
+        raise JsonError("JSON input must be a string")
     parser = _Parser(text)
     parser.skip()
-    value = parser.value()
+    value = parser.value(0)
     parser.skip()
     if parser.index != len(parser.text):
         raise JsonError("trailing JSON")
@@ -126,14 +143,18 @@ def parse_json(text: str) -> Json:
 
 
 def canonicalize(value: Json) -> str:
+    if not isinstance(value, Json):
+        raise JsonError("canonicalize expects a Json value")
     out: list[str] = []
-    _write_canonical(value, out)
+    _write_canonical(value, out, 0, set())
     return "".join(out)
 
 
 def stringify(value: Json) -> str:
+    if not isinstance(value, Json):
+        raise JsonError("stringify expects a Json value")
     out: list[str] = []
-    _write_stringify(value, out)
+    _write_stringify(value, out, 0, set())
     return "".join(out)
 
 
@@ -151,7 +172,9 @@ class _Parser:
         while self.index < len(self.text) and self.text[self.index] in " \n\r\t":
             self.index += 1
 
-    def value(self) -> Json:
+    def value(self, depth: int = 0) -> Json:
+        if depth > _MAX_DEPTH:
+            raise JsonError("JSON nesting depth exceeded")
         self.skip()
         if self.index >= len(self.text):
             raise JsonError("truncated JSON")
@@ -165,9 +188,9 @@ class _Parser:
         if char == '"':
             return Json.string(self.string())
         if char == "[":
-            return self.array()
+            return self.array(depth + 1)
         if char == "{":
-            return self.object()
+            return self.object(depth + 1)
         if char == "-" or char in "0123456789":
             return self.number()
         raise JsonError("invalid JSON value")
@@ -178,23 +201,28 @@ class _Parser:
             return value
         raise JsonError(f"invalid JSON literal {text}")
 
-    def array(self) -> Json:
+    def array(self, depth: int = 1) -> Json:
+        if depth > _MAX_DEPTH:
+            raise JsonError("JSON nesting depth exceeded")
         self.index += 1
         items: list[Json] = []
         self.skip()
         if self.eat("]"):
             return Json.array(items)
         while True:
-            items.append(self.value())
+            items.append(self.value(depth))
             self.skip()
             if self.eat("]"):
                 return Json.array(items)
             if not self.eat(","):
                 raise JsonError("invalid JSON array")
 
-    def object(self) -> Json:
+    def object(self, depth: int = 1) -> Json:
+        if depth > _MAX_DEPTH:
+            raise JsonError("JSON nesting depth exceeded")
         self.index += 1
         pairs: list[tuple[str, Json]] = []
+        seen: set[str] = set()
         self.skip()
         if self.eat("}"):
             return Json.object(pairs)
@@ -206,9 +234,10 @@ class _Parser:
             self.skip()
             if not self.eat(":"):
                 raise JsonError("JSON object missing colon")
-            value = self.value()
-            if any(name == key for name, _ in pairs):
+            value = self.value(depth)
+            if key in seen:
                 raise JsonError("duplicate JSON key")
+            seen.add(key)
             pairs.append((key, value))
             self.skip()
             if self.eat("}"):
@@ -298,6 +327,8 @@ class _Parser:
                 raise JsonError("invalid JSON string escape")
             if ord(char) < 0x20:
                 raise JsonError("raw control character in JSON string")
+            if 0xD800 <= ord(char) <= 0xDFFF:
+                raise JsonError("raw surrogate code point in JSON string")
             out.append(char)
             self.index += 1
 
@@ -336,47 +367,91 @@ class _Parser:
         return False
 
 
-def _write_canonical(value: Json, out: list[str]) -> None:
+def _write_canonical(
+    value: Json, out: list[str], depth: int, seen: set[int]
+) -> None:
+    if not isinstance(value, Json):
+        raise JsonError("expected Json node")
+    if depth > _MAX_DEPTH:
+        raise JsonError("JSON nesting depth exceeded")
     if value.kind == "array":
-        out.append("[")
-        for index, item in enumerate(value.value):  # type: ignore[arg-type]
-            if index:
-                out.append(",")
-            _write_canonical(item, out)
-        out.append("]")
+        node_id = id(value)
+        if node_id in seen:
+            raise JsonError("circular JSON structure")
+        seen.add(node_id)
+        try:
+            out.append("[")
+            for index, item in enumerate(value.value):  # type: ignore[arg-type]
+                if index:
+                    out.append(",")
+                _write_canonical(item, out, depth + 1, seen)
+            out.append("]")
+        finally:
+            seen.remove(node_id)
         return
     if value.kind == "object":
-        pairs = sorted(value.value, key=lambda item: utf16_units(item[0]))  # type: ignore[arg-type]
-        out.append("{")
-        for index, (key, child) in enumerate(pairs):
-            if index:
-                out.append(",")
-            _write_string(key, out)
-            out.append(":")
-            _write_canonical(child, out)
-        out.append("}")
+        node_id = id(value)
+        if node_id in seen:
+            raise JsonError("circular JSON structure")
+        seen.add(node_id)
+        try:
+            pairs = sorted(value.value, key=lambda item: utf16_units(item[0]))  # type: ignore[arg-type]
+            seen_keys: set[str] = set()
+            out.append("{")
+            for index, (key, child) in enumerate(pairs):
+                if key in seen_keys:
+                    raise JsonError("duplicate JSON key")
+                seen_keys.add(key)
+                if index:
+                    out.append(",")
+                _write_string(key, out)
+                out.append(":")
+                _write_canonical(child, out, depth + 1, seen)
+            out.append("}")
+        finally:
+            seen.remove(node_id)
         return
     _write_scalar(value, out)
 
 
-def _write_stringify(value: Json, out: list[str]) -> None:
+def _write_stringify(
+    value: Json, out: list[str], depth: int, seen: set[int]
+) -> None:
+    if not isinstance(value, Json):
+        raise JsonError("expected Json node")
+    if depth > _MAX_DEPTH:
+        raise JsonError("JSON nesting depth exceeded")
     if value.kind == "array":
-        out.append("[")
-        for index, item in enumerate(value.value):  # type: ignore[arg-type]
-            if index:
-                out.append(",")
-            _write_stringify(item, out)
-        out.append("]")
+        node_id = id(value)
+        if node_id in seen:
+            raise JsonError("circular JSON structure")
+        seen.add(node_id)
+        try:
+            out.append("[")
+            for index, item in enumerate(value.value):  # type: ignore[arg-type]
+                if index:
+                    out.append(",")
+                _write_stringify(item, out, depth + 1, seen)
+            out.append("]")
+        finally:
+            seen.remove(node_id)
         return
     if value.kind == "object":
-        out.append("{")
-        for index, (key, child) in enumerate(value.value):  # type: ignore[arg-type]
-            if index:
-                out.append(",")
-            _write_string(key, out)
-            out.append(":")
-            _write_stringify(child, out)
-        out.append("}")
+        node_id = id(value)
+        if node_id in seen:
+            raise JsonError("circular JSON structure")
+        seen.add(node_id)
+        try:
+            out.append("{")
+            for index, (key, child) in enumerate(value.value):  # type: ignore[arg-type]
+                if index:
+                    out.append(",")
+                _write_string(key, out)
+                out.append(":")
+                _write_stringify(child, out, depth + 1, seen)
+            out.append("}")
+        finally:
+            seen.remove(node_id)
         return
     _write_scalar(value, out)
 
@@ -385,18 +460,29 @@ def _write_scalar(value: Json, out: list[str]) -> None:
     if value.kind == "null":
         out.append("null")
     elif value.kind == "bool":
+        if not isinstance(value.value, bool):
+            raise JsonError("invalid JSON bool value")
         out.append("true" if value.value else "false")
     elif value.kind == "int":
+        if isinstance(value.value, bool) or not isinstance(value.value, int):
+            raise JsonError("invalid JSON int value")
         out.append(str(value.value))
     elif value.kind == "string":
-        _write_string(value.value, out)  # type: ignore[arg-type]
+        if not isinstance(value.value, str):
+            raise JsonError("invalid JSON string value")
+        _write_string(value.value, out)
     else:
-        _write_canonical(value, out)
+        raise JsonError(f"invalid JSON kind: {value.kind!r}")
 
 
 def _write_string(value: str, out: list[str]) -> None:
+    if not isinstance(value, str):
+        raise JsonError("JSON string must be a str")
     out.append('"')
     for char in value:
+        code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            raise JsonError("raw surrogate code point in JSON string")
         if char == '"':
             out.append('\\"')
         elif char == "\\":
@@ -411,8 +497,8 @@ def _write_string(value: str, out: list[str]) -> None:
             out.append("\\r")
         elif char == "\t":
             out.append("\\t")
-        elif ord(char) < 0x20:
-            out.append(f"\\u{ord(char):04x}")
+        elif code < 0x20:
+            out.append(f"\\u{code:04x}")
         else:
             out.append(char)
     out.append('"')
