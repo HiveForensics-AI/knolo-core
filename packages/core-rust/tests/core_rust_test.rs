@@ -373,3 +373,11 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+#[test]
+fn accepts_full_width_negative_cbor_integers_like_typescript() {
+    // TypeScript produced this image with meta { min64: -9223372036854775809n } (below i64::MIN).
+    let image = decode_base64(include_str!("../../../conformance/v5/full-width-negative-int.fixture.base64"));
+    let verified = inspect_knowledge_image(&image).expect("full-width negative CBOR integer should verify");
+    assert_eq!(verified.state_root, "sha256-838b26df43cf01a74012f4ddf9d622910945022809309b7e244fd7fc6c140220");
+}

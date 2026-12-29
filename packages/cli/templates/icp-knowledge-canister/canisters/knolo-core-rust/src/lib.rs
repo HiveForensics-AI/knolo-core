@@ -912,7 +912,7 @@ pub enum CborValue {
     Null,
     Bool(bool),
     UInt(u64),
-    NInt(i64),
+    NInt(i128),
     Bytes(Vec<u8>),
     Text(String),
     Array(Vec<CborValue>),
@@ -1674,7 +1674,7 @@ fn parse_query_literal(token: Option<&QueryToken>) -> Result<CborValue, KnoloErr
         Some(QueryToken::Word(value)) if value == "null" => Ok(CborValue::Null),
         Some(QueryToken::Word(value)) if value.parse::<i64>().is_ok() => {
             let number = value.parse::<i64>().unwrap();
-            if number >= 0 { Ok(CborValue::UInt(number as u64)) } else { Ok(CborValue::NInt(number)) }
+            if number >= 0 { Ok(CborValue::UInt(number as u64)) } else { Ok(CborValue::NInt(number as i128)) }
         }
         _ => Err(KnoloError::InvalidPack("V5 EQL WHERE requires a scalar literal".into())),
     }
@@ -2042,10 +2042,7 @@ fn decode_cbor(bytes: &[u8], cursor: &mut usize, depth: u32) -> Result<CborValue
         0 => Ok(CborValue::UInt(length(cursor)?)),
         1 => {
             let value = length(cursor)?;
-            if value > i64::MAX as u64 {
-                return Err(KnoloError::InvalidPack("V5 negative integer overflow".into()));
-            }
-            Ok(CborValue::NInt(-1 - value as i64))
+            Ok(CborValue::NInt(-1 - value as i128))
         }
         2 => {
             let len = usize::try_from(length(cursor)?)
