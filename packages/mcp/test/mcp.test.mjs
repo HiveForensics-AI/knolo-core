@@ -471,6 +471,41 @@ test('authorization, stale roots, unknown objects, and limits fail closed', asyn
   }
 });
 
+test('maxHits caps the whole search and each receipt replays only its share', async (t) => {
+  const first = await fixture({ maxHits: 2, objects: [defaultObjects()[0]] });
+  const second = await fixture();
+  t.after(() => rm(first.root, { recursive: true, force: true }));
+  t.after(() => rm(second.root, { recursive: true, force: true }));
+  first.config.mounts.push({ ...second.config.mounts[0], id: 'other' });
+  const { client, service } = await connected(first.config);
+  t.after(() => client.close());
+
+  for (const request of [
+    { query: 'available' },
+    { query: 'available zebra', limit: 50 },
+  ]) {
+    const result = await call(client, 'knolo_search', request);
+    assert.notEqual(result.isError, true, textOf(result));
+    const { hits, receipts } = result.structuredContent;
+    assert.deepEqual(
+      hits.map((hit) => hit.imageId),
+      ['support-policy', 'other']
+    );
+    assert.equal(receipts.length, 2);
+    for (const [index, { receiptId }] of receipts.entries()) {
+      const file = path.join(first.config.auditDir, `${receiptId}.json`);
+      const receipt = JSON.parse(await readFile(file, 'utf8'));
+      assert.equal(receipt.queryResult.plan.limit, 2 - index);
+      assert.equal(receipt.hitCount, 1);
+      assert.deepEqual(
+        receipt.returned.map((hit) => hit.objectId),
+        [hits[index].objectId]
+      );
+      await service.verifyReceipt(receiptId);
+    }
+  }
+});
+
 test('an unwritable audit directory returns no hits', async () => {
   const { root, config } = await fixture();
   const blocker = path.join(root, 'not-a-directory');
