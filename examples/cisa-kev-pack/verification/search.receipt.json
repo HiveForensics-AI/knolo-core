@@ -1,0 +1,172 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "7823c2ee0e81ec6ea6cd5534e5a8ba354531fc0749e4434d1d8934a68752fa60",
+    "stateRoot": "sha256-f2166bc45507579d247a780fa1af3cefbb4878bfe53a3a4079bcb9f1149d7d2a"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_8e4aff1a637846d9961f5ef4",
+    "createdAt": "2026-12-29T17:42:53.694Z",
+    "imageId": "skills",
+    "byteSha256": "7823c2ee0e81ec6ea6cd5534e5a8ba354531fc0749e4434d1d8934a68752fa60",
+    "stateRoot": "sha256-f2166bc45507579d247a780fa1af3cefbb4878bfe53a3a4079bcb9f1149d7d2a",
+    "query": "Microsoft known ransomware campaign use exploited vulnerability",
+    "match": "all",
+    "hitCount": 5,
+    "durationMs": 2242,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-f2166bc45507579d247a780fa1af3cefbb4878bfe53a3a4079bcb9f1149d7d2a",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "microsoft",
+              "phrase": false
+            },
+            {
+              "text": "known",
+              "phrase": false
+            },
+            {
+              "text": "ransomware",
+              "phrase": false
+            },
+            {
+              "text": "campaign",
+              "phrase": false
+            },
+            {
+              "text": "use",
+              "phrase": false
+            },
+            {
+              "text": "exploited",
+              "phrase": false
+            },
+            {
+              "text": "vulnerability",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-e6aee695942726e5acd77352ea1700df135816bf702182c8416a253e96d21f3c",
+      "hits": [
+        {
+          "objectId": "sha256-c225141e2d54a74aad4803b937db85ce0e6328f6f308ca2ebf7bc4417dc41541",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d7d6b2b6c5f54258966fec4d8e5d9725f82f125c27dff921f6b6029365220f77",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-648730ab2e9d40eff842fc56cf35b64320fc17c8c90c50ec9b91697324472841",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7cac392d9e5efb86ad5ab1b53bfda8298d27d8851171e5a966a22e68867ea6a8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d2e288a6517b9a6836c1f6ee87f43b0110b649d8fa1c25314c991feddf56d32e",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a965110fe79d4d486f6de2aac42e5b9f3bcbe5eda4b7d46cc5b8fd31eb29a9e3"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-f2166bc45507579d247a780fa1af3cefbb4878bfe53a3a4079bcb9f1149d7d2a",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-e6aee695942726e5acd77352ea1700df135816bf702182c8416a253e96d21f3c",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-c225141e2d54a74aad4803b937db85ce0e6328f6f308ca2ebf7bc4417dc41541",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d7d6b2b6c5f54258966fec4d8e5d9725f82f125c27dff921f6b6029365220f77",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-648730ab2e9d40eff842fc56cf35b64320fc17c8c90c50ec9b91697324472841",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7cac392d9e5efb86ad5ab1b53bfda8298d27d8851171e5a966a22e68867ea6a8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d2e288a6517b9a6836c1f6ee87f43b0110b649d8fa1c25314c991feddf56d32e",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-3ce55135a7ade453fd34d34bd8423310bba11b6552aec3f580981b50e0a7def9"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-c225141e2d54a74aad4803b937db85ce0e6328f6f308ca2ebf7bc4417dc41541",
+        "start": 0,
+        "end": 1053
+      },
+      {
+        "objectId": "sha256-d7d6b2b6c5f54258966fec4d8e5d9725f82f125c27dff921f6b6029365220f77",
+        "start": 0,
+        "end": 1168
+      },
+      {
+        "objectId": "sha256-648730ab2e9d40eff842fc56cf35b64320fc17c8c90c50ec9b91697324472841",
+        "start": 0,
+        "end": 961
+      },
+      {
+        "objectId": "sha256-7cac392d9e5efb86ad5ab1b53bfda8298d27d8851171e5a966a22e68867ea6a8",
+        "start": 0,
+        "end": 897
+      },
+      {
+        "objectId": "sha256-d2e288a6517b9a6836c1f6ee87f43b0110b649d8fa1c25314c991feddf56d32e",
+        "start": 0,
+        "end": 811
+      }
+    ]
+  }
+}

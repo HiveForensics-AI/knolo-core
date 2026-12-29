@@ -1,0 +1,25 @@
+{
+  "snapshotDate": "2026-12-29",
+  "catalogVersion": "2026.12.28",
+  "dateReleased": "2026-12-28T18:50:03.3861Z",
+  "rowCount": 1870,
+  "snapshotSha256": "ed83f649dd2df117fa1f7cbc22690ee541fc50145d8c1c7b569ff9951517b261",
+  "sourceUrl": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+  "schemaUrl": "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities_schema.json",
+  "sourceLicense": "CC0-1.0",
+  "fields": [
+    "cveID",
+    "vendorProject",
+    "product",
+    "vulnerabilityName",
+    "dateAdded",
+    "shortDescription",
+    "requiredAction",
+    "dueDate",
+    "knownRansomwareCampaignUse",
+    "forensicTriage",
+    "notes",
+    "cwes"
+  ],
+  "privacy": "Vulnerability catalog fields only; the KEV catalog contains no personal data."
+}
