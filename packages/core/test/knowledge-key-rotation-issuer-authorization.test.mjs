@@ -239,7 +239,35 @@ test('explicit authorizedIssuers allowlist permits delegated rotation only for l
 
   // Malformed authorizedIssuers fail closed.
   const sparse = new Array(1);
-  for (const bad of ['root', [123], [''], sparse]) {
+  const { proxy: revokedAllowlist, revoke } = Proxy.revocable(['root'], {});
+  revoke();
+  const throwingLengthProxy = new Proxy(['root'], {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new RangeError('boom length');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwingEntryProxy = new Proxy(['root'], {
+    get(target, prop, receiver) {
+      if (prop === '0') throw new RangeError('boom entry');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwingHasOwnProxy = new Proxy(['root'], {
+    getOwnPropertyDescriptor() {
+      throw new RangeError('boom descriptor');
+    },
+  });
+  for (const bad of [
+    'root',
+    [123],
+    [''],
+    sparse,
+    revokedAllowlist,
+    throwingLengthProxy,
+    throwingEntryProxy,
+    throwingHasOwnProxy,
+  ]) {
     assert.throws(
       () =>
         verifyKnowledgeKeyRotationV5(keyring, delegated, {
@@ -251,4 +279,30 @@ test('explicit authorizedIssuers allowlist permits delegated rotation only for l
       /Malformed V5 key rotation authorizedIssuers/i
     );
   }
+
+  // Throwing getter on options.authorizedIssuers fails closed as well.
+  const hostileOptions = {
+    now: 150,
+    resolveKey,
+    verifySignature: () => true,
+    get authorizedIssuers() {
+      throw new RangeError('boom getter');
+    },
+  };
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, delegated, hostileOptions),
+    /Malformed V5 key rotation authorizedIssuers/i
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeKeyRotationV5Async(keyring, delegated, {
+        now: 150,
+        resolveKey,
+        verifySignature: async () => true,
+        get authorizedIssuers() {
+          throw new RangeError('boom getter');
+        },
+      }),
+    /Malformed V5 key rotation authorizedIssuers/i
+  );
 });

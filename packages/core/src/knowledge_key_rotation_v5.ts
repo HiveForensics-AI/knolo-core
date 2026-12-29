@@ -236,25 +236,35 @@ function assertIssuerAuthorized(
   if (!options || typeof options !== 'object') {
     throw new Error('V5 key rotation issuer is not authorized for this principal.');
   }
-  const raw = Object.prototype.hasOwnProperty.call(options, 'authorizedIssuers')
-    ? options.authorizedIssuers
-    : undefined;
+  let raw: unknown;
+  try {
+    raw = Object.prototype.hasOwnProperty.call(options, 'authorizedIssuers')
+      ? options.authorizedIssuers
+      : undefined;
+  } catch {
+    throw new Error('Malformed V5 key rotation authorizedIssuers.');
+  }
   if (raw === undefined) {
     throw new Error('V5 key rotation issuer is not authorized for this principal.');
   }
-  if (!Array.isArray(raw)) {
-    throw new Error('Malformed V5 key rotation authorizedIssuers.');
-  }
   const issuers: string[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(raw, i)) {
+  try {
+    if (!Array.isArray(raw)) {
       throw new Error('Malformed V5 key rotation authorizedIssuers.');
     }
-    const item: unknown = raw[i];
-    if (typeof item !== 'string' || item.length === 0) {
-      throw new Error('Malformed V5 key rotation authorizedIssuers.');
+    const length = raw.length;
+    for (let i = 0; i < length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(raw, i)) {
+        throw new Error('Malformed V5 key rotation authorizedIssuers.');
+      }
+      const item: unknown = raw[i];
+      if (typeof item !== 'string' || item.length === 0) {
+        throw new Error('Malformed V5 key rotation authorizedIssuers.');
+      }
+      issuers.push(item);
     }
-    issuers.push(item);
+  } catch {
+    throw new Error('Malformed V5 key rotation authorizedIssuers.');
   }
   if (!issuers.includes(record.issuer)) {
     throw new Error('V5 key rotation issuer is not authorized for this principal.');
