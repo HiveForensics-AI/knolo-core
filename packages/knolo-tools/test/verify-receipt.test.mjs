@@ -83,6 +83,25 @@ async function searchAndRead(root, service, query) {
   return { receiptId, receiptPath, receipt };
 }
 
+test('search rejects unpaired surrogates before planning or writing receipts', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const query of ['refunds\uD800', 'refunds \uDC00']) {
+    await assert.rejects(
+      service.search({ query }, caller),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
+  }
+  const { receiptId, receipt } = await searchAndRead(
+    root,
+    service,
+    'refunds \u{10400}'
+  );
+  assert.equal(receipt.query, 'refunds \u{10400}');
+  await service.verifyReceipt(receiptId);
+});
+
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
   try {

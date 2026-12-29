@@ -437,8 +437,11 @@ test('authorization, stale roots, unknown objects, and limits fail closed', asyn
       stateRoot: image.stateRoot,
     });
     assert.match(textOf(missing), /^NOT_FOUND: /);
-    const blank = await call(client, 'knolo_search', { query: '   ' });
-    assert.match(textOf(blank), /^QUERY_INVALID: /);
+    for (const query of ['   ', 'refunds\uD800', 'refunds \uDC00']) {
+      const invalid = await call(client, 'knolo_search', { query });
+      assert.equal(invalid.isError, true);
+      assert.match(textOf(invalid), /^QUERY_INVALID: /);
+    }
   } finally {
     await client.close();
   }

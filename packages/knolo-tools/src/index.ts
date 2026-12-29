@@ -1440,6 +1440,9 @@ function normalizeQuery(query: string, maxBytes: number): string {
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
+  if (/\p{Surrogate}/u.test(query)) {
+    throw new KnoloPluginError('QUERY_INVALID', 'query must be valid Unicode.');
+  }
   const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
