@@ -33,6 +33,11 @@ mode instead of choosing again. `match` on the result and the receipt is
 the number of allowed hits, and `durationMs`, the time spent in the query
 and the policy check. Verify checks `hitCount` against that result and does
 not replay the clock. Receipts written before those fields still verify.
+
+`verifyReceipt` uses the audit directory, mounts and limits in effect when
+it starts. If a reload finishes during replay, subsequent calls use the new
+configuration and look for receipts only in its audit directory.
+
 `caller.agentId` is the identity the host passed in. Tool arguments cannot
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
