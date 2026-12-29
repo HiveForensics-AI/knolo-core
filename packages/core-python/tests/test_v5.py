@@ -122,6 +122,33 @@ def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_byte
     assert run("FROM note ORDER BY meta.rank DESC LIMIT 1") == ["two"]
 
 
+def test_v5_eql_distinguishes_absent_meta_keys_from_null(image_bytes: bytes):
+    metas = [
+        {"name": "a", "priority": 2},
+        {"name": "b", "priority": 1},
+        {"name": "c"},
+        {"name": "d", "priority": None, "owner": None},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "task", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM task ORDER BY meta.priority ASC") == ["d", "b", "a", "c"]
+    assert run("FROM task ORDER BY meta.priority DESC") == ["a", "b", "d", "c"]
+    assert run("FROM task WHERE meta.missing = null") == []
+    assert run("FROM task WHERE meta.priority = null") == ["d"]
+    assert run("FROM task WHERE meta.owner = null") == ["d"]
+    assert run("FROM task JOIN task ON meta.missing = meta.missing") == []
+
+
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])
 def test_v5_verification_fails_closed_on_truncation_or_corruption(image_bytes: bytes, mutator):
     with pytest.raises(InvalidKnowledgeImageError):
