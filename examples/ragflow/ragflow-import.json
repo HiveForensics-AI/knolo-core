@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:9382/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_LOCAL_BRIDGE_TOKEN"
+      }
+    }
+  }
+}
