@@ -7,7 +7,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import {
+  defaultBoxConfig,
+  expandPath,
+  normalizePlatformPath,
+  type BoxConfig,
+} from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -81,7 +86,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const base = defaultBoxConfig(request.env ?? process.env, request.home);
   const scanRoots = [
     ...new Set([
-      ...request.roots.map((root) => path.resolve(root)),
+      ...request.roots.map((root) => normalizePlatformPath(path.resolve(root))),
       base.grokHome,
     ]),
   ];
@@ -119,7 +124,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const skillRoots = [...workflows.roots, ...managed.roots];
   if (request.hubSkills !== undefined) {
     await mkdir(request.hubSkills, { recursive: true, mode: 0o700 });
-    const real = await realpath(request.hubSkills);
+    const real = normalizePlatformPath(await realpath(request.hubSkills));
     if (!hubSkillsAllowed(real)) {
       throw new BoxError(
         'BOX_CONFIG',
@@ -280,14 +285,19 @@ async function mergeConfig(
   const scopes: Record<string, unknown> = { ...priorScopes };
   // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
   // are already absolute and keep their original meaning.
-  const configDir = path.dirname(path.resolve(configPath));
+  const configDir = path.dirname(
+    normalizePlatformPath(path.resolve(configPath))
+  );
+  const normalizedHome = normalizePlatformPath(path.resolve(home));
   const rawGrokHome = ownField(existing, 'grokHome');
-  const grokHome = path.resolve(
-    configDir,
-    expandPath(
-      typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
-      home,
-      fresh.grokHome
+  const grokHome = normalizePlatformPath(
+    path.resolve(
+      configDir,
+      expandPath(
+        typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
+        normalizedHome,
+        fresh.grokHome
+      )
     )
   );
   for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
@@ -303,7 +313,7 @@ async function mergeConfig(
     entry.roots = await unionRoots(
       prior,
       fresh.scopes[name].roots,
-      home,
+      normalizedHome,
       grokHome,
       configDir
     );
@@ -371,9 +381,11 @@ async function rootKey(
   grokHome: string,
   configDir: string
 ): Promise<string> {
-  const resolved = path.resolve(configDir, expandPath(root, home, grokHome));
+  const resolved = normalizePlatformPath(
+    path.resolve(configDir, expandPath(root, home, grokHome))
+  );
   try {
-    return await realpath(resolved);
+    return normalizePlatformPath(await realpath(resolved));
   } catch {
     return resolved;
   }
@@ -558,7 +570,7 @@ async function resolveCandidate(
 ): Promise<{ real: string; denied: boolean } | undefined> {
   try {
     await lstat(candidate);
-    const real = await realpath(candidate);
+    const real = normalizePlatformPath(await realpath(candidate));
     if (!(await stat(real)).isDirectory()) return undefined;
     return { real, denied: isDeniedInitPath(real) };
   } catch {

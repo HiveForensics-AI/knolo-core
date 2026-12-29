@@ -3,7 +3,12 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
-import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
+import {
+  normalizePlatformPath,
+  SCOPE_NAMES,
+  type BoxConfig,
+  type BoxScopeName,
+} from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
@@ -80,12 +85,24 @@ export function boxPolicy(): KnowledgePolicyV1 {
   };
 }
 
+function normalizeRuntimeConfig(config: BoxConfig): BoxConfig {
+  return {
+    ...config,
+    output: normalizePlatformPath(path.resolve(config.output)),
+    grokHome: normalizePlatformPath(path.resolve(config.grokHome)),
+    ...(config.configPath
+      ? { configPath: normalizePlatformPath(path.resolve(config.configPath)) }
+      : {}),
+  };
+}
+
 export async function buildBox(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxPins> {
-  return withBuildLock(config.output, () =>
-    buildBoxUnlocked(config, now ?? new Date())
+  const resolved = normalizeRuntimeConfig(config);
+  return withBuildLock(resolved.output, () =>
+    buildBoxUnlocked(resolved, now ?? new Date())
   );
 }
 
@@ -169,14 +186,15 @@ export async function boxStatus(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxScopeStatus[]> {
-  const lastAutoRebuild = await ensureFresh(config, now);
-  const pins = await readPins(config.output);
+  const resolved = normalizeRuntimeConfig(config);
+  const lastAutoRebuild = await ensureFresh(resolved, now);
+  const pins = await readPins(resolved.output);
   const scopes: BoxScopeStatus[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
     if (!pin) continue;
     const digest = await readScopeDigest(
-      config,
+      resolved,
       name,
       pin,
       pins.emptyDigests?.[name]
@@ -185,7 +203,7 @@ export async function boxStatus(
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
+      pinMatches: await pinMatches(resolved.output, name, pin),
       stale: digest.stale,
       lastAutoRebuild,
     });
@@ -217,14 +235,15 @@ export async function verifyBox(
   config: BoxConfig,
   options: { strict?: boolean } = {}
 ): Promise<BoxVerifyReport> {
+  const resolved = normalizeRuntimeConfig(config);
   const strict = options.strict === true;
-  const pins = await readPins(config.output);
+  const pins = await readPins(resolved.output);
   const scopes: BoxVerifyScope[] = [];
   for (const name of SCOPE_NAMES) {
     const pin = pins.scopes[name];
     if (!pin) continue;
     const digest = await readScopeDigest(
-      config,
+      resolved,
       name,
       pin,
       pins.emptyDigests?.[name]
@@ -233,7 +252,7 @@ export async function verifyBox(
       id: name,
       stateRoot: pin.stateRoot,
       builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
+      pinMatches: await pinMatches(resolved.output, name, pin),
       stale: digest.stale,
     });
   }
@@ -267,7 +286,7 @@ export async function verifyBox(
       continue;
     }
     const digest = await readScopeDigest(
-      config,
+      resolved,
       name,
       undefined,
       pins.emptyDigests?.[name]
@@ -290,8 +309,9 @@ export async function ensureFresh(
   now?: Date
 ): Promise<BoxAutoRebuild | null> {
   if (config.autoRebuild !== true) return null;
-  return withBuildLock(config.output, () =>
-    ensureFreshUnlocked(config, now ?? new Date())
+  const resolved = normalizeRuntimeConfig(config);
+  return withBuildLock(resolved.output, () =>
+    ensureFreshUnlocked(resolved, now ?? new Date())
   );
 }
 
@@ -323,8 +343,9 @@ export async function rebuildChanged(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxRebuild | null> {
-  return withBuildLock(config.output, () =>
-    rebuildChangedUnlocked(config, now ?? new Date())
+  const resolved = normalizeRuntimeConfig(config);
+  return withBuildLock(resolved.output, () =>
+    rebuildChangedUnlocked(resolved, now ?? new Date())
   );
 }
 
@@ -365,6 +386,9 @@ export function mcpConfig(
   auditDir: string,
   shared: boolean
 ) {
+  const resolved = normalizeRuntimeConfig(config);
+  const normalizedPolicyPath = normalizePlatformPath(path.resolve(policyPath));
+  const normalizedAuditDir = normalizePlatformPath(path.resolve(auditDir));
   const mounts = SCOPE_NAMES.flatMap((name) => {
     if (shared && PRIVATE_SCOPES.has(name)) return [];
     const pin = pins.scopes[name];
@@ -372,34 +396,39 @@ export function mcpConfig(
     return [
       {
         id: name,
-        path: path.join(config.output, `${name}.v5`),
+        path: path.join(resolved.output, `${name}.v5`),
         sha256: pin.sha256,
         stateRoot: pin.stateRoot,
-        policyPath,
-        agents: mountAgents(config, name),
+        policyPath: normalizedPolicyPath,
+        agents: mountAgents(resolved, name),
         principal: 'box:reader',
         builtAt: pin.builtAt,
         sourceDigest: pin.sourceDigest,
-        sourceRoots: config.scopes[name].roots.map((root) =>
-          path.resolve(root)
+        sourceRoots: resolved.scopes[name].roots.map((root) =>
+          normalizePlatformPath(path.resolve(root))
         ),
       },
     ];
   });
-  const agentId = config.agentId ?? 'box';
+  const agentId = resolved.agentId ?? 'box';
   return {
     agentId,
-    ...(config.sessionId ? { sessionId: config.sessionId } : {}),
-    ...(config.autoRebuild === true && config.configPath
+    ...(resolved.sessionId ? { sessionId: resolved.sessionId } : {}),
+    ...(resolved.autoRebuild === true && resolved.configPath
       ? {
           autoRebuild: {
             command: process.execPath,
-            args: [boxBinPath(), 'ensure-fresh', '--config', config.configPath],
+            args: [
+              boxBinPath(),
+              'ensure-fresh',
+              '--config',
+              resolved.configPath,
+            ],
           },
         }
       : {}),
-    grokHome: config.grokHome,
-    auditDir,
+    grokHome: resolved.grokHome,
+    auditDir: normalizedAuditDir,
     maxAuditRecords: MAX_AUDIT_RECORDS,
     maxAuditBytes: MAX_AUDIT_BYTES,
     mounts,

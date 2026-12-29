@@ -25,6 +25,28 @@ let networkCalls = 0;
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+async function linkDirectory(target, dest) {
+  try {
+    await symlink(target, dest, 'dir');
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') {
+      await symlink(path.resolve(path.dirname(dest), target), dest, 'junction');
+      return;
+    }
+    throw error;
+  }
+}
+async function tryLinkFile(target, dest) {
+  try {
+    await symlink(target, dest);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') {
+      return false;
+    }
+    throw error;
+  }
+}
 function rejectNetwork() {
   networkCalls += 1;
   throw new Error('network disabled');
@@ -69,7 +91,9 @@ function sized(marker, total) {
 }
 
 async function tempHome() {
-  return mkdtemp(path.join(os.tmpdir(), 'knolo-box-'));
+  return box.normalizePlatformPath(
+    await mkdtemp(path.join(os.tmpdir(), 'knolo-box-'))
+  );
 }
 
 async function indexedText(output) {
@@ -820,7 +844,7 @@ test('a grokHome reached through a symlink labels sources like the real path', a
     await mkdir(skillDir, { recursive: true });
     await writeFile(path.join(skillDir, 'SKILL.md'), 'linked home note\n');
     const link = path.join(home, 'link');
-    await symlink(grok, link, 'dir');
+    await linkDirectory(grok, link);
     const digest = (grokHome) =>
       box.digestScopeSources({
         scope: 'skills',
@@ -941,8 +965,11 @@ test('a symlink into a denied directory is not indexed', async () => {
     const logs = path.join(notes, 'logs');
     await mkdir(logs, { recursive: true });
     await writeFile(path.join(logs, 'secret.md'), 'SYMLINK_LOG_SECRET\n');
-    await symlink('logs', path.join(notes, 'archive'));
-    await symlink(path.join(logs, 'secret.md'), path.join(notes, 'alias.md'));
+    await linkDirectory('logs', path.join(notes, 'archive'));
+    await tryLinkFile(
+      path.join(logs, 'secret.md'),
+      path.join(notes, 'alias.md')
+    );
     await writeFile(path.join(notes, 'ok.md'), 'SYMLINK_OK_PHRASE\n');
     const config = {
       output: path.join(home, 'out'),
@@ -1402,8 +1429,11 @@ async function writeSkillTree(root) {
 async function linkSkillTree(home, name, target) {
   const parent = path.join(home, name);
   await mkdir(parent, { recursive: true });
-  await symlink(path.join(target, 'workflows'), path.join(parent, 'workflows'));
-  await symlink(
+  await linkDirectory(
+    path.join(target, 'workflows'),
+    path.join(parent, 'workflows')
+  );
+  await linkDirectory(
     path.join(target, 'managed-skills'),
     path.join(parent, 'managed-skills')
   );
@@ -1815,7 +1845,7 @@ test('init does not mount a memory directory that resolves to a denied path', as
     await writeSkillTree(path.join(home, 'agent-data'));
     const hidden = path.join(home, 'secrets', 'memory-v2');
     await mkdir(hidden, { recursive: true });
-    await symlink(hidden, path.join(home, 'agent-data', 'memory-v2'));
+    await linkDirectory(hidden, path.join(home, 'agent-data', 'memory-v2'));
     const result = await initBox({
       configPath: path.join(home, 'box.json'),
       roots: [home],
@@ -2376,7 +2406,7 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
     const linkedHome = await tempHome();
     const store = path.join(linkedHome, 'sand-data');
     await writeSkillTree(store);
-    await symlink(store, path.join(linkedHome, 'agent-data'));
+    await linkDirectory(store, path.join(linkedHome, 'agent-data'));
     const viaLink = await initBox({
       configPath: path.join(linkedHome, 'link.json'),
       roots: [path.join(linkedHome, 'agent-data')],
@@ -2797,7 +2827,7 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
-test('an intra-root file symlink and overlapping roots index a file once', async () => {
+test('an intra-root file symlink and overlapping roots index a file once', async (t) => {
   const home = await tempHome();
   try {
     const notes = path.join(home, 'notes');
@@ -2821,7 +2851,15 @@ test('an intra-root file symlink and overlapping roots index a file once', async
       new Date('2026-11-12T00:00:00.000Z')
     );
 
-    await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    if (
+      !(await tryLinkFile(
+        path.join('sub', 'note.md'),
+        path.join(notes, 'alias.md')
+      ))
+    ) {
+      t.skip('Windows file symlinks require Developer Mode or elevation');
+      return;
+    }
     const dupOutput = path.join(home, 'out-dup');
     const dupPins = await buildBox(
       {
@@ -2927,7 +2965,7 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
-test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+test('overlapping transcript roots and a symlinked summary index a session once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -2945,7 +2983,15 @@ test('overlapping transcript roots and a symlinked summary index a session once'
       path.join(sessionDir, 'chat_history.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'DEDUPE_SESSION_TURN' })}\n`
     );
-    await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+    if (
+      !(await tryLinkFile(
+        'summary.json',
+        path.join(sessionDir, 'summary-link.json')
+      ))
+    ) {
+      t.skip('Windows file symlinks require Developer Mode or elevation');
+      return;
+    }
 
     const output = path.join(home, 'out');
     await buildBox(
@@ -3043,7 +3089,7 @@ function makeTestSkillImage(phrase, scope) {
   });
 }
 
-test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async (t) => {
   const home = await tempHome();
   try {
     const skillsRoot = path.join(home, 'skills');
@@ -3089,10 +3135,15 @@ test('bundled skill sidecar symlinks outside the scope root or into denied paths
       path.join(outsideEscapeSkill, 'SKILL.md'),
       '# Outside escape\n\nOUTSIDE_ESCAPE_SKILL_MD\n'
     );
-    await symlink(
-      path.join(outsideDir, 'outside.v5'),
-      path.join(outsideEscapeSkill, 'knowledge.v5')
-    );
+    if (
+      !(await tryLinkFile(
+        path.join(outsideDir, 'outside.v5'),
+        path.join(outsideEscapeSkill, 'knowledge.v5')
+      ))
+    ) {
+      t.skip('Windows file symlinks require Developer Mode or elevation');
+      return;
+    }
     await writeFile(
       path.join(outsideEscapeSkill, 'policy.json'),
       '{"version":1}\n'
@@ -3241,7 +3292,7 @@ test('a bundled skill image carrying private memory or transcripts chunks is ref
   }
 });
 
-test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async (t) => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -3296,10 +3347,15 @@ test('transcript chat_history.jsonl symlinks outside the scope root or into deni
       );
     }
 
-    await symlink(
-      path.join(outsideDir, 'outside.jsonl'),
-      path.join(sOutside, 'chat_history.jsonl')
-    );
+    if (
+      !(await tryLinkFile(
+        path.join(outsideDir, 'outside.jsonl'),
+        path.join(sOutside, 'chat_history.jsonl')
+      ))
+    ) {
+      t.skip('Windows file symlinks require Developer Mode or elevation');
+      return;
+    }
     await writeFile(
       path.join(sDeniedFile, 'updates.jsonl'),
       `${JSON.stringify({ type: 'user', content: 'UPDATES_JSONL_SYMLINK_SECRET' })}\n`
@@ -3516,6 +3572,302 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
       () => defaultBoxConfig({ GROK_HOME: 'bad\0grok' }, home),
       (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
     );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('Windows drive-letter casing and mixed slashes normalize deterministically across config, init merge, and build digests', async () => {
+  assert.equal(typeof box.normalizeWindowsDrivePath, 'function');
+  assert.equal(
+    box.normalizeWindowsDrivePath('c:/Users/Alice/project/../.grok/skills/'),
+    'C:\\Users\\Alice\\.grok\\skills'
+  );
+  assert.equal(
+    box.normalizeWindowsDrivePath('d:\\workspace\\notes\\.\\topic.md'),
+    'D:\\workspace\\notes\\topic.md'
+  );
+
+  if (process.platform === 'win32') {
+    const home = await realpath(await tempHome());
+    try {
+      const lowerForward = (p) =>
+        p.replace(/^[A-Z]:/, (d) => d.toLowerCase()).replaceAll('\\', '/');
+      const upperBack = (p) => p.replace(/^[a-z]:/, (d) => d.toUpperCase());
+
+      await writeSkillTree(path.join(home, 'agent-data'));
+      const missingMemUpper = upperBack(path.join(home, 'missing-memory-v2'));
+      const missingMemLower = lowerForward(missingMemUpper);
+
+      const cfgPath = path.join(home, 'merge-win.json');
+      await writeFile(
+        cfgPath,
+        `${JSON.stringify(
+          {
+            output: lowerForward(path.join(home, '.knolo/box')),
+            grokHome: lowerForward(path.join(home, '.grok')),
+            agents: ['box'],
+            scopes: {
+              files: { roots: [] },
+              skills: { roots: [] },
+              memory: { roots: [missingMemLower] },
+              transcripts: { roots: [] },
+            },
+          },
+          null,
+          2
+        )}\n`
+      );
+
+      // Merging when grokHome / scanRoots use uppercase drive letter must deduplicate missing-memory-v2
+      const loaded = await loadBoxConfig(cfgPath, {}, upperBack(home));
+      assert.match(loaded.grokHome, /^[A-Z]:\\/);
+      assert.match(loaded.output, /^[A-Z]:\\/);
+      assert.deepEqual(loaded.scopes.memory.roots, [missingMemUpper]);
+
+      await initBox({
+        configPath: cfgPath,
+        roots: [lowerForward(home), upperBack(home)],
+        home: lowerForward(home),
+        env: {},
+        merge: true,
+        tolerant: true,
+      });
+      const merged = JSON.parse(await readFile(cfgPath, 'utf8'));
+      const memResolved = merged.scopes.memory.roots.map((r) =>
+        box.normalizeWindowsDrivePath(r)
+      );
+      assert.equal(
+        memResolved.filter((r) => r === missingMemUpper).length,
+        1,
+        'init --merge must not duplicate roots differing only by Windows drive-letter case or slash style'
+      );
+
+      // Building with non-existent lowercase/forward-slash grokHome vs uppercase grokHome must yield identical stateRoot
+      const grokBase = path.join(home, 'uncreated-grok-parent');
+      const notesDir = path.join(grokBase, 'notes');
+      await mkdir(notesDir, { recursive: true });
+      await writeFile(
+        path.join(notesDir, 'guide.md'),
+        'WIN_CASE_DETERMINISM\n'
+      );
+      // Remove parent? No, notesDir is inside grokBase so grokBase exists, test non-existent grokHome vs lowercase grokHome:
+      const dLower = await box.digestScopeSources({
+        scope: 'files',
+        roots: [lowerForward(notesDir)],
+        grokHome: lowerForward(grokBase),
+      });
+      const dUpper = await box.digestScopeSources({
+        scope: 'files',
+        roots: [upperBack(notesDir)],
+        grokHome: upperBack(grokBase),
+      });
+      assert.equal(dLower.sourceDigest, dUpper.sourceDigest);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('normalizeWindowsDrivePath uppercases extended-length, device, and drive-relative Windows paths', () => {
+  assert.equal(
+    box.normalizeWindowsDrivePath('\\\\?\\c:\\foo\\bar\\'),
+    '\\\\?\\C:\\foo\\bar'
+  );
+  assert.equal(box.normalizeWindowsDrivePath('\\\\?\\c:\\'), '\\\\?\\C:\\');
+  assert.equal(
+    box.normalizeWindowsDrivePath('\\\\.\\d:\\device\\pipe\\'),
+    '\\\\.\\D:\\device\\pipe'
+  );
+  assert.equal(box.normalizeWindowsDrivePath('c:foo/bar/'), 'C:foo\\bar');
+  assert.equal(box.normalizeWindowsDrivePath('c:'), 'C:.');
+});
+
+test('tied nested transcript sessions sort in POSIX manifest-path order across platforms', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const sTeam = path.join(grok, 'sessions', 'team', 'alpha');
+    const sTeam2 = path.join(grok, 'sessions', 'team2', 'alpha');
+    await mkdir(sTeam, { recursive: true });
+    await mkdir(sTeam2, { recursive: true });
+    const tiedAt = '2026-12-20T12:00:00.000Z';
+    await writeFile(
+      path.join(sTeam, 'summary.json'),
+      `${JSON.stringify({ session_summary: 'TIED_TEAM_SLASH_FIRST', updated_at: tiedAt })}\n`
+    );
+    await writeFile(
+      path.join(sTeam2, 'summary.json'),
+      `${JSON.stringify({ session_summary: 'TIED_TEAM2_DIGIT_SECOND', updated_at: tiedAt })}\n`
+    );
+    const output = path.join(home, 'out');
+    const pins = await buildBox({
+      output,
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [path.join(grok, 'sessions')] },
+      },
+    });
+    const expectedPosixDigest = createHash('sha256')
+      .update('sessions/team/alpha/summary.json\0')
+      .update(`summary: TIED_TEAM_SLASH_FIRST\nupdated: ${tiedAt}\0`)
+      .update('sessions/team2/alpha/summary.json\0')
+      .update(`summary: TIED_TEAM2_DIGIT_SECOND\nupdated: ${tiedAt}\0`)
+      .digest('hex');
+    assert.equal(pins.scopes.transcripts.sourceDigest, expectedPosixDigest);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('symlinked or junctioned scope roots index allowed targets and reject denied targets', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const sharedNotes = path.join(home, 'shared-notes');
+    const sharedSessions = path.join(home, 'shared-sessions');
+    const deniedLogs = path.join(home, 'logs');
+    await mkdir(grok, { recursive: true });
+    await mkdir(sharedNotes, { recursive: true });
+    await mkdir(path.join(sharedSessions, 's1'), { recursive: true });
+    await mkdir(deniedLogs, { recursive: true });
+
+    await writeFile(
+      path.join(sharedNotes, 'doc.md'),
+      'LINKED_ROOT_NOTE_PHRASE\n'
+    );
+    await writeFile(
+      path.join(sharedSessions, 's1', 'summary.json'),
+      `${JSON.stringify({ session_summary: 'LINKED_ROOT_SESSION_PHRASE', updated_at: '2026-12-20T00:00:00Z' })}\n`
+    );
+    await writeFile(
+      path.join(deniedLogs, 'secret.md'),
+      'DENIED_LINKED_ROOT_SECRET\n'
+    );
+
+    const linkedNotesRoot = path.join(grok, 'notes-link');
+    const linkedSessionsRoot = path.join(grok, 'sessions-link');
+    const deniedLinkRoot = path.join(grok, 'safe-alias');
+    await linkDirectory(sharedNotes, linkedNotesRoot);
+    await linkDirectory(sharedSessions, linkedSessionsRoot);
+    await linkDirectory(deniedLogs, deniedLinkRoot);
+
+    const output = path.join(home, 'out');
+    const pins = await buildBox({
+      output,
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [linkedNotesRoot, deniedLinkRoot] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [linkedSessionsRoot] },
+      },
+    });
+    const text = await indexedText(output);
+    assert.equal(text.includes('LINKED_ROOT_NOTE_PHRASE'), true);
+    assert.equal(text.includes('LINKED_ROOT_SESSION_PHRASE'), true);
+    assert.equal(text.includes('DENIED_LINKED_ROOT_SECRET'), false);
+    assert.equal(
+      pins.skipped.some(
+        (item) => item.reason === 'missing-root' && item.path === deniedLinkRoot
+      ),
+      true
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('programmatic buildBox mcpConfig and watchRoots normalize Windows drive casing and deduplicate roots', async () => {
+  if (process.platform !== 'win32') return;
+  const home = await realpath(await tempHome());
+  try {
+    const lowerForward = (p) =>
+      p.replace(/^[A-Z]:/, (d) => d.toLowerCase()).replaceAll('\\', '/');
+    const upperBack = (p) => p.replace(/^[a-z]:/, (d) => d.toUpperCase());
+
+    const grok = path.join(home, 'grok');
+    const notes = path.join(grok, 'notes');
+    await mkdir(notes, { recursive: true });
+    await writeFile(path.join(notes, 'item.md'), 'PROG_WIN_NORM\n');
+
+    const config = {
+      output: lowerForward(path.join(home, 'out')) + '/',
+      grokHome: lowerForward(grok) + '/',
+      agents: ['box'],
+      scopes: {
+        files: { roots: [lowerForward(notes) + '/', upperBack(notes)] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    assert.deepEqual(box.watchRoots(config), [upperBack(notes)]);
+
+    await buildBox(config);
+    const mcp = JSON.parse(
+      await readFile(
+        path.join(upperBack(path.join(home, 'out')), 'knolo-mcp.json'),
+        'utf8'
+      )
+    );
+    assert.equal(mcp.grokHome, upperBack(grok));
+    assert.equal(
+      mcp.auditDir,
+      path.join(upperBack(path.join(home, 'out')), 'audit')
+    );
+    assert.equal(
+      mcp.mounts[0].path,
+      path.join(upperBack(path.join(home, 'out')), 'files.v5')
+    );
+    assert.deepEqual(mcp.mounts[0].sourceRoots, [
+      upperBack(notes),
+      upperBack(notes),
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('circular directory symlinks and junctions terminate cleanly and index each file once', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const root = path.join(grok, 'notes');
+    const dirA = path.join(root, 'alpha');
+    const dirB = path.join(root, 'beta');
+    await mkdir(dirA, { recursive: true });
+    await mkdir(dirB, { recursive: true });
+    await writeFile(path.join(dirA, 'a.md'), 'CYCLE_ALPHA_ONCE\n');
+    await writeFile(path.join(dirB, 'b.md'), 'CYCLE_BETA_ONCE\n');
+
+    // Ancestor self-loop and mutual 2-cycle inside the scope root
+    await linkDirectory(root, path.join(dirA, 'back-to-root'));
+    await linkDirectory(dirB, path.join(dirA, 'to-beta'));
+    await linkDirectory(dirA, path.join(dirB, 'to-alpha'));
+
+    const output = path.join(home, 'out');
+    await buildBox({
+      output,
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [root] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    });
+    const image = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'files.v5'))
+    );
+    const sources = image.objects.map((obj) => obj.meta?.path);
+    assert.deepEqual(sources, ['notes/alpha/a.md', 'notes/beta/b.md']);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

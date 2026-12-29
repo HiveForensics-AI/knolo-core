@@ -2,6 +2,8 @@ export { BoxError } from './errors.js';
 export {
   defaultBoxConfig,
   loadBoxConfig,
+  normalizePlatformPath,
+  normalizeWindowsDrivePath,
   SCOPE_NAMES,
   type BoxConfig,
   type BoxScopeName,

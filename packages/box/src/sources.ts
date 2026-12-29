@@ -6,7 +6,11 @@ import {
   openKnowledgeImageV5,
 } from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
-import type { BoxConfig, BoxScopeName } from './config.js';
+import {
+  normalizePlatformPath,
+  type BoxConfig,
+  type BoxScopeName,
+} from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
   chatFileTooLarge,
@@ -206,12 +210,16 @@ async function collectFiles(
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
+      const entryInfo = await lstat(root);
+      realRoot = normalizePlatformPath(await realpath(root));
+      const info = await stat(realRoot);
+      if (
+        !info.isDirectory() ||
+        (entryInfo.isSymbolicLink() && isDeniedPath(realRoot))
+      ) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;
       }
-      realRoot = await realpath(root);
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -365,12 +373,16 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
+      const entryInfo = await lstat(root);
+      realRoot = normalizePlatformPath(await realpath(root));
+      const info = await stat(realRoot);
+      if (
+        !info.isDirectory() ||
+        (entryInfo.isSymbolicLink() && isDeniedPath(realRoot))
+      ) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;
       }
-      realRoot = await realpath(root);
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -391,7 +403,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   const selected = selectNewestSessions(
     found.map((item) => ({
       ...item,
-      path: item.dir,
+      path: displayPath(item.dir, config, item.root),
       updatedAt: item.updatedAt,
     }))
   );
@@ -606,7 +618,7 @@ async function walk(
 ): Promise<void> {
   const seen = new Set<string>();
   async function descend(directory: string): Promise<void> {
-    const realDirectory = await realpath(directory);
+    const realDirectory = normalizePlatformPath(await realpath(directory));
     if (
       !isInsideRoot(root, realDirectory) ||
       seen.has(realDirectory) ||
@@ -622,7 +634,7 @@ async function walk(
       if (entry.isSymbolicLink()) {
         let target: string;
         try {
-          target = await realpath(abs);
+          target = normalizePlatformPath(await realpath(abs));
         } catch {
           continue;
         }
@@ -650,7 +662,7 @@ async function resolveAllowedSidecar(
 ): Promise<{ realPath: string; size: number } | null> {
   let realPath: string;
   try {
-    realPath = await realpath(candidatePath);
+    realPath = normalizePlatformPath(await realpath(candidatePath));
   } catch {
     return null;
   }
@@ -676,10 +688,11 @@ function deniedResolvedPath(root: string, target: string): boolean {
 }
 
 async function realpathOrSelf(target: string): Promise<string> {
+  const normalizedTarget = normalizePlatformPath(path.resolve(target));
   try {
-    return await realpath(target);
+    return normalizePlatformPath(await realpath(normalizedTarget));
   } catch {
-    return target;
+    return normalizedTarget;
   }
 }
 

@@ -27,6 +27,25 @@ const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+export function normalizeWindowsDrivePath(filePath: string): string {
+  const normalized = path.win32.normalize(filePath);
+  const rootLen = path.win32.parse(normalized).root.length;
+  const trimmed =
+    normalized.length > rootLen && normalized.endsWith('\\')
+      ? normalized.replace(/\\+$/u, '')
+      : normalized;
+  const driveMatch = /^(?:\\\\[?.]\\)?([a-z]):/u.exec(trimmed);
+  if (!driveMatch) return trimmed;
+  const idx = driveMatch[0].length - 2;
+  return `${trimmed.slice(0, idx)}${trimmed[idx].toUpperCase()}${trimmed.slice(idx + 1)}`;
+}
+
+export function normalizePlatformPath(filePath: string): string {
+  return process.platform === 'win32'
+    ? normalizeWindowsDrivePath(filePath)
+    : filePath;
+}
+
 function ownEnvString(env: NodeJS.ProcessEnv, key: string): string | undefined {
   if (!env || typeof env !== 'object' || !Object.hasOwn(env, key)) {
     return undefined;
@@ -63,12 +82,19 @@ export function defaultBoxConfig(
   if (envGrokHome && envGrokHome.includes('\0')) {
     throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
   }
-  const grokHome = path.resolve(
-    expandPath(envGrokHome || path.join(home, '.grok'), home, '')
+  const normalizedHome = normalizePlatformPath(path.resolve(home));
+  const grokHome = normalizePlatformPath(
+    path.resolve(
+      expandPath(
+        envGrokHome || path.join(normalizedHome, '.grok'),
+        normalizedHome,
+        ''
+      )
+    )
   );
   const identity = resolveIdentity({}, env);
   return {
-    output: path.join(home, '.knolo', 'box'),
+    output: normalizePlatformPath(path.join(normalizedHome, '.knolo', 'box')),
     grokHome,
     agents: ['box'],
     agentId: identity.agentId,
@@ -140,13 +166,17 @@ export async function loadBoxConfig(
   // Relative paths in the file are relative to the file, not to the shell
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
-  const configDir = path.dirname(path.resolve(configPath));
+  const normalizedHome = normalizePlatformPath(path.resolve(home));
+  const resolvedConfigPath = normalizePlatformPath(path.resolve(configPath));
+  const configDir = path.dirname(resolvedConfigPath);
   const rawGrokHome = Object.hasOwn(record, 'grokHome')
     ? checkedPathString(record.grokHome, 'grokHome')
     : base.grokHome;
-  const grokHome = path.resolve(
-    configDir,
-    expandPath(rawGrokHome, home, base.grokHome)
+  const grokHome = normalizePlatformPath(
+    path.resolve(
+      configDir,
+      expandPath(rawGrokHome, normalizedHome, base.grokHome)
+    )
   );
   const identity = resolveIdentity(record, env);
   const agents = Object.hasOwn(record, 'agents')
@@ -172,7 +202,7 @@ export async function loadBoxConfig(
       if (!Object.hasOwn(incoming, name) || incoming[name] === undefined)
         continue;
       scopes[name] = {
-        roots: rootList(incoming[name], home, grokHome, configDir),
+        roots: rootList(incoming[name], normalizedHome, grokHome, configDir),
       };
     }
   }
@@ -180,13 +210,15 @@ export async function loadBoxConfig(
     ? checkedPathString(record.output, 'output')
     : base.output;
   return {
-    output: path.resolve(configDir, expandPath(rawOutput, home, grokHome)),
+    output: normalizePlatformPath(
+      path.resolve(configDir, expandPath(rawOutput, normalizedHome, grokHome))
+    ),
     grokHome,
     agents,
     agentId: identity.agentId,
     ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
     autoRebuild: identity.autoRebuild,
-    configPath: path.resolve(configPath),
+    configPath: resolvedConfigPath,
     scopes,
   };
 }
@@ -324,7 +356,11 @@ function rootList(
     if (typeof item !== 'string' || !item.trim() || item.includes('\0')) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    resolved.push(path.resolve(configDir, expandPath(item, home, grokHome)));
+    resolved.push(
+      normalizePlatformPath(
+        path.resolve(configDir, expandPath(item, home, grokHome))
+      )
+    );
   }
   return resolved;
 }
