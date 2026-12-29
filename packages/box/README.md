@@ -72,6 +72,8 @@ Each attempt prints one JSON line on stdout: `at`, `ok`, `scopes`, and `reason` 
 knolo-box verify --strict || echo "box image changed or out of date"
 ```
 
+Use `knolo-box verify --scope files --strict` to check just the files image and its sources before sharing it. Repeat `--scope` to check several images. Every selected scope must be known and pinned. Unselected images and source roots are not read, so a successful scoped check says nothing about the other scopes.
+
 Manual builds, watcher checks, and automatic rebuilds targeting the same output directory share
 an exclusive `.build.lock` directory. The lock covers reading pins, checking
 freshness and the 2 second cooldown, collecting sources, publishing artifacts,
