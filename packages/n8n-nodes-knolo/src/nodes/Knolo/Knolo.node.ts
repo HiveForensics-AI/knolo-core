@@ -1062,7 +1062,9 @@ function asNodeError(
 
 function packageEntry(packageName: string, subpath = '.'): string {
   const manifestPath = findManifest(packageName);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+  const manifest = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(manifestPath))
+  ) as {
     exports?: Record<string, { import?: string } | string | undefined>;
   };
   const key = subpath === '.' ? '.' : `./${subpath.replace(/^\.\//u, '')}`;
