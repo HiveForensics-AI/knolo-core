@@ -100,6 +100,9 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let blocks_json = read_slice(bytes, &mut cursor, blocks_len)?;
     let blocks_str = std::str::from_utf8(blocks_json).map_err(|_| KnoloError::InvalidPack("blocks utf8".into()))?;
     let parsed_blocks = parse_blocks(blocks_str)?;
+    if cursor != bytes.len() {
+        return Err(KnoloError::InvalidPack("trailing pack bytes".into()));
+    }
 
     Ok(Pack {
         meta,
@@ -576,7 +579,7 @@ fn decode_vqf_digest_table(bytes: &[u8], max_entries: usize) -> Result<Vec<[u8; 
 fn decode_vqf_string_table(bytes: &[u8], max_entries: usize, max_bytes: usize) -> Result<Vec<String>, KnoloError> {
     let mut reader = VqfReader::new(bytes);
     let count = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF string count overflow".into()))?;
-    if count > max_entries { return Err(KnoloError::InvalidPack("VQF string table exceeds entry limit".into())); }
+    if count > max_entries || count > reader.remaining() { return Err(KnoloError::InvalidPack("VQF string table exceeds entry limit".into())); }
     let mut values = Vec::with_capacity(count);
     let mut previous: Option<Vec<u8>> = None;
     for _ in 0..count {
@@ -682,7 +685,7 @@ fn decode_vqf_object_records(
     max_objects: usize,
 ) -> Result<Vec<u8>, KnoloError> {
     let count = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF object count overflow".into()))?;
-    if count > max_objects { return Err(KnoloError::InvalidPack("VQF object count exceeds limit".into())); }
+    if count > max_objects || count > reader.remaining() { return Err(KnoloError::InvalidPack("VQF object count exceeds limit".into())); }
     let mut records = Vec::with_capacity(count);
     for _ in 0..count {
         let id_ordinal = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF digest ordinal overflow".into()))?;
@@ -2438,5 +2441,65 @@ mod cbor_decoder_security_tests {
         let depth = V5_MAX_CBOR_DEPTH as usize + 1;
         assert_nesting_limit(decode_cbor_exact(&nested_arrays(depth)));
         assert_nesting_limit(decode_cbor_exact(&nested_maps(depth)));
+    }
+
+    fn build_minimal_legacy_pack_bytes() -> Vec<u8> {
+        let meta = b"{\"version\":3,\"stats\":{\"docs\":1,\"blocks\":1,\"terms\":2,\"avgBlockLen\":2.0}}";
+        let lexicon = b"[[\"alpha\",1],[\"beta\",2]]";
+        let postings: Vec<u32> = vec![1, 1, 1, 0, 0, 2, 1, 2, 0, 0];
+        let blocks = b"[{\"text\":\"alpha beta\",\"heading\":\"H\",\"docId\":\"doc1\",\"namespace\":\"ns\",\"len\":2}]";
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+        out.extend_from_slice(meta);
+        out.extend_from_slice(&(lexicon.len() as u32).to_le_bytes());
+        out.extend_from_slice(lexicon);
+        out.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+        for posting in postings {
+            out.extend_from_slice(&posting.to_le_bytes());
+        }
+        out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+        out.extend_from_slice(blocks);
+        out
+    }
+
+    #[test]
+    fn decode_vqf_string_table_rejects_count_exceeding_remaining_bytes() {
+        // uvarint(1_000_000) = [0xc0, 0x84, 0x3d] with zero remaining bytes.
+        let crafted = [0xc0u8, 0x84, 0x3d];
+        let err = decode_vqf_string_table(&crafted, 1_000_000, 512 * 1024 * 1024)
+            .expect_err("truncated string table claiming 1_000_000 entries must fail");
+        assert!(
+            err.to_string().contains("VQF string table exceeds entry limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn decode_vqf_object_records_rejects_count_exceeding_remaining_bytes() {
+        // uvarint(1_000_000) = [0xc0, 0x84, 0x3d] with zero remaining bytes.
+        let crafted = [0xc0u8, 0x84, 0x3d];
+        let mut reader = VqfReader::new(&crafted);
+        let err = decode_vqf_object_records(&mut reader, &[], &[], &[], false, 1_000_000)
+            .expect_err("truncated object records claiming 1_000_000 entries must fail");
+        assert!(
+            err.to_string().contains("VQF object count exceeds limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn mount_pack_from_bytes_rejects_trailing_garbage_bytes() {
+        let valid = build_minimal_legacy_pack_bytes();
+        assert!(mount_pack_from_bytes(&valid).is_ok());
+
+        let mut with_trailing = valid;
+        with_trailing.extend_from_slice(&[0xde, 0xad]);
+        let err = mount_pack_from_bytes(&with_trailing)
+            .expect_err("pack with trailing bytes must fail closed");
+        assert!(
+            err.to_string().contains("trailing pack bytes"),
+            "unexpected error: {err}"
+        );
     }
 }
