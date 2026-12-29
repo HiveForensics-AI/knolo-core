@@ -35,7 +35,7 @@ knolo skill info acme/refund-policy
 
 `init` writes `SKILL.md` and an empty `knowledge/` directory. It refuses to replace an existing directory.
 
-`check` reads the skill directory and does not write into it. With an empty `knowledge/` directory, the text report prints `none` and `--json` returns `receiptId: null`. When `knowledge/` has files, `check` builds a V5 image, runs one search, and prints a receipt id. The search requires at least one hit. Pass `--query` when you want to require words other than the first words of the first file. `--json` prints the same report.
+`check` reads the skill directory and does not write into it. With an empty `knowledge/` directory, the text report prints `none` and `--json` returns `receiptId: null`. When `knowledge/` has files, `check` builds a V5 image, runs one search, and prints a receipt id. The search requires at least one hit. By default, `check` and `pack` use up to three words from the first file. They prefer longer words but can also search a file containing only short words such as `CI is up`. Pass `--query` to choose the search words yourself. `--json` prints the same report.
 
 `pack` writes a directory:
 
