@@ -318,6 +318,10 @@ knolo explain receipt.json --pack dist/knowledge.knolo
 knolo diff old.knolo new.knolo
 ```
 
+`knolo diff` compares document IDs. V4 packs also include generated source IDs
+such as `block-0` for documents built without explicit IDs. These appear in
+`addedSources` and `removedSources` when comparing packs.
+
 `knolo build` produces a V4 pack, so its natural-language query and receipt
 contract applies to that artifact. V5 images are verified Knowledge Images and
 use bounded EQL with roots-bound query results:

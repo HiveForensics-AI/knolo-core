@@ -437,6 +437,23 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('diff reports generated V4 source IDs in both directions', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-diff-sources-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const { buildPack } = await import('../../core/dist/index.js');
+  const before = await buildPack([{ text: 'alpha' }]);
+  const after = await buildPack([{ text: 'alpha' }, { text: 'beta' }]);
+  writeFileSync(path.join(cwd, 'a.knolo'), before);
+  writeFileSync(path.join(cwd, 'b.knolo'), after);
+
+  const forward = JSON.parse(runCli(['diff', 'a.knolo', 'b.knolo'], cwd));
+  const reverse = JSON.parse(runCli(['diff', 'b.knolo', 'a.knolo'], cwd));
+  assert.deepEqual(forward.addedSources, ['block-1']);
+  assert.deepEqual(forward.removedSources, []);
+  assert.deepEqual(reverse.removedSources, ['block-1']);
+  assert.deepEqual(reverse.addedSources, []);
+});
+
 test('build skips empty source files instead of failing', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
   runCli(['init'], cwd);
