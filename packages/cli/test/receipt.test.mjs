@@ -1343,3 +1343,46 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('cite rejects non-file bundle paths and invalid UTF-8 bytes before verification', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const imagePath = path.join(cwd, 'skills.v5');
+    await writeFile(imagePath, image.bytes);
+
+    await assert.rejects(
+      () =>
+        runReceiptCli(['cite', cwd, '--pack', imagePath], {
+          core,
+          cwd,
+          homeDir: home,
+          print: () => {},
+        }),
+      /Receipt bundle must be a regular file/
+    );
+
+    const badUtf8Bundle = path.join(cwd, 'bad-utf8.receipt.json');
+    await writeFile(
+      badUtf8Bundle,
+      Buffer.concat([
+        Buffer.from('{"note":"'),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('"}'),
+      ])
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(['cite', badUtf8Bundle, '--pack', imagePath], {
+          core,
+          cwd,
+          homeDir: home,
+          print: () => {},
+        }),
+      /Receipt bundle is not valid UTF-8/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
