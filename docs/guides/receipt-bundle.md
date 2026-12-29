@@ -71,6 +71,26 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+### Which terms did the search use?
+
+`match: "all"` applies to the terms that survived search parsing. For example,
+`sound 雨` can match a crow recording because the search drops the short word
+`雨`. Quoting it in `sound "雨"` keeps it as a phrase.
+
+```bash
+knolo receipt verify sounds.receipt.json --pack ./sounds.v5 --show-terms
+```
+
+After verification, `--show-terms` adds `textQuery` to the JSON report.
+Compare `textQuery.terms` in the two receipts. The first contains only
+`{"text":"sound","phrase":false}`. The second also contains
+`{"text":"雨","phrase":true}`. The mode and rank come from the replayed plan.
+An empty `terms` array means no terms survived. A plain EQL plan or an
+evidence receipt has no text query, so `textQuery` is `null`.
+
+Leave the flag off in shared logs. Terms can contain private text even after
+caller redaction. The default report stays unchanged.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
