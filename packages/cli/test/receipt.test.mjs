@@ -888,7 +888,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  imageId = 'skills'
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -903,7 +904,7 @@ function queryReceiptWithId(
     version: 'openclaw-knolo-query-v1',
     receiptId,
     createdAt: '2026-12-01T00:00:00.000Z',
-    imageId: 'skills',
+    imageId,
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
@@ -923,6 +924,204 @@ function queryReceiptWithId(
     ),
   };
 }
+
+test('batch export scans mounts once and uses the first ID before the first SHA match', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const current = imageWith('billing guide');
+    const archive = imageWith('billing handbook');
+    const receipts = [
+      queryReceiptWithId(current, 'qr_000000000000000000000001'),
+      queryReceiptWithId(current, 'qr_000000000000000000000002'),
+      queryReceiptWithId(
+        archive,
+        'qr_000000000000000000000003',
+        'FROM chunk SEARCH "handbook" LIMIT 5',
+        'legacy'
+      ),
+      queryReceiptWithId(
+        archive,
+        'qr_000000000000000000000004',
+        'FROM chunk SEARCH "billing" LIMIT 5',
+        'legacy'
+      ),
+    ];
+    const auditDir = path.join(cwd, 'audit');
+    const outDir = path.join(cwd, 'exported');
+    await mkdir(auditDir);
+    for (const receipt of receipts) {
+      await writeFile(
+        path.join(auditDir, `${receipt.receiptId}.json`),
+        JSON.stringify(receipt)
+      );
+    }
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    await writeFile(path.join(cwd, 'skills.v5'), current.bytes);
+    await writeFile(path.join(cwd, 'archive.v5'), archive.bytes);
+    const skills = {
+      id: 'skills',
+      sha256: sha256(current.bytes),
+      path: 'skills.v5',
+      policyPath: 'policy.json',
+    };
+    // The second 'skills' mount must still be indexed by its own SHA.
+    const older = { ...skills, sha256: sha256(archive.bytes), path: 'archive.v5' };
+    const mounts = [
+      { ...skills, id: 'mirror', path: 'offline.v5' },
+      skills,
+      older,
+      { ...older, id: 'backup', path: 'offline.v5' },
+    ];
+    const config = JSON.stringify({ auditDir, mounts });
+    await writeFile(path.join(cwd, 'knolo-mcp.json'), config);
+
+    // Count visits only on this parsed config, including scans that stop early.
+    const parse = JSON.parse;
+    const reads = { scans: 0, visits: 0 };
+    t.mock.method(JSON, 'parse', (text, reviver) => {
+      const value = parse(text, reviver);
+      if (text === config) {
+        value.mounts.forEach((mount, index) => {
+          Object.defineProperty(value.mounts, index, {
+            get() {
+              if (index === 0) reads.scans++;
+              reads.visits++;
+              return mount;
+            },
+          });
+        });
+      }
+      return value;
+    });
+    const manifest = await runReceiptCli(
+      ['export', '--all', '--config', 'knolo-mcp.json', '--out', 'exported'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+
+    const entries = [];
+    for (const receipt of receipts) {
+      const { receiptId, createdAt, imageId, byteSha256, stateRoot } = receipt;
+      const file = `${receiptId}.receipt.json`;
+      const bundle = {
+        version: 'knolo-receipt-bundle-v1',
+        type: receipt.version,
+        pack: { byteSha256, stateRoot },
+        principal: 'box:reader',
+        policy,
+        redacted: null,
+        receipt,
+      };
+      const expected = `${JSON.stringify(bundle, null, 2)}\n`;
+      assert.equal(await readFile(path.join(outDir, file), 'utf8'), expected);
+      entries.push({
+        receiptId,
+        file,
+        bundleSha256: `sha256-${sha256(expected)}`,
+        type: receipt.version,
+        createdAt,
+        imageId,
+        pack: bundle.pack,
+        principal: bundle.principal,
+        redactedCaller: false,
+      });
+    }
+    const expectedManifest = {
+      version: 'knolo-receipt-export-manifest-v1',
+      auditDir,
+      redactedCaller: false,
+      exportedCount: receipts.length,
+      skippedCount: 0,
+      entries,
+      skipped: [],
+    };
+    assert.deepEqual(manifest, expectedManifest);
+    assert.equal(
+      await readFile(path.join(outDir, 'manifest.json'), 'utf8'),
+      `${JSON.stringify(expectedManifest, null, 2)}\n`
+    );
+    assert.deepEqual(reads, { scans: 1, visits: mounts.length });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export refuses unreadable mounts before writing any output', async (t) => {
+  const { cwd, home, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.stringify({ auditDir: 'audit', mounts: [] });
+  await writeFile(path.join(cwd, 'knolo-mcp.json'), config);
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  const parse = JSON.parse;
+  t.mock.method(JSON, 'parse', (text, reviver) => {
+    const value = parse(text, reviver);
+    if (text === config) value.mounts = proxy;
+    return value;
+  });
+
+  await assert.rejects(
+    run([
+      'export',
+      '--all',
+      '--config',
+      'knolo-mcp.json',
+      '--policy',
+      'policy.json',
+      '--out',
+      'exported',
+    ]),
+    { message: 'Cannot read mounts from knolo-mcp.json. Nothing was written.' }
+  );
+  await assert.rejects(access(path.join(cwd, 'exported')), { code: 'ENOENT' });
+});
+
+test('batch export ignores falsy mounts but matches missing keys and preserves policy errors', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const receiptId = exportArgs[1];
+    const receiptPath = path.join(cwd, 'audit', `${receiptId}.json`);
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    const mounts = [
+      null,
+      false,
+      0,
+      '',
+      { sha256: receipt.byteSha256, policyPath: 'policy.json' },
+      { id: 'archive', policyPath: 'policy.json' },
+      { id: 'skills' },
+      { id: '' },
+    ];
+    await writeFile(
+      path.join(cwd, 'knolo-mcp.json'),
+      JSON.stringify({ auditDir: 'audit', mounts })
+    );
+    const batch = (out) =>
+      run(['export', '--all', '--config', 'knolo-mcp.json', '--out', out]);
+    // A matching ID without a policy must not fall through to a usable SHA.
+    for (const imageId of ['skills', '']) {
+      await writeFile(receiptPath, JSON.stringify({ ...receipt, imageId }));
+      await assert.rejects(batch('failed'), {
+        message:
+          'Pass --policy or a config mount with policyPath. Nothing was written.',
+      });
+      await assert.rejects(access(path.join(cwd, 'failed')), { code: 'ENOENT' });
+    }
+
+    for (const record of [
+      { ...receipt, imageId: undefined, byteSha256: '0'.repeat(64) },
+      { ...receipt, imageId: 'legacy', byteSha256: undefined },
+    ]) {
+      await writeFile(receiptPath, JSON.stringify(record));
+      const result = await batch(record.imageId ?? 'missing-id');
+      assert.equal(result.exportedCount, 1);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
