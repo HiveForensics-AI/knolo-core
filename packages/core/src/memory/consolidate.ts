@@ -221,12 +221,12 @@ function normalizeNamespacePrefix(value?: unknown): string {
 
 function normalizeKindFilters(kind?: unknown): string[] {
   const values = normalizeStringList(kind, 'kind');
-  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort(compareCodeUnits);
 }
 
 function normalizeNamespaceFilters(value?: unknown): string[] {
   const values = normalizeStringList(value, 'namespace');
-  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort(compareCodeUnits);
 }
 
 function normalizeKind(kind: string): string {
