@@ -72,6 +72,58 @@ test('V5 sync summaries verify roots and stores expose read-only sync plans', ()
   assert.equal(store.fastForward(child).stateRoot, child.stateRoot);
 });
 
+test('V5 fast-forward detaches the snapshot retained by the persistence callback', () => {
+  const base = imageWith('base', 'original');
+  const child = imageWith('child', 'addition', base);
+  const store = new KnowledgeImageStoreV5(base);
+  let saved;
+  const adopted = store.fastForward(
+    Buffer.from(child.bytes),
+    undefined,
+    undefined,
+    (image) => {
+      saved = image;
+    }
+  );
+  assert.equal(saved.stateRoot, child.stateRoot);
+  saved.bytes.fill(0);
+  assert.equal(store.snapshot().stateRoot, child.stateRoot);
+  assert.equal(adopted.bytes[0], child.bytes[0]);
+});
+
+test('V5 merge can transfer the persistence snapshot without detaching the store', () => {
+  const base = imageWith('base', 'original');
+  const local = imageWith('local', 'left', base);
+  const remote = imageWith('remote', 'right', base);
+  const store = new KnowledgeImageStoreV5(local);
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  const resolution = {
+    decisions: plan.conflicts.map(({ kind, key }) => ({
+      kind,
+      key,
+      choice: 'local',
+    })),
+  };
+  let written;
+  const merged = store.merge(
+    remote,
+    base,
+    { plan, resolution, authorize: () => true },
+    undefined,
+    undefined,
+    undefined,
+    ({ bytes }) => {
+      written = structuredClone(bytes, { transfer: [bytes.buffer] });
+    }
+  );
+  assert.deepEqual(merged.commit.parents, [
+    local.commitDigest,
+    remote.commitDigest,
+  ]);
+  assert.deepEqual(written, merged.bytes);
+  assert.deepEqual(store.snapshot(), merged);
+});
+
 test('V5 divergent merge planning is deterministic and identifies target conflicts', () => {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const localBytes = new TextEncoder().encode('local');
