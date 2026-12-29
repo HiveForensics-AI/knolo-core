@@ -3520,3 +3520,69 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('loadBoxConfig rejects unknown top-level keys, names malformed JSON, and trims paths', async () => {
+  const home = await tempHome();
+  try {
+    // A typo such as "outpt" must not silently fall back to the default
+    // output directory while the build reports success.
+    const typoConfig = path.join(home, 'typo.json');
+    await writeFile(
+      typoConfig,
+      JSON.stringify({ outpt: './my-out', scopes: { files: { roots: [] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(typoConfig, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /Unknown box config key "outpt"/u.test(error.message)
+    );
+
+    // Every key the loader reads, including the ones `init --merge`
+    // preserves without writing (sessionId), stays accepted.
+    const fullConfig = path.join(home, 'full.json');
+    await writeFile(
+      fullConfig,
+      JSON.stringify({
+        output: './out',
+        grokHome: './grok',
+        agents: ['box', 'publisher'],
+        scopes: { files: { roots: ['./notes'] } },
+        agentId: 'publisher',
+        sessionId: 'session-1',
+        autoRebuild: true,
+      })
+    );
+    const loaded = await loadBoxConfig(fullConfig, {}, home);
+    assert.equal(loaded.output, path.join(home, 'out'));
+    assert.equal(loaded.sessionId, 'session-1');
+    assert.equal(loaded.autoRebuild, true);
+
+    const malformedConfig = path.join(home, 'malformed.json');
+    await writeFile(malformedConfig, '{not json');
+    await assert.rejects(
+      () => loadBoxConfig(malformedConfig, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /is not valid JSON/u.test(error.message)
+    );
+
+    const spacedConfig = path.join(home, 'spaced.json');
+    await writeFile(
+      spacedConfig,
+      JSON.stringify({
+        output: '  ./spaced-out  ',
+        grokHome: '  ./spaced-grok  ',
+        scopes: { files: { roots: ['  ./notes  '] } },
+      })
+    );
+    const spaced = await loadBoxConfig(spacedConfig, {}, home);
+    assert.equal(spaced.output, path.join(home, 'spaced-out'));
+    assert.equal(spaced.grokHome, path.join(home, 'spaced-grok'));
+    assert.deepEqual(spaced.scopes.files.roots, [path.join(home, 'notes')]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
