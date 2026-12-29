@@ -85,6 +85,10 @@ export class KnowledgeImageStoreV5 {
       views: transaction.objects.length === 0 ? this.current.commit.views : undefined,
       objects: transaction.objects,
       actor: transaction.actor,
+      commitOverrides: {
+        schemaRoot: this.current.commit.schemaRoot,
+        runtimeContract: this.current.commit.runtimeContract,
+      },
     });
     persist?.(next);
     this.current = next;
