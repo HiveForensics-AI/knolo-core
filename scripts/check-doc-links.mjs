@@ -17,9 +17,14 @@ const ignoredDirectories = new Set([
   'target',
 ]);
 
+const namesByDirectory = new Map();
+
 function collectMarkdownFiles(directory) {
   const files = [];
+  const names = new Set();
+  namesByDirectory.set(directory.normalize('NFC'), names);
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    names.add(entry.name.normalize('NFC'));
     if (entry.isDirectory() && ignoredDirectories.has(entry.name)) continue;
     const relativeDirectory = path.relative(
       root,
@@ -37,6 +42,22 @@ function collectMarkdownFiles(directory) {
       files.push(fullPath);
   }
   return files;
+}
+
+// Reuse the directory walk: existsSync alone accepts wrong-case links on
+// case-insensitive volumes, even though those links can break on Linux.
+function mismatchedComponent(target) {
+  let directory = root.normalize('NFC');
+  for (const part of path.relative(root, target).split(path.sep)) {
+    const names = namesByDirectory.get(directory);
+    if (!names) break;
+    const name = part.normalize('NFC');
+    if (!names.has(name)) {
+      const folded = name.toLowerCase();
+      return [...names].find((entry) => entry.toLowerCase() === folded);
+    }
+    directory = path.join(directory, name);
+  }
 }
 
 function headingSlugs(markdown) {
@@ -92,6 +113,13 @@ for (const filename of markdownFiles) {
       ? path.resolve(path.dirname(filename), targetPath)
       : filename;
 
+    const spelling = targetPath && mismatchedComponent(resolved);
+    if (spelling) {
+      failures.push(
+        `${sourceRelative}: path case mismatch ${rawTarget} (on disk: ${spelling})`
+      );
+      continue;
+    }
     if (!existsSync(resolved)) {
       failures.push(`${sourceRelative}: missing target ${rawTarget}`);
       continue;
