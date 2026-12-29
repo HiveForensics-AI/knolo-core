@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fsPromises, {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -191,6 +198,72 @@ for (const kind of ['query', 'evidence']) {
     });
   }
 }
+
+test('queued searches keep their audit directory and limits across a reload', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-search-reload-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith('Public tram timetable');
+  const mount = {
+    id: 'north',
+    path: path.join(root, 'tram.v5'),
+    sha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    policyPath: path.join(root, 'policy.json'),
+    agents: ['mcp'],
+    principal: 'box:reader',
+  };
+  await writeFile(mount.path, image.bytes);
+  await writeFile(mount.policyPath, JSON.stringify(policy));
+  const original = {
+    auditDir: path.join(root, 'original'),
+    mounts: [mount, { ...mount, id: 'south' }],
+  };
+  const next = {
+    auditDir: path.join(root, 'next'),
+    mounts: [mount],
+    maxAuditRecords: 1,
+  };
+  const service = await KnoloOpenClawService.create(original);
+  const caller = { agentId: 'mcp' };
+  const rename = fsPromises.rename;
+  let reloaded = false;
+  try {
+    fsPromises.rename = async (from, to) => {
+      await rename(from, to);
+      if (!reloaded && path.dirname(to) === original.auditDir) {
+        reloaded = true;
+        await service.reload(next);
+      }
+    };
+    syncBuiltinESMExports();
+    const searches = await Promise.all([
+      service.search({ query: 'tram' }, caller),
+      service.search({ query: 'timetable' }, caller),
+    ]);
+    assert.equal(reloaded, true);
+    for (const result of searches) {
+      assert.deepEqual(
+        result.receipts.map((r) => r.imageId),
+        ['north', 'south']
+      );
+    }
+    const receipts = searches.flatMap((result) => result.receipts);
+    assert.deepEqual(
+      (await readdir(original.auditDir)).sort(),
+      receipts.map((r) => `${r.receiptId}.json`).sort()
+    );
+    const reader = await KnoloOpenClawService.create(original);
+    for (const { receiptId } of receipts) await reader.verifyReceipt(receiptId);
+    const later = await service.search({ query: 'timetable' }, caller);
+    assert.equal(later.receipts.length, 1);
+    assert.deepEqual(await readdir(next.auditDir), [
+      `${later.receipts[0].receiptId}.json`,
+    ]);
+  } finally {
+    fsPromises.rename = rename;
+    syncBuiltinESMExports();
+  }
+});
 
 test('citeReceiptBundle returns the core report and a pinned answer', () => {
   const image = imageWith('billing note and shipping note');
