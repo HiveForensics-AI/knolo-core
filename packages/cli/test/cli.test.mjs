@@ -3210,6 +3210,57 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+test('direct mode accepts one YAML agent document with optional markers', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agent-markers-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
+  );
+  const file = path.join(cwd, 'agents', 'support.yaml');
+  const body = [
+    'id: support',
+    'version: 1',
+    'retrievalDefaults:',
+    '  namespace:',
+    '    - mobile',
+    'systemPrompt:',
+    '  format: markdown',
+    '  template: |-',
+    '    First',
+    '    ---',
+    '    ...',
+    '    Last',
+  ];
+  const core = await import('../../core/dist/index.js');
+  for (const [start, end] of [
+    ['---', ''],
+    ['', '...'],
+    ['--- # start', '... # end'],
+  ]) {
+    writeFileSync(file, ['', start, ...body, end, ''].join('\r\n'));
+    const output = 'support.knolo';
+    runCli(['docs.json', output, '--agents', './agents'], cwd);
+    const pack = await core.mountPack({
+      src: Uint8Array.from(readFileSync(path.join(cwd, output))),
+    });
+    const agent = core.getAgent(pack, 'support');
+    assert.equal(agent.systemPrompt.template, 'First\n---\n...\nLast');
+    assert.deepEqual(agent.retrievalDefaults.namespace, ['mobile']);
+  }
+
+  // Dropping every marker would silently merge these distinct definitions.
+  for (const boundary of ['---', '...']) {
+    writeFileSync(file, [...body, boundary, 'id: other'].join('\n'));
+    assert.throws(
+      () => runCli(['docs.json', 'bad.knolo', '--agents', './agents'], cwd),
+      /one YAML document per agent file/
+    );
+    assert.equal(existsSync(path.join(cwd, 'bad.knolo')), false);
+  }
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
