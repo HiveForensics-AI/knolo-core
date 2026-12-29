@@ -673,8 +673,16 @@ function requireHttpsBase(value: string, message: string): string {
   } catch {
     throw new Error(message);
   }
-  if (parsed.protocol !== 'https:') throw new Error(message);
-  return value.replace(/\/$/, '');
+  if (
+    parsed.protocol !== 'https:' ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    value.includes('?') ||
+    value.includes('#')
+  )
+    throw new Error(message);
+  return value.replace(/\/+$/, '');
 }
 
 function httpFailure(status: number, body: Uint8Array): Error {

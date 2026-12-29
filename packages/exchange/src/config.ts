@@ -134,7 +134,7 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
     peers[name] = {
       principal,
       keyId: asPrincipal(peer.keyId, `peers.${name}.keyId`),
-      url: url.replace(/\/$/, ''),
+      url: url.replace(/\/+$/, ''),
     };
   }
   return peers;
@@ -201,7 +201,7 @@ function isValidHttpsUrl(value: string): boolean {
     parsed.hostname.length > 0 &&
     parsed.username.length === 0 &&
     parsed.password.length === 0 &&
-    parsed.search.length === 0 &&
-    parsed.hash.length === 0
+    !value.includes('?') &&
+    !value.includes('#')
   );
 }
