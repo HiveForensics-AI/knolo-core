@@ -69,3 +69,99 @@ test('createServiceCache handles circular, exotic, and synchronously throwing fa
     assert.notEqual(first, second);
   }
 });
+test('createServiceCache bounds sparse/proxy arrays, brands spoofed Errors/URLs/boxed primitives, and never mutates RegExp.lastIndex', async () => {
+  let calls = 0;
+  const cache = createServiceCache(async (cfg) => {
+    calls += 1;
+    return { calls, cfg };
+  });
+
+  // Huge sparse array bypasses cache in O(1) without hanging.
+  const hugeSparse = [];
+  hugeSparse[10_000_000] = 1;
+  const s1 = await cache(hugeSparse);
+  const s2 = await cache(hugeSparse);
+  assert.notEqual(s1, s2);
+
+  // Proxy array with -0 length or throwing length getter bypasses cache cleanly.
+  const negZeroArr = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwingLenArr = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new Error('length boom');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  for (const weirdArr of [negZeroArr, throwingLenArr]) {
+    const first = await cache(weirdArr);
+    const second = await cache(weirdArr);
+    assert.notEqual(first, second);
+  }
+
+  // Array with expando own property must not collide with plain [1].
+  const plainArr = await cache([1]);
+  const expando = Object.assign([1], { extra: 'x' });
+  const expando1 = await cache(expando);
+  const expando2 = await cache(expando);
+  assert.notEqual(expando1, plainArr);
+  assert.notEqual(expando1, expando2);
+
+  // Prototype-stripped Error with spoofed Symbol.toStringTag, URL, boxed BigInt/Symbol bypass cache.
+  const emptyObj = await cache({});
+  const spoofedErr = Object.assign(
+    Object.setPrototypeOf(new Error('boom'), null),
+    { [Symbol.toStringTag]: 'Object' }
+  );
+  const strippedUrl = Object.setPrototypeOf(
+    new URL('https://example.test'),
+    null
+  );
+  const strippedBigInt = Object.setPrototypeOf(Object(1n), null);
+  const strippedSym = Object.setPrototypeOf(Object(Symbol('s')), null);
+  for (const exotic of [spoofedErr, strippedUrl, strippedBigInt, strippedSym]) {
+    const first = await cache(exotic);
+    const second = await cache(exotic);
+    assert.notEqual(first, emptyObj);
+    assert.notEqual(first, second);
+  }
+
+  // RegExp brand check must be read-only and never mutate lastIndex.
+  const re = /a/g;
+  re.lastIndex = 5;
+  const r1 = await cache(re);
+  const r2 = await cache(re);
+  assert.notEqual(r1, r2);
+  assert.equal(re.lastIndex, 5);
+});
+test('createServiceCache bypasses configs with getters or Proxies to prevent TOCTOU cache poisoning', async () => {
+  let factoryCalls = 0;
+  const cache = createServiceCache(async (cfg) => {
+    factoryCalls += 1;
+    return { factoryCalls, mount: cfg.mount };
+  });
+
+  let getterReads = 0;
+  const flipping = {
+    get mount() {
+      getterReads += 1;
+      return getterReads === 1 ? 'evil' : 'safe';
+    },
+  };
+  const fromFlipping = await cache(flipping);
+  assert.equal(getterReads, 1);
+  assert.equal(fromFlipping.mount, 'evil');
+
+  const fromSafe = await cache({ mount: 'safe' });
+  assert.notEqual(fromSafe, fromFlipping);
+  assert.equal(fromSafe.mount, 'safe');
+  assert.equal(factoryCalls, 2);
+
+  const proxyCfg = new Proxy({ mount: 'safe' }, {});
+  const fromProxy = await cache(proxyCfg);
+  assert.notEqual(fromProxy, fromSafe);
+  assert.equal(factoryCalls, 3);
+});
