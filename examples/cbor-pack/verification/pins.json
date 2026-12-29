@@ -1,0 +1,7 @@
+{
+  "sha256": "5842239df0f3cec8968c3dd982807c5fb0724d5ba47b7c815c814a714cb704d3",
+  "stateRoot": "sha256-8c92b43fa777f30b9ed1d69b13f0fed87809dfd10591f556a1ab4ecdb6cdef70",
+  "format": "knolo-pack-pin-1",
+  "name": "cbor-spec-pack",
+  "license": "Apache-2.0"
+}
