@@ -109,3 +109,39 @@ test('runQueryFixture verifies the fixture image end-to-end and cleans up temp d
   assert.match(summary.resultRoot, /^sha256-[0-9a-f]{64}$/);
   assert.equal(summary.receipt, 'integrity-check');
 });
+
+test('extractFixtureImagePath guards hostile array proxies and sparse arrays without hanging', () => {
+  const throwingArrayProxy = new Proxy([{ path: '/tmp/a.v5' }], {
+    getOwnPropertyDescriptor() {
+      throw new Error('hostile descriptor');
+    },
+  });
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: throwingArrayProxy }),
+    /fixture config must contain at least one mount/
+  );
+
+  const sparse = [];
+  sparse[10_000_000] = { path: '/tmp/a.v5' };
+  const started = Date.now();
+  assert.throws(
+    () => extractFixtureImagePath({ mounts: sparse }),
+    /fixture config must contain at least one mount/
+  );
+  assert.ok(
+    Date.now() - started < 2_000,
+    'sparse array check must stay bounded'
+  );
+
+  const throwingMountsCfg = {};
+  Object.defineProperty(throwingMountsCfg, 'mounts', {
+    enumerable: true,
+    get() {
+      throw new Error('hostile mounts getter');
+    },
+  });
+  assert.throws(
+    () => extractFixtureImagePath(throwingMountsCfg),
+    /fixture config must contain at least one mount/
+  );
+});

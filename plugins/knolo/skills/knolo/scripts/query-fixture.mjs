@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { types } from 'node:util';
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -15,8 +16,6 @@ const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
-const ERROR_IS_ERROR =
-  typeof Error.isError === 'function' ? Error.isError : undefined;
 const WEAKREF_DEREF =
   typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_REGISTRY_UNREGISTER =
@@ -24,18 +23,11 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 const FINALIZATION_SENTINEL = {};
-const PROMISE_THEN = Promise.prototype.then;
-const NOOP = () => {};
-
-function safeIsArray(value) {
-  try {
-    return ARRAY_IS_ARRAY(value);
-  } catch {
-    return false;
-  }
-}
 
 function hasExoticBuiltinBrand(value) {
+  if (types.isNativeError(value) || types.isPromise(value)) {
+    return true;
+  }
   if (WEAKREF_DEREF) {
     try {
       REFLECT_APPLY(WEAKREF_DEREF, value, []);
@@ -54,12 +46,6 @@ function hasExoticBuiltinBrand(value) {
       // Not a FinalizationRegistry.
     }
   }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    // Not a Promise.
-  }
   return false;
 }
 
@@ -69,7 +55,6 @@ function isPlainRecord(value) {
   }
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
-    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     if (hasExoticBuiltinBrand(value)) return false;
     const proto = Object.getPrototypeOf(value);
@@ -85,33 +70,27 @@ function rejectOwnProto(value, seen = new Set()) {
   if (typeof value !== 'object' || value === null) return;
   if (seen.has(value)) throw new Error('circular JSON structure');
   seen.add(value);
-  let isArr = false;
+  let hasProto = false;
+  let keys;
   try {
-    isArr = ARRAY_IS_ARRAY(value);
+    hasProto = HAS_OWN(value, '__proto__');
+    if (!hasProto) keys = Object.keys(value);
   } catch {
     seen.delete(value);
     return;
   }
-  if (isArr) {
-    for (let i = 0; i < value.length; i += 1) {
-      if (HAS_OWN(value, i)) rejectOwnProto(value[i], seen);
-    }
-  } else {
-    let hasProto = false;
-    let keys;
+  if (hasProto) {
+    seen.delete(value);
+    throw new Error('JSON must not contain own __proto__ key');
+  }
+  for (const key of keys) {
+    let child;
     try {
-      hasProto = HAS_OWN(value, '__proto__');
-      if (!hasProto) keys = Object.keys(value);
+      child = value[key];
     } catch {
-      seen.delete(value);
-      return;
+      continue;
     }
-    if (hasProto) {
-      throw new Error('JSON must not contain own __proto__ key');
-    }
-    for (const key of keys) {
-      rejectOwnProto(value[key], seen);
-    }
+    rejectOwnProto(child, seen);
   }
   seen.delete(value);
 }
@@ -156,15 +135,34 @@ export function extractFixtureImagePath(config) {
     throw new Error('fixture config must be a plain object');
   }
   rejectOwnProto(config);
-  const mounts = HAS_OWN(config, 'mounts') ? config.mounts : undefined;
-  if (!safeIsArray(mounts) || mounts.length === 0 || !HAS_OWN(mounts, 0)) {
+  let mounts;
+  try {
+    mounts = HAS_OWN(config, 'mounts') ? config.mounts : undefined;
+  } catch {
+    mounts = undefined;
+  }
+  let first;
+  let hasFirst = false;
+  try {
+    if (ARRAY_IS_ARRAY(mounts) && mounts.length > 0 && HAS_OWN(mounts, 0)) {
+      first = mounts[0];
+      hasFirst = true;
+    }
+  } catch {
+    hasFirst = false;
+  }
+  if (!hasFirst) {
     throw new Error('fixture config must contain at least one mount');
   }
-  const first = mounts[0];
   if (!isPlainRecord(first)) {
     throw new Error('fixture config mount[0] must be a plain object');
   }
-  const imagePath = HAS_OWN(first, 'path') ? first.path : undefined;
+  let imagePath;
+  try {
+    imagePath = HAS_OWN(first, 'path') ? first.path : undefined;
+  } catch {
+    imagePath = undefined;
+  }
   if (
     typeof imagePath !== 'string' ||
     !imagePath.trim() ||
