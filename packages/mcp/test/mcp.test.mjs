@@ -1046,6 +1046,108 @@ test('oversized plans and a blocked audit directory return no result', async () 
   }
 });
 
+test('a reloaded config updates service limits and retention', async () => {
+  const { config, root } = await fixture();
+  const { client, configPath, service } = await serveFile(config, root);
+  const update = async (offset) => {
+    await writeFile(configPath, `${JSON.stringify(config)}\n`);
+    await stampFile(configPath, offset);
+  };
+  try {
+    const initial = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(initial.isError, true, textOf(initial));
+
+    config.maxQueryBytes = 8;
+    await update(5_000);
+    const tooLong = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.equal(tooLong.isError, true);
+    assert.match(
+      textOf(tooLong),
+      /^QUERY_INVALID: query exceeds 8 UTF-8 bytes\./
+    );
+
+    config.maxQueryBytes = 1024;
+    config.maxExcerptBytes = 4;
+    await update(10_000);
+    const shortExcerpt = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(shortExcerpt.isError, true, textOf(shortExcerpt));
+    assert.ok(shortExcerpt.structuredContent.hits[0].excerpt.length <= 4);
+    await service.verifyReceipt(
+      shortExcerpt.structuredContent.hits[0].receiptId
+    );
+
+    config.maxAuditBytes = 16;
+    await update(15_000);
+    const deniedByBudget = await call(client, 'knolo_search', {
+      query: 'refunds',
+    });
+    assert.equal(deniedByBudget.isError, true);
+    assert.match(textOf(deniedByBudget), /^AUDIT_UNAVAILABLE: /);
+    assert.equal(deniedByBudget.structuredContent, undefined);
+
+    config.maxAuditBytes = 1_000_000;
+    config.maxAuditRecords = 1;
+    await update(20_000);
+    const retainedFirst = await call(client, 'knolo_search', {
+      query: 'refunds',
+    });
+    const retainedSecond = await call(client, 'knolo_search', {
+      query: 'monthly plans',
+    });
+    assert.notEqual(retainedFirst.isError, true, textOf(retainedFirst));
+    assert.notEqual(retainedSecond.isError, true, textOf(retainedSecond));
+    const receipts = (await readdir(config.auditDir)).filter((name) =>
+      name.startsWith('qr_')
+    );
+    assert.equal(receipts.length, 1);
+    assert.ok(
+      receipts.includes(
+        `${retainedSecond.structuredContent.receipts[0].receiptId}.json`
+      )
+    );
+
+    config.maxImageBytes = 1;
+    await update(25_000);
+    const tooLarge = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.equal(tooLarge.isError, true);
+    assert.match(textOf(tooLarge), /^IMAGE_UNAVAILABLE: /);
+
+    config.maxImageBytes = 50_000_000;
+    config.auditDir = path.join(root, 'alternate-audit');
+    const grokHome = path.join(root, 'grok');
+    const sources = path.join(grokHome, 'files');
+    await mkdir(sources, { recursive: true });
+    await writeFile(
+      path.join(sources, 'notes.md'),
+      'Public note for freshness.\n'
+    );
+    config.grokHome = grokHome;
+    config.mounts[0].id = 'files';
+    config.mounts[0].builtAt = '2026-11-09T00:00:00.000Z';
+    config.mounts[0].sourceDigest = 'a'.repeat(64);
+    config.mounts[0].sourceRoots = [sources];
+    await update(30_000);
+    const recovered = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.notEqual(recovered.isError, true, textOf(recovered));
+    assert.equal((await readdir(config.auditDir)).length, 1);
+    const reloadedStatus = await call(client, 'knolo_status', {});
+    assert.equal(
+      reloadedStatus.structuredContent.mounts[0].builtAt,
+      config.mounts[0].builtAt,
+      JSON.stringify(reloadedStatus.structuredContent)
+    );
+    assert.equal(reloadedStatus.structuredContent.mounts[0].stale, true);
+  } finally {
+    await client.close();
+  }
+});
+
 test('a rebuilt image that matches its new pin is served on the next call', async () => {
   const { config, root, imagePath } = await fixture({ maxHits: 1 });
   const { client, configPath } = await serveFile(config, root);

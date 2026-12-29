@@ -58,8 +58,10 @@ even when its image file is still on disk. A mismatch on an image, policy file,
 or KAR graph returns `IMAGE_INVALID`, does not serve the previous image on that
 call, and leaves the previously loaded mounts intact if the config rolls back.
 A config file that cannot be read fails that call. `agentId`, `sessionId`, and
-`maxHits` stay at the values from process start. KAR graphs are authorized with
-that same startup `agentId`.
+`maxHits` stay at the values from process start. Mounts, `grokHome`, `auditDir`,
+`maxImageBytes`, `maxExcerptBytes`, `maxQueryBytes`, `maxAuditRecords`, and
+`maxAuditBytes` use each accepted config reload. KAR graphs are authorized with
+the startup `agentId`.
 
 An optional top-level `autoRebuild` object, `{ "command", "args" }`, runs a
 local command without a shell before `knolo_search` and `knolo_status`. A run
