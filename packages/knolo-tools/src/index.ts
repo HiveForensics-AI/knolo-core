@@ -357,6 +357,7 @@ type NormalizedConfig = Required<
 export const DEFAULT_MAX_IMAGE_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_MAX_HITS = 8;
 export const DEFAULT_MAX_EXCERPT_BYTES = 1600;
+export const MAX_MAX_EXCERPT_BYTES = 64 * 1024;
 export const DEFAULT_MAX_QUERY_BYTES = 4096;
 export const DEFAULT_MAX_AUDIT_RECORDS = 10_000;
 export const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024 * 1024;
@@ -792,6 +793,7 @@ export class KnoloOpenClawService {
         'Knolo receipt returned entries are invalid.'
       );
     }
+    const returnedIds = new Set<string>();
     for (const entry of receipt.returned) {
       if (
         !entry ||
@@ -805,6 +807,21 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
+      // Search returns each allowed object at most once, with a non-empty
+      // excerpt no wider than the largest maxExcerptBytes any config
+      // allows. The current limit is not used here: it may have tightened
+      // since the receipt was written.
+      if (
+        returnedIds.has(entry.objectId) ||
+        entry.end <= entry.start ||
+        entry.end - entry.start > MAX_MAX_EXCERPT_BYTES
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt contains an invalid evidence range.'
+        );
+      }
+      returnedIds.add(entry.objectId);
       if (
         !authorization.allowedHits.some(
           (hit) => hit.objectId === entry.objectId
@@ -1347,7 +1364,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
     maxExcerptBytes: positiveInteger(
       config.maxExcerptBytes,
       DEFAULT_MAX_EXCERPT_BYTES,
-      64 * 1024,
+      MAX_MAX_EXCERPT_BYTES,
       'maxExcerptBytes'
     ),
     maxQueryBytes: positiveInteger(
