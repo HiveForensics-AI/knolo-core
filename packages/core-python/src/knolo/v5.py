@@ -31,6 +31,7 @@ _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
+_ABSENT = object()
 
 
 def mount_knowledge_image_v5(
@@ -371,7 +372,9 @@ def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    # A key the object does not have is missing, not null: it never matches,
+    # never joins, and sorts after every scalar, as in @knolo/core.
+    return obj.meta.get(field[5:], _ABSENT)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
