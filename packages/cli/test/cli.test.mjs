@@ -2789,6 +2789,42 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(explained.contract, 'v5-knowledge-image');
 });
 
+test('v5 query rejects diagnostics-only artifact flags', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-flags-'));
+  try {
+    const fixture = readFileSync(
+      '../../conformance/v5/knowledge-image-v5.fixture.base64',
+      'utf8'
+    );
+    writeFileSync(path.join(cwd, 'knowledge.v5'), Buffer.from(fixture, 'base64'));
+
+    for (const flag of ['--index', '--history', '--run', '--replay']) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          cliPath,
+          'v5',
+          'query',
+          'knowledge.v5',
+          'FROM metadata',
+          flag,
+          'missing.artifact',
+        ],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, 1, flag);
+      assert.equal(result.stdout, '', flag);
+      assert.ok(
+        result.stderr.includes(`v5 query does not take ${flag}`),
+        result.stderr
+      );
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
   const core = await import(
