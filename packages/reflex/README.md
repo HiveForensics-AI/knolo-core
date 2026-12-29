@@ -110,6 +110,11 @@ npm run benchmark:reflex:check -- \
   /tmp/knolo-reflex-gemma4-e2b-benchmark.json
 ```
 
+Relative report paths and `REFLEX_TASKS_FILE` are resolved from the directory
+where you invoked npm. From the repository root, you can pass the same relative
+path to both commands, for example `--dry-run ./plan.json` to the local benchmark
+and `./plan.json` to the checker.
+
 The harness records plain, full-Reflex, and MRS-Reflex variants, assigns a
 deterministic 60/20/20 calibration/development/test split, and commits task,
 split, behavior, selection-policy, frontier, and run-plan digests. Use
