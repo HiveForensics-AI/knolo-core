@@ -1926,14 +1926,23 @@ function invarianceOf(certificate: unknown): string | null {
 
 function kiteFailure(error: unknown): { code: string; message: string } | null {
   if (!error || typeof error !== 'object') return null;
-  const record = error as { name?: unknown; code?: unknown; message?: unknown };
-  if (record.name !== 'KiteError' || typeof record.code !== 'string') {
+  try {
+    const record = error as {
+      name?: unknown;
+      code?: unknown;
+      message?: unknown;
+    };
+    if (record.name !== 'KiteError' || typeof record.code !== 'string') {
+      return null;
+    }
+    return {
+      code: record.code,
+      message:
+        typeof record.message === 'string' ? record.message : record.code,
+    };
+  } catch {
     return null;
   }
-  return {
-    code: record.code,
-    message: typeof record.message === 'string' ? record.message : record.code,
-  };
 }
 
 function assertKiteJsonSize(name: string, value: unknown): void {
@@ -2021,16 +2030,68 @@ function stableJson(value: unknown): string {
   return JSON.stringify(canonicalizeJson(value));
 }
 
-function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
-  if (value && typeof value === 'object') {
-    const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) {
-      if (source[key] !== undefined)
-        sorted[key] = canonicalizeJson(source[key]);
+const MAX_CANONICAL_JSON_DEPTH = 64;
+
+function canonicalizeJson(
+  value: unknown,
+  seen = new Set<object>(),
+  depth = 0
+): unknown {
+  if (depth > MAX_CANONICAL_JSON_DEPTH) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Evidence receipt payload exceeds maximum nesting depth.'
+    );
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Evidence receipt payload contains a non-canonical number.'
+      );
     }
-    return sorted;
+    return value;
+  }
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Evidence receipt payload contains a circular reference.'
+      );
+    }
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        const out: unknown[] = new Array(value.length);
+        for (let i = 0; i < value.length; i += 1) {
+          if (!Object.prototype.hasOwnProperty.call(value, i)) {
+            throw new KnoloPluginError(
+              'QUERY_INVALID',
+              'Evidence receipt payload must not contain sparse arrays.'
+            );
+          }
+          out[i] = canonicalizeJson(value[i], seen, depth + 1);
+        }
+        return out;
+      }
+      const source = value as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(source, '__proto__')) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'Evidence receipt payload must not contain an own __proto__ key.'
+        );
+      }
+      const sorted: Record<string, unknown> = Object.create(null);
+      for (const key of Object.keys(source).sort()) {
+        const child = source[key];
+        if (child !== undefined) {
+          sorted[key] = canonicalizeJson(child, seen, depth + 1);
+        }
+      }
+      return sorted;
+    } finally {
+      seen.delete(value);
+    }
   }
   return value;
 }
@@ -2071,7 +2132,12 @@ function authorizeChunkQuery(
 }
 
 function safeErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'unknown error';
+  if (!(error instanceof Error)) return 'unknown error';
+  try {
+    return typeof error.message === 'string' ? error.message : 'unknown error';
+  } catch {
+    return 'unknown error';
+  }
 }
 
 export {
