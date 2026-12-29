@@ -386,13 +386,41 @@ fn optional_date(value: Option<&Json>) -> Option<Option<String>> {
 
 fn is_date(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
             .iter()
             .enumerate()
             .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let year: u32 = match value[0..4].parse() {
+        Ok(year) if year >= 1 => year,
+        _ => return false,
+    };
+    let month: u32 = match value[5..7].parse() {
+        Ok(month) => month,
+        Err(_) => return false,
+    };
+    let day: u32 = match value[8..10].parse() {
+        Ok(day) => day,
+        Err(_) => return false,
+    };
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    day >= 1 && day <= max_day
 }
 
 pub fn graph_json(graph: &Graph) -> Json {
@@ -928,6 +956,10 @@ pub fn resolve_anchor(
                 let node_order = utf16_cmp(&left.node_id, &right.node_id);
                 if node_order != std::cmp::Ordering::Equal {
                     return node_order;
+                }
+                let presence_order = left.query_term.is_some().cmp(&right.query_term.is_some());
+                if presence_order != std::cmp::Ordering::Equal {
+                    return presence_order;
                 }
                 utf16_cmp(
                     left.query_term.as_deref().unwrap_or(""),
