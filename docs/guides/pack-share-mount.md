@@ -150,6 +150,9 @@ does not copy the image and it does not write `knolo.lock.json`.
 
 ## Mount the copied image
 
+Choose names such as `skills.v5` and `team.one`. MCP rejects `.` and `..`
+for `--id`, `--agent`, and the config's `agentId`.
+
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
 `knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
 and the principal the policy allows. For this image that principal is

@@ -121,6 +121,62 @@ test('sha256 and a path write one mount and do not call add', async () => {
   }
 });
 
+test('mount add rejects dot segments but accepts dotted identifiers', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const files = await writeImage(cwd, imageWith(boxPolicy));
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const add = (...flags) =>
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          configPath,
+          '--audit-dir',
+          path.join(home, 'audit'),
+          ...flags,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+      );
+    const dotError = (label) => ({
+      message: `${label} must not be "." or "..". Nothing was written.`,
+    });
+    const rejectDotFlags = async () => {
+      for (const value of ['.', '..']) {
+        await assert.rejects(add('--id', value), dotError('mount id'));
+        await assert.rejects(add('--agent', value), dotError('agent'));
+      }
+    };
+
+    await rejectDotFlags();
+    await assert.rejects(access(configPath), { code: 'ENOENT' });
+
+    await add('--id', 'skills.v5', '--agent', 'mcp', '--agent', 'team.one');
+    const before = await readFile(configPath, 'utf8');
+    const config = JSON.parse(before);
+    assert.equal(config.agentId, 'mcp');
+    assert.equal(config.mounts[0].id, 'skills.v5');
+    assert.deepEqual(config.mounts[0].agents, ['mcp', 'team.one']);
+    await rejectDotFlags();
+    assert.equal(await readFile(configPath, 'utf8'), before);
+
+    for (const agentId of ['.', '..']) {
+      const invalid = JSON.stringify({ ...config, agentId });
+      await writeFile(configPath, invalid);
+      await assert.rejects(add(), dotError('agentId'));
+      assert.equal(await readFile(configPath, 'utf8'), invalid);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('publisher/slug@version resolves from the lockfile cache', async () => {
   const { cwd, home } = await layout();
   try {
