@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,7 +19,7 @@ const demoDir = path.join(repoRoot, 'examples/glama');
 const pins = JSON.parse(
   await readFile(path.join(demoDir, 'pins.json'), 'utf8')
 );
-const auditDir = '/tmp/knolo-audit-librechat';
+const auditDir = path.join(tmpdir(), 'knolo-audit-librechat');
 await mkdir(auditDir, { recursive: true });
 const configPath = path.join(auditDir, 'knolo-mcp.json');
 const config = {

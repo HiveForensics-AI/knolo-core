@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { KnoloPluginError } from '@knolo/tools';
 import { startKnoloMcpCli } from '../dist/cli.js';
@@ -7,7 +8,7 @@ test('startKnoloMcpCli validates arguments before handling --help / -h', async (
   await assert.doesNotReject(() => startKnoloMcpCli(['--help'], {}));
   await assert.doesNotReject(() => startKnoloMcpCli(['-h'], {}));
   await assert.doesNotReject(() =>
-    startKnoloMcpCli(['--config', '/tmp/knolo.json', '--help'], {})
+    startKnoloMcpCli(['--config', path.resolve('knolo.json'), '--help'], {})
   );
 
   await assert.rejects(
@@ -53,7 +54,13 @@ test('startKnoloMcpCli validates arguments before handling --help / -h', async (
   await assert.rejects(
     () =>
       startKnoloMcpCli(
-        ['--config', '/tmp/a.json', '--config', '/tmp/b.json', '--help'],
+        [
+          '--config',
+          path.resolve('a.json'),
+          '--config',
+          path.resolve('b.json'),
+          '--help',
+        ],
         {}
       ),
     (err) =>

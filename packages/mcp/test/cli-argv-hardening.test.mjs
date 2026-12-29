@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { KnoloPluginError } from '@knolo/tools';
 import { startKnoloMcpCli } from '../dist/cli.js';
@@ -32,7 +33,7 @@ test('startKnoloMcpCli rejects malformed argv shapes with QUERY_INVALID instead 
 test('startKnoloMcpCli rejects a malformed env only after --help handling', async () => {
   await assert.doesNotReject(() => startKnoloMcpCli(['--help'], null));
   await assert.rejects(
-    () => startKnoloMcpCli(['--config', '/tmp/knolo.json'], null),
+    () => startKnoloMcpCli(['--config', path.resolve('knolo.json')], null),
     isQueryInvalid(/environment/i)
   );
   await assert.rejects(
