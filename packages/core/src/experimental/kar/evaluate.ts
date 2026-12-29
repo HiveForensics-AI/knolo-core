@@ -191,33 +191,94 @@ function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
   }
 }
 
+const SHA256_ROOT_RE = /^sha256-[0-9a-f]{64}$/;
+
 function isPreparedImage(value: unknown): value is PreparedImage {
   if (!isPlainObjectRecord(value)) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    typeof ownField(rec, 'knowledgeRoot') === 'string' &&
-    isRealMap(ownField(rec, 'texts'))
-  );
+  try {
+    const rec = value as Record<string, unknown>;
+    const root = ownField(rec, 'knowledgeRoot');
+    return (
+      typeof root === 'string' &&
+      SHA256_ROOT_RE.test(root) &&
+      isRealMap(ownField(rec, 'texts'))
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isGraph(value: unknown): value is Graph {
   if (!isPlainObjectRecord(value)) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    typeof ownField(rec, 'knowledgeRoot') === 'string' &&
-    Array.isArray(ownField(rec, 'nodes')) &&
-    Array.isArray(ownField(rec, 'relations')) &&
-    Array.isArray(ownField(rec, 'bindings'))
-  );
+  try {
+    const rec = value as Record<string, unknown>;
+    const root = ownField(rec, 'knowledgeRoot');
+    const nodes = ownField(rec, 'nodes');
+    const relations = ownField(rec, 'relations');
+    const bindings = ownField(rec, 'bindings');
+    if (
+      typeof root !== 'string' ||
+      !Array.isArray(nodes) ||
+      !Array.isArray(relations) ||
+      !Array.isArray(bindings)
+    ) {
+      return false;
+    }
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (!EXOTIC_HAS_OWN.call(nodes, i)) return false;
+      const node = nodes[i];
+      if (
+        !isPlainObjectRecord(node) ||
+        typeof ownField(node, 'id') !== 'string'
+      ) {
+        return false;
+      }
+    }
+    for (let i = 0; i < relations.length; i += 1) {
+      if (!EXOTIC_HAS_OWN.call(relations, i)) return false;
+      const rel = relations[i];
+      if (
+        !isPlainObjectRecord(rel) ||
+        typeof ownField(rel, 'id') !== 'string' ||
+        typeof ownField(rel, 'from') !== 'string' ||
+        typeof ownField(rel, 'relation') !== 'string' ||
+        typeof ownField(rel, 'to') !== 'string'
+      ) {
+        return false;
+      }
+    }
+    for (let i = 0; i < bindings.length; i += 1) {
+      if (!EXOTIC_HAS_OWN.call(bindings, i)) return false;
+      const binding = bindings[i];
+      if (
+        !isPlainObjectRecord(binding) ||
+        typeof ownField(binding, 'id') !== 'string' ||
+        typeof ownField(binding, 'nodeId') !== 'string' ||
+        typeof ownField(binding, 'evidenceId') !== 'string' ||
+        !Array.isArray(ownField(binding, 'requirements'))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isKarIndexes(value: unknown): value is KarIndexes {
   if (!isPlainObjectRecord(value)) return false;
-  const rec = value as Record<string, unknown>;
-  return (
-    isRealMap(ownField(rec, 'nodeById')) &&
-    isRealMap(ownField(rec, 'relationsByFrom'))
-  );
+  try {
+    const rec = value as Record<string, unknown>;
+    return (
+      isRealMap(ownField(rec, 'nodeById')) &&
+      isRealMap(ownField(rec, 'relationsByFrom')) &&
+      isRealMap(ownField(rec, 'bindingsByNode')) &&
+      isRealMap(ownField(rec, 'bindingsByEvidence'))
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function evaluateBound(input: BoundInputs): KarResult {
@@ -234,30 +295,31 @@ export function evaluateBound(input: BoundInputs): KarResult {
   const graph = isGraph(rawGraph) ? rawGraph : null;
   const rawIndexes = ownField(record, 'indexes');
   const indexes = isKarIndexes(rawIndexes) ? rawIndexes : null;
-  const rawKnowledgeRoot = ownField(record, 'knowledgeRoot');
-  const providedKnowledgeRoot =
-    typeof rawKnowledgeRoot === 'string' && rawKnowledgeRoot.length > 0
-      ? rawKnowledgeRoot
-      : undefined;
   const rawSemanticRoot = ownField(record, 'semanticRoot');
   const providedSemanticRoot =
-    typeof rawSemanticRoot === 'string' && rawSemanticRoot.length > 0
+    typeof rawSemanticRoot === 'string' && SHA256_ROOT_RE.test(rawSemanticRoot)
       ? rawSemanticRoot
       : undefined;
 
   const queryRoot = digest(typeof query === 'string' ? query : null);
-  const planRoot = safeDigest(planInput ?? null);
-  const knowledgeRoot =
-    providedKnowledgeRoot ??
-    (preparedImage
-      ? preparedImage.knowledgeRoot
-      : safeDigest({ invalidImage: true, image: imageInput ?? null }));
-  const semanticRoot =
-    providedSemanticRoot ??
-    (graph
-      ? semanticRootOf(graph)
-      : safeDigest({ invalid: true, graph: graphInput ?? null }));
-  const plan = validatePlan(planInput);
+  let plan: ReturnType<typeof validatePlan> = null;
+  let planThrew = false;
+  try {
+    plan = validatePlan(planInput);
+  } catch {
+    planThrew = true;
+  }
+  const planRoot = plan
+    ? safeDigest(plan)
+    : planThrew
+      ? digest({ unserializable: true, type: typeof planInput })
+      : safeDigest(planInput ?? null);
+  const knowledgeRoot = preparedImage
+    ? preparedImage.knowledgeRoot
+    : safeDigest({ invalidImage: true, image: imageInput ?? null });
+  const semanticRoot = graph
+    ? (providedSemanticRoot ?? semanticRootOf(graph))
+    : safeDigest({ invalid: true, graph: graphInput ?? null });
 
   const emit = (
     status: Status,
