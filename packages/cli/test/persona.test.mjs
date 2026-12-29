@@ -1108,3 +1108,4 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
     /Unexpected persona argument "stray"/
   );
 });
+import './cli-persona-fatal-utf8.test.mjs';
