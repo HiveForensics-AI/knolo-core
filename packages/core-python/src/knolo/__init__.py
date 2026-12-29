@@ -28,6 +28,7 @@ from .models import (
 from .runtime import mount_pack, mount_pack_from_bytes, query
 from .tokenize import normalize, tokenize
 from .v5 import (
+    LexicalIndexV5,
     mount_knowledge_image_v5,
     parse_knowledge_query_v5,
     query_knowledge_image_v5,
@@ -65,6 +66,7 @@ __all__ = [
     "KnowledgeObjectV5",
     "KnowledgeQueryHitV5",
     "KnowledgeQueryResultV5",
+    "LexicalIndexV5",
     "mount_pack",
     "mount_pack_from_bytes",
     "normalize",
