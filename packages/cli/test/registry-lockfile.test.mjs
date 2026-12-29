@@ -77,6 +77,101 @@ test('validateLockfileUpdate ignores inherited Object.prototype keys in packs', 
   }
 });
 
+test('forced add cannot redirect unrelated pins to a different registry', async (t) => {
+  const { runHubAdd } = await import('../bin/registry/commands.mjs');
+  const { createHash } = await import('node:crypto');
+  const core = await import('../../core/dist/index.js');
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-pin-origin-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, LOCKFILE_NAME);
+  const registry = 'https://trams.example.test';
+  const other = 'https://ferry.example.test';
+  const packs = {
+    'city/tram': { version: '1.0.0', sha256: 'a'.repeat(64) },
+    'city/south': { version: '1.0.0', sha256: 'b'.repeat(64) },
+  };
+  const original = JSON.stringify({ registry, packs });
+  await writeFile(file, original);
+  const { bytes, stateRoot } = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: Buffer.from('South ferry timetable'), meta: {} },
+    ],
+  });
+  const manifest = {
+    name: 'city/south',
+    version: '2.0.0',
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    format: 'V5',
+    stateRoot,
+    sizeBytes: bytes.length,
+    url: 'https://files.example.test/south.v5',
+  };
+  const calls = [];
+  const options = { cwd, homeDir: cwd, env: {}, print: () => {} };
+  await assert.rejects(
+    runHubAdd(['city/south@2.0.0', '--force', '--registry', other], {
+      ...options,
+      core,
+      fetchImpl: async (url) => {
+        calls.push(String(url));
+        return String(url) === manifest.url
+          ? new Response(bytes)
+          : Response.json(manifest);
+      },
+    }),
+    /other packs.*separate/i
+  );
+  assert.deepEqual(calls, [`${other}/api/v1/packs/city/south/2.0.0`]);
+  assert.equal(await readFile(file, 'utf8'), original);
+  const result = await runHubOutdated(['--json'], {
+    ...options,
+    fetchImpl: async (url) => {
+      assert.equal(url.origin, registry);
+      const name = url.pathname.slice('/api/v1/packs/'.length);
+      return Response.json({ name, latest: packs[name] });
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.report.packs.length, 2);
+});
+
+test('force can replace a sole pin or update one pack on the same origin', async (t) => {
+  const { upsertLockfile } = await import('../bin/registry/lockfile.mjs');
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-pin-switch-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, LOCKFILE_NAME);
+  const registry = 'https://ferry.example.test';
+  const pin = { version: '1.0.0', sha256: 'a'.repeat(64) };
+  const manifest = {
+    name: 'city/south',
+    version: '2.0.0',
+    sha256: 'b'.repeat(64),
+  };
+  const options = { cwd, manifest, registry };
+  const original = 'https://trams.example.test';
+  await writeFile(
+    file,
+    JSON.stringify({ registry: original, packs: { 'city/south': pin } })
+  );
+  await assert.rejects(upsertLockfile(options), /--force/);
+  await upsertLockfile({ ...options, force: true });
+  const moved = await readLockfile(file);
+  assert.equal(moved.registry, registry);
+  assert.equal(moved.packs['city/south'].sha256, manifest.sha256);
+
+  const packs = { 'city/tram': pin };
+  await writeFile(file, JSON.stringify({ registry, packs }));
+  await assert.rejects(
+    upsertLockfile({ ...options, registry: original, force: true }),
+    /other packs.*separate/i
+  );
+  await writeFile(file, JSON.stringify({ registry: `${registry}/`, packs }));
+  await upsertLockfile({ ...options, force: true });
+  const updated = await readLockfile(file);
+  assert.deepEqual(updated.packs['city/tram'], pin);
+  assert.equal(updated.packs['city/south'].sha256, manifest.sha256);
+});
+
 test('isHubAddInvocation routes flag-first Hub add invocations without corrupting knolo.config.json', async () => {
   assert.equal(
     isHubAddInvocation(['--out', './docs', 'acme/guide@1.0.0']),
