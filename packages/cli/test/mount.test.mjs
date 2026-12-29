@@ -490,6 +490,83 @@ test('a second sha256 mount without --id does not replace the first', async () =
   }
 });
 
+for (const [label, flags, error] of [
+  ['missing audit directory', [], /--audit-dir is required/],
+  [
+    'invalid mount id',
+    ['--audit-dir', 'audit', '--id', 'tram stop'],
+    /mount id must match/,
+  ],
+  [
+    'invalid agent',
+    ['--audit-dir', 'audit', '--agent', 'tram reader'],
+    /agent must match/,
+  ],
+]) {
+  test(`mount add checks for ${label} before installing a registry pack`, async (t) => {
+    const { cwd, home } = await layout();
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const image = imageWith(boxPolicy, 'Public tram timetable');
+    const { digest, policyPath } = await writeImage(cwd, image);
+    const registry = 'https://hub.example.test';
+    const artifact = 'https://files.example.test/notes.v5';
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requests.push(String(url));
+      if (String(url) === artifact) return new Response(image.bytes);
+      return Response.json({
+        name: 'acme/notes',
+        version: new URL(url).pathname.split('/').at(-1),
+        format: 'V5',
+        sha256: digest,
+        stateRoot: image.stateRoot,
+        sizeBytes: image.bytes.length,
+        url: artifact,
+      });
+    });
+    const config = path.join(cwd, 'knolo-mcp.json');
+    const lock = path.join(cwd, 'knolo.lock.json');
+    const lines = [];
+    const add = (version, extras) =>
+      runMountCli(
+        [
+          'add',
+          `acme/notes@${version}`,
+          '--config',
+          config,
+          '--policy',
+          policyPath,
+          ...extras,
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          env: { KNOLO_HUB_URL: registry },
+          print: (line) => lines.push(line),
+        }
+      );
+    await assert.rejects(add('1.0.0', flags), error);
+    assert.deepEqual(lines, []);
+    assert.deepEqual(requests, []);
+    for (const file of [config, lock, cachePath(home, digest)]) {
+      await assert.rejects(access(file), { code: 'ENOENT' });
+    }
+    const report = await add('1.0.1', ['--audit-dir', 'audit']);
+    assert.equal(report.id, 'notes');
+    assert.equal(report.sha256, digest);
+    assert.equal(
+      JSON.parse(await readFile(lock, 'utf8')).packs['acme/notes'].version,
+      '1.0.1'
+    );
+    assert.deepEqual(requests, [
+      `${registry}/api/v1/packs/acme/notes/1.0.1`,
+      artifact,
+    ]);
+  });
+}
+
 test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
   const { cwd, home } = await layout();
   try {

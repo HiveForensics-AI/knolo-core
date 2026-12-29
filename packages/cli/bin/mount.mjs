@@ -46,12 +46,20 @@ async function addMount(args, options) {
   const configPath = path.resolve(cwd, flags.config);
   const policyPath = path.resolve(cwd, flags.policy);
   const loaded = await readConfig(configPath);
+  const lock = await readLock(cwd);
+  // A cache miss can install a pack and pin its version during resolution.
+  const identity = mountIdentity(loaded.value, flags.agent);
+  if (flags.id !== undefined) assertId(flags.id, 'mount id');
+  const config = loaded.existed
+    ? loaded.value
+    : newConfig(identity.agentId, flags.auditDir, cwd);
+  const mounts = mountsOf(config);
   const resolved = await resolveImage({
     ref,
     flags,
     cwd,
     homeDir,
-    lock: await readLock(cwd),
+    lock,
     addPack: options.addPack ?? ((spec) => defaultAddPack(spec, options)),
   });
   const bytes = await readImage(resolved.filePath);
@@ -93,13 +101,11 @@ async function addMount(args, options) {
     );
   }
   const principal = readerPrincipal(policy);
-  const identity = mountIdentity(loaded.value, flags.agent);
   const id = flags.id ?? resolved.id;
-  assertId(id, 'mount id');
   // Every sha256: reference defaults to the id "pack". Without this check a
   // second digest mount would silently take the place of the first one.
   if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
-    const current = mountsOf(loaded.value).find((item) => item.id === id);
+    const current = mounts.find((item) => item.id === id);
     if (current && current.sha256 !== sha256) {
       throw new Error(
         `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
@@ -115,9 +121,10 @@ async function addMount(args, options) {
     agents: identity.agents,
     principal,
   };
-  const next = loaded.existed
-    ? replaceMount(loaded.value, mount)
-    : newConfig(identity.agentId, flags.auditDir, cwd, mount);
+  const next = {
+    ...config,
+    mounts: [...mounts.filter((item) => item.id !== id), mount],
+  };
   await writeConfig(configPath, next);
   const report = {
     ok: true,
@@ -340,7 +347,7 @@ function mountIdentity(existing, requested) {
   };
 }
 
-function newConfig(agentId, auditDir, cwd, mount) {
+function newConfig(agentId, auditDir, cwd) {
   if (!auditDir)
     throw new Error(
       '--audit-dir is required for a new config. Nothing was written.'
@@ -351,14 +358,7 @@ function newConfig(agentId, auditDir, cwd, mount) {
       '--audit-dir must be an absolute path. Nothing was written.'
     );
   }
-  return { agentId, auditDir: resolved, mounts: [mount] };
-}
-
-function replaceMount(config, mount) {
-  const mounts = mountsOf(config);
-  const next = mounts.filter((item) => item.id !== mount.id);
-  next.push(mount);
-  return { ...config, mounts: next };
+  return { agentId, auditDir: resolved, mounts: [] };
 }
 
 function mountsOf(config) {
