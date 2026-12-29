@@ -688,7 +688,15 @@ function skillPolicy(name) {
 
 async function listKnowledge(dir) {
   const root = path.join(dir, 'knowledge');
-  const info = await lstat(root);
+  let info;
+  try {
+    info = await lstat(root);
+  } catch (error) {
+    // The pinned image is optional: a guidance-only skill may omit
+    // knowledge/ entirely, which checks and packs like an empty one.
+    if (error && error.code === 'ENOENT') return [];
+    throw error;
+  }
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error('SKILL_CHECK: knowledge/ must be a real directory.');
   }
