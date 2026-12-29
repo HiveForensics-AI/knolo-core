@@ -252,7 +252,8 @@ manifest. `SKILL.md` must match that name and description, and `policy.json`
 must match the image policy root. The files land in `--dir/<name>`, or in
 `~/.knolo/skills/<name>` when `--dir` is omitted. When that folder is a
 skills root in `~/.knolo/box/box.config.json` and `knolo-box` is on `PATH`,
-install runs one `knolo-box build`. A root written as `~/...` or
+install runs one `knolo-box build`. The installer accepts UTF-8 Box configs
+with or without a byte order mark. A root written as `~/...` or
 `$GROK_HOME/...` counts, and a skills scope left out of the file uses the
 default `~/.grok` skill folders. A folder outside those roots is still
 written, and install prints that it was not indexed. A failed build leaves

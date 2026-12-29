@@ -391,17 +391,21 @@ async function reportInstall(summary, destRoot, flags) {
   return summary;
 }
 
+async function readBoxConfig(configPath) {
+  try {
+    const text = await readFile(configPath, 'utf8');
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
 async function indexInstalledSkill(destRoot, flags) {
   const printError = flags.printError ?? console.error;
   const env = flags.env ?? process.env;
   const home = flags.homeDir || env.HOME || homedir();
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
-  let config;
-  try {
-    config = JSON.parse(await readFile(configPath, 'utf8'));
-  } catch {
-    config = null;
-  }
+  let config = await readBoxConfig(configPath);
   const dest = await canonicalDir(destRoot);
   const hubSkills = path.resolve(path.join(home, '.knolo', 'skills'));
   if (config && (await canonicalDir(hubSkills)) === dest) {
@@ -413,13 +417,7 @@ async function indexInstalledSkill(destRoot, flags) {
       env,
       home
     );
-    if (added) {
-      try {
-        config = JSON.parse(await readFile(configPath, 'utf8'));
-      } catch {
-        config = null;
-      }
-    }
+    if (added) config = await readBoxConfig(configPath);
   }
   const roots = skillRootsFromConfig(config, env, home);
   let indexed = false;

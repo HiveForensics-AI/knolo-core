@@ -1141,6 +1141,39 @@ exit 3
   ]);
 });
 
+test('skill install rebuilds a configured root with a UTF-8 BOM in the Box config', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const bin = path.join(root, 'bin');
+  const log = path.join(root, 'calls.log');
+  const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+  const skills = path.join(home, 'public-skills');
+  const scopes = { skills: { roots: [skills] } };
+  const config = `\uFEFF${JSON.stringify({ scopes })}\r\n`;
+  mkdirSync(path.dirname(configPath), { recursive: true });
+  writeFileSync(configPath, config);
+  mkdirSync(bin);
+  writeBox(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\n`);
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const warnings = [];
+  await installSkill(undefined, {
+    pack: path.join(root, 'pack'),
+    dir: skills,
+    env: { HOME: home, PATH: bin },
+    print() {},
+    printError: (line) => warnings.push(line),
+  });
+  assert.deepEqual(warnings, []);
+  assert.equal(
+    readFileSync(log, 'utf8').trim(),
+    `build --config ${configPath}`
+  );
+  assert.equal(readFileSync(configPath, 'utf8'), config);
+});
+
 test('skill install adds the hub skills root before rebuild', async () => {
   const root = tempDir();
   const home = path.join(root, 'home');
