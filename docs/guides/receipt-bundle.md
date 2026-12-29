@@ -80,7 +80,8 @@ itself is private, do not share the receipt.
 
 A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
-digest instead of inventing a new one.
+digest instead of inventing a new one. For a runnable end-to-end walkthrough,
+see [`examples/search-to-share-receipt`](../../examples/search-to-share-receipt/README.md).
 
 ## Evidence receipts
 
