@@ -1519,6 +1519,8 @@ function parseV5Args(args, subcommand) {
       const value = args[++i];
       if (!value || value.startsWith('--'))
         throw createError(`Missing value for ${arg}`);
+      if (arg === '--image' && flags.image !== undefined)
+        throw createError('Duplicate --image. Specify only one image.');
       flags[arg.slice(2)] = value;
     } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for v5: ${arg}`);
@@ -1543,18 +1545,19 @@ async function cmdV5(core, args) {
     args.slice(subcommands.includes(args[0]) ? 1 : 0),
     subcommand
   );
-  if (subcommand === 'query') {
-    const imagePath = path.resolve(
-      process.cwd(),
-      flags.image || positional[0] || 'dist/knowledge.v5'
+  const image = flags.image ?? positional.shift();
+  if (image === '') throw createError(`Empty image path for v5 ${subcommand}.`);
+  if (subcommand !== 'query' && positional.length > 0)
+    throw createError(
+      `v5 ${subcommand} accepts only one image. Pass a single path or use --image <path>.`
     );
-    if (!existsSync(imagePath))
-      throw createError(
-        `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
-      );
-    const expression = (flags.image ? positional : positional.slice(1))
-      .join(' ')
-      .trim();
+  const imagePath = path.resolve(process.cwd(), image ?? 'dist/knowledge.v5');
+  if (!existsSync(imagePath))
+    throw createError(
+      `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
+    );
+  if (subcommand === 'query') {
+    const expression = positional.join(' ').trim();
     if (!expression)
       throw createError(
         'Usage: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>]'
@@ -1564,14 +1567,6 @@ async function cmdV5(core, args) {
       throw createError('V5 query requires a V5 Knowledge Image input.');
     return await cmdQueryV5(core, bytes, imagePath, expression, flags);
   }
-  const imagePath = path.resolve(
-    process.cwd(),
-    flags.image || positional[0] || 'dist/knowledge.v5'
-  );
-  if (!existsSync(imagePath))
-    throw createError(
-      `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
-    );
   if (subcommand === 'compress' || subcommand === 'decompress') {
     if (subcommand === 'compress' && 'index' in flags)
       throw createError(

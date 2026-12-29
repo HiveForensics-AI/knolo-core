@@ -2677,6 +2677,63 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.capabilities.mutateImage, false);
 });
 
+test('v5 image selection never silently substitutes another file', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-image-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('../../core/dist/index.js');
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('guide'), meta: {} },
+    ],
+  });
+  const file = 'dist/knowledge.v5';
+  mkdirSync(path.join(cwd, 'dist'));
+  writeFileSync(path.join(cwd, file), image.bytes);
+  const run = (...args) =>
+    spawnSync(process.execPath, [cliPath, 'v5', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+
+  for (const [args, message] of [
+    [['health', file, 'missing.v5'], /one image/],
+    [['info', ''], /empty image path/i],
+    [
+      ['compress', 'missing.v5', '--image', file, '--out', 'copy.v5'],
+      /one image/,
+    ],
+    [
+      [
+        'query',
+        '--image',
+        'missing.v5',
+        '--image',
+        file,
+        'FROM metadata',
+        '--receipt',
+        'result.json',
+      ],
+      /duplicate --image/i,
+    ],
+  ]) {
+    await t.test(`rejects ${args.join(' ')}`, () => {
+      const result = run(...args);
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, message);
+      assert.equal(existsSync(path.join(cwd, 'copy.v5')), false);
+      assert.equal(existsSync(path.join(cwd, 'result.json')), false);
+    });
+  }
+
+  const health = run('health');
+  assert.equal(health.status, 0, health.stderr);
+  assert.equal(JSON.parse(health.stdout).image.stateRoot, image.stateRoot);
+  const query = run('query', '--image', file, 'FROM', 'metadata', '--json');
+  assert.equal(query.status, 0, query.stderr);
+  assert.equal(JSON.parse(query.stdout).hits[0].snippet, 'guide');
+});
+
 test('v5 compress rejects --index and points to --attach-index', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-index-'));
   const core = await import(
