@@ -33,6 +33,14 @@
       "maturity": "review-required",
       "domainPackRoot": "sha256-2cd41797119709225e66356512ad5baec2fc5b460e57c640a741a72d70ada50b",
       "containsCustomerEvidence": false
+    },
+    {
+      "id": "solana-security",
+      "version": "1",
+      "path": "domains/solana-security",
+      "maturity": "review-required",
+      "domainPackRoot": "sha256-f4453f391a2039538dc85241717cbd000b39ff56b61d3938c77d829f0d033a1e",
+      "containsCustomerEvidence": false
     }
   ]
 }

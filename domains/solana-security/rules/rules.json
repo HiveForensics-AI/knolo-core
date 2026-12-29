@@ -1,0 +1,231 @@
+[
+  {
+    "id": "solana.metadata.program.v1",
+    "autoAccept": true,
+    "kind": "metadata",
+    "metadata": { "type": "solana-program" },
+    "concept": "authority-binding",
+    "policyClass": "AUTO_ACCEPT"
+  },
+  {
+    "id": "solana.heading.accounts.v1",
+    "autoAccept": true,
+    "kind": "heading",
+    "pattern": "Accounts",
+    "concept": "authority-binding",
+    "policyClass": "AUTO_ACCEPT"
+  },
+  {
+    "id": "solana.phrase.authority-binding.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "has_one =",
+    "ignoreCase": false,
+    "concept": "authority-binding",
+    "relation": { "from": "authority-binding", "type": "binds_to", "to": "signer-account" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT"
+  },
+  {
+    "id": "solana.phrase.signer.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "Signer<'info>",
+    "ignoreCase": false,
+    "concept": "signer-account",
+    "relation": { "from": "authority-binding", "type": "requires", "to": "signer-account" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT"
+  },
+  {
+    "id": "solana.phrase.unchecked-account.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "UncheckedAccount",
+    "ignoreCase": false,
+    "concept": "unchecked-account",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "UNCONSTRAINED_ACCOUNT",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.account-info.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "AccountInfo<'info>",
+    "ignoreCase": false,
+    "concept": "unchecked-account",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "UNCONSTRAINED_ACCOUNT",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.token-constraint.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "token::mint",
+    "ignoreCase": false,
+    "concept": "token-constraint",
+    "relation": { "from": "token-constraint", "type": "guards", "to": "unchecked-account" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT"
+  },
+  {
+    "id": "solana.phrase.token-authority.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "token::authority",
+    "ignoreCase": false,
+    "concept": "token-constraint",
+    "relation": { "from": "token-constraint", "type": "guards", "to": "unchecked-account" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT"
+  },
+  {
+    "id": "solana.phrase.transfer-checked.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "transfer_checked",
+    "ignoreCase": false,
+    "concept": "token-constraint",
+    "policyClass": "OBSERVATION_ONLY",
+    "reason": "CPI_OBSERVED"
+  },
+  {
+    "id": "solana.phrase.pda-seeds.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "seeds =",
+    "ignoreCase": false,
+    "concept": "pda-seeds",
+    "relation": { "from": "pda-seeds", "type": "derives_from", "to": "program-bump" },
+    "policyClass": "OBSERVATION_ONLY",
+    "reason": "DERIVATION_SITE",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.find-program-address.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "find_program_address",
+    "ignoreCase": false,
+    "concept": "pda-seeds",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "DERIVATION_OFF_CHAIN",
+    "maxMatches": 10
+  },
+  {
+    "id": "solana.phrase.bump.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "bump",
+    "ignoreCase": false,
+    "concept": "program-bump",
+    "relation": { "from": "pda-seeds", "type": "requires", "to": "program-bump" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.checked-arithmetic.v1",
+    "autoAccept": true,
+    "kind": "phrase",
+    "pattern": "checked_add",
+    "ignoreCase": false,
+    "concept": "checked-arithmetic",
+    "relation": { "from": "checked-arithmetic", "type": "mitigates", "to": "raw-arithmetic" },
+    "policyClass": "AUTO_ACCEPT",
+    "reason": "LITERAL_CONSTRAINT",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.raw-arithmetic.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "wrapping_add",
+    "ignoreCase": false,
+    "concept": "raw-arithmetic",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "UNCHECKED_ARITHMETIC",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.raw-arithmetic-unsafe.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "unchecked_add",
+    "ignoreCase": false,
+    "concept": "raw-arithmetic",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "UNCHECKED_ARITHMETIC",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.account-close.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "close =",
+    "ignoreCase": false,
+    "concept": "account-close",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "LIFECYCLE_SITE",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.account-realloc.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "init_if_needed",
+    "ignoreCase": false,
+    "concept": "account-realloc",
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "REINIT_SITE",
+    "maxMatches": 10
+  },
+  {
+    "id": "solana.phrase.state-guard.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "is_active",
+    "ignoreCase": false,
+    "concept": "state-guard",
+    "policyClass": "OBSERVATION_ONLY",
+    "reason": "STATE_GATE",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.paused.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "paused",
+    "ignoreCase": true,
+    "concept": "state-guard",
+    "policyClass": "OBSERVATION_ONLY",
+    "reason": "STATE_GATE",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.invoke-signed.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "invoke_signed",
+    "ignoreCase": false,
+    "concept": "cpi-target",
+    "relation": { "from": "cpi-target", "type": "requires", "to": "pda-seeds" },
+    "policyClass": "NEEDS_REVIEW",
+    "reason": "CPI_WITH_PDA_SIGNER",
+    "maxMatches": 20
+  },
+  {
+    "id": "solana.phrase.balance-reload.v1",
+    "autoAccept": false,
+    "kind": "phrase",
+    "pattern": "reload()",
+    "ignoreCase": false,
+    "concept": "balance-reload",
+    "relation": { "from": "balance-reload", "type": "must_precede", "to": "checked-arithmetic" },
+    "policyClass": "OBSERVATION_ONLY",
+    "reason": "POST_CPI_READ",
+    "maxMatches": 10
+  }
+]
