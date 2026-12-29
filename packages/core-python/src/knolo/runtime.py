@@ -53,6 +53,9 @@ def mount_pack_from_bytes(data: bytes | bytearray | memoryview) -> Pack:
     if len(blocks) > _MAX_BLOCKS_COUNT or meta.stats.blocks != len(blocks):
         raise InvalidPackError("invalid legacy pack block count")
 
+    _validate_postings(postings)
+    _check_trailing_sections(view, offset)
+
     return Pack(
         meta=meta,
         lexicon=lexicon,
@@ -181,6 +184,165 @@ def _validate_query_options(options: QueryOptions) -> None:
         raise ValueError("query(...): min_score must be a finite number >= 0")
 
 
+def _validate_postings(postings: tuple[int, ...]) -> None:
+    """Check the legacy postings stream structure at mount time.
+
+    Walks the same state machine as ``_scan_postings`` (term id, then block
+    entries of encoded block id plus positions, each closed by ``0``) so a
+    truncated stream fails closed when the pack is mounted, instead of only
+    when a query happens to scan it.
+
+    Block ids outside ``[0, block_count)`` are deliberately not rejected here.
+    Packs written before 3.2.4 store raw positions (and, before 0.3.0, raw
+    block ids), where a stored ``0`` is a value, so this reader can lose its
+    place in them and see ids that look out of range. Those packs mount today.
+    ``_scan_postings`` keeps such entries out of the document frequency.
+    """
+    cursor = 0
+    count = len(postings)
+
+    while cursor < count:
+        term_id = postings[cursor]
+        cursor += 1
+        if term_id == 0:
+            continue
+
+        while True:
+            if cursor >= count:
+                raise InvalidPackError("unexpected end of postings stream")
+
+            encoded_block_id = postings[cursor]
+            cursor += 1
+            if encoded_block_id == 0:
+                break
+
+            while True:
+                if cursor >= count:
+                    raise InvalidPackError("unexpected end of postings stream")
+
+                position = postings[cursor]
+                cursor += 1
+                if position == 0:
+                    break
+
+
+def _check_trailing_sections(view: memoryview, offset: int) -> None:
+    """Reject bytes after the blocks section that are not optional sections.
+
+    Legacy packs may carry optional trailing sections after ``blocks``: a
+    semantic section (JSON header followed by a binary blob) and a claim graph
+    JSON section. The default TypeScript builder writes the claim graph, so the
+    committed ``simple.knolo`` fixture ends with one. Those sections are
+    skipped the way ``mountPackFromBuffer`` in ``@knolo/core`` reads them.
+    Anything else left over is trailing data and fails closed.
+    """
+    saw_semantic = False
+    saw_claim_graph = False
+
+    while offset < len(view):
+        section_start = offset
+        if len(view) - offset < 4:
+            break
+        json_len, offset = _read_u32(view, offset)
+        if offset + json_len > len(view):
+            offset = section_start
+            break
+
+        try:
+            payload = json.loads(bytes(view[offset : offset + json_len]).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            offset = section_start
+            break
+        offset += json_len
+
+        if not saw_semantic and _looks_like_semantic_json(payload):
+            saw_semantic = True
+            if len(view) - offset < 4:
+                raise InvalidPackError(
+                    "unexpected trailing bytes in legacy pack: missing semantic blob length"
+                )
+            blob_len, offset = _read_u32(view, offset)
+            if offset + blob_len > len(view):
+                raise InvalidPackError(
+                    "unexpected trailing bytes in legacy pack: semantic blob exceeds payload"
+                )
+            offset += blob_len
+            continue
+
+        if not saw_claim_graph and _looks_like_claim_graph(payload):
+            saw_claim_graph = True
+            continue
+
+        # @knolo/core stops at the first section it does not recognize and
+        # ignores the rest, so an unrecognized but well-formed section stays
+        # accepted for forward compatibility.
+        return
+
+    if offset != len(view):
+        raise InvalidPackError(
+            f"unexpected trailing bytes in legacy pack ({len(view) - offset} extra byte(s))"
+        )
+
+
+def _looks_like_semantic_json(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    version = payload.get("version")
+    if not _is_int(version) or version != 1 or payload.get("encoding") != "int8_l2norm":
+        return False
+    sem_blocks = payload.get("blocks")
+    if not isinstance(sem_blocks, dict):
+        return False
+    vectors = sem_blocks.get("vectors")
+    if not isinstance(vectors, dict):
+        return False
+    return _is_number(vectors.get("byteOffset")) and _is_number(vectors.get("length"))
+
+
+def _looks_like_claim_graph(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    version = payload.get("version")
+    if not _is_int(version) or version != 1:
+        return False
+    nodes = payload.get("nodes")
+    edges = payload.get("edges")
+    if not isinstance(nodes, list) or not isinstance(edges, list):
+        return False
+    for node in nodes:
+        if not isinstance(node, dict):
+            return False
+        if not isinstance(node.get("id"), str) or not isinstance(node.get("label"), str):
+            return False
+        props = node.get("props")
+        if props is not None and (
+            not isinstance(props, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in props.items())
+        ):
+            return False
+    for edge in edges:
+        if not isinstance(edge, dict):
+            return False
+        if not all(isinstance(edge.get(key), str) for key in ("id", "from", "p", "to")):
+            return False
+        evidence = edge.get("evidence")
+        if evidence is not None and not isinstance(evidence, list):
+            return False
+        actor = edge.get("actor")
+        if actor is not None and not isinstance(actor, str):
+            return False
+        ts = edge.get("ts")
+        if ts is not None and not (
+            isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts)
+        ):
+            return False
+    return True
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, int]], dict[int, int]]:
     candidates: dict[int, dict[int, int]] = {}
     dfs: dict[int, int] = {}
@@ -219,8 +381,12 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
                     break
                 tf += 1
 
-            term_df += 1
-            if relevant and 0 <= block_id < len(pack.blocks):
+            in_range = 0 <= block_id < len(pack.blocks)
+            if in_range:
+                # Out-of-range block ids are skipped for candidates and must not
+                # inflate the document frequency used by BM25 IDF either.
+                term_df += 1
+            if relevant and in_range:
                 tf_map = candidates.setdefault(block_id, {})
                 tf_map[term_id] = tf_map.get(term_id, 0) + tf
 

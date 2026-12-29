@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.util
 import json
 import struct
@@ -221,3 +222,123 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+def _legacy_section(value) -> bytes:
+    data = json.dumps(value).encode("utf-8")
+    return struct.pack("<I", len(data)) + data
+
+
+def _semantic_sections() -> bytes:
+    header = _legacy_section(
+        {
+            "version": 1,
+            "encoding": "int8_l2norm",
+            "blocks": {"vectors": {"byteOffset": 0, "length": 3}},
+        }
+    )
+    blob = b"\x01\x02\x03"
+    return header + struct.pack("<I", len(blob)) + blob
+
+
+def _small_pack(version: int, postings: list[int], blocks: list) -> bytes:
+    return _encode_legacy_pack(
+        {"version": version, "stats": {"docs": len(blocks), "blocks": len(blocks), "terms": 1}},
+        [["alpha", 1]],
+        postings,
+        blocks,
+    )
+
+
+@pytest.mark.parametrize("extra", [b"\x00", b"extra", b"\x05\x00\x00\x00extra"])
+def test_mount_pack_rejects_trailing_bytes(fixture_bytes: bytes, extra: bytes):
+    # simple.knolo ends with the optional claim graph section the default
+    # TypeScript builder writes; bytes after that section are trailing data.
+    with pytest.raises(InvalidPackError, match="trailing bytes"):
+        mount_pack_from_bytes(fixture_bytes + extra)
+
+
+def test_mount_pack_accepts_optional_trailing_sections(fixture_bytes: bytes):
+    claim_graph = fixture_bytes[618:]
+    assert claim_graph[4:].startswith(b'{"version":1,"nodes":[]')
+    base = fixture_bytes[:618]
+
+    for trailing in (
+        b"",
+        claim_graph,
+        _semantic_sections(),
+        _semantic_sections() + claim_graph,
+    ):
+        pack = mount_pack_from_bytes(base + trailing)
+        assert pack.blocks == ("alpha beta", "beta gamma delta", "alpha beta")
+
+    with pytest.raises(InvalidPackError, match="trailing bytes"):
+        mount_pack_from_bytes(base + claim_graph + b"\x00")
+
+
+@pytest.mark.parametrize(
+    ("version", "postings"),
+    [
+        (3, [1, 1, 1]),  # no terminators at all
+        (3, [1, 1, 1, 0]),  # block list not closed
+        (3, [1, 1, 1, 0, 0, 2]),  # next term stream cut off before its block id
+        (1, [1, 0, 1]),  # version < 3, positions not closed
+        (2, [1, 1, 1, 0]),
+    ],
+)
+def test_mount_pack_rejects_truncated_postings_stream(version: int, postings: list[int]):
+    payload = _small_pack(version, postings, ["alpha", "beta"])
+    with pytest.raises(InvalidPackError, match="unexpected end of postings stream"):
+        mount_pack_from_bytes(payload)
+
+
+def test_mount_pack_accepts_well_formed_postings_and_empty_streams():
+    assert mount_pack_from_bytes(_small_pack(3, [1, 1, 1, 0, 0], ["alpha"])).postings == (1, 1, 1, 0, 0)
+    assert mount_pack_from_bytes(_small_pack(3, [], [])).postings == ()
+    assert mount_pack_from_bytes(_small_pack(3, [0, 0], ["alpha"])).blocks == ("alpha",)
+    # Zero blocks and an empty postings stream is a valid empty pack.
+    assert mount_pack_from_bytes(_small_pack(1, [], [])).blocks == ()
+
+
+def test_out_of_range_postings_block_id_does_not_skew_bm25_df():
+    # Encoded 100 is block id 99 in a version 3 pack with 2 blocks.
+    clean = mount_pack_from_bytes(_small_pack(3, [1, 1, 1, 0, 0], ["alpha", "beta"]))
+    noisy = mount_pack_from_bytes(_small_pack(3, [1, 100, 1, 0, 1, 1, 0, 0], ["alpha", "beta"]))
+
+    clean_hits = query(clean, "alpha")
+    noisy_hits = query(noisy, "alpha")
+    assert [hit.block_id for hit in noisy_hits] == [hit.block_id for hit in clean_hits] == [0]
+    assert noisy_hits[0].score == pytest.approx(clean_hits[0].score)
+
+
+def test_mount_pack_keeps_packs_written_before_3_2_4_mountable():
+    # Before 3.2.4 positions were stored as they are, so a first position of 0
+    # is a value. Read with the current state machine the stream looks as if it
+    # held block id 3 in a 3-block pack; such packs still mount today.
+    payload = _small_pack(3, [1, 1, 0, 0, 2, 0, 0], ["alpha beta", "beta", "alpha"])
+    pack = mount_pack_from_bytes(payload)
+    assert pack.meta.version == 3
+    assert len(pack.blocks) == 3
+
+
+def test_mount_pack_valid_fixture_unchanged(fixture_bytes: bytes, fixture_pack):
+    pack = mount_pack_from_bytes(fixture_bytes)
+    assert pack == fixture_pack
+    assert pack.postings[:5] == (1, 1, 1, 0, 3)
+    hits = query(pack, "alpha beta", top_k=5)
+    assert [hit.source for hit in hits] == ["intro.md", "other.md", "runtime.md"]
+
+
+def test_query_defense_in_depth_on_manual_pack(fixture_pack):
+    truncated = replace(fixture_pack, postings=fixture_pack.postings[:3])
+    with pytest.raises(InvalidPackError, match="unexpected end of postings stream"):
+        query(truncated, "alpha")
+
+    # A manually built pack never passes through mount_pack_from_bytes, so the
+    # scanner itself must keep an out-of-range block id out of the DF.
+    clean = replace(fixture_pack, postings=(1, 1, 1, 0, 0))
+    noisy = replace(fixture_pack, postings=(1, 100, 1, 0, 1, 1, 0, 0))
+    clean_hits = query(clean, "alpha")
+    noisy_hits = query(noisy, "alpha")
+    assert [hit.block_id for hit in noisy_hits] == [hit.block_id for hit in clean_hits]
+    assert [hit.score for hit in noisy_hits] == pytest.approx([hit.score for hit in clean_hits])
