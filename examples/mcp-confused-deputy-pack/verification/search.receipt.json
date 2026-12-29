@@ -1,0 +1,108 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "1d77c38ec6b5c485cb4300c9f8b0f48cf0c79712ccf3ed7911a22c26fb3c113e",
+    "stateRoot": "sha256-27ef193bf39de52b389b9d088a4780292d0f811457eb28b1439403b2be9a5d6b"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_415b3cc55fab4913a97492f3",
+    "createdAt": "2026-12-17T13:43:05.762Z",
+    "imageId": "skills",
+    "byteSha256": "1d77c38ec6b5c485cb4300c9f8b0f48cf0c79712ccf3ed7911a22c26fb3c113e",
+    "stateRoot": "sha256-27ef193bf39de52b389b9d088a4780292d0f811457eb28b1439403b2be9a5d6b",
+    "query": "confused deputy audience binding",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 18,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-27ef193bf39de52b389b9d088a4780292d0f811457eb28b1439403b2be9a5d6b",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "confused",
+              "phrase": false
+            },
+            {
+              "text": "deputy",
+              "phrase": false
+            },
+            {
+              "text": "audience",
+              "phrase": false
+            },
+            {
+              "text": "binding",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-2d7d213e19e63a10564e6ae3c61e2493a850e59c3858107528900ff333016dbe",
+      "hits": [
+        {
+          "objectId": "sha256-8bb6100c55615eb5db95986d0241d8d075f566b1418df211d1d61dbe1001136b",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-75beff77b447527266f06e0407021675b5cc1b5d613035da9ccd4141fdf2261e"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-27ef193bf39de52b389b9d088a4780292d0f811457eb28b1439403b2be9a5d6b",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-2d7d213e19e63a10564e6ae3c61e2493a850e59c3858107528900ff333016dbe",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-8bb6100c55615eb5db95986d0241d8d075f566b1418df211d1d61dbe1001136b",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-dae86a86125dcbd49b978a8d14a052680542e198f62297c8a33a227f860b80c8"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-8bb6100c55615eb5db95986d0241d8d075f566b1418df211d1d61dbe1001136b",
+        "start": 0,
+        "end": 310
+      }
+    ]
+  }
+}
