@@ -95,6 +95,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
 
     let post_count = read_u32(bytes, &mut cursor)? as usize;
     let postings = read_u32_array(bytes, &mut cursor, post_count)?;
+    validate_postings(&postings)?;
 
     let blocks_len = read_u32(bytes, &mut cursor)? as usize;
     let blocks_json = read_slice(bytes, &mut cursor, blocks_len)?;
@@ -113,6 +114,47 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
         metadata_json,
         claims_json: None,
     })
+}
+
+/// Reject postings streams the TypeScript reader rejects. The legacy
+/// postings reader in packages/core/src/compression/vqf1/lexical_postings.ts
+/// throws on a duplicate term stream and on truncated streams; `query()`
+/// here returns plain hits with no error channel, so malformed postings
+/// must fail at mount instead of silently scoring partial data (a second
+/// stream for a term overwrote its document frequency while its term
+/// frequencies still accumulated, inflating scores).
+fn validate_postings(postings: &[u32]) -> Result<(), KnoloError> {
+    let mut seen_terms = HashSet::new();
+    let mut i = 0usize;
+    while i < postings.len() {
+        let tid = postings[i];
+        i += 1;
+        if tid == 0 {
+            continue;
+        }
+        if !seen_terms.insert(tid) {
+            return Err(KnoloError::InvalidPack("duplicate postings term".into()));
+        }
+        loop {
+            let encoded_bid = *postings
+                .get(i)
+                .ok_or_else(|| KnoloError::InvalidPack("truncated postings".into()))?;
+            i += 1;
+            if encoded_bid == 0 {
+                break;
+            }
+            loop {
+                let pos = *postings
+                    .get(i)
+                    .ok_or_else(|| KnoloError::InvalidPack("truncated postings".into()))?;
+                i += 1;
+                if pos == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn query(pack: &Pack, q: &str, opts: QueryOptions) -> Vec<Hit> {

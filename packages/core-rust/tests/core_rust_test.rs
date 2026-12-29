@@ -373,3 +373,55 @@ fn rejects_oversized_legacy_postings_count_before_allocation() {
     assert!(result.is_ok(), "malformed postings count must not panic or abort");
     assert!(result.unwrap().is_err(), "truncated postings must be rejected");
 }
+
+#[test]
+fn rejects_duplicate_and_truncated_legacy_postings() {
+    // The TypeScript legacy postings reader throws on a duplicate term
+    // stream and on truncated streams. Rust query() has no error channel,
+    // so these must fail at mount: previously a duplicate stream mounted
+    // and scored with the second stream's document frequency (alpha hits
+    // scored 0.815/0.603 instead of 0.215/0.159 for the equivalent single
+    // stream), and truncated streams mounted and returned partial hits.
+    let meta = br#"{"version":3,"stats":{"docs":2,"blocks":2,"terms":2,"avgBlockLen":1.5}}"#;
+    let lexicon = br#"[["alpha",1],["beta",2]]"#;
+    let blocks = br#"[{"text":"alpha","len":1},{"text":"beta alpha","len":2}]"#;
+
+    let build = |postings: &[u32]| {
+        let mut bytes = Vec::new();
+        push_section(&mut bytes, meta);
+        push_section(&mut bytes, lexicon);
+        bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+        for p in postings {
+            bytes.extend_from_slice(&p.to_le_bytes());
+        }
+        push_section(&mut bytes, blocks);
+        bytes
+    };
+
+    for (name, postings) in [
+        ("duplicate term", vec![1, 1, 1, 0, 0, 1, 2, 1, 0, 0]),
+        ("truncated positions", vec![1, 1, 1]),
+        ("truncated term", vec![1, 1, 1, 0]),
+        ("term only", vec![1]),
+        ("truncated second term", vec![1, 1, 1, 0, 0, 2, 2]),
+    ] {
+        assert!(
+            mount_pack_from_bytes(&build(&postings)).is_err(),
+            "{name} postings must be rejected"
+        );
+    }
+
+    // Well-formed streams, including a term with no documents and stray
+    // zero delimiters between streams, still mount.
+    for postings in [
+        vec![1, 1, 1, 0, 2, 1, 0, 0],
+        vec![1, 0, 2, 2, 1, 0, 0],
+        vec![0, 1, 1, 1, 0, 0, 0],
+        vec![],
+    ] {
+        assert!(
+            mount_pack_from_bytes(&build(&postings)).is_ok(),
+            "well-formed postings {postings:?} must mount"
+        );
+    }
+}
