@@ -450,6 +450,9 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
       (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
   )
     throw new Error('Malformed V5 query plan ordering.');
+  for (const filter of plan.filters) {
+    if (!isValidFilter(filter)) throw new Error('Malformed V5 query filter.');
+  }
   if (plan.textQuery === undefined) return;
   if (plan.search !== null)
     throw new Error('V5 query plan cannot set search and textQuery together.');
@@ -472,6 +475,22 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
       typeof term.phrase !== 'boolean'
     )
       throw new Error('Malformed V5 text query term.');
+  }
+}
+
+function isValidFilter(filter: KnowledgeQueryFilterV1): boolean {
+  try {
+    return (
+      filter !== null &&
+      typeof filter === 'object' &&
+      !Array.isArray(filter) &&
+      typeof filter.field === 'string' &&
+      isSupportedField(filter.field) &&
+      filter.op === '=' &&
+      isScalar(filter.value)
+    );
+  } catch {
+    return false;
   }
 }
 
