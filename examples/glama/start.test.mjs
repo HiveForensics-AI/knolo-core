@@ -58,6 +58,16 @@ test('buildGlamaConfig fails closed on revoked Proxy and throwing getters', () =
   const { proxy: revokedOpts, revoke: revokeOpts } = Proxy.revocable({}, {});
   revokeOpts();
   assert.throws(() => buildGlamaConfig(revokedOpts), /pins\.json/i);
+  assert.throws(() => buildGlamaConfig(new Date()), /pins\.json/i);
+  assert.throws(
+    () =>
+      buildGlamaConfig({
+        here: HERE,
+        auditDir: defaultAuditDir(),
+        pins: new Date(),
+      }),
+    /pins\.json/i
+  );
 
   const throwingPins = {
     get sha256() {

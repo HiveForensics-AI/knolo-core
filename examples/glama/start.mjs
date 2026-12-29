@@ -30,37 +30,53 @@ function readOwnStringProp(target, key) {
   return value.trim();
 }
 
+function isPlainRecordSafe(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return false;
+  }
+  let proto;
+  try {
+    if (Array.isArray(value)) return false;
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  for (const probe of [
+    () => Date.prototype.getTime.call(value),
+    () => Map.prototype.has.call(value, undefined),
+    () => Set.prototype.has.call(value, undefined),
+    () => RegExp.prototype.exec.call(value, ''),
+  ]) {
+    try {
+      probe();
+      return false;
+    } catch {
+      // Not this exotic built-in brand.
+    }
+  }
+  return true;
+}
+
 export function buildGlamaConfig(options) {
+  if (!isPlainRecordSafe(options)) {
+    throw new Error(INVALID_PINS_MSG);
+  }
   let baseDir;
   let auditDir;
   let pins;
   try {
-    if (
-      options === null ||
-      typeof options !== 'object' ||
-      Array.isArray(options)
-    ) {
-      throw new Error(INVALID_PINS_MSG);
-    }
-    Object.getPrototypeOf(options);
-    baseDir = options.here;
-    auditDir = options.auditDir;
-    pins = options.pins;
+    baseDir = Object.hasOwn(options, 'here') ? options.here : undefined;
+    auditDir = Object.hasOwn(options, 'auditDir')
+      ? options.auditDir
+      : undefined;
+    pins = Object.hasOwn(options, 'pins') ? options.pins : undefined;
   } catch {
     throw new Error(INVALID_PINS_MSG);
   }
-
-  let isBadPins = false;
-  try {
-    if (pins === null || typeof pins !== 'object' || Array.isArray(pins)) {
-      isBadPins = true;
-    } else {
-      Object.getPrototypeOf(pins);
-    }
-  } catch {
-    isBadPins = true;
-  }
-  if (isBadPins) {
+  if (!isPlainRecordSafe(pins)) {
     throw new Error(INVALID_PINS_MSG);
   }
 
