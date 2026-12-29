@@ -427,3 +427,4 @@ test('compose and attest reject unknown, cross-subcommand, duplicate, and stray 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+import './cli-compose-fatal-utf8.test.mjs';
