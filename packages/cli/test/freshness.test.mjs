@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -286,6 +287,46 @@ test('pre-pack JSON claim list and knolo.config.json default source discovery wo
   );
   assert.equal(strictRun.status, 1);
   assert.equal(JSON.parse(strictRun.stdout).ok, false);
+});
+
+test('freshness rejects the same malformed price list before and after packing', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-rows-');
+  const bytes = Buffer.from(
+    JSON.stringify({
+      owner: 'sales',
+      source: 'catalog',
+      claims: [
+        { id: 'standard', review_by: '2027-04-01' },
+        'Holiday discount ends in November.',
+      ],
+    })
+  );
+  writeFileSync(path.join(cwd, 'prices.json'), bytes);
+  const image = core.createKnowledgeImageV5({
+    actor: 'editor',
+    objects: [{ kind: 'claims', bytes, meta: { path: 'prices.json' } }],
+  });
+  writeFileSync(path.join(cwd, 'prices.v5'), image.bytes);
+
+  for (const input of ['prices.json', 'prices.v5']) {
+    const result = runCli(
+      [
+        'freshness',
+        input,
+        '--as-of',
+        '2026-12-20',
+        '--require-review-by',
+        '--out',
+        'receipt.json',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1, input);
+    assert.match(result.stderr, /Claim entry 1 in prices\.json must be an object/);
+    assert.equal(result.stdout, '');
+    assert.equal(existsSync(path.join(cwd, 'receipt.json')), false);
+  }
 });
 
 test('knolo freshness verifies V5 Knowledge Images and detects tampered receipts or swapped packs', (t) => {

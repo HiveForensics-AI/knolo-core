@@ -46,6 +46,8 @@ Run the same command against a `.v5` or `.knolo` V5 Knowledge Image:
 knolo freshness dist/knowledge.v5 --as-of 2026-12-20 --out dist/freshness.receipt.json
 ```
 
+Each row of an explicit `claims` array must be a JSON object. The same rule applies to a top-level array in a V5 object of kind `claims`. If a row is malformed, the check reports its zero-based index and the path (or object ID) and stops before writing a receipt.
+
 The emitted `knolo-freshness-receipt-v1` binds the image `sha256`, `stateRoot`, and byte length, and computes a canonical CBOR `receiptDigest`.
 
 ## Verifying a receipt
