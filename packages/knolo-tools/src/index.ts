@@ -1371,6 +1371,11 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   };
 }
 
+async function readImageBytes(filePath: string): Promise<Uint8Array> {
+  // Hash and consume the same snapshot, independent of the read buffer's storage.
+  return new Uint8Array(await readFile(filePath));
+}
+
 async function loadMount(
   config: KnoloMountConfig,
   maxImageBytes: number
@@ -1387,7 +1392,7 @@ async function loadMount(
     }
     size = metadata.size;
     mtimeNs = metadata.mtimeNs;
-    bytes = new Uint8Array(await readFile(config.path));
+    bytes = await readImageBytes(config.path);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
@@ -1986,7 +1991,7 @@ async function readPinnedImage(
         `image must be a file no larger than ${maxImageBytes} bytes`
       );
     }
-    bytes = new Uint8Array(await readFile(mount.config.path));
+    bytes = await readImageBytes(mount.config.path);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
