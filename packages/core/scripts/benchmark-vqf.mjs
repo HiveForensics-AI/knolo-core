@@ -54,6 +54,81 @@ function integer(value, label, min, max) {
   return number;
 }
 
+const allowedOptions = new Set([
+  '--sizes',
+  '--samples',
+  '--warmup',
+  '--seed',
+  '--output',
+  '--compare',
+]);
+
+function validatePathOption(value, label) {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0') ||
+    value.startsWith('--')
+  ) {
+    throw new Error(`Invalid ${label} value.`);
+  }
+  return path.resolve(value);
+}
+
+function validateSafeInteger(value, label, min, max) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < min ||
+    value > max
+  ) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return value;
+}
+
+function parseWorkerArguments(args) {
+  if (args.length !== 2 && args.length !== 3) {
+    throw new Error('Invalid --worker arguments.');
+  }
+  let payload;
+  try {
+    payload = JSON.parse(args[1]);
+  } catch {
+    throw new Error('Invalid --worker payload.');
+  }
+  if (
+    payload === null ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload)
+  ) {
+    throw new Error('Invalid --worker payload.');
+  }
+  if (typeof payload.corpus !== 'string' || !corpora.includes(payload.corpus)) {
+    throw new Error('Invalid worker corpus.');
+  }
+  const config = {
+    corpus: payload.corpus,
+    size: validateSafeInteger(payload.size, 'worker size', 1, 10000),
+    samples: validateSafeInteger(payload.samples, 'worker samples', 2, 10000),
+    warmup: validateSafeInteger(payload.warmup, 'worker warmup', 0, 1000),
+    seed: validateSafeInteger(payload.seed, 'worker seed', 1, 0xffffffff),
+  };
+  let outputPath = null;
+  if (args[2] !== undefined) {
+    if (
+      typeof args[2] !== 'string' ||
+      args[2].trim().length === 0 ||
+      args[2].includes('\0')
+    ) {
+      throw new Error('Invalid --worker output path.');
+    }
+    outputPath = args[2];
+  }
+  return { config, outputPath };
+}
+
 function configuration(args) {
   const result = {
     sizes: [32, 128],
@@ -63,9 +138,16 @@ function configuration(args) {
     output: null,
     compare: null,
   };
+  const seen = new Set();
   for (let i = 0; i < args.length; i += 2) {
-    const [key, value] = args.slice(i, i + 2);
-    if (!value) throw new Error(`Missing value for ${key}.`);
+    const key = args[i];
+    if (!allowedOptions.has(key)) throw new Error(`Unknown option ${key}.`);
+    if (seen.has(key)) throw new Error(`Duplicate option ${key}.`);
+    seen.add(key);
+    const value = args[i + 1];
+    if (value === undefined || value === '') {
+      throw new Error(`Missing value for ${key}.`);
+    }
     if (key === '--sizes')
       result.sizes = value.split(',').map((v) => integer(v, 'size', 1, 10000));
     else if (key === '--samples')
@@ -74,9 +156,10 @@ function configuration(args) {
       result.warmup = integer(value, 'warmup', 0, 1000);
     else if (key === '--seed')
       result.seed = integer(value, 'seed', 1, 0xffffffff);
-    else if (key === '--output') result.output = path.resolve(value);
-    else if (key === '--compare') result.compare = path.resolve(value);
-    else throw new Error(`Unknown option ${key}.`);
+    else if (key === '--output')
+      result.output = validatePathOption(value, '--output');
+    else if (key === '--compare')
+      result.compare = validatePathOption(value, '--compare');
   }
   if (new Set(result.sizes).size !== result.sizes.length)
     throw new Error('Duplicate sizes.');
@@ -348,16 +431,21 @@ function identity(report) {
   };
 }
 
-if (process.argv[2] === '--worker') {
-  const output = json(await worker(JSON.parse(process.argv[3])));
-  if (process.argv[4]) writeFileSync(process.argv[4], output, { flag: 'wx' });
+const cliArgs = process.argv.slice(2);
+if (cliArgs[0] === '--worker') {
+  const { config: workerConfig, outputPath } = parseWorkerArguments(cliArgs);
+  const output = json(await worker(workerConfig));
+  if (outputPath) writeFileSync(outputPath, output, { flag: 'wx' });
   else process.stdout.write(output);
-} else if (process.argv.includes('--help')) {
+} else if (
+  cliArgs.length === 1 &&
+  (cliArgs[0] === '--help' || cliArgs[0] === '-h')
+) {
   console.log(
     'node packages/core/scripts/benchmark-vqf.mjs [--sizes 32,128] [--samples 20] [--warmup 3] [--seed 20260905] [--output report.json] [--compare baseline.json]'
   );
 } else {
-  const config = configuration(process.argv.slice(2));
+  const config = configuration(cliArgs);
   const git = async (...args) =>
     (await execute('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
   const fixtures = [
