@@ -1,6 +1,104 @@
 /** Internal VQF-1 unsigned integer primitives; no container integration yet. */
 export const MAX_U64 = (1n << 64n) - 1n;
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function extractUint8View(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    return null;
+  }
+}
+
 function isUnsignedSafeInteger(value: unknown): value is number {
   return (
     typeof value === 'number' &&
@@ -41,16 +139,17 @@ export function readUVarint(
   bytes: Uint8Array,
   offset: number
 ): { value: bigint; nextOffset: number } {
-  if (!(bytes instanceof Uint8Array)) {
+  const view = extractUint8View(bytes);
+  if (!view) {
     throw new TypeError('VQF varint buffer must be a Uint8Array.');
   }
-  if (!isUnsignedSafeInteger(offset) || offset > bytes.length) {
+  if (!isUnsignedSafeInteger(offset) || offset > view.length) {
     throw new RangeError('Invalid VQF varint offset.');
   }
   let value = 0n;
   for (let i = 0; i < 10; i++) {
-    if (offset + i >= bytes.length) throw new Error('Truncated VQF varint.');
-    const byte = bytes[offset + i];
+    if (offset + i >= view.length) throw new Error('Truncated VQF varint.');
+    const byte = view[offset + i];
     if (i === 9 && byte > 1) {
       throw new RangeError('VQF varint exceeds the unsigned 64-bit range.');
     }
