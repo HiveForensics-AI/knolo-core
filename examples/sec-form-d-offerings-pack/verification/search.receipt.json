@@ -1,0 +1,164 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "94613da6d951e72b5dce548be51a36815383dd5d29618bcb36e6414c8c0d0c70",
+    "stateRoot": "sha256-38df6073c8f37c3ed6a86531fbd663e93d923025a011e29bc6f2dbd005b8b609"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_d1df3182a5424c41aad295f7",
+    "createdAt": "2026-12-20T21:49:51.632Z",
+    "imageId": "skills",
+    "byteSha256": "94613da6d951e72b5dce548be51a36815383dd5d29618bcb36e6414c8c0d0c70",
+    "stateRoot": "sha256-38df6073c8f37c3ed6a86531fbd663e93d923025a011e29bc6f2dbd005b8b609",
+    "query": "California Pooled Investment Fund Form D",
+    "match": "all",
+    "hitCount": 5,
+    "durationMs": 1189,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-38df6073c8f37c3ed6a86531fbd663e93d923025a011e29bc6f2dbd005b8b609",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "california",
+              "phrase": false
+            },
+            {
+              "text": "pooled",
+              "phrase": false
+            },
+            {
+              "text": "investment",
+              "phrase": false
+            },
+            {
+              "text": "fund",
+              "phrase": false
+            },
+            {
+              "text": "form",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-87b6a2d281c0f8c49edf5e12670ba07f2c67679e7cab0d94e63fa295dacde644",
+      "hits": [
+        {
+          "objectId": "sha256-2936ec6f5fe1fafafdbce42d63a62900a404f0d3b0017fde1b540db4fb62d17b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2dae829dd31847c5506fb5642cc7a2bcc4054ba9ed1693557d0350d664bc7bba",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-af9c4d98aaeef90b9508f7671fb37f0c458a2aa96b74ded9163f15916ae0d5ed",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-646bf577f8941787b62250a82257e9284bc33a86d66aa097b957bcad928ac97a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fb4e3931a7c5026472cd25952a168178470edcaec60b20722373758a704c2b2e",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-f21bd05e7d965ad75c3f7cf5082c754ac689d5db0f9ff577250293dcb8065de2"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-38df6073c8f37c3ed6a86531fbd663e93d923025a011e29bc6f2dbd005b8b609",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-87b6a2d281c0f8c49edf5e12670ba07f2c67679e7cab0d94e63fa295dacde644",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-2936ec6f5fe1fafafdbce42d63a62900a404f0d3b0017fde1b540db4fb62d17b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2dae829dd31847c5506fb5642cc7a2bcc4054ba9ed1693557d0350d664bc7bba",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-af9c4d98aaeef90b9508f7671fb37f0c458a2aa96b74ded9163f15916ae0d5ed",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-646bf577f8941787b62250a82257e9284bc33a86d66aa097b957bcad928ac97a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fb4e3931a7c5026472cd25952a168178470edcaec60b20722373758a704c2b2e",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-8f311b6aae964fcc0bece338a1dbd406e4cd2885141d2e295b7750a68e2561d1"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-2936ec6f5fe1fafafdbce42d63a62900a404f0d3b0017fde1b540db4fb62d17b",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-2dae829dd31847c5506fb5642cc7a2bcc4054ba9ed1693557d0350d664bc7bba",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-af9c4d98aaeef90b9508f7671fb37f0c458a2aa96b74ded9163f15916ae0d5ed",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-646bf577f8941787b62250a82257e9284bc33a86d66aa097b957bcad928ac97a",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-fb4e3931a7c5026472cd25952a168178470edcaec60b20722373758a704c2b2e",
+        "start": 0,
+        "end": 1600
+      }
+    ]
+  }
+}

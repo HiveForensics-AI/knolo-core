@@ -20,6 +20,8 @@ jobs:
         run: npm run release:check
       - name: Verify EU AI Act challenge pack receipts
         run: node examples/eu-ai-act-engineering-readiness-pack/verify.mjs
+      - name: Verify SEC Form D challenge pack receipts
+        run: node examples/sec-form-d-offerings-pack/verify.mjs
       - name: Check V5 formatting policy
         run: npm run format:check:all
       - name: Check cross-runtime golden vectors

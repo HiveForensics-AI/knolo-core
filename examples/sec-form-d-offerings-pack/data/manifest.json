@@ -1,0 +1,24 @@
+{
+  "snapshotDate": "2026-12-20",
+  "rowCount": 8151,
+  "snapshotSha256": "a2e670b0da9bd0b71f20d63c5611e272734bb6168d7404c5abb8e8f70ce0b783",
+  "baseDataset": "wjewell3/recent-sec-form-d-offerings",
+  "baseDatasetRevision": "4f99de23d4ddd0a24b16aff1f59ad8644364345a",
+  "baseDatasetLicense": "CC0-1.0",
+  "enrichment": "EDGAR primary_doc.xml corporate-field whitelist: industryGroupType, totalOfferingAmount, totalAmountSold",
+  "columns": [
+    "accession",
+    "cik",
+    "issuer_name",
+    "form",
+    "filed_date",
+    "business_state",
+    "incorporation_state",
+    "sic_code",
+    "industry_group",
+    "total_offering_amount",
+    "total_amount_sold",
+    "edgar_url"
+  ],
+  "privacy": "Issuer-level fields only. Related-person names, addresses, and phone numbers excluded."
+}
