@@ -1,0 +1,10 @@
+mcp:
+  servers:
+    knolo:
+      transport: stdio
+      command: node
+      args:
+        - "${KNOLO_MCP_SERVER}"
+        - --config
+        - "${KNOLO_MCP_CONFIG}"
+      read_timeout_seconds: 30
