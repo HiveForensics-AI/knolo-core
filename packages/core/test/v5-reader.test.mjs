@@ -46,6 +46,34 @@ test('openKnowledgeImageV5 verifies once and selectively returns owned objects',
   assert.equal(reader.materialize().stateRoot, original.stateRoot);
 });
 
+test('listObjects returns isolated summaries in image order without slicing payloads', (t) => {
+  const original = image();
+  const reader = openKnowledgeImageV5(original.bytes);
+  const expected = original.objects.map(({ id, kind, bytes }) => ({
+    id,
+    kind,
+    byteLength: bytes.length,
+  }));
+
+  const slice = t.mock.method(Uint8Array.prototype, 'slice');
+  const entries = reader.listObjects();
+  slice.mock.restore();
+  assert.equal(slice.mock.callCount(), 0);
+  assert.deepEqual(entries, expected);
+
+  const chunk = entries.find(({ kind }) => kind === 'chunk');
+  assert.equal(chunk.byteLength, 4);
+  const id = chunk.id;
+  chunk.id = 'changed';
+  chunk.kind = 'source';
+  chunk.byteLength = 0;
+  entries.pop();
+  assert.deepEqual(reader.listObjects(), expected);
+  assert.deepEqual(reader.getObjects([id]), [
+    original.objects.find((object) => object.id === id),
+  ]);
+});
+
 test('openKnowledgeImageV5 owns its input and rejects corruption before reads', () => {
   const original = image();
   const input = original.bytes.slice();

@@ -240,6 +240,12 @@ export interface KnowledgeImageReaderV5 {
   readonly stateRoot: Digest;
   readonly commitDigest: Digest;
   readonly commit: KnowledgeCommitV1;
+  /** Fresh summaries in verified image order, without copying payloads or metadata. */
+  listObjects(): Array<{
+    id: Digest;
+    kind: KnowledgeObjectV1['kind'];
+    byteLength: number;
+  }>;
   getObject(id: Digest): KnowledgeObjectV1 | undefined;
   getObjects(ids: Digest[]): KnowledgeObjectV1[];
   getQueryIndex(): KnowledgeQueryIndexV1 | undefined;
@@ -559,6 +565,13 @@ export function openKnowledgeImageV5(
     commitDigest: verified.commitDigest,
     get commit() {
       return cloneKnowledgeCommit(verified.commit);
+    },
+    listObjects() {
+      return verified.objects.map(({ id, kind, bytes }) => ({
+        id,
+        kind,
+        byteLength: bytes.byteLength,
+      }));
     },
     getObject(id) {
       const object = objects.get(id);
