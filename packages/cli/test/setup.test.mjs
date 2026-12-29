@@ -29,31 +29,32 @@ function tempDir() {
   return mkdtempSync(path.join(tmpdir(), 'knolo-setup-'));
 }
 
-// The fake knolo-box is a POSIX script. On Windows the CLI resolves the
-// npm-style .cmd shim, so write one that forwards to the same script. The
-// tests set PATH to the shim directory only, so the wrapper embeds an
-// absolute bash path instead of relying on PATH.
-function bashPath() {
-  if (process.platform !== 'win32') return 'bash';
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    const candidate = path.join(dir, 'bash.exe');
-    if (existsSync(candidate)) return candidate;
-  }
-  return 'bash';
-}
-
+// Write a pure Node.js fake knolo-box so tests never depend on bash or PATH.
+// On Windows the CLI resolves the npm-style .cmd shim; on POSIX /bin/sh execs
+// node directly by absolute path because the tests strip PATH to binDir only.
 function writeBox(binDir, script) {
-  const file = path.join(binDir, 'knolo-box');
-  writeFileSync(file, script);
-  chmodSync(file, 0o755);
+  const scriptFile = path.join(binDir, 'knolo-box.mjs');
+  writeFileSync(scriptFile, script);
   if (process.platform === 'win32') {
     writeFileSync(
       path.join(binDir, 'knolo-box.cmd'),
-      `@"${bashPath()}" "%~dp0knolo-box" %*\r\n`
+      `@"${process.execPath}" "%~dp0knolo-box.mjs" %*\r\n`
     );
+  } else {
+    const shQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+    const file = path.join(binDir, 'knolo-box');
+    writeFileSync(
+      file,
+      `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(scriptFile)} "$@"\n`
+    );
+    chmodSync(file, 0o755);
   }
-  return file;
+  return scriptFile;
 }
+
+const LOG_AND_EXIT_ZERO = `import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.KNOLO_BOX_LOG, \`\${process.argv.slice(2).join(' ')}\\n\`);
+`;
 
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -85,29 +86,55 @@ function runSetup(args, env, cwd) {
   });
 }
 
+function resolveNpmCli() {
+  const npmExecPath = process.env.npm_execpath;
+  if (npmExecPath && /\.[cm]?js$/i.test(npmExecPath) && existsSync(npmExecPath)) {
+    return npmExecPath;
+  }
+  const bundled = path.join(
+    path.dirname(process.execPath),
+    'node_modules',
+    'npm',
+    'bin',
+    'npm-cli.js'
+  );
+  return existsSync(bundled) ? bundled : null;
+}
+
 // knolo-box.mjs imports packages/box/dist. The CLI suite only builds core,
 // so this test compiles the connector when that file is absent.
 function ensureBoxBuilt() {
   const dist = path.resolve(path.dirname(boxBin), '../dist/cli.js');
   if (existsSync(dist)) return;
   const repo = path.resolve(path.dirname(boxBin), '../../..');
-  const built = spawnSync(
-    'npm',
-    ['run', 'build', '--workspace', '@knolo/box'],
-    { cwd: repo, encoding: 'utf8', env: process.env }
-  );
+  const npmCli = resolveNpmCli();
+  const spawnOptions = { cwd: repo, encoding: 'utf8', env: process.env };
+  const built = npmCli
+    ? spawnSync(
+        process.execPath,
+        [npmCli, 'run', 'build', '--workspace', '@knolo/box'],
+        spawnOptions
+      )
+    : process.platform === 'win32'
+      ? spawnSync('npm run build --workspace @knolo/box', {
+          ...spawnOptions,
+          shell: true,
+        })
+      : spawnSync(
+          'npm',
+          ['run', 'build', '--workspace', '@knolo/box'],
+          spawnOptions
+        );
+  assert.equal(built.error, undefined, built.error?.message);
   assert.equal(built.status, 0, built.stderr || built.stdout);
 }
 
 function fakeBox(bin, log) {
   writeBox(
     bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-if [ "$1" = build ]; then
-  exit 2
-fi
-exit 0
+    `import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.KNOLO_BOX_LOG, \`\${process.argv.slice(2).join(' ')}\\n\`);
+if (process.argv[2] === 'build') process.exit(2);
 `
   );
   return log;
@@ -120,13 +147,7 @@ test('setup runs init then build and prints the connector', () => {
   const log = path.join(root, 'box.log');
   mkdirSync(path.join(home, '.grok'), { recursive: true });
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
   const result = runSetup(['--registry', 'https://hub.example.test'], {
     PATH: bin,
     HOME: home,
@@ -164,13 +185,7 @@ test('setup still builds when no Grok home exists and skips a missing binary', (
   const log = path.join(root, 'box.log');
   mkdirSync(home, { recursive: true });
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
   const missingHome = runSetup(['--registry', 'https://hub.example.test'], {
     PATH: bin,
     HOME: home,
@@ -231,13 +246,7 @@ test('setup resolves a relative GROK_HOME from the current directory', () => {
   mkdirSync(home, { recursive: true });
   mkdirSync(path.join(work, 'grok'), { recursive: true });
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
   const result = runSetup(
     ['--registry', 'https://hub.example.test'],
     {
@@ -294,8 +303,14 @@ test('setup writes agent, auto-rebuild, and hub skills from a skill folder', () 
   mkdirSync(bin);
   writeBox(
     bin,
-    `#!/bin/sh
-exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
+    `import { spawnSync } from 'node:child_process';
+const result = spawnSync(
+  ${JSON.stringify(process.execPath)},
+  [${JSON.stringify(boxBin)}, ...process.argv.slice(2)],
+  { stdio: 'inherit' }
+);
+if (result.error) throw result.error;
+process.exit(result.status ?? 1);
 `
   );
   const result = runSetup(
@@ -362,13 +377,7 @@ test('setup keeps an existing config and only rebuilds it', () => {
   )}\n`;
   writeFileSync(configPath, original);
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
   const result = runSetup(['--registry', 'https://hub.example.test'], {
     PATH: bin,
     HOME: home,
@@ -393,13 +402,7 @@ test('setup merges flags into an existing config', () => {
   const original = `${JSON.stringify({ agentId: 'kept', output: '/keep-me' })}\n`;
   writeFileSync(configPath, original);
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
   const merged = runSetup(['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')], {
     PATH: bin,
     HOME: home,
@@ -430,12 +433,7 @@ test('setup names the scanned root when no skill folder is found', () => {
   const bin = path.join(root, 'bin');
   const agentData = path.join(root, 'agent-data');
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-exit 0
-`
-  );
+  writeBox(bin, 'process.exit(0);\n');
   const result = runSetup(['--root', agentData], { PATH: bin, HOME: home });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /No Grok skill folder was found/);
@@ -473,13 +471,7 @@ test('setup skips a directory named knolo-box on PATH', () => {
   // A checkout or build folder called knolo-box passes an X_OK check.
   mkdirSync(path.join(shadow, 'knolo-box'), { recursive: true });
   mkdirSync(bin);
-  writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
-exit 0
-`
-  );
+  writeBox(bin, LOG_AND_EXIT_ZERO);
 
   const onlyDirectory = runSetup(['--registry', 'https://hub.example.test'], {
     PATH: shadow,

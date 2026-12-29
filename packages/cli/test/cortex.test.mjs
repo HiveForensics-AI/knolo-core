@@ -219,7 +219,7 @@ test('cortex rejects cross-subcommand flags, duplicate flags, stray positionals,
   }
 });
 
-test('cortex refuses dangling symlink --out targets without creating target file', async () => {
+test('cortex refuses dangling symlink --out targets without creating target file', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-symlink-'));
   try {
     const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
@@ -228,7 +228,15 @@ test('cortex refuses dangling symlink --out targets without creating target file
 
     const victim = path.join(dir, 'outside-target.json');
     const outLink = path.join(dir, 'candidates-link.json');
-    symlinkSync(victim, outLink, 'file');
+    try {
+      symlinkSync(victim, outLink, 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && error?.code === 'EPERM') {
+        t.skip('file symlinks require Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
 
     const res = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', outLink], dir);
     assert.equal(res.status, 1, 'dangling symlink --out must fail closed');
