@@ -360,6 +360,56 @@ fn decode_base64(value: &str) -> Vec<u8> {
 }
 
 #[test]
+fn query_orders_equal_scores_by_block_id_and_honors_top_k_zero() {
+    // 20 identical blocks: every hit has the same score, so the result
+    // must be the lowest block ids in order, on every run.
+    let n = 20u32;
+    let meta = format!(
+        "{{\"version\":3,\"stats\":{{\"docs\":1,\"blocks\":{n},\"terms\":1,\"avgBlockLen\":1}}}}"
+    );
+    let mut postings = vec![1u32];
+    for bid in 1..=n {
+        postings.extend_from_slice(&[bid, 1, 0]);
+    }
+    postings.push(0);
+    let blocks = format!("[{}]", vec![r#"{"text":"alpha","len":1}"#; n as usize].join(","));
+
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta.as_bytes());
+    push_section(&mut bytes, br#"[["alpha",1]]"#);
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for posting in &postings {
+        bytes.extend_from_slice(&posting.to_le_bytes());
+    }
+    push_section(&mut bytes, blocks.as_bytes());
+    let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
+
+    for _ in 0..8 {
+        let hits = query(
+            &pack,
+            "alpha",
+            QueryOptions {
+                top_k: 5,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            hits.iter().map(|hit| hit.block_id).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4]
+        );
+    }
+    assert!(query(
+        &pack,
+        "alpha",
+        QueryOptions {
+            top_k: 0,
+            ..Default::default()
+        }
+    )
+    .is_empty());
+}
+
+#[test]
 fn rejects_oversized_legacy_postings_count_before_allocation() {
     let meta = b"{\"version\":3,\"stats\":{\"docs\":0,\"blocks\":0,\"terms\":0,\"avgBlockLen\":0.0}}";
     let lexicon = b"[]";
