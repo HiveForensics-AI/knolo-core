@@ -13,9 +13,11 @@ from knolo import (
     InvalidKnowledgeImageError,
     KnowledgeObjectV5,
     mount_knowledge_image_v5,
+    parse_knowledge_query_v5,
     query_knowledge_image_v5,
     verify_knowledge_image_v5,
 )
+from knolo.v5 import _digest_bytes
 
 
 FIXTURE_PATH = Path(__file__).resolve().parents[3] / "conformance" / "v5" / "knowledge-image-v5.fixture.base64"
@@ -385,3 +387,42 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+@pytest.mark.parametrize(
+    "bad_digest",
+    [
+        "sha256-" + "A" * 64,
+        "sha256-" + "  " + "a" * 62,
+        "sha256-" + "a" * 31 + "\t\n" + "a" * 31,
+        "sha256-" + "g" * 64,
+        "sha256-" + "a" * 63,
+    ],
+)
+def test_digest_bytes_requires_strict_lowercase_64_hex(bad_digest: str):
+    with pytest.raises(InvalidKnowledgeImageError):
+        _digest_bytes(bad_digest)
+
+
+def test_digest_bytes_accepts_canonical_lowercase_hex():
+    raw = _digest_bytes("sha256-" + "ab" * 32)
+    assert len(raw) == 32
+    assert raw == bytes([0xAB]) * 32
+
+
+@pytest.mark.parametrize(
+    "bad_query",
+    [
+        "FROM metadata WHERE meta. = 1",
+        "FROM metadata ORDER BY meta.",
+        "FROM metadata JOIN metadata ON meta. = id",
+        "FROM metadata WHERE meta.café = 1",
+        "FROM metadata WHERE meta.rank = ٢",
+        "FROM metadata WHERE meta.rank = ²",
+        "FROM metadata LIMIT ٢",
+        "FROM metadata LIMIT ²",
+    ],
+)
+def test_v5_eql_rejects_empty_meta_key_and_non_ascii_tokens(bad_query: str):
+    with pytest.raises(ValueError):
+        parse_knowledge_query_v5(bad_query)
