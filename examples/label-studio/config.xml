@@ -1,0 +1,13 @@
+<View>
+  <Header value="Was the assistant right about same-day pickup?" />
+  <Text name="order" value="$request" />
+  <Text name="reply" value="$answer" />
+  <Header value="Evidence from the local print desk handbook" />
+  <Text name="policy" value="$evidence" />
+  <Choices name="verdict" toName="reply" choice="single" required="true">
+    <Choice value="Supported" />
+    <Choice value="Contradicted" />
+    <Choice value="Insufficient evidence" />
+  </Choices>
+  <Text name="reference" value="$receipt" />
+</View>
