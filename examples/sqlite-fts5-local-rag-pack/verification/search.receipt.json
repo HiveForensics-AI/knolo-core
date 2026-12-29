@@ -1,0 +1,130 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "c32d3ca4bd0914889fe2ccd29249b6128a4df3c5449081459ecbce6889691088",
+    "stateRoot": "sha256-72bab15ae8f3b93fcaf3f312eb18ac24a5e46062c4f680f9b24d9a8c0817df4e"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_87be27d9b3d54274a13c14cb",
+    "createdAt": "2026-12-19T18:53:40.808Z",
+    "imageId": "skills",
+    "byteSha256": "c32d3ca4bd0914889fe2ccd29249b6128a4df3c5449081459ecbce6889691088",
+    "stateRoot": "sha256-72bab15ae8f3b93fcaf3f312eb18ac24a5e46062c4f680f9b24d9a8c0817df4e",
+    "query": "remove_diacritics wal_checkpoint bm25",
+    "match": "partial",
+    "hitCount": 3,
+    "durationMs": 36,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-72bab15ae8f3b93fcaf3f312eb18ac24a5e46062c4f680f9b24d9a8c0817df4e",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "remove_diacritics",
+              "phrase": false
+            },
+            {
+              "text": "wal_checkpoint",
+              "phrase": false
+            },
+            {
+              "text": "bm25",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-287a94d7ce0a4e33a24afdca78ba1e147a25a98a52cfa383263b2288ea46b7ce",
+      "hits": [
+        {
+          "objectId": "sha256-fb3971842d0f9f2d0fbe40ca7cc89aec50adc3bf07ad39de23be3362c510768e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-11bd47b642e3a76041203cb283e6deac5df7efcaa18f1d752d363a4f1b79ce9d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-380fb599058d31e70c85d0f8bde1e75c7bf7493c37677a9302ffe893ea3c267b",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-450bc0687f64486d636e79cb278bf0f5d63ffd804773dee9b3c086856145ae32"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-72bab15ae8f3b93fcaf3f312eb18ac24a5e46062c4f680f9b24d9a8c0817df4e",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-287a94d7ce0a4e33a24afdca78ba1e147a25a98a52cfa383263b2288ea46b7ce",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-fb3971842d0f9f2d0fbe40ca7cc89aec50adc3bf07ad39de23be3362c510768e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-11bd47b642e3a76041203cb283e6deac5df7efcaa18f1d752d363a4f1b79ce9d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-380fb599058d31e70c85d0f8bde1e75c7bf7493c37677a9302ffe893ea3c267b",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-479f5ca72c224e4b9af8d9b9f4afe9de68a37b55c094d114994f82d6242bb15c"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-fb3971842d0f9f2d0fbe40ca7cc89aec50adc3bf07ad39de23be3362c510768e",
+        "start": 0,
+        "end": 1004
+      },
+      {
+        "objectId": "sha256-11bd47b642e3a76041203cb283e6deac5df7efcaa18f1d752d363a4f1b79ce9d",
+        "start": 0,
+        "end": 279
+      },
+      {
+        "objectId": "sha256-380fb599058d31e70c85d0f8bde1e75c7bf7493c37677a9302ffe893ea3c267b",
+        "start": 0,
+        "end": 291
+      }
+    ]
+  }
+}
