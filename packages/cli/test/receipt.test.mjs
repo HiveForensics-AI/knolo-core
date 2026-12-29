@@ -754,6 +754,36 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   return image;
 }
 
+test('verify --out saves only successful reports and never replaces a file', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const lines = [];
+    const verify = (out) =>
+      runReceiptCli(
+        ['verify', 'refund.receipt.json', '--pack', 'skills.v5', '--out', out],
+        { core, cwd, homeDir: home, print: (line) => lines.push(line) }
+      );
+    const report = await verify('reports/check.json');
+    const saved = path.join(cwd, 'reports', 'check.json');
+    assert.equal(report.ok, true);
+    assert.deepEqual(lines, [JSON.stringify(report, null, 2)]);
+    assert.equal(await readFile(saved, 'utf8'), `${lines[0]}\n`);
+    await assert.rejects(verify('reports/check.json'), /Refusing to overwrite/);
+    assert.equal(await readFile(saved, 'utf8'), `${lines[0]}\n`);
+
+    await writeFile(path.join(cwd, 'skills.v5'), imageWith('Other pack').bytes);
+    await assert.rejects(verify('failed.json'), /mismatch|does not match/i);
+    await assert.rejects(readFile(path.join(cwd, 'failed.json')), {
+      code: 'ENOENT',
+    });
+    assert.equal(lines.length, 1);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('verify and cite check the reference before opening the cached image', async () => {
   const { cwd, home } = await layout();
   try {

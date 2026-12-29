@@ -62,9 +62,12 @@ fails closed and writes nothing.
 ## Verify
 
 ```bash
-knolo receipt verify refund.receipt.json --pack ./skills.v5
+knolo receipt verify refund.receipt.json --pack ./skills.v5 --out verification.json
 knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0.0
 ```
+
+`--out` saves the same JSON report that verify prints to stdout. It never
+replaces an existing file. A failed verification creates no report.
 
 `--pack` is an image file, or `publisher/slug@version` resolved through
 `knolo.lock.json` and the local cache. A missing cache entry stops. Verify

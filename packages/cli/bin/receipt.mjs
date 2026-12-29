@@ -36,7 +36,7 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
@@ -368,7 +368,10 @@ async function verifyBundle(args, options) {
     core,
   });
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  const serialized = JSON.stringify(report, null, 2);
+  if (flags.out)
+    await writeNewFile(path.resolve(cwd, flags.out), `${serialized}\n`);
+  (options.print ?? console.log)(serialized);
   return report;
 }
 
