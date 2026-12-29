@@ -138,15 +138,31 @@ export function createOllamaReflexAdapterV1(
           latencyMs: performance.now() - started,
         };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `Failed to run Ollama model at ${endpoint}: ${message}`
+        const wrapped = new Error(
+          `Failed to run Ollama model at ${endpoint}: ${formatErrorMessage(error)}`
         );
+        (wrapped as Error & { cause?: unknown }).cause = error;
+        throw wrapped;
       } finally {
         clearTimeout(timer);
       }
     },
   };
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    try {
+      return error.message;
+    } catch {
+      return 'Error';
+    }
+  }
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
 }
 
 /** Largest delay Node's setTimeout honors; larger values fire after 1 ms. */
