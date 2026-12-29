@@ -198,6 +198,7 @@ export async function evaluateReflexPolicyV1(
   if (!Array.isArray(tasks)) {
     throw new Error('Evaluation tasks require IDs and families.');
   }
+  const seenTaskIds = new Set<string>();
   for (let i = 0; i < tasks.length; i += 1) {
     if (!own(tasks, i)) {
       throw new Error('Evaluation tasks require IDs and families.');
@@ -218,6 +219,10 @@ export async function evaluateReflexPolicyV1(
     ) {
       throw new Error('Evaluation tasks require IDs and families.');
     }
+    if (seenTaskIds.has(task.id)) {
+      throw new Error(`Duplicate task ID: ${task.id}.`);
+    }
+    seenTaskIds.add(task.id);
   }
   if (
     !session ||

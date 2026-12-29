@@ -59,3 +59,27 @@ test('evaluateReflexPolicyV1 rejects bad config, -0 floors, sparse/malformed tas
     /tasks require IDs and families/
   );
 });
+
+test('evaluateReflexPolicyV1 rejects duplicate task IDs instead of counting one task many times', async () => {
+  const dummySession = {};
+  let runs = 0;
+  const model = {
+    modelId: 'm1',
+    revision: 'r1',
+    async run() {
+      runs += 1;
+      return { failure: false };
+    },
+  };
+  const task = { id: 't1', family: 'billing', query: 'refund' };
+  await assert.rejects(
+    () =>
+      evaluateReflexPolicyV1(
+        dummySession,
+        [task, { ...task, query: 'another refund' }],
+        model
+      ),
+    /Duplicate task ID: t1\./
+  );
+  assert.equal(runs, 0);
+});
