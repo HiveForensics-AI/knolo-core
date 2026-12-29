@@ -12,29 +12,135 @@ import {
   type KiteRetrieval,
 } from './types.js';
 
+const NOOP = (): void => {};
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return HAS_OWN.call(record, key);
+}
+
 function ownField(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (
+    proto !== null &&
+    proto !== Object.prototype &&
+    Symbol.toStringTag in value
+  ) {
+    return false;
+  }
+  try {
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  if (hasErrorBrand(value)) return true;
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG_GETTER) {
+    try {
+      if (TYPED_ARRAY_TAG_GETTER.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
+  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+    try { ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (BIGINT_VALUE_OF) {
+    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function snapshotOwnEnumerableRecord(
-  record: Record<string, unknown>
+  record: Record<string, unknown>,
+  code: 'KITE_CONTRACT_INVALID' | 'BOUND_EXCEEDED',
+  path: string
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(record)) {
-    Object.defineProperty(copy, key, {
-      value: record[key],
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  let keys: string[];
+  try {
+    keys = Object.keys(record);
+  } catch (error) {
+    throw new KiteError(code, `Failed to inspect ${path} keys.`, path, error);
+  }
+  for (const key of keys) {
+    let val: unknown;
+    try {
+      val = record[key];
+    } catch (error) {
+      throw new KiteError(code, `Failed to read ${path}.${key}.`, `${path}.${key}`, error);
+    }
+    const desc = Object.create(null) as PropertyDescriptor;
+    desc.value = val;
+    desc.enumerable = true;
+    desc.writable = true;
+    desc.configurable = true;
+    Object.defineProperty(copy, key, desc);
   }
   return copy;
 }
@@ -47,33 +153,78 @@ function snapshotContractInput(input: unknown): unknown {
       'contract'
     );
   }
-  const snapshot = snapshotOwnEnumerableRecord(input);
+  const snapshot = snapshotOwnEnumerableRecord(
+    input,
+    'KITE_CONTRACT_INVALID',
+    'contract'
+  );
   if (Array.isArray(snapshot.obligations)) {
     const rawObligations = snapshot.obligations;
-    const len = rawObligations.length;
-    const obligations: unknown[] = [];
-    for (let i = 0; i < len; i++) {
-      if (rawObligations.length !== len) {
+    let len: number;
+    try {
+      len = rawObligations.length;
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        len < 0 ||
+        Object.is(len, -0)
+      ) {
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
-          'Contract obligations array length changed during evaluation.',
+          'Contract obligations length is invalid.',
           'obligations'
         );
       }
-      const path = `obligations.${i}`;
-      if (!Object.prototype.hasOwnProperty.call(rawObligations, i)) {
+      if (len > 10_000 && Object.keys(rawObligations).length < len) {
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
           'Obligation must be an object.',
-          path
+          'obligations.0'
         );
       }
-      const item = rawObligations[i];
-      if (rawObligations.length !== len) {
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        'Contract obligations could not be read.',
+        'obligations',
+        error
+      );
+    }
+    const obligations: unknown[] = [];
+    for (let i = 0; i < len; i++) {
+      const path = `obligations.${i}`;
+      let item: unknown;
+      try {
+        if (rawObligations.length !== len) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Contract obligations array length changed during evaluation.',
+            'obligations'
+          );
+        }
+        if (!Object.prototype.hasOwnProperty.call(rawObligations, i)) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Obligation must be an object.',
+            path
+          );
+        }
+        item = rawObligations[i];
+        if (rawObligations.length !== len) {
+          throw new KiteError(
+            'KITE_CONTRACT_INVALID',
+            'Contract obligations array length changed during evaluation.',
+            'obligations'
+          );
+        }
+      } catch (error) {
+        if (error instanceof KiteError) throw error;
         throw new KiteError(
           'KITE_CONTRACT_INVALID',
-          'Contract obligations array length changed during evaluation.',
-          'obligations'
+          `Obligation at ${path} could not be read.`,
+          path,
+          error
         );
       }
       if (!isPlainObject(item)) {
@@ -83,13 +234,25 @@ function snapshotContractInput(input: unknown): unknown {
           path
         );
       }
-      obligations.push(snapshotOwnEnumerableRecord(item));
+      obligations.push(
+        snapshotOwnEnumerableRecord(item, 'KITE_CONTRACT_INVALID', path)
+      );
     }
-    if (rawObligations.length !== len) {
+    try {
+      if (rawObligations.length !== len) {
+        throw new KiteError(
+          'KITE_CONTRACT_INVALID',
+          'Contract obligations array length changed during evaluation.',
+          'obligations'
+        );
+      }
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
       throw new KiteError(
         'KITE_CONTRACT_INVALID',
-        'Contract obligations array length changed during evaluation.',
-        'obligations'
+        'Contract obligations length could not be verified.',
+        'obligations',
+        error
       );
     }
     snapshot.obligations = obligations;
@@ -106,7 +269,7 @@ function snapshotBoundsInput(input: unknown): unknown {
       'bounds'
     );
   }
-  return snapshotOwnEnumerableRecord(input);
+  return snapshotOwnEnumerableRecord(input, 'BOUND_EXCEEDED', 'bounds');
 }
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
@@ -207,6 +370,18 @@ function snapshotImageBytes(input: unknown): Uint8Array {
       buffer = TYPED_ARRAY_BUFFER_GETTER.call(input) as ArrayBufferLike;
       byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER.call(input) as number;
       byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER.call(input) as number;
+      if (
+        typeof byteOffset !== 'number' ||
+        typeof byteLength !== 'number' ||
+        !Number.isSafeInteger(byteOffset) ||
+        !Number.isSafeInteger(byteLength) ||
+        byteOffset < 0 ||
+        byteLength < 0 ||
+        Object.is(byteOffset, -0) ||
+        Object.is(byteLength, -0)
+      ) {
+        throw new Error('TypedArray bounds are invalid.');
+      }
     } catch (error) {
       throw new KiteError(
         'KITE_IMAGE_INVALID',
@@ -259,7 +434,12 @@ export async function evaluateKite(input: {
   contract: unknown;
   bounds?: unknown;
 }): Promise<KiteEvaluation> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    Array.isArray(input) ||
+    hasExoticBrand(input)
+  ) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       'KITE evaluation input must be an object.',

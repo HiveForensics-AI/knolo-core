@@ -69,12 +69,21 @@ export class CompositionError extends Error {
         `Unknown CompositionError code: ${describeInvalidCode(code)}.`
       );
     }
-    if (typeof message !== 'string') {
-      throw new TypeError('CompositionError message must be a string.');
-    }
-    if (path !== undefined && typeof path !== 'string') {
+    if (
+      typeof message !== 'string' ||
+      !message.trim() ||
+      message.includes('\0')
+    ) {
       throw new TypeError(
-        'CompositionError path must be a string when provided.'
+        'CompositionError message must be a non-empty string without NUL bytes.'
+      );
+    }
+    if (
+      path !== undefined &&
+      (typeof path !== 'string' || path.includes('\0'))
+    ) {
+      throw new TypeError(
+        'CompositionError path must be a string without NUL bytes when provided.'
       );
     }
     super(message);

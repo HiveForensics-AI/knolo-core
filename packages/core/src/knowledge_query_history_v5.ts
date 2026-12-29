@@ -97,6 +97,7 @@ export function deserializeKnowledgeQueryHistoryV1(bytes: Uint8Array): Knowledge
   if (!isDenseArray(entriesValue)) throw new Error('Malformed V5 query history entries.');
   const history: KnowledgeQueryHistoryV1 = { version: asNumber(own(record, 'version')) as 1, entries: entriesValue.map(asEntry), historyRoot: asDigest(own(record, 'historyRoot')) };
   verifyKnowledgeQueryHistoryV5(history);
+  if (!bytesEqual(serializeKnowledgeQueryHistoryV1(history), bytes)) throw new Error('Non-canonical V5 query history.');
   return history;
 }
 
@@ -199,3 +200,4 @@ function asNumber(value: unknown): number { if (!isSafeIntegerNoNegZero(value)) 
 function asDigest(value: unknown): Digest { const digest = asString(value); try { digestBytes(digest); return digest; } catch { throw new Error('Malformed V5 query history digest.'); } }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function validateAt(at: number): void { if (!isNonNegativeSafeInteger(at)) throw new Error('V5 query history time must be a non-negative safe integer.'); }
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { if (left.length !== right.length) return false; for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false; return true; }

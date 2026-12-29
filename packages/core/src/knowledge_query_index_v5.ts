@@ -60,6 +60,218 @@ function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
+const BRAND_REFLECT_APPLY = Reflect.apply;
+const BRAND_GET_PROTO = Object.getPrototypeOf;
+const BRAND_OBJ_TO_STRING = Object.prototype.toString;
+const BRAND_ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (v: unknown) => boolean }
+).isError;
+const BRAND_STRUCTURED_CLONE =
+  typeof structuredClone === 'function' ? structuredClone : undefined;
+const BRAND_WEAK_PROBE = {};
+const BRAND_NOOP = (): void => {};
+
+type NodeUtilTypesSubset = {
+  isNativeError?: (v: unknown) => boolean;
+  isArgumentsObject?: (v: unknown) => boolean;
+  isModuleNamespaceObject?: (v: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
+          binding?: (id: string) => NodeUtilTypesSubset | undefined;
+        };
+      }
+    ).process;
+    const builtin = proc?.getBuiltinModule?.('node:util/types');
+    if (builtin) return builtin;
+    const binding = proc?.binding?.('util');
+    if (binding) return binding;
+  } catch {
+    // Browser / React Native / non-Node host
+  }
+  return undefined;
+})();
+
+const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_AB_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const BRAND_SAB_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BRAND_URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+
+const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
+  [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
+  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
+  BRAND_ERROR_IS_ERROR ??
+  (NODE_UTIL_TYPES?.isNativeError
+    ? (v: unknown) => Boolean(NODE_UTIL_TYPES.isNativeError?.(v))
+    : undefined);
+
+function hasErrorIntrinsicBrand(value: object): boolean {
+  if (value instanceof Error) return true;
+  if (BRAND_IS_NATIVE_ERROR) return BRAND_IS_NATIVE_ERROR(value);
+  if (
+    BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) === '[object Error]'
+  ) {
+    return true;
+  }
+  if (BRAND_STRUCTURED_CLONE) {
+    const descs = Object.getOwnPropertyDescriptors(value);
+    let hasAccessor = false;
+    for (const k of Reflect.ownKeys(descs)) {
+      const d = (descs as Record<PropertyKey, PropertyDescriptor>)[k];
+      if (d && (typeof d.get === 'function' || typeof d.set === 'function')) {
+        hasAccessor = true;
+        break;
+      }
+    }
+    if (!hasAccessor) {
+      try {
+        if (BRAND_STRUCTURED_CLONE(value) instanceof Error) return true;
+      } catch {
+        // Uncloneable own property; fall through
+      }
+    }
+  }
+  return false;
+}
+
+function hasExoticOrBuiltinBrand(value: object): boolean {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype
+  ) {
+    return true;
+  }
+  if (hasErrorIntrinsicBrand(value)) return true;
+  if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+  for (const [fn, args] of BRAND_SLOT_METHODS) {
+    try {
+      BRAND_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  for (const getter of [
+    BRAND_REGEXP_SOURCE,
+    BRAND_AB_LEN,
+    BRAND_SAB_LEN,
+    BRAND_URL_HREF,
+  ]) {
+    if (!getter) continue;
+    try {
+      BRAND_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  const rawTag = BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []);
+  if (rawTag !== '[object Object]') return true;
+  return false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = BRAND_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    Reflect.ownKeys(value);
+    return !hasExoticOrBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function readRequiredOwn(record: object, key: PropertyKey): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    throw new Error(IMAGE_ERROR);
+  }
+  if (!desc) {
+    throw new Error(IMAGE_ERROR);
+  }
+  if (hasOwn(desc, 'value')) {
+    return desc.value;
+  }
+  if (typeof desc.get === 'function') {
+    try {
+      return Reflect.apply(desc.get, record, []);
+    } catch {
+      throw new Error(IMAGE_ERROR);
+    }
+  }
+  return undefined;
+}
+
+function readOptionalOwn(
+  record: object,
+  key: PropertyKey
+): { present: false; value: undefined } | { present: true; value: unknown } {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    throw new Error(IMAGE_ERROR);
+  }
+  if (!desc) {
+    return { present: false, value: undefined };
+  }
+  if (hasOwn(desc, 'value')) {
+    return { present: true, value: desc.value };
+  }
+  if (typeof desc.get === 'function') {
+    try {
+      return { present: true, value: Reflect.apply(desc.get, record, []) };
+    } catch {
+      throw new Error(IMAGE_ERROR);
+    }
+  }
+  return { present: true, value: undefined };
+}
+
 function isDetachedArrayBuffer(buffer: unknown): boolean {
   if (!buffer || typeof buffer !== 'object') {
     return false;
@@ -210,36 +422,45 @@ export function queryIndexFromKnowledgeImageV5(
 function asImage(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): KnowledgeImageV5 {
+  try {
+    return asImageInner(input);
+  } catch (err) {
+    if (err instanceof Error && err.message === IMAGE_ERROR) {
+      throw err;
+    }
+    throw new Error(IMAGE_ERROR);
+  }
+}
+
+function asImageInner(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
+): KnowledgeImageV5 {
   const binary = trySnapshotBinaryInput(input);
   if (binary !== null) {
     return mountKnowledgeImageV5(binary);
   }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainObject(input)) {
     throw new Error(IMAGE_ERROR);
   }
   const record = input as unknown as Record<string, unknown>;
-  if (
-    !hasOwn(record, 'bytes') ||
-    !hasOwn(record, 'stateRoot') ||
-    !hasOwn(record, 'objects')
-  ) {
-    throw new Error(IMAGE_ERROR);
-  }
-  const rawBytes = record.bytes;
-  const stateRoot = record.stateRoot;
-  const rawObjects = record.objects;
-  const hasCommitDigest = hasOwn(record, 'commitDigest');
-  const commitDigest = hasCommitDigest ? record.commitDigest : undefined;
-  const hasSegments = hasOwn(record, 'segments');
-  const rawSegments = hasSegments ? record.segments : undefined;
-  const hasActiveSuperblock = hasOwn(record, 'activeSuperblock');
-  const activeSuperblock = hasActiveSuperblock
-    ? record.activeSuperblock
-    : undefined;
-  const hasCommit = hasOwn(record, 'commit');
-  const rawCommit = hasCommit ? record.commit : undefined;
-  const hasEvents = hasOwn(record, 'events');
-  const rawEvents = hasEvents ? record.events : undefined;
+  const rawBytes = readRequiredOwn(record, 'bytes');
+  const stateRoot = readRequiredOwn(record, 'stateRoot');
+  const rawObjects = readRequiredOwn(record, 'objects');
+  const commitDigestOpt = readOptionalOwn(record, 'commitDigest');
+  const hasCommitDigest = commitDigestOpt.present;
+  const commitDigest = commitDigestOpt.value;
+  const segmentsOpt = readOptionalOwn(record, 'segments');
+  const hasSegments = segmentsOpt.present;
+  const rawSegments = segmentsOpt.value;
+  const activeSuperblockOpt = readOptionalOwn(record, 'activeSuperblock');
+  const hasActiveSuperblock = activeSuperblockOpt.present;
+  const activeSuperblock = activeSuperblockOpt.value;
+  const commitOpt = readOptionalOwn(record, 'commit');
+  const hasCommit = commitOpt.present;
+  const rawCommit = commitOpt.value;
+  const eventsOpt = readOptionalOwn(record, 'events');
+  const hasEvents = eventsOpt.present;
+  const rawEvents = eventsOpt.value;
 
   const bytesCopy = snapshotUint8Array(rawBytes, false);
   const mounted = mountKnowledgeImageV5(bytesCopy);
@@ -264,28 +485,22 @@ function asImage(
       throw new Error(IMAGE_ERROR);
     }
     const expected = mounted.objects[i];
-    if (
-      !candidate ||
-      typeof candidate !== 'object' ||
-      Array.isArray(candidate)
-    ) {
+    if (!isPlainObject(candidate)) {
       throw new Error(IMAGE_ERROR);
     }
     const obj = candidate as Record<string, unknown>;
-    const candId = hasOwn(obj, 'id') ? obj.id : undefined;
-    const candKind = hasOwn(obj, 'kind') ? obj.kind : undefined;
+    const candId = readRequiredOwn(obj, 'id');
+    const candKind = readRequiredOwn(obj, 'kind');
     if (candId !== expected.id || candKind !== expected.kind) {
       throw new Error(IMAGE_ERROR);
     }
-    if (!hasOwn(obj, 'bytes') || !hasOwn(obj, 'meta')) {
-      throw new Error(IMAGE_ERROR);
-    }
-    const candBytes = snapshotUint8Array(obj.bytes, true);
+    const rawObjBytes = readRequiredOwn(obj, 'bytes');
+    const candMeta = readRequiredOwn(obj, 'meta');
+    const candBytes = snapshotUint8Array(rawObjBytes, true);
     if (!bytesEqual(candBytes, expected.bytes)) {
       throw new Error(IMAGE_ERROR);
     }
-    const candMeta = obj.meta;
-    if (!candMeta || typeof candMeta !== 'object' || Array.isArray(candMeta)) {
+    if (!isPlainObject(candMeta)) {
       throw new Error(IMAGE_ERROR);
     }
     if (!canonicalCborEqual(candMeta, expected.meta)) {
@@ -314,11 +529,7 @@ function asImage(
         throw new Error(IMAGE_ERROR);
       }
       const expected = mounted.segments[i];
-      if (
-        !candidate ||
-        typeof candidate !== 'object' ||
-        Array.isArray(candidate)
-      ) {
+      if (!isPlainObject(candidate)) {
         throw new Error(IMAGE_ERROR);
       }
       const seg = candidate as Record<string, unknown>;
@@ -349,9 +560,7 @@ function asImage(
   }
   if (hasCommit) {
     if (
-      !rawCommit ||
-      typeof rawCommit !== 'object' ||
-      Array.isArray(rawCommit) ||
+      !isPlainObject(rawCommit) ||
       !canonicalCborEqual(rawCommit, mounted.commit)
     ) {
       throw new Error(IMAGE_ERROR);
@@ -373,9 +582,7 @@ function asImage(
         throw new Error(IMAGE_ERROR);
       }
       if (
-        !candidate ||
-        typeof candidate !== 'object' ||
-        Array.isArray(candidate) ||
+        !isPlainObject(candidate) ||
         !canonicalCborEqual(candidate, mounted.events[i])
       ) {
         throw new Error(IMAGE_ERROR);

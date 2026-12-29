@@ -122,6 +122,49 @@ export function encodeLegacyLexicalPostings(
   return Uint32Array.from(out);
 }
 
+/**
+ * How the integers of a V4 posting stream are stored. Versions before 3.2.4
+ * wrote positions as they are, and versions before 0.3.0 also wrote block ids
+ * as they are. Such a stream uses 0 both as a value and as the end mark. Block
+ * ids and positions only go up, so a 0 is a value only at the start of a list.
+ */
+type LegacyPostingsForm = { rawBlockIds: boolean; rawPositions: boolean };
+
+/**
+ * The first term is the first word of the first block that has words, so its
+ * first position is 0: stored as 1 today and as 0 by the old versions.
+ */
+function legacyPostingsForm(
+  postings: Uint32Array,
+  offsetBlockIds: boolean
+): LegacyPostingsForm {
+  let first = 0;
+  while (first < postings.length && postings[first] === 0) first++;
+  return {
+    rawBlockIds: !offsetBlockIds || postings[first + 1] === 0,
+    rawPositions: postings[first + 2] === 0,
+  };
+}
+
+/**
+ * Returns the postings in the form that this version writes: block ids and
+ * positions plus one. Postings that already have this form are returned as is.
+ */
+export function toOffsetLexicalPostings(
+  postings: Uint32Array,
+  options: { offsetBlockIds?: boolean } = {}
+): Uint32Array {
+  const form = legacyPostingsForm(postings, options.offsetBlockIds !== false);
+  if (!form.rawBlockIds && !form.rawPositions) return postings;
+  const reader = createLegacyLexicalPostingsReader(postings, options);
+  return encodeLegacyLexicalPostings(
+    Array.from(reader.termIds(), (termId) => ({
+      termId,
+      documents: Array.from(reader.read(termId)),
+    }))
+  );
+}
+
 class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   private readonly terms = new Map<number, LegacyTerm>();
   private readonly construction: {
@@ -135,6 +178,7 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   private query = emptyQueryStats();
 
   constructor(postings: Uint32Array, offsetBlockIds: boolean) {
+    const form = legacyPostingsForm(postings, offsetBlockIds);
     let i = 0;
     let constructionIntegers = 0;
     let documentPostingCount = 0;
@@ -149,15 +193,22 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
         if (i >= postings.length) throw new Error('Truncated V4 postings.');
         const encodedBid = postings[i++];
         constructionIntegers++;
-        if (encodedBid === 0) break;
-        const blockId = offsetBlockIds ? encodedBid - 1 : encodedBid;
+        if (encodedBid === 0 && !(form.rawBlockIds && documents.length === 0)) {
+          break;
+        }
+        const blockId = form.rawBlockIds ? encodedBid : encodedBid - 1;
         const positions: number[] = [];
         while (true) {
           if (i >= postings.length) throw new Error('Truncated V4 postings.');
           const encodedPos = postings[i++];
           constructionIntegers++;
-          if (encodedPos === 0) break;
-          positions.push(encodedPos - 1);
+          if (
+            encodedPos === 0 &&
+            !(form.rawPositions && positions.length === 0)
+          ) {
+            break;
+          }
+          positions.push(form.rawPositions ? encodedPos : encodedPos - 1);
         }
         documents.push({ blockId, positions });
         documentPostingCount++;
