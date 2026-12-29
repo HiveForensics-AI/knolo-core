@@ -9,9 +9,14 @@ import {
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
 import type { CodeKind } from './scan.js';
+import {
+  baseResult,
+  estimateTokens,
+  MAX_RESPONSE_BYTES,
+  TOKEN_ESTIMATOR,
+} from './response.js';
+export { estimateTokens, MAX_RESPONSE_BYTES, TOKEN_ESTIMATOR };
 
-export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
-export const MAX_RESPONSE_BYTES = 16 * 1024;
 const KINDS = new Set<CodeKind>([
   'structure',
   'class',
@@ -78,10 +83,6 @@ type ExpandInput = {
 };
 
 const cache = new Map<string, string>();
-
-export function estimateTokens(text: string): number {
-  return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
-}
 
 export async function codeImageStatus(
   root?: string
@@ -304,25 +305,6 @@ function finish(
     'CODE_RESPONSE_TOO_LARGE',
     'The code image response exceeded 16 KiB.'
   );
-}
-
-function baseResult(
-  tool: string,
-  chunks: CodeToolChunk[],
-  extra: Partial<CodeToolResult> = {}
-): CodeToolResult {
-  const tokenEstimate = chunks.reduce(
-    (sum, chunk) => sum + estimateTokens(chunk.text),
-    0
-  );
-  return {
-    ok: true,
-    tool,
-    estimator: TOKEN_ESTIMATOR,
-    tokenEstimate,
-    chunks,
-    ...extra,
-  };
 }
 
 function pinResult(tool: string, pin: CodePin): CodeToolResult {

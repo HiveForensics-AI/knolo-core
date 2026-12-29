@@ -107,9 +107,18 @@ export function rankBM25L(
       const rawDf = dfs.get(tid) ?? 0;
       const df = Math.min(Math.max(0, Number.isFinite(rawDf) ? rawDf : 0), safeDocCount);
       const idf = Math.log(1 + (safeDocCount - df + 0.5) / (df + 0.5));
-      const normFactor = (k1 * (1 - b + b * (len / safeAvgLen))) / tf;
+      const lengthNorm = k1 * (1 - b + b * (len / safeAvgLen));
+      const normFactor = lengthNorm / tf;
       if (!Number.isFinite(normFactor) || normFactor < 0) continue;
-      const termScore = (k1 + 1) / (1 + normFactor);
+      // V4 receipts hash the scores, so rounding must not change between
+      // releases. Keep this form of the fraction and use the equivalent one
+      // only where a huge frequency overflows it.
+      const numer = tf * (k1 + 1);
+      const denom = tf + lengthNorm;
+      const termScore =
+        Number.isFinite(numer) && Number.isFinite(denom)
+          ? numer / denom
+          : (k1 + 1) / (1 + normFactor);
       if (!Number.isFinite(termScore)) continue;
       score += idf * termScore;
     }

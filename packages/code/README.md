@@ -65,6 +65,8 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+If a JavaScript or TypeScript outline would exceed the 16 KiB response limit, the scanner can replace exported string, template, array, and object literals with `…` in the outline. It does this only when the shorter outline fits. Rebuild the image to apply this behavior. Query with `type: "export"` to find the original declaration and use `code_image_expand` with UTF-8 byte offsets to read a range of a large value.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.

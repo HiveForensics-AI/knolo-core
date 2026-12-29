@@ -1,6 +1,58 @@
 import type { SemanticSidecar } from './types.js';
 import { cosineSimilarity, normalizeVector } from './cosine.js';
 
+const OBJECT_PROTO = Object.prototype;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_TO_STRING = Error.prototype.toString;
+
+function hasExoticBrand(value: object): boolean {
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
+  try { DATE_GET_TIME.call(value); return true; } catch {}
+  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
+  if (MAP_SIZE) { try { MAP_SIZE.call(value); return true; } catch {} }
+  if (SET_SIZE) { try { SET_SIZE.call(value); return true; } catch {} }
+  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
+  try { WEAK_SET_HAS.call(value, value); return true; } catch {}
+  try { PROMISE_THEN.call(value); return true; } catch {}
+  try {
+    if (typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function' && (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)) {
+      return true;
+    }
+  } catch {}
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') {
+      ERROR_TO_STRING.call(value);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  return !hasExoticBrand(value);
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
 export function rerankCandidates(params: {
   lexical: Array<{ blockId: number; score: number }>;
   sidecar: SemanticSidecar;
@@ -13,22 +65,78 @@ export function rerankCandidates(params: {
   semanticScores: Map<number, number>;
   blendedScores: Map<number, number>;
 } {
-  const topN =
-    params.topN === Infinity
-      ? params.lexical.length
-      : Number.isFinite(params.topN)
-        ? Math.min(Math.max(0, Math.floor(params.topN)), params.lexical.length)
+  if (!isPlainRecord(params)) {
+    throw new TypeError('rerankCandidates params must be a plain object.');
+  }
+  const lexicalInput = ownField(params, 'lexical');
+  const sidecarInput = ownField(params, 'sidecar');
+  const queryEmbeddingInput = ownField(params, 'queryEmbedding');
+  const rawTopN = ownField(params, 'topN');
+  const blendInput = ownField(params, 'blend');
+  const rawMinSem = ownField(params, 'minSemanticScore');
+
+  if (!Array.isArray(lexicalInput)) {
+    throw new TypeError('rerankCandidates params.lexical must be an array.');
+  }
+  const lexical: Array<{ blockId: number; score: number }> = [];
+  for (let i = 0; i < lexicalInput.length; i += 1) {
+    if (!HAS_OWN.call(lexicalInput, i)) {
+      throw new TypeError('rerankCandidates params.lexical must not be sparse.');
+    }
+    const item = lexicalInput[i];
+    if (!isPlainRecord(item)) {
+      throw new TypeError('rerankCandidates lexical entries must be plain objects.');
+    }
+    const blockId = ownField(item, 'blockId');
+    const score = ownField(item, 'score');
+    if (typeof blockId !== 'number') {
+      throw new TypeError('rerankCandidates lexical entries require numeric blockId.');
+    }
+    lexical.push({ blockId, score: score as number });
+  }
+
+  if (!isPlainRecord(sidecarInput) || !Array.isArray(ownField(sidecarInput, 'blocks'))) {
+    throw new TypeError('rerankCandidates params.sidecar must be a plain object with a blocks array.');
+  }
+  const sidecarBlocks = ownField(sidecarInput, 'blocks') as unknown[];
+  if (!isPlainRecord(blendInput)) {
+    throw new TypeError('rerankCandidates params.blend must be a plain object.');
+  }
+  const blendEnabled = ownField(blendInput, 'enabled');
+  const rawLex = ownField(blendInput, 'wLex') as number;
+  const rawSem = ownField(blendInput, 'wSem') as number;
+  const minSemanticScore =
+    rawMinSem === undefined
+      ? 0
+      : typeof rawMinSem === 'number' && !Object.is(rawMinSem, -0) && Number.isFinite(rawMinSem)
+        ? rawMinSem
         : 0;
-  const head = params.lexical.slice(0, topN);
-  const tail = params.lexical.slice(topN);
-  const q = normalizeVector(params.queryEmbedding);
+
+  const topN =
+    rawTopN === Infinity
+      ? lexical.length
+      : typeof rawTopN === 'number' && Number.isFinite(rawTopN) && !Object.is(rawTopN, -0)
+        ? Math.min(Math.max(0, Math.floor(rawTopN)), lexical.length)
+        : 0;
+  const head = lexical.slice(0, topN);
+  const tail = lexical.slice(topN);
+  const q = normalizeVector(queryEmbeddingInput as Float32Array);
   const semanticScores = new Map<number, number>();
   const blendedScores = new Map<number, number>();
 
   const blockVectors = new Map<number, number[]>();
-  for (const block of params.sidecar.blocks) {
-    if (!blockVectors.has(block.blockId)) {
-      blockVectors.set(block.blockId, block.vector);
+  for (let i = 0; i < sidecarBlocks.length; i += 1) {
+    if (!HAS_OWN.call(sidecarBlocks, i)) {
+      throw new TypeError('rerankCandidates sidecar.blocks must not be sparse.');
+    }
+    const block = sidecarBlocks[i];
+    if (!isPlainRecord(block)) {
+      throw new TypeError('rerankCandidates sidecar blocks must be plain objects.');
+    }
+    const blockId = ownField(block, 'blockId') as number;
+    const vector = ownField(block, 'vector') as number[];
+    if (!blockVectors.has(blockId)) {
+      blockVectors.set(blockId, vector);
     }
   }
 
@@ -40,9 +148,6 @@ export function rerankCandidates(params: {
     semRaw.push(cosineSimilarity(q, vec));
   }
   const semNorm = minMax(semRaw);
-
-  const rawLex = params.blend.wLex;
-  const rawSem = params.blend.wSem;
   let wLex = 0.7;
   let wSem = 0.3;
   if (
@@ -66,11 +171,11 @@ export function rerankCandidates(params: {
   const reranked = head.map((item, idx) => {
     const sem = semNorm[idx];
     semanticScores.set(item.blockId, sem);
-    if ((params.minSemanticScore ?? 0) > sem) {
+    if (minSemanticScore > sem) {
       blendedScores.set(item.blockId, lexNorm[idx]);
       return { blockId: item.blockId, score: lexNorm[idx] };
     }
-    const blended = params.blend.enabled ? wLex * lexNorm[idx] + wSem * sem : sem;
+    const blended = blendEnabled ? wLex * lexNorm[idx] + wSem * sem : sem;
     blendedScores.set(item.blockId, blended);
     return { blockId: item.blockId, score: blended };
   });
