@@ -17,9 +17,12 @@ if (!existsSync(cliPath)) {
 }
 
 console.log('[build-sample-pack] Building @knolo/core');
+// Windows exposes npm as a `.cmd` shim, and Node refuses to spawn a `.cmd`
+// without a shell, so this build would fail with ENOENT there.
 execFileSync('npm', ['run', 'build', '--workspace', '@knolo/core'], {
   cwd: repoRoot,
   stdio: 'inherit',
+  shell: process.platform === 'win32',
 });
 
 console.log('[build-sample-pack] Building dist/knowledge.knolo');
