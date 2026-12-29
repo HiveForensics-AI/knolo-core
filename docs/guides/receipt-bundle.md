@@ -71,6 +71,62 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Preview a pack update
+
+A search can still return five results after a rebuild and lose the passage
+you cited. Before changing a mount, run the saved search against a local V5
+candidate with the same principal, policy, joins, ordering and limit.
+
+```bash
+knolo receipt impact refund.receipt.json --pack ./skills.v5 --candidate ./next.v5
+```
+
+The command first verifies the query bundle against the original `--pack`.
+It then runs the recorded plan on the candidate and evaluates the policy
+again. A different policy root stops the comparison. Evidence receipts
+cannot be replayed. The command reads local files only and leaves the
+original receipt and mount untouched.
+
+- Exit 0 means the decision and ordered allowed hits stayed the same. An
+  unrelated edit can change the image pin without changing those results.
+- Exit 3 means the decision or ordered allowed hits changed. Review the JSON
+  report before adopting the new image.
+- Exit 1 means the comparison failed. No impact report was produced.
+
+The report includes both pins and the counts of hits added and removed.
+A hit includes its joined IDs. `firstChangedRank` counts from 1 and is
+`null` if the allowed list is unchanged. `missingSpanIndexes` counts from 0
+in the original `receipt.returned` array. For example, `[0, 2]` flags the first
+and third spans because their primary objects left the allowed result. An
+object pushed beyond the query limit counts as missing even if it still
+exists in the candidate. A change only to a join can leave all spans present.
+
+The report omits query text, caller, principal, object IDs and excerpts.
+It does not issue a receipt for the candidate. Keep the original pin with
+the original citation. Run a new search to cite the replacement.
+
+### Check a batch before changing the mount
+
+For a single-pack export, pass the manifest from the earlier `export --all`
+example. Keep the listed bundles next to the manifest.
+
+```bash
+knolo receipt impact --all ./exported-receipts/manifest.json \
+  --pack ./skills.v5 --candidate ./next.v5
+```
+
+The command checks the exact bytes of each listed bundle against its digest
+and verifies the bundle against the original pack. An empty list, a missing
+file or a bundle from another image fails the whole run with exit 1 and no
+partial report. A manifest covers only its listed entries. Keep it with the
+export, since it cannot prove that no records were omitted.
+
+`reports` follows manifest order. `checkedCount` counts verified queries,
+`changedCount` counts those that changed and `skippedCount` repeats the
+number of items skipped at export. Exit 3 means at least one query changed.
+For each changed query, use `receiptId` and `missingSpanIndexes` to review
+the affected citations, even when the hit count stayed the same.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

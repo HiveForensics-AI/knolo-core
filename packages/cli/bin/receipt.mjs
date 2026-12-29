@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   link,
+  lstat,
   rmdir,
   stat,
   unlink,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -28,7 +30,8 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
-  if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'verify' || action === 'impact')
+    return verifyBundle(args.slice(1), options, action);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -37,11 +40,16 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt impact <bundle.json> --pack <image | publisher/slug@version> --candidate <local-image>
+       knolo receipt impact --all <manifest.json> --pack <image | publisher/slug@version> --candidate <local-image>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+impact replays a verified query with the same policy and principal on a local candidate.
+Use impact --all to check every query listed in a single-pack export manifest.
+It exits 3 if the decision or ordered allowed hits change, 0 if unchanged, and 1 on error.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,29 +355,191 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
-async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+async function verifyBundle(args, options, action) {
+  const impact = action === 'impact';
+  const { positional, flags } = parseFlags(args, impact);
+  if (impact && !flags.candidate) throw new Error(usage());
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
-  if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt verify does not contact a registry.');
+  if (
+    [flags.pack, flags.candidate].some((spec) => /^https?:\/\//i.test(spec))
+  ) {
+    throw new Error(`Receipt ${action} does not contact a registry.`);
   }
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
-  const bundle = await readJson(
-    path.resolve(cwd, bundlePath),
-    'Receipt bundle'
-  );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
-    cwd,
-    homeDir,
-    core,
-  });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const input = path.resolve(cwd, bundlePath);
+  let original;
+  let candidate;
+  async function check(bundle) {
+    if (original && PACK_REF.test(flags.pack)) {
+      checkReference(bundle, flags.pack);
+    }
+    original ??= await readBundleImage(bundle, flags.pack, action, {
+      cwd,
+      homeDir,
+      core,
+    });
+    const verified = core.verifyKnoloReceiptBundleV1(bundle, original);
+    if (!impact) return verified;
+    if (verified.type !== QUERY_VERSION) {
+      throw new Error(
+        'Receipt impact requires a query bundle. Evidence tools cannot be replayed.'
+      );
+    }
+    if (!candidate) {
+      const bytes = await readImage(path.resolve(cwd, flags.candidate));
+      candidate = {
+        image: core.mountKnowledgeImageV5(bytes),
+        byteSha256: digest(bytes),
+      };
+    }
+    return previewImpact(core, verified, bundle, candidate);
+  }
+
+  const report =
+    impact && flags.all
+      ? await previewManifest(input, check)
+      : await check(await readJson(input, 'Receipt bundle'));
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
+}
+
+// An export lists its own files. Never scan the directory or follow an
+// arbitrary path from the manifest. Only publish a complete comparison.
+async function previewManifest(input, check) {
+  const manifest = await readJson(input, 'Receipt export manifest');
+  if (
+    manifest?.version !== EXPORT_MANIFEST_VERSION ||
+    !Array.isArray(manifest.entries) ||
+    manifest.entries.length === 0 ||
+    manifest.exportedCount !== manifest.entries.length ||
+    !Array.isArray(manifest.skipped) ||
+    manifest.skippedCount !== manifest.skipped.length ||
+    typeof manifest.redactedCaller !== 'boolean'
+  ) {
+    throw new Error(
+      'Expected a non-empty receipt export manifest with matching counts.'
+    );
+  }
+  const seen = new Set();
+  const reports = [];
+  for (const entry of manifest.entries) {
+    try {
+      const bundle = await readManifestBundle(
+        input,
+        entry,
+        manifest.redactedCaller,
+        seen
+      );
+      reports.push(await check(bundle));
+    } catch (error) {
+      throw new Error(
+        `Receipt export entry ${reports.length + 1} failed. ${messageOf(error)}`,
+        { cause: error }
+      );
+    }
+  }
+  const changedCount = reports.filter((report) => report.changed).length;
+  return {
+    version: 'knolo-receipt-impact-batch-v1',
+    changed: changedCount > 0,
+    checkedCount: reports.length,
+    changedCount,
+    skippedCount: manifest.skippedCount,
+    reports,
+  };
+}
+
+async function readManifestBundle(input, entry, redactedCaller, seen) {
+  const id = entry?.receiptId;
+  if (
+    typeof id !== 'string' ||
+    !QUERY_ID.test(id) ||
+    entry.file !== id + '.receipt.json' ||
+    entry.type !== QUERY_VERSION ||
+    typeof entry.bundleSha256 !== 'string'
+  ) {
+    throw new Error('Invalid receipt export manifest entry.');
+  }
+  if (seen.has(id)) throw new Error('Duplicate receipt in export manifest.');
+  seen.add(id);
+  const file = path.join(path.dirname(input), entry.file);
+  const bundle = await readJson(file, 'Receipt bundle', entry.bundleSha256);
+  if (
+    bundle?.receipt?.receiptId !== id ||
+    bundle.type !== entry.type ||
+    bundle.principal !== entry.principal ||
+    !isDeepStrictEqual(bundle.pack, entry.pack) ||
+    entry.redactedCaller !== redactedCaller ||
+    (bundle.redacted?.caller === true) !== entry.redactedCaller ||
+    (bundle.receipt.imageId ?? null) !== entry.imageId ||
+    (bundle.receipt.createdAt ?? null) !== entry.createdAt
+  ) {
+    throw new Error('Receipt bundle does not match the export manifest entry.');
+  }
+  return bundle;
+}
+
+// Reuse the verified plan and principal for a separate, read-only query.
+function previewImpact(
+  core,
+  verified,
+  bundle,
+  { image: candidate, byteSha256 }
+) {
+  const { queryResult, authorization, returned } = bundle.receipt;
+  const result = core.queryKnowledgeImageV5(candidate, queryResult.plan);
+  const next = core.evaluateKnowledgeQueryPolicyV5(
+    candidate,
+    result,
+    bundle.policy,
+    verified.principal,
+    'query'
+  );
+
+  // Result roots include the image state even for an unrelated edit.
+  // Compare the ordered, authorized hits instead, including their joins.
+  const key = (hit) =>
+    JSON.stringify([hit.objectId, hit.joinedObjectIds ?? []]);
+  const before = authorization.allowedHits.map(key);
+  const after = next.allowedHits.map(key);
+  const oldHits = new Set(before);
+  const newHits = new Set(after);
+  const longer = before.length >= after.length ? before : after;
+  const first = longer.findIndex((_, i) => before[i] !== after[i]);
+
+  // Returned spans refer to content-addressed primary objects. An object
+  // still in the image but outside the allowed result no longer qualifies.
+  const visible = new Set(next.allowedHits.map((hit) => hit.objectId));
+  const missing = [];
+  for (const [index, span] of returned.entries()) {
+    if (!visible.has(span.objectId)) missing.push(index);
+  }
+  return {
+    version: 'knolo-receipt-impact-v1',
+    receiptId: verified.receiptId,
+    changed: first !== -1 || verified.decision !== next.decision,
+    original: {
+      byteSha256: verified.byteSha256,
+      stateRoot: verified.stateRoot,
+      decision: verified.decision,
+      allowedHits: before.length,
+    },
+    candidate: {
+      byteSha256,
+      stateRoot: candidate.stateRoot,
+      decision: next.decision,
+      allowedHits: after.length,
+    },
+    added: after.filter((hit) => !oldHits.has(hit)).length,
+    removed: before.filter((hit) => !newHits.has(hit)).length,
+    firstChangedRank: first === -1 ? null : first + 1,
+    returnedSpans: returned.length,
+    missingSpanIndexes: missing,
+  };
 }
 
 async function citeBundle(args, options) {
@@ -430,15 +600,19 @@ async function citeBundle(args, options) {
   return answer;
 }
 
-async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
-  const resolved = await resolvePack(spec, cwd, homeDir, action);
+function checkReference(bundle, reference) {
   if (
     bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
+    reference &&
+    bundle.pack.reference !== reference
   ) {
     throw new Error('Receipt bundle pack reference does not match --pack.');
   }
+}
+
+async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+  const resolved = await resolvePack(spec, cwd, homeDir, action);
+  checkReference(bundle, resolved.reference);
   let bytes;
   try {
     bytes = await readImage(resolved.filePath);
@@ -607,21 +781,34 @@ async function readImage(filePath) {
   return bytes;
 }
 
-async function readJson(filePath, label) {
+async function readJson(filePath, label, expectedDigest) {
   let bytes;
   try {
-    const metadata = await stat(filePath);
+    const metadata =
+      expectedDigest === undefined
+        ? await stat(filePath)
+        : await lstat(filePath);
     if (!metadata.isFile()) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
+  }
+  if (
+    expectedDigest !== undefined &&
+    'sha256-' + digest(bytes) !== expectedDigest
+  ) {
+    throw new Error(
+      'Receipt bundle digest does not match the export manifest.'
+    );
   }
   const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
@@ -638,7 +825,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -709,11 +898,16 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, impact = false) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (impact && arg.startsWith('--')) {
+      if (arg !== '--pack' && arg !== '--candidate' && arg !== '--all')
+        throw new Error(`Unknown option ${arg}.`);
+      if (flags[arg.slice(2)]) throw new Error(`Duplicate option ${arg}.`);
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
@@ -730,7 +924,8 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (impact && arg === '--candidate')
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
