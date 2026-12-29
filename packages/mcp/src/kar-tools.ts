@@ -137,32 +137,46 @@ function requireGraph(
   return pinned;
 }
 
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 // A trace from a session with a bound graph has knowledgeRoot in its image
 // identity, even when no KAR evaluation ran. It verifies only with the graph.
-function bindsGraph(answer: unknown): boolean {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+export function bindsGraph(answer: unknown): boolean {
+  if (!isPlainObject(answer)) return false;
+  if (
+    hasOwn(answer, 'karEvaluations') &&
+    Array.isArray(answer.karEvaluations) &&
+    answer.karEvaluations.length > 0
+  ) {
+    return true;
+  }
+  if (!hasOwn(answer, 'image') || !isPlainObject(answer.image)) {
     return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
-  if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+  }
+  return (
+    hasOwn(answer.image, 'knowledgeRoot') &&
+    typeof answer.image.knowledgeRoot === 'string'
+  );
 }
 
 function omitted(value: unknown): value is null | undefined {
   return value === undefined || value === null;
 }
 
-function questionOf(
+export function questionOf(
   answer: unknown,
   supplied: string | null | undefined
 ): string {
   if (!omitted(supplied)) return supplied;
   if (
-    answer &&
-    typeof answer === 'object' &&
-    'question' in answer &&
+    isPlainObject(answer) &&
+    hasOwn(answer, 'question') &&
     typeof answer.question === 'string'
   ) {
     return answer.question;
@@ -274,14 +288,20 @@ export function registerKarTools(
               graph: pinned.graph,
               plan,
               proposition,
-              manifest: dossierValue.manifest,
-              certificate: dossierValue.certificate,
-              ...(omitted(dossierValue.evaluation)
-                ? {}
-                : { evaluation: dossierValue.evaluation }),
-              ...(omitted(dossierValue.evidenceMarkdown)
-                ? {}
-                : { evidenceMarkdown: dossierValue.evidenceMarkdown }),
+              manifest: hasOwn(dossierValue, 'manifest')
+                ? dossierValue.manifest
+                : undefined,
+              certificate: hasOwn(dossierValue, 'certificate')
+                ? dossierValue.certificate
+                : undefined,
+              ...(hasOwn(dossierValue, 'evaluation') &&
+              !omitted(dossierValue.evaluation)
+                ? { evaluation: dossierValue.evaluation }
+                : {}),
+              ...(hasOwn(dossierValue, 'evidenceMarkdown') &&
+              !omitted(dossierValue.evidenceMarkdown)
+                ? { evidenceMarkdown: dossierValue.evidenceMarkdown }
+                : {}),
             })
           : verifyKar({
               image: mount.image,
