@@ -2677,6 +2677,55 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.capabilities.mutateImage, false);
 });
 
+test('V5 JOIN matches survive text output and verified receipt explanation', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-join-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'source',
+        bytes: Buffer.from('Public timetable'),
+        meta: { ref: 'tram' },
+      },
+      { kind: 'metadata', bytes: Buffer.from('Monday'), meta: { key: 'tram' } },
+      { kind: 'metadata', bytes: Buffer.from('Friday'), meta: { key: 'tram' } },
+      { kind: 'metadata', bytes: Buffer.from('Sunday'), meta: { key: 'bus' } },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'guide.v5'), image.bytes);
+  const expression = 'FROM source JOIN metadata ON meta.ref = meta.key LIMIT 5';
+  const expected = core.queryKnowledgeImageV5(image, expression);
+  const joined = expected.hits[0].joinedObjectIds;
+  assert.equal(joined.length, 2);
+  const text = runCli(
+    ['v5', 'query', 'guide.v5', expression, '--receipt', 'result.json'],
+    cwd
+  );
+  const json = JSON.parse(
+    runCli(['query', expression, '--pack', 'guide.v5', '--json'], cwd)
+  );
+  const explained = JSON.parse(
+    runCli(['explain', 'result.json', '--pack', 'guide.v5'], cwd)
+  );
+  assert.deepEqual(json.queryResult, expected);
+  assert.equal(explained.verified, true);
+  assert.equal(explained.resultRoot, expected.resultRoot);
+  assert.deepEqual(json.hits[0].joinedObjectIds, joined);
+  assert.deepEqual(explained.hits[0].joinedObjectIds, joined);
+  assert.deepEqual(
+    [...text.matchAll(/^   joined: (\S+)$/gm)].map((match) => match[1]),
+    joined
+  );
+  const plain = runCli(
+    ['query', 'FROM source LIMIT 5', '--pack', 'guide.v5'],
+    cwd
+  );
+  assert.doesNotMatch(plain, /joined:/);
+});
+
 test('v5 compress rejects --index and points to --attach-index', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-index-'));
   const core = await import(
