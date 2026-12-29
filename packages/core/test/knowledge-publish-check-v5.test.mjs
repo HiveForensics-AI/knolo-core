@@ -142,6 +142,43 @@ test('an email or home path in the chunk body is allowed', () => {
   assert.equal(report.ok, true);
 });
 
+test('citation checks stop at the first blank line across mixed line endings', () => {
+  for (const separator of [
+    '\n\n',
+    '\r\r',
+    '\r\n\r\n',
+    '\n\r',
+    '\r\n\n',
+    '\r\n\r',
+    '\n\r\n',
+    '\r\r\n',
+  ]) {
+    const body = 'agent: docs@example.org\r\n'.repeat(20);
+    const report = (source) =>
+      check(
+        image({
+          header: false,
+          text: `source: ${source}\rlocator: lines 1-20\r\nagent: box${separator}${body}`,
+        })
+      );
+    assert.deepEqual(
+      report('notes.txt').findings,
+      [],
+      JSON.stringify(separator)
+    );
+    assert.deepEqual(
+      report('docs@example.org').findings.map((item) => item.code),
+      ['email'],
+      JSON.stringify(separator)
+    );
+  }
+  const singleBreak = image({
+    header: false,
+    text: 'source: docs@example.org\r\nbody',
+  });
+  assert.deepEqual(check(singleBreak).findings, []);
+});
+
 test('an email or home path in a chunk header is refused', () => {
   const emailed = check(
     image({
