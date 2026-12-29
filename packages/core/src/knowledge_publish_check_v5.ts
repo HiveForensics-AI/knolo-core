@@ -101,6 +101,7 @@ export type KnowledgePublishFindingCodeV5 =
 
 export type KnowledgePublishFindingV5 = {
   code: KnowledgePublishFindingCodeV5;
+  objectId?: KnowledgeObjectV1['id'];
   scope?: string;
   path?: string;
   detail: string;
@@ -182,6 +183,7 @@ export function checkKnowledgePublishV5(
       for (const ruleId of matches) {
         findings.push({
           code: 'secret',
+          objectId: object.id,
           ...(reportScope ? { scope: reportScope } : {}),
           detail: `matched ${ruleId} in ${object.kind} object ${object.id}`,
         });
@@ -201,11 +203,16 @@ export function checkKnowledgePublishV5(
     const located = safeReportValue(chunkPath ?? source);
     if (boxImage && !chunkPath) {
       findings.push(
-        pathFinding(reportScope, undefined, 'chunk path is missing')
+        pathFinding(chunk.id, reportScope, undefined, 'chunk path is missing')
       );
     } else if (chunkPath !== undefined && relativePathProblem(chunkPath)) {
       findings.push(
-        pathFinding(reportScope, located, 'chunk path is not relative')
+        pathFinding(
+          chunk.id,
+          reportScope,
+          located,
+          'chunk path is not relative'
+        )
       );
     }
     if (
@@ -215,6 +222,7 @@ export function checkKnowledgePublishV5(
     ) {
       findings.push(
         pathFinding(
+          chunk.id,
           reportScope,
           safeReportValue(source),
           'chunk path is not relative'
@@ -230,6 +238,7 @@ export function checkKnowledgePublishV5(
       findings.push({
         code: 'email',
         ...(reportScope ? { scope: reportScope } : {}),
+        objectId: chunk.id,
         ...(located ? { path: located } : {}),
         detail: 'email address in a chunk header',
       });
@@ -238,6 +247,7 @@ export function checkKnowledgePublishV5(
       findings.push({
         code: 'home-path',
         ...(reportScope ? { scope: reportScope } : {}),
+        objectId: chunk.id,
         ...(located ? { path: located } : {}),
         detail: 'absolute home path in a chunk header',
       });
@@ -247,6 +257,7 @@ export function checkKnowledgePublishV5(
       findings.push({
         code: 'secret',
         ...(reportScope ? { scope: reportScope } : {}),
+        objectId: chunk.id,
         ...(located ? { path: located } : {}),
         detail: `matched ${ruleId}`,
       });
@@ -321,12 +332,14 @@ function isSpdxExpression(license: string): boolean {
 }
 
 function pathFinding(
+  objectId: KnowledgeObjectV1['id'],
   scope: string | undefined,
   chunkPath: string | undefined,
   detail: string
 ): KnowledgePublishFindingV5 {
   return {
     code: 'path',
+    objectId,
     ...(scope ? { scope } : {}),
     ...(chunkPath ? { path: chunkPath } : {}),
     detail,
