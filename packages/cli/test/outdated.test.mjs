@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { classifyPin } from '../bin/registry/outdated.mjs';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { classifyPin, runHubOutdated } from '../bin/registry/outdated.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -91,6 +92,83 @@ async function runOutdated(args, { cwd, packs, fetchImpl, homeDir, env }) {
     after: readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8'),
   };
 }
+
+function poolFixture(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-pool-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const names = ['alpha', 'beta', 'delta', 'gamma', 'omega', 'sigma'];
+  const packs = Object.fromEntries(
+    [...names]
+      .reverse()
+      .map((slug) => [`acme/${slug}`, { version: '1.0.0', sha256: PIN }])
+  );
+  return { cwd, homeDir: cwd, env: {}, names, packs };
+}
+
+test('outdated overlaps at most four lookups and reports in name order', async (t) => {
+  const fixture = poolFixture(t);
+  const { names } = fixture;
+  let active = 0;
+  let peak = 0;
+  const finished = [];
+  const { result, printed, before, after } = await runOutdated(['--json'], {
+    ...fixture,
+    fetchImpl: async (url) => {
+      const slug = new URL(url).pathname.split('/').pop();
+      peak = Math.max(peak, ++active);
+      await nextTurn();
+      if (slug === 'alpha') await nextTurn();
+      active--;
+      finished.push(slug);
+      return jsonResponse(infoBody(`2.0.${names.indexOf(slug)}`, LATEST));
+    },
+  });
+  assert.equal(peak, 4);
+  assert.notEqual(finished[0], 'alpha');
+  assert.deepEqual(finished.sort(), names);
+  assert.deepEqual(
+    result.report.packs.map((row) => [row.name, row.latest.version]),
+    names.map((slug, i) => [`acme/${slug}`, `2.0.${i}`])
+  );
+  assert.deepEqual(printed, [JSON.stringify(result.report, null, 2)]);
+  assert.equal(after, before);
+});
+
+test('outdated stops scheduling, drains lookups and throws the first sorted failure', async (t) => {
+  const { cwd, homeDir, env, packs, names } = poolFixture(t);
+  const before = writeLock(cwd, packs);
+  const started = [];
+  const printed = [];
+  let drained = false;
+  await assert.rejects(
+    runHubOutdated(['--json'], {
+      cwd,
+      homeDir,
+      env,
+      print: (value) => printed.push(value),
+      fetchImpl: async (url) => {
+        const slug = new URL(url).pathname.split('/').pop();
+        started.push(slug);
+        if (slug === 'beta') return jsonResponse({});
+        await nextTurn();
+        if (slug === 'alpha') {
+          await nextTurn();
+          return jsonResponse({});
+        }
+        if (slug === 'gamma') {
+          await nextTurn();
+          drained = true;
+        }
+        return jsonResponse(infoBody('2.0.0', LATEST));
+      },
+    }),
+    /invalid latest version for acme\/alpha/
+  );
+  assert.deepEqual(started, names.slice(0, 4));
+  assert.equal(drained, true);
+  assert.deepEqual(printed, []);
+  assert.equal(readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8'), before);
+});
 
 test('a current pin prints nothing and leaves the lockfile unchanged', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-current-'));
