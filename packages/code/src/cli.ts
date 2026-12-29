@@ -30,11 +30,24 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const [command, ...rest] = argv;
   if (command === 'mcp') {
+    if (rest.length > 0) {
+      const failed: CodeToolFailure = {
+        ok: false,
+        error: 'CODE_QUERY',
+        message: `Unexpected argument "${rest[0]}" for mcp.`,
+      };
+      console.log(JSON.stringify(failed));
+      return 1;
+    }
     serveStdio(() => createCodeMcpServer());
     console.error('knolo-code: serving stdio');
     return 0;
   }
-  const parsed = parseArgs(rest);
+  const parsed = parseArgs(command ?? '', rest);
+  if ('error' in parsed) {
+    console.log(JSON.stringify(parsed));
+    return 1;
+  }
   try {
     const result = await run(command ?? '', parsed);
     console.log(JSON.stringify(result));
@@ -54,16 +67,22 @@ async function run(
   command: string,
   parsed: ParsedArgs
 ): Promise<CodeToolResult | CodeToolFailure> {
-  if (command === 'build') return codeImageBuild(parsed.root);
-  if (command === 'status') return codeImageStatus(parsed.root);
+  if (command === 'build') {
+    if (parsed.positionals.length > 0) {
+      return queryError(`Unexpected argument "${parsed.positionals[0]}".`);
+    }
+    return codeImageBuild(parsed.root);
+  }
+  if (command === 'status') {
+    if (parsed.positionals.length > 0) {
+      return queryError(`Unexpected argument "${parsed.positionals[0]}".`);
+    }
+    return codeImageStatus(parsed.root);
+  }
   if (command === 'query') {
     const query = parsed.positionals.join(' ');
     if (!query) {
-      return {
-        ok: false,
-        error: 'CODE_QUERY',
-        message: 'query requires text.',
-      };
+      return queryError('query requires text.');
     }
     return codeImageQuery({
       root: parsed.root,
@@ -76,22 +95,20 @@ async function run(
   if (command === 'structure') {
     const target = parsed.positionals[0];
     if (!target) {
-      return {
-        ok: false,
-        error: 'CODE_QUERY',
-        message: 'structure requires a path or symbol.',
-      };
+      return queryError('structure requires a path or symbol.');
+    }
+    if (parsed.positionals.length > 1) {
+      return queryError(`Unexpected argument "${parsed.positionals[1]}".`);
     }
     return codeImageStructure(target, parsed.root);
   }
   if (command === 'expand') {
     const chunkId = parsed.positionals[0];
     if (!chunkId) {
-      return {
-        ok: false,
-        error: 'CODE_QUERY',
-        message: 'expand requires a chunk id.',
-      };
+      return queryError('expand requires a chunk id.');
+    }
+    if (parsed.positionals.length > 1) {
+      return queryError(`Unexpected argument "${parsed.positionals[1]}".`);
     }
     return codeImageExpand({
       root: parsed.root,
@@ -100,11 +117,7 @@ async function run(
       ...(parsed.end === undefined ? {} : { end: parsed.end }),
     });
   }
-  return {
-    ok: false,
-    error: 'CODE_QUERY',
-    message: `Unknown command ${command}.`,
-  };
+  return queryError(`Unknown command ${command}.`);
 }
 
 type ParsedArgs = {
@@ -117,32 +130,94 @@ type ParsedArgs = {
   positionals: string[];
 };
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
+const KNOWN_VALUE_FLAGS = new Set([
+  '--root',
+  '--path',
+  '--type',
+  '--top-k',
+  '--start',
+  '--end',
+]);
+
+const SUBCOMMAND_FLAGS = new Map<string, Set<string>>([
+  ['build', new Set(['--root'])],
+  ['status', new Set(['--root'])],
+  ['query', new Set(['--root', '--top-k', '--path', '--type'])],
+  ['structure', new Set(['--root'])],
+  ['expand', new Set(['--root', '--start', '--end'])],
+]);
+
+function queryError(message: string): CodeToolFailure {
+  return { ok: false, error: 'CODE_QUERY', message };
+}
+
+function parsePositiveInt(raw: string, flag: string): number | CodeToolFailure {
+  if (!/^[1-9]\d*$/.test(raw)) {
+    return queryError(`${flag} must be a positive integer.`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    return queryError(`${flag} must be a positive integer.`);
+  }
+  return value;
+}
+
+function parseArgs(
+  command: string,
+  argv: readonly string[]
+): ParsedArgs | CodeToolFailure {
+  const allowed = SUBCOMMAND_FLAGS.get(command);
+  if (!allowed) {
+    return queryError(`Unknown command ${command}.`);
+  }
   const parsed: ParsedArgs = { positionals: [] };
+  const seen = new Set<string>();
+  let positionalOnly = false;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
-    const next = argv[index + 1];
-    if (token === '--root' && next) {
-      parsed.root = next;
-      index += 1;
-    } else if (token === '--path' && next) {
-      parsed.path = next;
-      index += 1;
-    } else if (token === '--type' && next) {
-      parsed.type = next as CodeKind;
-      index += 1;
-    } else if (token === '--top-k' && next) {
-      parsed.topK = Number(next);
-      index += 1;
-    } else if (token === '--start' && next) {
-      parsed.start = Number(next);
-      index += 1;
-    } else if (token === '--end' && next) {
-      parsed.end = Number(next);
-      index += 1;
-    } else {
+    if (positionalOnly) {
       parsed.positionals.push(token);
+      continue;
     }
+    if (token === '--') {
+      positionalOnly = true;
+      continue;
+    }
+    if (KNOWN_VALUE_FLAGS.has(token)) {
+      if (!allowed.has(token)) {
+        return queryError(`Unknown option ${token} for ${command}.`);
+      }
+      const next = argv[index + 1];
+      if (next === undefined || next === '' || next.startsWith('--')) {
+        return queryError(`Missing value for ${token}.`);
+      }
+      if (seen.has(token)) {
+        return queryError(`Duplicate option ${token}.`);
+      }
+      seen.add(token);
+      index += 1;
+      if (token === '--root') parsed.root = next;
+      else if (token === '--path') parsed.path = next;
+      else if (token === '--type') parsed.type = next as CodeKind;
+      else if (token === '--top-k') {
+        const value = parsePositiveInt(next, '--top-k');
+        if (typeof value !== 'number') return value;
+        parsed.topK = value;
+      } else if (token === '--start') {
+        const value = parsePositiveInt(next, '--start');
+        if (typeof value !== 'number') return value;
+        parsed.start = value;
+      } else if (token === '--end') {
+        const value = parsePositiveInt(next, '--end');
+        if (typeof value !== 'number') return value;
+        parsed.end = value;
+      }
+      continue;
+    }
+    if (token.startsWith('-')) {
+      return queryError(`Unknown option ${token}.`);
+    }
+    parsed.positionals.push(token);
   }
   return parsed;
 }
