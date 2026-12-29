@@ -9,6 +9,7 @@ import { isHubAddInvocation } from '../bin/registry/commands.mjs';
 import {
   LOCKFILE_NAME,
   readLockfile,
+  upsertLockfile,
   validateLockfileUpdate,
 } from '../bin/registry/lockfile.mjs';
 import { runHubOutdated } from '../bin/registry/outdated.mjs';
@@ -232,4 +233,57 @@ test('validatePackManifest enforces plain own fields, safe options, clean identi
     () => validatePackManifest(valid, { requestedVersion: {} }),
     /requestedVersion must be a string/
   );
+});
+
+test('forced add cannot reassign unrelated pins to another registry', async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-registry-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, LOCKFILE_NAME);
+  const registry = 'https://first.example';
+  const other = 'https://second.example';
+  const manifest = {
+    name: 'acme/demo',
+    version: '1.0.0',
+    sha256: 'a'.repeat(64),
+  };
+  await upsertLockfile({ cwd, registry, manifest });
+  const before = await readFile(file, 'utf8');
+  const second = { ...manifest, name: 'acme/second' };
+  await assert.rejects(
+    upsertLockfile({ cwd, registry: other, manifest: second, force: true }),
+    /other packs/
+  );
+  assert.equal(await readFile(file, 'utf8'), before);
+
+  await upsertLockfile({ cwd, registry, manifest: second, force: true });
+  const both = await readFile(file, 'utf8');
+  await assert.rejects(
+    upsertLockfile({ cwd, registry: other, manifest, force: true }),
+    /other packs/
+  );
+  assert.equal(await readFile(file, 'utf8'), both);
+});
+
+test('force can move the only pin and normalize an equivalent registry', async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-registry-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = path.join(cwd, LOCKFILE_NAME);
+  const manifest = {
+    name: 'acme/demo',
+    version: '1.0.0',
+    sha256: 'a'.repeat(64),
+  };
+  const registry = 'https://second.example';
+  await upsertLockfile({ cwd, registry: 'https://first.example', manifest });
+  await upsertLockfile({ cwd, registry: registry + '/', manifest, force: true });
+  assert.equal((await readLockfile(file)).registry, registry + '/');
+  await upsertLockfile({
+    cwd,
+    registry,
+    manifest: { ...manifest, name: 'acme/second' },
+    force: true,
+  });
+  const lock = await readLockfile(file);
+  assert.equal(lock.registry, registry);
+  assert.deepEqual(Object.keys(lock.packs), ['acme/demo', 'acme/second']);
 });
