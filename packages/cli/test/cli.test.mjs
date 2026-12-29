@@ -2809,6 +2809,60 @@ test('inspect and verify recognize V5 images without mounting them as V4 packs',
   assert.equal(verified.format, 'v5-knowledge-image');
 });
 
+test('V5 queries use Box paths without changing source and docId precedence', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-source-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      { scope: 'files', path: 'docs/guide.md', locator: 'lines 1-1' },
+      { source: 'primary.md', docId: 'secondary', path: 'ignored.md' },
+      { docId: 'manual', path: 'fallback.md' },
+      {},
+      { source: ' ', docId: '', path: 'notes/summary.md' },
+    ].map((meta, index) => ({
+      kind: 'chunk',
+      bytes: Buffer.from(`billing ${index}`),
+      meta,
+    })),
+  });
+  writeFileSync(path.join(cwd, 'files.v5'), image.bytes);
+  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
+  const { hits, resultRoot } = JSON.parse(
+    runCli(['query', expression, '--pack', 'files.v5', '--json'], cwd)
+  );
+  const byText = new Map(hits.map((hit) => [hit.snippet, hit]));
+  assert.equal(byText.get('billing 0').source, 'docs/guide.md');
+  assert.equal(byText.get('billing 1').source, 'primary.md');
+  assert.equal(byText.get('billing 2').source, 'manual');
+  assert.equal(
+    byText.get('billing 3').source,
+    byText.get('billing 3').objectId
+  );
+  assert.equal(byText.get('billing 4').source, 'notes/summary.md');
+  const output = runCli(
+    ['v5', 'query', 'files.v5', expression, '--receipt', 'result.json'],
+    cwd
+  );
+  assert.match(output, /source: docs\/guide\.md\r?\n/);
+  const receipt = JSON.parse(
+    readFileSync(path.join(cwd, 'result.json'), 'utf8')
+  );
+  assert.equal(receipt.resultRoot, resultRoot);
+  const explained = JSON.parse(
+    runCli(['explain', 'result.json', '--pack', 'files.v5'], cwd)
+  );
+  assert.equal(explained.verified, true);
+  assert.equal(explained.resultRoot, resultRoot);
+  assert.deepEqual(
+    explained.hits.map(({ objectId, source }) => ({ objectId, source })),
+    hits.map(({ objectId, source }) => ({ objectId, source }))
+  );
+});
+
 test('v5 compress and decompress are explicit and report byte statistics', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-'));
   const core = await import(
