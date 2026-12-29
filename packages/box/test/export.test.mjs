@@ -38,9 +38,13 @@ function quietEnv() {
   return env;
 }
 
-async function builtBox({ skill = CLEAN, memory } = {}) {
+async function builtBox({
+  skill = CLEAN,
+  memory,
+  skillDir = 'refund-notes',
+} = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
-  const skills = path.join(home, 'skills', 'refund-notes');
+  const skills = path.join(home, 'skills', skillDir);
   await mkdir(skills, { recursive: true });
   await writeFile(path.join(skills, 'SKILL.md'), skill);
   const memoryRoot = path.join(home, 'memory');
@@ -426,6 +430,7 @@ test('a private scope is refused unless the flag records it', async () => {
       'memory',
     ]);
     assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /--allow-private/);
     const refusedReport = JSON.parse(refused.stdout);
     assert.equal(refusedReport.ok, false);
     assert.equal(
@@ -687,6 +692,42 @@ test('blocked multi-scope export omits path from every image entry because nothi
     await assert.rejects(readFile(path.join(out, 'skills.v5')));
     await assert.rejects(readFile(path.join(out, 'memory.v5')));
     await assert.rejects(readFile(path.join(out, 'export-report.json')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('export explains the blocking email finding after --allow-private', async () => {
+  const { home, configPath } = await builtBox({
+    memory: 'A private memory note.\n',
+    skillDir: 'support@example.org',
+  });
+  const out = path.join(home, 'export');
+  try {
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'MIT',
+      '--scope',
+      'memory',
+      '--scope',
+      'skills',
+      '--allow-private',
+    ]);
+    assert.equal(result.code, 1);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.overrides, ['allow-private']);
+    assert.deepEqual(
+      report.findings.map((finding) => finding.code),
+      ['private-scope', 'email']
+    );
+    assert.match(result.stderr, /export blocked \(email\)/);
+    assert.doesNotMatch(result.stderr, /--allow-private/);
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
   } finally {
     await rm(home, { recursive: true, force: true });
   }

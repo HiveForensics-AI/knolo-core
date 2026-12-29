@@ -218,10 +218,13 @@ function formatExportFailure(report: BoxExportReport): string {
   const priv = report.findings.find(
     (finding) => finding.code === 'private-scope'
   );
-  if (priv) {
+  if (priv && !report.overrides.includes('allow-private')) {
     return `export blocked: ${priv.detail}. Omit private scopes or pass --allow-private only if sharing is intentional. Nothing was written.`;
   }
-  const first = report.findings[0];
+  // An allowed private scope can precede a blocking finding from another image.
+  const first = report.findings.find(
+    (finding) => finding.code !== 'private-scope'
+  );
   if (first) {
     return `export blocked (${first.code}): ${first.detail}. Remove the flagged content or review before passing --allow-findings. Nothing was written.`;
   }
