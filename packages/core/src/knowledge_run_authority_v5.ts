@@ -108,8 +108,9 @@ const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
 )?.get;
 
 function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
-  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) return null;
+  if (!value || typeof value !== 'object') return null;
   try {
+    if (!ArrayBuffer.isView(value)) return null;
     if (TYPED_ARRAY_TAG_BRAND && REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== 'Uint8Array') {
       return null;
     }

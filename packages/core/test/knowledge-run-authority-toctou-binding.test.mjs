@@ -166,4 +166,29 @@ test('throwing getters and revoked proxies on options or envelope fail closed', 
       }),
     /Malformed or expired V5 run authority envelope/i
   );
+
+  // Revoked Proxy on signature and resolved key fail closed.
+  const { proxy: revokedSig, revoke: revokeSig } = Proxy.revocable(SIG, {});
+  revokeSig();
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(
+        runB,
+        { ...envB, signature: revokedSig },
+        { now: 250, resolveKey: () => KEY, verifySignature: () => true }
+      ),
+    /Malformed or expired V5 run authority envelope/i
+  );
+
+  const { proxy: revokedKey, revoke: revokeKey } = Proxy.revocable(KEY, {});
+  revokeKey();
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(runB, envB, {
+        now: 250,
+        resolveKey: () => revokedKey,
+        verifySignature: () => true,
+      }),
+    /signature verification failed/i
+  );
 });
