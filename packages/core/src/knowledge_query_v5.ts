@@ -239,12 +239,16 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
+  const joins = plan.joins ?? [];
+  const joinIndexes = joins.length
+    ? joins.map((join) => buildJoinIndex(image.objects, join))
+    : [];
   const matched = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
     .filter((object) => matchesPlan(object, plan))
     .map((object) => ({
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
+      joinedObjectIds: resolveJoins(joinIndexes, object, joins),
       score:
         rankByRelevance && plan.textQuery
           ? relevanceScore(object, plan.textQuery.terms)
@@ -602,31 +606,105 @@ function wholeWordCount(text: string, term: string): number {
   return count;
 }
 
-function resolveJoins(
+type JoinIndex = Map<string, Digest[]>;
+
+function joinRightScalarKey(value: unknown): string | undefined {
+  if (value === null) return 'n';
+  if (typeof value === 'boolean') return value ? 'b:1' : 'b:0';
+  if (typeof value === 'string') return `s:${normalizeQueryText(value)}`;
+  if (typeof value === 'bigint') return `i:${value.toString()}`;
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return 'd:NaN';
+    return `d:${String(value === 0 ? 0 : value)}`;
+  }
+  return undefined;
+}
+
+function dedupeSortedDigests(ids: Digest[]): Digest[] {
+  if (ids.length <= 1) return ids;
+  ids.sort(compareUtf8Text);
+  let write = 1;
+  for (let read = 1; read < ids.length; read += 1) {
+    if (ids[read] !== ids[write - 1]) {
+      ids[write] = ids[read];
+      write += 1;
+    }
+  }
+  ids.length = write;
+  return ids;
+}
+
+function buildJoinIndex(
   objects: KnowledgeObjectV1[],
+  join: KnowledgeQueryJoinV1
+): JoinIndex {
+  const index: JoinIndex = new Map();
+  for (let i = 0; i < objects.length; i += 1) {
+    const candidate = objects[i];
+    if (join.kind !== null && candidate.kind !== join.kind) continue;
+    const key = joinRightScalarKey(queryField(candidate, join.rightField));
+    if (key === undefined) continue;
+    const bucket = index.get(key);
+    if (bucket) {
+      bucket.push(candidate.id);
+    } else {
+      index.set(key, [candidate.id]);
+    }
+  }
+  for (const bucket of index.values()) {
+    dedupeSortedDigests(bucket);
+  }
+  return index;
+}
+
+function lookupJoinMatches(
+  index: JoinIndex,
+  value: unknown
+): Digest[] | undefined {
+  if (!isScalar(value)) return undefined;
+  if (value === null) return index.get('n');
+  if (typeof value === 'boolean') return index.get(value ? 'b:1' : 'b:0');
+  if (typeof value === 'string')
+    return index.get(`s:${normalizeQueryText(value)}`);
+  if (typeof value === 'bigint') return index.get(`i:${value.toString()}`);
+  if (Number.isNaN(value)) return index.get('d:NaN');
+  const numBucket = index.get(`d:${String(value === 0 ? 0 : value)}`);
+  if (!Number.isSafeInteger(value)) return numBucket;
+  const bigBucket = index.get(`i:${BigInt(value).toString()}`);
+  if (!numBucket) return bigBucket;
+  if (!bigBucket) return numBucket;
+  const combined = new Set<Digest>();
+  for (let i = 0; i < numBucket.length; i += 1) combined.add(numBucket[i]);
+  for (let i = 0; i < bigBucket.length; i += 1) combined.add(bigBucket[i]);
+  return [...combined].sort(compareUtf8Text);
+}
+
+function resolveJoins(
+  joinIndexes: JoinIndex[],
   source: KnowledgeObjectV1,
   joins: KnowledgeQueryJoinV1[]
 ): Digest[] | undefined {
   if (!joins.length) return [];
-  const joined: Digest[] = [];
-  for (const join of joins) {
-    const value = queryField(source, join.leftField);
-    // sameScalar normalizes the candidate text but expects a normalized
-    // literal, so normalize the source side the same way WHERE does.
-    const left = typeof value === 'string' ? normalizeQueryText(value) : value;
-    const matches = objects
-      .filter(
-        (candidate) =>
-          (join.kind === null || candidate.kind === join.kind) &&
-          isScalar(left) &&
-          sameScalar(queryField(candidate, join.rightField), left)
-      )
-      .map((candidate) => candidate.id)
-      .sort(compareUtf8Text);
-    if (!matches.length) return undefined;
-    joined.push(...matches);
+  if (joins.length === 1) {
+    const matches = lookupJoinMatches(
+      joinIndexes[0],
+      queryField(source, joins[0].leftField)
+    );
+    if (!matches || matches.length === 0) return undefined;
+    return matches.slice();
   }
-  return [...new Set(joined)].sort(compareUtf8Text);
+  const joined = new Set<Digest>();
+  for (let i = 0; i < joins.length; i += 1) {
+    const matches = lookupJoinMatches(
+      joinIndexes[i],
+      queryField(source, joins[i].leftField)
+    );
+    if (!matches || matches.length === 0) return undefined;
+    for (let j = 0; j < matches.length; j += 1) {
+      joined.add(matches[j]);
+    }
+  }
+  return [...joined].sort(compareUtf8Text);
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
