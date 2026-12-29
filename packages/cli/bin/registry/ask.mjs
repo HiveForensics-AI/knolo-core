@@ -58,6 +58,10 @@ export function parseAskArgs(args) {
       flags.evidence = true;
       continue;
     }
+    if (arg === '--json') {
+      flags.json = true;
+      continue;
+    }
     if (arg === '--all') {
       flags.all = true;
       continue;
@@ -86,8 +90,11 @@ export function parseAskArgs(args) {
   const question = positional.join(' ').trim();
   if (!question) {
     throw new Error(
-      'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]'
+      'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence [--json]] [--hub <url>]'
     );
+  }
+  if (flags.json && !flags.evidence) {
+    throw new Error('--json requires --evidence for ask.');
   }
   if (flags.all && flags.categories) {
     throw new Error('Use either --all or --category, not both.');
@@ -265,7 +272,8 @@ export async function runHubAsk(
   }
 
   if (flags.evidence) {
-    printEvidence(skills, hits, print);
+    if (flags.json) print(JSON.stringify({ skills, hits }, null, 2));
+    else printEvidence(skills, hits, print);
     return { exitCode: 0, registry, hits, skills, calls: 1 };
   }
 

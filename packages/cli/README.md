@@ -100,6 +100,7 @@ knolo search "refund policy" --research
 knolo info acme/refund-policy
 knolo ask "what is the refund window?" --category business --model llama3.2
 knolo ask "how does rust ownership work" --category coding --category math --evidence
+knolo ask "what is the refund window?" --category business --evidence --json
 knolo ask "what changed overnight" --all --model llama3.2
 ```
 
@@ -127,6 +128,16 @@ the command exits before the network call. `--evidence` prints skills first,
 then excerpts, and does not call a model. A `402` plan limit does not call
 the model. With no remaining evidence the command exits 1 and does not call
 the model. If only a skill remains, the model still runs with that skill text.
+
+For a script, use `knolo ask` with `--evidence --json`. It writes one object
+with `skills` and `hits` arrays, preserving line breaks inside excerpts.
+Both arrays contain only entries that passed the existing excerpt checks.
+Each entry includes `publisher`, `excerpt`, and `excerptSha256`. Skills also
+include `name`, `description`, and `skillSha256`. Hits include `slug`, `version`,
+`objectId`, and `heading`. Other Hub fields are omitted.
+If both arrays are empty or Hub responds with a `402` plan limit, the command
+exits 1 with empty stdout and a diagnostic on stderr.
+The `--json` flag requires `--evidence` and never triggers a model call.
 
 `knolo publish` and `knolo skill publish` take the same repeatable
 `--category`. A new pack and every skill publish use 1 to 3 of `coding`,
