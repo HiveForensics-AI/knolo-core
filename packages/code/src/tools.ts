@@ -199,13 +199,7 @@ export async function codeImageStructure(
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const structures = blocksOfKind(loaded.pack, 'structure');
-    const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
-    const selected =
-      exact ??
-      structures
-        .filter((chunk) => containsSymbol(chunk.text, pathOrSymbol))
-        .sort((left, right) => compareText(left.path, right.path))[0];
+    const selected = selectStructure(loaded.pack, pathOrSymbol);
     if (!selected) {
       throw new CodeImageError(
         'CODE_NOT_FOUND',
@@ -335,13 +329,26 @@ function pinResult(tool: string, pin: CodePin): CodeToolResult {
   });
 }
 
-function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
-  const chunks: CodeToolChunk[] = [];
+function selectStructure(
+  pack: Pack,
+  pathOrSymbol: string
+): CodeToolChunk | undefined {
+  const structures: CodeToolChunk[] = [];
+  const declarations = new Set<string>();
   for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
     const chunk = chunkFromBlock(pack, blockId);
-    if (chunk.kind === kind) chunks.push(chunk);
+    if (chunk.kind === 'structure') structures.push(chunk);
+    else if (chunk.name === pathOrSymbol) declarations.add(chunk.path);
   }
-  return chunks;
+  const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
+  if (exact) return exact;
+
+  // A signature can mention another file's type. Prefer a named chunk in
+  // the same file, keeping the text check because chunk names are sanitized.
+  const matches = structures
+    .filter((chunk) => containsSymbol(chunk.text, pathOrSymbol))
+    .sort((left, right) => compareText(left.path, right.path));
+  return matches.find((chunk) => declarations.has(chunk.path)) ?? matches[0];
 }
 
 function findChunk(pack: Pack, id: string): CodeToolChunk {
