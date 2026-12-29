@@ -8,35 +8,53 @@ import {
 const inputPath = process.argv[2];
 const reviewPath = process.argv[3];
 const outputPath = process.argv[4] ?? './tasks-production.json';
-if (!inputPath || !reviewPath)
+if (!inputPath || !reviewPath || process.argv.length > 5)
   throw new Error(
     'Usage: node scripts/apply-reflex-dataset-review.mjs <dataset.json> <review.json> [output.json]'
   );
 const dataset = JSON.parse(await fs.readFile(inputPath, 'utf8'));
 const review = JSON.parse(await fs.readFile(reviewPath, 'utf8'));
 validateReflexBenchmarkDatasetEnvelopeV1(dataset);
-if (review.schema !== 'knolo.reflex.benchmark-review/v1')
+if (!isRecord(review) || review.schema !== 'knolo.reflex.benchmark-review/v1')
   throw new Error('Invalid Reflex benchmark review schema.');
 if (!isRecord(review.reviewer))
   throw new Error('A reviewer identity is required before applying review.');
+const reviewer = {};
 for (const field of ['id', 'revision', 'owner']) {
   if (
+    !Object.hasOwn(review.reviewer, field) ||
     typeof review.reviewer[field] !== 'string' ||
     !review.reviewer[field].trim()
   )
     throw new Error(`Reviewer requires a non-empty ${field}.`);
+  reviewer[field] = review.reviewer[field].trim();
 }
 const plan = assignReflexBenchmarkSplitsV1(dataset.tasks);
 const taskType = dataset.taskType ?? 'support-response';
 if (
-  review.sourceDataset?.taskDigest !== plan.taskDigest ||
-  review.sourceDataset?.splitDigest !== plan.splitDigest ||
-  review.sourceDataset?.taskType !== taskType
+  !isRecord(review.sourceDataset) ||
+  review.sourceDataset.taskDigest !== plan.taskDigest ||
+  review.sourceDataset.splitDigest !== plan.splitDigest ||
+  review.sourceDataset.taskType !== taskType
 )
   throw new Error('Review does not match the current frozen dataset digests.');
 if (!Array.isArray(review.tasks) || review.tasks.length !== plan.tasks.length)
   throw new Error('Review task count does not match the frozen dataset.');
-const reviewedById = new Map(review.tasks.map((task) => [task.id, task]));
+const reviewedById = new Map();
+for (const task of review.tasks) {
+  if (
+    !isRecord(task) ||
+    !Object.hasOwn(task, 'id') ||
+    typeof task.id !== 'string' ||
+    !task.id.trim()
+  )
+    throw new Error(
+      'Invalid review task entry: expected object with non-empty id.'
+    );
+  if (reviewedById.has(task.id))
+    throw new Error(`Duplicate review entry for task ${task.id}.`);
+  reviewedById.set(task.id, task);
+}
 const tasks = plan.tasks.map((task) => {
   const reviewed = reviewedById.get(task.id);
   if (!reviewed) throw new Error(`Review is missing task ${task.id}.`);
@@ -71,23 +89,33 @@ const tasks = plan.tasks.map((task) => {
     },
   };
 });
+const sourceName =
+  isRecord(dataset.source) &&
+  typeof dataset.source.name === 'string' &&
+  dataset.source.name.trim()
+    ? dataset.source.name.trim()
+    : 'reviewed-dataset';
 const output = {
   schema: 'knolo.reflex.benchmark-dataset/v1',
   kind: 'production',
   taskType,
   description: 'Knolo-reviewed benchmark dataset derived from a public seed.',
   source: {
-    id: `knolo-reflex-${dataset.source?.name ?? 'reviewed-dataset'}`,
-    revision: review.reviewer.revision,
-    owner: review.reviewer.owner,
+    id: `knolo-reflex-${sourceName}`,
+    revision: reviewer.revision,
+    owner: reviewer.owner,
     derivedFrom: dataset.source ?? null,
     sourceTaskDigest: plan.taskDigest,
     reviewSchema: review.schema,
-    reviewerId: review.reviewer.id,
+    reviewerId: reviewer.id,
   },
   tasks,
 };
-await fs.writeFile(outputPath, `${JSON.stringify(output, null, 2)}\n`);
+await fs.writeFile(
+  outputPath,
+  `${JSON.stringify(output, null, 2)}
+`
+);
 console.log(
   `Applied review and created ${tasks.length}-task production dataset at ${outputPath}`
 );
