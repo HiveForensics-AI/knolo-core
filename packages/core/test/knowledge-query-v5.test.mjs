@@ -43,6 +43,18 @@ test('V5 EQL query roots are deterministic and verifiable', () => {
   verifyKnowledgeQueryResultV5(image, first);
 });
 
+test('V5 query verification makes only one full image copy for replay', (t) => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(image, 'FROM metadata LIMIT 1');
+  const slice = t.mock.method(Uint8Array.prototype, 'slice');
+  verifyKnowledgeQueryResultV5(image, result);
+  slice.mock.restore();
+  const copies = slice.mock.calls.filter(
+    (call) => call.result?.byteLength === image.byteLength
+  );
+  assert.equal(copies.length, 1);
+});
+
 test('V5 query verification is independent of hit object property order', () => {
   const image = fixtureImage();
   const result = queryKnowledgeImageV5(
