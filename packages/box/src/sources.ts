@@ -200,9 +200,11 @@ async function collectFiles(
     source: string;
     root: string;
     key: Buffer;
+    origin: number;
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
+  const roots = new Set<string>();
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
@@ -216,6 +218,7 @@ async function collectFiles(
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
     }
+    roots.add(realRoot);
     await walk(realRoot, async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
       if (seenFiles.has(abs)) return;
@@ -229,15 +232,45 @@ async function collectFiles(
         return;
       }
       const source = displayPath(abs, config, realRoot);
-      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
+      files.push({
+        abs,
+        source,
+        root: realRoot,
+        key: Buffer.from(source),
+        origin: 0,
+      });
     });
   }
-  // The digest depends on order. Sort by the exact bytes fed into the hash.
-  files.sort((left, right) => Buffer.compare(left.key, right.key));
+  // Include missing roots so a move cannot renumber its destination.
+  for (const item of skipped) {
+    if (item.reason === 'missing-root') roots.add(path.resolve(item.path));
+  }
+  const external = new Map<string, string[]>();
+  for (const root of [...roots].sort()) {
+    if (isInsideRoot(config.grokHome, root)) continue;
+    const prefix = `${path.basename(root)}/`;
+    const group = external.get(prefix) ?? [];
+    group.push(root);
+    external.set(prefix, group);
+  }
+  for (const file of files) {
+    const prefix = file.source.slice(0, file.source.indexOf('/') + 1);
+    const group = external.get(prefix);
+    if (!group) continue;
+    // All overlapping home roots cite the same physical file for this path.
+    file.origin = isInsideRoot(config.grokHome, file.abs)
+      ? group.length
+      : group.indexOf(file.root);
+  }
+  files.sort(
+    (left, right) =>
+      Buffer.compare(left.key, right.key) || left.origin - right.origin
+  );
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
     const text = await readFile(file.abs, 'utf8');
+    if (file.origin) digest.update(`\0${file.origin}\0`);
     digest.update(file.key);
     digest.update('\0');
     digest.update(text);
