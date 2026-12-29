@@ -238,31 +238,16 @@ export function queryKnowledgeImageV5(
     'query-plan',
     canonicalCbor(plan as unknown as CborValue)
   );
-  const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
-    .map((object) => ({
-      object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
-      score:
-        rankByRelevance && plan.textQuery
-          ? relevanceScore(object, plan.textQuery.terms)
-          : undefined,
-    }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
-    .sort((left, right) => compareRanked(left, right, plan))
-    .slice(0, plan.limit)
-    .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
-        : { objectId: object.id, kind: object.kind }
-    );
-  const hits = matched;
+  const hits: KnowledgeQueryHitV1[] = [];
+  const resolveJoins = createJoinResolver(image.objects, plan.joins ?? []);
+  for (const object of orderedMatches(image.objects, plan, candidates)) {
+    const joinedObjectIds = resolveJoins(object);
+    if (!joinedObjectIds) continue;
+    const hit: KnowledgeQueryHitV1 = { objectId: object.id, kind: object.kind };
+    if (joinedObjectIds.length) hit.joinedObjectIds = joinedObjectIds;
+    hits.push(hit);
+    if (hits.length === plan.limit) break;
+  }
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -410,7 +395,7 @@ function normalizeField(field: string): string {
 function normalizeQueryText(value: string): string {
   return value.toLowerCase().replace(/\s+/gu, ' ').trim();
 }
-function scalarKey(value: KnowledgeQueryScalarV1): string {
+function scalarKey(value: KnowledgeQueryScalarV1 | bigint): string {
   return value === null ? 'null:' : `${typeof value}:${String(value)}`;
 }
 function compareUtf8Text(left: string, right: string): number {
@@ -475,84 +460,153 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
   }
 }
 
-function matchesPlan(
+// A join can disqualify a source, but it cannot change its rank. Visit
+// sources in result order so the caller can stop after LIMIT successful joins.
+function* orderedMatches(
+  objects: KnowledgeObjectV1[],
+  plan: KnowledgeQueryPlanV1,
+  candidates?: Set<Digest>
+): Generator<KnowledgeObjectV1> {
+  const { orderBy, textQuery } = plan;
+  const eligible = (object: KnowledgeObjectV1) =>
+    (!candidates || candidates.has(object.id)) && matchesFilters(object, plan);
+
+  // The writer emits objects in id order. A mounted image need not.
+  const byId = objects.every((row, i) => i === 0 || objects[i - 1].id <= row.id)
+    ? objects
+    : [...objects].sort((a, b) => compareUtf8Text(a.id, b.id));
+  const rank = textQuery?.rank === 'relevance';
+  if (orderBy?.field === 'id' || (!orderBy && !rank)) {
+    const reverse = orderBy?.direction === 'desc';
+    for (let i = 0; i < byId.length; i++) {
+      const object = byId[reverse ? byId.length - 1 - i : i];
+      if (eligible(object) && matchesText(object, plan)) yield object;
+    }
+    return;
+  }
+
+  const sources = byId.filter(eligible);
+  const groups = orderBy ? orderedGroups(sources, orderBy) : [sources];
+  for (const group of groups) {
+    if (rank && group.length > 1) {
+      yield* rankGroup(group, textQuery);
+    } else {
+      for (const object of group) {
+        if (matchesText(object, plan)) yield object;
+      }
+    }
+  }
+}
+
+// Relevance only breaks ties in the primary order. Stable sorting keeps
+// equal scores in ascending id order.
+function* rankGroup(
+  group: KnowledgeObjectV1[],
+  query: KnowledgeTextQueryV1
+): Generator<KnowledgeObjectV1> {
+  const ranked = [];
+  for (const object of group) {
+    const score = relevanceScore(object, query);
+    if (score) ranked.push({ object, score });
+  }
+  ranked.sort(
+    (a, b) =>
+      b.score.matched - a.score.matched ||
+      b.score.title - a.score.title ||
+      b.score.body - a.score.body
+  );
+  for (const row of ranked) yield row.object;
+}
+
+type FieldKey = KnowledgeQueryScalarV1 | bigint;
+type FieldGroups = Map<FieldKey, KnowledgeObjectV1[]>;
+
+// ORDER BY ties and JOIN equality use the same normalized scalar values.
+// Mounted integers are bigint. Null is a value, missing fields are not.
+function fieldKey(
+  object: KnowledgeObjectV1,
+  field: string
+): FieldKey | undefined {
+  const value = queryField(object, field);
+  if (!isScalar(value)) return undefined;
+  return typeof value === 'string' ? normalizeQueryText(value) : value;
+}
+
+function groupByField(
+  objects: KnowledgeObjectV1[],
+  field: string,
+  kind: string | null
+) {
+  const groups: FieldGroups = new Map();
+  const missing: KnowledgeObjectV1[] = [];
+  for (const object of objects) {
+    if (kind !== null && object.kind !== kind) continue;
+    const key = fieldKey(object, field);
+    if (key === undefined) {
+      missing.push(object);
+      continue;
+    }
+    const group = groups.get(key);
+    if (group) group.push(object);
+    else groups.set(key, [object]);
+  }
+  return { groups, missing };
+}
+
+function* orderedGroups(
+  objects: KnowledgeObjectV1[],
+  order: KnowledgeQueryOrderV1
+): Generator<KnowledgeObjectV1[]> {
+  const { groups, missing } = groupByField(objects, order.field, null);
+  const entries = [...groups];
+  const direction = order.direction === 'asc' ? 1 : -1;
+  entries.sort(([a], [b]) => direction * compareScalars(a, b));
+  for (const [, group] of entries) yield group;
+  if (missing.length) yield missing;
+}
+
+function matchesFilters(
   object: KnowledgeObjectV1,
   plan: KnowledgeQueryPlanV1
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
-    const actual =
-      filter.field === 'id'
-        ? object.id
-        : filter.field === 'kind'
-          ? object.kind
-          : object.meta[filter.field.slice(5)];
+    const actual = queryField(object, filter.field);
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
-  }
-  if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
-  if (plan.search !== null) {
-    const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
-    if (!plan.search.split(' ').every((term) => text.includes(term)))
-      return false;
   }
   return true;
 }
 
-function matchesTextQuery(
+function matchesText(
   object: KnowledgeObjectV1,
-  textQuery: KnowledgeTextQueryV1
+  plan: KnowledgeQueryPlanV1
 ): boolean {
-  if (textQuery.terms.length === 0) return false;
-  const matched = termHits(decodedLower(object), textQuery.terms).matched;
-  return textQuery.mode === 'all'
-    ? matched === textQuery.terms.length
-    : matched > 0;
+  if (plan.textQuery)
+    return matchingTerms(decodedLower(object), plan.textQuery) > 0;
+  if (plan.search === null) return true;
+  const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
+  return plan.search.split(' ').every((term) => text.includes(term));
 }
 
-type RelevanceScore = { matched: number; title: number; body: number };
-type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
+function matchingTerms(text: string, query: KnowledgeTextQueryV1): number {
+  const { matched } = termHits(text, query.terms);
+  return query.mode === 'all' && matched < query.terms.length ? 0 : matched;
+}
 
 function relevanceScore(
   object: KnowledgeObjectV1,
-  terms: KnowledgeTextQueryTermV1[]
-): RelevanceScore {
+  query: KnowledgeTextQueryV1
+) {
   const raw = decodedLower(object);
+  const matched = matchingTerms(raw, query);
+  if (!matched) return;
   const lines = raw.split(/\r?\n/u);
   const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
   return {
-    matched: termHits(raw, terms).matched,
-    title: termHits(title, terms).occurrences,
-    body: termHits(lines.slice(1).join('\n'), terms).occurrences,
+    matched,
+    title: termHits(title, query.terms).occurrences,
+    body: termHits(lines.slice(1).join('\n'), query.terms).occurrences,
   };
-}
-
-function compareRanked(
-  left: RankedMatch,
-  right: RankedMatch,
-  plan: KnowledgeQueryPlanV1
-): number {
-  if (plan.orderBy) {
-    const leftValue = queryField(left.object, plan.orderBy.field);
-    const rightValue = queryField(right.object, plan.orderBy.field);
-    const comparison = compareScalars(leftValue, rightValue);
-    // Missing values sort after present values in both directions, so DESC
-    // only reverses the order of present values.
-    if (comparison !== 0)
-      return plan.orderBy.direction === 'desc' &&
-        isScalar(leftValue) &&
-        isScalar(rightValue)
-        ? -comparison
-        : comparison;
-  }
-  if (plan.textQuery?.rank === 'relevance' && left.score && right.score) {
-    const byMatched = right.score.matched - left.score.matched;
-    if (byMatched !== 0) return byMatched;
-    const byTitle = right.score.title - left.score.title;
-    if (byTitle !== 0) return byTitle;
-    const byBody = right.score.body - left.score.body;
-    if (byBody !== 0) return byBody;
-  }
-  return compareUtf8Text(left.object.id, right.object.id);
 }
 
 function decodedLower(object: KnowledgeObjectV1): string {
@@ -570,19 +624,19 @@ function termHits(
   text: string,
   terms: KnowledgeTextQueryTermV1[]
 ): { matched: number; occurrences: number } {
+  const normalized = normalizeQueryText(text);
   let matched = 0;
   let occurrences = 0;
   for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
+    const count = wholeWordCount(normalized, term.text);
     if (count > 0) matched += 1;
     occurrences += count;
   }
   return { matched, occurrences };
 }
 
-function wholeWordCount(text: string, term: string): number {
+function wholeWordCount(haystack: string, term: string): number {
   const needle = normalizeQueryText(term);
-  const haystack = normalizeQueryText(text);
   if (!needle) return 0;
   let count = 0;
   let from = 0;
@@ -602,31 +656,36 @@ function wholeWordCount(text: string, term: string): number {
   return count;
 }
 
-function resolveJoins(
+function createJoinResolver(
   objects: KnowledgeObjectV1[],
-  source: KnowledgeObjectV1,
   joins: KnowledgeQueryJoinV1[]
-): Digest[] | undefined {
-  if (!joins.length) return [];
-  const joined: Digest[] = [];
-  for (const join of joins) {
-    const value = queryField(source, join.leftField);
-    // sameScalar normalizes the candidate text but expects a normalized
-    // literal, so normalize the source side the same way WHERE does.
-    const left = typeof value === 'string' ? normalizeQueryText(value) : value;
-    const matches = objects
-      .filter(
-        (candidate) =>
-          (join.kind === null || candidate.kind === join.kind) &&
-          isScalar(left) &&
-          sameScalar(queryField(candidate, join.rightField), left)
-      )
-      .map((candidate) => candidate.id)
-      .sort(compareUtf8Text);
-    if (!matches.length) return undefined;
-    joined.push(...matches);
-  }
-  return [...new Set(joined)].sort(compareUtf8Text);
+) {
+  const targets = new Map<KnowledgeQueryJoinV1, FieldGroups>();
+  return (source: KnowledgeObjectV1): Digest[] | undefined => {
+    if (!joins.length) return [];
+    const matchedGroups: KnowledgeObjectV1[][] = [];
+    for (const join of joins) {
+      const key = fieldKey(source, join.leftField);
+      if (key === undefined) return undefined;
+      // Index each clause only when reached, over the whole image. The
+      // candidate filter applies to sources, not their join targets.
+      let groups = targets.get(join);
+      if (!groups) {
+        groups = groupByField(objects, join.rightField, join.kind).groups;
+        targets.set(join, groups);
+      }
+      const matches = groups.get(key);
+      if (!matches) return undefined;
+      matchedGroups.push(matches);
+    }
+    // A later clause can reject the row even if the first matches many IDs.
+    const joined = new Set<Digest>();
+    for (const matches of matchedGroups) {
+      for (const match of matches) joined.add(match.id);
+    }
+    // Verified IDs are ASCII digests.
+    return [...joined].sort();
+  };
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
@@ -636,11 +695,7 @@ function queryField(object: KnowledgeObjectV1, field: string): unknown {
       ? object.kind
       : object.meta[field.slice(5)];
 }
-function compareScalars(left: unknown, right: unknown): number {
-  const leftMissing = !isScalar(left);
-  const rightMissing = !isScalar(right);
-  if (leftMissing || rightMissing)
-    return leftMissing === rightMissing ? 0 : leftMissing ? 1 : -1;
+function compareScalars(left: FieldKey, right: FieldKey): number {
   if (left === right) return 0;
   if (typeof left === 'number' && typeof right === 'number')
     return left < right ? -1 : 1;
@@ -652,14 +707,15 @@ function compareScalars(left: unknown, right: unknown): number {
     const rightInteger = typeof right === 'bigint' ? right : BigInt(right);
     return leftInteger < rightInteger ? -1 : 1;
   }
-  if (typeof left === 'string' && typeof right === 'string')
-    return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
+  if (typeof left === 'string' && typeof right === 'string') {
+    // UTF-16 and UTF-8 order agree for BMP strings.
+    if (/[\uD800-\uDFFF]/.test(left) || /[\uD800-\uDFFF]/.test(right))
+      return compareUtf8Text(left, right);
+    return left < right ? -1 : 1;
+  }
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
-  return compareUtf8Text(
-    scalarKey(left as KnowledgeQueryScalarV1),
-    scalarKey(right as KnowledgeQueryScalarV1)
-  );
+  return compareUtf8Text(scalarKey(left), scalarKey(right));
 }
 
 function isScalar(value: unknown): value is KnowledgeQueryScalarV1 | bigint {

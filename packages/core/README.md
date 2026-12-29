@@ -153,9 +153,23 @@ const result = queryKnowledgeImageV5(
 console.log(result.planRoot, result.resultRoot, result.hits);
 ```
 
-EQL `SEARCH` matches every space-separated term as a substring and orders hits
-by object id. An optional `textQuery` on the plan is a separate whole-word
-mode. Old plans omit it and keep the substring matcher.
+EQL `SEARCH` requires every space-separated term as a substring. Results
+default to object ID order. An optional `textQuery` matches whole words.
+
+To find the five newest matching chunks with a source, store a numeric
+timestamp in `meta.time` and a shared reference in `meta.ref`.
+
+```text
+FROM chunk JOIN source ON meta.ref = meta.ref
+SEARCH "retention" ORDER BY meta.time DESC LIMIT 5
+```
+
+Only chunks that pass the search and every join count toward `LIMIT`.
+After verifying the image, the evaluator visits timestamps newest first,
+with missing timestamps last. If the plan ranks by relevance, it scores
+chunks tied on the same timestamp together. Once five hits qualify, it
+can skip searching older groups. Without an explicit order, relevance
+ranking still considers all eligible chunks.
 
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
