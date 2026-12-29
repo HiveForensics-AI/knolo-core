@@ -5,8 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5 } from '@knolo/core';
 
 const USAGE = 'Usage: node examples/glama/prepare.mjs';
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export async function loadGlamaDocs(docsDir) {
+  if (typeof docsDir !== 'string' || !docsDir.trim()) {
+    throw new TypeError('docsDir must be a non-empty string.');
+  }
   const entries = await readdir(docsDir, { withFileTypes: true });
   const names = [];
   for (const entry of entries) {
@@ -25,14 +29,15 @@ export async function loadGlamaDocs(docsDir) {
       }
     }
   }
-  names.sort();
+  names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (names.length === 0) {
     throw new Error(`No markdown files found in ${docsDir}.`);
   }
   const encoder = new TextEncoder();
   const objects = [];
   for (const name of names) {
-    const text = await readFile(path.join(docsDir, name), 'utf8');
+    const raw = await readFile(path.join(docsDir, name));
+    const text = utf8Decoder.decode(raw);
     objects.push({
       kind: 'chunk',
       bytes: encoder.encode(text),
@@ -83,9 +88,9 @@ async function main() {
   process.stdout.write(`${sha256}\n${image.stateRoot}\n`);
 }
 
-const isMain =
+if (
   process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   await main();
 }
