@@ -26,6 +26,8 @@ const DENY_BASENAMES = new Set([
   'updates.jsonl',
 ]);
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+
 function stripTrailingDotsAndSpaces(value: string): string {
   let end = value.length;
   while (end > 0) {
@@ -68,7 +70,8 @@ function segmentCandidates(part: string): string[] {
 }
 
 export function isDeniedInitPath(filePath: string): boolean {
-  if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
+  if (typeof filePath !== 'string' || CONTROL_CHAR_PATTERN.test(filePath))
+    return true;
   if (isDeniedPath(filePath)) return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
@@ -88,7 +91,8 @@ export function isDeniedInitPath(filePath: string): boolean {
 }
 
 export function isDeniedPath(filePath: string): boolean {
-  if (typeof filePath !== 'string' || filePath.includes('\0')) return true;
+  if (typeof filePath !== 'string' || CONTROL_CHAR_PATTERN.test(filePath))
+    return true;
   const parts = filePath.split(/[\\/]+/u).filter((part) => part.length > 0);
   for (const part of parts) {
     for (const candidate of segmentCandidates(part)) {
@@ -120,8 +124,8 @@ export function isInsideRoot(root: string, candidate: string): boolean {
     typeof candidate !== 'string' ||
     !root ||
     !candidate ||
-    root.includes('\0') ||
-    candidate.includes('\0')
+    CONTROL_CHAR_PATTERN.test(root) ||
+    CONTROL_CHAR_PATTERN.test(candidate)
   ) {
     return false;
   }
