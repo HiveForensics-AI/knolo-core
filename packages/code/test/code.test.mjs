@@ -3,7 +3,15 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -547,6 +555,43 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
   await client.close();
+});
+
+test('the CLI loads the scanner only for builds and the server only for MCP', async (t) => {
+  const dir = await tempSample();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Trace the real entry point. Avoid wall-clock thresholds on shared CI.
+  async function loaded(command) {
+    const coverage = await mkdirTemp();
+    t.after(() => rm(coverage, { recursive: true, force: true }));
+    const child = spawnSync(
+      process.execPath,
+      [cliPath, command, '--root', dir],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_V8_COVERAGE: coverage },
+        input: '',
+        timeout: 15000,
+      }
+    );
+    assert.equal(child.status, 0, child.stderr);
+    const urls = new Set();
+    for (const file of await readdir(coverage)) {
+      const report = JSON.parse(
+        await readFile(path.join(coverage, file), 'utf8')
+      );
+      for (const script of report.result) urls.add(script.url);
+    }
+    return ['cli', 'tools', 'scan', 'server'].filter((name) =>
+      urls.has(new URL(`../dist/${name}.js`, import.meta.url).href)
+    );
+  }
+
+  assert.deepEqual(await loaded('--help'), ['cli']);
+  assert.deepEqual(await loaded('build'), ['cli', 'tools', 'scan']);
+  assert.deepEqual(await loaded('status'), ['cli', 'tools']);
+  assert.deepEqual(await loaded('mcp'), ['cli', 'tools', 'server']);
 });
 
 test('cli build and query print the same receipt version', async () => {

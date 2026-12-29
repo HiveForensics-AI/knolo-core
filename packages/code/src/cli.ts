@@ -1,14 +1,4 @@
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { createCodeMcpServer } from './server.js';
-import {
-  codeImageBuild,
-  codeImageExpand,
-  codeImageQuery,
-  codeImageStatus,
-  codeImageStructure,
-  type CodeToolFailure,
-  type CodeToolResult,
-} from './tools.js';
+import type { CodeToolFailure, CodeToolResult } from './tools.js';
 import type { CodeKind } from './scan.js';
 
 const USAGE = `knolo-code <command>
@@ -30,6 +20,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const [command, ...rest] = argv;
   if (command === 'mcp') {
+    const [{ serveStdio }, { createCodeMcpServer }] = await Promise.all([
+      import('@modelcontextprotocol/server/stdio'),
+      import('./server.js'),
+    ]);
     serveStdio(() => createCodeMcpServer());
     console.error('knolo-code: serving stdio');
     return 0;
@@ -54,6 +48,13 @@ async function run(
   command: string,
   parsed: ParsedArgs
 ): Promise<CodeToolResult | CodeToolFailure> {
+  const {
+    codeImageBuild,
+    codeImageExpand,
+    codeImageQuery,
+    codeImageStatus,
+    codeImageStructure,
+  } = await import('./tools.js');
   if (command === 'build') return codeImageBuild(parsed.root);
   if (command === 'status') return codeImageStatus(parsed.root);
   if (command === 'query') {
