@@ -454,7 +454,8 @@ function checkQueryText(
   const raw = foldQueryText(query);
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
   for (const term of terms) {
-    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+    const text = foldQueryText(term.text).trim();
+    if (!text || (!raw.includes(text) && !unescaped.includes(text))) {
       throw new Error('Receipt bundle query text does not match its plan.');
     }
   }
