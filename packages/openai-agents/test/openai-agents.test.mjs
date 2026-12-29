@@ -546,3 +546,16 @@ test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-vis
     await rm(shared.root, { recursive: true, force: true });
   }
 });
+
+test('reads UTF-8 BOM-prefixed knolo.config.json cleanly', async () => {
+  const built = await fixture();
+  try {
+    const cfgPath = path.join(built.root, 'knolo.config.json');
+    await writeFile(cfgPath, `\uFEFF${JSON.stringify(built.config)}`);
+    const cfg = await loadKnoloOpenAIAgentsConfigFile(cfgPath);
+    const tools = await knoloTools(cfg);
+    assert.ok(tools);
+  } finally {
+    await rm(built.root, { recursive: true, force: true });
+  }
+});

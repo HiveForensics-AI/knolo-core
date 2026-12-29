@@ -501,3 +501,39 @@ exit 0
   assert.match(lines[1], /^build --config /);
   rmSync(root, { recursive: true, force: true });
 });
+
+test('knolo setup keeps an existing UTF-8 BOM-prefixed box.config.json', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-setup-bom-'));
+  const home = path.join(root, 'home');
+  const boxDir = path.join(home, '.knolo', 'box');
+  const hubSkills = path.join(home, '.knolo', 'skills');
+  const configPath = path.join(boxDir, 'box.config.json');
+  const bin = path.join(root, 'bin');
+  const log = path.join(root, 'box.log');
+  mkdirSync(boxDir, { recursive: true });
+  mkdirSync(hubSkills, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    configPath,
+    `\uFEFF${JSON.stringify({
+      scopes: { skills: { roots: [hubSkills] } },
+    })}\n`
+  );
+  writeBox(
+    bin,
+    `#!/bin/sh
+printf '%s\n' "$*" >> "$KNOLO_BOX_LOG"
+exit 0
+`
+  );
+  const res = runSetup(['--registry', 'https://hub.example.test'], {
+    PATH: [bin, process.env.PATH || ''].join(path.delimiter),
+    HOME: home,
+    KNOLO_BOX_LOG: log,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^build --config /);
+  rmSync(root, { recursive: true, force: true });
+});
