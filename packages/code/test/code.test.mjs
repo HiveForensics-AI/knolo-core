@@ -365,6 +365,24 @@ test('CUDA overloads retain their ranges with qualifiers from a shared header', 
   }
 });
 
+test('qualified bounds cannot steal a CUDA vector kernel citation', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(
+    path.join(dir, 'common.cuh'),
+    '#define BOUNDS(n) __launch_bounds__(n)\nnamespace Config { constexpr int threads = 64; }\n'
+  );
+  const source = '__global__ void BOUNDS(Config::threads) scatter(float4) {}';
+  await writeFile(path.join(dir, 'vec.cu'), '#include "common.cuh"\n' + source);
+  const kernels = (await code.scanWorkspace(dir)).filter(
+    (chunk) => chunk.kind === 'function'
+  );
+  assert.deepEqual(
+    kernels.map(({ id, text }) => [id, text]),
+    [['chunk/vec.cu#L2-L2/function/scatter', source]]
+  );
+});
+
 test('python signatures omit function bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

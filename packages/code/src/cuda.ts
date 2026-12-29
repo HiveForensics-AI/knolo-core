@@ -76,8 +76,12 @@ const BUILTIN =
 // a bare type name, which could itself be a launch-bound argument.
 function parameterRank(args: string[], types: Set<string>): number {
   const [first = '', next = '', third = ''] = args;
+  // A qualified constant like Config::threads can be a macro argument.
+  // Do not prefer it over a parameter, even an unnamed CUDA vector.
+  if (next === ':' && third === ':' && args[4] === ')') return 2;
   if (
     BUILTIN.test(first) ||
+    /^(?:u?(?:char|short|int|long|longlong)|float|double)[1-4]$/u.test(first) ||
     types.has(first) ||
     [')', ':', '['].includes(first)
   ) {
@@ -159,7 +163,7 @@ export function* cudaKernels(text: string) {
 
     // Save just enough of each outer group to distinguish BOUNDS(128)
     // from add(int *x), even when the macro comes from another file.
-    if (parens === 1 && args.length < 3) args.push(value);
+    if (parens === 1 && args.length < 5) args.push(value);
     if (value === '(') {
       if (parens++ === 0) {
         args = [];

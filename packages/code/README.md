@@ -73,4 +73,21 @@ On the checked fixture, `code-image-tokens-v1` counts 31 tokens for the `routes.
 
 The published tarball `code-0.1.0.tgz` (shasum `1d567732217cc871381156f786a3755a3d63e005`) produced the same two ratios on 2026-11-02: 31 of 275 tokens, and 1,166 returned bytes against 8,612 source bytes. That run is recorded in [the code image doc](../../docs/code/README.md).
 
-The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
+The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`, plus `cuda-kernel-v1` when a CUDA source is present. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.cu`, and `.cuh`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
+
+## Find a CUDA kernel
+
+Build the workspace, then look up a kernel such as `tileSum` in `tiles.cu`.
+
+```sh
+npx knolo-code build --root .
+npx knolo-code structure --root . tiles.cu
+npx knolo-code query --root . --path tiles.cu --type function tileSum
+```
+
+Pass a returned chunk ID to `expand` to read the definition at its source lines.
+The scanner recognizes directly written, named `__global__ void` definitions in
+`.cu` and `.cuh` files without a CUDA installation. It skips declarations and
+launches. It does not follow includes, expand macros, or evaluate conditional
+compilation. Inactive branches can appear in results, and macro-heavy
+signatures can be ambiguous or omitted.
