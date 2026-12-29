@@ -235,9 +235,11 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         >)
       : (loaded as KnowledgeSyncTransferCheckpointV1 | undefined);
   }
-  if (checkpoint !== undefined) {
-    checkpoint = validateCheckpoint(checkpoint, options.request.requestId);
-  }
+  // Stores backed by a database or JSON often return null for a missing entry.
+  checkpoint =
+    checkpoint === undefined || checkpoint === null
+      ? undefined
+      : validateCheckpoint(checkpoint, options.request.requestId);
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     await options.monitor?.({
@@ -283,7 +285,8 @@ export async function executeKnowledgeSyncHostDeploymentV5(
       }
       if (
         error instanceof KnowledgeSyncTransferErrorV1 &&
-        error.checkpoint !== undefined
+        error.checkpoint !== undefined &&
+        error.checkpoint !== null
       ) {
         checkpoint = validateCheckpoint(
           error.checkpoint,

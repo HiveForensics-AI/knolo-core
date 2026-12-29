@@ -577,9 +577,8 @@ test('V5 host deployment rejects empty peerId, non-string or inherited peer entr
     );
   }
 
-  // Falsy non-undefined checkpoints (e.g. null, 0, "") and -0 offset/totalBytes must fail closed.
+  // Falsy checkpoints other than null and undefined (e.g. 0, "") and -0 offset/totalBytes must fail closed.
   for (const badCheckpoint of [
-    null,
     0,
     '',
     { requestId: value.request.requestId, offset: -0 },
@@ -612,9 +611,9 @@ test('V5 host deployment rejects empty peerId, non-string or inherited peer entr
     );
   }
 
-  // Falsy non-undefined and revoked Proxy checkpoints on KnowledgeSyncTransferErrorV1 must also fail closed.
+  // Falsy and revoked Proxy checkpoints on KnowledgeSyncTransferErrorV1 must also fail closed.
   for (const badErrCheckpoint of [
-    null,
+    0,
     (() => {
       const revoked = Proxy.revocable(
         { requestId: value.request.requestId, offset: 0 },
@@ -645,4 +644,32 @@ test('V5 host deployment rejects empty peerId, non-string or inherited peer entr
       /malformed v5 host transfer checkpoint/i
     );
   }
+});
+
+test('V5 host deployment treats a null checkpoint as nothing saved', async () => {
+  const value = fixture();
+  const seen = [];
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    { peerId: 'remote', handler: () => responseFor(value) },
+  ]);
+  const transport = {
+    requestImage: (peer, requestBytes, checkpoint) => {
+      seen.push(checkpoint);
+      if (seen.length === 1) {
+        throw new KnowledgeSyncTransferErrorV1('host stopped', null);
+      }
+      return adapter.requestImage(peer, requestBytes, checkpoint);
+    },
+  };
+  await executeKnowledgeSyncHostDeploymentV5({
+    request: value.request,
+    discovery: adapter,
+    transport,
+    verification: verification(new KnowledgeSyncReplayCacheV1()),
+    now: 150,
+    peerId: 'remote',
+    maxAttempts: 2,
+    checkpointStore: { load: async () => null, save: () => {} },
+  });
+  assert.deepEqual(seen, [undefined, undefined]);
 });
