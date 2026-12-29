@@ -435,6 +435,157 @@ test('a small exported function stays expandable beside a large sibling', async 
   );
 });
 
+test('large data exports leave neighbouring signatures and original ranges available', async () => {
+  const dir = await mkdirTemp();
+  const payload = '海'.repeat(6000);
+  const source = [
+    'export const lookup: Record<string, string> = {',
+    '  plumkey: "' + payload + '",',
+    '};',
+    'export function findPlum(key: string) { return lookup[key]; }',
+  ];
+  await writeFile(path.join(dir, 'lookup.ts'), source.join('\n'));
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('findPlum', dir);
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const [outline] = result.chunks;
+  assert.match(outline.text, /export const lookup: Record<string, string>/);
+  assert.match(outline.text, /export function findPlum\(key: string\)/);
+  assert.doesNotMatch(outline.text, /海|return lookup/);
+  assert.equal(result.receipt.packDigest, pin.packDigest);
+  assert.equal(
+    result.receipt.sourceDigest,
+    'sha256-' +
+      createHash('sha256')
+        .update('lookup.ts\n' + outline.text)
+        .digest('hex')
+  );
+
+  const hit = await code.codeImageQuery({
+    root: dir,
+    query: 'plumkey',
+    type: 'export',
+  });
+  assert.equal(hit.ok, true);
+  const [table] = hit.chunks;
+  assert.equal(table.id, 'chunk/lookup.ts#L1-L3/export/lookup');
+  const text = source.slice(0, 3).join('\n');
+  const start = bytes(text.slice(0, text.indexOf(payload)));
+  const part = await code.codeImageExpand({
+    root: dir,
+    chunkId: table.id,
+    start,
+    end: start + 6,
+  });
+  assert.equal(part.ok, true);
+  assert.equal(part.chunks[0].text, '海海');
+  assert.equal(
+    part.receipt.sourceDigest,
+    'sha256-' +
+      createHash('sha256')
+        .update('lookup.ts\n' + text)
+        .digest('hex')
+  );
+  const fn = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'chunk/lookup.ts#L4-L4/function/findPlum',
+  });
+  assert.equal(fn.chunks[0].text, source[3]);
+});
+
+test('large namespace exports retain grouped signatures and original member bytes', async () => {
+  const dir = await mkdirTemp();
+  const payload = '海'.repeat(6000);
+  const member = 'export const data = "' + payload + '";';
+  const source = [
+    'export namespace Client {',
+    '  export namespace V1 {',
+    '    ' + member,
+    '    export type Result = string;',
+    '  }',
+    '}',
+    'export namespace Client.V2 {',
+    '  export const data = 2;',
+    '}',
+    'export const version = 1;',
+  ];
+  await writeFile(path.join(dir, 'sdk.ts'), source.join('\n'));
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('Client', dir);
+  assert.equal(result.ok, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const expected = [...source];
+  expected[2] = '    export const data = …;';
+  assert.equal(
+    result.chunks[0].text,
+    ['file sdk.ts', ...expected, ''].join('\n')
+  );
+  const start = bytes(member.slice(0, member.indexOf(payload)));
+  const part = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'chunk/sdk.ts#L3-L3/export/data',
+    start,
+    end: start + 6,
+  });
+  assert.equal(part.ok, true);
+  assert.equal(part.chunks[0].text, '海海');
+});
+
+test('structure keeps an exact-fit string export and compacts it one byte over the response limit', async () => {
+  const dir = await mkdirTemp();
+  // Exercise a two-digit structure block id in the receipt.
+  await writeFile(
+    path.join(dir, 'a.js'),
+    Array.from({ length: 9 }, (_, i) => `export const v${i} = ${i};`).join('\n')
+  );
+  async function outline(length) {
+    await writeFile(
+      path.join(dir, 'data.js'),
+      'export const banner = "' + 'x'.repeat(length) + '";'
+    );
+    await code.buildCodeImage(dir);
+    return code.codeImageStructure('data.js', dir);
+  }
+  // Keep the estimate at four digits so every added ASCII byte costs one wire byte.
+  const baseline = await outline(12000);
+  const size =
+    12000 + code.MAX_RESPONSE_BYTES - bytes(JSON.stringify(baseline));
+  const full = await outline(size);
+  assert.equal(full.receipt.blockId, 10);
+  assert.equal(bytes(JSON.stringify(full)), code.MAX_RESPONSE_BYTES);
+  assert.ok(full.chunks[0].text.includes('x'.repeat(size)));
+  const over = await outline(size + 1);
+  assert.notEqual(over.truncated, true);
+  assert.match(over.chunks[0].text, /export const banner/);
+  assert.doesNotMatch(over.chunks[0].text, /xxx/);
+});
+
+test('aggregate data and JSON escaping count towards the structure budget', async () => {
+  const dir = await mkdirTemp();
+  const data = 'a'.repeat(7000);
+  await writeFile(
+    path.join(dir, 'data.ts'),
+    [
+      'export const names = ["' +
+        data +
+        '"] as const, limit = 3, pending = [];',
+      'export default `' + '"'.repeat(5200) + '`;',
+      'export const read = () => names[0];',
+    ].join('\n')
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('data.ts', dir);
+  assert.notEqual(result.truncated, true);
+  assert.match(result.chunks[0].text, /export const names = .* as const/);
+  assert.match(result.chunks[0].text, /export const limit = 3/);
+  assert.match(result.chunks[0].text, /export const pending = \[\]/);
+  assert.match(result.chunks[0].text, /export default/);
+  assert.match(result.chunks[0].text, /export const read = \(\) =>/);
+  assert.doesNotMatch(result.chunks[0].text, /"{100}|a{100}/);
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [
@@ -466,6 +617,160 @@ test('mixed JavaScript exports retain individual ranges and signatures', async (
   assert.equal(
     chunks.find((c) => c.name === 'solo').text,
     'export const solo = 3;'
+  );
+});
+
+test('exported namespaces keep same-named SDK members in their own scopes', async () => {
+  const dir = await mkdirTemp();
+  const blocks = ['InvoiceEvents', 'ShippingEvents'].map((name, index) =>
+    [
+      `export namespace ${name} {`,
+      '  export interface Created { id: string }',
+      '  export function format(event: Created) {',
+      `    return "${index}:" + event.id;`,
+      '  }',
+      '}',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'sdk.ts'), blocks.join('\n'));
+  const pin = await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('InvoiceEvents', dir);
+  assert.equal(structure.ok, true);
+  assert.equal(
+    structure.chunks[0].text,
+    [
+      'file sdk.ts',
+      'export namespace InvoiceEvents {',
+      '  export interface Created { id: string }',
+      '  export function format(event: Created)',
+      '}',
+      'export namespace ShippingEvents {',
+      '  export interface Created { id: string }',
+      '  export function format(event: Created)',
+      '}',
+      '',
+    ].join('\n')
+  );
+  for (const [index, name] of ['InvoiceEvents', 'ShippingEvents'].entries()) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query: name,
+      type: 'export',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.receipt.verified, true);
+    assert.deepEqual(
+      result.chunks.map((chunk) => chunk.name),
+      [name]
+    );
+    const [hit] = result.chunks;
+    assert.equal(
+      hit.id,
+      `chunk/sdk.ts#L${index * 6 + 1}-L${index * 6 + 6}/export/${name}`
+    );
+    const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.receipt.packDigest, pin.packDigest);
+    assert.equal(expanded.chunks[0].text, blocks[index]);
+  }
+  const members = await code.codeImageQuery({
+    root: dir,
+    query: 'format',
+    type: 'function',
+  });
+  assert.equal(members.ok, true);
+  assert.deepEqual(members.chunks.map((chunk) => chunk.id).sort(), [
+    'chunk/sdk.ts#L3-L5/function/format',
+    'chunk/sdk.ts#L9-L11/function/format',
+  ]);
+});
+
+test('same-line namespaces preserve existing export IDs on collisions', async () => {
+  const dir = await mkdirTemp();
+  const member = 'export interface Billing { total: number }';
+  const first = `export namespace Billing { ${member} }`;
+  const second = 'export namespace Billing { export const rate = 1; }';
+  await writeFile(path.join(dir, 'sdk.ts'), `${first} ${second}`);
+  await code.buildCodeImage(dir);
+  const id = 'chunk/sdk.ts#L1-L1/export/Billing';
+  const hits = await code.codeImageQuery({
+    root: dir,
+    query: 'Billing',
+    type: 'export',
+  });
+  assert.equal(hits.ok, true);
+  assert.deepEqual(hits.chunks.map((chunk) => chunk.id).sort(), [
+    id,
+    `${id}-2`,
+    `${id}-3`,
+  ]);
+  for (const [chunkId, text] of [
+    [id, member],
+    [`${id}-2`, first],
+    [`${id}-3`, second],
+  ]) {
+    const expanded = await code.codeImageExpand({ root: dir, chunkId });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.chunks[0].text, text);
+  }
+});
+
+test('namespace nesting and merging preserve ordinary exports and ignore lookalikes', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    "import type { Options } from './types';",
+    '// export namespace Comment {}',
+    'const example = "export namespace StringLiteral {}";',
+    'declare module "external" {}',
+    'namespace Local {}',
+    'export namespace Client {',
+    '  export namespace V1 {',
+    '    export type Request = Options;',
+    '  }',
+    '}',
+    'export namespace Client { export interface Metadata {} }',
+    'export namespace Client.V2 { export const version = 2; }',
+    'export type Result = string;',
+    "export type { Options } from './types';",
+    "export * as helpers from './helpers';",
+  ].join('\n');
+  await writeFile(path.join(dir, 'client.ts'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.kind === 'export').map((chunk) => chunk.id),
+    [
+      'chunk/client.ts#L6-L10/export/Client',
+      'chunk/client.ts#L7-L9/export/V1',
+      'chunk/client.ts#L8-L8/export/Request',
+      'chunk/client.ts#L11-L11/export/Client',
+      'chunk/client.ts#L11-L11/export/Metadata',
+      'chunk/client.ts#L12-L12/export/Client',
+      'chunk/client.ts#L12-L12/export/version',
+      'chunk/client.ts#L13-L13/export/Result',
+      'chunk/client.ts#L14-L14/export/exports',
+      'chunk/client.ts#L15-L15/export/exports',
+    ]
+  );
+  assert.equal(
+    chunks.find((chunk) => chunk.kind === 'structure').text,
+    [
+      'file client.ts',
+      'export namespace Client {',
+      '  export namespace V1 {',
+      '    export type Request = Options;',
+      '  }',
+      '}',
+      'export namespace Client {',
+      '  export interface Metadata {}',
+      '}',
+      'export namespace Client.V2 {',
+      '  export const version = 2;',
+      '}',
+      'export type Result = string;',
+      "export type { Options } from './types';",
+      "export * as helpers from './helpers';",
+      '',
+    ].join('\n')
   );
 });
 

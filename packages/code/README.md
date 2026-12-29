@@ -65,6 +65,8 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+If a JavaScript or TypeScript outline would exceed the 16 KiB response limit, the scanner can replace exported string, template, array, and object literals with `…` in the outline. It does this only when the shorter outline fits. Rebuild the image to apply this behavior. Query with `type: "export"` to find the original declaration and use `code_image_expand` with UTF-8 byte offsets to read a range of a large value.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
@@ -73,4 +75,4 @@ On the checked fixture, `code-image-tokens-v1` counts 31 tokens for the `routes.
 
 The published tarball `code-0.1.0.tgz` (shasum `1d567732217cc871381156f786a3755a3d63e005`) produced the same two ratios on 2026-11-02: 31 of 275 tokens, and 1,166 returned bytes against 8,612 source bytes. That run is recorded in [the code image doc](../../docs/code/README.md).
 
-The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
+The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py`. JavaScript and TypeScript use the TypeScript parser. An exported TypeScript namespace has its own expandable `export` chunk. The structure groups its members under the namespace header, and individual members keep their original chunk IDs. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
