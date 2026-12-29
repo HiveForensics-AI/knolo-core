@@ -1032,20 +1032,48 @@ function isLocalOnlyHostname(hostname) {
   );
 }
 
-function isPrivateOrLocalIp(hostname) {
-  const normalized = hostname.replace(/^\[|\]$/g, '');
+const MAX_POLL_INTERVAL_MS = 2_147_483_647;
+
+export function isPrivateOrLocalIp(hostname) {
+  if (typeof hostname !== 'string') return false;
+  const unbracketed = hostname.replace(/^\[|\]$/g, '');
+  const zoneIndex = unbracketed.indexOf('%');
+  const normalized =
+    zoneIndex >= 0 ? unbracketed.slice(0, zoneIndex) : unbracketed;
   const version = isIP(normalized);
-  if (version === 4) return isPrivateIpv4(normalized);
+  if (version === 4) return zoneIndex < 0 && isPrivateIpv4(normalized);
   if (version !== 6) return false;
+  if (zoneIndex >= 0) return true;
 
   const words = parseIpv6Words(normalized);
-  if (!words) return false;
+  if (!words) return true;
   const first = words[0];
   const allZero = words.every((word) => word === 0);
   const loopback =
     words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
   const uniqueLocal = (first & 0xfe00) === 0xfc00;
   const linkLocal = (first & 0xffc0) === 0xfe80;
+  const siteLocal = (first & 0xffc0) === 0xfec0;
+  const multicast = (first & 0xff00) === 0xff00;
+  const discard =
+    first === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0;
+  const documentation = first === 0x2001 && words[1] === 0x0db8;
+  const teredo = first === 0x2001 && words[1] === 0x0000;
+  const nat64WellKnown =
+    first === 0x0064 &&
+    words[1] === 0xff9b &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0;
+  const nat64Local =
+    first === 0x0064 && words[1] === 0xff9b && words[2] === 0x0001;
+  const ipv4Compatible = words.slice(0, 6).every((word) => word === 0);
+  const ipv4Translated =
+    words.slice(0, 4).every((word) => word === 0) &&
+    words[4] === 0xffff &&
+    words[5] === 0;
+  const sixToFour = first === 0x2002;
   const mappedIpv4 =
     words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
   const mappedAddress = mappedIpv4
@@ -1056,6 +1084,16 @@ function isPrivateOrLocalIp(hostname) {
     loopback ||
     uniqueLocal ||
     linkLocal ||
+    siteLocal ||
+    multicast ||
+    discard ||
+    documentation ||
+    teredo ||
+    nat64WellKnown ||
+    nat64Local ||
+    ipv4Compatible ||
+    ipv4Translated ||
+    sixToFour ||
     (mappedAddress ? isPrivateIpv4(mappedAddress) : false)
   );
 }
@@ -1146,10 +1184,23 @@ async function waitForPublishJob(
     maxPollAttempts = 120,
   } = {}
 ) {
-  if (!Number.isSafeInteger(maxPollAttempts) || maxPollAttempts < 1)
+  if (
+    typeof maxPollAttempts !== 'number' ||
+    Object.is(maxPollAttempts, -0) ||
+    !Number.isSafeInteger(maxPollAttempts) ||
+    maxPollAttempts < 1
+  )
     throw new Error('maxPollAttempts must be a positive integer.');
-  if (!Number.isFinite(pollIntervalMs) || pollIntervalMs < 0)
-    throw new Error('pollIntervalMs must be a non-negative number.');
+  if (
+    typeof pollIntervalMs !== 'number' ||
+    !Number.isFinite(pollIntervalMs) ||
+    Object.is(pollIntervalMs, -0) ||
+    pollIntervalMs < 0 ||
+    pollIntervalMs > MAX_POLL_INTERVAL_MS
+  )
+    throw new Error(
+      `pollIntervalMs must be a non-negative number up to ${MAX_POLL_INTERVAL_MS}.`
+    );
 
   for (let attempt = 0; attempt < maxPollAttempts; attempt++) {
     if (attempt > 0 && pollIntervalMs > 0) await sleepImpl(pollIntervalMs);
