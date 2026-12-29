@@ -156,7 +156,8 @@ export async function pullExchangeOffer(
 ): Promise<ExchangePullResult> {
   const identity = await loadExchangeIdentity(config);
   const homeDir = input.homeDir ?? knoloHome();
-  const peerUrl = resolvePeerUrl(config, input.from);
+  const peer = resolvePeerTarget(config, input.from);
+  const peerUrl = peer.url;
   await assertOfferUnused(homeDir, input.offerId);
   try {
     const fetched = await httpsJson(
@@ -167,6 +168,11 @@ export async function pullExchangeOffer(
     const offer = decodeKnowledgeExchangeOfferV1(fetched.body);
     if (offer.offerId !== input.offerId)
       throw new Error('V5 exchange offer ID mismatch.');
+    if (peer.principal !== undefined && offer.sender !== peer.principal) {
+      throw new Error(
+        'V5 exchange offer sender does not match configured peer.'
+      );
+    }
     await verifyKnowledgeExchangeOfferWithEd25519(
       offer,
       identity.keyring,
@@ -417,11 +423,12 @@ async function downloadBlob(
         agent: false,
       },
       (response) => {
-        if ((response.statusCode ?? 0) >= 400) {
+        const status = response.statusCode ?? 0;
+        if (status >= 400) {
           void readLimitedBody(response, undefined, () => {
             limited = true;
           }).then(
-            (body) => fail(httpFailure(response.statusCode ?? 0, body)),
+            (body) => fail(httpFailure(status, body)),
             (error: unknown) => {
               limited = true;
               fail(
@@ -433,12 +440,56 @@ async function downloadBlob(
           );
           return;
         }
-        const offset = response.statusCode === 206 ? existing : 0;
-        const writer = createWriteAt(
-          partial,
-          offset,
-          response.statusCode !== 206
-        );
+        if (status !== 200 && status !== 206) {
+          response.resume();
+          fail(
+            new Error(`V5 exchange blob request returned status ${status}.`)
+          );
+          return;
+        }
+        let expectedRangeBytes: number | undefined;
+        if (status === 206) {
+          const rangeHeader = response.headers['content-range'];
+          const parsedRange =
+            typeof rangeHeader === 'string'
+              ? parseContentRange(rangeHeader)
+              : undefined;
+          if (
+            !parsedRange ||
+            parsedRange.start !== existing ||
+            parsedRange.total !== offer.sizeBytes ||
+            parsedRange.end < parsedRange.start ||
+            parsedRange.end >= parsedRange.total
+          ) {
+            response.resume();
+            fail(new Error('V5 exchange invalid 206 Content-Range header.'));
+            return;
+          }
+          expectedRangeBytes = parsedRange.end - parsedRange.start + 1;
+        }
+        const offset = status === 206 ? existing : 0;
+        const contentLengthHeader = response.headers['content-length'];
+        if (contentLengthHeader !== undefined) {
+          if (
+            typeof contentLengthHeader !== 'string' ||
+            !/^\d+$/.test(contentLengthHeader)
+          ) {
+            response.resume();
+            fail(new Error('V5 exchange invalid Content-Length header.'));
+            return;
+          }
+          const declared = Number(contentLengthHeader);
+          if (
+            !Number.isSafeInteger(declared) ||
+            offset + declared > offer.sizeBytes ||
+            (expectedRangeBytes !== undefined && declared !== expectedRangeBytes)
+          ) {
+            response.resume();
+            fail(new Error('V5 exchange Content-Length exceeds expected range.'));
+            return;
+          }
+        }
+        const writer = createWriteAt(partial, offset, status !== 206);
         let received = offset;
         response.on('data', (chunk: Buffer) => {
           if (received + chunk.length > offer.sizeBytes) {
@@ -659,11 +710,38 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-function resolvePeerUrl(config: ExchangeConfig, from: string): string {
-  if (from.includes('://')) {
-    return requireHttpsBase(from, 'V5 exchange peer url must be https.');
+function parseContentRange(
+  header: string
+): { start: number; end: number; total: number } | undefined {
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(header.trim());
+  if (!match) return undefined;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    !Number.isSafeInteger(total)
+  ) {
+    return undefined;
   }
-  return peerByName(config, from).url;
+  return { start, end, total };
+}
+
+function resolvePeerTarget(
+  config: ExchangeConfig,
+  from: string
+): { url: string; principal?: string } {
+  if (from.includes('://')) {
+    return {
+      url: requireHttpsBase(from, 'V5 exchange peer url must be https.'),
+    };
+  }
+  const peer = peerByName(config, from);
+  return {
+    url: requireHttpsBase(peer.url, 'V5 exchange peer url must be https.'),
+    principal: peer.principal,
+  };
 }
 
 function requireHttpsBase(value: string, message: string): string {
@@ -673,7 +751,15 @@ function requireHttpsBase(value: string, message: string): string {
   } catch {
     throw new Error(message);
   }
-  if (parsed.protocol !== 'https:') throw new Error(message);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
+    throw new Error(message);
+  }
   return value.replace(/\/$/, '');
 }
 
