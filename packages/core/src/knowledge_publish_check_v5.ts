@@ -253,6 +253,38 @@ export function checkKnowledgePublishV5(
     }
   }
 
+  for (const event of image.events) {
+    const matches = new Set<string>();
+    for (const value of [event.actor, event.kind, event.provenance]) {
+      for (const text of stringsIn(value, true)) {
+        for (const ruleId of matchSecretsWithControlSeparators(text)) {
+          matches.add(ruleId);
+        }
+      }
+    }
+    for (const ruleId of matches) {
+      findings.push({
+        code: 'secret',
+        detail: `matched ${ruleId} in event ${event.id}`,
+      });
+    }
+  }
+
+  const commitMatches = new Set<string>();
+  for (const value of [image.commit.actor, Object.keys(image.commit.views)]) {
+    for (const text of stringsIn(value, true)) {
+      for (const ruleId of matchSecretsWithControlSeparators(text)) {
+        commitMatches.add(ruleId);
+      }
+    }
+  }
+  for (const ruleId of commitMatches) {
+    findings.push({
+      code: 'secret',
+      detail: `matched ${ruleId} in commit`,
+    });
+  }
+
   for (const scope of privateScopes) {
     findings.push({
       code: 'private-scope',

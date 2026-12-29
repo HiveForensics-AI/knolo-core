@@ -507,3 +507,101 @@ test('a damaged image is rejected before a report', () => {
   damaged[damaged.length - 1] ^= 0xff;
   assert.throws(() => checkKnowledgePublishV5(damaged, { license: 'MIT' }));
 });
+
+test('scans V5 events and commit metadata for secrets without copying matched text', () => {
+  const token = 'ghp_1234567890abcdefghij';
+  const bearer = `Bearer ${'b'.repeat(24)}`;
+  const assignment = 'API_KEY=syntheticEventSecret1234';
+  const hubToken = 'kno_SyntheticCommitToken12345678';
+  const cleanObject = {
+    kind: 'metadata',
+    bytes: canonicalCbor({ notes: 'Clean payload.' }),
+    meta: { scope: 'files' },
+  };
+  const zeroDigest = `sha256-${'0'.repeat(64)}`;
+
+  const eventImage = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [cleanObject],
+    events: [
+      {
+        version: 1,
+        parents: [],
+        actor: token,
+        actorCounter: 1,
+        kind: `ingest.${token}`,
+        target: zeroDigest,
+        payload: zeroDigest,
+        provenance: {
+          nested: { note: `prefix\u0000${assignment}` },
+          [bearer]: 'ok',
+        },
+      },
+    ],
+  });
+  const eventReport = check(eventImage);
+  assert.equal(eventReport.ok, false);
+  const eventId = eventImage.events[0].id;
+  const eventSecretDetails = eventReport.findings
+    .filter((finding) => finding.code === 'secret')
+    .map((finding) => finding.detail)
+    .sort();
+  assert.deepEqual(eventSecretDetails, [
+    `matched bearer-token in event ${eventId}`,
+    `matched env-secret in event ${eventId}`,
+    `matched github-token in event ${eventId}`,
+  ]);
+  assert.equal(JSON.stringify(eventReport).includes(token), false);
+  assert.equal(JSON.stringify(eventReport).includes(bearer), false);
+  assert.equal(JSON.stringify(eventReport).includes(assignment), false);
+
+  const commitImage = createKnowledgeImageV5({
+    actor: `ci\u0000${assignment}`,
+    objects: [cleanObject],
+    events: [],
+    views: {
+      [`view-${hubToken}`]: zeroDigest,
+    },
+  });
+  const commitReport = check(commitImage);
+  assert.equal(commitReport.ok, false);
+  assert.deepEqual(
+    commitReport.findings
+      .filter((finding) => finding.code === 'secret')
+      .map((finding) => finding.detail)
+      .sort(),
+    ['matched env-secret in commit', 'matched hub-token in commit']
+  );
+  assert.equal(JSON.stringify(commitReport).includes(assignment), false);
+  assert.equal(JSON.stringify(commitReport).includes(hubToken), false);
+
+  const overridden = check(commitImage, { allowFindings: true });
+  assert.equal(overridden.ok, true);
+  assert.deepEqual(overridden.overrides, ['allow-findings']);
+  assert.equal(overridden.findings.length, 2);
+
+  const cleanEventAndCommit = check(
+    createKnowledgeImageV5({
+      actor: 'knolo-box',
+      objects: [cleanObject],
+      views: { lexical: zeroDigest },
+      events: [
+        {
+          version: 1,
+          parents: [],
+          actor: 'knolo-box',
+          actorCounter: 1,
+          kind: 'object.put',
+          target: zeroDigest,
+          payload: zeroDigest,
+          provenance: {
+            source: 'skills/guide/SKILL.md',
+            opaque: encoder.encode(token),
+          },
+        },
+      ],
+    })
+  );
+  assert.equal(cleanEventAndCommit.ok, true);
+  assert.deepEqual(cleanEventAndCommit.findings, []);
+});
