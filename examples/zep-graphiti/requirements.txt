@@ -1,0 +1,2 @@
+graphiti-core==1.0.1
+mcp==1.29.0
