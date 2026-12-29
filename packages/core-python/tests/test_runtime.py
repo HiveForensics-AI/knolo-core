@@ -143,6 +143,27 @@ def test_non_editable_wheel_uses_top_level_package_paths(tmp_path):
     assert not any(name.startswith("src/knolo/") for name in names)
 
 
+@pytest.mark.parametrize("editable", [False, True])
+def test_wheel_reuses_prepared_metadata(tmp_path, monkeypatch, editable):
+    backend = _load_build_backend()
+    prepare = backend.prepare_metadata_for_build_editable if editable else backend.prepare_metadata_for_build_wheel
+    build = backend.build_editable if editable else backend.build_wheel
+
+    # A frontend can prepare metadata and build the wheel in separate steps.
+    parent = tmp_path / "metadata"
+    with monkeypatch.context() as patch:
+        patch.setattr(backend, "_read_readme", lambda: "Description at preparation time.")
+        prepared = parent / prepare(str(parent))
+
+    expected = {path.name: path.read_bytes() for path in prepared.iterdir()}
+    wheel_name = build(str(tmp_path), metadata_directory=str(prepared))
+    with zipfile.ZipFile(tmp_path / wheel_name) as wheel:
+        for name, content in expected.items():
+            assert wheel.read(f"{prepared.name}/{name}") == content
+        assert ("knolo.pth" in wheel.namelist()) is editable
+        assert ("knolo/__init__.py" in wheel.namelist()) is not editable
+
+
 @pytest.mark.parametrize(
     "payload",
     [

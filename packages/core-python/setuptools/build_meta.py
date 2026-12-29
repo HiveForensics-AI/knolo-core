@@ -61,11 +61,11 @@ def prepare_metadata_for_build_editable(metadata_directory, config_settings=None
 
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
-    return _build_wheel(Path(wheel_directory), editable=False)
+    return _build_wheel(Path(wheel_directory), editable=False, metadata_directory=metadata_directory)
 
 
 def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
-    return _build_wheel(Path(wheel_directory), editable=True)
+    return _build_wheel(Path(wheel_directory), editable=True, metadata_directory=metadata_directory)
 
 
 def build_sdist(sdist_directory, config_settings=None):
@@ -94,7 +94,7 @@ def build_sdist(sdist_directory, config_settings=None):
     return SDIST_NAME
 
 
-def _build_wheel(out_dir: Path, *, editable: bool) -> str:
+def _build_wheel(out_dir: Path, *, editable: bool, metadata_directory: str | Path | None = None) -> str:
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / WHEEL_NAME
     files: list[tuple[str, bytes]] = []
@@ -109,9 +109,16 @@ def _build_wheel(out_dir: Path, *, editable: bool) -> str:
             files.append((arcname, src.read_bytes()))
 
     metadata_prefix = DIST_INFO
-    files.append((f"{metadata_prefix}/METADATA", _metadata_text().encode("utf-8")))
-    files.append((f"{metadata_prefix}/WHEEL", _wheel_text().encode("utf-8")))
-    files.append((f"{metadata_prefix}/top_level.txt", b"knolo\n"))
+    if metadata_directory is None:
+        files.append((f"{metadata_prefix}/METADATA", _metadata_text().encode("utf-8")))
+        files.append((f"{metadata_prefix}/WHEEL", _wheel_text().encode("utf-8")))
+        files.append((f"{metadata_prefix}/top_level.txt", b"knolo\n"))
+    else:
+        # Frontends pass the prepared .dist-info directory itself (PEP 517/660).
+        # Keep its bytes, including platform-specific newlines, and build RECORD below.
+        prepared = Path(metadata_directory)
+        for name in ("METADATA", "WHEEL", "top_level.txt"):
+            files.append((f"{metadata_prefix}/{name}", (prepared / name).read_bytes()))
 
     record_rows = []
     for arcname, data in files:
