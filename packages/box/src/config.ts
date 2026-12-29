@@ -55,10 +55,7 @@ function defaultScopes(
   };
 }
 
-export function defaultBoxConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  home: string = os.homedir()
-): BoxConfig {
+function boxDefaults(env: NodeJS.ProcessEnv, home: string) {
   const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
   if (envGrokHome && envGrokHome.includes('\0')) {
     throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
@@ -66,16 +63,27 @@ export function defaultBoxConfig(
   const grokHome = path.resolve(
     expandPath(envGrokHome || path.join(home, '.grok'), home, '')
   );
-  const identity = resolveIdentity({}, env);
   return {
     output: path.join(home, '.knolo', 'box'),
     grokHome,
     agents: ['box'],
-    agentId: identity.agentId,
-    ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
-    autoRebuild: identity.autoRebuild,
     scopes: defaultScopes(grokHome),
   };
+}
+
+export function boxConfigDefaults(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  record: Record<string, unknown> = {}
+): BoxConfig {
+  return { ...boxDefaults(env, home), ...resolveIdentity(record, env) };
+}
+
+export function defaultBoxConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir()
+): BoxConfig {
+  return boxConfigDefaults(env, home);
 }
 
 export async function loadBoxConfig(
@@ -83,8 +91,10 @@ export async function loadBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): Promise<BoxConfig> {
-  const base = defaultBoxConfig(env, home);
-  if (configPath === undefined || configPath === '') return base;
+  if (configPath === undefined || configPath === '') {
+    return defaultBoxConfig(env, home);
+  }
+  const base = boxDefaults(env, home);
   if (
     typeof configPath !== 'string' ||
     !configPath.trim() ||
