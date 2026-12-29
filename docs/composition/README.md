@@ -57,6 +57,8 @@ knolo attest verify composition/attestation.json --content-only
 
 `knolo verify-attestation` is the same check as `knolo attest verify`. Both recompute `compositionRoot` when `--composition` is set. A bad signature exits 1 even when the content root matches. With `--public-key` or `--keyring`, an attestation that has no signature prints `ATTESTATION_UNSIGNED` and exits 1. `--content-only` checks the content root and ignores the envelope. `compose verify` runs `verifyBoundedExcerpt` on each bundled excerpt file. A nested composition directory may include `host.knolo` for that child only. Signing with `--keyring` stores the root of that keyring file.
 
+Use `compose verify --member alias=path` once per member you want to override. Each alias must name a member and each path must be nonempty. With `attest create --subject v5-image`, `--alias` selects a V5 member. Omit `--alias` to select the host image. An unknown alias stops the command.
+
 Hub `attested: true` is a listing flag. It is not an attestation root. See [Hub](hub.md).
 
 A host walkthrough that cites one open pack from another is in [Cite a derived pack](../guides/compose-packs.md).

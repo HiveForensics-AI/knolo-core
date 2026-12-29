@@ -120,6 +120,56 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
   }
 });
 
+test('explicit member selections never fall back to the bundle or host', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-alias-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const image = (name) => {
+    const value = createKnowledgeImageV5({
+      actor: name,
+      objects: [{ kind: 'chunk', bytes: encoder.encode(name), meta: {} }],
+    });
+    writeFileSync(path.join(dir, `${name}.knolo`), value.bytes);
+    return value;
+  };
+  const host = image('host');
+  const guide = image('guide');
+  const excerpt = run(['compose', 'excerpt', '--image', 'guide.knolo', '--object', guide.objects[0].id, '--out', 'excerpt.json'], dir);
+  assert.equal(excerpt.status, 0, excerpt.stderr || excerpt.stdout);
+  writeFileSync(path.join(dir, 'members.json'), JSON.stringify({
+    format: 'composition-members-1',
+    version: 1,
+    members: [
+      { alias: 'guide', kind: 'v5-image', path: 'guide.knolo' },
+      { alias: 'quote', kind: 'excerpt', path: 'excerpt.json', parent: 'guide.knolo' },
+    ],
+  }));
+  const created = run(['compose', 'create', '--members', 'members.json', '--host', 'host.knolo', '--out', 'bundle'], dir);
+  assert.equal(created.status, 0, created.stderr || created.stdout);
+
+  const verify = (...pairs) => run(['compose', 'verify', 'bundle', ...pairs.flatMap((pair) => ['--member', pair])], dir);
+  assert.equal(verify('guide=guide.knolo').status, 0);
+  assert.match(verify('guide=host.knolo').stdout, /COMPOSITION_DIGEST_MISMATCH/);
+  for (const pairs of [['gudie=host.knolo'], ['guide='], ['guide=host.knolo', 'guide=guide.knolo']]) {
+    const result = verify(...pairs);
+    assert.equal(result.status, 1, pairs.join(', '));
+    assert.match(result.stderr, /--member/);
+    assert.doesNotMatch(result.stdout, /VERIFIED/);
+  }
+
+  const attest = (file, ...args) => run(['attest', 'create', '--composition', 'bundle', '--subject', 'v5-image', '--statement', 'cited', '--out', file, ...args], dir);
+  for (const [file, args, expected] of [['host.json', [], host], ['guide.json', ['--alias', 'guide'], guide]]) {
+    const result = attest(file, ...args);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(readFileSync(path.join(dir, file), 'utf8')).subject.stateRoot, expected.stateRoot);
+  }
+  for (const alias of ['gudie', 'quote']) {
+    const invalid = attest('mistake.json', '--alias', alias);
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /--alias/);
+    assert.equal(existsSync(path.join(dir, 'mistake.json')), false);
+  }
+});
+
 test('excerpt bytes, composition roots, and keyring roots fail closed', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-codex-'));
   try {
