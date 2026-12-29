@@ -109,6 +109,7 @@ export function encodeLegacyLexicalPostings(
         if (
           !Number.isSafeInteger(position) ||
           position < 0 ||
+          Object.is(position, -0) ||
           position >= 0xffffffff
         ) {
           throw new RangeError('Invalid V4 posting position.');
