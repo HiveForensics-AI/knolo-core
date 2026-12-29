@@ -1,0 +1,11 @@
+{
+  "name": "voltagent-knolo-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --experimental-strip-types smoke.ts"
+  },
+  "dependencies": {
+    "@voltagent/core": "2.11.1"
+  }
+}
