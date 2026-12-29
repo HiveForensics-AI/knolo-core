@@ -105,6 +105,52 @@ test('kar evaluate, verify, explain, and inspect the example', () => {
   assert.notEqual(state, knowledge);
 });
 
+test('kar explain resolves a standalone certificate and checks the supplied plan and query', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-explain-'));
+  try {
+    const result = path.join(exampleDir, 'result.json');
+    const evaluation = JSON.parse(readFileSync(result, 'utf8'));
+    const certificate = path.join(dir, 'certificate.json');
+    writeFileSync(certificate, JSON.stringify(evaluation.certificate));
+    const plan = path.join(exampleDir, 'plan.json');
+    const explain = (file, planFile = plan, query = evaluation.proposition) => run([
+      'kar', 'explain', '--result', file, '--json',
+      '--image', path.join(exampleDir, 'knowledge.knolo'),
+      '--graph', path.join(exampleDir, 'knowledge.kar.json'),
+      '--plan', planFile, '--query', query,
+    ]);
+    const saved = run(['kar', 'explain', '--result', certificate, '--json']);
+    assert.equal(saved.status, 0, saved.stderr);
+    assert.equal(JSON.parse(saved.stdout).evidence[0].applicable, null);
+    const full = explain(result);
+    const resolved = explain(certificate);
+    assert.equal(full.status, 0, full.stderr);
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const report = JSON.parse(resolved.stdout);
+    assert.equal(report.evidence.length, 2);
+    for (const row of report.evidence) {
+      assert.equal(row.applicable, true);
+      assert.equal(row.necessaryForSelectedSet, true);
+      assert.equal(row.requirements.length, 1);
+    }
+    assert.deepEqual(report, JSON.parse(full.stdout));
+
+    const otherPlan = path.join(dir, 'other-plan.json');
+    writeFileSync(otherPlan, JSON.stringify({ ...evaluation.plan, cardinalityBound: 3 }));
+    const wrongPlan = explain(certificate, otherPlan);
+    const wrongQuery = explain(result, plan, 'Can any customer cancel?');
+    const changed = path.join(dir, 'changed.json');
+    writeFileSync(changed, JSON.stringify({ ...evaluation, selectedEvidence: [] }));
+    for (const failed of [wrongPlan, wrongQuery, explain(changed)]) {
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, /KAR_RESULT_MISMATCH/);
+      assert.equal(failed.stdout, '');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('kar dossier builds, repeats, and fails closed on tampering', () => {
   const built = spawnSync(process.execPath, [path.join(exampleDir, 'run.mjs')], {
     cwd: repo,
