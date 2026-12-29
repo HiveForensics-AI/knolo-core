@@ -39,6 +39,7 @@ export type KnoLoRetrieverOptions = {
   imagePath?: string;
   image?: KnowledgeImageV5;
   topK?: number;
+  maxImageBytes?: number;
 };
 
 export declare class KnoLoRetriever {
@@ -48,6 +49,7 @@ export declare class KnoLoRetriever {
   imagePath: string | undefined;
   image: KnowledgeImageV5 | undefined;
   topK: number;
+  maxImageBytes: number;
   getRelevantDocuments(
     queryText: string
   ): Promise<Document<KnoLoDocumentMetadata>[]>;
