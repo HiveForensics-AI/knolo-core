@@ -127,6 +127,9 @@ the command exits before the network call. `--evidence` prints skills first,
 then excerpts, and does not call a model. A `402` plan limit does not call
 the model. With no remaining evidence the command exits 1 and does not call
 the model. If only a skill remains, the model still runs with that skill text.
+If the model reports a truncated or filtered answer, or requests a tool or
+function call, `knolo ask` prints the verified evidence and exits 2. It reports
+the finish reason on stderr and leaves partial model text out of stdout.
 
 `knolo publish` and `knolo skill publish` take the same repeatable
 `--category`. A new pack and every skill publish use 1 to 3 of `coding`,
