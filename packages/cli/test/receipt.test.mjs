@@ -924,6 +924,83 @@ function queryReceiptWithId(
   };
 }
 
+test('batch export skips an earlier portable bundle beside the original query', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const id = exportArgs[1];
+    const file = `${id}.receipt.json`;
+    const prior = path.join('audit', file);
+    await run([...exportArgs, '--redact', '--out', prior]);
+    const batch = ['export', '--all', ...exportArgs.slice(2)];
+    const manifest = await run([...batch, '--out', 'batch']);
+    assert.deepEqual(
+      manifest.entries.map((entry) => entry.receiptId),
+      [id]
+    );
+    assert.deepEqual(manifest.skipped, [
+      { file, reason: 'non-query-receipt', version: 'knolo-receipt-bundle-v1' },
+    ]);
+    const report = await run([
+      'verify',
+      path.join('batch', file),
+      '--pack',
+      'skills.v5',
+    ]);
+    assert.equal(report.ok, true);
+    assert.equal(report.redactedCaller, false);
+
+    const raw = await readFile(path.join(cwd, prior), 'utf8');
+    const bundle = JSON.parse(raw);
+    const otherId = 'qr_000000000000000000000001';
+    for (const invalid of [
+      '{',
+      JSON.stringify({ ...bundle, type: 'unsupported' }),
+      JSON.stringify({
+        ...bundle,
+        receipt: { ...bundle.receipt, receiptId: otherId },
+      }),
+    ]) {
+      await writeFile(path.join(cwd, prior), invalid);
+      await assert.rejects(
+        run([...batch, '--out', 'invalid']),
+        /Nothing was written/
+      );
+      await assert.rejects(access(path.join(cwd, 'invalid')), {
+        code: 'ENOENT',
+      });
+    }
+    await writeFile(path.join(cwd, prior), raw);
+    await writeFile(path.join(cwd, 'audit', `${id}.json`), raw);
+    await assert.rejects(
+      run([...batch, '--out', 'invalid']),
+      /Unsupported receipt version.*Nothing was written/
+    );
+    await assert.rejects(access(path.join(cwd, 'invalid')), { code: 'ENOENT' });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export skips its own outputs after retention removes the query', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const batch = ['export', '--all', ...exportArgs.slice(2), '--out'];
+  const first = await run([...batch, 'audit']);
+  assert.equal(first.exportedCount, 1);
+  const [entry] = first.entries;
+  await rm(path.join(cwd, 'audit', `${entry.receiptId}.json`));
+
+  const next = await run([...batch, 'next']);
+  assert.equal(next.exportedCount, 0);
+  assert.deepEqual(
+    next.skipped.map((item) => item.file),
+    ['manifest.json', entry.file]
+  );
+  assert.deepEqual(await readdir(path.join(cwd, 'next')), ['manifest.json']);
+});
+
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
   try {
