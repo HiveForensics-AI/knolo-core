@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,6 +97,42 @@ test('verify, status, and rebuild accept a UTF-8 BOM-prefixed pins.json', async 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('verify reports pinned and observed digests for intact, changed and missing images', async (t) => {
+  const { home, config } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  await mkdir(docs);
+  await writeFile(path.join(docs, 'guide.md'), 'Public orchard guide.\n');
+  config.scopes.files.roots = [docs];
+  config.scopes.memory.roots = [];
+  const pins = await buildBox(config);
+  const expected = pins.scopes.files.sha256;
+  const file = path.join(config.output, 'files.v5');
+  const intact = await verifyBox(config);
+  assert.equal(intact.scopes[0].pinnedSha256, expected);
+  assert.equal(intact.scopes[0].actualSha256, expected);
+  assert.equal(intact.ok, true);
+
+  const replacement = Buffer.from('Incomplete copy');
+  await writeFile(file, replacement);
+  const changed = await verifyBox(config);
+  assert.equal(changed.ok, false);
+  assert.equal(changed.scopes[0].pinnedSha256, expected);
+  assert.equal(
+    changed.scopes[0].actualSha256,
+    createHash('sha256').update(replacement).digest('hex')
+  );
+  assert.deepEqual(await readFile(file), replacement);
+
+  await rm(file);
+  const missing = await verifyBox(config, { strict: true });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.scopes[0].pinnedSha256, expected);
+  assert.equal(missing.scopes[0].actualSha256, null);
+  assert.equal(missing.scopes[0].pinMatches, false);
+  assert.match(missing.reason, /files.*missing or unreadable/);
 });
 
 test('verify fails and names the scope when an image is changed', async () => {
