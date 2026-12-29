@@ -1164,6 +1164,40 @@ pub fn knowledge_policy_root_v5(policy: &KnowledgePolicyV1) -> Result<String, Kn
     Ok(digest_domain("policy", &encode_cbor(&body)))
 }
 
+// The result commits to ordered IDs, but policy rules also depend on kind.
+// Check those pairs against the mounted image before using caller-provided hits.
+fn check_query_result(image: &KnowledgeImage, result: &KnowledgeQueryResultV1) -> Result<(), KnoloError> {
+    if result.state_root != image.state_root {
+        return Err(KnoloError::InvalidPack("V5 query state root mismatch".into()));
+    }
+    if !is_v5_digest(&result.plan_root) || result.hits.len() > 1000 || result.hits.len() > image.objects.len() {
+        return Err(KnoloError::InvalidPack("invalid V5 query result".into()));
+    }
+    // Keep auxiliary space proportional to the bounded hit list, not the image.
+    let mut remaining = HashMap::new();
+    for hit in &result.hits {
+        *remaining.entry((hit.object_id.as_str(), hit.kind.as_str())).or_insert(0usize) += 1;
+    }
+    for object in &image.objects {
+        if remaining.is_empty() { break; }
+        let key = (object.id.as_str(), object.kind.as_str());
+        if let Some(count) = remaining.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 { remaining.remove(&key); }
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(KnoloError::InvalidPack("V5 query hit does not match image".into()));
+    }
+    if query_result_root(&image.state_root, &result.plan_root, &result.hits) != result.result_root {
+        return Err(KnoloError::InvalidPack("V5 query result root mismatch".into()));
+    }
+    Ok(())
+}
+
+/// Check hit membership, kinds and result integrity before applying policy.
+/// The result carries a plan digest only. To check completeness against a
+/// specific expression, rerun query_knowledge_image_v5 and compare the result.
 pub fn evaluate_knowledge_query_policy_v5(
     image: &KnowledgeImage,
     query_result: &KnowledgeQueryResultV1,
@@ -1172,7 +1206,7 @@ pub fn evaluate_knowledge_query_policy_v5(
     action: &str,
 ) -> Result<KnowledgeAuthorizationResultV1, KnoloError> {
     if principal.is_empty() || !matches!(action, "query" | "read") { return Err(KnoloError::InvalidPack("invalid V5 authorization input".into())); }
-    if query_result.state_root != image.state_root { return Err(KnoloError::InvalidPack("V5 query state root mismatch".into())); }
+    check_query_result(image, query_result)?;
     let policy_root = knowledge_policy_root_v5(policy)?;
     if policy_root != image.commit.policy_root { return Err(KnoloError::InvalidPack("V5 policy root mismatch".into())); }
     let mut allowed_object_ids = Vec::new();
@@ -1562,14 +1596,18 @@ fn query_knowledge_plan_v5(image: &KnowledgeImage, plan: &KnowledgeQueryPlanV1) 
     let mut objects = image.objects.iter().filter(|object| query_matches_object(object, plan)).collect::<Vec<_>>();
     objects.sort_by(|left, right| left.id.cmp(&right.id));
     let hits = objects.into_iter().take(plan.limit).map(|object| KnowledgeQueryHitV1 { object_id: object.id.clone(), kind: object.kind.clone() }).collect::<Vec<_>>();
+    let result_root = query_result_root(&image.state_root, &plan_root, &hits);
+    Ok(KnowledgeQueryResultV1 { state_root: image.state_root.clone(), plan_root, hits, result_root })
+}
+
+fn query_result_root(state_root: &str, plan_root: &str, hits: &[KnowledgeQueryHitV1]) -> String {
     let object_ids = CborValue::Array(hits.iter().map(|hit| CborValue::Text(hit.object_id.clone())).collect());
     let result_value = CborValue::Map(vec![
         ("objectIds".into(), object_ids),
-        ("planRoot".into(), CborValue::Text(plan_root.clone())),
-        ("stateRoot".into(), CborValue::Text(image.state_root.clone())),
+        ("planRoot".into(), CborValue::Text(plan_root.to_owned())),
+        ("stateRoot".into(), CborValue::Text(state_root.to_owned())),
     ]);
-    let result_root = digest_domain("query-result", &encode_cbor(&result_value));
-    Ok(KnowledgeQueryResultV1 { state_root: image.state_root.clone(), plan_root, hits, result_root })
+    digest_domain("query-result", &encode_cbor(&result_value))
 }
 
 fn query_plan_value(plan: &KnowledgeQueryPlanV1) -> CborValue {

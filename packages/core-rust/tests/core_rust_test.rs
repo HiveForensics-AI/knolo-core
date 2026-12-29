@@ -205,6 +205,42 @@ fn v5_policy_matches_shared_authorization_root() {
 }
 
 #[test]
+fn v5_policy_checks_result_root_and_hit_identity_before_authorizing() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).unwrap();
+    let policy = KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() };
+    let query = query_knowledge_image_v5(&image, "FROM metadata SEARCH \"hello\" LIMIT 10").unwrap();
+    let empty = query_knowledge_image_v5(&image, "FROM metadata SEARCH \"absent\"").unwrap();
+    assert!(empty.hits.is_empty());
+    for action in ["query", "read"] {
+        let evaluate = |result| evaluate_knowledge_query_policy_v5(&image, result, &policy, "anonymous", action);
+        assert!(evaluate(&query).is_ok());
+        assert!(evaluate(&empty).is_ok());
+
+        // Only object IDs enter result_root, so a kind mismatch needs an image lookup.
+        let mut changed = query.clone();
+        changed.hits[0].kind = "chunk".into();
+        assert!(evaluate(&changed).is_err(), "changed kind");
+
+        let mut changed = query.clone();
+        changed.hits[0].object_id = image.state_root.clone();
+        assert!(evaluate(&changed).is_err(), "unknown object");
+
+        let mut changed = query.clone();
+        changed.hits.clear();
+        assert!(evaluate(&changed).is_err(), "removed hit");
+
+        let mut changed = query.clone();
+        changed.result_root = empty.result_root.clone();
+        assert!(evaluate(&changed).is_err(), "unrelated result root");
+
+        let mut changed = query.clone();
+        changed.plan_root = empty.plan_root.clone();
+        assert!(evaluate(&changed).is_err(), "unrelated plan root");
+    }
+}
+
+#[test]
 fn v5_authority_envelope_root_and_injected_verifier_match() {
     let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
     let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
