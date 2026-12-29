@@ -2554,6 +2554,34 @@ test('an absent sibling root stays fresh until a real source changes', async () 
   }
 });
 
+test('knolo_search advertises nonempty, unique image IDs and preserves selection order', async () => {
+  const { config, root } = await fixture();
+  config.mounts.push({ ...config.mounts[0], id: 'second' });
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const search = tools.find((tool) => tool.name === 'knolo_search');
+    const { imageIds } = search.inputSchema.properties;
+    const array = imageIds.anyOf.find((schema) => schema.type === 'array');
+    assert.equal(array.minItems, 1);
+    assert.equal(array.uniqueItems, true);
+    assert.ok(imageIds.anyOf.some((schema) => schema.type === 'null'));
+    const ids = ['second', 'support-policy'];
+    const result = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+      imageIds: ids,
+    });
+    assert.notEqual(result.isError, true, textOf(result));
+    assert.deepEqual(
+      result.structuredContent.receipts.map((receipt) => receipt.imageId),
+      ids
+    );
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('concurrent calls share one running rebuild hook', async () => {
   const { config, root } = await fixture();
   const marker = path.join(root, 'ran.txt');
@@ -2594,6 +2622,15 @@ test('search and status run a configured rebuild hook', async () => {
   config.autoRebuild = { command: process.execPath, args: [script] };
   const { client } = await serveFile(config, root);
   try {
+    await writeFile(marker, '');
+    for (const imageIds of [[], ['support-policy', 'support-policy']]) {
+      const invalid = await call(client, 'knolo_search', {
+        query: 'enterprise refunds',
+        imageIds,
+      });
+      assert.equal(invalid.isError, true);
+    }
+    assert.equal(await readFile(marker, 'utf8'), '');
     const search = await call(client, 'knolo_search', {
       query: 'enterprise refunds',
       limit: 4,

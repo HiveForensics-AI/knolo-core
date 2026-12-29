@@ -300,6 +300,10 @@ keeps. Each is a positive integer. A value above its maximum is
 | `maxAuditRecords` | `10000`               | `1000000`             | Receipt files kept in `auditDir`               |
 | `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of receipt files in `auditDir`     |
 
+Omit `imageIds` or pass `null` to search all mounts visible to the caller.
+To select mounts, pass a nonempty array of distinct image IDs. `knolo_search`
+rejects empty or repeated selections before running `autoRebuild`.
+
 A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. It is not
 an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
