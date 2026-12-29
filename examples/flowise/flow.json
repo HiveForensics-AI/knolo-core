@@ -1,0 +1,70 @@
+{
+  "nodes": [
+    {
+      "id": "customMCP_0",
+      "type": "customNode",
+      "position": {
+        "x": 160,
+        "y": 140
+      },
+      "data": {
+        "id": "customMCP_0",
+        "label": "Custom MCP",
+        "name": "customMCP",
+        "type": "CustomMCP",
+        "baseClasses": [
+          "Tool"
+        ],
+        "category": "Tools (MCP)",
+        "inputs": {
+          "mcpServerConfig": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@knolo/mcp@0.2.5",
+              "--config",
+              "/absolute/knolo-mcp.json"
+            ]
+          },
+          "mcpActions": []
+        }
+      }
+    },
+    {
+      "id": "toolAgent_0",
+      "type": "customNode",
+      "position": {
+        "x": 540,
+        "y": 140
+      },
+      "data": {
+        "id": "toolAgent_0",
+        "label": "Tool Agent",
+        "name": "toolAgent",
+        "type": "AgentExecutor",
+        "baseClasses": [
+          "AgentExecutor",
+          "Runnable"
+        ],
+        "category": "Agents",
+        "inputs": {
+          "tools": [
+            "{{customMCP_0.data.instance}}"
+          ],
+          "model": "",
+          "systemMessage": "Answer only from knolo_search results. Cite the receipt id and the stateRoot for every claim you use. A receipt is an integrity check; it does not mean a claim is proven. If search returns ACCESS_DENIED or AUDIT_UNAVAILABLE, say so and do not answer from memory."
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "customMCP_0-toolAgent_0",
+      "source": "customMCP_0",
+      "sourceHandle": "customMCP_0-output-customMCP-Tool",
+      "target": "toolAgent_0",
+      "targetHandle": "toolAgent_0-input-tools-Tool",
+      "type": "buttonedge"
+    }
+  ]
+}
