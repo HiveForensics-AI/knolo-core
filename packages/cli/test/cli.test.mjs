@@ -3300,6 +3300,33 @@ test('semantic:inspect and semantic:validate show usage without --sidecar', () =
   }
 });
 
+test('v5 rejects output options that would silently produce no file', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-v5-output-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({ objects: [] });
+  writeFileSync(path.join(cwd, 'guide.v5'), image.bytes);
+  for (const command of ['info', 'health', 'studio', 'query']) {
+    const args = ['v5', command, 'guide.v5'];
+    if (command === 'query') args.push('FROM chunk LIMIT 1');
+    assert.throws(
+      () => runCli([...args, '--out', 'report.json'], cwd),
+      new RegExp(`v5 ${command} does not take --out`)
+    );
+  }
+  assert.throws(
+    () => runCli(['v5', 'health', 'guide.v5', '--receipt', 'report.json'], cwd),
+    /v5 health does not take --receipt/
+  );
+  assert.equal(existsSync(path.join(cwd, 'report.json')), false);
+  const help = runCli(['v5', '--help'], cwd);
+  assert.match(help, /v5 compress .*--out/);
+  assert.match(help, /v5 decompress .*--out/);
+  assert.doesNotMatch(help, /health.*--out/);
+});
+
 test('knolo v5 rejects missing flag values instead of swallowing the next flag', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-flags-'));
   const core = await import(
