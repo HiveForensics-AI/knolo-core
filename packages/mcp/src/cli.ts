@@ -17,27 +17,108 @@ function formatArg(value: unknown): string {
   }
 }
 
-export async function startKnoloMcpCli(
-  argv: readonly string[] = process.argv.slice(2),
-  env: NodeJS.ProcessEnv = process.env
-): Promise<void> {
-  if (!Array.isArray(argv)) {
+function isArraySafe(value: unknown): boolean | null {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return null;
+  }
+}
+
+function readArgvLength(argv: readonly unknown[]): number {
+  try {
+    const length = argv.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0)
+    ) {
+      throw new Error('invalid length');
+    }
+    return length;
+  } catch {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP argv must be an array of argument strings.'
     );
   }
+}
+
+function readOwnArg(
+  argv: readonly unknown[],
+  index: number
+): { has: boolean; value: unknown } {
+  try {
+    const has = Object.prototype.hasOwnProperty.call(argv, index);
+    const value = has ? argv[index] : undefined;
+    return { has, value };
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
+}
+
+function readSafeEnv(env: unknown): NodeJS.ProcessEnv {
+  if (!env || typeof env !== 'object') {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP environment must be an object.'
+    );
+  }
+  const envIsArray = isArraySafe(env);
+  if (envIsArray === null || envIsArray) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP environment must be an object.'
+    );
+  }
+  try {
+    const hasConfig = Object.prototype.hasOwnProperty.call(
+      env,
+      'KNOLO_MCP_CONFIG'
+    );
+    if (!hasConfig) {
+      return {};
+    }
+    const rawConfig = (env as Record<string, unknown>).KNOLO_MCP_CONFIG;
+    if (rawConfig === undefined) {
+      return {};
+    }
+    return { KNOLO_MCP_CONFIG: rawConfig as string };
+  } catch {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP environment must be an object.'
+    );
+  }
+}
+
+export async function startKnoloMcpCli(
+  argv: readonly string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env
+): Promise<void> {
+  if (isArraySafe(argv) !== true) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
+  const length = readArgvLength(argv);
   let help = false;
   let seenConfig = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const hasArg = Object.prototype.hasOwnProperty.call(argv, index);
-    const arg = hasArg ? argv[index] : undefined;
-    if (!hasArg || typeof arg !== 'string') {
+  const cleanArgv: string[] = [];
+  for (let index = 0; index < length; index += 1) {
+    const entry = readOwnArg(argv, index);
+    if (!entry.has || typeof entry.value !== 'string') {
       throw new KnoloPluginError(
         'QUERY_INVALID',
-        `Unknown argument ${formatArg(arg)}.`
+        `Unknown argument ${formatArg(entry.value)}.`
       );
     }
+    const arg = entry.value;
     if (arg === '--help' || arg === '-h') {
       help = true;
       continue;
@@ -49,10 +130,10 @@ export async function startKnoloMcpCli(
           '--config may only be specified once.'
         );
       }
-      const hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
-      const value = hasValue ? argv[index + 1] : undefined;
+      const next = readOwnArg(argv, index + 1);
+      const value = next.value;
       if (
-        !hasValue ||
+        !next.has ||
         typeof value !== 'string' ||
         !value.trim() ||
         value === '-h' ||
@@ -65,6 +146,7 @@ export async function startKnoloMcpCli(
         );
       }
       seenConfig = true;
+      cleanArgv.push(arg, value);
       index += 1;
       continue;
     }
@@ -74,13 +156,8 @@ export async function startKnoloMcpCli(
     console.error(USAGE);
     return;
   }
-  if (!env || typeof env !== 'object' || Array.isArray(env)) {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      'Knolo MCP environment must be an object.'
-    );
-  }
-  const configPath = configPathFromArgs(argv, env);
+  const cleanEnv = readSafeEnv(env);
+  const configPath = configPathFromArgs(cleanArgv, cleanEnv);
   const opened = await openKnoloMcp(configPath);
   if (
     !opened.config.mounts.some((mount) =>
