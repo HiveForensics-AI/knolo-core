@@ -50,8 +50,10 @@ stored result and does not replay the clock. Older receipts without those
 fields still verify. An unwritable `auditDir` returns `AUDIT_UNAVAILABLE` and
 no hits.
 Before each tool call, a server started from a config file stats that config,
-every mounted image, every mount's policy file, and any pinned KAR graph. An
-unchanged size and modification time keeps the loaded image. A changed file is
+every mounted image, every mount's policy file, and any pinned KAR graph.
+It records file metadata before loading at startup, so the first call also
+checks for changes made while the server was opening. An unchanged size
+and modification time keeps the loaded image. A changed file is
 checked against the pin and policy root in that config. A match replaces the
 loaded mounts atomically. A mount removed from the config is no longer served,
 even when its image file is still on disk. A mismatch on an image, policy file,

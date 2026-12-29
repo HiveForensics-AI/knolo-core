@@ -8,7 +8,11 @@ import {
 } from './config.js';
 import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 import { createRebuildRunner } from './rebuild-runner.js';
-import { createImageRefresh, type ImageRefresh } from './refresh.js';
+import {
+  createImageRefresh,
+  loadStartupConfig,
+  type ImageRefresh,
+} from './refresh.js';
 import { registerKnoloTools } from './tools.js';
 
 function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
@@ -66,22 +70,18 @@ export async function openKnoloMcp(configPath: string): Promise<{
   createServer: () => McpServer;
   server: McpServer;
 }> {
-  const config = await loadKnoloMcpConfigFile(configPath);
+  const { config, initial } = await loadStartupConfig(configPath);
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
-  const refresh = await createImageRefresh({
+  const refresh = createImageRefresh({
     configPath,
     agentId: config.agentId,
     loadConfig: () => loadKnoloMcpConfigFile(configPath),
     service,
     graphs,
     pluginConfig,
-    graphPaths: config.mounts.flatMap((mount) =>
-      mount.kar && mount.agents.includes(config.agentId)
-        ? [mount.kar.graphPath]
-        : []
-    ),
+    initial,
   });
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
