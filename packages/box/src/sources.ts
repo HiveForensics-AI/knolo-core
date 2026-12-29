@@ -435,7 +435,10 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         });
       } else {
         try {
-          const raw = await readFile(chatFile.realPath, 'utf8');
+          const raw = (await readFile(chatFile.realPath, 'utf8')).replace(
+            /^\uFEFF/,
+            ''
+          );
           let turn = 0;
           let keptBytes = 0;
           for (const line of raw.split('\n')) {
@@ -526,7 +529,9 @@ type SessionSummary = {
 async function readSummary(filePath: string): Promise<SessionSummary> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     return {};
   }
