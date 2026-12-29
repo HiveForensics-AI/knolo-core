@@ -3,14 +3,16 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import struct
+import unicodedata
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from .errors import InvalidPackError
 from .models import FilterInput, Hit, Pack, PackMeta, PackStats, QueryOptions
-from .tokenize import normalize, tokenize
+from .tokenize import normalize
 
 _UINT32 = struct.Struct("<I")
 _MISSING = object()
@@ -65,6 +67,16 @@ def mount_pack_from_bytes(data: bytes | bytearray | memoryview) -> Pack:
     )
 
 
+def _legacy_terms(text: str) -> list[str]:
+    """Use the term spelling written by packages/core/src/tokenize.ts."""
+    if not text.isascii():
+        decomposed = unicodedata.normalize("NFKD", text)
+        text = "".join(ch for ch in decomposed if not unicodedata.category(ch).startswith("M"))
+    # Python's Unicode word characters are alphanumerics plus underscore.
+    # The builder keeps ASCII hyphens instead of underscores.
+    return re.findall(r"(?:[^\W_]|-)+", text.lower())
+
+
 def query(
     pack: Pack,
     q: str,
@@ -88,7 +100,7 @@ def query(
     if not q.strip():
         return []
 
-    query_terms = tokenize(q)
+    query_terms = _legacy_terms(q)
     if not query_terms:
         return []
 
@@ -236,7 +248,7 @@ def _resolve_block_len(pack: Pack, block_id: int) -> int:
         if _is_int(length) and length >= 0:
             return length
     if 0 <= block_id < len(pack.blocks):
-        return len(tokenize(pack.blocks[block_id]))
+        return len(_legacy_terms(pack.blocks[block_id]))
     return 1
 
 
@@ -371,7 +383,7 @@ def _parse_blocks(payload: Any) -> tuple[tuple[str, ...], tuple[str | None, ...]
             length = None
 
         if length is None:
-            length = len(tokenize(text))
+            length = len(_legacy_terms(text))
 
         blocks.append(text)
         headings.append(heading)
