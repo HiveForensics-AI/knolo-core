@@ -221,3 +221,19 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+@pytest.mark.parametrize("section", ["meta", "blocks"])
+def test_deeply_nested_legacy_section_raises_invalid_pack_error(section: str):
+    deep = ("[" * 10_000 + "]" * 10_000).encode("utf-8")
+    meta = json.dumps({"version": 3, "stats": {"docs": 0, "blocks": 0, "terms": 0}}).encode("utf-8")
+    sections = {"meta": meta, "lexicon": b"[]", "blocks": b"[]"}
+    sections[section] = deep
+    payload = (
+        struct.pack("<I", len(sections["meta"])) + sections["meta"]
+        + struct.pack("<I", len(sections["lexicon"])) + sections["lexicon"]
+        + struct.pack("<I", 0)
+        + struct.pack("<I", len(sections["blocks"])) + sections["blocks"]
+    )
+    with pytest.raises(InvalidPackError, match="nesting"):
+        mount_pack_from_bytes(payload)

@@ -34,6 +34,15 @@ class JsonSyntaxTests(unittest.TestCase):
                     else:
                         self.assertEqual(json.loads(canonicalize(parse_json(raw))), reference)
 
+    def test_deeply_nested_json_is_a_json_error_not_recursion_error(self):
+        for raw in ("[" * 10_000 + "]" * 10_000, '{"a":' * 5_000 + "1" + "}" * 5_000):
+            with self.subTest(raw=raw[:10]), self.assertRaises(JsonError):
+                parse_json(raw)
+
+    def test_moderately_nested_json_still_parses(self):
+        raw = "[" * 128 + "]" * 128
+        self.assertEqual(canonicalize(parse_json(raw)), raw)
+
     def test_valid_unicode_escapes_and_numbers_still_parse(self):
         self.assertEqual(canonicalize(parse_json(r'"\u0041\u00e9\uD83D\uDE00"')), '"Aé😀"')
         for raw, expected in [('0', '0'), ('-1', '-1'), ('1.0', '1'), ('1e2', '100')]:

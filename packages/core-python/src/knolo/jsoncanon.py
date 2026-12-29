@@ -12,6 +12,10 @@ from typing import Iterable
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
 _MAX_SAFE = 9007199254740991
+# Claimed certificates/manifests/worlds are untrusted input: cap nesting so
+# deeply nested JSON returns a JsonError instead of a RecursionError.
+# Legitimate KAR/KITE documents nest well under this (fixtures: <= 8).
+_MAX_JSON_DEPTH = 128
 
 
 class JsonError(ValueError):
@@ -118,7 +122,7 @@ def utf16_cmp(left: str, right: str) -> int:
 def parse_json(text: str) -> Json:
     parser = _Parser(text)
     parser.skip()
-    value = parser.value()
+    value = parser.value(0)
     parser.skip()
     if parser.index != len(parser.text):
         raise JsonError("trailing JSON")
@@ -151,7 +155,7 @@ class _Parser:
         while self.index < len(self.text) and self.text[self.index] in " \n\r\t":
             self.index += 1
 
-    def value(self) -> Json:
+    def value(self, depth: int) -> Json:
         self.skip()
         if self.index >= len(self.text):
             raise JsonError("truncated JSON")
@@ -165,9 +169,9 @@ class _Parser:
         if char == '"':
             return Json.string(self.string())
         if char == "[":
-            return self.array()
+            return self.array(depth)
         if char == "{":
-            return self.object()
+            return self.object(depth)
         if char == "-" or char in "0123456789":
             return self.number()
         raise JsonError("invalid JSON value")
@@ -178,21 +182,25 @@ class _Parser:
             return value
         raise JsonError(f"invalid JSON literal {text}")
 
-    def array(self) -> Json:
+    def array(self, depth: int) -> Json:
+        if depth >= _MAX_JSON_DEPTH:
+            raise JsonError("JSON nesting is too deep")
         self.index += 1
         items: list[Json] = []
         self.skip()
         if self.eat("]"):
             return Json.array(items)
         while True:
-            items.append(self.value())
+            items.append(self.value(depth + 1))
             self.skip()
             if self.eat("]"):
                 return Json.array(items)
             if not self.eat(","):
                 raise JsonError("invalid JSON array")
 
-    def object(self) -> Json:
+    def object(self, depth: int) -> Json:
+        if depth >= _MAX_JSON_DEPTH:
+            raise JsonError("JSON nesting is too deep")
         self.index += 1
         pairs: list[tuple[str, Json]] = []
         self.skip()
@@ -206,7 +214,7 @@ class _Parser:
             self.skip()
             if not self.eat(":"):
                 raise JsonError("JSON object missing colon")
-            value = self.value()
+            value = self.value(depth + 1)
             if any(name == key for name, _ in pairs):
                 raise JsonError("duplicate JSON key")
             pairs.append((key, value))
