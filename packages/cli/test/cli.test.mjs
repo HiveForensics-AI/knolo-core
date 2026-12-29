@@ -2722,6 +2722,88 @@ test('v5 compress rejects --index and points to --attach-index', async () => {
   assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
 });
 
+test('v5 explain skips the display mount only after verifying an empty receipt', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-explain-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('@knolo/core');
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing policy'),
+        meta: { source: 'policy.md', docId: 'policy' },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing invoice'),
+        meta: { docId: 'invoice.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('unrelated text'),
+        meta: { source: 'explain-mount-probe.md' },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'docs.v5'), image.bytes);
+  const probe = `
+    import { pathToFileURL } from 'node:url';
+    const decode = TextDecoder.prototype.decode;
+    TextDecoder.prototype.decode = function (...args) {
+      const text = decode.apply(this, args);
+      if (text === 'explain-mount-probe.md') console.error(text);
+      return text;
+    };
+    await import(pathToFileURL(process.argv[1]));
+  `;
+  const explain = (receipt) => {
+    writeFileSync(path.join(cwd, 'receipt.json'), JSON.stringify(receipt));
+    return spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        probe,
+        cliPath,
+        'explain',
+        'receipt.json',
+        '--pack',
+        'docs.v5',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+  };
+  const decodes = (run) =>
+    run.stderr.split('explain-mount-probe.md').length - 1;
+  const empty = core.queryKnowledgeImageV5(image, 'FROM chunk SEARCH "absent"');
+  const invalid = explain({ ...empty, resultRoot: 'wrong-result' });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /V5 query result root mismatch/);
+  assert.ok(decodes(invalid) > 0);
+  const valid = explain(empty);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(decodes(valid), decodes(invalid));
+  const output = JSON.parse(valid.stdout);
+  assert.deepEqual(output.hits, []);
+  assert.equal(output.verified, true);
+
+  const sparse = core.queryKnowledgeImageV5(
+    image,
+    'FROM chunk SEARCH "billing" ORDER BY id DESC'
+  );
+  const result = explain(sparse);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(sparse.hits.length, 2);
+  const policy = image.objects.find(({ meta }) => meta.source === 'policy.md');
+  assert.deepEqual(
+    JSON.parse(result.stdout).hits,
+    sparse.hits.map((hit) => ({
+      ...hit,
+      source: hit.objectId === policy.id ? 'policy.md' : 'invoice.md',
+    }))
+  );
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(
