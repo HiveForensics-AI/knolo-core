@@ -1,0 +1,12 @@
+{
+  "name": "knolo-verified-knowledge",
+  "pluginType": "mcp-stdio",
+  "serverName": "knolo",
+  "mcpServerConfig": {
+    "command": "npx",
+    "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
+  },
+  "allowedTools": ["knolo_get", "knolo_search", "knolo_status", "knolo_verify"],
+  "model": "",
+  "systemPrompt": "Use knolo_search to retrieve passages from the pinned Knowledge Image, then call knolo_get with the returned imageId, objectId, and stateRoot before quoting. Include the receiptId and stateRoot in tool traces. A receipt is an integrity check; it does not mean a claim is proven."
+}
