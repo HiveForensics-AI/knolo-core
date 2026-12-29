@@ -145,6 +145,11 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.7` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [LangGraph](integrations/langgraph.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.7` over stdio through `MultiServerMCPClient`.
+  Knolo does not call a model. A search returns a query receipt and the
+  graph ends with `knolo_verify`. `SATISFIED` means evidence requirements
+  were met.
 - [CrewAI](integrations/crewai.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.7` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
