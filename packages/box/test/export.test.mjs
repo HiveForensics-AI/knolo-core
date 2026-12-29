@@ -155,12 +155,85 @@ test('Markdown citations keep shell comments with their fenced example', async (
   );
 });
 
+test('Markdown citations restart after a fenced list item', async () => {
+  await assertMarkdownCitations(
+    [
+      '# Setup',
+      '- ```sh',
+      '  # quartz',
+      '  ```',
+      '## Deployment',
+      '1. ~~~sh',
+      '   deploycheck',
+      '   ~~~~',
+      '## Cleanup',
+      'Done',
+    ],
+    [
+      [1, 4],
+      [5, 8],
+      [9, 10],
+    ]
+  );
+});
+
+test('Box refreshes previous list fence pins without invalidating ordinary fences', async () => {
+  for (const [skill, changed] of [
+    ['- ```sh\n  example\n  ```\n## Next', true],
+    ['```sh\nexample\n```\n## Next', false],
+  ]) {
+    const { home, output, configPath } = await builtBox({ skill });
+    try {
+      const config = JSON.parse(await readFile(configPath, 'utf8'));
+      const pinsPath = path.join(output, 'pins.json');
+      const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+      pins.scopes.skills.sourceDigest = createHash('sha256')
+        .update(`skills/refund-notes/SKILL.md\0${skill}\0`)
+        .digest('hex');
+      await writeFile(pinsPath, JSON.stringify(pins));
+      const rebuilt = await buildBox(config, new Date('2030-01-01T00:00:00Z'));
+      assert.equal(
+        rebuilt.scopes.skills.builtAt !== pins.scopes.skills.builtAt,
+        changed
+      );
+      assert.deepEqual((await buildBox(config)).scopes, rebuilt.scopes);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
 function markdownRanges(lines) {
   return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
     startLine,
     endLine,
   ]);
 }
+
+test('list fences end at the item boundary and leave top-level fences intact', () => {
+  for (const prefix of ['- ', '+ ', '* ', '1. ', '2) ', ' - ', '-  ']) {
+    const indent = ' '.repeat(prefix.length);
+    const lines = [
+      `${prefix}\`\`\`\`sh`,
+      '',
+      `${indent}~~~`,
+      `${indent}\`\`\``,
+      '## Next',
+    ];
+    assert.deepEqual(markdownRanges(lines), [
+      [1, 4],
+      [5, 5],
+    ]);
+    assert.equal(sliceText(lines.join('\n'), false).length, 1);
+  }
+  assert.deepEqual(
+    markdownRanges(['```md', '- ```', '# literal', '```', '## Next']),
+    [
+      [1, 4],
+      [5, 5],
+    ]
+  );
+});
 
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
