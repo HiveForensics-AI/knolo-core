@@ -30,6 +30,10 @@ must fall inside `notBefore`, `notAfter`, and `revokedAt`. `used` means a
 query or evaluation ran. It does not mean `SATISFIED`, and it does not mean a
 claim is true or false. Hub `attested: true` is a listing flag.
 
+For an included excerpt, `knolo compose verify bundle --member quote=excerpt.json`
+uses the supplied JSON for `quote` and checks it against the parent image listed
+in the bundle. The override does not replace the parent or its digest check.
+
 `knolo cortex find`, `knolo cortex ask`, `knolo cortex explain`, and
 `knolo cortex verify` run bounded evidence retrieval. The CLI does not call a
 model and does not take an API key. A verified trace matches the image. It

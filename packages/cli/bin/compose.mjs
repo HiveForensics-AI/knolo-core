@@ -539,11 +539,11 @@ function collectMemberFiles(item, files, bundleMembers, record) {
 
 function loadMemberBytes(dir, bundle, member, overrides) {
   const override = overrides.get(member.alias);
-  if (override) return loadOverrideMember(member, override);
+  if (override && member.kind !== 'excerpt') return loadOverrideMember(member, override);
   const listed = Array.isArray(bundle?.members)
     ? bundle.members.find((item) => item && typeof item === 'object' && Object.hasOwn(item, 'alias') && item.alias === member.alias)
     : undefined;
-  if (!listed) {
+  if (!listed && !override) {
     if (member.kind === 'v5-image' || member.kind === 'v4-pack' || member.kind === 'kar-sidecar') {
       const cached = cacheFile(member.sha256);
       if (cached) return { bytes: cached };
@@ -566,9 +566,11 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
-    const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
+    const excerpt = override
+      ? readBoundedJson(override)
+      : JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
-    const parentFile = requireBundleFiles(bundle).find((file) => file && file.path === parentPath);
+    const parentFile = bundle && requireBundleFiles(bundle).find((file) => file && file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
   }
   return { bytes: readBundleFile(dir, bundle, listed.path) };
@@ -585,7 +587,6 @@ function loadOverrideMember(member, file) {
     const hostBytes = hostFile && existsSync(hostFile) ? readBounded(hostFile, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
     return { record, ...(hostBytes ? { hostBytes } : {}) };
   }
-  if (member.kind === 'excerpt') return { excerpt: readBoundedJson(file) };
   return { bytes: readBounded(file, KAR_CLI_MAX_IMAGE_BYTES) };
 }
 
