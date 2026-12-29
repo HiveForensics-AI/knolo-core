@@ -104,6 +104,26 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('search drops unquoted terms shorter than three Unicode code points', async () => {
+  const { root, service } = await fixture();
+  try {
+    // Only "refunds" matches. 𠮷野 takes three UTF-16 code units.
+    for (const [query, expected] of [
+      ['refunds 𠮷野', 'all'],
+      ['refunds 𠮷野家', 'partial'],
+      ['refunds "𠮷野"', 'partial'],
+    ]) {
+      const { hits, receipts } = await service.search({ query }, caller);
+      assert.equal(hits.length, 1, query);
+      assert.equal(hits[0].match, expected, query);
+      assert.equal(receipts[0].match, expected, query);
+      await service.verifyReceipt(receipts[0].receiptId);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {
