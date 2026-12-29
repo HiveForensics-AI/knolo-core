@@ -3210,6 +3210,96 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+test('direct mode rejects revoked YAML containers without leaking a TypeError', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-revoked-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(path.join(cwd, 'docs.json'), '[]');
+  // Inject a revoked container only in the child, when the parser stores
+  // the new collection. Plain YAML cannot construct a Proxy on its own.
+  writeFileSync(
+    path.join(cwd, 'revoke.cjs'),
+    `Object.defineProperty(Object.prototype, 'revokedYamlFixture', {
+      configurable: true,
+      set(value) {
+        const { proxy, revoke } = Proxy.revocable(value, {});
+        revoke();
+        Object.defineProperty(this, 'revokedYamlFixture', { value: proxy });
+      }
+    });`
+  );
+  for (const child of ['- item', '  - item', '  key: value']) {
+    writeFileSync(
+      path.join(cwd, 'agents', 'help.yaml'),
+      'revokedYamlFixture:\n' + child + '\n'
+    );
+    const run = spawnSync(
+      process.execPath,
+      [
+        '--require',
+        './revoke.cjs',
+        cliPath,
+        'docs.json',
+        'out.knolo',
+        '--agents',
+        'agents',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /Invalid YAML container/);
+    assert.doesNotMatch(
+      run.stderr,
+      /TypeError|IsArray|proxy that has been revoked/i
+    );
+    assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+  }
+});
+
+test('direct mode embeds indentless YAML sequences like indented ones', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-indentless-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
+  );
+  const core = await import('@knolo/core');
+  for (const extra of ['', '  ']) {
+    writeFileSync(
+      path.join(cwd, 'agents', 'help.yaml'),
+      [
+        'id: help',
+        'version: 1',
+        'systemPrompt:',
+        extra + '- Welcome',
+        extra + '- Answer briefly',
+        'retrievalDefaults:',
+        '  namespace:',
+        '  ' + extra + '- mobile',
+        '  ' + extra + '- desktop',
+        '  topK: 3',
+        '',
+      ].join('\n')
+    );
+    const run = spawnSync(
+      process.execPath,
+      [cliPath, 'docs.json', 'out.knolo', '--agents', 'agents'],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const pack = await core.mountPack({
+      src: Uint8Array.from(readFileSync(path.join(cwd, 'out.knolo'))),
+    });
+    const agent = core.getAgent(pack, 'help');
+    assert.deepEqual(agent.systemPrompt, ['Welcome', 'Answer briefly']);
+    assert.deepEqual(agent.retrievalDefaults, {
+      namespace: ['mobile', 'desktop'],
+      topK: 3,
+    });
+  }
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
