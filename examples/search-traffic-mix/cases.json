@@ -1,0 +1,44 @@
+[
+  {
+    "group": "codes",
+    "query": "CSV017",
+    "expected": "column-types",
+    "before": 18,
+    "after": 72
+  },
+  {
+    "group": "codes",
+    "query": "CSV042",
+    "expected": "delimiters",
+    "before": 1,
+    "after": 4
+  },
+  {
+    "group": "codes",
+    "query": "CSV063",
+    "expected": "encoding",
+    "before": 1,
+    "after": 4
+  },
+  {
+    "group": "symptoms",
+    "query": "leading zeros",
+    "expected": "column-types",
+    "before": 44,
+    "after": 11
+  },
+  {
+    "group": "symptoms",
+    "query": "single column",
+    "expected": "delimiters",
+    "before": 4,
+    "after": 1
+  },
+  {
+    "group": "symptoms",
+    "query": "mojibake",
+    "expected": "encoding",
+    "before": 32,
+    "after": 8
+  }
+]
