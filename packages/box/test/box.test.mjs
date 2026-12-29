@@ -1097,6 +1097,40 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('file citations preserve indentation at the start of each window', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  const configPath = path.join(home, 'box.json');
+  await mkdir(docs);
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      grokHome: home,
+      output,
+      scopes: { files: { roots: [docs] } },
+    })
+  );
+  const config = await loadBoxConfig(configPath, {}, home);
+  const example = '\r\n    total = 3\r\n    print(total)\r\n';
+  const notes = 'line\n'.repeat(80) + '\tfirst\n\tsecond';
+  await writeFile(path.join(docs, 'example.md'), example);
+  await writeFile(path.join(docs, 'notes.txt'), notes);
+  const pins = await buildBox(config);
+  const text = await indexedText(output);
+  assert.match(
+    text,
+    /locator: lines 1-4\n\n    total = 3\n    print\(total\)/u
+  );
+  assert.match(text, /locator: lines 81-82\n\n\tfirst\n\tsecond/u);
+  const previous = createHash('sha256')
+    .update(`docs/example.md\0${example}\0`)
+    .update(`docs/notes.txt\0${notes}\0`)
+    .digest('hex');
+  assert.notEqual(pins.scopes.files.sourceDigest, previous);
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
