@@ -2,41 +2,188 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveAnchor } from '../../../research/kar-1/dist/anchor.js';
-import { closeFrontiers as researchClose } from '../../../research/kar-1/dist/closure.js';
-import { selectCover as researchCover } from '../../../research/kar-1/dist/cover.js';
-import { prepareGraph, prepareImage } from '../../../research/kar-1/dist/graph.js';
-import { evaluate as researchEvaluate, verify as researchVerify } from '../../../research/kar-1/dist/index.js';
-import { validatePlan } from '../../../research/kar-1/dist/plan.js';
-import { canonicalize } from '../dist/experimental/kar/canonicalize.js';
-import { closeFrontiers as coreClose } from '../dist/experimental/kar/closure.js';
-import { selectCover as coreCover } from '../dist/experimental/kar/cover.js';
-import {
-  createKarProjectionSession,
-  evaluateKar,
-  verifyKarProjection,
-} from '../dist/experimental/kar/index.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+const scriptPath = fileURLToPath(import.meta.url);
+const here = path.dirname(scriptPath);
 const outDir = path.resolve(here, '../../../docs/kar');
 const sizes = [100, 1000, 10000, 50000];
 const families = [
   { name: 'chain-degree-1', degree: 1, depth: (count) => count - 1 },
   { name: 'local-degree-3-depth-4', degree: 3, depth: () => 4 },
 ];
+const HAS_OWN = Object.prototype.hasOwnProperty;
 
-function percentile(samples, p) {
-  const sorted = [...samples].sort((left, right) => left - right);
+let benchDepsPromise = null;
+function loadBenchDeps() {
+  if (!benchDepsPromise) {
+    benchDepsPromise = Promise.all([
+      import('../../../research/kar-1/dist/anchor.js'),
+      import('../../../research/kar-1/dist/closure.js'),
+      import('../../../research/kar-1/dist/cover.js'),
+      import('../../../research/kar-1/dist/graph.js'),
+      import('../../../research/kar-1/dist/index.js'),
+      import('../../../research/kar-1/dist/plan.js'),
+      import('../dist/experimental/kar/canonicalize.js'),
+      import('../dist/experimental/kar/closure.js'),
+      import('../dist/experimental/kar/cover.js'),
+      import('../dist/experimental/kar/index.js'),
+    ]).then(
+      ([
+        anchorMod,
+        researchCloseMod,
+        researchCoverMod,
+        graphMod,
+        researchIndexMod,
+        planMod,
+        canonMod,
+        coreCloseMod,
+        coreCoverMod,
+        coreIndexMod,
+      ]) => ({
+        resolveAnchor: anchorMod.resolveAnchor,
+        researchClose: researchCloseMod.closeFrontiers,
+        researchCover: researchCoverMod.selectCover,
+        prepareGraph: graphMod.prepareGraph,
+        prepareImage: graphMod.prepareImage,
+        researchEvaluate: researchIndexMod.evaluate,
+        researchVerify: researchIndexMod.verify,
+        validatePlan: planMod.validatePlan,
+        canonicalize: canonMod.canonicalize,
+        digest: canonMod.digest,
+        coreClose: coreCloseMod.closeFrontiers,
+        coreCover: coreCoverMod.selectCover,
+        createKarProjectionSession: coreIndexMod.createKarProjectionSession,
+        evaluateKar: coreIndexMod.evaluateKar,
+        verifyKarProjection: coreIndexMod.verifyKarProjection,
+      })
+    );
+  }
+  return benchDepsPromise;
+}
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function roundFixed(value, digits) {
+  const rounded = Number(value.toFixed(digits));
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function validateSamples(samples) {
+  if (!isArraySafe(samples)) {
+    throw new TypeError('samples must be an array.');
+  }
+  let len;
+  try {
+    len = samples.length;
+  } catch {
+    throw new TypeError('samples length is unreadable.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    Object.is(len, -0) ||
+    len <= 0
+  ) {
+    throw new RangeError('samples must be a non-empty array of finite numbers.');
+  }
+  const out = new Array(len);
+  for (let i = 0; i < len; i += 1) {
+    let has;
+    try {
+      has = HAS_OWN.call(samples, i);
+    } catch {
+      throw new TypeError('samples is unreadable.');
+    }
+    if (!has) {
+      throw new RangeError(`samples[${i}] must not be a sparse hole.`);
+    }
+    let value;
+    try {
+      value = samples[i];
+    } catch {
+      throw new TypeError(`samples[${i}] is unreadable.`);
+    }
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      Object.is(value, -0)
+    ) {
+      throw new RangeError(`samples[${i}] must be a finite number (not -0).`);
+    }
+    out[i] = value;
+  }
+  return out;
+}
+
+function compareNumbers(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function percentileFromSorted(sorted, p) {
+  if (
+    typeof p !== 'number' ||
+    !Number.isFinite(p) ||
+    Object.is(p, -0) ||
+    p < 0 ||
+    p > 100
+  ) {
+    throw new RangeError('percentile p must be a finite number in [0, 100].');
+  }
   const rank = Math.ceil((p / 100) * sorted.length);
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
 
-function summarize(samples) {
+export function percentile(samples, p) {
+  const sorted = validateSamples(samples).sort(compareNumbers);
+  return percentileFromSorted(sorted, p);
+}
+
+export function maxSample(samples) {
+  const copy = validateSamples(samples);
+  let max = copy[0];
+  for (let i = 1; i < copy.length; i += 1) {
+    if (copy[i] > max) max = copy[i];
+  }
+  return max;
+}
+
+export function summarize(samples) {
+  const copy = validateSamples(samples);
+  let max = copy[0];
+  for (let i = 1; i < copy.length; i += 1) {
+    if (copy[i] > max) max = copy[i];
+  }
+  copy.sort(compareNumbers);
   return {
-    p50: Number(percentile(samples, 50).toFixed(3)),
-    p95: Number(percentile(samples, 95).toFixed(3)),
-    max: Number(Math.max(...samples).toFixed(3)),
+    p50: roundFixed(percentileFromSorted(copy, 50), 3),
+    p95: roundFixed(percentileFromSorted(copy, 95), 3),
+    max: roundFixed(max, 3),
   };
+}
+
+export function computeSpeedup(baselineMedian, candidateMedian) {
+  if (
+    typeof baselineMedian !== 'number' ||
+    !Number.isFinite(baselineMedian) ||
+    Object.is(baselineMedian, -0) ||
+    baselineMedian < 0 ||
+    typeof candidateMedian !== 'number' ||
+    !Number.isFinite(candidateMedian) ||
+    Object.is(candidateMedian, -0) ||
+    candidateMedian <= 0
+  ) {
+    return null;
+  }
+  const ratio = baselineMedian / candidateMedian;
+  if (!Number.isFinite(ratio)) return null;
+  const rounded = roundFixed(ratio, 2);
+  return Number.isFinite(rounded) ? rounded : null;
 }
 
 function build(count, degree) {
@@ -71,10 +218,26 @@ function repsFor(count) {
   return 3;
 }
 
-function measure(count, family) {
+function measure(deps, count, family) {
+  const {
+    resolveAnchor,
+    researchClose,
+    researchCover,
+    prepareGraph,
+    prepareImage,
+    researchEvaluate,
+    researchVerify,
+    validatePlan,
+    canonicalize,
+    digest,
+    coreClose,
+    coreCover,
+    createKarProjectionSession,
+    evaluateKar,
+    verifyKarProjection,
+  } = deps;
   const built = build(count, family.degree);
   const depth = family.depth(count);
-  const { digest } = globalThis.__karDigest;
   const graph = {
     version: 1,
     knowledgeRoot: digest(built.image),
@@ -198,20 +361,36 @@ function measure(count, family) {
     researchCoverMs: summarize(buckets.researchCover),
     researchVerifyMs: summarize(buckets.researchVerify),
     heapBytes: summarize(buckets.heap),
-    closureSpeedup: Number((percentile(buckets.researchClosure, 50) / percentile(buckets.closure, 50)).toFixed(2)),
+    closureSpeedup: computeSpeedup(percentile(buckets.researchClosure, 50), percentile(buckets.closure, 50)),
   };
 }
 
-const { digest } = await import('../dist/experimental/kar/canonicalize.js');
-globalThis.__karDigest = { digest };
-const results = [];
-for (const family of families) {
-  for (const count of sizes) {
-    const row = measure(count, family);
-    results.push(row);
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(path.join(outDir, 'benchmarks.json'), `${JSON.stringify({ generatedAt: '2026-10-10', results }, null, 2)}\n`);
-    console.log(`${row.family} n=${row.nodes} researchClosure=${row.researchClosureMs.p50} coreClosure=${row.closureMs.p50} speedup=${row.closureSpeedup} warm=${row.warmEvalMs.p50} session=${row.sessionMs.p50} verify=${row.verifyMs.p50}`);
+export async function runBenchKar() {
+  const deps = await loadBenchDeps();
+  globalThis.__karDigest = { digest: deps.digest };
+  const results = [];
+  for (const family of families) {
+    for (const count of sizes) {
+      const row = measure(deps, count, family);
+      results.push(row);
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(
+        path.join(outDir, 'benchmarks.json'),
+        `${JSON.stringify({ generatedAt: '2026-10-10', results }, null, 2)}\n`
+      );
+      console.log(
+        `${row.family} n=${row.nodes} researchClosure=${row.researchClosureMs.p50} coreClosure=${row.closureMs.p50} speedup=${row.closureSpeedup} warm=${row.warmEvalMs.p50} session=${row.sessionMs.p50} verify=${row.verifyMs.p50}`
+      );
+    }
   }
+  console.log('bench-kar complete');
+  return results;
 }
-console.log('bench-kar complete');
+
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(scriptPath);
+
+if (isDirectRun) {
+  await runBenchKar();
+}
