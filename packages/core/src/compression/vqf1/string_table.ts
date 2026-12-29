@@ -10,6 +10,32 @@ import {
   type VqfTableLimits,
 } from './table_utils.js';
 
+function assertIterableNotString(
+  input: unknown
+): asserts input is Iterable<string> {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof (input as Iterable<unknown>)[Symbol.iterator] !== 'function'
+  ) {
+    throw new TypeError(
+      'Expected an iterable of strings for VQF string table.'
+    );
+  }
+}
+
+function assertWriter(writer: unknown): asserts writer is VqfByteWriter {
+  if (!(writer instanceof VqfByteWriter)) {
+    throw new TypeError('Expected a VqfByteWriter.');
+  }
+}
+
+function assertReader(reader: unknown): asserts reader is VqfByteReader {
+  if (!(reader instanceof VqfByteReader)) {
+    throw new TypeError('Expected a VqfByteReader.');
+  }
+}
+
 /** Prototype table: count, then (UTF-8 byte length, bytes). Value tags: 0 inline, 1 ordinal. */
 export class VqfStringTable {
   private readonly ordinals: Map<string, number>;
@@ -32,6 +58,7 @@ export class VqfStringTable {
     input: Iterable<string>,
     options: VqfTableLimits = {}
   ): VqfStringTable {
+    assertIterableNotString(input);
     const limits = tableLimits(options);
     const candidates = new Map<
       string,
@@ -40,6 +67,9 @@ export class VqfStringTable {
     let count = 0,
       total = 0;
     for (const value of input) {
+      if (typeof value !== 'string') {
+        throw new Error('Expected VQF string.');
+      }
       if (++count > limits.maxEntries)
         throw new RangeError('VQF string input exceeds the entry limit.');
       const bytes = encodeString(value, limits.maxBytes - total);
@@ -111,6 +141,7 @@ export class VqfStringTable {
     return this.values[ordinal];
   }
   ordinalOf(value: string): number | undefined {
+    if (typeof value !== 'string') return undefined;
     return this.ordinals.get(value);
   }
 
@@ -121,19 +152,29 @@ export class VqfStringTable {
   }
 
   writeValue(value: string, writer: VqfByteWriter): void {
-    const ordinal = this.ordinalOf(value);
+    assertWriter(writer);
     const bytes = encodeString(value, this.maxBytes);
+    const ordinal = this.ordinalOf(value);
+    const staged = new VqfByteWriter(
+      ordinal !== undefined
+        ? Math.max(
+            1 + varintSize(ordinal),
+            1 + varintSize(bytes.length) + bytes.length
+          )
+        : 1 + varintSize(bytes.length) + bytes.length
+    );
     if (
       ordinal !== undefined &&
       1 + varintSize(ordinal) < 1 + varintSize(bytes.length) + bytes.length
     ) {
-      writer.writeByte(1);
-      writer.writeUVarint(ordinal);
+      staged.writeByte(1);
+      staged.writeUVarint(ordinal);
     } else {
-      writer.writeByte(0);
-      writer.writeUVarint(bytes.length);
-      writer.writeBytes(bytes);
+      staged.writeByte(0);
+      staged.writeUVarint(bytes.length);
+      staged.writeBytes(bytes);
     }
+    writer.writeBytes(staged.finish());
   }
 
   decodeValue(bytes: Uint8Array): string {
@@ -144,6 +185,7 @@ export class VqfStringTable {
   }
 
   readValue(reader: VqfByteReader): string {
+    assertReader(reader);
     const tag = reader.readByte();
     let value: string;
     if (tag === 0)
