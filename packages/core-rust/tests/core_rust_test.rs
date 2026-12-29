@@ -30,6 +30,23 @@ fn push_section(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 #[test]
+fn legacy_pack_rejects_a_declared_block_count_mismatch() {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":1,\"blocks\":2,\"terms\":1,\"avgBlockLen\":1}}";
+    let lexicon = b"[[\"alpha\",1]]";
+    let postings: Vec<u32> = vec![1, 1, 1, 0, 0];
+    let blocks = b"[{\"text\":\"alpha\"}]";
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for p in postings {
+        bytes.extend_from_slice(&p.to_le_bytes());
+    }
+    push_section(&mut bytes, blocks);
+    assert!(mount_pack_from_bytes(&bytes).is_err());
+}
+
+#[test]
 fn mounts_pack_and_exposes_meta() {
     let bytes = build_test_pack_bytes();
     let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
