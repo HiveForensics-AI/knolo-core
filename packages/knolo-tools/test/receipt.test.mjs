@@ -428,3 +428,54 @@ test('buildVerifiedAnswer rejects oversized raw receipt bundle payloads', () => 
     /exceeds 16777216 bytes/
   );
 });
+
+test('search splits pasted zero-width spaces outside phrases and replays the plan', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-word-break-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith(
+    'billing and shipping. literal\u200bvalue. team\u200dwork.'
+  );
+  const imagePath = path.join(root, 'pack.knolo');
+  const policyPath = path.join(root, 'policy.json');
+  const auditDir = path.join(root, 'audit');
+  await writeFile(imagePath, image.bytes);
+  await writeFile(policyPath, JSON.stringify(policy));
+  const service = await KnoloOpenClawService.create({
+    auditDir,
+    mounts: [
+      {
+        id: 'skills',
+        path: imagePath,
+        sha256: sha256(image.bytes),
+        stateRoot: image.stateRoot,
+        policyPath,
+        agents: ['mcp'],
+        principal: 'box:reader',
+      },
+    ],
+  });
+  const caller = { agentId: 'mcp' };
+
+  const ordinary = await service.search({ query: 'billing shipping' }, caller);
+  for (const [query, match] of [
+    ['billing\u200bshipping', 'all'],
+    ['billing\u200b\u200bshipping', 'all'],
+    ['billing\u200bOR\u200bmissing', 'any'],
+    ['billing\u200bmissing', 'partial'],
+    ['"billing\u200bshipping"', 'none'],
+    ['"literal\u200bvalue"', 'all'],
+    ['team\u200dwork', 'all'],
+    ['billing\u200dshipping', 'none'],
+    ['billing\u200cshipping', 'none'],
+  ]) {
+    const { receipts, hits } = await service.search({ query }, caller);
+    const [receipt] = receipts;
+    assert.equal(receipt.match, match, query);
+    assert.equal(hits.length, match === 'none' ? 0 : 1, query);
+    if (query.startsWith('billing') && match === 'all') {
+      assert.equal(receipt.planRoot, ordinary.receipts[0].planRoot);
+      assert.equal(receipt.resultRoot, ordinary.receipts[0].resultRoot);
+    }
+    await service.verifyReceipt(receipt.receiptId);
+  }
+});

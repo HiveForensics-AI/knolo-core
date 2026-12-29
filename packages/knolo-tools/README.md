@@ -22,7 +22,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
-term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
+term. A zero-width space (U+200B) between unquoted terms acts like a space.
+Inside double quotes it stays literal. For example, pasting `billing` and
+`shipping` separated by U+200B produces the same plan as `billing shipping`.
+Sentence punctuation around an unquoted word is dropped, so `ledger?`
 searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted
 stopwords and terms shorter than 3 characters are dropped. A query that drops
 every term matches nothing. Each kept term must appear as a
