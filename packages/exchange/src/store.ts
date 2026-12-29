@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -17,7 +18,9 @@ const ID = /^sha256-[0-9a-f]{64}$/;
 const MAX_ENDPOINT_BYTES = 64 * 1024;
 const READ_CHUNK_BYTES = 65_536;
 const OPEN_NONBLOCK_RDONLY =
-  fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  fsConstants.O_RDONLY |
+  (fsConstants.O_NONBLOCK ?? 0) |
+  (fsConstants.O_NOFOLLOW ?? 0);
 
 function assertStorePath(store: string): string {
   if (typeof store !== 'string' || !store.trim() || store.includes('\0')) {
@@ -146,10 +149,32 @@ async function readBoundedRegularFile(
   tooLargeMessage: string,
   notFileMessage: string
 ): Promise<Uint8Array> {
-  const handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  const linkInfo = await lstat(filePath);
+  if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+    throw new Error(notFileMessage);
+  }
+  if (linkInfo.size > maxBytes) throw new Error(tooLargeMessage);
+  let handle;
+  try {
+    handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? (error as { code?: string }).code
+        : undefined;
+    if (code === 'ELOOP' || code === 'EISDIR') throw new Error(notFileMessage);
+    throw error;
+  }
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(notFileMessage);
+    if (
+      linkInfo.ino !== 0 &&
+      info.ino !== 0 &&
+      (info.dev !== linkInfo.dev || info.ino !== linkInfo.ino)
+    ) {
+      throw new Error(notFileMessage);
+    }
     if (info.size > maxBytes) throw new Error(tooLargeMessage);
     const chunks: Uint8Array[] = [];
     let total = 0;
