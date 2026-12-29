@@ -10,20 +10,45 @@ export const KNOWLEDGE_CATEGORIES = Object.freeze([
 ]);
 
 const IDS = new Set(KNOWLEDGE_CATEGORIES);
+const hasOwn = Object.prototype.hasOwnProperty;
+const reflectApply = Reflect.apply;
 
-function ownValue(record, key) {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+const BOUNDS_MESSAGE =
+  'Category bounds min and max must be integers with 0 <= min <= max.';
+
+function readOwnDescriptorValue(record, key) {
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  if (!desc) return { found: false, value: undefined };
+  if (hasOwn.call(desc, 'value')) {
+    return { found: true, value: desc.value };
+  }
+  if (hasOwn.call(desc, 'get') && typeof desc.get === 'function') {
+    return { found: true, value: reflectApply(desc.get, record, []) };
+  }
+  return { found: true, value: undefined };
 }
 
 export function normalizeCategories(values, options = {}) {
-  const opts =
-    options && typeof options === 'object' && !Array.isArray(options)
-      ? options
-      : {};
-  const rawMin = ownValue(opts, 'min');
-  const rawMax = ownValue(opts, 'max');
+  let opts = {};
+  if (options && typeof options === 'object') {
+    let optionsIsArray;
+    try {
+      optionsIsArray = Array.isArray(options);
+    } catch {
+      throw new RangeError(BOUNDS_MESSAGE);
+    }
+    if (!optionsIsArray) {
+      opts = options;
+    }
+  }
+  let rawMin;
+  let rawMax;
+  try {
+    rawMin = readOwnDescriptorValue(opts, 'min').value;
+    rawMax = readOwnDescriptorValue(opts, 'max').value;
+  } catch {
+    throw new RangeError(BOUNDS_MESSAGE);
+  }
   const min = rawMin !== undefined ? rawMin : 1;
   const max = rawMax !== undefined ? rawMax : KNOWLEDGE_CATEGORIES.length;
   if (
@@ -34,24 +59,54 @@ export function normalizeCategories(values, options = {}) {
     min < 0 ||
     max < min
   ) {
-    throw new RangeError('Category bounds min and max must be integers with 0 <= min <= max.');
+    throw new RangeError(BOUNDS_MESSAGE);
   }
   if (values == null) return null;
   const invalidMessage = `--category must be one of ${KNOWLEDGE_CATEGORIES.join(', ')}.`;
+  let valuesIsArray;
+  try {
+    valuesIsArray = Array.isArray(values);
+  } catch {
+    throw new Error(invalidMessage);
+  }
   const seen = [];
-  if (Array.isArray(values)) {
-    const length = values.length;
+  const seenSet = new Set();
+  if (valuesIsArray) {
+    let length;
+    try {
+      length = values.length;
+    } catch {
+      throw new Error(invalidMessage);
+    }
+    if (!Number.isSafeInteger(length) || length < 0 || Object.is(length, -0)) {
+      throw new Error(invalidMessage);
+    }
     for (let index = 0; index < length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(values, index)) {
+      let entry;
+      try {
+        entry = readOwnDescriptorValue(values, String(index));
+      } catch {
         throw new Error(invalidMessage);
       }
-      const value = values[index];
+      if (!entry.found) {
+        throw new Error(invalidMessage);
+      }
+      const value = entry.value;
       if (typeof value !== 'string' || !IDS.has(value)) {
         throw new Error(invalidMessage);
       }
-      if (!seen.includes(value)) seen.push(value);
+      if (!seenSet.has(value)) {
+        seenSet.add(value);
+        seen.push(value);
+      }
     }
-    if (values.length !== length) {
+    let endLength;
+    try {
+      endLength = values.length;
+    } catch {
+      throw new Error(invalidMessage);
+    }
+    if (!Object.is(endLength, length)) {
       throw new Error(invalidMessage);
     }
   } else {
