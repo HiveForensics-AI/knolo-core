@@ -31,6 +31,7 @@ from .v5 import (
     mount_knowledge_image_v5,
     parse_knowledge_query_v5,
     query_knowledge_image_v5,
+    query_knowledge_image_v5_batch,
     verify_knowledge_image_v5,
 )
 
@@ -73,5 +74,6 @@ __all__ = [
     "mount_knowledge_image_v5",
     "parse_knowledge_query_v5",
     "query_knowledge_image_v5",
+    "query_knowledge_image_v5_batch",
     "verify_knowledge_image_v5",
 ]

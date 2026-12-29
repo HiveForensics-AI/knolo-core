@@ -5,9 +5,11 @@ import math
 import os
 import struct
 from collections import Counter
+from collections.abc import Sequence
 from functools import cmp_to_key
+from heapq import nsmallest
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .errors import InvalidKnowledgeImageError
 from .models import (
@@ -67,52 +69,108 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
-    if query.lstrip().upper().startswith("FROM "):
-        return _query_eql(image, query)
-    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
-        raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
-    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
-        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
-    mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
-    terms = tokenize(query)
-    if not terms:
-        return []
+    return query_knowledge_image_v5_batch(image, [query], top_k=top_k, min_score=min_score, kind=kind)[0]
 
-    documents: list[tuple[KnowledgeObjectV5, str, Counter[str]]] = []
-    for obj in mounted.objects:
+
+def query_knowledge_image_v5_batch(
+    image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
+    queries: Sequence[str],
+    *,
+    top_k: int = 10,
+    min_score: float = 0.0,
+    kind: str | None = None,
+) -> list[list[KnowledgeHitV5] | KnowledgeQueryResultV5]:
+    """Return one result per input, sharing the mount and lexical corpus pass."""
+    if isinstance(queries, (str, bytes)) or not isinstance(queries, Sequence):
+        raise TypeError("queries must be a sequence of strings")
+    batch = list(queries)
+    if not all(isinstance(q, str) for q in batch):
+        raise TypeError("queries must be a sequence of strings")
+    lexical = [i for i, q in enumerate(batch) if not q.lstrip().upper().startswith("FROM ")]
+    if lexical:
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+            raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
+        if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
+            raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+
+    mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
+    terms = {i: tokenize(batch[i]) for i in lexical}
+    wanted = {term for words in terms.values() for term in words}
+    index = _lexical_index(mounted, kind, wanted) if wanted else None
+
+    results: list[list[KnowledgeHitV5] | KnowledgeQueryResultV5] = []
+    for i, expression in enumerate(batch):
+        if i not in terms:
+            results.append(_query_eql(mounted, expression))
+        elif not terms[i] or index is None:
+            results.append([])
+        else:
+            results.append(_rank_lexical(mounted, index, terms[i], top_k, float(min_score)))
+    return results
+
+
+class _LexicalIndex(NamedTuple):
+    doc_count: int
+    average_length: float
+    lengths: dict[int, int]
+    postings: dict[str, list[tuple[int, int]]]
+
+
+def _lexical_index(image: KnowledgeImageV5, kind: str | None, wanted: set[str]) -> _LexicalIndex | None:
+    """Keep frequencies only for the requested terms, scoped to this call."""
+    postings: dict[str, list[tuple[int, int]]] = {term: [] for term in wanted}
+    lengths: dict[int, int] = {}
+    doc_count = total_length = 0
+    for position, obj in enumerate(image.objects):
         if kind is not None and obj.kind != kind:
             continue
-        text = obj.bytes.decode("utf-8", errors="replace")
-        counts = Counter(tokenize(text))
+        words = tokenize(obj.bytes.decode("utf-8", errors="replace"))
+        if not words:
+            continue
+        # Nonmatching documents still affect both BM25 corpus statistics.
+        doc_count += 1
+        total_length += len(words)
+        counts = Counter(word for word in words if word in wanted)
         if counts:
-            documents.append((obj, text, counts))
-    if not documents:
-        return []
+            lengths[position] = len(words)
+            for term, count in counts.items():
+                postings[term].append((position, count))
+    if not lengths:
+        return None
+    return _LexicalIndex(doc_count, total_length / doc_count, lengths, postings)
 
-    doc_count = len(documents)
-    average_length = max(sum(sum(counts.values()) for _, _, counts in documents) / doc_count, 1.0)
-    document_frequency = Counter(
-        term for _, _, counts in documents for term in set(counts) if term in terms
+
+def _rank_lexical(
+    image: KnowledgeImageV5,
+    index: _LexicalIndex,
+    terms: list[str],
+    top_k: int,
+    min_score: float,
+) -> list[KnowledgeHitV5]:
+    k1, b = 1.5, 0.75
+    scores: dict[int, float] = {}
+    # Preserve repeated terms and the single-query floating point addition order.
+    for term in terms:
+        matches = index.postings[term]
+        df = len(matches)
+        idf = math.log(1.0 + (index.doc_count - df + 0.5) / (df + 0.5))
+        for position, frequency in matches:
+            contribution = idf * (frequency * (k1 + 1.0)) / (
+                frequency + k1 * (1.0 - b + b * (index.lengths[position] / index.average_length))
+            )
+            scores[position] = scores.get(position, 0.0) + contribution
+
+    best = nsmallest(
+        top_k,
+        (pos for pos, score in scores.items() if score >= min_score),
+        key=lambda pos: (-scores[pos], image.objects[pos].id.encode("utf-8")),
     )
     hits: list[KnowledgeHitV5] = []
-    for obj, text, counts in documents:
-        length = max(sum(counts.values()), 1)
-        score = 0.0
-        for term in terms:
-            term_frequency = counts.get(term, 0)
-            if not term_frequency:
-                continue
-            df = document_frequency[term]
-            idf = math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
-            k1 = 1.5
-            b = 0.75
-            score += idf * (term_frequency * (k1 + 1.0)) / (
-                term_frequency + k1 * (1.0 - b + b * (length / average_length))
-            )
-        if score > 0 and score >= float(min_score):
-            hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, dict(obj.meta)))
-    hits.sort(key=lambda hit: (-hit.score, hit.object_id.encode("utf-8")))
-    return hits[:top_k]
+    for position in best:
+        obj = image.objects[position]
+        text = obj.bytes.decode("utf-8", errors="replace")
+        hits.append(KnowledgeHitV5(obj.id, obj.kind, scores[position], text, dict(obj.meta)))
+    return hits
 
 
 def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:

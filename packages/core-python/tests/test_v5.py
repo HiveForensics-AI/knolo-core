@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import struct
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ from knolo import (
     KnowledgeObjectV5,
     mount_knowledge_image_v5,
     query_knowledge_image_v5,
+    query_knowledge_image_v5_batch,
     verify_knowledge_image_v5,
 )
 
@@ -82,6 +84,99 @@ def test_required_vqf_event_fixture_mounts_with_python_decoder():
         {"kind": segment["kind"], "flags": segment["flags"], "digest": segment["digest"]}
         for segment in image.segments
     ] == manifest["segments"]
+
+
+def test_batch_mounts_once_and_keeps_eql_results_in_place(image_bytes, monkeypatch):
+    import knolo.v5 as runtime
+
+    expression = 'FROM metadata SEARCH "hello" LIMIT 10'
+    expected = query_knowledge_image_v5(image_bytes, expression)
+    mounts = []
+
+    def mount(source):
+        mounts.append(source)
+        return mount_knowledge_image_v5(source)
+
+    monkeypatch.setattr(runtime, "mount_knowledge_image_v5", mount)
+    results = query_knowledge_image_v5_batch(
+        image_bytes, ("hello", expression, "missing", expression), kind="note", top_k=1
+    )
+    assert mounts == [image_bytes]
+    assert results == [[], expected, [], expected]
+    assert results[1].result_root == "sha256-577f70602232871a16191a9648ddac3a8788f9508898ddad2f6a287efb489f9b"
+
+
+def test_batch_tokenizes_each_in_scope_document_once(image_bytes, monkeypatch):
+    import knolo.v5 as runtime
+
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=(
+            KnowledgeObjectV5("a", "note", "Trà xanh".encode(), {"edition": 2}),
+            KnowledgeObjectV5("b", "note", b"coffee\xffbeans", {}),
+            KnowledgeObjectV5("c", "other", b"skipped text", {}),
+        ),
+    )
+    calls = []
+    tokenize = runtime.tokenize
+
+    def record(text):
+        calls.append(text)
+        return tokenize(text)
+
+    monkeypatch.setattr(runtime, "tokenize", record)
+    first, second, empty, again = query_knowledge_image_v5_batch(
+        image, ["TRÀ", "beans", "!!!", "TRÀ"], kind="note"
+    )
+    assert calls.count("Trà xanh") == calls.count("coffee\ufffdbeans") == 1
+    assert "skipped text" not in calls
+    assert first == again and first[0].object_id == "a"
+    assert second[0].text == "coffee\ufffdbeans"
+    assert empty == []
+    first[0].meta["edition"] = 3
+    assert again[0].meta == image.objects[0].meta == {"edition": 2}
+
+
+def test_batch_bm25_uses_nonmatching_docs_and_preserves_repeated_terms(image_bytes):
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=(
+            KnowledgeObjectV5("z", "note", b"red red", {}),
+            KnowledgeObjectV5("a", "note", b"red red", {}),
+            KnowledgeObjectV5("m", "note", b"blue green black white yellow violet", {}),
+            KnowledgeObjectV5("n", "note", b"---", {}),
+            KnowledgeObjectV5("p", "other", b"red", {}),
+        ),
+    )
+    # Three nonempty notes, ten tokens, two documents containing red.
+    idf = math.log(1.0 + (3 - 2 + 0.5) / (2 + 0.5))
+    expected = idf * (2 * 2.5) / (2 + 1.5 * (0.25 + 0.75 * (2 / (10 / 3))))
+    batch = query_knowledge_image_v5_batch(image, ["red", "red red", "absent"], kind="note")
+    assert [hit.object_id for hit in batch[0]] == ["a", "z"]
+    assert [hit.score for hit in batch[0]] == [expected, expected]
+    assert batch[1][0].score == expected + expected
+    assert batch[2] == []
+    assert query_knowledge_image_v5_batch(
+        image, ["red", "red red"], kind="note", min_score=2 * expected, top_k=1
+    ) == [[], batch[1][:1]]
+    assert query_knowledge_image_v5(image, "red", kind="note") == batch[0]
+
+
+def test_batch_empty_and_error_cases(image_bytes):
+    assert query_knowledge_image_v5_batch(image_bytes, []) == []
+    assert query_knowledge_image_v5_batch(image_bytes, ["", "###"]) == [[], []]
+    assert query_knowledge_image_v5_batch(image_bytes, ["hello"], kind="absent") == [[]]
+    with pytest.raises(InvalidKnowledgeImageError):
+        query_knowledge_image_v5_batch(image_bytes[:8], [])
+    with pytest.raises(ValueError, match="top_k"):
+        query_knowledge_image_v5_batch(image_bytes, ["hello"], top_k=True)
+    with pytest.raises(ValueError, match="min_score"):
+        query_knowledge_image_v5_batch(image_bytes, ["hello"], min_score=math.nan)
+    with pytest.raises(ValueError):
+        query_knowledge_image_v5_batch(image_bytes, ["hello", "FROM metadata LIMIT 0"])
+    for invalid in ("hello", b"hello", ["hello", None]):
+        with pytest.raises(TypeError, match="sequence of strings"):
+            query_knowledge_image_v5_batch(image_bytes, invalid)
 
 
 def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
