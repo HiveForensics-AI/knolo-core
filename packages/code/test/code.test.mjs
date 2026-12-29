@@ -190,6 +190,71 @@ test('oversized files and chunk caps fail closed', async () => {
   });
 });
 
+test('a query keeps the text that fits and blanks only the rest', async () => {
+  const dir = await mkdirTemp();
+  const filler = (word, lines) =>
+    Array.from(
+      { length: lines },
+      (_, index) => `  const ${word}${index} = '${word} value ${index}';`
+    ).join('\n');
+  await writeFile(
+    path.join(dir, 'small.ts'),
+    'export function loadWidget() {\n  return "widget";\n}\n'
+  );
+  for (const [name, lines] of [
+    ['alpha', 180],
+    ['beta', 180],
+    ['gamma', 180],
+  ]) {
+    await writeFile(
+      path.join(dir, `${name}.ts`),
+      `export function ${name}() {\n  loadWidget();\n${filler(name, lines)}\n}\n`
+    );
+  }
+  const built = await code.codeImageBuild(dir);
+  assert.equal(built.ok, true);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'loadWidget',
+    topK: 5,
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  assert.equal(result.chunks.length, 4);
+
+  const kept = result.chunks.filter((chunk) => chunk.text !== '');
+  const blank = result.chunks.filter((chunk) => chunk.text === '');
+  const small = result.chunks.find((chunk) => chunk.name === 'loadWidget');
+  assert.equal(
+    small.text,
+    'export function loadWidget() {\n  return "widget";\n}'
+  );
+  assert.equal(kept.length, 2);
+  assert.equal(blank.length, 2);
+  // The first large hit that fits is kept, in rank order.
+  assert.ok(result.chunks.indexOf(kept[1]) < result.chunks.indexOf(blank[0]));
+  assert.equal(
+    result.tokenEstimate,
+    kept.reduce((sum, chunk) => sum + code.estimateTokens(chunk.text), 0)
+  );
+
+  // Returned text always comes with the receipt that covers it.
+  const { pack } = await code.loadCodeImage(dir);
+  const { verifyReceipt } = await import('@knolo/core');
+  verifyReceipt(result.receipt, pack);
+  assert.equal(result.receipt.hits.length, 4);
+  assert.match(result.note, /code_image_expand/);
+
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: blank[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.ok(expanded.chunks[0].text.length > 5000);
+});
+
 test('python signatures omit function bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

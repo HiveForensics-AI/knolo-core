@@ -32,6 +32,8 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 
 `code_image_query` calls `queryWithReceipt` with query expansion off, graph expansion off, and semantic off, then `verifyReceipt`. Structure and expand receipts are `code-image-block-v1`: `packDigest` plus the block source digest. A pin mismatch or a failed receipt returns `ok: false` and no chunk text.
 
+A response holds at most 16 KiB. When the hits of a query do not all fit, the best ones that fit keep their text and the receipt, the others come back with an empty `text`, and `truncated` is `true`. Call `code_image_expand` with the id of a hit that has no text.
+
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
 
 Add this to the workspace `.gitignore`:

@@ -22,4 +22,4 @@ A result with `ok: false` stops the lookup. Report the `error` code. Do not repl
 
 `code-image-tokens-v1` estimates tokens as `ceil(utf8ByteLength / 4)` of the returned chunk text. It is the comparison unit for savings. It is not a model tokenizer.
 
-Structure text is signatures only. Prefer it over a full file. Expand one chunk instead of asking for every hit at once. A truncated result lists ids and asks for `code_image_expand`.
+Structure text is signatures only. Prefer it over a full file. Expand one chunk instead of asking for every hit at once. A truncated result keeps the text of the best hits that fit in 16 KiB. Call `code_image_expand` with the id of a hit that has no text.
