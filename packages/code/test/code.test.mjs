@@ -729,3 +729,126 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('computed property names resolve cleanly for class methods, accessors, and class expressions', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'stream.ts'),
+    [
+      'const HANDLE = "handle";',
+      'const Routes = { v1: { health: "health" } };',
+      'function dynamicKey() { return "dyn"; }',
+      'export class Stream {',
+      '  [Symbol.iterator]() {',
+      '    return "iter-body-marker";',
+      '  }',
+      '  get [Symbol.toStringTag]() {',
+      '    return "tag-body-marker";',
+      '  }',
+      '  set ["cache-ttl"](_value: number) {',
+      '    void "ttl-body-marker";',
+      '  }',
+      '  [`status-check`]() {',
+      '    return "status-body-marker";',
+      '  }',
+      '  [HANDLE]() {',
+      '    return "handle-body-marker";',
+      '  }',
+      '  [(Routes.v1.health as string)]() {',
+      '    return "nested-body-marker";',
+      '  }',
+      '  [0]() {',
+      '    return "numeric-body-marker";',
+      '  }',
+      '  [dynamicKey()]() {',
+      '    return "dynamic-body-marker";',
+      '  }',
+      '  [Routes?.v1.health]() {',
+      '    return "optional-chain-marker";',
+      '  }',
+      '  [Symbol.species] = class {',
+      '    make() {',
+      '      return "species-body-marker";',
+      '    }',
+      '  };',
+      '}',
+      'export class OneLine { [Symbol.iterator]() { return 1; } get [Symbol.toStringTag]() { return "OneLine"; } }',
+      'const registry = {',
+      '  ["v1-worker"]: class {',
+      '    run() {',
+      '      return "worker-body-marker";',
+      '    }',
+      '  },',
+      '};',
+      'void registry;',
+      '',
+    ].join('\n')
+  );
+
+  const chunks = await code.scanWorkspace(dir);
+  const nonStructure = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(nonStructure, [
+    'class:OneLine',
+    'class:Stream',
+    'class:Symbol_species',
+    'class:v1_worker',
+    'function:dynamicKey',
+    'method:HANDLE',
+    'method:Routes_v1_health',
+    'method:Symbol_iterator',
+    'method:Symbol_iterator',
+    'method:Symbol_toStringTag',
+    'method:Symbol_toStringTag',
+    'method:anon',
+    'method:anon',
+    'method:cache_ttl',
+    'method:make',
+    'method:n_0',
+    'method:run',
+    'method:status_check',
+  ]);
+
+  const oneLineClass = chunks.find(
+    (chunk) => chunk.kind === 'class' && chunk.name === 'OneLine'
+  );
+  assert.ok(oneLineClass);
+  const oneLineMethodIds = chunks
+    .filter(
+      (chunk) => chunk.kind === 'method' && chunk.start === oneLineClass.start
+    )
+    .map((chunk) => chunk.id)
+    .sort();
+  assert.deepEqual(oneLineMethodIds, [
+    `chunk/stream.ts#L${oneLineClass.start}-L${oneLineClass.start}/method/Symbol_iterator`,
+    `chunk/stream.ts#L${oneLineClass.start}-L${oneLineClass.start}/method/Symbol_toStringTag`,
+  ]);
+
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.equal(structure.text.includes('iter-body-marker'), false);
+  assert.equal(structure.text.includes('species-body-marker'), false);
+
+  await code.buildCodeImage(dir);
+  const queried = await code.codeImageQuery({
+    root: dir,
+    query: 'iter-body-marker',
+    type: 'method',
+  });
+  assert.equal(queried.ok, true);
+  assert.equal(queried.receipt.verified, true);
+  assert.equal(queried.chunks.length, 1);
+  assert.equal(queried.chunks[0].name, 'Symbol_iterator');
+  assert.equal(
+    queried.chunks[0].id,
+    'chunk/stream.ts#L5-L7/method/Symbol_iterator'
+  );
+
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: queried.chunks[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.match(expanded.chunks[0].text, /\[Symbol\.iterator\]\(\)/);
+});
