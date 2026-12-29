@@ -17,7 +17,6 @@ import {
   mountKnowledgeImageV5,
   queryKnowledgeImageV5,
   verifyKnowledgeImageV5,
-  verifyKnowledgeQueryResultV5,
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
@@ -737,7 +736,7 @@ export class KnoloOpenClawService {
         'Knolo receipt digest mismatch.'
       );
     }
-    verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
+    // Core replays and verifies the stored result before evaluating its policy.
     const authorization = evaluateKnowledgeQueryPolicyV5(
       mount.image,
       receipt.queryResult,
