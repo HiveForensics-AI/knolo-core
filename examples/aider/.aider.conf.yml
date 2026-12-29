@@ -1,0 +1,4 @@
+# Aider MCP client config (Aider 0.73+). Copy to your project root or
+# ~/.aider.conf.yml and replace the absolute config path.
+mcp-servers:
+  - "npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json"
