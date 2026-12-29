@@ -49,6 +49,31 @@ npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
 ```
 
+## Verilog and SystemVerilog modules
+
+In a source checkout, add `--rtl` to a build to scan `.v` and `.sv` alongside
+the default languages. The flag is off by default because `.v` can also mean
+Coq and generated netlists can exceed the scanner's size limits.
+
+```bash
+npm run build --workspace @knolo/code
+node packages/code/bin/knolo-code.mjs build --root ./design --rtl
+node packages/code/bin/knolo-code.mjs structure --root ./design skid_buffer
+node packages/code/bin/knolo-code.mjs query --root ./design --type module skid_buffer
+```
+
+With MCP, pass `"rtl": true` to `code_image_build` on each rebuild and
+`"type": "module"` to `code_image_query`. Look up a file or symbol to see
+module headers, then pass a result ID to `code_image_expand` for the source
+through `endmodule`. For modules over 16 KiB, use the start and end byte
+offsets to read smaller UTF-8 ranges. In non-ANSI Verilog, port declarations in the body
+appear only in the expanded source.
+
+The `verilog-modules-v1` scanner reads literal module and macromodule
+definitions. It skips extern prototypes and definitions without an endmodule.
+It does not follow includes, expand macros, select conditional branches,
+or elaborate nested modules. Use a simulator to check the active design.
+
 ## Function-calling sketch
 
 ```json

@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import type { CodeKind, ScanOptions } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -18,6 +18,7 @@ const KINDS = new Set<CodeKind>([
   'method',
   'function',
   'export',
+  'module',
 ]);
 
 export type CodeToolChunk = {
@@ -104,10 +105,11 @@ export async function codeImageStatus(
 }
 
 export async function codeImageBuild(
-  root?: string
+  root?: string,
+  options: ScanOptions = {}
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    const pin = await buildCodeImage(resolveRoot(root));
+    const pin = await buildCodeImage(resolveRoot(root), options);
     return pinResult('code_image_build', pin);
   } catch (error) {
     return failure(error);
@@ -368,7 +370,7 @@ function parseHeading(
   heading: string
 ): Omit<CodeToolChunk, 'text'> | undefined {
   const match =
-    /^\[(structure\/[^\]]+|chunk\/[^\]]+)\] (structure|class|method|function|export) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
+    /^\[(structure\/[^\]]+|chunk\/[^\]]+)\] (structure|class|method|function|export|module) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
       heading
     );
   if (!match) return undefined;

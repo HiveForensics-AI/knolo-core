@@ -4,10 +4,11 @@ export {
   MAX_DOCS,
   MAX_FILE_BYTES,
   PYTHON_CHUNKER,
+  RTL_CHUNKER,
   scanWorkspace,
   typescriptChunkerId,
 } from './scan.js';
-export type { CodeChunk, CodeKind } from './scan.js';
+export type { CodeChunk, CodeKind, ScanOptions } from './scan.js';
 export {
   PACK_NAME,
   PIN_NAME,
