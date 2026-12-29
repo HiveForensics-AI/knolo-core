@@ -153,10 +153,14 @@ does not copy the image and it does not write `knolo.lock.json`.
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
 `knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
 and the principal the policy allows. For this image that principal is
-`box:reader`. The receiver agent id is `--agent`. Issue
-[#276](https://github.com/HiveForensics-AI/knolo-core/issues/276) is this
+`box:reader`. In a new config, `--agent receiver` sets `agentId` to `receiver`.
+Issue [#276](https://github.com/HiveForensics-AI/knolo-core/issues/276) is this
 command. It does not rebuild the image. The publisher's `knolo-mcp.json`
 stays on the publisher machine because its paths are absolute there.
+
+For an existing config, `mount add` uses its `agentId` for the new mount.
+If the field is omitted, it uses `mcp` and leaves the field absent. Each
+additional `--agent` appears only once in the mount's `agents` list.
 
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"

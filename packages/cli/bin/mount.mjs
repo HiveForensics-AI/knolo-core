@@ -330,14 +330,12 @@ function mountIdentity(existing, requested) {
     const selected = agents.length > 0 ? agents : ['mcp'];
     return { agentId: selected[0], agents: unique(selected) };
   }
-  if (typeof existing.agentId !== 'string') {
-    throw new Error('Config agentId is missing. Nothing was written.');
+  const { agentId = 'mcp' } = existing;
+  if (typeof agentId !== 'string') {
+    throw new Error('Config agentId must be a string. Nothing was written.');
   }
-  assertId(existing.agentId, 'agentId');
-  return {
-    agentId: existing.agentId,
-    agents: unique([existing.agentId, ...agents]),
-  };
+  assertId(agentId, 'agentId');
+  return { agentId, agents: unique([agentId, ...agents]) };
 }
 
 function newConfig(agentId, auditDir, cwd, mount) {

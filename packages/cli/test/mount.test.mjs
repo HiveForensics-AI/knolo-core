@@ -384,6 +384,71 @@ test('add keeps an existing mount and chooses the first reader principal', async
   }
 });
 
+test('mount add defaults to mcp only when an existing config omits agentId', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const local = {
+      id: 'local',
+      path: files.imagePath,
+      sha256: files.digest,
+      stateRoot: image.stateRoot,
+      policyPath: files.policyPath,
+      agents: ['mcp'],
+      principal: 'box:reader',
+    };
+    const existing = {
+      auditDir: path.join(home, 'audit'),
+      sessionId: 'keep',
+      mounts: [local],
+    };
+    const add = () =>
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          configPath,
+          '--id',
+          'shared',
+          '--agent',
+          'receiver',
+          '--agent',
+          'receiver',
+          '--agent',
+          'reviewer',
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+      );
+
+    await writeFile(configPath, JSON.stringify(existing));
+    await add();
+    assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), {
+      ...existing,
+      mounts: [
+        local,
+        { ...local, id: 'shared', agents: ['mcp', 'receiver', 'reviewer'] },
+      ],
+    });
+
+    for (const agentId of [null, 42, false, ['mcp'], {}, '', 'bad id']) {
+      const before = JSON.stringify({ ...existing, agentId });
+      await writeFile(configPath, before);
+      await assert.rejects(add(), /agentId.*Nothing was written/);
+      assert.equal(await readFile(configPath, 'utf8'), before);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a missing digest does not contact add', async () => {
   const { cwd, home } = await layout();
   try {
