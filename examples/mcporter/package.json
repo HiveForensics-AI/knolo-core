@@ -1,0 +1,14 @@
+{
+  "name": "knolo-mcporter-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "mcporter": "0.18.0"
+  }
+}
