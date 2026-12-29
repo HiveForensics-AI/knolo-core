@@ -41,7 +41,7 @@ export type RelayServer = {
 };
 
 export function loadRelayConfig(configPath: string): RelayConfig {
-  const absolute = path.resolve(configPath);
+  const absolute = path.resolve(asString(configPath, 'configPath'));
   const text = new TextDecoder('utf-8', { fatal: true })
     .decode(readFileSync(absolute))
     .replace(/^\uFEFF/, '');
@@ -51,22 +51,26 @@ export function loadRelayConfig(configPath: string): RelayConfig {
   }
   const record = raw as Record<string, unknown>;
   const base = path.dirname(absolute);
-  const tls = asRecord(record.tls, 'tls');
-  const senders = asStringArray(record.senders, 'senders');
+  const tls = asRecord(ownField(record, 'tls'), 'tls');
+  const senders = asStringArray(ownField(record, 'senders'), 'senders');
   if (senders.length === 0 || senders.some((sender) => !KEY_ID.test(sender))) {
     throw new Error('V5 exchange relay senders must list offer key ids.');
   }
-  const listen = parseListen(asString(record.listen, 'listen'));
+  const listen = parseListen(asString(ownField(record, 'listen'), 'listen'));
   return {
     configPath: absolute,
     listen,
     tls: {
-      certPath: path.resolve(base, asString(tls.cert, 'tls.cert')),
-      keyPath: path.resolve(base, asString(tls.key, 'tls.key')),
+      certPath: path.resolve(base, asString(ownField(tls, 'cert'), 'tls.cert')),
+      keyPath: path.resolve(base, asString(ownField(tls, 'key'), 'tls.key')),
     },
-    storePath: path.resolve(base, asString(record.store, 'store')),
-    maxBytes: asNonNegative(record.maxBytes, 'maxBytes', 1),
-    retentionMs: asNonNegative(record.retentionMs, 'retentionMs', 0),
+    storePath: path.resolve(base, asString(ownField(record, 'store'), 'store')),
+    maxBytes: asNonNegative(ownField(record, 'maxBytes'), 'maxBytes', 1),
+    retentionMs: asNonNegative(
+      ownField(record, 'retentionMs'),
+      'retentionMs',
+      0
+    ),
     senders,
   };
 }
@@ -648,9 +652,21 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value) {
-    throw new Error(`V5 exchange relay ${label} must be a string.`);
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new Error(
+      `V5 exchange relay ${label} must be a non-empty string without NUL bytes.`
+    );
   }
   return value;
 }
