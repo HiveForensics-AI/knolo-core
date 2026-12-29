@@ -1,0 +1,188 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "6abf3d8f5e5e5aa0db297d165df66be0afcd3ee0bd237ed44a0baec3d9c8c931",
+    "stateRoot": "sha256-4f4acb09f74f3594a652772aa02454b07d0149454d5f871fc7f483b1adb37085"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_fa0886bd4c7a4505935fe77f",
+    "createdAt": "2026-12-23T03:04:12.293Z",
+    "imageId": "skills",
+    "byteSha256": "6abf3d8f5e5e5aa0db297d165df66be0afcd3ee0bd237ed44a0baec3d9c8c931",
+    "stateRoot": "sha256-4f4acb09f74f3594a652772aa02454b07d0149454d5f871fc7f483b1adb37085",
+    "query": "Apache Iceberg snapshot isolation manifest list CAS commit delete file compaction",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 38,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-4f4acb09f74f3594a652772aa02454b07d0149454d5f871fc7f483b1adb37085",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "apache",
+              "phrase": false
+            },
+            {
+              "text": "iceberg",
+              "phrase": false
+            },
+            {
+              "text": "snapshot",
+              "phrase": false
+            },
+            {
+              "text": "isolation",
+              "phrase": false
+            },
+            {
+              "text": "manifest",
+              "phrase": false
+            },
+            {
+              "text": "list",
+              "phrase": false
+            },
+            {
+              "text": "cas",
+              "phrase": false
+            },
+            {
+              "text": "commit",
+              "phrase": false
+            },
+            {
+              "text": "delete",
+              "phrase": false
+            },
+            {
+              "text": "file",
+              "phrase": false
+            },
+            {
+              "text": "compaction",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-32dd39f58de8bcce46cd0e7431ee61a7d3b9cc4eddff656ff60df7d009809444",
+      "hits": [
+        {
+          "objectId": "sha256-c8ca8d8941105172b4f72efb876fe76043904028164fb495ff3bc299be9b015a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2f4bb22eacf6d406e8ac6b66ad3e12c302bd16b518281d1ee965399a6a26a79f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fda86c5d2ffacb36b4fe6280e62b75008997e7ed743e36ad219be6358b3274af",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-592658419100781c2aaa9c8ce94618bf6c3bce9008dbb37b9b7cdad4948ad81d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e523b76f0cdb1e6da5886148e78596e153008599d9efa4ffd3747057d2dec7b5",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-19759edbdcbb4991cde480295ad24dee906446fe37e64fe321c7ef2b45062bbd"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-4f4acb09f74f3594a652772aa02454b07d0149454d5f871fc7f483b1adb37085",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-32dd39f58de8bcce46cd0e7431ee61a7d3b9cc4eddff656ff60df7d009809444",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-c8ca8d8941105172b4f72efb876fe76043904028164fb495ff3bc299be9b015a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2f4bb22eacf6d406e8ac6b66ad3e12c302bd16b518281d1ee965399a6a26a79f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fda86c5d2ffacb36b4fe6280e62b75008997e7ed743e36ad219be6358b3274af",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-592658419100781c2aaa9c8ce94618bf6c3bce9008dbb37b9b7cdad4948ad81d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e523b76f0cdb1e6da5886148e78596e153008599d9efa4ffd3747057d2dec7b5",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-eeccb0a4d6186e89308cdef5d1187630a71da7499275d8b4338c243128dd0438"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-c8ca8d8941105172b4f72efb876fe76043904028164fb495ff3bc299be9b015a",
+        "start": 0,
+        "end": 971
+      },
+      {
+        "objectId": "sha256-2f4bb22eacf6d406e8ac6b66ad3e12c302bd16b518281d1ee965399a6a26a79f",
+        "start": 0,
+        "end": 940
+      },
+      {
+        "objectId": "sha256-fda86c5d2ffacb36b4fe6280e62b75008997e7ed743e36ad219be6358b3274af",
+        "start": 0,
+        "end": 853
+      },
+      {
+        "objectId": "sha256-592658419100781c2aaa9c8ce94618bf6c3bce9008dbb37b9b7cdad4948ad81d",
+        "start": 0,
+        "end": 323
+      },
+      {
+        "objectId": "sha256-e523b76f0cdb1e6da5886148e78596e153008599d9efa4ffd3747057d2dec7b5",
+        "start": 0,
+        "end": 468
+      }
+    ]
+  }
+}
