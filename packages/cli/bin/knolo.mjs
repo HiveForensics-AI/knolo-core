@@ -189,7 +189,7 @@ async function loadCore() {
   let mod;
   try {
     mod = await loadCoreModule(
-      [path.resolve(__dirname, '../../core/dist/index.js'), '@knolo/core'],
+      ['@knolo/core', path.resolve(__dirname, '../../core/dist/index.js')],
       coreNamespaceReady
     );
   } catch (error) {
