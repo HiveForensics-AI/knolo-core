@@ -231,12 +231,14 @@ reproduces `serializeKnowledgeQueryIndexV1` bytes exactly and rechecks
 envelope; ordinary CBOR sidecars remain the durable-store default.
 `deserializeKnowledgeQueryIndexV1` accepts either form.
 
-`compressKnowledgeImageV5({ index: true })` appends optional kind 129 with
-outer flags 0 and the ordinary physical payload digest. Older TypeScript, Rust
-and Python readers verify and skip that segment when required segments stay
-ordinary. Required VQF object/event segments still fail closed on those older
-readers. `queryIndexFromKnowledgeImageV5` decodes kind 129 and runs the existing
-full derived-content verification before candidates are used.
+`compressKnowledgeImageV5(bytes, { index: true })` accepts an existing kind 129
+index in canonical CBOR or a VQF envelope. It rebuilds the index from the image
+and attaches the envelope if it saves space. Omitting `index` preserves the
+existing payload. Kind 129 uses outer flags 0 and the ordinary physical
+payload digest. Older TypeScript, Rust and Python readers verify and skip
+that segment when required segments stay ordinary. Required VQF object/event
+segments still fail closed on those older readers. `queryIndexFromKnowledgeImageV5`
+decodes kind 129 and verifies the full derived contents before using candidates.
 
 The [Phase 6 measurements](benchmarks/vqf1/phase6-index.json) run 100 encodes
 and decodes per V5 conformance fixture. Reproduce with:
@@ -247,8 +249,8 @@ npm run benchmark:vqf:index -- --output /tmp/vqf-index.json
 
 Phase 6 tests also cover 1,000 seeded indexes, candidate/query-root identity,
 malformed tables and deltas, rehashed inner corruption, unknown optional
-preservation, and replacement of an existing kind 129 only when it is a valid
-VQF index.
+preservation, and replacement of both ordinary and compressed kind 129
+indexes. An unsupported payload still stops replacement.
 
 The [recorded Phase 6 checks](benchmarks/vqf1/phase6-checks.json) cover the full
 local regression, cross-runtime, conformance, release, formatting and exact

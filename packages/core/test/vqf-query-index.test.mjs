@@ -294,20 +294,59 @@ test('compressor preserves unknown optional payloads while replacing a valid kin
   assert.ok(queryIndexFromKnowledgeImageV5(compressed));
 });
 
-test('unsupported existing kind 129 bytes fail closed when attaching an index', () => {
-  const image = sampleImage();
-  const bogus = new Uint8Array(48 + 4);
-  bogus.set(new TextEncoder().encode('KSEG'));
-  const view = new DataView(bogus.buffer);
+function appendQueryIndex(image, bytes) {
+  const extended = new Uint8Array(image.bytes.length + 48 + bytes.length);
+  extended.set(image.bytes);
+  const segment = extended.subarray(image.bytes.length);
+  segment.set(new TextEncoder().encode('KSEG'));
+  const view = new DataView(segment.buffer, segment.byteOffset);
   view.setUint8(4, V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX);
   view.setUint8(5, 1);
-  view.setBigUint64(8, 4n, true);
-  const payloadBytes = new TextEncoder().encode('nope');
-  bogus.set(digestBytes(digestDomain('segment', payloadBytes)), 16);
-  bogus.set(payloadBytes, 48);
-  const extended = new Uint8Array(image.bytes.length + bogus.length);
-  extended.set(image.bytes);
-  extended.set(bogus, image.bytes.length);
+  view.setBigUint64(8, BigInt(bytes.length), true);
+  segment.set(digestBytes(digestDomain('segment', bytes)), 16);
+  segment.set(bytes, 48);
+  return extended;
+}
+
+test('index replacement accepts an ordinary kind 129 and preserves indexed queries', () => {
+  const image = sampleImage();
+  const index = createKnowledgeQueryIndexV5(image);
+  const ordinary = serializeKnowledgeQueryIndexV1(index);
+  const input = appendQueryIndex(image, ordinary);
+  const expression =
+    'FROM * WHERE meta.owner = "team a" ORDER BY meta.rank DESC';
+  const scanned = queryKnowledgeImageV5(image, expression);
+  assert.equal(scanned.hits.length, 2);
+  assert.deepEqual(queryIndexFromKnowledgeImageV5(input), index);
+
+  const retained = compressKnowledgeImageV5(input);
+  assert.deepEqual(payload(retained.bytes, retained.segments.at(-1)), ordinary);
+  assert.deepEqual(queryIndexFromKnowledgeImageV5(retained), index);
+
+  const replaced = compressKnowledgeImageV5(retained.bytes, { index: true });
+  const segments = replaced.segments.filter(
+    (entry) => entry.kind === V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
+  );
+  assert.equal(segments.length, 1);
+  assert.ok(segments[0].payloadLength < ordinary.length);
+  assert.equal(replaced.stateRoot, image.stateRoot);
+  assert.equal(replaced.commitDigest, image.commitDigest);
+  const restored = queryIndexFromKnowledgeImageV5(replaced);
+  assert.deepEqual(restored, index);
+  assert.deepEqual(
+    queryKnowledgeImageV5(replaced, expression, restored),
+    scanned
+  );
+});
+
+test('unsupported existing kind 129 bytes fail closed when attaching an index', () => {
+  const image = sampleImage();
+  const extended = appendQueryIndex(image, new TextEncoder().encode('nope'));
+  const emptyMap = appendQueryIndex(image, Uint8Array.of(0xa0));
+  assert.throws(
+    () => compressKnowledgeImageV5(emptyMap, { index: true }),
+    /query-index/
+  );
   assert.throws(
     () =>
       compressKnowledgeImageV5(extended, {
