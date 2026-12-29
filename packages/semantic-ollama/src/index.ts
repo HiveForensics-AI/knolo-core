@@ -40,6 +40,9 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   }
 
   async embedQuery(text: string): Promise<Float32Array> {
+    if (typeof text !== 'string') {
+      throw new Error('Ollama query text must be a string.');
+    }
     const [vec] = await this.embedTexts([text]);
     if (!vec) throw new Error('Ollama returned no embedding for the query.');
     return vec;
@@ -48,9 +51,10 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   async embedTexts(texts: string[]): Promise<Float32Array[]> {
     if (!Array.isArray(texts))
       throw new Error('Ollama texts must be an array.');
-    for (const [index, text] of texts.entries()) {
-      if (typeof text !== 'string')
+    for (let index = 0; index < texts.length; index += 1) {
+      if (!hasOwn(texts, index) || typeof texts[index] !== 'string') {
         throw new Error(`Ollama text[${index}] must be a string.`);
+      }
     }
     if (texts.length === 0) return [];
 
@@ -91,14 +95,26 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       model: this.modelId,
       input: texts,
     });
-    if (!Array.isArray(json.embeddings)) {
+    const rawEmbeddings = hasOwn(json, 'embeddings')
+      ? json.embeddings
+      : undefined;
+    if (!Array.isArray(rawEmbeddings)) {
       throw new Error(
         'Ollama /api/embed response is missing an embeddings array.'
       );
     }
-    return json.embeddings.map((vector, index) =>
-      parseVector(vector, `/api/embed embeddings[${index}]`)
-    );
+    const vectors: Float32Array[] = [];
+    for (let index = 0; index < rawEmbeddings.length; index += 1) {
+      if (!hasOwn(rawEmbeddings, index)) {
+        throw new Error(
+          `Ollama /api/embed embeddings[${index}] must be a non-empty numeric array.`
+        );
+      }
+      vectors.push(
+        parseVector(rawEmbeddings[index], `/api/embed embeddings[${index}]`)
+      );
+    }
+    return vectors;
   }
 
   private async requestLegacyBatch(texts: string[]): Promise<Float32Array[]> {
@@ -108,8 +124,11 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         model: this.modelId,
         prompt: text,
       });
+      const rawEmbedding = hasOwn(json, 'embedding')
+        ? json.embedding
+        : undefined;
       vectors.push(
-        parseVector(json.embedding, `/api/embeddings embedding[${index}]`)
+        parseVector(rawEmbedding, `/api/embeddings embedding[${index}]`)
       );
     }
     return vectors;
@@ -143,9 +162,11 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
     } catch (error) {
       if (error instanceof OllamaHttpError) throw error;
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(
+      const wrapped = new Error(
         `Failed to embed with Ollama at ${this.endpoint}: ${message}`
       );
+      (wrapped as Error & { cause?: unknown }).cause = error;
+      throw wrapped;
     } finally {
       clearTimeout(timer);
     }
@@ -168,16 +189,24 @@ function isLegacyFallbackError(error: unknown): boolean {
   );
 }
 
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function parseVector(value: unknown, label: string): Float32Array {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error(`Ollama ${label} must be a non-empty numeric array.`);
   }
   const vector = new Float32Array(value.length);
-  for (const [index, component] of value.entries()) {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!hasOwn(value, index)) {
+      throw new Error(`Ollama ${label}[${index}] must be a finite number.`);
+    }
+    const component = value[index];
     if (typeof component !== 'number' || !Number.isFinite(component)) {
       throw new Error(`Ollama ${label}[${index}] must be a finite number.`);
     }
-    vector[index] = component;
+    vector[index] = Object.is(component, -0) ? 0 : component;
     if (!Number.isFinite(vector[index])) {
       throw new Error(
         `Ollama ${label}[${index}] is outside Float32 representable range.`
