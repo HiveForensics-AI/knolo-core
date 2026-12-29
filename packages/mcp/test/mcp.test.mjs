@@ -278,6 +278,47 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('search and verify reject swapped image selectors before reading all mounts', async () => {
+  const { config, root } = await fixture();
+  config.mounts.push({ ...config.mounts[0], id: 'second' });
+  await mkdir(config.auditDir);
+  const { client } = await connected(config);
+  try {
+    const query = 'enterprise refunds';
+    const badSearch = await call(client, 'knolo_search', {
+      query,
+      imageId: 'second',
+    });
+    const badVerify = await call(client, 'knolo_verify', {
+      imageIds: ['second'],
+    });
+    assert.equal(badSearch.isError, true);
+    assert.match(textOf(badSearch), /knolo_search expects imageIds/);
+    assert.equal(badVerify.isError, true);
+    assert.match(textOf(badVerify), /knolo_verify expects a single imageId/);
+    assert.deepEqual(await readdir(config.auditDir), []);
+
+    for (const imageId of ['second', undefined, null]) {
+      const expected = imageId ? ['second'] : ['second', 'support-policy'];
+      const search = await call(client, 'knolo_search', {
+        query,
+        imageIds: imageId ? [imageId] : imageId,
+      });
+      const verify = await call(client, 'knolo_verify', { imageId });
+      for (const rows of [
+        search.structuredContent.hits,
+        search.structuredContent.receipts,
+        verify.structuredContent.results,
+      ]) {
+        assert.deepEqual(rows.map((row) => row.imageId).sort(), expected);
+      }
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
