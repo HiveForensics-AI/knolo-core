@@ -115,10 +115,40 @@ export function createKarDossier(input: {
     textChars: 0,
     cache: new Map(),
   };
+  const createKeys = ['image', 'graph', 'plan', 'proposition'] as const;
+  const createErrorCode = (key: (typeof createKeys)[number]): string =>
+    key === 'image'
+      ? 'KAR_IMAGE_REJECTED'
+      : key === 'graph'
+        ? 'KAR_GRAPH_INVALID'
+        : key === 'plan'
+          ? 'KAR_PLAN_INVALID'
+          : 'KAR_RESULT_INVALID';
+  budget.descriptors += createKeys.length;
+  const topDescriptors = new Map<
+    (typeof createKeys)[number],
+    PropertyDescriptor | undefined
+  >();
+  for (const key of createKeys) {
+    try {
+      topDescriptors.set(key, Object.getOwnPropertyDescriptor(input, key));
+    } catch {
+      throw new KarError(
+        createErrorCode(key),
+        `Dossier creation input.${key} descriptor could not be read.`
+      );
+    }
+  }
+  const readTop = (key: (typeof createKeys)[number]): unknown => {
+    const desc = topDescriptors.get(key);
+    return desc !== undefined
+      ? readOwnDossierField(input, key, desc, true).value
+      : undefined;
+  };
   let rawImage: unknown;
   let snapshottedImage: Uint8Array | ArrayBuffer;
   try {
-    rawImage = readOwnDossierField(input, 'image', undefined, true).value;
+    rawImage = readTop('image');
     snapshottedImage = snapshotDossierImage(rawImage, budget);
   } catch (error) {
     if (error instanceof DossierInputError) {
@@ -136,7 +166,7 @@ export function createKarDossier(input: {
   const state: StrictSnapshotState = { seen: initialSeen, budget };
   let snapshottedGraph: unknown;
   try {
-    const rawGraph = readOwnDossierField(input, 'graph', undefined, true).value;
+    const rawGraph = readTop('graph');
     snapshottedGraph = snapshotDossierGraphValue(rawGraph, state, 0);
   } catch (error) {
     if (error instanceof DossierInputError) {
@@ -146,7 +176,7 @@ export function createKarDossier(input: {
   }
   let snapshottedPlan: unknown;
   try {
-    const rawPlan = readOwnDossierField(input, 'plan', undefined, true).value;
+    const rawPlan = readTop('plan');
     snapshottedPlan = snapshotDossierGraphValue(rawPlan, state, 0);
   } catch (error) {
     if (error instanceof DossierInputError) {
@@ -156,12 +186,7 @@ export function createKarDossier(input: {
   }
   let proposition: string;
   try {
-    const rawProposition = readOwnDossierField(
-      input,
-      'proposition',
-      undefined,
-      true
-    ).value;
+    const rawProposition = readTop('proposition');
     if (typeof rawProposition !== 'string') {
       throw new KarError(
         'KAR_RESULT_INVALID',
@@ -326,6 +351,19 @@ const DOSSIER_MANIFEST_IMAGE_KEYS = keySet<KarDossierManifest['image']>({
 // cannot hijack invocation or own-property checks.
 const reflectApply: typeof Reflect.apply = Reflect.apply;
 const objectHasOwnProperty = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_LOOKUP_SENTINEL = Object.create(null) as object;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -369,9 +407,85 @@ function safeIsArray(value: unknown): value is unknown[] {
   }
 }
 
+function hasNonPlainBuiltInSlot(value: object): boolean {
+  if (ERROR_IS_ERROR && reflectApply(ERROR_IS_ERROR, Error, [value]) === true) {
+    return true;
+  }
+  if (value instanceof Error) return true;
+  if (
+    TYPED_ARRAY_TO_STRING_TAG &&
+    reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined
+  ) {
+    return true;
+  }
+  if (MAP_SIZE) {
+    try {
+      reflectApply(MAP_SIZE, value, []);
+      return true;
+    } catch {
+      // Not a Map.
+    }
+  }
+  if (SET_SIZE) {
+    try {
+      reflectApply(SET_SIZE, value, []);
+      return true;
+    } catch {
+      // Not a Set.
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      // Not an ArrayBuffer.
+    }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try {
+      reflectApply(DATA_VIEW_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      // Not a DataView.
+    }
+  }
+  try {
+    reflectApply(WEAK_MAP_HAS, value, [WEAK_LOOKUP_SENTINEL]);
+    return true;
+  } catch {
+    // Not a WeakMap.
+  }
+  try {
+    reflectApply(WEAK_SET_HAS, value, [WEAK_LOOKUP_SENTINEL]);
+    return true;
+  } catch {
+    // Not a WeakSet.
+  }
+  return false;
+}
+
+function isRealError(value: unknown): value is Error {
+  if (!value || typeof value !== 'object') return false;
+  if (ERROR_IS_ERROR) {
+    try {
+      return reflectApply(ERROR_IS_ERROR, Error, [value]) === true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    return reflectApply(objectToString, value, []) === '[object Error]';
+  } catch {
+    return false;
+  }
+}
+
 function isCrossRealmObjectPrototype(proto: object): boolean {
   try {
     if (Object.getPrototypeOf(proto) !== null) return false;
+    if (hasOwn(proto, Symbol.toStringTag)) return false;
     const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
     if (
       !ctorDesc ||
@@ -419,11 +533,17 @@ function isPlainDossierRecord(
   try {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return (
+    const hasPlainProto =
       proto === Object.prototype ||
       proto === null ||
-      (typeof proto === 'object' && isCrossRealmObjectPrototype(proto))
-    );
+      (typeof proto === 'object' && isCrossRealmObjectPrototype(proto));
+    if (!hasPlainProto) return false;
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (reflectApply(objectToString, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasNonPlainBuiltInSlot(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -1134,7 +1254,7 @@ export function dossierFailure(
         reason: typeof message === 'string' ? message : defaultReason,
       };
     }
-    if (error instanceof Error) {
+    if (isRealError(error)) {
       const message = error.message;
       return {
         ok: false,
@@ -1156,9 +1276,9 @@ export function normalizeFailureVerdict(
   let rawStatus: unknown;
   try {
     if (verdict && typeof verdict === 'object') {
-      rawCode = verdict.code;
-      rawReason = verdict.reason;
-      rawStatus = verdict.status;
+      rawCode = readOwnDossierField(verdict, 'code', undefined, true).value;
+      rawReason = readOwnDossierField(verdict, 'reason', undefined, true).value;
+      rawStatus = readOwnDossierField(verdict, 'status', undefined, true).value;
     }
   } catch {
     return {
@@ -1228,7 +1348,15 @@ export function compareDossierToActual(
   input: DossierVerificationInput,
   actual: KarDossier
 ): KarVerification {
-  if (canonicalize(input.manifest) !== canonicalize(actual.manifest)) {
+  if (!input || typeof input !== 'object') {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_INVALID',
+      reason: 'Dossier verification input must be a plain object.',
+    };
+  }
+  const manifest = readOwnDossierField(input, 'manifest');
+  if (canonicalize(manifest.value) !== canonicalize(actual.manifest)) {
     return {
       ok: false,
       code: 'KAR_RESULT_MISMATCH',
@@ -1236,7 +1364,8 @@ export function compareDossierToActual(
       status: actual.status,
     };
   }
-  if (canonicalize(input.certificate) !== canonicalize(actual.certificate)) {
+  const certificate = readOwnDossierField(input, 'certificate');
+  if (canonicalize(certificate.value) !== canonicalize(actual.certificate)) {
     return {
       ok: false,
       code: 'KAR_RESULT_MISMATCH',
@@ -1244,10 +1373,11 @@ export function compareDossierToActual(
       status: actual.status,
     };
   }
+  const evaluation = readOwnDossierField(input, 'evaluation');
   if (
-    hasOwn(input, 'evaluation') &&
-    input.evaluation !== undefined &&
-    canonicalize(input.evaluation) !== canonicalize(actual.evaluation)
+    evaluation.present &&
+    evaluation.value !== undefined &&
+    canonicalize(evaluation.value) !== canonicalize(actual.evaluation)
   ) {
     return {
       ok: false,
@@ -1256,10 +1386,11 @@ export function compareDossierToActual(
       status: actual.status,
     };
   }
+  const evidenceMarkdown = readOwnDossierField(input, 'evidenceMarkdown');
   if (
-    hasOwn(input, 'evidenceMarkdown') &&
-    input.evidenceMarkdown !== undefined &&
-    input.evidenceMarkdown !== renderKarDossier(actual)
+    evidenceMarkdown.present &&
+    evidenceMarkdown.value !== undefined &&
+    evidenceMarkdown.value !== renderKarDossier(actual)
   ) {
     return {
       ok: false,

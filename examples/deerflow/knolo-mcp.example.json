@@ -1,0 +1,15 @@
+{
+  "agentId": "deerflow",
+  "auditDir": "/absolute/path/to/knolo-audit",
+  "mounts": [
+    {
+      "id": "research-pack",
+      "path": "/absolute/path/to/knowledge.v5",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "stateRoot": "0000000000000000000000000000000000000000000000000000000000000000",
+      "policyPath": "/absolute/path/to/policy.json",
+      "agents": ["deerflow"],
+      "principal": "mcp:reader"
+    }
+  ]
+}
