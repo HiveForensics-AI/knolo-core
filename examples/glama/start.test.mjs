@@ -20,6 +20,7 @@ test('buildGlamaConfig validates pins.sha256 and pins.stateRoot', () => {
     {},
     { sha256: 'abc', stateRoot: '' },
     { sha256: '   ', stateRoot: 'sha256-123' },
+    Object.create({ sha256: 'deadbeef', stateRoot: 'sha256-cafebabe' }),
   ]) {
     assert.throws(
       () =>
@@ -39,6 +40,40 @@ test('buildGlamaConfig validates pins.sha256 and pins.stateRoot', () => {
   assert.equal(cfg.auditDir, path.join(os.tmpdir(), 'knolo-audit'));
   assert.equal(cfg.mounts[0].sha256, 'deadbeef');
   assert.equal(cfg.mounts[0].stateRoot, 'sha256-cafebabe');
+});
+
+test('buildGlamaConfig fails closed on revoked Proxy and throwing getters', () => {
+  const { proxy: revokedPins, revoke: revokePins } = Proxy.revocable({}, {});
+  revokePins();
+  assert.throws(
+    () =>
+      buildGlamaConfig({
+        here: HERE,
+        auditDir: defaultAuditDir(),
+        pins: revokedPins,
+      }),
+    /pins\.json/i
+  );
+
+  const { proxy: revokedOpts, revoke: revokeOpts } = Proxy.revocable({}, {});
+  revokeOpts();
+  assert.throws(() => buildGlamaConfig(revokedOpts), /pins\.json/i);
+
+  const throwingPins = {
+    get sha256() {
+      throw new Error('boom');
+    },
+    stateRoot: 'sha256-cafebabe',
+  };
+  assert.throws(
+    () =>
+      buildGlamaConfig({
+        here: HERE,
+        auditDir: defaultAuditDir(),
+        pins: throwingPins,
+      }),
+    /pins\.json/i
+  );
 });
 
 test('start.mjs CLI handles --help and rejects unexpected arguments without spawning server', () => {

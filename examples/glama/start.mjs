@@ -6,27 +6,67 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+const INVALID_PINS_MSG =
+  'Invalid examples/glama/pins.json: non-empty sha256 and stateRoot are required.';
 
 export function defaultAuditDir() {
   return path.join(os.tmpdir(), 'knolo-audit');
 }
 
-export function buildGlamaConfig({ here: baseDir, auditDir, pins }) {
-  if (
-    pins === null ||
-    typeof pins !== 'object' ||
-    Array.isArray(pins) ||
-    !Object.hasOwn(pins, 'sha256') ||
-    !Object.hasOwn(pins, 'stateRoot') ||
-    typeof pins.sha256 !== 'string' ||
-    !pins.sha256.trim() ||
-    typeof pins.stateRoot !== 'string' ||
-    !pins.stateRoot.trim()
-  ) {
-    throw new Error(
-      'Invalid examples/glama/pins.json: non-empty sha256 and stateRoot are required.'
-    );
+function readOwnStringProp(target, key) {
+  let has;
+  let value;
+  try {
+    has = Object.hasOwn(target, key);
+    value = has ? target[key] : undefined;
+  } catch {
+    throw new Error(INVALID_PINS_MSG);
   }
+  if (!has || typeof value !== 'string' || !value.trim()) {
+    throw new Error(INVALID_PINS_MSG);
+  }
+  return value.trim();
+}
+
+export function buildGlamaConfig(options) {
+  let baseDir;
+  let auditDir;
+  let pins;
+  try {
+    if (
+      options === null ||
+      typeof options !== 'object' ||
+      Array.isArray(options)
+    ) {
+      throw new Error(INVALID_PINS_MSG);
+    }
+    Object.getPrototypeOf(options);
+    baseDir = options.here;
+    auditDir = options.auditDir;
+    pins = options.pins;
+  } catch {
+    throw new Error(INVALID_PINS_MSG);
+  }
+
+  let isBadPins = false;
+  try {
+    if (pins === null || typeof pins !== 'object' || Array.isArray(pins)) {
+      isBadPins = true;
+    } else {
+      Object.getPrototypeOf(pins);
+    }
+  } catch {
+    isBadPins = true;
+  }
+  if (isBadPins) {
+    throw new Error(INVALID_PINS_MSG);
+  }
+
+  const sha256 = readOwnStringProp(pins, 'sha256');
+  const stateRoot = readOwnStringProp(pins, 'stateRoot');
+
   return {
     agentId: 'mcp',
     auditDir,
@@ -34,8 +74,8 @@ export function buildGlamaConfig({ here: baseDir, auditDir, pins }) {
       {
         id: 'glama-demo',
         path: path.join(baseDir, 'demo.v5'),
-        sha256: pins.sha256.trim(),
-        stateRoot: pins.stateRoot.trim(),
+        sha256,
+        stateRoot,
         policyPath: path.join(baseDir, 'policy.json'),
         agents: ['mcp'],
         principal: 'mcp:reader',
@@ -56,7 +96,8 @@ if (
   if (args.length > 0) {
     throw new Error('Usage: node examples/glama/start.mjs');
   }
-  const pins = JSON.parse(await readFile(path.join(here, 'pins.json'), 'utf8'));
+  const rawPinsBytes = await readFile(path.join(here, 'pins.json'));
+  const pins = JSON.parse(utf8Decoder.decode(rawPinsBytes));
   const auditDir = defaultAuditDir();
   await mkdir(auditDir, { recursive: true });
   const configPath = path.join(auditDir, 'knolo-mcp.json');
