@@ -1,0 +1,19 @@
+{
+  "name": "knolo-mcpjam-freshness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test freshness.test.mjs",
+    "demo": "node demo.mjs"
+  },
+  "dependencies": {
+    "@knolo/box": "0.1.4",
+    "@knolo/mcp": "0.2.6",
+    "@mcpjam/sdk": "12.9.1"
+  },
+  "license": "Apache-2.0"
+}
