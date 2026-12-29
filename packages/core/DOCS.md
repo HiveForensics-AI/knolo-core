@@ -238,6 +238,8 @@ const patch = makeContextPatch(hits, { budget: "mini" | "small" | "full" });
 * `small` ≈ 1k tokens
 * `full` ≈ 2k tokens
 
+`background` uses the first two snippets. In each, it stops at the first `.`, `!`, or `?` after 10–200 UTF-16 code units when whitespace or the end of the snippet follows. Line breaks within the sentence are preserved. If no boundary qualifies, it takes up to 160 code units without splitting a surrogate pair.
+
 **Best practices**
 
 * Prefer `background` as setup lines for the system prompt.
