@@ -1026,6 +1026,9 @@ def _as_string(value: Any) -> str:
 def _as_int(value: Any) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise InvalidKnowledgeImageError("expected V5 integer value")
+    # Typed record fields pass through asNumber in core. Metadata stays CBOR.
+    if not -(2**53) < value < 2**53:
+        raise InvalidKnowledgeImageError("V5 integer exceeds safe range")
     return value
 
 

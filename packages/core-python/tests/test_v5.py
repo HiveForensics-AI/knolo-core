@@ -327,6 +327,18 @@ def test_old_reader_rejects_flagged_required_segment_with_changed_payload(image_
 
 
 def _image_with_object_payload(image_bytes: bytes, object_payload: bytes, object_root: str) -> bytes:
+    original = mount_knowledge_image_v5(image_bytes)
+    event_segment = next(item for item in original.segments if item["kind"] == 2)
+    event_payload = image_bytes[event_segment["offset"] + 48 : event_segment["offset"] + event_segment["length"]]
+    commit = {
+        **original.commit,
+        "objectRoot": object_root,
+        "objectSegmentDigest": "sha256-" + _segment_digest(object_payload).hex(),
+    }
+    return _assemble_image(image_bytes, object_payload, event_payload, commit)
+
+
+def _assemble_image(image_bytes: bytes, object_payload: bytes, event_payload: bytes, commit: dict) -> bytes:
     from knolo.v5 import _cbor_encode, _digest_domain
 
     def segment(kind: int, payload: bytes) -> bytes:
@@ -338,14 +350,6 @@ def _image_with_object_payload(image_bytes: bytes, object_payload: bytes, object
         header[16:48] = _segment_digest(payload)
         return bytes(header) + payload
 
-    original = mount_knowledge_image_v5(image_bytes)
-    event_segment = next(item for item in original.segments if item["kind"] == 2)
-    event_payload = image_bytes[event_segment["offset"] + 48 : event_segment["offset"] + event_segment["length"]]
-    commit = {
-        **original.commit,
-        "objectRoot": object_root,
-        "objectSegmentDigest": "sha256-" + _segment_digest(object_payload).hex(),
-    }
     commit_payload = _cbor_encode(commit)
     body = segment(1, object_payload) + segment(2, event_payload)
     commit_offset = 16 + 128 * 2 + len(body)
@@ -358,6 +362,38 @@ def _image_with_object_payload(image_bytes: bytes, object_payload: bytes, object
     superblock[64:96] = bytes.fromhex(state_root[7:])
     superblock[96:128] = bytes.fromhex(_digest_domain("superblock", bytes(superblock[:96]))[7:])
     return image_bytes[:16] + bytes(superblock) + bytes(128) + body + segment(3, commit_payload)
+
+
+def _image_with_counters(image_bytes: bytes, sequence: int, actor_counter: int) -> bytes:
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    original = mount_knowledge_image_v5(image_bytes)
+    objects = next(item for item in original.segments if item["kind"] == 1)
+    object_payload = image_bytes[objects["offset"] + 48 : objects["offset"] + objects["length"]]
+    event = {**original.events[0], "actorCounter": actor_counter}
+    del event["id"]
+    event["id"] = _digest_domain("event", _cbor_encode(event))
+    event_payload = _cbor_encode([event])
+    commit = {
+        **original.commit,
+        "sequence": sequence,
+        "eventRoot": _digest_domain("event-root", _cbor_encode([event["id"]])),
+        "eventSegmentDigest": _digest_domain("segment", event_payload),
+    }
+    return _assemble_image(image_bytes, object_payload, event_payload, commit)
+
+
+def test_mount_accepts_maximum_safe_v5_counters(image_bytes: bytes):
+    limit = 2**53 - 1
+    image = mount_knowledge_image_v5(_image_with_counters(image_bytes, limit, limit))
+    assert image.commit["sequence"] == image.events[0]["actorCounter"] == limit
+
+
+@pytest.mark.parametrize("sequence,actor_counter", [(2**53, 1), (1, 2**53)])
+def test_mount_rejects_unsafe_v5_counters(image_bytes: bytes, sequence: int, actor_counter: int):
+    data = _image_with_counters(image_bytes, sequence, actor_counter)
+    with pytest.raises(InvalidKnowledgeImageError, match="safe range"):
+        mount_knowledge_image_v5(data)
 
 
 def _image_with_nested_meta(image_bytes: bytes, depth: int) -> bytes:
