@@ -12,7 +12,11 @@ const encoder = new TextEncoder();
 function buildChunkImage({
   body = 'source: skills/guide/SKILL.md\nlocator: lines 1-1\n\nClean text.',
   actor = 'knolo-box',
-  meta = { scope: 'skills', path: 'skills/guide/SKILL.md', locator: 'lines 1-1' },
+  meta = {
+    scope: 'skills',
+    path: 'skills/guide/SKILL.md',
+    locator: 'lines 1-1',
+  },
 } = {}) {
   return createKnowledgeImageV5({
     actor,
@@ -177,7 +181,12 @@ test('checkKnowledgePublishV5 validates binary input, rejects non-binary/detache
     [1, 2, 3],
     new Uint16Array(8),
     new DataView(new ArrayBuffer(8)),
-    { [Symbol.toStringTag]: 'Uint8Array', buffer: new ArrayBuffer(4), byteOffset: 0, byteLength: 4 },
+    {
+      [Symbol.toStringTag]: 'Uint8Array',
+      buffer: new ArrayBuffer(4),
+      byteOffset: 0,
+      byteLength: 4,
+    },
   ]) {
     assert.throws(
       () => checkKnowledgePublishV5(bad, { license: 'Apache-2.0' }),
@@ -220,4 +229,94 @@ test('checkKnowledgePublishV5 validates binary input, rejects non-binary/detache
   new Uint8Array(sab).set(built.bytes);
   const sabReport = checkKnowledgePublishV5(sab, { license: 'Apache-2.0' });
   assert.equal(sabReport.ok, true);
+});
+
+test('checkKnowledgePublishV5 catches Windows lowercase, backslash-tilde, and extended-length home paths in headers', () => {
+  const homeVariants = [
+    'c:\\users\\alice\\notes.md',
+    'C:/USERS/alice/notes.md',
+    '~\\Documents\\notes.md',
+    '\\\\?\\C:\\Users\\alice\\notes.md',
+    '\\\\.\\c:\\users\\alice\\notes.md',
+  ];
+  for (const variant of homeVariants) {
+    const headerReport = checkKnowledgePublishV5(
+      buildChunkImage({
+        body: `source: ${variant}\nlocator: lines 1-1\n\nClean body.`,
+      }).bytes,
+      { license: 'Apache-2.0' }
+    );
+    assert.equal(headerReport.ok, false, variant);
+    assert.equal(
+      headerReport.findings.some((f) => f.code === 'home-path'),
+      true,
+      `expected home-path finding for ${variant}`
+    );
+    assert.equal(
+      headerReport.findings.some((f) => f.code === 'path'),
+      true,
+      `expected path finding for ${variant}`
+    );
+
+    const metaReport = checkKnowledgePublishV5(
+      buildChunkImage({
+        meta: {
+          scope: 'skills',
+          path: 'skills/guide/SKILL.md',
+          origin: variant,
+        },
+      }).bytes,
+      { license: 'Apache-2.0' }
+    );
+    assert.equal(metaReport.ok, false, `meta ${variant}`);
+    assert.equal(
+      metaReport.findings.some((f) => f.code === 'home-path'),
+      true,
+      `expected meta home-path finding for ${variant}`
+    );
+  }
+});
+
+test('checkKnowledgePublishV5 inspects multi-space, tab-delimited, and duplicate source citation headers', () => {
+  const multiSpace = checkKnowledgePublishV5(
+    buildChunkImage({
+      body: 'source:  /Users/alice/secret.md\nlocator: lines 1-1\n\nClean body.',
+    }).bytes,
+    { license: 'Apache-2.0' }
+  );
+  assert.equal(multiSpace.ok, false);
+  assert.equal(
+    multiSpace.findings.some((f) => f.code === 'home-path'),
+    true
+  );
+  assert.equal(
+    multiSpace.findings.some((f) => f.code === 'path'),
+    true
+  );
+
+  const tabSeparated = checkKnowledgePublishV5(
+    buildChunkImage({
+      body: 'source:\tada@example.com/secret.md\nlocator:\tlines 1-1\n\nClean body.',
+    }).bytes,
+    { license: 'Apache-2.0' }
+  );
+  assert.equal(tabSeparated.ok, false);
+  assert.equal(
+    tabSeparated.findings.some((f) => f.code === 'email'),
+    true
+  );
+
+  const duplicateSource = checkKnowledgePublishV5(
+    buildChunkImage({
+      body: 'source: skills/guide/SKILL.md\nsource: ../escape/secret.md\nlocator: lines 1-1\n\nClean body.',
+    }).bytes,
+    { license: 'Apache-2.0' }
+  );
+  assert.equal(duplicateSource.ok, false);
+  assert.equal(
+    duplicateSource.findings.some(
+      (f) => f.code === 'path' && f.path === '../escape/secret.md'
+    ),
+    true
+  );
 });
