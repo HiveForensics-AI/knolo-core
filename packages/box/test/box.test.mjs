@@ -1608,6 +1608,61 @@ test('tolerant init names the flag when two skill folders match', async () => {
   }
 });
 
+test('init preserves leading spaces in environment paths just like flags', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const skills = ' 日本 Skills';
+  const managed = ' Managed Skills';
+  const files = ' Public Notes';
+  for (const name of [skills, managed, files]) {
+    await mkdir(path.join(home, name));
+    await mkdir(path.join(home, name.trim()));
+  }
+  const init = async (file, args, overrides) => {
+    const result = spawnSync(
+      process.execPath,
+      [binPath, 'init', '--config', file, '--tolerant', ...args],
+      {
+        cwd: home,
+        env: {
+          HOME: home,
+          GROK_HOME: path.join(home, 'missing-grok'),
+          PATH: process.env.PATH,
+          ...overrides,
+        },
+        encoding: 'utf8',
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(await readFile(path.join(home, file), 'utf8')).scopes;
+  };
+  const flagged = await init(
+    'flags.json',
+    ['--skills', skills, '--managed-skills', managed, '--files', files],
+    {}
+  );
+  assert.deepEqual(flagged.skills.roots, [
+    await realpath(path.join(home, skills)),
+    await realpath(path.join(home, managed)),
+  ]);
+  assert.deepEqual(flagged.files.roots, [
+    await realpath(path.join(home, files)),
+  ]);
+  const fromEnv = await init('env.json', [], {
+    KNOLO_BOX_SKILLS: skills,
+    KNOLO_BOX_MANAGED_SKILLS: managed,
+    KNOLO_BOX_FILES: files,
+  });
+  assert.deepEqual(fromEnv, flagged);
+  const blank = await init('blank.json', [], {
+    KNOLO_BOX_SKILLS: '  ',
+    KNOLO_BOX_MANAGED_SKILLS: '\t',
+    KNOLO_BOX_FILES: '   ',
+  });
+  assert.deepEqual(blank.skills.roots, []);
+  assert.deepEqual(blank.files.roots, []);
+});
+
 test('an override skips detection for that role', async () => {
   const home = await tempHome();
   try {
