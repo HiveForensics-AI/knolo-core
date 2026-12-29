@@ -278,6 +278,43 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_get resumes after UTF-8 trimming and stops at an exact final page', async () => {
+  const text = 'abc中🙂123456';
+  const bytes = encoder.encode(text);
+  const { config, root, image } = await fixture({
+    maxExcerptBytes: 5,
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  try {
+    const pages = [];
+    let start = 0;
+    while (start !== null) {
+      const result = await call(client, 'knolo_get', {
+        imageId: 'support-policy',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        start,
+      });
+      assert.notEqual(result.isError, true);
+      const page = result.structuredContent;
+      assert.equal(page.start, start);
+      assert.ok(page.end > start && page.end <= bytes.length);
+      assert.ok(page.nextStart === null || page.nextStart === page.end);
+      pages.push(page);
+      start = page.nextStart;
+    }
+    assert.deepEqual(
+      pages.map((p) => p.nextStart),
+      [3, 6, 11, null]
+    );
+    assert.equal(pages.map((p) => p.content).join(''), text);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
