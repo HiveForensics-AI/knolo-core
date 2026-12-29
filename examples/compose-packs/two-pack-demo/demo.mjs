@@ -53,23 +53,57 @@ function safeIsArray(value) {
   }
 }
 
+function hasExoticObjectBrand(value) {
+  const probes = [
+    () => Date.prototype.getTime.call(value),
+    () => Map.prototype.has.call(value, undefined),
+    () => Set.prototype.has.call(value, undefined),
+    () => RegExp.prototype.exec.call(value, ''),
+  ];
+  for (const probe of probes) {
+    try {
+      probe();
+      return true;
+    } catch {
+      // Not this exotic built-in brand.
+    }
+  }
+  return false;
+}
+
 function assertReadableOptionsObject(value) {
   if (value === undefined) {
     return {};
   }
-  if (value === null || typeof value !== 'object' || safeIsArray(value)) {
+  if (value === null || typeof value !== 'object') {
     throw new TypeError('options must be a plain object when provided.');
   }
+  let proto;
   try {
-    Object.getPrototypeOf(value);
-  } catch {
+    if (Array.isArray(value)) {
+      throw new TypeError('options must be a plain object when provided.');
+    }
+    proto = Object.getPrototypeOf(value);
+  } catch (err) {
+    if (err instanceof TypeError && err.message.startsWith('options must be')) {
+      throw err;
+    }
     throw new TypeError('options object is not readable.');
+  }
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    hasExoticObjectBrand(value)
+  ) {
+    throw new TypeError('options must be a plain object when provided.');
   }
   return value;
 }
 
 function safeReadOption(obj, key) {
   try {
+    if (!Object.hasOwn(obj, key)) {
+      return undefined;
+    }
     return obj[key];
   } catch {
     throw new TypeError(`Cannot read option "${key}".`);
@@ -200,14 +234,7 @@ async function buildPackImage(spec, workDir) {
 
   const initRes = runNodeScript(
     knoloBoxBin,
-    [
-      'init',
-      '--config',
-      configPath,
-      '--skills',
-      spec.skillsDir,
-      '--tolerant',
-    ],
+    ['init', '--config', configPath, '--skills', spec.skillsDir, '--tolerant'],
     { env }
   );
   if (initRes.status !== 0) {
@@ -603,7 +630,8 @@ function formatTextSummary(summary) {
 
 const isMain =
   process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
   try {

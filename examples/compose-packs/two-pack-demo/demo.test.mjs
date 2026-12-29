@@ -154,11 +154,17 @@ test('compositionRoot is deterministic and independent of members.json paths', a
 });
 
 test('validates queryLimit (including rejecting -0) and handles revoked Proxy options fail-closed', async () => {
-  for (const invalid of [-0, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '5', null]) {
-    assert.throws(
-      () => validatePositiveInt(invalid, 'queryLimit'),
-      RangeError
-    );
+  for (const invalid of [
+    -0,
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '5',
+    null,
+  ]) {
+    assert.throws(() => validatePositiveInt(invalid, 'queryLimit'), RangeError);
     await assert.rejects(
       () => runTwoPackDemo({ queryLimit: invalid }),
       RangeError
@@ -167,15 +173,9 @@ test('validates queryLimit (including rejecting -0) and handles revoked Proxy op
 
   const { proxy: revoked, revoke } = Proxy.revocable({}, {});
   revoke();
-  await assert.rejects(
-    () => runTwoPackDemo(revoked),
-    TypeError
-  );
+  await assert.rejects(() => runTwoPackDemo(revoked), TypeError);
 
-  await assert.rejects(
-    () => runTwoPackDemo([]),
-    TypeError
-  );
+  await assert.rejects(() => runTwoPackDemo([]), TypeError);
 
   await assert.rejects(
     () => runTwoPackDemo({ queryTerm: 'refund" OR "' }),
@@ -205,6 +205,25 @@ test('README documents version pins, commands, and integrity disclaimer', async 
   assert.match(readme, /@knolo\/box@0\.1\.4/);
   assert.match(readme, /@knolo\/core@6\.2\.8/);
   assert.match(readme, /COMPOSITION_DIGEST_MISMATCH/);
-  assert.match(readme, /A receipt is an integrity check; it does not mean a claim is proven\./);
+  assert.match(
+    readme,
+    /A receipt is an integrity check; it does not mean a claim is proven\./
+  );
   assert.match(readme, /Apache-2\.0/);
+});
+
+test('rejects non-plain objects and inherited prototype options fail-closed', async () => {
+  await assert.rejects(() => runTwoPackDemo(new Date()), TypeError);
+  await assert.rejects(() => runTwoPackDemo(new Map()), TypeError);
+  await assert.rejects(
+    () => runTwoPackDemo(Object.create({ runTamperCheck: false })),
+    TypeError
+  );
+  const strippedDate = new Date();
+  Object.setPrototypeOf(strippedDate, null);
+  await assert.rejects(() => runTwoPackDemo(strippedDate), TypeError);
+
+  const nullProtoBadLimit = Object.create(null);
+  nullProtoBadLimit.queryLimit = -0;
+  await assert.rejects(() => runTwoPackDemo(nullProtoBadLimit), RangeError);
 });
