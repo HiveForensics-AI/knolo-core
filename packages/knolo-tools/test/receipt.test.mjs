@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fs, {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -106,34 +113,109 @@ function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
 }
 
+async function auditFixture(t, maxAuditRecords) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-audit-staging-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith('billing note and shipping note');
+  const imagePath = path.join(root, 'pack.knolo');
+  const policyPath = path.join(root, 'policy.json');
+  const auditDir = path.join(root, 'audit');
+  await writeFile(imagePath, image.bytes);
+  await writeFile(policyPath, JSON.stringify(policy));
+  const service = await KnoloOpenClawService.create({
+    auditDir,
+    maxAuditRecords,
+    mounts: [
+      {
+        id: 'skills',
+        path: imagePath,
+        sha256: sha256(image.bytes),
+        stateRoot: image.stateRoot,
+        policyPath,
+        agents: ['mcp'],
+        principal: 'box:reader',
+      },
+    ],
+  });
+  return { service, auditDir, image, caller: { agentId: 'mcp' } };
+}
+
+test('retention evicts older receipt when mtimeMs ties', async (t) => {
+  const { service, auditDir, image, caller } = await auditFixture(t, 2);
+  const first = await service.search({ query: 'billing' }, caller);
+  const older = first.receipts[0].receiptId;
+  const newer = await service.writeEvidenceReceipt({
+    imageId: 'skills',
+    byteSha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    caller,
+    tool: 'knolo_kar_verify',
+    graphSha256: null,
+    outcome: { ok: true },
+  });
+
+  // Node's utimes cannot reliably set two file times 100 ns apart.
+  const stat = fs.stat;
+  const mock = t.mock.method(fs, 'stat', async (file, options) => {
+    const info = await stat(file, options);
+    if (path.dirname(file) === auditDir) {
+      const tick = path.basename(file) === `${older}.json` ? 0n : 100n;
+      if (options?.bigint) info.mtimeNs = 1767225600000000000n + tick;
+      else info.mtimeMs = 1767225600000;
+    }
+    return info;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const last = await service.search({ query: 'shipping' }, caller);
+  const latest = last.receipts[0].receiptId;
+  assert.deepEqual((await readdir(auditDir)).sort(), [
+    `${newer.receiptId}.json`,
+    `${latest}.json`,
+  ]);
+  await assert.rejects(service.verifyReceipt(older), { code: 'NOT_FOUND' });
+  await service.verifyReceipt(latest);
+
+  // Both survivors now have the same mtimeNs, so er_ sorts before qr_.
+  const next = await service.search({ query: 'note' }, caller);
+  assert.deepEqual(
+    (await readdir(auditDir)).sort(),
+    [`${latest}.json`, `${next.receipts[0].receiptId}.json`].sort()
+  );
+});
+
+test('retention breaks exact timestamp ties by filename code units', async (t) => {
+  const { service, auditDir, caller } = await auditFixture(t, 2);
+  const first = 'qr_aa0000000000000000000000.json';
+  const second = 'qr_b00000000000000000000000.json';
+  await fs.mkdir(auditDir, { recursive: true });
+  for (const name of [second, first]) {
+    const file = path.join(auditDir, name);
+    await writeFile(file, '{}');
+    await fs.utimes(file, 1000, 1000);
+  }
+
+  // Danish sorts "aa" after "b", unlike code-unit order.
+  const compare = String.prototype.localeCompare;
+  t.mock.method(String.prototype, 'localeCompare', function (other, ...args) {
+    if (this === first || this === second)
+      return compare.call(this, other, 'da-DK');
+    return compare.call(this, other, ...args);
+  });
+  const { receipts } = await service.search({ query: 'billing' }, caller);
+  assert.deepEqual(
+    (await readdir(auditDir)).sort(),
+    [second, `${receipts[0].receiptId}.json`].sort()
+  );
+});
+
 for (const kind of ['query', 'evidence']) {
   for (const failure of ['snapshot rejection', 'rename failure']) {
     test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {
-      const root = await mkdtemp(
-        path.join(os.tmpdir(), 'knolo-audit-staging-')
-      );
-      t.after(() => rm(root, { recursive: true, force: true }));
-      const image = imageWith('billing note and shipping note');
-      const imagePath = path.join(root, 'pack.knolo');
-      const policyPath = path.join(root, 'policy.json');
-      const auditDir = path.join(root, 'audit');
-      await writeFile(imagePath, image.bytes);
-      await writeFile(policyPath, JSON.stringify(policy));
-      const service = await KnoloOpenClawService.create({
-        auditDir,
-        mounts: [
-          {
-            id: 'skills',
-            path: imagePath,
-            sha256: sha256(image.bytes),
-            stateRoot: image.stateRoot,
-            policyPath,
-            agents: ['mcp'],
-            principal: 'box:reader',
-          },
-        ],
-      });
-      const caller = { agentId: 'mcp' };
+      const { service, auditDir, image, caller } = await auditFixture(t);
       const first = await service.search({ query: 'billing' }, caller);
       const originalFiles = await readdir(auditDir);
       const originalBytes = await readFile(
