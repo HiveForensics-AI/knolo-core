@@ -359,6 +359,56 @@ fn decode_base64(value: &str) -> Vec<u8> {
     output
 }
 
+fn pack_bytes(meta: &[u8], lexicon: &[u8], postings: &[u32], blocks: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_section(&mut out, meta);
+    push_section(&mut out, lexicon);
+    out.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for posting in postings {
+        out.extend_from_slice(&posting.to_le_bytes());
+    }
+    push_section(&mut out, blocks);
+    out
+}
+
+#[test]
+fn mounts_block_text_with_braces_and_json_escapes() {
+    // JSON.stringify output for text `alpha } { "q"<newline>café` and heading `H }`.
+    let bytes = pack_bytes(
+        br#"{"version":3,"stats":{"docs":1,"blocks":1,"terms":1,"avgBlockLen":2}}"#,
+        br#"[["alpha",1]]"#,
+        &[1, 1, 1, 0, 0],
+        br#"[{"text":"alpha } { \"q\"\ncaf\u00e9","heading":"H }","docId":"d1","namespace":"ns","len":2}]"#,
+    );
+    let pack = mount_pack_from_bytes(&bytes).expect("valid pack should mount");
+    assert_eq!(pack.blocks, vec!["alpha } { \"q\"\ncafé".to_string()]);
+    assert_eq!(pack.headings[0].as_deref(), Some("H }"));
+    assert_eq!(pack.doc_ids[0].as_deref(), Some("d1"));
+    assert_eq!(pack.namespaces[0].as_deref(), Some("ns"));
+    assert_eq!(pack.block_token_lens, vec![2]);
+}
+
+#[test]
+fn mounts_legacy_string_blocks_with_json_escapes_and_empty_blocks() {
+    let bytes = pack_bytes(
+        br#"{"version":3,"stats":{"docs":1,"blocks":1,"terms":1,"avgBlockLen":2}}"#,
+        br#"[["alpha",1]]"#,
+        &[1, 1, 1, 0, 0],
+        br#"["alpha \"q\"\nbeta"]"#,
+    );
+    let pack = mount_pack_from_bytes(&bytes).expect("valid legacy pack should mount");
+    assert_eq!(pack.blocks, vec!["alpha \"q\"\nbeta".to_string()]);
+
+    let empty = pack_bytes(
+        br#"{"version":3,"stats":{"docs":0,"blocks":0,"terms":0,"avgBlockLen":0}}"#,
+        b"[]",
+        &[],
+        b"[]",
+    );
+    let pack = mount_pack_from_bytes(&empty).expect("empty blocks should mount");
+    assert!(pack.blocks.is_empty());
+}
+
 #[test]
 fn rejects_oversized_legacy_postings_count_before_allocation() {
     let meta = b"{\"version\":3,\"stats\":{\"docs\":0,\"blocks\":0,\"terms\":0,\"avgBlockLen\":0.0}}";

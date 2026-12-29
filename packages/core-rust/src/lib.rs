@@ -304,21 +304,26 @@ fn parse_lexicon(json: &str) -> Result<HashMap<String, u32>, KnoloError> {
 
 fn parse_blocks(json: &str) -> Result<ParsedBlocks, KnoloError> {
     let s = compact(json);
+    if s == "[]" {
+        return Ok(ParsedBlocks {
+            texts: Vec::new(),
+            headings: Vec::new(),
+            doc_ids: Vec::new(),
+            namespaces: Vec::new(),
+            lens: Vec::new(),
+        });
+    }
     if s.starts_with("[\"") {
         let mut texts = Vec::new();
-        let mut i = 2usize;
+        let mut i = 1usize;
         while i < s.len() {
-            if let Some(end) = s[i..].find('"') {
-                let piece = &s[i..i + end];
+            if s.as_bytes()[i] == b'"' {
+                let (piece, next) = scan_json_string(&s, i)
+                    .ok_or_else(|| KnoloError::InvalidPack("blocks string".into()))?;
                 texts.push(unescape(piece));
-                i += end + 1;
-                if let Some(next) = s[i..].find('"') {
-                    i += next + 1;
-                } else {
-                    break;
-                }
+                i = next;
             } else {
-                break;
+                i += 1;
             }
         }
         let lens = texts.iter().map(|t| tokenize(t).len()).collect::<Vec<_>>();
@@ -355,27 +360,62 @@ fn split_top_level_objects(s: &str) -> Result<Vec<String>, KnoloError> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut start = None;
+    let mut in_string = false;
+    let mut escaped = false;
     let chars: Vec<char> = s.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
-        if *ch == '{' {
-            if depth == 0 {
-                start = Some(i);
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *ch == '\\' {
+                escaped = true;
+            } else if *ch == '"' {
+                in_string = false;
             }
-            depth += 1;
-        } else if *ch == '}' {
-            depth -= 1;
-            if depth == 0 {
-                if let Some(st) = start {
-                    out.push(chars[st..=i].iter().collect());
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(i);
                 }
-                start = None;
+                depth += 1;
             }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(st) = start {
+                        out.push(chars[st..=i].iter().collect());
+                    }
+                    start = None;
+                }
+            }
+            _ => {}
         }
     }
-    if out.is_empty() {
+    if out.is_empty() || depth != 0 || in_string {
         return Err(KnoloError::InvalidPack("blocks objects".into()));
     }
     Ok(out)
+}
+
+/// Scan a JSON string starting at the opening quote at byte `start`.
+/// Returns the raw (still escaped) contents and the index past the closing quote.
+fn scan_json_string(s: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some((&s[start + 1..i], i + 1)),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn parse_string_or_null(obj: &str, key: &str) -> Option<String> {
@@ -388,9 +428,8 @@ fn parse_string_or_null(obj: &str, key: &str) -> Option<String> {
     if !tail.starts_with('"') {
         return None;
     }
-    let rest = &tail[1..];
-    let end = rest.find('"')?;
-    Some(unescape(&rest[..end]))
+    let (raw, _) = scan_json_string(tail, 0)?;
+    Some(unescape(raw))
 }
 
 fn parse_u32_field(json: &str, key: &str) -> Result<u32, KnoloError> {
@@ -485,7 +524,68 @@ fn compact(s: &str) -> String {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\\"", "\"")
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('/') => out.push('/'),
+            Some('b') => out.push('\u{0008}'),
+            Some('f') => out.push('\u{000c}'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let unit = read_hex4(&mut chars);
+                match unit {
+                    Some(unit @ 0xD800..=0xDBFF) => {
+                        // High surrogate: combine with a following \uDC00-\uDFFF.
+                        let mut rest = chars.clone();
+                        let low = if rest.next() == Some('\\') && rest.next() == Some('u') {
+                            read_hex4(&mut rest)
+                        } else {
+                            None
+                        };
+                        match low {
+                            Some(low @ 0xDC00..=0xDFFF) => {
+                                chars = rest;
+                                let point = 0x10000
+                                    + (((unit as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                out.push(char::from_u32(point).unwrap_or('\u{FFFD}'));
+                            }
+                            _ => out.push('\u{FFFD}'),
+                        }
+                    }
+                    Some(unit) => {
+                        out.push(char::from_u32(unit as u32).unwrap_or('\u{FFFD}'))
+                    }
+                    None => out.push('\u{FFFD}'),
+                }
+            }
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+fn read_hex4(chars: &mut std::str::Chars<'_>) -> Option<u16> {
+    let mut value: u16 = 0;
+    for _ in 0..4 {
+        value = value.checked_mul(16)?.checked_add(chars.next()?.to_digit(16)? as u16)?;
+    }
+    Some(value)
 }
 
 fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, KnoloError> {
