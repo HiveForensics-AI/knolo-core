@@ -108,8 +108,21 @@ export function registerKnoloTools(
       description: KNOLO_SEARCH_DESCRIPTION,
       inputSchema: z.object({
         query: z.string().min(1),
-        imageIds: z.array(z.string().min(1)).nullish(),
-        limit: z.number().int().min(1).nullish(),
+        imageIds: z
+          .array(z.string().min(1))
+          .nullish()
+          .describe(
+            'A nonempty list of unique image IDs. Omit or pass null to search all visible mounts.'
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .nullish()
+          .meta({
+            default: maxHits,
+            description: `If omitted or null, use the configured maxHits (${maxHits}). Larger values are lowered to this limit.`,
+          }),
       }),
       annotations: readOnly,
     },
