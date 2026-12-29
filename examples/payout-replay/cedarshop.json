@@ -1,0 +1,96 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "193ededc48ee6d63cc6f42479e4ff38e9d05b48c7ec5a43aac25e5f30faf9823",
+    "stateRoot": "sha256-92b9bf427e32eaa1c883b509287d5879ae6fcd42d19ac1d10970724c3d0400aa"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_0dace113cec14dbc86865dbd",
+    "createdAt": "2026-12-12T19:06:42.697Z",
+    "imageId": "files",
+    "byteSha256": "193ededc48ee6d63cc6f42479e4ff38e9d05b48c7ec5a43aac25e5f30faf9823",
+    "stateRoot": "sha256-92b9bf427e32eaa1c883b509287d5879ae6fcd42d19ac1d10970724c3d0400aa",
+    "query": "cedarshop",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 4,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-92b9bf427e32eaa1c883b509287d5879ae6fcd42d19ac1d10970724c3d0400aa",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 1,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "cedarshop",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-1672d76ceb31eab6923e4204f602879f48e0cb2cb43380d597f5d77e0e45854b",
+      "hits": [
+        {
+          "objectId": "sha256-0071f0fa341228832d2936c63a37a2eeec8dc352ae3318b0b9d2221c1ef53df0",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-06b78d77b12a118966a11e266c7cf6beac469b46f0f81c98feb02a8311b1f2df"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-92b9bf427e32eaa1c883b509287d5879ae6fcd42d19ac1d10970724c3d0400aa",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-1672d76ceb31eab6923e4204f602879f48e0cb2cb43380d597f5d77e0e45854b",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-0071f0fa341228832d2936c63a37a2eeec8dc352ae3318b0b9d2221c1ef53df0",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-85254c12813b1b30970a075ef1e823e7c3814a1d293100e76fcf70ee95d2cd69"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-0071f0fa341228832d2936c63a37a2eeec8dc352ae3318b0b9d2221c1ef53df0",
+        "start": 0,
+        "end": 1099
+      }
+    ]
+  }
+}
