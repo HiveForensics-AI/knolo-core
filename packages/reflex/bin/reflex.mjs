@@ -172,13 +172,76 @@ async function calibrate(args) {
 function normalizeInput(input) {
   return {
     ...input,
-    sources: (input.sources ?? []).map((source) => ({
+    sources: (input.sources ?? []).map((source, index) => ({
       ...source,
-      bytes: source.bytes
-        ? Uint8Array.from(Buffer.from(source.bytes, 'base64'))
-        : new TextEncoder().encode(source.text ?? ''),
+      bytes:
+        source.bytes === undefined ||
+        source.bytes === null ||
+        source.bytes === ''
+          ? encodeText(source.text, `sources[${index}].text`)
+          : decodeBytes(source.bytes, `sources[${index}].bytes`),
     })),
   };
+}
+
+// Buffer.from(value, 'base64') skips characters outside the alphabet, so plain
+// text or a corrupted string would build a pinned image from the wrong bytes.
+// A string must be base64 or base64url with correct padding (or none) that
+// encodes back to itself, which also rules out any other character. Only line
+// breaks, as in wrapped base64 output, are ignored: spaces would let a plain
+// sentence pass as base64. An array of byte values, an array-like object and
+// the JSON form of a Buffer, which Buffer.from accepted, still work.
+function decodeBytes(value, label) {
+  const values = byteValues(value);
+  if (values) return Uint8Array.from(values);
+  if (typeof value === 'string') {
+    const compact = value.replace(/\r?\n/g, '');
+    const unpadded = compact.replace(/=+$/, '');
+    const padding = compact.length - unpadded.length;
+    const paddingOk =
+      unpadded.length > 0 &&
+      (padding === 0 || padding === (4 - (unpadded.length % 4)) % 4);
+    for (const encoding of paddingOk ? ['base64', 'base64url'] : []) {
+      const bytes = Buffer.from(compact, encoding);
+      if (bytes.toString(encoding).replace(/=+$/, '') === unpadded) {
+        return Uint8Array.from(bytes);
+      }
+    }
+  }
+  throw new Error(
+    `${label} must be base64-encoded bytes or an array of byte values.`
+  );
+}
+
+// The byte values of an array, of an array-like object ({ length, 0, 1, ... })
+// or of the JSON form of a Buffer, or undefined. Like Buffer.from, an object
+// with a length is read as array-like before its type is looked at, so
+// { type: 'Buffer', data: [65], length: 1, 0: 66 } is still the byte 66. Unlike
+// Buffer.from, which stored the value modulo 256 and filled holes with 0,
+// every value must be an integer from 0 to 255.
+function byteValues(value) {
+  if (value === null || typeof value !== 'object') return undefined;
+  const { length } = value;
+  if (length !== undefined) {
+    if (!Number.isInteger(length) || length < 0) return undefined;
+    const values = [];
+    for (let index = 0; index < length; index += 1) {
+      const byte = value[index];
+      if (!Number.isInteger(byte) || byte < 0 || byte > 255) return undefined;
+      values.push(byte);
+    }
+    return values;
+  }
+  if (value.type === 'Buffer' && Array.isArray(value.data)) {
+    return byteValues(value.data);
+  }
+  return undefined;
+}
+
+function encodeText(value, label) {
+  if (value === undefined || value === null) return new Uint8Array();
+  if (typeof value !== 'string') throw new Error(`${label} must be a string.`);
+  return new TextEncoder().encode(value);
 }
 
 function parseSubcommandArgs(
