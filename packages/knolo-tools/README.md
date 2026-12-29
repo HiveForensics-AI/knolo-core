@@ -37,6 +37,10 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+Each `search` hit includes `nextStart`: the byte offset to pass to `get`
+when more bytes follow, or `null` at the end of the object. Older versions
+may omit it. The cursor does not grant read access or change the receipt.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

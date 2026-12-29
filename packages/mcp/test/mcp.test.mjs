@@ -278,6 +278,44 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('search marks complete hits and resumes a UTF-8 short page at its byte boundary', async () => {
+  const { config, root } = await fixture({
+    maxExcerptBytes: 6,
+    objects: ['alpha', 'alpha!', 'alpha€'].map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: { namespace: 'support' },
+    })),
+  });
+  const { client, service } = await connected(config);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'alpha' });
+    assert.notEqual(search.isError, true);
+    const { hits, receipts } = search.structuredContent;
+    assert.deepEqual(JSON.parse(textOf(search)).hits, hits);
+    assert.equal(hits.length, 3);
+    const complete = hits.filter((hit) => hit.nextStart === null);
+    assert.deepEqual(complete.map((hit) => hit.excerpt).sort(), [
+      'alpha',
+      'alpha!',
+    ]);
+    const hit = hits.find((item) => item.nextStart !== null);
+    assert.equal(hit.excerpt, 'alpha');
+    assert.equal(hit.nextStart, 5);
+    const next = await call(client, 'knolo_get', {
+      imageId: hit.imageId,
+      objectId: hit.objectId,
+      stateRoot: hit.stateRoot,
+      start: hit.nextStart,
+    });
+    assert.equal(next.structuredContent.content, '€');
+    await service.verifyReceipt(receipts[0].receiptId);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';

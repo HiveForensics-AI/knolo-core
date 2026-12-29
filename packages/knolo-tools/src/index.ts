@@ -173,6 +173,7 @@ export type KnoloSearchHit = {
   excerpt: string;
   start: number;
   end: number;
+  nextStart?: number | null;
   stateRoot: string;
   planRoot: string;
   resultRoot: string;
@@ -533,6 +534,7 @@ export class KnoloOpenClawService {
           excerpt: excerpt.text,
           start: excerpt.start,
           end: excerpt.end,
+          nextStart: excerpt.end < object.bytes.length ? excerpt.end : null,
           stateRoot: queryResult.stateRoot,
           planRoot: queryResult.planRoot,
           resultRoot: queryResult.resultRoot,
