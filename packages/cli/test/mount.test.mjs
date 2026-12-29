@@ -613,6 +613,108 @@ test('a missing pack reference runs add, and a failed add writes nothing', async
   }
 });
 
+test('a delayed mount add cannot undo a completed add or remove', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = imageWith(boxPolicy);
+  const files = await writeImage(cwd, image);
+  const config = ['--config', 'knolo-mcp.json'];
+  const flags = [
+    ...config,
+    '--policy',
+    files.policyPath,
+    '--audit-dir',
+    'audit',
+  ];
+  const options = { core, cwd, homeDir: home, print() {} };
+  const add = (id) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--id',
+        id,
+        ...flags,
+      ],
+      options
+    );
+  await add('base');
+  await add('retired');
+  const slow = ['add', 'city/trams@1.0.0', ...flags];
+  const pack = {
+    path: files.imagePath,
+    sha256: files.digest,
+    stateRoot: image.stateRoot,
+  };
+  await assert.rejects(
+    runMountCli(slow, {
+      ...options,
+      async addPack() {
+        await add('north');
+        await runMountCli(['remove', 'retired', ...config], options);
+        return pack;
+      },
+    }),
+    /config changed.*retry/i
+  );
+  const ids = async () =>
+    (await runMountCli(['list', ...config], options)).mounts
+      .map((m) => m.id)
+      .sort();
+  assert.deepEqual(await ids(), ['base', 'north']);
+  await runMountCli(slow, { ...options, addPack: () => pack });
+  assert.deepEqual(await ids(), ['base', 'north', 'trams']);
+});
+
+test('mount add and remove respect an active config writer and allow retry', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const files = await writeImage(cwd, imageWith(boxPolicy));
+  const config = 'knolo-mcp.json';
+  const options = { core, cwd, homeDir: home, print() {} };
+  const add = (id) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--policy',
+        files.policyPath,
+        '--id',
+        id,
+        '--config',
+        config,
+        '--audit-dir',
+        'audit',
+      ],
+      options
+    );
+  const remove = () =>
+    runMountCli(['remove', 'north', '--config', config], options);
+  await add('base');
+  await add('north');
+  const before = await readFile(path.join(cwd, config));
+  const lock = path.join(cwd, `.knolo-mount-${sha256(config)}.lock`);
+  await mkdir(lock);
+  await assert.rejects(add('south'), /config is locked.*retry/i);
+  await assert.rejects(remove(), /config is locked.*retry/i);
+  assert.deepEqual(await readFile(path.join(cwd, config)), before);
+  await rm(lock, { recursive: true });
+  await remove();
+  await add('south');
+  const report = await runMountCli(['list', '--config', config], options);
+  assert.deepEqual(
+    report.mounts.map((m) => m.id),
+    ['base', 'south']
+  );
+  await assert.rejects(access(lock), { code: 'ENOENT' });
+});
+
 test('list prints mounts and remove refuses the last one', async () => {
   const { cwd, home } = await layout();
   try {
