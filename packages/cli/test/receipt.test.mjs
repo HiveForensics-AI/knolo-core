@@ -465,6 +465,74 @@ test('export reads a policy and config saved with a UTF-8 byte order mark', asyn
   }
 });
 
+test('export checks the original query digest with and without redaction', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const file = path.join(cwd, 'audit', `${exportArgs[1]}.json`);
+    const original = JSON.parse(await readFile(file, 'utf8'));
+    const changed = { ...original, createdAt: '2026-12-10T01:23:45.000Z' };
+    await writeFile(file, JSON.stringify(changed));
+    const config = {
+      auditDir: path.join(cwd, 'audit'),
+      mounts: [{ id: 'skills', path: 'skills.v5', policyPath: 'policy.json' }],
+    };
+    await writeFile(path.join(cwd, 'config.json'), JSON.stringify(config));
+    for (const args of [
+      exportArgs,
+      [...exportArgs, '--redact'],
+      ['export', '--all', '--config', 'config.json', '--redact'],
+      ['export', '--all', ...exportArgs.slice(2)],
+    ]) {
+      await assert.rejects(
+        run([...args, '--out', 'out']),
+        /record digest mismatch.*Nothing was written/
+      );
+      await assert.rejects(access(path.join(cwd, 'out')), { code: 'ENOENT' });
+    }
+    original.caller.runId = 'another-run';
+    await writeFile(file, JSON.stringify(original));
+    await assert.rejects(run([...exportArgs, '--redact']), /record digest/);
+    delete original.recordDigest;
+    await writeFile(file, JSON.stringify(original));
+    await assert.rejects(run([...exportArgs, '--redact']), /record digest/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('redaction checks the original evidence outcome before dropping its digest', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const receipt = evidenceReceipt(imageWith());
+    const file = path.join(cwd, 'audit', `${receipt.receiptId}.json`);
+    const args = [
+      'export',
+      receipt.receiptId,
+      ...exportArgs.slice(2),
+      '--principal',
+      'box:reader',
+      '--redact',
+    ];
+    await writeFile(file, JSON.stringify(receipt));
+    const bundle = await run(args);
+    assert.deepEqual(bundle.receipt.outcome, receipt.outcome);
+    assert.equal(bundle.receipt.recordDigest, undefined);
+    receipt.outcome.ok = false;
+    await writeFile(file, JSON.stringify(receipt));
+    await assert.rejects(
+      run([...args, '--out', 'out.json']),
+      /record digest mismatch.*Nothing was written/
+    );
+    await assert.rejects(access(path.join(cwd, 'out.json')), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {
