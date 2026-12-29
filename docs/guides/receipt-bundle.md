@@ -33,6 +33,11 @@ knolo receipt export qr_0123456789abcdef01234567 \
 
 `--audit-dir` names the directory of `<receipt-id>.json` when you do not pass
 `--config`. `--policy` names the policy file when the config mount does not.
+Without a mounted image, export checks the selected policy against each query
+receipt's `authorization.policyRoot`. If the audit directory contains receipts
+from different policies, use `--config` with a policy for each mount or export
+one receipt at a time with its matching `--policy`.
+
 A query receipt uses `authorization.principal`. An evidence receipt has no
 authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
