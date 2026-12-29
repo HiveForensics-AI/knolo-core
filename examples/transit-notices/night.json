@@ -1,0 +1,104 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "6c1515d612c4c9b917bbe23793f365d9c7185f272f82f26b63e863c6dc92b91a",
+    "stateRoot": "sha256-edb7c027c740bec764eb64b3f71af8443a921abc084acd7e3fccab73c06335bc"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_258fbef78fd64317afff9129",
+    "createdAt": "2026-12-23T04:07:17.667Z",
+    "imageId": "files",
+    "byteSha256": "6c1515d612c4c9b917bbe23793f365d9c7185f272f82f26b63e863c6dc92b91a",
+    "stateRoot": "sha256-edb7c027c740bec764eb64b3f71af8443a921abc084acd7e3fccab73c06335bc",
+    "query": "Mercado nocturna este",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 15,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-edb7c027c740bec764eb64b3f71af8443a921abc084acd7e3fccab73c06335bc",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "mercado",
+              "phrase": false
+            },
+            {
+              "text": "nocturna",
+              "phrase": false
+            },
+            {
+              "text": "este",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-973361465aee58a08004c6c415e12ec22ae88ec53bb123d17e4aded162ea3117",
+      "hits": [
+        {
+          "objectId": "sha256-697027290926a56737b897c2154e636d0ae74421ee997ac542a9bb340e349fa0",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-f05ad92469216486a95b0d99484651e3c7f2fa8340a53c868171f47e5ea56b85"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-edb7c027c740bec764eb64b3f71af8443a921abc084acd7e3fccab73c06335bc",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-973361465aee58a08004c6c415e12ec22ae88ec53bb123d17e4aded162ea3117",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-697027290926a56737b897c2154e636d0ae74421ee997ac542a9bb340e349fa0",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-291771787cc8dbb69075140d53c8a602eec0a941f13216d8a5b69dedad979308"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-697027290926a56737b897c2154e636d0ae74421ee997ac542a9bb340e349fa0",
+        "start": 0,
+        "end": 466
+      }
+    ]
+  }
+}
