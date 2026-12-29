@@ -137,6 +137,44 @@ test('verifyReceipt rejects query text that names a different search', async () 
   }
 });
 
+test('relative mount paths stay with the loaded config across directory changes', async () => {
+  const original = process.cwd();
+  const { root, service } = await fixture();
+  try {
+    const [mount] = await service.verify('support', caller);
+    const config = {
+      auditDir: 'audit',
+      mounts: [
+        {
+          id: 'support',
+          path: 'support.v5',
+          policyPath: 'policy.json',
+          sha256: mount.byteSha256,
+          stateRoot: mount.stateRoot,
+          agents: [caller.agentId],
+          principal,
+        },
+      ],
+    };
+    process.chdir(root);
+    const opened = await KnoloOpenClawService.create(config);
+    await service.reload(config);
+    const { receiptId } = await searchAndRead(root, opened, 'refunds');
+    process.chdir(path.join(root, 'audit'));
+    for (const current of [opened, service]) {
+      await current.verifyReceipt(receiptId);
+      await current.reload();
+      const [checked] = await current.verify('support', caller);
+      assert.equal(checked.stateRoot, mount.stateRoot);
+    }
+    assert.equal(config.mounts[0].path, 'support.v5');
+    assert.equal(config.mounts[0].policyPath, 'policy.json');
+  } finally {
+    process.chdir(original);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects a match the replayed result does not imply', async () => {
   const { root, service } = await fixture();
   try {
