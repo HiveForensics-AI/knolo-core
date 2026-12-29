@@ -609,6 +609,23 @@ test('hub search maps filters and renders compact pack rows', async () => {
   assert.match(printed[0], /Customer support policy/);
 });
 
+test('hub search truncates table cells without splitting surrogate pairs', async () => {
+  const { renderSearchTable } = await import('../bin/registry/commands.mjs');
+  const letter = '\u{20000}';
+  const prefix = 'x'.repeat(70);
+  const [header, split, intact, exact, ascii] = renderSearchTable([
+    { id: 'a'.repeat(22) + letter + 'z', description: prefix + letter + 'z' },
+    { id: 'guide', description: 'x'.repeat(69) + letter + 'yz' },
+    { id: 'guide', description: prefix + letter },
+    { id: 'guide', description: 'x'.repeat(73) },
+  ]).split('\n');
+  assert.ok(split.startsWith('a'.repeat(22) + '… '));
+  assert.equal(split.slice(header.indexOf('DESCRIPTION')), prefix + '…');
+  assert.ok(intact.endsWith('x'.repeat(69) + letter + '…'));
+  assert.ok(exact.endsWith(prefix + letter));
+  assert.ok(ascii.endsWith('x'.repeat(71) + '…'));
+});
+
 test('hub search json mode preserves the response object', async () => {
   const { runHubSearch } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
