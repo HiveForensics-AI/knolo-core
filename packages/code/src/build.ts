@@ -7,6 +7,7 @@ import {
   packDigest,
   type Pack,
 } from '@knolo/core';
+import { CUDA_CHUNKER, isCudaSource } from './cuda.js';
 import { CodeImageError } from './errors.js';
 import {
   PYTHON_CHUNKER,
@@ -46,12 +47,16 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     })),
     { format: 4, graph: { enabled: false } }
   );
+  const chunkers = [PYTHON_CHUNKER, typescriptChunkerId()];
+  if (chunks.some((chunk) => isCudaSource(chunk.path))) {
+    chunkers.push(CUDA_CHUNKER);
+  }
   const pin: CodePin = {
     version: 1,
     fileSha256: sha256(bytes),
     packDigest: packDigest(mountBytes(bytes)),
     docs: chunks.length,
-    chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
+    chunkers: chunkers.sort(),
   };
   const directory = path.join(resolved, '.knolo');
   await mkdir(directory, { recursive: true });
