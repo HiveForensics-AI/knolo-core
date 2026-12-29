@@ -55,6 +55,7 @@ export const KNOLO_SEARCH_STOPWORDS = [
   'can',
   'could',
   'do',
+  'does',
   'during',
   'for',
   'from',
