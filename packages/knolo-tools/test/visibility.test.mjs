@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -201,6 +201,65 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('search receipt summaries count hits separately for each image, including misses', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-counts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const auditDir = path.join(root, 'audit');
+  const policyPath = path.join(root, 'policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  const mounts = [];
+  for (const [id, texts] of [
+    ['public-guides', ['Setup runbook', 'Update runbook']],
+    ['public-examples', ['Example runbook']],
+    ['public-news', ['Release notes']],
+  ]) {
+    const image = createKnowledgeImageV5({
+      actor: 'visibility-test',
+      policy,
+      objects: texts.map((text, index) => ({
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(text),
+        meta: { scope: 'public', path: `${id}/${index}.md` },
+      })),
+    });
+    const imagePath = path.join(root, `${id}.v5`);
+    await writeFile(imagePath, image.bytes);
+    mounts.push({
+      id,
+      path: imagePath,
+      sha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+      policyPath,
+      agents: ['reader'],
+      principal: 'box:reader',
+    });
+  }
+  const service = await KnoloOpenClawService.create({ auditDir, mounts });
+  const { hits, receipts } = await service.search(
+    { query: 'runbook', limit: 2 },
+    { agentId: 'reader' }
+  );
+  assert.deepEqual(
+    receipts.map(({ imageId, hitCount }) => [imageId, hitCount]),
+    [
+      ['public-guides', 2],
+      ['public-examples', 1],
+      ['public-news', 0],
+    ]
+  );
+  for (const { imageId, hitCount, receiptId } of receipts) {
+    assert.equal(
+      hitCount,
+      hits.filter((hit) => hit.imageId === imageId).length
+    );
+    const file = path.join(auditDir, `${receiptId}.json`);
+    const stored = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(stored.imageId, imageId);
+    assert.equal(stored.hitCount, hitCount);
+    await service.verifyReceipt(receiptId);
   }
 });
 
