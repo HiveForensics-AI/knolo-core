@@ -13,7 +13,10 @@ management snapshot, not a mutation interface.
 
 The CLI also exposes opt-in VQF-1 physical transcodes for V5 images. `v5
 compress` supports the `fast`, `balanced`, and `max` profiles, while `v5
-decompress` restores ordinary required segments. VQF preserves logical roots;
+decompress` restores ordinary required segments and preserves an existing
+embedded index. It rejects `--mode`, `--attach-index`, and `--index` before
+writing output. Use `v5 compress --attach-index` to request an index.
+VQF preserves logical roots;
 the format is still draft and compressed object/event images require a VQF-aware
 reader.
 
