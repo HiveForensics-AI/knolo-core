@@ -90,7 +90,7 @@ export class VqfByteWriter {
 
   writeUVarint(value: number | bigint): void {
     if (typeof value === 'number') {
-      if (!Number.isSafeInteger(value) || value < 0) {
+      if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
         throw new RangeError('VQF integer must be an unsigned safe integer.');
       }
       if (value < 0x80) {

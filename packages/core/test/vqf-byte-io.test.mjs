@@ -149,3 +149,17 @@ test('VQF readUVarintNumber preserves exact bounds and canonicality across 1-to-
   assert.throws(() => nonCanonical.readUVarintNumber(), /Non-canonical/);
   assert.equal(nonCanonical.offset, 0);
 });
+
+test('VQF varint fast paths reject negative zero like the shared varint helpers', () => {
+  const writer = new VqfByteWriter();
+  assert.throws(() => writer.writeUVarint(-0), /unsigned safe integer/);
+  assert.equal(writer.length, 0);
+  for (const bytes of [Uint8Array.of(0), Uint8Array.of(0x80, 1)]) {
+    const reader = new VqfByteReader(bytes);
+    assert.throws(
+      () => reader.readUVarintNumber(-0),
+      /Invalid VQF numeric bound/
+    );
+    assert.equal(reader.offset, 0);
+  }
+});

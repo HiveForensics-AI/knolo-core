@@ -13,6 +13,12 @@ export function checkBufferLimit(maxBytes: number): void {
   }
 }
 
+function checkNumericBound(maximum: number): void {
+  if (!Number.isSafeInteger(maximum) || maximum < 0 || Object.is(maximum, -0)) {
+    throw new RangeError('Invalid VQF numeric bound.');
+  }
+}
+
 /**
  * Bounded sequential reader. Input is borrowed and must remain unchanged while
  * reading. Returned byte ranges are copies. Failed reads never move the cursor.
@@ -96,9 +102,7 @@ export class VqfByteReader {
     if (start >= bytes.length) throw new Error('Truncated VQF varint.');
     const first = bytes[start];
     if (first < 0x80) {
-      if (!Number.isSafeInteger(maximum) || maximum < 0) {
-        throw new RangeError('Invalid VQF numeric bound.');
-      }
+      checkNumericBound(maximum);
       if (first > maximum) {
         throw new RangeError('VQF integer exceeds the numeric bound.');
       }
@@ -114,9 +118,7 @@ export class VqfByteReader {
       value += (byte & 0x7f) * multiplier;
       if (byte < 0x80) {
         if (byte === 0) throw new Error('Non-canonical VQF varint.');
-        if (!Number.isSafeInteger(maximum) || maximum < 0) {
-          throw new RangeError('Invalid VQF numeric bound.');
-        }
+        checkNumericBound(maximum);
         if (value > maximum) {
           throw new RangeError('VQF integer exceeds the numeric bound.');
         }
