@@ -25,6 +25,26 @@ import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 
 export type { KnoloMastraConfig };
 
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i += 1)
+        if (Object.hasOwn(cur, i)) stack.push(cur[i]);
+    } else if (Object.hasOwn(cur, '__proto__')) {
+      return true;
+    } else {
+      for (const k of Object.keys(cur))
+        stack.push((cur as Record<string, unknown>)[k]);
+    }
+  }
+  return false;
+}
+
 // Zod's z.record() silently skips own "__proto__" keys when building its output
 // object, which would hide tampered fields from KITE, KAR, and Cortex checks.
 const jsonObject = z.preprocess(
@@ -33,7 +53,7 @@ const jsonObject = z.preprocess(
       typeof value === 'object' &&
       value !== null &&
       !Array.isArray(value) &&
-      Object.prototype.hasOwnProperty.call(value, '__proto__')
+      hasOwnProtoKey(value)
     ) {
       context.addIssue({
         code: 'custom',
@@ -268,6 +288,11 @@ function knoloToolSet(
             message: 'Provide exactly one of result or dossier.',
           });
         }
+        if (hasOwnProtoKey(value.dossier))
+          context.addIssue({
+            code: 'custom',
+            message: 'JSON objects must not contain an own __proto__ property.',
+          });
       }),
     execute: async ({ mountId, proposition, plan, result, dossier }) =>
       run(() =>
