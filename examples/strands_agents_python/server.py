@@ -41,7 +41,7 @@ def server_args() -> list[str]:
 
 def knolo_client(config: Path | None = None) -> MCPClient:
     resolved = mcp_config_path() if config is None else config
-    if resolved is None:
+    if resolved is None or not resolved.is_absolute():
         raise ValueError(
             "Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path."
         )

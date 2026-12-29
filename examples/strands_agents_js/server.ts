@@ -35,7 +35,7 @@ function serverArgs(): string[] {
 
 export function knoloClient(config?: string): McpClient {
   const resolved = config ?? mcpConfigPath();
-  if (resolved === undefined) {
+  if (!resolved || !path.isAbsolute(resolved)) {
     throw new Error('Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.');
   }
   return new McpClient({

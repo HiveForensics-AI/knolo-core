@@ -197,6 +197,7 @@ jobs:
           export KNOLO_MCP_CONFIG="$config"
           export KNOLO_MCP_COMMAND=node
           export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
+          npm test --prefix examples/strands_agents_js
           node --experimental-strip-types examples/strands_agents_js/smoke.ts
 
   strands-agents-python-smoke:
@@ -225,6 +226,7 @@ jobs:
           export KNOLO_MCP_CONFIG="$config"
           export KNOLO_MCP_COMMAND=node
           export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
+          python -m unittest discover -s examples/strands_agents_python
           python examples/strands_agents_python/smoke.py
 
   pydantic-ai-smoke:

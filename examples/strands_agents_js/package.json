@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "node --experimental-strip-types smoke.ts"
+    "smoke": "node --experimental-strip-types smoke.ts",
+    "test": "node --experimental-strip-types --test server.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.6.0",
