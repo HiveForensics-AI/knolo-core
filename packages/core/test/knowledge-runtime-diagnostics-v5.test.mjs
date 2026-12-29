@@ -3,14 +3,20 @@ import test from 'node:test';
 import {
   KnowledgeSyncReplayCacheV1,
   appendKnowledgeQueryHistoryV5,
+  compressKnowledgeImageV5,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
   createKnowledgeQueryIndexV5,
   createKnowledgeRunV1,
   inspectKnowledgeRuntimeV5,
+  mountKnowledgeImageV5,
   queryKnowledgeImageV5,
   verifyKnowledgeRuntimeDiagnosticsV5,
 } from '../dist/index.js';
+import {
+  KNOWLEDGE_IMAGE_V5_HEADER_SIZE,
+  KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE,
+} from '../dist/knowledge_image_v5.js';
 
 function fixture() {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'source', bytes: new TextEncoder().encode('diagnostics'), meta: { owner: 'ops' } }] });
@@ -34,6 +40,46 @@ test('V5 runtime diagnostics is deterministic and verifies supplied artifacts', 
   assert.equal(first.run.status, 'pending');
   assert.equal(first.replay.entryCount, 1);
   verifyKnowledgeRuntimeDiagnosticsV5(input, first);
+});
+
+test('V5 runtime diagnostics reads the active slot without decoding the image twice', (t) => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'source',
+        bytes: new TextEncoder().encode('public sample '.repeat(128)),
+        meta: { label: 'diagnostics probe' },
+      },
+    ],
+  });
+  const second = compressKnowledgeImageV5(image.bytes).bytes.slice();
+  assert.ok(second.length < image.bytes.length);
+  // Leave only slot B intact so a hard-coded default cannot pass.
+  const a = KNOWLEDGE_IMAGE_V5_HEADER_SIZE;
+  const b = a + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE;
+  second.copyWithin(b, a, b);
+  second.fill(0, a, b);
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  for (const [bytes, slot] of [
+    [image.bytes, 'A'],
+    [second, 'B'],
+  ]) {
+    const mounted = mountKnowledgeImageV5(bytes);
+    assert.equal(mounted.activeSuperblock, slot);
+    for (const input of [bytes, mounted]) {
+      decode.mock.resetCalls();
+      const report = inspectKnowledgeRuntimeV5({ image: input });
+      assert.equal(report.image.activeSuperblock, slot);
+      assert.equal(report.image.stateRoot, image.stateRoot);
+      assert.equal(report.image.objectCount, image.objects.length);
+      assert.equal(
+        decode.mock.calls.filter((call) => call.result === 'diagnostics probe')
+          .length,
+        1
+      );
+      verifyKnowledgeRuntimeDiagnosticsV5({ image: bytes }, report);
+    }
+  }
 });
 
 test('V5 runtime diagnostics rejects stale artifacts and tampered reports', () => {

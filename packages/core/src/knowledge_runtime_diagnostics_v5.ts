@@ -1,5 +1,4 @@
 import {
-  inspectKnowledgeImageV5,
   mountKnowledgeImageV5,
   canonicalCbor,
   digestDomain,
@@ -163,7 +162,6 @@ export function inspectKnowledgeRuntimeV5(
   const rawReplayState = ownProp(input, 'replayState');
 
   const image = resolveVerifiedImage(rawImage);
-  const imageInspection = inspectKnowledgeImageV5(image.bytes);
   const diagnostics: Omit<KnowledgeRuntimeDiagnosticsV1, 'diagnosticsRoot'> = {
     version: 1,
     valid: true,
@@ -174,7 +172,7 @@ export function inspectKnowledgeRuntimeV5(
       objectCount: image.objects.length,
       eventCount: image.events.length,
       segmentCount: image.segments.length,
-      activeSuperblock: imageInspection.activeSuperblock,
+      activeSuperblock: image.activeSuperblock,
     },
   };
   if (rawQueryIndex !== undefined) {
