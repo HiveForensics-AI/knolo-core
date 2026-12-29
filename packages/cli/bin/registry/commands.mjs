@@ -1372,10 +1372,18 @@ async function validateKnowledgeImage(core, bytes) {
   throw new Error('not a Knowledge Image');
 }
 
+function installSidecarPath(targetPath, kind) {
+  const suffix = `.${kind}-${process.pid}-${randomUUID()}`;
+  // Keep the destination name for recovery when it fits in a 255-byte component.
+  if (Buffer.byteLength(path.basename(targetPath) + suffix) <= 255)
+    return targetPath + suffix;
+  return path.join(path.dirname(targetPath), `.knolo-add${suffix}`);
+}
+
 async function stageArtifactCopy(sourcePath, outputPath, cwd) {
   const targetPath = path.resolve(cwd, outputPath);
   await mkdir(path.dirname(targetPath), { recursive: true });
-  const tempPath = `${targetPath}.tmp-${process.pid}-${randomUUID()}`;
+  const tempPath = installSidecarPath(targetPath, 'tmp');
   try {
     await copyFile(sourcePath, tempPath);
     await chmod(tempPath, 0o644);
@@ -1394,7 +1402,7 @@ async function commitStagedFiles(entries) {
     targets.add(entry.targetPath);
     return {
       ...entry,
-      backupPath: `${entry.targetPath}.backup-${process.pid}-${randomUUID()}`,
+      backupPath: installSidecarPath(entry.targetPath, 'backup'),
       hadOriginal: false,
       committed: false,
     };
