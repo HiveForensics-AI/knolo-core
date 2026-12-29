@@ -268,7 +268,7 @@ async function publishSkill(packArg, flags) {
     );
   }
   if (flags.hub) {
-    if (flags.registry) {
+    if (flags.registry !== undefined) {
       throw new Error(
         'SKILL_HUB: --hub is a local directory. Use --registry for the Knolo hub.'
       );
@@ -332,7 +332,7 @@ export async function installSkill(nameArg, flags) {
   const destRoot = path.resolve(
     flags.dir ?? path.join(home, '.knolo', 'skills')
   );
-  if (flags.hub && flags.registry) {
+  if (flags.hub && flags.registry !== undefined) {
     throw new Error(
       'SKILL_HUB: --hub is a local directory. Use --registry for the Knolo hub.'
     );
@@ -966,7 +966,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 function resolveSkillRegistry(requested, stored) {
   const storedUrl = normalizeRegistryUrl(stored);
-  if (!requested) return storedUrl;
+  if (requested === undefined) return storedUrl;
   const requestedUrl = normalizeRegistryUrl(requested);
   if (requestedUrl !== storedUrl) {
     throw new Error(

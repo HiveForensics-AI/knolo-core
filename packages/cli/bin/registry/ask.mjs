@@ -112,13 +112,15 @@ export function parseAskArgs(args) {
 }
 
 function modelName(flags, env) {
-  const name = flags.model || env.KNOLO_MODEL;
+  const name = flags.model !== undefined ? flags.model : env.KNOLO_MODEL;
   return typeof name === 'string' && name.trim() ? name.trim() : '';
 }
 
 function modelBase(flags, env) {
   return normalizeModelBaseUrl(
-    flags['base-url'] || env.KNOLO_MODEL_BASE_URL || DEFAULT_MODEL_BASE_URL
+    flags['base-url'] !== undefined
+      ? flags['base-url']
+      : env.KNOLO_MODEL_BASE_URL || DEFAULT_MODEL_BASE_URL
   );
 }
 
@@ -236,6 +238,8 @@ export async function runHubAsk(
       'Set --model or KNOLO_MODEL. Use --evidence to print Hub excerpts without a model.'
     );
   }
+  if (flags['base-url'] !== undefined) normalizeModelBaseUrl(flags['base-url']);
+  const baseUrl = flags.evidence ? undefined : modelBase(flags, env);
 
   const registry = resolveRegistryUrl({ value: flags.hub, env });
   const url = registryApiUrl(registry, ['knowledge', 'query']);
@@ -269,7 +273,6 @@ export async function runHubAsk(
     return { exitCode: 0, registry, hits, skills, calls: 1 };
   }
 
-  const baseUrl = modelBase(flags, env);
   const endpoint = chatCompletionsUrl(baseUrl);
   const apiKey = typeof env.KNOLO_MODEL_API_KEY === 'string' ? env.KNOLO_MODEL_API_KEY.trim() : '';
   const modelHeaders = { 'content-type': 'application/json' };

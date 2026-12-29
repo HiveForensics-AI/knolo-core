@@ -21,8 +21,8 @@ function isPlainRecord(value) {
 }
 
 export function resolveRegistryUrl({ value, env = process.env } = {}) {
-  const hasValue = value !== undefined && value !== null && value !== '';
-  const configured = hasValue ? value : ownString(env, 'KNOLO_HUB_URL');
+  if (value !== undefined) return normalizeRegistryUrl(value);
+  const configured = ownString(env, 'KNOLO_HUB_URL');
   if (configured !== undefined && configured !== null && configured !== '') {
     return normalizeRegistryUrl(configured);
   }
