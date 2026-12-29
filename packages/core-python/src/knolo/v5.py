@@ -5,7 +5,9 @@ import math
 import os
 import struct
 from collections import Counter
+from collections.abc import Iterator
 from functools import cmp_to_key
+from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
@@ -78,41 +80,53 @@ def query_knowledge_image_v5(
     if not terms:
         return []
 
-    documents: list[tuple[KnowledgeObjectV5, str, Counter[str]]] = []
+    # BM25 statistics include every nonempty document of the requested kind.
+    # Keep only the matching terms and lengths for the scoring pass.
+    wanted = set(terms)
+    doc_count = total_length = 0
+    document_frequency: Counter[str] = Counter()
+    matches: list[tuple[KnowledgeObjectV5, int, Counter[str]]] = []
     for obj in mounted.objects:
         if kind is not None and obj.kind != kind:
             continue
-        text = obj.bytes.decode("utf-8", errors="replace")
-        counts = Counter(tokenize(text))
+        tokens = tokenize(obj.bytes.decode("utf-8", errors="replace"))
+        if not tokens:
+            continue
+        doc_count += 1
+        total_length += len(tokens)
+        counts = Counter(token for token in tokens if token in wanted)
         if counts:
-            documents.append((obj, text, counts))
-    if not documents:
+            document_frequency.update(counts.keys())
+            matches.append((obj, len(tokens), counts))
+    if not matches:
         return []
 
-    doc_count = len(documents)
-    average_length = max(sum(sum(counts.values()) for _, _, counts in documents) / doc_count, 1.0)
-    document_frequency = Counter(
-        term for _, _, counts in documents for term in set(counts) if term in terms
-    )
-    hits: list[KnowledgeHitV5] = []
-    for obj, text, counts in documents:
-        length = max(sum(counts.values()), 1)
-        score = 0.0
-        for term in terms:
-            term_frequency = counts.get(term, 0)
-            if not term_frequency:
-                continue
-            df = document_frequency[term]
-            idf = math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
-            k1 = 1.5
-            b = 0.75
-            score += idf * (term_frequency * (k1 + 1.0)) / (
-                term_frequency + k1 * (1.0 - b + b * (length / average_length))
-            )
-        if score > 0 and score >= float(min_score):
-            hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, dict(obj.meta)))
-    hits.sort(key=lambda hit: (-hit.score, hit.object_id.encode("utf-8")))
-    return hits[:top_k]
+    average_length = total_length / doc_count
+    idf = {
+        term: math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
+        for term, df in document_frequency.items()
+    }
+
+    def scored() -> Iterator[tuple[float, KnowledgeObjectV5]]:
+        k1 = 1.5
+        b = 0.75
+        for obj, length, counts in matches:
+            score = 0.0
+            norm = k1 * (1.0 - b + b * (length / average_length))
+            # Preserve query order and repeated terms, including rounding.
+            for term in terms:
+                frequency = counts.get(term, 0)
+                if frequency:
+                    score += idf[term] * (frequency * (k1 + 1.0)) / (frequency + norm)
+            if score > 0 and score >= float(min_score):
+                yield score, obj
+
+    # Decode the selected payloads again instead of retaining all decoded text.
+    best = nsmallest(top_k, scored(), key=lambda pair: (-pair[0], pair[1].id.encode("utf-8")))
+    return [
+        KnowledgeHitV5(obj.id, obj.kind, score, obj.bytes.decode("utf-8", errors="replace"), dict(obj.meta))
+        for score, obj in best
+    ]
 
 
 def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
