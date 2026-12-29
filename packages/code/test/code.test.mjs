@@ -218,6 +218,68 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('Python examples in docstrings preserve method scope and ranges', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Exporter:',
+    '    """Example input:',
+    'def example_only():',
+    '    pass',
+    '"""',
+    '    def export(self):',
+    "        return '''data",
+    'class Sample:',
+    "'''",
+    '',
+    'def main():',
+    '    return Exporter().export()',
+  ];
+  await writeFile(path.join(dir, 'exporter.py'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map(({ kind, name, start, end }) => [kind, name, start, end]),
+    [
+      ['class', 'Exporter', 1, 9],
+      ['method', 'export', 6, 9],
+      ['function', 'main', 11, 12],
+    ]
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'export',
+    type: 'method',
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.text),
+    [lines.slice(5, 9).join('\n').trim()]
+  );
+});
+
+test('Python scanner respects comments, escapes and decorator boundaries', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    '# Example: """',
+    "quotes = \"# '''\"",
+    'message = "first line\\',
+    'def continued():"',
+    'template = r"""prefix \\"""',
+    'async def example_only():',
+    '    pass',
+    '@example"""',
+    '@real',
+    'async def run():',
+    '    return "ok"',
+  ];
+  await writeFile(path.join(dir, 'template.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.equal(structure.text, 'file template.py\n@real\nasync def run():\n');
+});
+
 test('python files indented with tabs keep their bodies', async () => {
   const dir = await mkdirTemp();
   await writeFile(
