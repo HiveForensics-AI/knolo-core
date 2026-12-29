@@ -1045,6 +1045,103 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+for (const [source, ending, oldLocator] of [
+  ['tram.md', '\n', 'lines 1-3'],
+  ['tram.txt', '\r\n\r\n', 'lines 1-4'],
+  ['knowledge.v5', '\n', 'lines 1-3'],
+]) {
+  test(`terminal newlines refresh a legacy ${source} citation once`, async (t) => {
+    const home = await tempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const config = defaultBoxConfig({}, home);
+    const bundled = source === 'knowledge.v5';
+    const scope = bundled ? 'skills' : 'files';
+    const folder = bundled ? 'skills/transit' : 'docs';
+    const dir = path.join(config.grokHome, folder);
+    await mkdir(dir, { recursive: true });
+    const label = `${folder}/${source}`;
+    const policy = box.boxPolicy();
+    const text = `# Alpha\nneedle${ending}`;
+    const digest = createHash('sha256');
+    let bytes = Buffer.from(text);
+    if (bundled) {
+      await writeFile(path.join(dir, 'SKILL.md'), '');
+      await writeFile(path.join(dir, 'policy.json'), JSON.stringify(policy));
+      digest.update(`${folder}/SKILL.md\0\0`);
+      bytes = createKnowledgeImageV5({
+        actor: 'tram-guide',
+        policy,
+        objects: [{ kind: 'chunk', bytes, meta: { path: 'tram.md' } }],
+      }).bytes;
+    } else {
+      config.scopes.files.roots = [dir];
+    }
+    await writeFile(path.join(dir, source), bytes);
+    digest.update(`${label}\0`).update(bytes).update('\0');
+    const legacy = createKnowledgeImageV5({
+      actor: 'knolo-box',
+      policy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from(
+            `source: ${label}\nlocator: ${oldLocator}\n\n# Alpha\nneedle`
+          ),
+          meta: { scope, path: label, locator: oldLocator },
+        },
+      ],
+    });
+    const pin = {
+      sha256: createHash('sha256').update(legacy.bytes).digest('hex'),
+      stateRoot: legacy.stateRoot,
+      sourceDigest: digest.digest('hex'),
+      builtAt: '2026-12-01T00:00:00.000Z',
+    };
+    await mkdir(config.output, { recursive: true });
+    const file = path.join(config.output, `${scope}.v5`);
+    await writeFile(file, legacy.bytes);
+    await writeFile(
+      path.join(config.output, 'pins.json'),
+      JSON.stringify({ version: 1, scopes: { [scope]: pin }, skipped: [] })
+    );
+    const old = await box.verifyBox(config, { strict: true });
+    assert.equal(old.scopes[0].pinMatches, true);
+    assert.equal(old.scopes[0].stale, true);
+    assert.equal(old.ok, false);
+    const rebuilt = await buildBox(config, new Date('2026-12-02T00:00:00Z'));
+    assert.notEqual(rebuilt.scopes[scope].stateRoot, legacy.stateRoot);
+    const image = await readFile(file);
+    assert.equal(
+      mountKnowledgeImageV5(image).objects[0].meta.locator,
+      'lines 1-2'
+    );
+    assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+    const again = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+    assert.deepEqual(again.scopes[scope], rebuilt.scopes[scope]);
+    const output = path.join(home, 'fresh');
+    await buildBox({ ...config, output });
+    assert.deepEqual(await readFile(path.join(output, `${scope}.v5`)), image);
+  });
+}
+
+test('a full citation window and blank files keep their source digest', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  const docs = path.join(config.grokHome, 'docs');
+  await mkdir(docs, { recursive: true });
+  config.scopes.files.roots = [docs];
+  const text = 'stop\n'.repeat(80) + '\n';
+  await writeFile(path.join(docs, 'tram.md'), text);
+  await writeFile(path.join(docs, 'blank.txt'), ' \t\n');
+  const pins = await buildBox(config);
+  const expected = createHash('sha256')
+    .update(`docs/blank.txt\0 \t\n\0docs/tram.md\0${text}\0`)
+    .digest('hex');
+  assert.equal(pins.scopes.files.sourceDigest, expected);
+  assert.match(await indexedText(config.output), /locator: lines 1-80\n/);
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -1066,7 +1163,7 @@ test('strict verification survives a locale change but still detects source edit
   for (const name of ['README.md', 'changelog.md', 'guide.md']) {
     const text = `Contents of ${name}\n`;
     await writeFile(path.join(docs, name), text);
-    expected.update(`docs/${name}\0${text}\0`);
+    expected.update(`docs/${name}\0${text}\0box:trim-trailing-lines-v1\0`);
   }
   function run(locale, ...args) {
     return spawnSync(
