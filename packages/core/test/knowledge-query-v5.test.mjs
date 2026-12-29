@@ -195,6 +195,20 @@ test('V5 executable plans reject empty searches', () => {
   );
 });
 
+test('V5 executable plans reject blank searches', () => {
+  const plan = parseKnowledgeQueryV5('FROM metadata');
+  for (const blank of [' ', '\t', ' \n ', '\u00a0', '\u3000']) {
+    assert.throws(
+      () => queryKnowledgeImageV5(fixtureImage(), { ...plan, search: blank }),
+      /malformed.*plan/i
+    );
+  }
+  assert.equal(
+    queryKnowledgeImageV5(fixtureImage(), { ...plan, search: ' hello ' }).hits.length > 0,
+    true
+  );
+});
+
 test('V5 EQL rejects unsupported or unbounded expressions', () => {
   assert.throws(
     () => parseKnowledgeQueryV5('SELECT * FROM chunk'),

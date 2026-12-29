@@ -440,7 +440,7 @@ function checkPlan(plan: KnowledgeQueryPlanV1): void {
     (plan.kind !== null && typeof plan.kind !== 'string') ||
     !Array.isArray(plan.filters) ||
     (plan.search !== null &&
-      (typeof plan.search !== 'string' || plan.search.length === 0))
+      (typeof plan.search !== 'string' || plan.search.trim().length === 0))
   )
     throw new Error('Malformed V5 query plan.');
   if (
