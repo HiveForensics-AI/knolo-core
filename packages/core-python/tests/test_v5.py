@@ -385,3 +385,11 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+def test_v5_eql_from_followed_by_tab_or_newline(image_bytes: bytes) -> None:
+    image = mount_knowledge_image_v5(image_bytes)
+    for query in ("FROM\t*", "FROM\n*", "  from\r\n*"):
+        res = query_knowledge_image_v5(image, query)
+        assert hasattr(res, "hits")
+        assert len(res.hits) > 0
