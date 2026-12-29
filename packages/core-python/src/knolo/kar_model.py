@@ -747,7 +747,7 @@ def floor_micros(floor: str) -> int | None:
     fraction = pieces[1] if len(pieces) == 2 else ""
     if not whole or not whole.isdigit():
         return None
-    if fraction and (len(fraction) > 6 or not fraction.isdigit()):
+    if len(pieces) == 2 and (not fraction or len(fraction) > 6 or not fraction.isdigit()):
         return None
     whole_number = int(whole)
     if whole_number > _MAX_SAFE:
