@@ -179,6 +179,15 @@ class RosbagTests(unittest.TestCase):
         self.assertNotIn("failsafe-assert", [event["kind"] for event in events])
         self.assertEqual(events[1]["text"], "NAV_STATE OFFBOARD at 15000 us.")
 
+    def test_out_same_as_log_is_refused_and_log_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "flight.mcap"
+            log.write_bytes(b"original log")
+            self.assertEqual(
+                extract_rosbag2.write_document(log, str(log), []), 1
+            )
+            self.assertEqual(log.read_bytes(), b"original log")
+
     def test_schema_accepts_a_rosbag2_document(self):
         import jsonschema
 

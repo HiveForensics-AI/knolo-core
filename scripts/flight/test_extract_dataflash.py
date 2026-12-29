@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -119,6 +120,17 @@ class DataFlashTests(unittest.TestCase):
             ("arming", 8000, {"state": "disarmed"}),
         ])
         self.assertEqual(events[2]["text"], "NAV_STATE mode-4 at 5000 us.")
+
+    def test_out_same_as_log_is_refused_and_log_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "flight.bin"
+            log.write_bytes(b"original log")
+            alias = Path(directory) / "alias.bin"
+            alias.symlink_to(log)
+            self.assertEqual(
+                extract_dataflash.write_document(str(log), str(alias), []), 1
+            )
+            self.assertEqual(log.read_bytes(), b"original log")
 
     def test_schema_accepts_a_dataflash_document(self):
         import jsonschema

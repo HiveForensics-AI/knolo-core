@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import json
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import extract_ulog
 
@@ -98,6 +101,21 @@ class ExtractTests(unittest.TestCase):
         self.assertTrue(events[1]["id"].endswith("-1"))
         self.assertNotEqual(events[0]["id"], events[1]["id"])
         self.assertTrue(extract_ulog.token_ok(events[1]["id"]))
+
+    def test_out_same_as_log_is_refused_and_log_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "flight.ulg"
+            log.write_bytes(b"original log")
+            alias = Path(directory) / "alias.ulg"
+            alias.symlink_to(log)
+            self.assertTrue(extract_ulog.same_file_path(log, alias))
+            self.assertFalse(
+                extract_ulog.same_file_path(log, Path(directory) / "events.json")
+            )
+            argv = ["extract_ulog.py", "--log", str(log), "--out", str(log)]
+            with mock.patch.object(sys, "argv", argv):
+                self.assertEqual(extract_ulog.main(), 1)
+            self.assertEqual(log.read_bytes(), b"original log")
 
     def test_schema_matches_ingest_constraints(self):
         import jsonschema

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 
 PINNED_VERSION = "1.2.4"
@@ -65,6 +66,9 @@ def main() -> int:
     parser.add_argument("--log", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    if same_file_path(args.log, args.out):
+        print("FLIGHT_OUT_SAME_AS_LOG: --out must not be the --log file", file=sys.stderr)
+        return 1
     try:
         import pyulog
         from pyulog import ULog
@@ -102,6 +106,14 @@ def main() -> int:
         handle.write("\n")
     print(f"events {len(events)}")
     return 0
+
+
+def same_file_path(left, right) -> bool:
+    """True when two paths name one file, through links or aliases."""
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return os.path.realpath(left) == os.path.realpath(right)
 
 
 def collect(ulog) -> list[dict]:
