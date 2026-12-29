@@ -81,6 +81,7 @@ export async function main(
     if (command === 'verify') {
       const report = await verifyBox(config, {
         strict: argv.includes('--strict'),
+        scopes: flags(argv, '--scope'),
       });
       if (report.reason) console.error(`knolo-box: ${report.reason}`);
       console.log(JSON.stringify(report, null, 2));

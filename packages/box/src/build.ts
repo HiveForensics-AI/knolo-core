@@ -209,18 +209,35 @@ export type BoxVerifyReport = {
 };
 
 /**
- * Checks every pinned image against `pins.json` without writing anything.
+ * Checks selected images (all pins by default) without writing anything.
  * Unlike `boxStatus`, it never triggers an auto-rebuild, so a failed check
  * leaves the files exactly as they were for inspection.
  */
 export async function verifyBox(
   config: BoxConfig,
-  options: { strict?: boolean } = {}
+  options: { strict?: boolean; scopes?: readonly string[] } = {}
 ): Promise<BoxVerifyReport> {
   const strict = options.strict === true;
   const pins = await readPins(config.output);
   const scopes: BoxVerifyScope[] = [];
-  for (const name of SCOPE_NAMES) {
+  const requested = new Set<BoxScopeName>();
+  for (const value of options.scopes ?? []) {
+    const name = SCOPE_NAMES.find((scope) => scope === value);
+    if (!name) {
+      return { ok: false, strict, scopes, reason: `Unknown scope: ${value}.` };
+    }
+    if (!pins.scopes[name]) {
+      return {
+        ok: false,
+        strict,
+        scopes,
+        reason: `No pinned image for ${name}. Run knolo-box build first.`,
+      };
+    }
+    requested.add(name);
+  }
+  const selected = requested.size ? requested : SCOPE_NAMES;
+  for (const name of selected) {
     const pin = pins.scopes[name];
     if (!pin) continue;
     const digest = await readScopeDigest(
@@ -260,7 +277,7 @@ export async function verifyBox(
   // A scope with no image is still stale once it gains text, the same way
   // changedScopes (watch, ensure-fresh) decides to rebuild it.
   const stale: BoxScopeName[] = [];
-  for (const name of SCOPE_NAMES) {
+  for (const name of selected) {
     const pinned = scopes.find((scope) => scope.id === name);
     if (pinned) {
       if (pinned.stale) stale.push(name);

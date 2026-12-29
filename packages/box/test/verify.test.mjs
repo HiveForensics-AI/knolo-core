@@ -47,6 +47,52 @@ async function quietMain(argv) {
   }
 }
 
+test('verify --scope checks only the requested pins and sources', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-scoped-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const skills = path.join(home, 'skills');
+  await mkdir(docs);
+  await mkdir(path.join(skills, 'guide'), { recursive: true });
+  await writeFile(path.join(docs, 'guide.md'), 'Public notes.\n');
+  const skill = path.join(skills, 'guide', 'SKILL.md');
+  await writeFile(skill, 'Public guide.\n');
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [docs] },
+      skills: { roots: [skills] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const configPath = path.join(home, 'box.json');
+  await writeFile(configPath, JSON.stringify(config));
+  await buildBox(config);
+  await writeFile(skill, 'Updated guide.\n');
+  const verify = (...args) =>
+    quietMain(['verify', '--config', configPath, ...args]);
+  const files = await verify('--strict', '--scope', 'files');
+  assert.equal(files.code, 0);
+  assert.deepEqual(
+    files.report.scopes.map((scope) => scope.id),
+    ['files']
+  );
+  assert.equal((await verify('--strict')).code, 1);
+  assert.equal((await verify('--strict', '--scope', 'skills')).code, 1);
+  assert.equal((await verify('--scope', 'skills')).code, 0);
+  await rm(path.join(config.output, 'skills.v5'));
+  assert.equal((await verify('--scope', 'files')).code, 0);
+  assert.equal((await verify('--scope', 'files', '--scope', 'skills')).code, 1);
+  assert.equal(
+    (await verify('--scope', 'files', '--scope', 'unknown')).code,
+    1
+  );
+  assert.equal((await verify('--scope', 'files', '--scope', 'memory')).code, 1);
+});
+
 test('verify passes when every image matches its pin', async () => {
   const { home, config, configPath } = await setup();
   try {
