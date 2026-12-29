@@ -6,7 +6,54 @@ export const MAX_DOSSIER_SNAPSHOT_NODES = 200_000;
 
 const ALLOWED_CORTEX_CODES = new Set<string>(CORTEX_CODES);
 const hasOwnProperty = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
 const reflectApply = Reflect.apply;
+
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
 
 export function hasOwnSnapshotField(target: object, key: PropertyKey): boolean {
   return reflectApply(hasOwnProperty, target, [key]);
@@ -375,18 +422,24 @@ function snapshotRecord(
   if (keys.length > remaining) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
+  if (hasExoticBuiltinBrand(record)) {
+    throw invalid('Only plain objects are accepted.', path);
+  }
+  for (const key of keys) {
+    if (typeof key === 'symbol') {
+      throw invalid('Symbol keys are not JSON keys.', path);
+    }
+  }
   // Reserve one slot per key cumulatively, before reading any property
   // descriptor, so nested wide objects share one budget.
   state.reserved += keys.length;
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
-    if (typeof key === 'symbol') {
-      throw invalid('Symbol keys are not JSON keys.', path);
-    }
-    const valuePath = path + '.' + key;
+    const stringKey = key as string;
+    const valuePath = path + '.' + stringKey;
     let descriptor: PropertyDescriptor | undefined;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(record, key);
+      descriptor = Object.getOwnPropertyDescriptor(record, stringKey);
     } catch {
       throw invalid('Property descriptor could not be read.', valuePath);
     }
@@ -396,7 +449,10 @@ function snapshotRecord(
         valuePath
       );
     }
-    defineSnapshotProperty(descriptors, descriptors.length, [key, descriptor!]);
+    defineSnapshotProperty(descriptors, descriptors.length, [
+      stringKey,
+      descriptor!,
+    ]);
   }
   const out: Record<string, unknown> = Object.create(null);
   let maxChildHeight = 0;
@@ -412,6 +468,135 @@ function snapshotRecord(
     defineSnapshotProperty(out, key, child.value);
   }
   return { value: out, height: maxChildHeight };
+}
+
+function hasExoticBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (reflectApply(objectToString, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    reflectApply(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  if (MAP_SIZE) {
+    try {
+      reflectApply(MAP_SIZE, value, []);
+      return true;
+    } catch {
+      /* not Map */
+    }
+  }
+  if (SET_SIZE) {
+    try {
+      reflectApply(SET_SIZE, value, []);
+      return true;
+    } catch {
+      /* not Set */
+    }
+  }
+  try {
+    reflectApply(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    reflectApply(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    reflectApply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      reflectApply(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      reflectApply(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      reflectApply(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      reflectApply(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      reflectApply(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of [
+    BOOLEAN_VALUE_OF,
+    NUMBER_VALUE_OF,
+    STRING_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try {
+      reflectApply(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
 }
 
 function isCrossRealmObjectPrototype(proto: object): boolean {

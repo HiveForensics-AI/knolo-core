@@ -1,0 +1,14 @@
+{
+  "ai-features.mcp.mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.7",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "autostart": true
+    }
+  }
+}

@@ -2,20 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { knoloClient } from './server.ts';
 
-test('rejects missing and relative configuration paths before starting a server', async () => {
-  await assert.rejects(knoloClient(''), /absolute path/);
-  await assert.rejects(knoloClient('relative/config.json'), /absolute path/);
+test('rejects explicit invalid config paths', () => {
+  for (const config of ['', 'relative/config.json']) {
+    assert.throws(() => knoloClient(config), /absolute/);
+  }
 });
 
-test('rejects malformed server arguments before starting a server', async () => {
+test('rejects malformed arguments before connecting', () => {
   const previous = process.env.KNOLO_MCP_ARGS;
-  const config = `${process.cwd()}/config.json`;
   try {
     process.env.KNOLO_MCP_ARGS = '{';
-    await assert.rejects(knoloClient(config), SyntaxError);
-    for (const value of ['null', '{}', '[1]', '["ok", false]']) {
-      process.env.KNOLO_MCP_ARGS = value;
-      await assert.rejects(knoloClient(config), /JSON array of strings/);
+    assert.throws(() => knoloClient(process.cwd() + '/config.json'), SyntaxError);
+    for (const raw of ['null', '{}', '[1]', '["ok", false]']) {
+      process.env.KNOLO_MCP_ARGS = raw;
+      assert.throws(() => knoloClient(process.cwd() + '/config.json'), /JSON array of strings/);
     }
   } finally {
     if (previous === undefined) delete process.env.KNOLO_MCP_ARGS;

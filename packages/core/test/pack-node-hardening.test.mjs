@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { buildPack, query } from '../dist/index.js';
 import { mountPack } from '../dist/node.js';
@@ -88,10 +91,23 @@ test('mountPack rejects file:relative, blob/about/vbscript URLs, encoded NUL in 
       );
     }
 
-    await assert.rejects(
-      () => mountPack({ src: 'file:///tmp/pack%00.knolo' }),
-      /without NUL bytes/
-    );
+    for (const fileUrlWithNul of [
+      'file:///tmp/pack%00.knolo',
+      'file:///C:/tmp/pack%00.knolo',
+      'file://localhost/tmp/pack%00.knolo',
+    ]) {
+      await assert.rejects(
+        () => mountPack({ src: fileUrlWithNul }),
+        /without NUL bytes/
+      );
+    }
+
+    const literalPercentZeroUrl = pathToFileURL(
+      path.join(os.tmpdir(), 'missing-pack%00.knolo')
+    ).href;
+    await assert.rejects(() => mountPack({ src: literalPercentZeroUrl }), {
+      code: 'ENOENT',
+    });
 
     for (const ctrlUrl of [
       'https://example.com/pack\r\n.knolo',
