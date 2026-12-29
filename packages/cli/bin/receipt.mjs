@@ -2,9 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   link,
+  rm,
   rmdir,
   stat,
   unlink,
@@ -120,6 +122,57 @@ async function exportAllReceipts(flags, options) {
   const outDir = path.resolve(cwd, outTarget);
   const outExisted = await assertDirectoryTarget(outDir);
 
+  // Stage on the output filesystem so publication can still use a hard link.
+  // Retain the manifest entries, not all parsed and serialized receipts.
+  const staging = await createBatchStagingDir(
+    outExisted ? outDir : path.dirname(outDir)
+  );
+  let manifest;
+  try {
+    manifest = await stageBatch(entries, staging, {
+      auditDir,
+      config,
+      flags,
+      cwd,
+      core,
+    });
+    await publishBatch(staging, outDir, manifest);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+
+  (options.print ?? console.log)(
+    JSON.stringify({
+      ok: true,
+      action: 'export-all',
+      outDir,
+      manifest: path.join(outDir, 'manifest.json'),
+      exportedCount: manifest.exportedCount,
+      skippedCount: manifest.skippedCount,
+      redactedCaller: flags.redact,
+    })
+  );
+  return manifest;
+}
+
+async function createBatchStagingDir(dir) {
+  // Leave even nested output directories uncreated until validation finishes.
+  for (;;) {
+    try {
+      return await mkdtemp(path.join(dir, '.knolo-receipts-'));
+    } catch (error) {
+      const parent = path.dirname(dir);
+      if (error?.code !== 'ENOENT' || parent === dir) throw error;
+      dir = parent;
+    }
+  }
+}
+
+async function stageBatch(
+  entries,
+  staging,
+  { auditDir, config, flags, cwd, core }
+) {
   const imageCache = new Map();
   const prepared = [];
   const skipped = [];
@@ -190,15 +243,24 @@ async function exportAllReceipts(flags, options) {
       imageCache,
     });
     const fileName = `${record.receiptId}.receipt.json`;
-    const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+    const serialized = Buffer.from(
+      `${JSON.stringify(bundle, null, 2)}\n`,
+      'utf8'
+    );
+    await writeFile(path.join(staging, fileName), serialized, {
+      mode: 0o600,
+      flag: 'wx',
+    });
     prepared.push({
       receiptId: record.receiptId,
-      fileName,
-      serialized,
-      bundleSha256: `sha256-${digest(Buffer.from(serialized, 'utf8'))}`,
-      bundle,
+      file: fileName,
+      bundleSha256: `sha256-${digest(serialized)}`,
+      type: bundle.type,
       createdAt: typeof record.createdAt === 'string' ? record.createdAt : null,
       imageId: typeof record.imageId === 'string' ? record.imageId : null,
+      pack: bundle.pack,
+      principal: bundle.principal,
+      redactedCaller: flags.redact,
     });
   }
 
@@ -208,56 +270,48 @@ async function exportAllReceipts(flags, options) {
     redactedCaller: flags.redact,
     exportedCount: prepared.length,
     skippedCount: skipped.length,
-    entries: prepared.map((item) => ({
-      receiptId: item.receiptId,
-      file: item.fileName,
-      bundleSha256: item.bundleSha256,
-      type: item.bundle.type,
-      createdAt: item.createdAt,
-      imageId: item.imageId,
-      pack: item.bundle.pack,
-      principal: item.bundle.principal,
-      redactedCaller: flags.redact,
-    })),
+    entries: prepared,
     skipped,
   };
-  const manifestPath = path.join(outDir, 'manifest.json');
-  const manifestSerialized = `${JSON.stringify(manifest, null, 2)}\n`;
+  await writeFile(
+    path.join(staging, 'manifest.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    { mode: 0o600, flag: 'wx' }
+  );
+  return manifest;
+}
 
+async function publishBatch(staging, outDir, manifest) {
   const writtenFiles = [];
+  let createdOut = false;
   try {
-    await mkdir(outDir, { recursive: true, mode: 0o700 });
-    for (const item of prepared) {
-      const target = path.join(outDir, item.fileName);
-      await writeNewFile(target, item.serialized, { batch: true });
+    createdOut =
+      (await mkdir(outDir, { recursive: true, mode: 0o700 })) !== undefined;
+    for (const entry of manifest.entries) {
+      const target = path.join(outDir, entry.file);
+      await publishNewFile(path.join(staging, entry.file), target, {
+        batch: true,
+      });
       writtenFiles.push(target);
     }
-    await writeNewFile(manifestPath, manifestSerialized, { batch: true });
-    writtenFiles.push(manifestPath);
+    await publishNewFile(
+      path.join(staging, 'manifest.json'),
+      path.join(outDir, 'manifest.json'),
+      { batch: true }
+    );
   } catch (error) {
     for (const file of writtenFiles) {
       await unlink(file).catch(() => {});
     }
-    if (!outExisted) {
+    if (createdOut) {
       // Another exporter may have published here after our preflight.
       // Remove only an empty directory, never its remaining contents.
       await rmdir(outDir).catch(() => {});
     }
-    throw new Error(`${messageOf(error)} Nothing was written.`);
+    throw new Error(`${messageOf(error)} Nothing was written.`, {
+      cause: error,
+    });
   }
-
-  (options.print ?? console.log)(
-    JSON.stringify({
-      ok: true,
-      action: 'export-all',
-      outDir,
-      manifest: manifestPath,
-      exportedCount: prepared.length,
-      skippedCount: skipped.length,
-      redactedCaller: flags.redact,
-    })
-  );
-  return manifest;
 }
 
 async function buildAndValidateBundle(
@@ -665,7 +719,7 @@ async function readLock(cwd) {
   return { packs };
 }
 
-async function writeNewFile(filePath, text, { batch = false } = {}) {
+async function writeNewFile(filePath, text) {
   refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
@@ -674,7 +728,15 @@ async function writeNewFile(filePath, text, { batch = false } = {}) {
   );
   try {
     await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
-    // Linking a complete same-directory temp file publishes atomically and
+    await publishNewFile(tempPath, filePath);
+  } finally {
+    await unlink(tempPath).catch(() => {});
+  }
+}
+
+async function publishNewFile(tempPath, filePath, { batch = false } = {}) {
+  try {
+    // Linking a complete same-filesystem temp file publishes atomically and
     // fails with EEXIST rather than replacing another exporter's output.
     await link(tempPath, filePath);
   } catch (error) {
@@ -694,8 +756,6 @@ async function writeNewFile(filePath, text, { batch = false } = {}) {
       );
     }
     throw error;
-  } finally {
-    await unlink(tempPath).catch(() => {});
   }
 }
 
