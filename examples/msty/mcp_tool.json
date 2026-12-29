@@ -1,0 +1,5 @@
+{
+  "command": "npx",
+  "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"],
+  "env": {}
+}
