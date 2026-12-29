@@ -204,6 +204,54 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
   }
 });
 
+test('explicit imageIds limit status and freshness to the selected mounts', async () => {
+  const { root, service } = await mixedAudienceFixture();
+  try {
+    const owner = { agentId: 'owner' };
+    const imageIds = ['private-memory'];
+    const all = await service.statusWithFreshness(owner);
+    assert.deepEqual(
+      all.map((row) => row.imageId),
+      ['shared-skills', 'private-memory']
+    );
+    const status = service.status(owner, imageIds);
+    const fresh = await service.statusWithFreshness(owner, imageIds);
+    assert.deepEqual(
+      status.map((row) => row.imageId),
+      imageIds
+    );
+    assert.deepEqual(
+      fresh.map((row) => row.imageId),
+      imageIds
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('status and freshness reject empty or non-visible selections like search', async () => {
+  const { root, service } = await mixedAudienceFixture();
+  try {
+    const helper = { agentId: 'helper' };
+    for (const [imageIds, code] of [
+      [[], 'QUERY_INVALID'],
+      [['shared-skills', 'shared-skills'], 'QUERY_INVALID'],
+      [['private-memory'], 'ACCESS_DENIED'],
+      [['shared-skills', 'private-memory'], 'ACCESS_DENIED'],
+    ]) {
+      const matches = (error) =>
+        error instanceof KnoloPluginError && error.code === code;
+      assert.throws(() => service.status(helper, imageIds), matches);
+      await assert.rejects(
+        () => service.statusWithFreshness(helper, imageIds),
+        matches
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a caller with zero visible mounts fails closed without revealing mount IDs', async () => {
   const { root, service } = await mixedAudienceFixture();
   try {
