@@ -248,14 +248,14 @@ class _Parser:
             try:
                 parsed = int(token)
             except ValueError as exc:
-                raise JsonError(f"JSON integer out of range: {token}") from exc
-            if parsed < _I64_MIN or parsed > _I64_MAX:
-                raise JsonError(f"JSON integer out of range: {token}")
+                raise JsonError("KAR JSON numbers must be safe integers") from exc
+            if parsed < -_MAX_SAFE or parsed > _MAX_SAFE:
+                raise JsonError("KAR JSON numbers must be safe integers")
             return Json.int(parsed)
         number = float(token)
-        if number.is_integer() and _I64_MIN <= number <= _I64_MAX:
+        if number.is_integer() and -_MAX_SAFE <= number <= _MAX_SAFE:
             whole = int(number)
-            if float(whole) == number and abs(float(whole)) <= _MAX_SAFE:
+            if float(whole) == number and abs(whole) <= _MAX_SAFE:
                 return Json.int(whole)
         raise JsonError("KAR JSON numbers must be safe integers")
 
