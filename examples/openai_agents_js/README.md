@@ -27,7 +27,9 @@ node --experimental-strip-types examples/openai_agents_js/smoke.ts
 npx -y @knolo/mcp@0.2.7 --config "$KNOLO_MCP_CONFIG"
 ```
 
-The smoke lists the four tools, checks that the graph tools are absent, then searches for `enterprise refunds`. It expects the refunds excerpt and a `qr_` receipt id.
+The smoke lists the four tools, checks that the graph tools are absent, then searches for `enterprise refunds`. Each searched image gets a receipt, even an image with no matching text. The smoke follows the refund hit's own `receiptId` and checks the image, state root, object and byte range in that audit record before printing the quote.
+
+Run `node --test examples/openai_agents_js/receipt.test.mjs` from the repository root to check the same quote with the support image alone and with an unrelated image mounted first or last.
 
 A second MCP session uses the same fixture config to play the receiving agent. It verifies the image and reads the cited byte range with `knolo_get`. In the output, `quoteCheck.imageVerified` and `quoteCheck.originalMatches` are `true`. Editing “30 days” to “14 days” makes `quoteCheck.editedMatches` `false`. Both sessions call tools directly without a model.
 

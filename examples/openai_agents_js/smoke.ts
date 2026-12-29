@@ -131,7 +131,7 @@ try {
   if (!Array.isArray(hits) || hits.length !== 1) {
     throw new Error(`hits ${JSON.stringify(hits)}`);
   }
-  const hit = hits[0] as Passage & { excerpt?: unknown };
+  const hit = hits[0] as Passage & { excerpt?: unknown; receiptId?: unknown };
   const excerpt = String(hit.excerpt ?? '');
   if (!excerpt.includes('Annual enterprise refunds')) {
     throw new Error(`excerpt ${JSON.stringify(excerpt)}`);
@@ -139,21 +139,29 @@ try {
   if (!Array.isArray(receipts) || receipts.length === 0) {
     throw new Error('missing receipt');
   }
-  const receiptId = (receipts[0] as { receiptId?: unknown }).receiptId;
-  if (typeof receiptId !== 'string' || !receiptId.startsWith('qr_')) {
+  // Each searched image gets a receipt, even when it returns no hits.
+  const { imageId, objectId, stateRoot, start, end, receiptId } = hit;
+  if (typeof receiptId !== 'string' || !/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
     throw new Error(`receiptId ${JSON.stringify(receiptId)}`);
   }
+  const matches = receipts.filter((row) => row.receiptId === receiptId);
+  assert.equal(matches.length, 1, 'expected one receipt for the quoted hit');
+  assert.equal(matches[0].imageId, imageId);
+  assert.equal(matches[0].stateRoot, stateRoot);
   const config = JSON.parse(await readFile(configPath, 'utf8')) as {
     auditDir?: unknown;
   };
   if (typeof config.auditDir !== 'string') throw new Error('missing auditDir');
   const receipt = JSON.parse(
     await readFile(path.join(config.auditDir, `${receiptId}.json`), 'utf8')
-  ) as { version?: unknown };
+  );
   if (receipt.version !== 'openclaw-knolo-query-v1') {
     throw new Error(`receipt version ${JSON.stringify(receipt.version)}`);
   }
-  const { imageId, objectId, stateRoot, start, end } = hit;
+  assert.equal(receipt.receiptId, receiptId);
+  assert.equal(receipt.imageId, imageId);
+  assert.equal(receipt.stateRoot, stateRoot);
+  assert.deepEqual(receipt.returned, [{ objectId, start, end }]);
   const quoteCheck = await checkQuotes(
     configPath,
     { imageId, objectId, stateRoot, start, end },
