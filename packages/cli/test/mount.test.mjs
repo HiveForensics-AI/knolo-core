@@ -490,7 +490,7 @@ test('a second sha256 mount without --id does not replace the first', async () =
   }
 });
 
-test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
+test('mount add restores from the locked registry and prints one JSON report per mount', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith(boxPolicy);
@@ -512,7 +512,16 @@ test('mount add prints one JSON report on both a cache miss and a hit', async (t
       });
     });
 
-    for (const config of ['first.json', 'second.json']) {
+    const downloads = [`${registry}/api/v1/packs/acme/notes/1.0.0`, artifact];
+    const otherEnv = { KNOLO_HUB_URL: 'https://other.example.test' };
+    const freshHome = path.join(home, 'fresh');
+    for (const [config, homeDir, env, expectedRequests] of [
+      ['first.json', home, { KNOLO_HUB_URL: registry }, downloads],
+      ['unset.json', path.join(home, 'unset'), {}, downloads],
+      ['changed.json', freshHome, otherEnv, downloads],
+      ['warm.json', freshHome, otherEnv, []],
+    ]) {
+      requests.length = 0;
       const stdout = [];
       const report = await runMountCli(
         [
@@ -528,20 +537,22 @@ test('mount add prints one JSON report on both a cache miss and a hit', async (t
         {
           core,
           cwd,
-          homeDir: home,
-          env: { KNOLO_HUB_URL: registry },
+          homeDir,
+          env,
           print: (line) => stdout.push(line),
         }
       );
+      assert.deepEqual(requests, expectedRequests, config);
       assert.deepEqual(JSON.parse(stdout.join('\n')), report);
       assert.equal(report.action, 'add');
-      assert.equal(report.path, cachePath(home, digest));
+      assert.equal(report.path, cachePath(homeDir, digest));
       assert.equal(report.stateRoot, image.stateRoot);
+      const lock = JSON.parse(
+        await readFile(path.join(cwd, 'knolo.lock.json'), 'utf8')
+      );
+      assert.equal(lock.registry, registry);
+      assert.equal(lock.packs['acme/notes'].sha256, digest);
     }
-    assert.deepEqual(requests, [
-      `${registry}/api/v1/packs/acme/notes/1.0.0`,
-      artifact,
-    ]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });

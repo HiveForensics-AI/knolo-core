@@ -201,6 +201,10 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
+When a pinned pack is missing from the local cache, `knolo mount add` uses
+the registry recorded in `knolo.lock.json` even if `KNOLO_HUB_URL` is unset
+or points elsewhere. Cache hits and mounts with `--path` stay offline.
+
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
 bytes or change the lockfile.
