@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   canonicalCbor,
@@ -22,6 +23,16 @@ function initialRun() {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('run image'), meta: {} }] });
   return createKnowledgeRunV1({ agentId: 'research-agent', imageStateRoot: image.stateRoot, input: { prompt: 'summarize', options: { topK: 3 } }, createdAt: 100 });
 }
+
+test('V5 run ID matches the KIP-0020 byte sequence', () => {
+  const { runId, agentId, createdAt, imageStateRoot, inputRoot } = initialRun();
+  const identity = { agentId, createdAt, imageStateRoot, inputRoot, version: 1 };
+  const expected = createHash('sha256')
+    .update('knolo:run-id:v1\0')
+    .update(canonicalCbor(identity))
+    .digest('hex');
+  assert.equal(runId, `sha256-${expected}`);
+});
 
 test('V5 durable run lifecycle is deterministic and resumable', () => {
   const pending = initialRun();
