@@ -200,13 +200,19 @@ async function readConfigFile(
   try {
     text = FATAL_UTF8_DECODER.decode(bytes);
   } catch {
-    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config ${configPath} is not valid UTF-8.`
+    );
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
-    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config ${configPath} is not valid JSON.`
+    );
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
