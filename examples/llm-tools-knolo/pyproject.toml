@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-tools-knolo"
+version = "0.1.0"
+description = "Look up pinned Knolo evidence with Simon Willison's LLM"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["llm>=0.38,<0.39"]
+
+[project.entry-points.llm]
+knolo = "llm_tools_knolo"
+
+[tool.setuptools]
+py-modules = ["llm_tools_knolo"]
