@@ -292,6 +292,33 @@ test('an empty lockfile is a complete current report', async () => {
   assert.deepEqual(urls, []);
 });
 
+test('outdated flushes piped JSON before exiting with updates available', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-pipe-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeLock(cwd, { 'acme/refund-policy': { version: '1.0.0', sha256: PIN } });
+  const script = `
+    globalThis.fetch = async () => Response.json(${JSON.stringify(infoBody('1.2.0', LATEST))});
+    process.stdout.cork();
+    await import(${JSON.stringify(pathToFileURL(cliPath).href)});
+    process.stdout.uncork();
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script, cliPath, 'outdated', '--json'],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: cwd, USERPROFILE: cwd },
+    }
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr, '');
+  const { packs } = JSON.parse(result.stdout);
+  assert.equal(packs.length, 1);
+  assert.equal(packs[0].status, 'newer');
+  assert.equal(packs[0].latest.sha256, LATEST);
+});
+
 test('help and a missing lockfile use the command exit path', () => {
   const help = spawnSync(process.execPath, [cliPath, 'outdated', '--help'], {
     encoding: 'utf8',
