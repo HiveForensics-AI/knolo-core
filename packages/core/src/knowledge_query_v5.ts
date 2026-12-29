@@ -355,6 +355,8 @@ function lex(expression: string): Token[] {
         }
       }
       if (!closed) throw new Error('Unterminated V5 EQL string literal.');
+      if (/\p{Surrogate}/u.test(value))
+        throw new Error('V5 EQL string literal contains a lone surrogate.');
       tokens.push({ type: 'string', value });
       continue;
     }

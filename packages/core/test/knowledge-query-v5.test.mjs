@@ -195,6 +195,28 @@ test('V5 executable plans reject empty searches', () => {
   );
 });
 
+test('V5 EQL rejects a lone high surrogate in SEARCH', () => {
+  assert.throws(
+    () => parseKnowledgeQueryV5('FROM chunk SEARCH "a\uD800"'),
+    /EQL.*lone surrogate/i
+  );
+});
+
+test('V5 EQL rejects a lone low surrogate in a quoted WHERE value', () => {
+  assert.throws(
+    () => parseKnowledgeQueryV5('FROM chunk WHERE meta.tag = "\uDC00b"'),
+    /EQL.*lone surrogate/i
+  );
+});
+
+test('V5 EQL preserves surrogate pairs and escaped quotes in literals', () => {
+  const plan = parseKnowledgeQueryV5(
+    'FROM chunk WHERE meta.tag = "𠮷" SEARCH "Say \\"📍\\""'
+  );
+  assert.equal(plan.filters[0].value, '𠮷');
+  assert.equal(plan.search, 'say "📍"');
+});
+
 test('V5 EQL rejects unsupported or unbounded expressions', () => {
   assert.throws(
     () => parseKnowledgeQueryV5('SELECT * FROM chunk'),
