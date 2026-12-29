@@ -408,6 +408,12 @@ function checkQueryExtras(
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
   }
+  const allowedHitIds = new Set(
+    authorization.allowedHits.map((hit) => hit.objectId)
+  );
+  const objectsById = new Map(
+    image.objects.map((candidate) => [candidate.id, candidate])
+  );
   for (let index = 0; index < receipt.returned.length; index += 1) {
     if (!own(receipt.returned, index)) {
       throw new Error('Query receipt returned entries are invalid.');
@@ -419,13 +425,13 @@ function checkQueryExtras(
     const start = own(span, 'start') ? span.start : undefined;
     const end = own(span, 'end') ? span.end : undefined;
     if (
-      !authorization.allowedHits.some((hit) => hit.objectId === objectId) ||
+      !allowedHitIds.has(objectId) ||
       !isNonNegativeSafeInt(start) ||
       !isNonNegativeSafeInt(end)
     ) {
       throw new Error('Receipt bundle returned an unauthorized object.');
     }
-    const object = image.objects.find((candidate) => candidate.id === objectId);
+    const object = objectsById.get(objectId);
     if (!object || end < start || end > object.bytes.length) {
       throw new Error('Receipt bundle evidence range is invalid.');
     }
