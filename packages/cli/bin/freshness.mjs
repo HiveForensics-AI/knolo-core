@@ -3,6 +3,8 @@ import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
+// Require an explicit file path so folder audits do not pick up unrelated logs.
+const JSON_LINES_EXTENSIONS = new Set(['.jsonl', '.ndjson']);
 const SKIP_DIRS = new Set([
   'node_modules',
   'dist',
@@ -19,7 +21,7 @@ export function freshnessHelpText() {
        knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]
 
 Audits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.
-Pass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.
+Pass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json. JSON Lines (.jsonl, .ndjson) requires an explicit file path on the command line or in the config.
 Exits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.
 verify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.
 ${DISCLAIMER}`;
@@ -218,7 +220,8 @@ async function collectConfigSources(cwd) {
     const stats = await lstat(resolved);
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
-      if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
+      const ext = path.extname(resolved).toLowerCase();
+      if (SUPPORTED_EXTENSIONS.has(ext) || JSON_LINES_EXTENSIONS.has(ext)) {
         files.push(resolved);
       }
     } else if (stats.isDirectory()) {
@@ -267,13 +270,14 @@ function collectEntriesFromFile(filePath, rootDir) {
 
 function entriesFromFile(filePath, relPath) {
   const ext = path.extname(filePath).toLowerCase();
-  if (!SUPPORTED_EXTENSIONS.has(ext)) {
+  const jsonLines = JSON_LINES_EXTENSIONS.has(ext);
+  if (!SUPPORTED_EXTENSIONS.has(ext) && !jsonLines) {
     throw new Error(
-      `Unsupported file type for freshness check: ${relPath}. Expected .md, .txt, .json, or a V5 Knowledge Image.`
+      `Unsupported file type for freshness check: ${relPath}. Expected .md, .txt, .json, .jsonl, .ndjson, or a V5 Knowledge Image.`
     );
   }
   const text = readFileSync(filePath, 'utf8');
-  if (ext !== '.json') {
+  if (ext !== '.json' && !jsonLines) {
     return [
       {
         id: relPath,
@@ -284,14 +288,9 @@ function entriesFromFile(filePath, relPath) {
     ];
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      `Invalid JSON in ${relPath}: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
+  const parsed = jsonLines
+    ? parseClaimLines(text, relPath)
+    : parseJsonSource(text, relPath);
 
   const claimRows = Array.isArray(parsed)
     ? parsed
@@ -335,6 +334,31 @@ function entriesFromFile(filePath, relPath) {
     ];
   }
   throw new Error(`JSON source ${relPath} must be an object or array.`);
+}
+
+function parseJsonSource(text, relPath) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON in ${relPath}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+function parseClaimLines(text, relPath) {
+  const rows = [];
+  const lines = text.replace(/^\uFEFF/u, '').split(/\r?\n/u);
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const location = `${relPath} at line ${index + 1}`;
+    const row = parseJsonSource(line, location);
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      throw new Error(`Claim in ${location} must be an object.`);
+    }
+    rows.push(row);
+  }
+  return rows;
 }
 
 function mergeParentAndClaimMeta(parentMeta, childMeta) {
