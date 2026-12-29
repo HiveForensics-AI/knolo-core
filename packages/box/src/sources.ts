@@ -336,7 +336,7 @@ async function bundledSkillChunks(
   const chunks: IndexedChunk[] = [];
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
-    const text = Buffer.from(object.bytes).toString('utf8');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(object.bytes);
     for (const slice of sliceText(text, true)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
