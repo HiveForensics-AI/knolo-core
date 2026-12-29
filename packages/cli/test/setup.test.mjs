@@ -501,3 +501,4 @@ exit 0
   assert.match(lines[1], /^build --config /);
   rmSync(root, { recursive: true, force: true });
 });
+import './cli-setup-fatal-utf8.test.mjs';
