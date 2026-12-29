@@ -147,20 +147,29 @@ async function readRegularCaNoFollow(caPath: string): Promise<Buffer> {
     if (info.size > MAX_CA_BYTES) {
       throw new Error('V5 exchange caPath exceeds size limit.');
     }
-    const chunks: Buffer[] = [];
+    const scratchSize = Math.min(READ_CHUNK_BYTES, MAX_CA_BYTES + 1);
+    const scratch = new Uint8Array(scratchSize);
+    const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
-      const want = Math.min(READ_CHUNK_BYTES, MAX_CA_BYTES - total + 1);
-      const chunk = Buffer.allocUnsafe(want);
-      const { bytesRead } = await handle.read(chunk, 0, want, null);
+      const want = Math.min(scratchSize, MAX_CA_BYTES - total + 1);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > MAX_CA_BYTES) {
         throw new Error('V5 exchange caPath exceeds size limit.');
       }
-      chunks.push(bytesRead === want ? chunk : chunk.subarray(0, bytesRead));
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
     }
-    return Buffer.concat(chunks, total);
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
+    return Buffer.from(out.buffer, out.byteOffset, out.byteLength);
   } finally {
     await handle.close();
   }

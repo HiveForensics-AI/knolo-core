@@ -317,3 +317,47 @@ test('W8-BUG-03: httpsJson rejects framing overrides, CRLF/non-string headers, r
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('W8-BUG-03: multi-chunk caPath reader copies each chunk before the next read (chunk 0 and trailing chunk preserved)', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-w8-http-ca-chunks-'));
+  let server;
+  try {
+    const { certPem, keyPem } = createSelfSignedLocalhostCert();
+
+    server = createServer({ cert: certPem, key: keyPem }, (req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const url = `https://127.0.0.1:${port}/ca-chunks`;
+
+    // Build a >140 KiB CA bundle (3 reads of 65,536 B):
+    // Case A: real CA cert in chunk 0, followed by >140 KiB of PEM comments.
+    // Any buffer reuse across reads would clobber chunk 0 and break TLS verify.
+    const commentPad = `# ${'c'.repeat(1020)}\n`.repeat(140);
+    assert.ok(Buffer.byteLength(commentPad) > 135_000);
+    const caFirstPath = path.join(root, 'ca-first.crt');
+    writeFileSync(caFirstPath, `${certPem}${commentPad}`, 'utf8');
+    const resFirst = await httpsJson(url, {
+      method: 'GET',
+      caPath: caFirstPath,
+    });
+    assert.equal(resFirst.status, 200);
+
+    // Case B: >140 KiB of PEM comments first, real CA cert in final chunk.
+    const caLastPath = path.join(root, 'ca-last.crt');
+    writeFileSync(caLastPath, `${commentPad}${certPem}`, 'utf8');
+    const resLast = await httpsJson(url, {
+      method: 'GET',
+      caPath: caLastPath,
+    });
+    assert.equal(resLast.status, 200);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
