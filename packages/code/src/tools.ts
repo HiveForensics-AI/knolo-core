@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import type { CodeKind, SkippedFile } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -42,6 +42,8 @@ export type CodeToolResult = {
   built?: boolean;
   docs?: number;
   chunkers?: string[];
+  skippedCount?: number;
+  skipped?: SkippedFile[];
   truncated?: boolean;
   note?: string;
   chunks: CodeToolChunk[];
@@ -94,6 +96,7 @@ export async function codeImageStatus(
       fileSha256: loaded.pin.fileSha256,
       docs: loaded.pin.docs,
       chunkers: loaded.pin.chunkers,
+      ...skippedFields(loaded.pin),
     });
   } catch (error) {
     if (error instanceof CodeImageError && error.code === 'CODE_NOT_BUILT') {
@@ -207,6 +210,15 @@ export async function codeImageStructure(
         .filter((chunk) => containsSymbol(chunk.text, pathOrSymbol))
         .sort((left, right) => compareText(left.path, right.path))[0];
     if (!selected) {
+      const left = loaded.pin.skipped?.find(
+        (file) => file.path === pathOrSymbol
+      );
+      if (left) {
+        throw new CodeImageError(
+          'CODE_NOT_FOUND',
+          `${left.path} was left out of the image: ${left.error}.`
+        );
+      }
       throw new CodeImageError(
         'CODE_NOT_FOUND',
         'No structure block matches that path or symbol.'
@@ -332,7 +344,23 @@ function pinResult(tool: string, pin: CodePin): CodeToolResult {
     fileSha256: pin.fileSha256,
     docs: pin.docs,
     chunkers: pin.chunkers,
+    ...skippedFields(pin),
   });
+}
+
+/** Count every skipped file and list as many as fit in half a response. */
+function skippedFields(
+  pin: CodePin
+): Pick<CodeToolResult, 'skipped' | 'skippedCount'> {
+  if (!pin.skipped || pin.skipped.length === 0) return {};
+  const skipped: SkippedFile[] = [];
+  let size = 0;
+  for (const file of pin.skipped) {
+    size += Buffer.byteLength(JSON.stringify(file), 'utf8') + 1;
+    if (size > MAX_RESPONSE_BYTES / 2) break;
+    skipped.push(file);
+  }
+  return { skippedCount: pin.skipped.length, skipped };
 }
 
 function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
