@@ -1,0 +1,1 @@
+{"inputs":[{"description":"Absolute path to knolo-mcp.json (pinned Knowledge Image config)","id":"knolo-mcp-config","password":false,"type":"promptString"}],"servers":{"knolo":{"args":["-y","@knolo/mcp@0.2.5","--config","${input:knolo-mcp-config}"],"command":"npx","env":{},"type":"stdio"}}}
