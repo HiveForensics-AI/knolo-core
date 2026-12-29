@@ -190,7 +190,7 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     limit = 100
     if _is_word(tokens, cursor, "LIMIT"):
         cursor += 1
-        if cursor >= len(tokens) or tokens[cursor][0] != "word" or not tokens[cursor][1].isdigit():
+        if cursor >= len(tokens) or tokens[cursor][0] != "word" or not _is_ascii_digits(tokens[cursor][1]):
             raise ValueError("V5 EQL LIMIT requires a positive integer")
         limit = int(tokens[cursor][1])
         cursor += 1
@@ -292,7 +292,7 @@ def _lex_query(expression: str) -> list[tuple[str, str]]:
         while cursor < len(expression) and not expression[cursor].isspace() and expression[cursor] != "=":
             cursor += 1
         value = expression[start:cursor]
-        if not value or not all(char.isalnum() or char in "_.*-" for char in value):
+        if not value or not all(_is_ascii_alnum(char) or char in "_.*-" for char in value):
             raise ValueError(f"Invalid V5 EQL token: {value}")
         tokens.append(("word", value))
     return tokens
@@ -316,7 +316,8 @@ def _parse_literal(token: tuple[str, str]) -> Any:
         return False
     if value == "null":
         return None
-    if value.isdigit() or (value.startswith("-") and value[1:].isdigit()):
+    digits = value[1:] if value.startswith("-") else value
+    if _is_ascii_digits(digits):
         number = int(value)
         if -(2**53) < number < 2**53:
             return number
@@ -413,8 +414,22 @@ def _normalize_query_text(value: str) -> str:
     return " ".join(value.lower().split())
 
 
+def _is_ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _is_ascii_digits(text: str) -> bool:
+    return bool(text) and text.isascii() and text.isdigit()
+
+
 def _supported_field(field: str) -> bool:
-    return field.lower() in ("id", "kind") or (field.lower().startswith("meta.") and all(char.isalnum() or char in "_-" for char in field[5:]))
+    lower = field.lower()
+    if lower in ("id", "kind"):
+        return True
+    if not lower.startswith("meta."):
+        return False
+    key = field[5:]
+    return bool(key) and all(_is_ascii_alnum(char) or char in "_-" for char in key)
 
 
 def _normalize_field(field: str) -> str:
