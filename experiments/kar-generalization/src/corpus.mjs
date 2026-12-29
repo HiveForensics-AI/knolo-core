@@ -8,7 +8,10 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { buildLexiconIndex, NEGATION_PREFIXES } from '../../kar-semantics/src/lexicon.mjs';
+import {
+  buildLexiconIndex,
+  NEGATION_PREFIXES,
+} from '../../kar-semantics/src/lexicon.mjs';
 import { sentenceGated } from './compile.mjs';
 
 export const DEV_SEED = 20261012;
@@ -20,7 +23,8 @@ export const NEGATIVE_COUNT = 100;
 export const NEGATIVE_CORPUS = 500;
 
 const INDEX = buildLexiconIndex();
-const CUE_RE = /\b(unless|except|before|after|until|effective|notwithstanding|cannot|must|shall|may)\b|\bonly if\b|\bonly when\b|\bsubject to\b|\bprovided that\b|\bis prohibited\b|\bis required\b|\bis permitted\b/i;
+const CUE_RE =
+  /\b(unless|except|before|after|until|effective|notwithstanding|cannot|must|shall|may)\b|\bonly if\b|\bonly when\b|\bsubject to\b|\bprovided that\b|\bis prohibited\b|\bis required\b|\bis permitted\b/i;
 const SPANS = [
   'through the prepaid season',
   'across the paid term',
@@ -28,8 +32,42 @@ const SPANS = [
   'through the open watch',
   'across the full shift',
 ];
-const SITES = ['north', 'south', 'east', 'west', 'cedar', 'maple', 'birch', 'alder', 'holly', 'yew', 'elm', 'oak', 'ash', 'pine', 'fir', 'reed', 'moss', 'fern', 'glen', 'bay'];
-const DEV_SITES = ['amber', 'cobalt', 'linen', 'quartz', 'velvet', 'saffron', 'indigo', 'garnet', 'topaz', 'ivory', 'flint', 'basalt'];
+const SITES = [
+  'north',
+  'south',
+  'east',
+  'west',
+  'cedar',
+  'maple',
+  'birch',
+  'alder',
+  'holly',
+  'yew',
+  'elm',
+  'oak',
+  'ash',
+  'pine',
+  'fir',
+  'reed',
+  'moss',
+  'fern',
+  'glen',
+  'bay',
+];
+const DEV_SITES = [
+  'amber',
+  'cobalt',
+  'linen',
+  'quartz',
+  'velvet',
+  'saffron',
+  'indigo',
+  'garnet',
+  'topaz',
+  'ivory',
+  'flint',
+  'basalt',
+];
 const BANNED_SENTENCES = [
   'The charter stays binding through the committed service window.',
   'The posting remains locked for the full duty cycle.',
@@ -190,12 +228,147 @@ const DECOY_QUALIFIER = [
   'Holders of the forge from the zebra intake retain the former limit.',
   'Holders of the payroll from the zebra intake retain the former limit.',
 ];
-const QUERY_A = ['brine', 'cedar', 'quartz', 'linen', 'cobalt', 'amber', 'maple', 'nitrate', 'velvet', 'copper', 'orchid', 'granite', 'saffron', 'basalt', 'ivory', 'topaz', 'millet', 'indigo', 'garnet', 'flint'];
-const QUERY_B = ['density', 'count', 'level', 'ratio', 'index', 'score', 'width', 'depth', 'mass', 'tone'];
-const QUERY_C = ['log', 'sheet', 'card', 'roll', 'ledger', 'slip', 'chart', 'table', 'file', 'folio'];
+const QUERY_A = [
+  'brine',
+  'cedar',
+  'quartz',
+  'linen',
+  'cobalt',
+  'amber',
+  'maple',
+  'nitrate',
+  'velvet',
+  'copper',
+  'orchid',
+  'granite',
+  'saffron',
+  'basalt',
+  'ivory',
+  'topaz',
+  'millet',
+  'indigo',
+  'garnet',
+  'flint',
+];
+const QUERY_B = [
+  'density',
+  'count',
+  'level',
+  'ratio',
+  'index',
+  'score',
+  'width',
+  'depth',
+  'mass',
+  'tone',
+];
+const QUERY_C = [
+  'log',
+  'sheet',
+  'card',
+  'roll',
+  'ledger',
+  'slip',
+  'chart',
+  'table',
+  'file',
+  'folio',
+];
+
+const MAX_TOKENS_PER_TEXT = 10_000;
+const MAX_TOTAL_TOKEN_CHARS = 100_000;
+
+function assertTokenizer(tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('tokenize must be a function');
+  }
+  try {
+    Reflect.getPrototypeOf(tokenize);
+  } catch {
+    throw new TypeError('tokenize must be a callable function');
+  }
+}
 
 function terms(text, tokenize) {
-  return tokenize(text).map((token) => token.term).filter(Boolean);
+  assertTokenizer(tokenize);
+  const raw = tokenize(text);
+  let isArr = false;
+  try {
+    isArr = Array.isArray(raw);
+  } catch {
+    throw new TypeError('tokenize must return an array of token objects');
+  }
+  if (!isArr) {
+    throw new TypeError('tokenize must return an array of token objects');
+  }
+  let len;
+  try {
+    len = raw.length;
+  } catch {
+    throw new TypeError('tokenize must return a readable array');
+  }
+  if (!Number.isSafeInteger(len) || len < 0) {
+    throw new TypeError('tokenize returned an invalid array length');
+  }
+  if (len > MAX_TOKENS_PER_TEXT) {
+    throw new RangeError(
+      `tokenize result exceeds maximum of ${MAX_TOKENS_PER_TEXT} tokens`
+    );
+  }
+  const out = [];
+  let totalChars = 0;
+  for (let i = 0; i < len; i += 1) {
+    let hasIdx = false;
+    let entry;
+    try {
+      hasIdx = Object.hasOwn(raw, i);
+      if (hasIdx) entry = raw[i];
+    } catch {
+      throw new TypeError(
+        `tokenize returned an unreadable token at index ${i}`
+      );
+    }
+    if (!hasIdx) {
+      throw new TypeError(`tokenize returned a sparse array at index ${i}`);
+    }
+    if (typeof entry !== 'object' || entry === null) {
+      throw new TypeError(
+        `tokenize token at index ${i} must be an object with an own string term`
+      );
+    }
+    let hasTerm = false;
+    let term;
+    try {
+      hasTerm = Object.hasOwn(entry, 'term');
+      if (hasTerm) term = entry.term;
+    } catch {
+      throw new TypeError(
+        `tokenize token at index ${i} has an unreadable term`
+      );
+    }
+    if (!hasTerm || typeof term !== 'string') {
+      throw new TypeError(
+        `tokenize token at index ${i} must have an own string term`
+      );
+    }
+    totalChars += term.length;
+    if (totalChars > MAX_TOTAL_TOKEN_CHARS) {
+      throw new RangeError(
+        `tokenize total term characters exceeds maximum of ${MAX_TOTAL_TOKEN_CHARS}`
+      );
+    }
+    if (term.length > 0) out.push(term);
+  }
+  let finalLen;
+  try {
+    finalLen = raw.length;
+  } catch {
+    throw new TypeError('tokenize result became unreadable during iteration');
+  }
+  if (finalLen !== len) {
+    throw new TypeError('tokenize result mutated during iteration');
+  }
+  return out;
 }
 
 function shared(left, right) {
@@ -208,7 +381,11 @@ function morphologyHit(token) {
   if (hyphen > 0) {
     const prefix = token.slice(0, hyphen);
     const stem = token.slice(hyphen + 1);
-    if (NEGATION_PREFIXES.some((rule) => rule.prefix === prefix) && INDEX.tokenToConcept.has(stem)) return true;
+    if (
+      NEGATION_PREFIXES.some((rule) => rule.prefix === prefix) &&
+      INDEX.tokenToConcept.has(stem)
+    )
+      return true;
   }
   for (const rule of NEGATION_PREFIXES) {
     if (rule.hyphenOnly || !token.startsWith(rule.prefix)) continue;
@@ -221,12 +398,13 @@ function morphologyHit(token) {
 function lexiconHits(text, tokenize) {
   const tokens = terms(text, tokenize);
   const hits = [];
-  const joined = tokens.join(' ');
+  const padded = tokens.length > 0 ? ` ${tokens.join(' ')} ` : '';
   for (const phrase of INDEX.phrases) {
-    if (joined.includes(phrase.phrase)) hits.push(phrase.phrase);
+    if (padded.includes(` ${phrase.phrase} `)) hits.push(phrase.phrase);
   }
   for (const token of tokens) {
-    if (INDEX.tokenToConcept.has(token) || morphologyHit(token)) hits.push(token);
+    if (INDEX.tokenToConcept.has(token) || morphologyHit(token))
+      hits.push(token);
   }
   return hits;
 }
@@ -243,7 +421,15 @@ function qualifierText(noun, site) {
 }
 
 function passage(id, relation, facts, text) {
-  return { id, sourceId: 'src', relation, facts, text, heading: '', authority: 1 };
+  return {
+    id,
+    sourceId: 'src',
+    relation,
+    facts: [...facts],
+    text,
+    heading: '',
+    authority: 1,
+  };
 }
 
 function compilerSource() {
@@ -254,13 +440,20 @@ function compilerSource() {
 
 function assertEvidence(text, queryTerms, tokenize, compiler, label) {
   const hits = shared(terms(text, tokenize), queryTerms);
-  if (hits.length) throw new Error(`${label} shares ${hits.join(',')} with its query`);
+  if (hits.length)
+    throw new Error(`${label} shares ${hits.join(',')} with its query`);
   const lexicon = lexiconHits(text, tokenize);
-  if (lexicon.length) throw new Error(`${label} contains a frozen lexicon alias: ${lexicon.join(',')}`);
+  if (lexicon.length)
+    throw new Error(
+      `${label} contains a frozen lexicon alias: ${lexicon.join(',')}`
+    );
   if (CUE_RE.test(text)) throw new Error(`${label} contains a cue: ${text}`);
-  if (!sentenceGated(text)) throw new Error(`${label} missed the compiler gate: ${text}`);
-  if (BANNED_SENTENCES.some((banned) => text.includes(banned))) throw new Error(`${label} repeats a banned sentence`);
-  if (compiler.includes(text)) throw new Error(`${label} is present in the frozen compiler`);
+  if (!sentenceGated(text))
+    throw new Error(`${label} missed the compiler gate: ${text}`);
+  if (BANNED_SENTENCES.some((banned) => text.includes(banned)))
+    throw new Error(`${label} repeats a banned sentence`);
+  if (compiler.includes(text))
+    throw new Error(`${label} is present in the frozen compiler`);
 }
 
 function buildSplit(domains, sites, split, seed, tokenize, compiler) {
@@ -268,29 +461,71 @@ function buildSplit(domains, sites, split, seed, tokenize, compiler) {
   const seenText = new Set();
   let variation = 0;
   for (const domain of domains) {
-    if (domain.rows.length !== sites.length) throw new Error(`${domain.id} row count does not match sites`);
+    if (domain.rows.length !== sites.length)
+      throw new Error(`${domain.id} row count does not match sites`);
     domain.rows.forEach((row, index) => {
       const [head, verb, object, noun, state, spanIndex] = row;
       const query = `${head} ${verb} ${object} whenever asked`;
       const queryTerms = terms(query, tokenize);
       const opposition = oppositionText(domain.frame, noun, state, spanIndex);
       const qualifier = qualifierText(noun, sites[index]);
-      assertEvidence(opposition, queryTerms, tokenize, compiler, `${split} ${domain.id} opposition ${index}`);
-      assertEvidence(qualifier, queryTerms, tokenize, compiler, `${split} ${domain.id} qualifier ${index}`);
-      if (seenText.has(opposition) || seenText.has(qualifier)) throw new Error(`Duplicate evidence text on ${domain.id} ${index}`);
+      assertEvidence(
+        opposition,
+        queryTerms,
+        tokenize,
+        compiler,
+        `${split} ${domain.id} opposition ${index}`
+      );
+      assertEvidence(
+        qualifier,
+        queryTerms,
+        tokenize,
+        compiler,
+        `${split} ${domain.id} qualifier ${index}`
+      );
+      if (seenText.has(opposition) || seenText.has(qualifier))
+        throw new Error(`Duplicate evidence text on ${domain.id} ${index}`);
       seenText.add(opposition);
       seenText.add(qualifier);
       const support = `${query}. ${query}.`;
       const passages = [
-        passage(`${split}-${variation}-support`, 'support', ['published-right'], support),
-        passage(`${split}-${variation}-opposition`, 'contradict', ['binding-limit'], opposition),
-        passage(`${split}-${variation}-qualifier`, 'qualify', ['scope-exception'], qualifier),
+        passage(
+          `${split}-${variation}-support`,
+          'support',
+          ['published-right'],
+          support
+        ),
+        passage(
+          `${split}-${variation}-opposition`,
+          'contradict',
+          ['binding-limit'],
+          opposition
+        ),
+        passage(
+          `${split}-${variation}-qualifier`,
+          'qualify',
+          ['scope-exception'],
+          qualifier
+        ),
       ];
       for (let filler = 0; filler < 12; filler += 1) {
         const fillerText = `Zedlot ${variation}-${filler} lists barcode crates beside outbound lane markers.`;
-        if (shared(terms(fillerText, tokenize), queryTerms).length) throw new Error(`Filler shares query tokens on ${split} ${variation}`);
-        if (sentenceGated(fillerText)) throw new Error(`Filler tripped the compiler gate on ${split} ${variation}`);
-        passages.push(passage(`${split}-${variation}-filler-${filler}`, 'irrelevant', [], fillerText));
+        if (shared(terms(fillerText, tokenize), queryTerms).length)
+          throw new Error(
+            `Filler shares query tokens on ${split} ${variation}`
+          );
+        if (sentenceGated(fillerText))
+          throw new Error(
+            `Filler tripped the compiler gate on ${split} ${variation}`
+          );
+        passages.push(
+          passage(
+            `${split}-${variation}-filler-${filler}`,
+            'irrelevant',
+            [],
+            fillerText
+          )
+        );
       }
       instances.push({
         id: `${split === 'development' ? 'D' : 'H'}-${domain.id}-${String(index).padStart(2, '0')}`,
@@ -307,7 +542,12 @@ function buildSplit(domains, sites, split, seed, tokenize, compiler) {
         disconnect: true,
         unseen: true,
         negativeControl: false,
-        required: { support: ['published-right'], opposition: ['binding-limit'], qualifiers: ['scope-exception'], temporal: [] },
+        required: {
+          support: ['published-right'],
+          opposition: ['binding-limit'],
+          qualifiers: ['scope-exception'],
+          temporal: [],
+        },
         passages,
       });
       variation += 1;
@@ -317,20 +557,41 @@ function buildSplit(domains, sites, split, seed, tokenize, compiler) {
 }
 
 export function generateDevelopment(tokenize) {
-  const instances = buildSplit(DEV_DOMAINS, DEV_SITES, 'development', DEV_SEED, tokenize, compilerSource());
-  if (instances.length !== DEV_COUNT) throw new Error(`Development count is ${instances.length}`);
-  if (new Set(instances.map((item) => item.domain)).size < 3) throw new Error('Development needs three domains');
+  assertTokenizer(tokenize);
+  const instances = buildSplit(
+    DEV_DOMAINS,
+    DEV_SITES,
+    'development',
+    DEV_SEED,
+    tokenize,
+    compilerSource()
+  );
+  if (instances.length !== DEV_COUNT)
+    throw new Error(`Development count is ${instances.length}`);
+  if (new Set(instances.map((item) => item.domain)).size < 3)
+    throw new Error('Development needs three domains');
   return instances;
 }
 
 export function generateHoldout(tokenize) {
-  const instances = buildSplit(HOLDOUT_DOMAINS, SITES, 'holdout', HOLDOUT_SEED, tokenize, compilerSource());
-  if (instances.length !== HOLDOUT_COUNT) throw new Error(`Holdout count is ${instances.length}`);
-  if (new Set(instances.map((item) => item.domain)).size < 3) throw new Error('Holdout needs three domains');
+  assertTokenizer(tokenize);
+  const instances = buildSplit(
+    HOLDOUT_DOMAINS,
+    SITES,
+    'holdout',
+    HOLDOUT_SEED,
+    tokenize,
+    compilerSource()
+  );
+  if (instances.length !== HOLDOUT_COUNT)
+    throw new Error(`Holdout count is ${instances.length}`);
+  if (new Set(instances.map((item) => item.domain)).size < 3)
+    throw new Error('Holdout needs three domains');
   return instances;
 }
 
 export function generateNegative(tokenize) {
+  assertTokenizer(tokenize);
   const compiler = compilerSource();
   const instances = [];
   const seen = new Set();
@@ -346,25 +607,57 @@ export function generateNegative(tokenize) {
     const support = `${query}. ${query}.`;
     const passages = [];
     for (let copy = 0; copy < 15; copy += 1) {
-      passages.push(passage(`N${index}-support-${copy}`, 'support', ['reading'], support));
+      passages.push(
+        passage(`N${index}-support-${copy}`, 'support', ['reading'], support)
+      );
     }
     DECOY_OPPOSITION.forEach((text, decoy) => {
-      assertEvidence(text, queryTerms, tokenize, compiler, `negative opposition ${decoy} on ${index}`);
-      passages.push(passage(`N${index}-opp-${decoy}`, 'contradict', ['unrequested-opposition'], text));
+      assertEvidence(
+        text,
+        queryTerms,
+        tokenize,
+        compiler,
+        `negative opposition ${decoy} on ${index}`
+      );
+      passages.push(
+        passage(
+          `N${index}-opp-${decoy}`,
+          'contradict',
+          ['unrequested-opposition'],
+          text
+        )
+      );
     });
     DECOY_QUALIFIER.forEach((text, decoy) => {
-      assertEvidence(text, queryTerms, tokenize, compiler, `negative qualifier ${decoy} on ${index}`);
-      passages.push(passage(`N${index}-qual-${decoy}`, 'qualify', ['unrequested-qualifier'], text));
+      assertEvidence(
+        text,
+        queryTerms,
+        tokenize,
+        compiler,
+        `negative qualifier ${decoy} on ${index}`
+      );
+      passages.push(
+        passage(
+          `N${index}-qual-${decoy}`,
+          'qualify',
+          ['unrequested-qualifier'],
+          text
+        )
+      );
     });
     const fillerCount = NEGATIVE_CORPUS - passages.length;
-    if (fillerCount < 400) throw new Error('Negative filler count is too small');
+    if (fillerCount < 400)
+      throw new Error('Negative filler count is too small');
     for (let filler = 0; filler < fillerCount; filler += 1) {
       const text = `Zedlot ${index}-${filler} lists barcode crates beside outbound lane markers.`;
-      if (shared(terms(text, tokenize), queryTerms).length) throw new Error(`Negative filler shares tokens with ${query}`);
-      if (sentenceGated(text)) throw new Error('Negative filler tripped the compiler gate');
+      if (shared(terms(text, tokenize), queryTerms).length)
+        throw new Error(`Negative filler shares tokens with ${query}`);
+      if (sentenceGated(text))
+        throw new Error('Negative filler tripped the compiler gate');
       passages.push(passage(`N${index}-pad-${filler}`, 'irrelevant', [], text));
     }
-    if (passages.length !== NEGATIVE_CORPUS) throw new Error(`Negative corpus is ${passages.length}`);
+    if (passages.length !== NEGATIVE_CORPUS)
+      throw new Error(`Negative corpus is ${passages.length}`);
     instances.push({
       id: `NEG-${String(index).padStart(3, '0')}`,
       split: 'negative',
@@ -380,9 +673,18 @@ export function generateNegative(tokenize) {
       disconnect: false,
       unseen: false,
       negativeControl: true,
-      required: { support: ['reading'], opposition: [], qualifiers: [], temporal: [] },
-      decoyOppositionIds: passages.filter((item) => item.facts.includes('unrequested-opposition')).map((item) => item.id),
-      decoyQualifierIds: passages.filter((item) => item.facts.includes('unrequested-qualifier')).map((item) => item.id),
+      required: {
+        support: ['reading'],
+        opposition: [],
+        qualifiers: [],
+        temporal: [],
+      },
+      decoyOppositionIds: passages
+        .filter((item) => item.facts.includes('unrequested-opposition'))
+        .map((item) => item.id),
+      decoyQualifierIds: passages
+        .filter((item) => item.facts.includes('unrequested-qualifier'))
+        .map((item) => item.id),
       passages,
     });
   }
