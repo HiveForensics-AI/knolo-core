@@ -289,7 +289,8 @@ unwritable audit directory returns `AUDIT_UNAVAILABLE` and no result.
 
 Six optional top-level fields bound what one server reads, returns, and
 keeps. Each is a positive integer. A value above its maximum is
-`IMAGE_INVALID` at startup.
+`IMAGE_INVALID` at startup. `maxExcerptBytes` is at least 4, the widest
+UTF-8 code point, so an excerpt can always hold one whole character.
 
 | Field             | Default               | Maximum               | Bounds                                         |
 | ----------------- | --------------------- | --------------------- | ---------------------------------------------- |

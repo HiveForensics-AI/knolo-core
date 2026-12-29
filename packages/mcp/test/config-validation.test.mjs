@@ -90,3 +90,19 @@ test('configPathFromArgs rejects duplicate --config flags', () => {
       error.message.includes('--config may only be specified once')
   );
 });
+
+test('parseKnoloMcpConfig requires maxExcerptBytes to hold one code point', () => {
+  for (const maxExcerptBytes of [1, 2, 3]) {
+    assert.throws(
+      () => parseKnoloMcpConfig(validConfig({ maxExcerptBytes })),
+      (error) =>
+        error instanceof KnoloPluginError &&
+        error.code === 'IMAGE_INVALID' &&
+        error.message.includes('maxExcerptBytes')
+    );
+  }
+  assert.equal(
+    parseKnoloMcpConfig(validConfig({ maxExcerptBytes: 4 })).maxExcerptBytes,
+    4
+  );
+});

@@ -8,6 +8,7 @@ import {
   DEFAULT_MAX_IMAGE_BYTES,
   DEFAULT_MAX_QUERY_BYTES,
   KnoloPluginError,
+  MIN_MAX_EXCERPT_BYTES,
   type KnoloPluginConfig,
 } from '@knolo/tools';
 import * as z from 'zod/v4';
@@ -78,7 +79,7 @@ export const knoloMcpConfigSchema = z
     maxExcerptBytes: z
       .number()
       .int()
-      .min(1)
+      .min(MIN_MAX_EXCERPT_BYTES)
       .max(64 * 1024)
       .default(DEFAULT_MAX_EXCERPT_BYTES),
     maxQueryBytes: z

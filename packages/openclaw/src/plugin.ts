@@ -1,6 +1,10 @@
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Type } from 'typebox';
-import { KnoloOpenClawService, type KnoloCaller } from './index.js';
+import {
+  KnoloOpenClawService,
+  MIN_MAX_EXCERPT_BYTES,
+  type KnoloCaller,
+} from './index.js';
 import { createServiceCache } from './service_cache.js';
 import {
   assertToolContextCurrent,
@@ -33,7 +37,7 @@ export default defineToolPlugin({
     ),
     maxHits: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
     maxExcerptBytes: Type.Optional(
-      Type.Integer({ minimum: 1, maximum: 64 * 1024 })
+      Type.Integer({ minimum: MIN_MAX_EXCERPT_BYTES, maximum: 64 * 1024 })
     ),
     maxQueryBytes: Type.Optional(
       Type.Integer({ minimum: 1, maximum: 16 * 1024 })

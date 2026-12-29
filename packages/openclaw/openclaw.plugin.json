@@ -46,7 +46,7 @@
         "maximum": 524288000
       },
       "maxHits": { "type": "integer", "minimum": 1, "maximum": 1000 },
-      "maxExcerptBytes": { "type": "integer", "minimum": 1, "maximum": 65536 },
+      "maxExcerptBytes": { "type": "integer", "minimum": 4, "maximum": 65536 },
       "maxQueryBytes": { "type": "integer", "minimum": 1, "maximum": 16384 },
       "maxAuditRecords": {
         "type": "integer",

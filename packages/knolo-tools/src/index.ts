@@ -357,6 +357,10 @@ type NormalizedConfig = Required<
 export const DEFAULT_MAX_IMAGE_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_MAX_HITS = 8;
 export const DEFAULT_MAX_EXCERPT_BYTES = 1600;
+// An excerpt never splits a UTF-8 code point and must make progress, so the
+// limit has to hold the widest code point. Below 4, valid evidence whose
+// first character is wider than the limit failed as "not valid UTF-8".
+export const MIN_MAX_EXCERPT_BYTES = 4;
 export const DEFAULT_MAX_QUERY_BYTES = 4096;
 export const DEFAULT_MAX_AUDIT_RECORDS = 10_000;
 export const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024 * 1024;
@@ -1348,7 +1352,8 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       config.maxExcerptBytes,
       DEFAULT_MAX_EXCERPT_BYTES,
       64 * 1024,
-      'maxExcerptBytes'
+      'maxExcerptBytes',
+      MIN_MAX_EXCERPT_BYTES
     ),
     maxQueryBytes: positiveInteger(
       config.maxQueryBytes,
@@ -1593,13 +1598,14 @@ function positiveInteger(
   value: number | undefined,
   fallback: number,
   maximum: number,
-  name: string
+  name: string,
+  minimum = 1
 ): number {
   const resolved = value ?? fallback;
-  if (!Number.isInteger(resolved) || resolved < 1 || resolved > maximum) {
+  if (!Number.isInteger(resolved) || resolved < minimum || resolved > maximum) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      `${name} must be an integer between 1 and ${maximum}.`
+      `${name} must be an integer between ${minimum} and ${maximum}.`
     );
   }
   return resolved;
