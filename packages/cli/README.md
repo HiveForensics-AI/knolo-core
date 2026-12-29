@@ -263,7 +263,9 @@ one row. `check` reads a source directory that contains
 
 `knolo skill list` and `knolo skill search` read the skill list with this
 rule. Search filters the combined catalog on this machine and does not send
-the query. List prints every `publisher/name` from the pages that were read.
+the query. A Greek prefix such as `ΑΝΑΛΥΣ` matches `ΑΝΑΛΥΣΗ` whether the
+sigma is written as `Σ`, `σ` or `ς`. List prints every `publisher/name`
+from the pages that were read.
 
 Reads GET /api/v1/skills one page at a time. Each request sends limit=100
 and the same filters. When the response includes nextCursor, the next
