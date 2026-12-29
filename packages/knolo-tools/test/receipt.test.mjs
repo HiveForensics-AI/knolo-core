@@ -54,6 +54,64 @@ function imageWith(text) {
   });
 }
 
+test('search returns the byte range it recorded across an excerpt limit reload', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-excerpt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith('billing 💡 note');
+  const imagePath = path.join(root, 'pack.knolo');
+  const policyPath = path.join(root, 'policy.json');
+  const auditDir = path.join(root, 'audit');
+  await writeFile(imagePath, image.bytes);
+  await writeFile(policyPath, JSON.stringify(policy));
+  const config = {
+    auditDir,
+    maxExcerptBytes: 12,
+    mounts: ['first', 'second'].map((id) => ({
+      id,
+      path: imagePath,
+      sha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+      policyPath,
+      agents: ['mcp'],
+      principal: 'box:reader',
+    })),
+  };
+  const service = await KnoloOpenClawService.create(config);
+  // Complete the reload before search resumes from its first audit write.
+  // Only the excerpt size changes. No timing assumptions or sleeps.
+  const write = service.writeReceipt.bind(service);
+  t.mock.method(
+    service,
+    'writeReceipt',
+    async (...args) => {
+      const receipt = await write(...args);
+      await service.reload({ ...config, maxExcerptBytes: 10 });
+      return receipt;
+    },
+    { times: 1 }
+  );
+  const caller = { agentId: 'mcp' };
+  for (const expected of ['billing 💡', 'billing ']) {
+    const { hits, receipts } = await service.search(
+      { query: 'billing' },
+      caller
+    );
+    assert.deepEqual(
+      hits.map((hit) => hit.imageId),
+      ['first', 'second']
+    );
+    assert.equal(receipts.length, 2);
+    for (const { objectId, start, end, excerpt, receiptId, imageId } of hits) {
+      const file = path.join(auditDir, receiptId + '.json');
+      const record = JSON.parse(await readFile(file, 'utf8'));
+      assert.equal(record.imageId, imageId);
+      assert.deepEqual([{ objectId, start, end }], record.returned);
+      assert.equal(excerpt, expected);
+      assert.equal(end, Buffer.byteLength(expected));
+    }
+  }
+});
+
 function queryBundle(image, text = 'billing note') {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
   const queryResult = queryKnowledgeImageV5(image, expression);
