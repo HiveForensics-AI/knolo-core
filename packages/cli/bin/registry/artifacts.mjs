@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
+import { constants as fsConstants, createWriteStream } from 'node:fs';
+import { chmod, copyFile, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -15,7 +15,7 @@ export async function downloadBlobToTemp(url, {
   const blobUrl = new URL(url);
   if (blobUrl.protocol !== 'https:') throw new Error('Blob URL must use HTTPS.');
   if (typeof fetchImpl !== 'function') throw new Error('This Node runtime does not provide fetch.');
-  if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
+  if (!Number.isSafeInteger(expectedSize) || Object.is(expectedSize, -0) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
   if (expectedSize > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
 
   let response;
@@ -103,11 +103,89 @@ export async function downloadBlobToTemp(url, {
   return { tempPath, sizeBytes, sha256: hash.digest('hex'), contentLength };
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const READ_CHUNK_BYTES = 65536;
+
+function assertValidArtifactPath(filePath, label) {
+  if (
+    typeof filePath !== 'string' ||
+    filePath.trim().length === 0 ||
+    filePath.includes('\0')
+  ) {
+    throw new Error(`${label} must be a non-empty string without NUL bytes.`);
+  }
+  return filePath;
+}
+
 export async function readArtifact(tempPath) {
-  return new Uint8Array(await readFile(tempPath));
+  assertValidArtifactPath(tempPath, 'Artifact path');
+  const linkInfo = await lstat(tempPath);
+  if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+    throw new Error('Artifact path must be a regular file.');
+  }
+  const openFlags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOFOLLOW ?? 0);
+  let handle;
+  try {
+    handle = await open(tempPath, openFlags);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ELOOP') {
+      throw new Error('Artifact path must be a regular file.');
+    }
+    throw error;
+  }
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile()) {
+      throw new Error('Artifact path must be a regular file.');
+    }
+    if (info.size > BigInt(MAX_ARTIFACT_BYTES)) {
+      throw new Error("Artifact exceeds Hub's 250 MB limit.");
+    }
+    const chunks = [];
+    let total = 0;
+    const scratch = new Uint8Array(READ_CHUNK_BYTES);
+    while (true) {
+      const remaining = MAX_ARTIFACT_BYTES - total;
+      const want = Math.min(scratch.byteLength, remaining + 1);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_ARTIFACT_BYTES) {
+        throw new Error("Artifact exceeds Hub's 250 MB limit.");
+      }
+      const part = new Uint8Array(bytesRead);
+      part.set(scratch.subarray(0, bytesRead));
+      chunks.push(part);
+    }
+    const copy = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      copy.set(part, offset);
+      offset += part.byteLength;
+    }
+    return copy;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function installCachedArtifact(tempPath, cachePath) {
+  assertValidArtifactPath(tempPath, 'Artifact source path');
+  assertValidArtifactPath(cachePath, 'Artifact cache path');
+  try {
+    const existing = await lstat(cachePath);
+    if (existing.isSymbolicLink()) {
+      throw new Error('Refusing to overwrite symlink at artifact cache path.');
+    }
+    if (existing.isDirectory()) {
+      throw new Error('Refusing to overwrite directory at artifact cache path.');
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
   const stagedPath = await stageCachedArtifact(tempPath, cachePath);
   try {
     await rename(stagedPath, cachePath);
@@ -119,10 +197,19 @@ export async function installCachedArtifact(tempPath, cachePath) {
 }
 
 export async function stageCachedArtifact(sourcePath, cachePath) {
+  assertValidArtifactPath(sourcePath, 'Artifact source path');
+  assertValidArtifactPath(cachePath, 'Artifact cache path');
+  const info = await lstat(sourcePath);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error('Artifact source path must be a regular file.');
+  }
+  if (info.size > MAX_ARTIFACT_BYTES) {
+    throw new Error("Artifact exceeds Hub's 250 MB limit.");
+  }
   await mkdir(path.dirname(cachePath), { recursive: true });
   const stagedPath = `${cachePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    await copyFile(sourcePath, stagedPath);
+    await copyFile(sourcePath, stagedPath, fsConstants.COPYFILE_EXCL);
     await chmod(stagedPath, 0o644);
     return stagedPath;
   } catch (error) {
@@ -132,10 +219,42 @@ export async function stageCachedArtifact(sourcePath, cachePath) {
 }
 
 function readContentLength(response) {
-  const raw = response.headers?.get?.('content-length') ?? response.headers?.['content-length'] ?? response.headers?.['Content-Length'];
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Artifact Content-Length is invalid.');
+  let raw;
+  try {
+    const headers =
+      response && typeof response === 'object' ? response.headers : undefined;
+    if (headers && typeof headers === 'object') {
+      const getter = headers.get;
+      if (typeof getter === 'function') {
+        raw = Reflect.apply(getter, headers, ['content-length']);
+      } else if (Reflect.apply(HAS_OWN, headers, ['content-length'])) {
+        raw = headers['content-length'];
+      } else if (Reflect.apply(HAS_OWN, headers, ['Content-Length'])) {
+        raw = headers['Content-Length'];
+      }
+    }
+  } catch {
+    throw new Error('Artifact Content-Length is invalid.');
+  }
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'number') {
+    if (Object.is(raw, -0) || !Number.isSafeInteger(raw) || raw < 0) {
+      throw new Error('Artifact Content-Length is invalid.');
+    }
+    return raw;
+  }
+  if (typeof raw !== 'string') {
+    throw new Error('Artifact Content-Length is invalid.');
+  }
+  const text = raw.trim();
+  if (text === '') return undefined;
+  if (!/^\d+$/.test(text)) {
+    throw new Error('Artifact Content-Length is invalid.');
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
+    throw new Error('Artifact Content-Length is invalid.');
+  }
   return value;
 }
 
