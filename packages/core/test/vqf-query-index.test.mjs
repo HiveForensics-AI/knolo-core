@@ -20,6 +20,7 @@ import {
 } from '../dist/index.js';
 import { VqfByteReader } from '../dist/compression/vqf1/byte_reader.js';
 import { VqfByteWriter } from '../dist/compression/vqf1/byte_writer.js';
+import { VqfDigestTable } from '../dist/compression/vqf1/digest_table.js';
 import {
   decodeVqfEnvelope,
   encodeVqfEnvelope,
@@ -133,6 +134,25 @@ test('VQF query-index codec reproduces every current fixture index exactly', () 
     );
     assert.deepEqual(decoded.statistics, first.statistics);
   }
+});
+
+test('query-index compression builds only the shared digest table', (t) => {
+  const index = createKnowledgeQueryIndexV5(sampleImage());
+  const logical = serializeKnowledgeQueryIndexV1(index);
+  const offset = Buffer.from(logical).indexOf(index.stateRoot);
+  assert.notEqual(offset, -1);
+  for (const position of [0, 7]) {
+    const malformed = logical.slice();
+    malformed[offset + position] = 'A'.charCodeAt(0);
+    assert.throws(() => encodeVqfQueryIndexPayload(malformed), {
+      message: 'Invalid canonical VQF SHA-256 digest.',
+    });
+  }
+
+  const build = t.mock.method(VqfDigestTable, 'build');
+  const compressed = serializeCompressedKnowledgeQueryIndexV1(index);
+  assert.equal(build.mock.callCount(), 1);
+  assert.deepEqual(deserializeKnowledgeQueryIndexV1(compressed), index);
 });
 
 test('compressed sidecars preserve indexRoot, candidates and query roots', () => {

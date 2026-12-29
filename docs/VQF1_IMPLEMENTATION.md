@@ -225,8 +225,10 @@ baseline-identity gates.
 ## Phase 6
 
 `query_index_codec.ts` encodes the existing canonical query-index CBOR using
-digest tables, string dictionaries and delta-coded object ordinals. Decoding
-reproduces `serializeKnowledgeQueryIndexV1` bytes exactly and rechecks
+a shared digest table, string dictionaries and delta-coded object ordinals.
+The encoder validates digest strings directly, without building a separate
+one-entry table for each posting. Decoding reproduces
+`serializeKnowledgeQueryIndexV1` bytes exactly and rechecks
 `indexRoot`. `serializeCompressedKnowledgeQueryIndexV1` wraps a profitable
 envelope; ordinary CBOR sidecars remain the durable-store default.
 `deserializeKnowledgeQueryIndexV1` accepts either form.

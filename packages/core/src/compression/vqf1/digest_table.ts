@@ -8,7 +8,7 @@ import {
   type VqfTableLimits,
 } from './table_utils.js';
 
-function digestBytes(digest: string): Uint8Array {
+export function assertCanonicalDigest(digest: string): void {
   if (
     typeof digest !== 'string' ||
     digest.length !== 71 ||
@@ -16,6 +16,10 @@ function digestBytes(digest: string): Uint8Array {
   ) {
     throw new Error('Invalid canonical VQF SHA-256 digest.');
   }
+}
+
+function digestBytes(digest: string): Uint8Array {
+  assertCanonicalDigest(digest);
   return Uint8Array.from({ length: 32 }, (_, i) =>
     Number.parseInt(digest.slice(7 + i * 2, 9 + i * 2), 16)
   );
