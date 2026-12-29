@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { readBounded, KAR_CLI_MAX_TEXT_BYTES } from './kar-limits.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -36,12 +37,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--quote-file <file>]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+--quote-file locates one exact UTF-8 quote within a recorded query excerpt.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -348,7 +350,7 @@ async function assertDirectoryTarget(outDir) {
 }
 
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'verify');
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -367,9 +369,65 @@ async function verifyBundle(args, options) {
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const verified = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const report = flags.quoteFile
+    ? {
+        ...verified,
+        quoteLocation: locateQuote(
+          core,
+          bytes,
+          bundle,
+          path.resolve(cwd, flags.quoteFile)
+        ),
+      }
+    : verified;
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
+}
+
+function locateQuote(core, bytes, bundle, file) {
+  if (bundle.type !== QUERY_VERSION) {
+    throw new Error('--quote-file requires a query receipt.');
+  }
+  const quote = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
+  // Validate the text, but compare the original bytes, including any BOM or newline.
+  if (!decodeUtf8OrThrow(quote, 'Quote', file).trim()) {
+    throw new Error('--quote-file requires nonblank UTF-8 text.');
+  }
+  // Replay already checked each range against the authorized hits. Reuse
+  // the very same image bytes and never extend a range to the rest of a hit.
+  const image = core.mountKnowledgeImageV5(bytes);
+  const objects = new Map(image.objects.map(({ id, bytes }) => [id, bytes]));
+  let location;
+  let remaining = MAX_IMAGE_BYTES;
+  for (const { objectId, start, end } of bundle.receipt.returned) {
+    if (end - start < quote.length) continue;
+    // Overlapping or repeated ranges must not multiply the search without bound.
+    remaining -= end - start;
+    if (remaining < 0)
+      throw new Error('Quote search exceeds the image byte limit.');
+    const data = objects.get(objectId);
+    const excerpt = Buffer.from(
+      data.buffer,
+      data.byteOffset + start,
+      end - start
+    );
+    const offset = excerpt.indexOf(quote);
+    if (offset < 0) continue;
+    const at = start + offset;
+    // Two ranges can cover the same location. Two different positions,
+    // including overlapping occurrences of the quote, need a longer quote.
+    if (
+      (location && (location.objectId !== objectId || location.start !== at)) ||
+      excerpt.indexOf(quote, offset + 1) >= 0
+    ) {
+      throw new Error('Quote is ambiguous. Include more surrounding text.');
+    }
+    location = { objectId, start: at, end: at + quote.length };
+  }
+  if (!location)
+    throw new Error('Quote not found in a single returned excerpt.');
+  return location;
 }
 
 async function citeBundle(args, options) {
@@ -709,7 +767,7 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, action) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -730,14 +788,19 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (action === 'verify' && arg === '--quote-file')
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
       if (arg === '--audit-dir') flags.auditDir = value;
-      else if (arg === '--out-dir') flags.outDir = value;
+      else if (arg === '--quote-file') {
+        if (flags.quoteFile)
+          throw new Error('--quote-file can be used only once.');
+        flags.quoteFile = value;
+      } else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;
       continue;

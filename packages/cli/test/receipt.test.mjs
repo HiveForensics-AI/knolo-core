@@ -798,6 +798,138 @@ test('verify and cite check the reference before opening the cached image', asyn
   }
 });
 
+test('verify --quote-file checks returned bytes before printing a report', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bundle = await run(exportArgs);
+  const args = ['verify', 'bundle.json', '--pack', 'skills.v5'];
+  await writeFile(path.join(cwd, 'bundle.json'), JSON.stringify(bundle));
+  const plain = await run(args);
+  assert.deepEqual(
+    plain,
+    core.verifyKnoloReceiptBundleV1(bundle, imageWith().bytes)
+  );
+  const check = async (text) => {
+    await writeFile(path.join(cwd, 'quote.txt'), text);
+    return spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', ...args, '--quote-file', 'quote.txt'],
+      { cwd, encoding: 'utf8' }
+    );
+  };
+  const found = await check('billing');
+  assert.equal(found.status, 0, found.stderr);
+  assert.deepEqual(JSON.parse(found.stdout), {
+    ...plain,
+    quoteLocation: bundle.receipt.returned[0],
+  });
+  // The image contains "billing note", but the receipt stops at byte 7.
+  for (const text of ['note', 'billing ', 'Billing', 'billing\n']) {
+    const miss = await check(text);
+    assert.notEqual(miss.status, 0);
+    assert.equal(miss.stdout, '');
+    assert.match(miss.stderr, /not found in a single returned excerpt/);
+    assert.ok(!miss.stderr.includes(text));
+  }
+});
+
+test('quote locations use absolute UTF-8 bytes and never join excerpts', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const prefix = 'billing 🍵\r\n';
+  const image = core.createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy,
+    objects: ['aaa', 'bbb'].map((suffix) => ({
+      kind: 'chunk',
+      meta: { path: suffix + '.md' },
+      bytes: Buffer.from(prefix + '期限 30 日 ' + suffix),
+    })),
+  });
+  const receipt = queryReceipt(image);
+  await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+  await writeFile(
+    path.join(cwd, 'audit', receipt.receiptId + '.json'),
+    JSON.stringify(receipt)
+  );
+  const bundle = await run([...exportArgs, '--redact']);
+  const [first, second] = receipt.authorization.allowedHits;
+  const objectId = first.objectId;
+  const check = async (text, ranges) => {
+    bundle.receipt.returned = ranges.map(([start, end, id = objectId]) => ({
+      objectId: id,
+      start,
+      end,
+    }));
+    await writeFile(path.join(cwd, 'bundle.json'), JSON.stringify(bundle));
+    await writeFile(path.join(cwd, 'quote.txt'), text);
+    return run([
+      'verify',
+      'bundle.json',
+      '--pack',
+      'skills.v5',
+      '--quote-file',
+      'quote.txt',
+    ]);
+  };
+  const start = Buffer.byteLength(prefix + '期限 ');
+  const end = start + Buffer.byteLength('30 日');
+  const whole = [Buffer.byteLength(prefix), end + 4];
+  const result = await check('30 日', [whole, [start, end]]);
+  assert.equal(result.redactedCaller, true);
+  assert.deepEqual(result.quoteLocation, { objectId, start, end });
+  await assert.rejects(
+    check('30 日', [
+      [start, start + 2],
+      [start + 2, end],
+    ]),
+    /not found in a single returned excerpt/
+  );
+  await assert.rejects(check('30 日', [[start, end - 1]]), /not found/);
+  const both = [whole, [...whole, second.objectId]];
+  await assert.rejects(check('30 日', both), /ambiguous/);
+  await assert.rejects(check('aa', both), /ambiguous/);
+  await assert.rejects(check('30 日', []), /not found/);
+  await assert.rejects(
+    check('30 日', [[start, end + 5]]),
+    /evidence range is invalid/
+  );
+});
+
+test('quote checks require a verified query receipt and nonblank UTF-8 text', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bundle = await run(exportArgs);
+  const file = path.join(cwd, 'bundle.json');
+  await writeFile(file, JSON.stringify(bundle));
+  const args = ['verify', 'bundle.json', '--pack', 'skills.v5', '--quote-file'];
+  await assert.rejects(run(args), /requires a value/);
+  await assert.rejects(run([...args, 'one', '--quote-file', 'two']), /once/);
+  await assert.rejects(run([...args, '.']), /NOT_A_FILE/);
+  for (const action of ['export', 'cite']) {
+    await assert.rejects(run([action, '--quote-file', 'one']), /--quote-file/);
+  }
+  for (const text of ['', ' \n', Buffer.from([0xff])]) {
+    await writeFile(path.join(cwd, 'quote.txt'), text);
+    await assert.rejects(run([...args, 'quote.txt']), /nonblank|valid UTF-8/);
+  }
+  const evidence = evidenceReceipt(imageWith());
+  await writeFile(
+    file,
+    JSON.stringify({ ...bundle, type: evidence.version, receipt: evidence })
+  );
+  await assert.rejects(
+    run([...args, 'missing.txt']),
+    /requires a query receipt/
+  );
+  bundle.receipt.recordDigest = 'sha256-' + '0'.repeat(64);
+  await writeFile(file, JSON.stringify(bundle));
+  await assert.rejects(run([...args, 'missing.txt']), /record digest mismatch/);
+});
+
 test('cite prints a verified answer and leaves the bundle unchanged', async () => {
   const { cwd, home } = await layout();
   try {
