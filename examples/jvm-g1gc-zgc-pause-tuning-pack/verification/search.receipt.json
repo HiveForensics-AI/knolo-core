@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "e0fbbebfd3d66cdb4c2df3253bbe640c0bcd7de7b860d1bc178beff5ed8fbf34",
+    "stateRoot": "sha256-9414c8246d976706b43528eff15efabc94453d4fb79e2439df0938cd642667d1"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_ba87138d8a5d41ef94267d5a",
+    "createdAt": "2026-12-23T08:16:21.611Z",
+    "imageId": "skills",
+    "byteSha256": "e0fbbebfd3d66cdb4c2df3253bbe640c0bcd7de7b860d1bc178beff5ed8fbf34",
+    "stateRoot": "sha256-9414c8246d976706b43528eff15efabc94453d4fb79e2439df0938cd642667d1",
+    "query": "JVM G1GC Generational ZGC humongous allocation stall MaxRAMPercentage Xlog:gc",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 42,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-9414c8246d976706b43528eff15efabc94453d4fb79e2439df0938cd642667d1",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "jvm",
+              "phrase": false
+            },
+            {
+              "text": "g1gc",
+              "phrase": false
+            },
+            {
+              "text": "generational",
+              "phrase": false
+            },
+            {
+              "text": "zgc",
+              "phrase": false
+            },
+            {
+              "text": "humongous",
+              "phrase": false
+            },
+            {
+              "text": "allocation",
+              "phrase": false
+            },
+            {
+              "text": "stall",
+              "phrase": false
+            },
+            {
+              "text": "maxrampercentage",
+              "phrase": false
+            },
+            {
+              "text": "xlog:gc",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-2ee1bc2d95f102ed449bed0e19c80d9dd0415cbbedad0f316d46dafa743d30f8",
+      "hits": [
+        {
+          "objectId": "sha256-b855de4e6879ef2686e585b3df23ae2783b290dc141b08d3946b56fe5ad0433d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-75f018b9d45bcacd936d3a61aab4a56d88cd68ac84e912ade5ffddcc912fce99",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2482127e8151ddb8fa8cdea7db529fe91fd7d9c52d0f1dbd7229d3d35bc8c0d8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dade317f4544b4797a93b8c73c61d6c61aaccec06619cd2310072654e3a95ec0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-24da0ca151d460effbf141e911517b6584175a39f56e0906f21718ebdc5d300d",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-7b90c0b3203389ff87c14aeb264473e552d580cf284afb595c4dff9d20fcf17e"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-9414c8246d976706b43528eff15efabc94453d4fb79e2439df0938cd642667d1",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-2ee1bc2d95f102ed449bed0e19c80d9dd0415cbbedad0f316d46dafa743d30f8",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-b855de4e6879ef2686e585b3df23ae2783b290dc141b08d3946b56fe5ad0433d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-75f018b9d45bcacd936d3a61aab4a56d88cd68ac84e912ade5ffddcc912fce99",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2482127e8151ddb8fa8cdea7db529fe91fd7d9c52d0f1dbd7229d3d35bc8c0d8",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dade317f4544b4797a93b8c73c61d6c61aaccec06619cd2310072654e3a95ec0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-24da0ca151d460effbf141e911517b6584175a39f56e0906f21718ebdc5d300d",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-1349069172115c0d23976f8a464dc8b56dc7d2f400ad44ec3e1123d59ebd3a9f"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-b855de4e6879ef2686e585b3df23ae2783b290dc141b08d3946b56fe5ad0433d",
+        "start": 0,
+        "end": 241
+      },
+      {
+        "objectId": "sha256-75f018b9d45bcacd936d3a61aab4a56d88cd68ac84e912ade5ffddcc912fce99",
+        "start": 0,
+        "end": 599
+      },
+      {
+        "objectId": "sha256-2482127e8151ddb8fa8cdea7db529fe91fd7d9c52d0f1dbd7229d3d35bc8c0d8",
+        "start": 0,
+        "end": 889
+      },
+      {
+        "objectId": "sha256-dade317f4544b4797a93b8c73c61d6c61aaccec06619cd2310072654e3a95ec0",
+        "start": 0,
+        "end": 399
+      },
+      {
+        "objectId": "sha256-24da0ca151d460effbf141e911517b6584175a39f56e0906f21718ebdc5d300d",
+        "start": 0,
+        "end": 968
+      }
+    ]
+  }
+}
