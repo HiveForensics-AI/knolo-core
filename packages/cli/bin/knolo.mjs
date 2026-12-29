@@ -1913,9 +1913,23 @@ function parseSimpleYaml(content) {
     return { value: text, last };
   };
 
+  // Each file defines one agent. Only column-zero markers delimit it,
+  // so indented Markdown separators remain part of a block prompt.
+  let started = false;
+  let ended = false;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    if (!raw.trim()) continue;
+    const contentLine = raw.trimEnd();
+    if (!contentLine) continue;
+    if (ended || (started && contentLine === '---')) {
+      throw createError('Expected one YAML document per agent file.');
+    }
+    started = true;
+    if (contentLine === '---') continue;
+    if (contentLine === '...') {
+      ended = true;
+      continue;
+    }
 
     const indent = raw.match(/^\s*/)[0].length;
     const line = raw.trim();
