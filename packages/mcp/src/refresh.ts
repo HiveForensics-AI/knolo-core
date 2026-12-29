@@ -9,10 +9,16 @@ import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 
 export type ImageRefresh = () => Promise<void>;
 
-type FileStamp = {
+type MountedFileStamp = {
   path: string;
   size: bigint;
   mtimeNs: bigint;
+};
+
+type FileStamp = MountedFileStamp & {
+  ctimeNs?: bigint;
+  dev?: bigint;
+  ino?: bigint;
 };
 
 type LoadedFiles = {
@@ -35,7 +41,7 @@ export async function createImageRefresh(options: {
   // A rejected reload leaves the previous image loaded and unserved.
   let loaded: LoadedFiles = {
     config: await stampFile(options.configPath),
-    images: options.service.mountedFiles(),
+    images: await stampMountedImages(options.service.mountedFiles()),
     policies: await stampFiles(
       uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
     ),
@@ -64,8 +70,10 @@ export async function createImageRefresh(options: {
     } else {
       reloaded.grokHome = next.grokHome;
     }
+    const imageFiles = imagePaths(config);
     const policyFiles = policyPaths(config);
     const graphFiles = karPaths(config, options.agentId);
+    const imagesBefore = await tryStampFileMap(imageFiles);
     const policiesBefore = await tryStampFiles(policyFiles);
     const graphsBefore = await tryStampFiles(graphFiles);
     let pinned: Map<string, PinnedKarGraph>;
@@ -76,7 +84,10 @@ export async function createImageRefresh(options: {
       pinned = new Map();
     }
     await options.service.reload(reloaded);
-    const images = options.service.mountedFiles();
+    const images = await stampMountedImages(
+      options.service.mountedFiles(),
+      imagesBefore
+    );
     const policies = policiesBefore ?? (await stampFiles(policyFiles));
     const graphs = graphsBefore ?? (await stampFiles(graphFiles));
     const configStamp = configBefore ?? (await stampFile(options.configPath));
@@ -97,6 +108,10 @@ export async function createImageRefresh(options: {
 
 function uniquePaths(paths: readonly string[]): string[] {
   return [...new Set(paths)];
+}
+
+function imagePaths(config: KnoloMcpConfig): string[] {
+  return uniquePaths(config.mounts.map((mount) => mount.path));
 }
 
 function policyPaths(config: KnoloMcpConfig): string[] {
@@ -129,6 +144,58 @@ async function tryStampFiles(
   }
 }
 
+async function tryStampFileMap(
+  paths: readonly string[]
+): Promise<Map<string, FileStamp>> {
+  const stamps = new Map<string, FileStamp>();
+  for (const filePath of paths) {
+    const stamp = await tryStampFile(filePath);
+    if (stamp) stamps.set(filePath, stamp);
+  }
+  return stamps;
+}
+
+async function stampMountedImages(
+  mounted: readonly MountedFileStamp[],
+  before?: ReadonlyMap<string, FileStamp>
+): Promise<FileStamp[]> {
+  const stamps: FileStamp[] = [];
+  for (const file of mounted) {
+    const prior = before?.get(file.path);
+    if (prior && prior.size === file.size && prior.mtimeNs === file.mtimeNs) {
+      stamps.push(prior);
+      continue;
+    }
+    try {
+      const metadata = await stat(file.path, { bigint: true });
+      if (
+        metadata.isFile() &&
+        metadata.size === file.size &&
+        metadata.mtimeNs === file.mtimeNs
+      ) {
+        stamps.push({
+          path: file.path,
+          size: file.size,
+          mtimeNs: file.mtimeNs,
+          ctimeNs: metadata.ctimeNs,
+          dev: metadata.dev,
+          ino: metadata.ino,
+        });
+        continue;
+      }
+    } catch {
+      // Fall back to the mount-time size and mtimeNs so the next refresh
+      // treats the missing or drifted image as stale and reloads fail-closed.
+    }
+    stamps.push({
+      path: file.path,
+      size: file.size,
+      mtimeNs: file.mtimeNs,
+    });
+  }
+  return stamps;
+}
+
 async function filesDrifted(files: readonly FileStamp[]): Promise<boolean> {
   for (const file of files) {
     try {
@@ -136,7 +203,10 @@ async function filesDrifted(files: readonly FileStamp[]): Promise<boolean> {
       if (
         !metadata.isFile() ||
         metadata.size !== file.size ||
-        metadata.mtimeNs !== file.mtimeNs
+        metadata.mtimeNs !== file.mtimeNs ||
+        (file.ctimeNs !== undefined && metadata.ctimeNs !== file.ctimeNs) ||
+        (file.dev !== undefined && metadata.dev !== file.dev) ||
+        (file.ino !== undefined && metadata.ino !== file.ino)
       ) {
         return true;
       }
@@ -164,6 +234,9 @@ async function stampFiles(paths: readonly string[]): Promise<FileStamp[]> {
         path: filePath,
         size: metadata.size,
         mtimeNs: metadata.mtimeNs,
+        ctimeNs: metadata.ctimeNs,
+        dev: metadata.dev,
+        ino: metadata.ino,
       });
     } catch (error) {
       throw new KnoloPluginError(
