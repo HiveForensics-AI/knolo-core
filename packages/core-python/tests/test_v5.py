@@ -96,6 +96,27 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "FROM note WHERE meta.rank = null",
+        "FROM note JOIN note ON meta.rank = meta.rank",
+        "FROM note ORDER BY meta.rank ASC LIMIT 1",
+        "FROM note ORDER BY meta.rank DESC LIMIT 1",
+    ],
+)
+def test_v5_eql_distinguishes_missing_metadata_from_null(image_bytes: bytes, expression: str):
+    # Give the missing field the smaller object ID so it would win an ORDER BY tie.
+    missing = KnowledgeObjectV5(f"sha256-{1:064x}", "note", b"missing", {})
+    explicit_null = KnowledgeObjectV5(f"sha256-{2:064x}", "note", b"null", {"rank": None})
+    image = replace(mount_knowledge_image_v5(image_bytes), objects=(missing, explicit_null))
+
+    hits = query_knowledge_image_v5(image, expression).hits
+    assert [hit.object_id for hit in hits] == [explicit_null.id]
+    if "JOIN" in expression:
+        assert hits[0].joined_object_ids == (explicit_null.id,)
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
