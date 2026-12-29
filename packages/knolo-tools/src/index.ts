@@ -1800,6 +1800,7 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
       }
       const text = phrase.replace(/\s+/gu, ' ').trim();
       if (text) tokens.push({ text, phrase: true });
+      while (cursor < query.length && /[,;:]/u.test(query[cursor])) cursor++;
       continue;
     }
     if (/\s/u.test(char)) {
