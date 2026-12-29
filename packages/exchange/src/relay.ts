@@ -77,20 +77,37 @@ export async function startExchangeRelay(
 ): Promise<RelayServer> {
   const now = options.now ?? (() => Date.now());
   const pending = new Map<string, number>();
+  let storeLock: Promise<void> = Promise.resolve();
+  const withStoreLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = storeLock;
+    let release!: () => void;
+    storeLock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
   const cert = readFileSync(config.tls.certPath);
   const key = readFileSync(config.tls.keyPath);
   const server = createServer({ cert, key }, (request, response) => {
-    void handle(config, now, pending, request, response).catch(
+    void handle(config, now, pending, withStoreLock, request, response).catch(
       (error: unknown) => {
         const failure = asFailure(error);
         const bytes = Buffer.from(
           JSON.stringify({ error: failure.message, code: failure.code })
         );
-        response.writeHead(failure.status, {
-          'content-type': 'application/json',
-          'content-length': String(bytes.length),
-          'cache-control': 'no-store',
-        });
+        if (!response.headersSent) {
+          response.writeHead(failure.status, {
+            'content-type': 'application/json',
+            'content-length': String(bytes.length),
+            'cache-control': 'no-store',
+            ...(failure.status === 413 ? { connection: 'close' } : {}),
+          });
+        }
         response.end(bytes);
       }
     );
@@ -128,33 +145,49 @@ async function handle(
   config: RelayConfig,
   now: () => number,
   pending: Map<string, number>,
+  withStoreLock: <T>(fn: () => Promise<T>) => Promise<T>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
-  const currentNow = now();
-  await sweepRelay(config, currentNow, pending);
   const url = new URL(request.url ?? '/', 'https://relay.local');
   const offerMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})$/.exec(url.pathname);
   const decisionMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})\/decision$/.exec(
     url.pathname
   );
   const blobMatch = /^\/v1\/blobs\/([0-9a-f]{64})$/.exec(url.pathname);
-  if (request.method === 'PUT' && blobMatch) {
+  const isPutBlob = request.method === 'PUT' && Boolean(blobMatch);
+  const isPostOffer = request.method === 'POST' && url.pathname === '/v1/offers';
+  const isGetOffer = request.method === 'GET' && Boolean(offerMatch);
+  const isPostDecision = request.method === 'POST' && Boolean(decisionMatch);
+  const isGetBlob = request.method === 'GET' && Boolean(blobMatch);
+  if (
+    !isPutBlob &&
+    !isPostOffer &&
+    !isGetOffer &&
+    !isPostDecision &&
+    !isGetBlob
+  ) {
+    throw new RelayFailure(404, 'V5 exchange route was not found.', 'not_found');
+  }
+  const currentNow = now();
+  await withStoreLock(() => sweepRelay(config, currentNow, pending));
+  if (isPutBlob && blobMatch) {
     await storeBlob(
       config,
-      currentNow,
+      now,
       blobMatch[1],
       pending,
+      withStoreLock,
       request,
       response
     );
     return;
   }
-  if (request.method === 'POST' && url.pathname === '/v1/offers') {
-    await storeOffer(config, currentNow, pending, request, response);
+  if (isPostOffer) {
+    await storeOffer(config, now, pending, withStoreLock, request, response);
     return;
   }
-  if (request.method === 'GET' && offerMatch) {
+  if (isGetOffer && offerMatch) {
     const { bytes } = await loadActiveRelayOffer(
       config,
       offerMatch[1],
@@ -163,17 +196,18 @@ async function handle(
     sendBytes(response, 200, 'application/cbor', bytes);
     return;
   }
-  if (request.method === 'POST' && decisionMatch) {
+  if (isPostDecision && decisionMatch) {
     await storeDecision(
       config,
-      currentNow,
+      now,
       decisionMatch[1],
+      withStoreLock,
       request,
       response
     );
     return;
   }
-  if (request.method === 'GET' && blobMatch) {
+  if (isGetBlob && blobMatch) {
     await sendBlob(config, currentNow, blobMatch[1], request, response);
     return;
   }
@@ -182,9 +216,10 @@ async function handle(
 
 async function storeBlob(
   config: RelayConfig,
-  now: number,
+  now: () => number,
   sha256: string,
   pending: Map<string, number>,
+  withStoreLock: <T>(fn: () => Promise<T>) => Promise<T>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
@@ -196,34 +231,39 @@ async function storeBlob(
       'digest-mismatch'
     );
   }
-  const file = blobPath(config.storePath, sha256);
-  if (existsSync(file)) {
-    const current = await readFile(file);
-    if (!current.equals(Buffer.from(bytes))) {
-      throw new RelayFailure(
-        409,
-        'V5 exchange relay already holds different bytes for this digest.',
-        'digest-mismatch'
-      );
+  await withStoreLock(async () => {
+    const file = blobPath(config.storePath, sha256);
+    if (existsSync(file)) {
+      const current = await readFile(file);
+      if (!current.equals(Buffer.from(bytes))) {
+        throw new RelayFailure(
+          409,
+          'V5 exchange relay already holds different bytes for this digest.',
+          'digest-mismatch'
+        );
+      }
+    } else {
+      await writeBytesAtomic(file, bytes);
     }
-  } else {
-    await writeBytesAtomic(file, bytes);
-  }
-  pending.set(sha256, now);
+    pending.set(sha256, now());
+  });
   sendJson(response, 201, { sha256 });
 }
 
 async function storeOffer(
   config: RelayConfig,
-  now: number,
+  now: () => number,
   pending: Map<string, number>,
+  withStoreLock: <T>(fn: () => Promise<T>) => Promise<T>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
   const bytes = await readBody(request, KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1);
   // Decode checks the CBOR shape. The relay does not check the signature.
   const offer = decodeOffer(bytes);
-  await acceptOffer(config, now, pending, offer, bytes, response);
+  await withStoreLock(() =>
+    acceptOffer(config, now(), pending, offer, bytes, response)
+  );
 }
 
 async function acceptOffer(
@@ -293,8 +333,9 @@ async function acceptOffer(
 
 async function storeDecision(
   config: RelayConfig,
-  now: number,
+  now: () => number,
   offerId: string,
+  withStoreLock: <T>(fn: () => Promise<T>) => Promise<T>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
@@ -318,13 +359,44 @@ async function storeDecision(
       'binding'
     );
   }
-  const { offer } = await loadActiveRelayOffer(config, offerId, now);
-  validateRelayDecisionForOffer(offer, decision, now);
-  await writeBytesAtomic(
-    decisionPath(config.storePath, decision.decisionId),
-    bytes
-  );
+  await withStoreLock(async () => {
+    const commitNow = now();
+    const { offer } = await loadActiveRelayOffer(config, offerId, commitNow);
+    validateRelayDecisionForOffer(offer, decision, commitNow);
+    const file = decisionPath(config.storePath, decision.decisionId);
+    if (existsSync(file)) {
+      const current = await readFile(file);
+      if (!current.equals(Buffer.from(bytes))) {
+        throw new RelayFailure(
+          409,
+          'V5 exchange relay already holds different bytes for this decision.',
+          'decision-mismatch'
+        );
+      }
+    } else {
+      await writeBytesAtomic(file, bytes);
+    }
+  });
   sendJson(response, 200, { decisionId: decision.decisionId });
+}
+
+function decodeCanonicalBase64Url(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision header is not canonical base64url.',
+      'malformed'
+    );
+  }
+  const decoded = Buffer.from(value, 'base64url');
+  if (decoded.length === 0 || decoded.toString('base64url') !== value) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision header is not canonical base64url.',
+      'malformed'
+    );
+  }
+  return new Uint8Array(decoded);
 }
 
 async function sendBlob(
@@ -342,11 +414,10 @@ async function sendBlob(
       'unauthenticated'
     );
   }
+  const decisionBytes = decodeCanonicalBase64Url(header);
   let decision;
   try {
-    decision = decodeKnowledgeExchangeDecisionV1(
-      new Uint8Array(Buffer.from(header, 'base64url'))
-    );
+    decision = decodeKnowledgeExchangeDecisionV1(decisionBytes);
   } catch (error) {
     throw new RelayFailure(
       400,
@@ -395,6 +466,10 @@ export async function sweepRelay(
   now: number,
   pending?: ReadonlyMap<string, number>
 ): Promise<void> {
+  const isPendingFresh = (sha256: string): boolean => {
+    const uploadedAt = pending?.get(sha256);
+    return uploadedAt !== undefined && now - uploadedAt < UPLOAD_GRACE_MS;
+  };
   const offersDir = path.join(config.storePath, 'offers');
   const names = await readNames(offersDir);
   const referenced = new Set<string>();
@@ -402,9 +477,16 @@ export async function sweepRelay(
   for (const name of names) {
     if (!name.endsWith('.cbor')) continue;
     const file = path.join(offersDir, name);
+    let raw: Buffer;
+    try {
+      raw = await readFile(file);
+    } catch {
+      // Preserve unreadable entries instead of deleting on transient/permission errors.
+      continue;
+    }
     let offer: KnowledgeExchangeOfferV1;
     try {
-      offer = decodeOffer(new Uint8Array(await readFile(file)));
+      offer = decodeOffer(new Uint8Array(raw));
     } catch {
       await rm(file, { force: true });
       continue;
@@ -417,7 +499,7 @@ export async function sweepRelay(
     referenced.add(offer.sha256);
   }
   for (const sha256 of dropped) {
-    if (!referenced.has(sha256)) {
+    if (!referenced.has(sha256) && !isPendingFresh(sha256)) {
       await rm(blobPath(config.storePath, sha256), { force: true });
     }
   }
@@ -425,11 +507,7 @@ export async function sweepRelay(
   for (const name of await readNames(blobsDir)) {
     if (!name.endsWith('.knolo')) continue;
     const sha256 = name.slice(0, -'.knolo'.length);
-    if (referenced.has(sha256)) continue;
-    const uploadedAt = pending?.get(sha256);
-    if (uploadedAt !== undefined && now - uploadedAt < UPLOAD_GRACE_MS) {
-      continue;
-    }
+    if (referenced.has(sha256) || isPendingFresh(sha256)) continue;
     const file = path.join(blobsDir, name);
     let mtime = 0;
     try {
@@ -438,6 +516,27 @@ export async function sweepRelay(
       continue;
     }
     if (mtime <= now - config.retentionMs) await rm(file, { force: true });
+  }
+  const decisionsDir = path.join(config.storePath, 'decisions');
+  for (const name of await readNames(decisionsDir)) {
+    if (!name.endsWith('.cbor')) continue;
+    const file = path.join(decisionsDir, name);
+    let raw: Buffer;
+    try {
+      raw = await readFile(file);
+    } catch {
+      continue;
+    }
+    let decision: KnowledgeExchangeDecisionV1;
+    try {
+      decision = decodeKnowledgeExchangeDecisionV1(new Uint8Array(raw));
+    } catch {
+      await rm(file, { force: true });
+      continue;
+    }
+    if (now >= decision.expiresAt + config.retentionMs) {
+      await rm(file, { force: true });
+    }
   }
 }
 
@@ -512,26 +611,61 @@ function readBody(
   request: IncomingMessage,
   limit: number
 ): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    request.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit) {
-        reject(
+  const declaredHeader = request.headers['content-length'];
+  if (declaredHeader !== undefined) {
+    const rawLength = Array.isArray(declaredHeader)
+      ? declaredHeader[0]
+      : declaredHeader;
+    if (typeof rawLength === 'string' && /^\d+$/.test(rawLength.trim())) {
+      const declared = Number(rawLength.trim());
+      if (declared > limit) {
+        request.resume();
+        return Promise.reject(
           new RelayFailure(
             413,
             'V5 exchange body exceeds the size limit.',
             'oversized'
           )
         );
-        request.destroy();
+      }
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const finish = (error?: Error, value?: Uint8Array) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(value!);
+    };
+    request.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > limit) {
+        request.pause();
+        finish(
+          new RelayFailure(
+            413,
+            'V5 exchange body exceeds the size limit.',
+            'oversized'
+          )
+        );
         return;
       }
       chunks.push(chunk);
     });
-    request.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    request.on('error', reject);
+    request.on('end', () => finish(undefined, new Uint8Array(Buffer.concat(chunks))));
+    request.on('aborted', () =>
+      finish(new RelayFailure(400, 'V5 exchange request body was truncated.', 'truncated'))
+    );
+    request.on('close', () => {
+      if (!request.complete) {
+        finish(new RelayFailure(400, 'V5 exchange request body was truncated.', 'truncated'));
+      }
+    });
+    request.on('error', (error) => finish(error));
   });
 }
 
@@ -539,17 +673,28 @@ function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+    throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
   if (header === undefined) return { start: 0, end: size - 1 };
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(value ?? '');
+  if (Array.isArray(header)) {
+    if (header.length !== 1) {
+      throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    header = header[0];
+  }
+  if (typeof header !== 'string') {
+    throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header);
   if (!match) {
     throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
   }
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : size - 1;
   if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
     start < 0 ||
     end < start ||
     end >= size
@@ -589,17 +734,29 @@ function sendBytes(
 
 function asFailure(error: unknown): RelayFailure {
   if (error instanceof RelayFailure) return error;
-  if (
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    (error as { code?: string }).code === 'ENOENT'
-  ) {
-    return new RelayFailure(
-      404,
-      'V5 exchange object was not found.',
-      'not_found'
-    );
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: string }).code;
+    if (code === 'ENOENT') {
+      return new RelayFailure(
+        404,
+        'V5 exchange object was not found.',
+        'not_found'
+      );
+    }
+    if (
+      code === 'ENOTDIR' ||
+      code === 'EISDIR' ||
+      code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'EMFILE' ||
+      code === 'ENOSPC'
+    ) {
+      return new RelayFailure(
+        500,
+        'V5 exchange relay store error.',
+        'internal'
+      );
+    }
   }
   const message =
     error instanceof Error ? error.message : 'V5 exchange request failed.';
