@@ -278,6 +278,126 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_get trims explicit byte ends to complete UTF-8 characters', async () => {
+  const bytes = encoder.encode('é茶𠮷!é');
+  const { config, image, root } = await fixture({
+    maxExcerptBytes: 4,
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  const get = (start, end) =>
+    call(client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+      start,
+      end,
+    });
+  try {
+    const capped = await get(0, bytes.length);
+    const explicit = await get(0, 4);
+    assert.notEqual(explicit.isError, true, textOf(explicit));
+    assert.deepEqual(explicit.structuredContent, capped.structuredContent);
+    const first = explicit.structuredContent;
+    const second = (await get(first.end, 6)).structuredContent;
+    const third = (await get(second.end, 9)).structuredContent;
+    const fourth = (await get(third.end, 11)).structuredContent;
+    const last = (await get(fourth.end, bytes.length)).structuredContent;
+    assert.deepEqual(
+      [first, second, third, fourth, last].map(({ start, end, content }) => [
+        start,
+        end,
+        content,
+      ]),
+      [
+        [0, 2, 'é'],
+        [2, 5, '茶'],
+        [5, 9, '𠮷'],
+        [9, 10, '!'],
+        [10, 12, 'é'],
+      ]
+    );
+    for (const { start, end } of [first, second, third]) {
+      for (let requested = start + 1; requested < end; requested++) {
+        const page = await get(start, requested);
+        assert.notEqual(page.isError, true, textOf(page));
+        assert.equal(page.structuredContent.start, start);
+        assert.equal(page.structuredContent.end, start);
+        assert.equal(page.structuredContent.content, '');
+      }
+    }
+    assert.match(textOf(await get(1, 4)), /^IMAGE_INVALID:/);
+    assert.match(textOf(await get(5, 5)), /^QUERY_INVALID:/);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('a configured cap cannot produce an empty search excerpt or a stuck get page', async () => {
+  const bytes = encoder.encode('𠮷 ledger');
+  const { config, image, root } = await fixture({
+    maxExcerptBytes: 3,
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  try {
+    const page = await call(client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    });
+    const search = await call(client, 'knolo_search', { query: 'ledger' });
+    for (const result of [page, search]) {
+      assert.match(
+        textOf(result),
+        /^QUERY_INVALID: .*maxExcerptBytes.*4 bytes/
+      );
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('knolo_get rejects malformed and truncated UTF-8 at a requested end', async () => {
+  const bytes = Uint8Array.of(
+    0x61,
+    0xc3,
+    0x62,
+    0xe0,
+    0x80,
+    0x80,
+    0x63,
+    0xe2,
+    0x82
+  );
+  const { config, image, root } = await fixture({
+    objects: [{ kind: 'chunk', bytes, meta: {} }],
+  });
+  const { client } = await connected(config);
+  try {
+    for (const [start, end] of [
+      [0, 2],
+      [2, 4],
+      [6, 8],
+      [6, 9],
+    ]) {
+      const result = await call(client, 'knolo_get', {
+        imageId: 'support-policy',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        start,
+        end,
+      });
+      assert.match(textOf(result), /^IMAGE_INVALID:/);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
