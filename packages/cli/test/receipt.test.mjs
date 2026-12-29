@@ -75,8 +75,10 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
-  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
+function queryReceipt(
+  image,
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
@@ -585,6 +587,25 @@ test('config mismatch and a missing evidence principal write nothing', async () 
       { core, cwd, homeDir: home, print: () => {} }
     );
     assert.equal(verified.toolReplayed, false);
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'impact',
+          'evidence.receipt.json',
+          '--pack',
+          'skills.v5',
+          '--candidate',
+          'missing.v5',
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          print: () => assert.fail('unexpected report'),
+        }
+      ),
+      /requires a query bundle/
+    );
 
     const badPolicy = { version: 1, default: 'allow', rules: [] };
     await writeFile(
@@ -723,6 +744,7 @@ test('receipt help says a receipt is an integrity check', () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /A receipt is an integrity check/);
+  assert.match(result.stdout, /receipt impact .*--candidate/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
@@ -753,6 +775,187 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   await runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
   return image;
 }
+
+test('impact distinguishes an unrelated rebuild from replacing a cited hit', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await exportQuery(cwd, home);
+  const saved = await readFile(path.join(cwd, 'refund.receipt.json'));
+  const preview = async (candidate, status) => {
+    await writeFile(path.join(cwd, 'next.v5'), candidate.bytes);
+    const result = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'impact',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--candidate',
+        'next.v5',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, status, result.stderr);
+    assert.doesNotMatch(
+      result.stdout,
+      /billing|box:reader|run-1|skills\/SKILL/
+    );
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.original.byteSha256, sha256(original.bytes));
+    assert.equal(report.candidate.byteSha256, sha256(candidate.bytes));
+    assert.equal(report.candidate.stateRoot, candidate.stateRoot);
+    assert.equal(report.returnedSpans, 1);
+    return report;
+  };
+
+  const rebuilt = core.createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('billing note'),
+        meta: { path: 'skills/SKILL.md' },
+      },
+      { kind: 'chunk', bytes: Buffer.from('something else'), meta: {} },
+    ],
+  });
+  const stable = await preview(rebuilt, 0);
+  assert.notEqual(stable.original.stateRoot, stable.candidate.stateRoot);
+  assert.equal(stable.changed, false);
+  assert.equal(stable.firstChangedRank, null);
+  assert.deepEqual(stable.missingSpanIndexes, []);
+
+  const replaced = await preview(imageWith('billing replacement'), 3);
+  assert.equal(replaced.original.allowedHits, 1);
+  assert.equal(replaced.candidate.allowedHits, 1);
+  assert.equal(replaced.changed, true);
+  assert.equal(replaced.firstChangedRank, 1);
+  assert.equal(replaced.added, 1);
+  assert.equal(replaced.removed, 1);
+  assert.deepEqual(replaced.missingSpanIndexes, [0]);
+  assert.deepEqual(
+    await readFile(path.join(cwd, 'refund.receipt.json')),
+    saved
+  );
+});
+
+test('impact replays the saved limit, joins and principal without exposing hits', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const chunk = {
+    kind: 'chunk',
+    bytes: Buffer.from('billing note'),
+    meta: { path: 'a', rank: 2 },
+  };
+  const source = {
+    kind: 'source',
+    bytes: Buffer.from('billing appendix'),
+    meta: { path: 'a' },
+  };
+  const make = (objects) =>
+    core.createKnowledgeImageV5({ actor: 'receipt-test', policy, objects });
+  const compare = async (before, after, expression) => {
+    const image = make(before);
+    const receipt = queryReceipt(image, expression);
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await writeFile(
+      path.join(cwd, 'audit', receipt.receiptId + '.json'),
+      JSON.stringify(receipt)
+    );
+    await writeFile(
+      path.join(cwd, 'bundle.json'),
+      JSON.stringify(await run(exportArgs))
+    );
+    await writeFile(path.join(cwd, 'next.v5'), make(after).bytes);
+    return run([
+      'impact',
+      'bundle.json',
+      '--pack',
+      'skills.v5',
+      '--candidate',
+      'next.v5',
+    ]);
+  };
+
+  const displaced = await compare(
+    [chunk],
+    [chunk, { ...chunk, meta: { rank: 1 } }],
+    'FROM chunk ORDER BY meta.rank ASC LIMIT 1'
+  );
+  assert.deepEqual(displaced.missingSpanIndexes, [0]);
+  const appended = await compare(
+    [chunk],
+    [chunk, { ...chunk, meta: { rank: 3 } }],
+    'FROM chunk ORDER BY meta.rank ASC LIMIT 2'
+  );
+  assert.equal(appended.firstChangedRank, 2);
+  assert.deepEqual(appended.missingSpanIndexes, []);
+
+  const joined = await compare(
+    [chunk, source],
+    [chunk, { ...source, bytes: Buffer.from('updated appendix') }],
+    'FROM chunk JOIN source ON meta.path = meta.path'
+  );
+  assert.equal(joined.changed, true);
+  assert.equal(joined.removed, 1);
+  assert.equal(joined.added, 1);
+  assert.deepEqual(joined.missingSpanIndexes, []);
+
+  const partial = await compare(
+    [chunk],
+    [chunk, source],
+    'FROM * SEARCH "billing" LIMIT 5'
+  );
+  assert.equal(partial.candidate.decision, 'partial');
+  assert.equal(partial.changed, true);
+  assert.equal(partial.firstChangedRank, null);
+  assert.doesNotMatch(JSON.stringify(partial), /billing|deniedHits|objectId/);
+});
+
+test('impact checks the original first and refuses a policy switch or a broken candidate', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await run([...exportArgs, '--redact', '--out', 'bundle.json']);
+  const args = ['impact', 'bundle.json', '--pack', 'skills.v5', '--candidate'];
+  const next = path.join(cwd, 'next.v5');
+  await assert.rejects(
+    run([...args, 'https://example.com/image']),
+    /does not contact/
+  );
+  await assert.rejects(
+    run([...args, 'skills.v5', '--out', 'file']),
+    /Unknown option/
+  );
+  await assert.rejects(
+    run([...args, 'skills.v5', '--pack', 'a']),
+    /Duplicate option/
+  );
+  assert.equal((await run([...args, 'skills.v5'])).changed, false);
+  const other = core.createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy: { version: 1, default: 'allow', rules: [] },
+    objects: [{ kind: 'chunk', bytes: Buffer.from('billing note'), meta: {} }],
+  });
+  await writeFile(next, other.bytes);
+  await assert.rejects(run([...args, 'next.v5']), /policy root/i);
+  await writeFile(next, 'not an image');
+  const broken = spawnSync(
+    process.execPath,
+    [cliPath, 'receipt', ...args, 'next.v5'],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(broken.status, 1);
+  assert.equal(broken.stdout, '');
+  assert.ok(broken.stderr.trim());
+  await writeFile(path.join(cwd, 'skills.v5'), imageWith('changed').bytes);
+  await assert.rejects(run([...args, 'missing.v5']), /byte digest mismatch/);
+});
 
 test('verify and cite check the reference before opening the cached image', async () => {
   const { cwd, home } = await layout();

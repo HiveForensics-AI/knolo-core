@@ -28,7 +28,8 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
-  if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'verify' || action === 'impact')
+    return verifyBundle(args.slice(1), options, action);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -37,11 +38,14 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt impact <bundle.json> --pack <image | publisher/slug@version> --candidate <local-image>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+impact replays a verified query with the same policy and principal on a local candidate.
+It exits 3 if the decision or ordered allowed hits change, 0 if unchanged, and 1 on error.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,13 +351,17 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
-async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+async function verifyBundle(args, options, action) {
+  const impact = action === 'impact';
+  const { positional, flags } = parseFlags(args, impact);
+  if (impact && !flags.candidate) throw new Error(usage());
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
-  if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt verify does not contact a registry.');
+  if (
+    [flags.pack, flags.candidate].some((spec) => /^https?:\/\//i.test(spec))
+  ) {
+    throw new Error(`Receipt ${action} does not contact a registry.`);
   }
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
@@ -362,14 +370,84 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+  const bytes = await readBundleImage(bundle, flags.pack, action, {
     cwd,
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const verified = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const report = impact
+    ? await previewImpact(
+        core,
+        verified,
+        bundle,
+        path.resolve(cwd, flags.candidate)
+      )
+    : verified;
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
+}
+
+// Verify the bundle against its original pin first. Reuse its checked plan
+// and principal for a separate, read-only query on the proposed replacement.
+async function previewImpact(core, verified, bundle, candidatePath) {
+  if (verified.type !== QUERY_VERSION) {
+    throw new Error(
+      'Receipt impact requires a query bundle. Evidence tools cannot be replayed.'
+    );
+  }
+  const { queryResult, authorization, returned } = bundle.receipt;
+  const bytes = await readImage(candidatePath);
+  const candidate = core.mountKnowledgeImageV5(bytes);
+  const result = core.queryKnowledgeImageV5(candidate, queryResult.plan);
+  const next = core.evaluateKnowledgeQueryPolicyV5(
+    candidate,
+    result,
+    bundle.policy,
+    verified.principal,
+    'query'
+  );
+
+  // Result roots include the image state even for an unrelated edit.
+  // Compare the ordered, authorized hits instead, including their joins.
+  const key = (hit) =>
+    JSON.stringify([hit.objectId, hit.joinedObjectIds ?? []]);
+  const before = authorization.allowedHits.map(key);
+  const after = next.allowedHits.map(key);
+  const oldHits = new Set(before);
+  const newHits = new Set(after);
+  const longer = before.length >= after.length ? before : after;
+  const first = longer.findIndex((_, i) => before[i] !== after[i]);
+
+  // Returned spans refer to content-addressed primary objects. An object
+  // still in the image but outside the allowed result no longer qualifies.
+  const visible = new Set(next.allowedHits.map((hit) => hit.objectId));
+  const missing = [];
+  for (const [index, span] of returned.entries()) {
+    if (!visible.has(span.objectId)) missing.push(index);
+  }
+  return {
+    version: 'knolo-receipt-impact-v1',
+    receiptId: verified.receiptId,
+    changed: first !== -1 || verified.decision !== next.decision,
+    original: {
+      byteSha256: verified.byteSha256,
+      stateRoot: verified.stateRoot,
+      decision: verified.decision,
+      allowedHits: before.length,
+    },
+    candidate: {
+      byteSha256: digest(bytes),
+      stateRoot: candidate.stateRoot,
+      decision: next.decision,
+      allowedHits: after.length,
+    },
+    added: after.filter((hit) => !oldHits.has(hit)).length,
+    removed: before.filter((hit) => !newHits.has(hit)).length,
+    firstChangedRank: first === -1 ? null : first + 1,
+    returnedSpans: returned.length,
+    missingSpanIndexes: missing,
+  };
 }
 
 async function citeBundle(args, options) {
@@ -709,11 +787,16 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, impact = false) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (impact && arg.startsWith('--')) {
+      if (arg !== '--pack' && arg !== '--candidate')
+        throw new Error(`Unknown option ${arg}.`);
+      if (flags[arg.slice(2)]) throw new Error(`Duplicate option ${arg}.`);
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
@@ -730,7 +813,8 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (impact && arg === '--candidate')
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
