@@ -1,0 +1,8 @@
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-efa877d4641c67d171102e64f0735c8b687c9321c14157a78efb34cc796b221a",
+  "pack": {
+    "byteSha256": "b7a3f3f420e2db3cdf15f3652e6be91fe08f8bcbf830f25451505980435f3014",
+    "stateRoot": "sha256-de61cb6b6bbe86a917f0dfd56f32875e3370e4ba12393e8f13180d7ad3fe1f52"
+  }
+}
