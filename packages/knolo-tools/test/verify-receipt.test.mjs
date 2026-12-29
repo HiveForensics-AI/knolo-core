@@ -175,6 +175,53 @@ test('verifyReceipt rejects a match the replayed result does not imply', async (
   }
 });
 
+test('verifyReceipt checks each recorded range against its own allowed object', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receipt, receiptId, receiptPath } = await searchAndRead(
+    root,
+    service,
+    'enterprise OR payroll'
+  );
+  assert.equal(receipt.returned.length, 2);
+  const [short, long] = [...receipt.returned].sort((a, b) => a.end - b.end);
+  assert.ok(short.end < long.end);
+  await service.verifyReceipt(receiptId);
+  await writeFile(
+    receiptPath,
+    JSON.stringify(
+      redigest({
+        ...receipt,
+        returned: receipt.returned.map((entry) =>
+          entry === short ? { ...entry, end: long.end } : entry
+        ),
+      })
+    )
+  );
+  await assert.rejects(
+    service.verifyReceipt(receiptId),
+    /invalid evidence range/
+  );
+
+  const single = await searchAndRead(root, service, 'enterprise');
+  const other = receipt.returned.find(
+    (row) => row.objectId !== single.receipt.returned[0].objectId
+  );
+  await writeFile(
+    single.receiptPath,
+    JSON.stringify(
+      redigest({
+        ...single.receipt,
+        returned: [other],
+      })
+    )
+  );
+  await assert.rejects(
+    service.verifyReceipt(single.receiptId),
+    /unauthorized object/
+  );
+});
+
 test('verifyReceipt rejects mismatched receiptId, forged version, non-string query, and invalid returned entries', async () => {
   const { root, service } = await fixture();
   try {
