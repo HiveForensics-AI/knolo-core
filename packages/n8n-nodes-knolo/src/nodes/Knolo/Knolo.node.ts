@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import type {
@@ -27,8 +27,12 @@ const { NodeConnectionTypes, NodeOperationError } = nodeRequire(
 // named by its import export. require() of that file is on by default in
 // Node 22.12+ and 20.19+. Node 22.0 through 22.11 still throw ERR_REQUIRE_ESM.
 assertCanRequireKnoloModules();
-const { KNOLO_SEARCH_DESCRIPTION, KnoloOpenClawService, KnoloPluginError } =
-  nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
+const {
+  DEFAULT_MAX_IMAGE_BYTES,
+  KNOLO_SEARCH_DESCRIPTION,
+  KnoloOpenClawService,
+  KnoloPluginError,
+} = nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
 const karApi = nodeRequire(packageEntry('@knolo/core', 'kar')) as KarApi;
 const cortexApi = nodeRequire(
   packageEntry('@knolo/core', 'cortex')
@@ -498,13 +502,38 @@ async function pinKarGraph(
   const authorized = service.readAuthorizedMount(mountId, { agentId });
   let bytes: Uint8Array;
   try {
-    bytes = new Uint8Array(await readFile(karGraphPath));
+    const handle = await open(karGraphPath, 'r');
+    try {
+      const metadata = await handle.stat({ bigint: true });
+      if (!metadata.isFile()) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `KAR graph for ${mountId} is not a regular file.`
+        );
+      }
+      if (metadata.size > BigInt(DEFAULT_MAX_IMAGE_BYTES)) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `KAR graph for ${mountId} exceeds maxImageBytes (${DEFAULT_MAX_IMAGE_BYTES}).`
+        );
+      }
+      bytes = new Uint8Array(await handle.readFile());
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       `Could not read KAR graph for ${mountId}: ${
         error instanceof Error ? error.message : 'unknown error'
       }`
+    );
+  }
+  if (bytes.byteLength > DEFAULT_MAX_IMAGE_BYTES) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KAR graph for ${mountId} exceeds maxImageBytes (${DEFAULT_MAX_IMAGE_BYTES}).`
     );
   }
   const graphSha256 = createHash('sha256').update(bytes).digest('hex');
@@ -516,7 +545,9 @@ async function pinKarGraph(
   }
   let graph: unknown;
   try {
-    graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    graph = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    ) as unknown;
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
