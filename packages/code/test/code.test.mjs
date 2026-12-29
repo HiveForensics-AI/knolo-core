@@ -218,6 +218,60 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('Python inline suites stay expandable without filling the structure response', async () => {
+  const dir = await mkdirTemp();
+  const header = 'async def lookup(key: str = "a:b") -> dict[str, int]:';
+  const source =
+    header + ' return {"needle": 1}  # ' + 'x'.repeat(code.MAX_RESPONSE_BYTES);
+  await writeFile(path.join(dir, 'lookup.py'), '@cached\n' + source + '\n');
+  const pin = await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('lookup.py', dir);
+  assert.equal(structure.ok, true);
+  assert.notEqual(structure.truncated, true);
+  assert.equal(
+    structure.chunks[0].text,
+    'file lookup.py\n@cached\n' + header + '\n'
+  );
+  assert.equal(structure.receipt.packDigest, pin.packDigest);
+
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'chunk/lookup.py#L1-L2/function/lookup',
+    start: 0,
+    end: bytes('@cached\n' + header + ' return {"needle": 1}'),
+  });
+  assert.equal(expanded.ok, true);
+  assert.equal(
+    expanded.chunks[0].text,
+    '@cached\n' + header + ' return {"needle": 1}'
+  );
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+});
+
+test('Python inline headers retain nested colons, strings and decorators', async () => {
+  const dir = await mkdirTemp();
+  const method = `def pick(self, fn=lambda n: n[1:], opts={"k": "#:"}) -> "A:B":`;
+  await writeFile(
+    path.join(dir, 'api.py'),
+    [
+      'class Empty: pass',
+      'class Api:',
+      '    @label("api:v1")',
+      '    ' + method + ' return fn("abc")',
+      'def token(s="""a:b"""): return s',
+      'def f(): # keep this comment',
+      '    return 2',
+    ].join('\r\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const byName = (name) => chunks.find((item) => item.name === name);
+  assert.equal(byName('Empty').signature, 'class Empty:');
+  assert.equal(byName('pick').signature, '@label("api:v1")\n' + method);
+  assert.equal(byName('token').signature, 'def token(s="""a:b"""):');
+  assert.equal(byName('f').signature, 'def f(): # keep this comment');
+  assert.match(byName('pick').text, /return fn\("abc"\)$/u);
+});
+
 test('python files indented with tabs keep their bodies', async () => {
   const dir = await mkdirTemp();
   await writeFile(
