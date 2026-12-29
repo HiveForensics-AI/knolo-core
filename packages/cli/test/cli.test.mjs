@@ -437,6 +437,62 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+// AppleDouble v2 magic, version, 16 filler bytes and an empty entry table.
+const appleDouble = Buffer.from(
+  '00051607000200004d6163204f53205820202020202020200000',
+  'hex'
+);
+
+test('both builds skip AppleDouble metadata and keep real ._ files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mac-docs-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const docs = path.join(cwd, 'docs');
+  mkdirSync(path.join(docs, 'nested'));
+  writeFileSync(path.join(docs, 'nested', '._notes.txt'), 'ok');
+  writeFileSync(path.join(docs, 'nested', '._guide.md'), appleDouble);
+  writeFileSync(path.join(docs, '._hello.md'), appleDouble);
+  writeFileSync(path.join(docs, '._real.json'), '{"text":"manual"}');
+
+  for (const args of [
+    ['build'],
+    ['icp', 'build-pack', 'docs', '--out', 'legacy.knolo'],
+  ]) {
+    assert.match(runCli(args, cwd), /indexed 3 files/);
+  }
+});
+
+test('an AppleDouble-only folder gives the no-files diagnostic', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mac-empty-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs/hello.md'));
+  writeFileSync(path.join(cwd, 'docs/._hello.md'), appleDouble);
+  assert.throws(() => runCli(['build'], cwd), /no supported files found/i);
+  assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
+});
+
+test('direct mode skips AppleDouble before parsing agent files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mac-agents-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const agents = path.join(cwd, 'agents');
+  mkdirSync(agents);
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
+  );
+  writeFileSync(
+    path.join(agents, 'mobile.yaml'),
+    readFileSync(path.resolve('../../examples/agents/mobile-support.yaml'))
+  );
+  writeFileSync(path.join(agents, '._extra.json'), appleDouble);
+  writeFileSync(path.join(agents, '._mobile.yaml'), appleDouble);
+  assert.match(
+    runCli(['docs.json', 'out.knolo', '--agents', 'agents'], cwd),
+    /wrote out\.knolo/
+  );
+});
+
 test('build skips empty source files instead of failing', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
   runCli(['init'], cwd);
