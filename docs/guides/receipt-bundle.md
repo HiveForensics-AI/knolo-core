@@ -54,6 +54,10 @@ knolo receipt export --all \
   --redact
 ```
 
+Use `--pack-ref` with `--all` only when every query receipt has the same
+`byteSha256` and `stateRoot`. For multiple packs or revisions, omit `--pack-ref`
+to keep each bundle's own pin, or export the receipts separately.
+
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
