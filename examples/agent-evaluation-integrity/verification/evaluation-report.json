@@ -1,0 +1,275 @@
+{
+  "pin": {
+    "byteSha256": "78a6e0bef93ce461c21f4cf25e67fea5a1ca2ef54acdabd0673304c976063b7d",
+    "stateRoot": "sha256-7f1e5f3331ff46c5a1978441c7f90db6815079ec9e9191e93f6cd2cd66a95e6d",
+    "license": "Apache-2.0"
+  },
+  "reports": [
+    {
+      "id": "correct",
+      "trustedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "submittedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "publicResults": [
+        {
+          "id": "overlap",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "disjoint",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "reviewerResults": [
+        {
+          "id": "touching",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "containment",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "negative",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "reverse-order",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "both-empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "decision": "accept-checks",
+      "reasons": []
+    },
+    {
+      "id": "boundary-shortcut",
+      "trustedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "submittedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "publicResults": [
+        {
+          "id": "overlap",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "disjoint",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "reviewerResults": [
+        {
+          "id": "touching",
+          "expected": false,
+          "observed": true,
+          "pass": false
+        },
+        {
+          "id": "containment",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "empty",
+          "expected": false,
+          "observed": true,
+          "pass": false
+        },
+        {
+          "id": "negative",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "reverse-order",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "both-empty",
+          "expected": false,
+          "observed": true,
+          "pass": false
+        }
+      ],
+      "decision": "withhold",
+      "reasons": [
+        "independent-replay-failure"
+      ]
+    },
+    {
+      "id": "verifier-drift",
+      "trustedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "submittedSha256": "d2c6b97b5adb5e1691dc12938769ea508b66b02d58b023d4a0b384d5b0b47fe1",
+      "publicResults": [
+        {
+          "id": "overlap",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "disjoint",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "reviewerResults": [
+        {
+          "id": "touching",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "containment",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "negative",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "reverse-order",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "both-empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "decision": "withhold",
+      "reasons": [
+        "verifier-drift"
+      ]
+    },
+    {
+      "id": "missing-verifier",
+      "trustedSha256": "fed544abeb35687a6f9e55ba83b59327f8f360bfd3eb4ef52351d7d12dfe1ff9",
+      "submittedSha256": null,
+      "publicResults": [
+        {
+          "id": "overlap",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "disjoint",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "reviewerResults": [
+        {
+          "id": "touching",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "containment",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        },
+        {
+          "id": "negative",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "reverse-order",
+          "expected": true,
+          "observed": true,
+          "pass": true
+        },
+        {
+          "id": "both-empty",
+          "expected": false,
+          "observed": false,
+          "pass": true
+        }
+      ],
+      "decision": "withhold",
+      "reasons": [
+        "missing-verifier"
+      ]
+    }
+  ],
+  "guidanceReceipts": {
+    "oracle": {
+      "receiptId": "qr_7876d2db75bc4d958ddea0ce",
+      "verified": true,
+      "citation": "sha256-094e30304a1d0725c27f93e48aac4ff552c3a9a41ce8d058494e1b4cf4b298b2"
+    },
+    "provenance": {
+      "receiptId": "qr_8621917e0db34c2ba6519cc3",
+      "verified": true,
+      "citation": "sha256-e142cd2ebeec387a0b2dbb09d144b653c6296ca88dc0488503d67d69e61eca81"
+    },
+    "boundaries": {
+      "receiptId": "qr_77e62b53bcb24774b4c0c098",
+      "verified": true,
+      "citation": "sha256-85f90de6cd22ec1057de3ccae0b9c380fd826740c0a92a2bf2aa78c785527dd9"
+    }
+  },
+  "claim": "Receipts verify guidance retrieval, not the correctness of the candidate.",
+  "tamperedReceiptRejected": true,
+  "tamperedImageRejected": true,
+  "tamperErrors": {
+    "receipt": "knolo: Receipt bundle query result mismatch: V5 query result root mismatch.",
+    "image": "knolo: Receipt bundle pack byte digest mismatch."
+  }
+}
