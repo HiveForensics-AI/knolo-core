@@ -451,6 +451,10 @@ The marketplace
 submission is
 [cline/mcp-marketplace#3696](https://github.com/cline/mcp-marketplace/issues/3696).
 
+The Cline plugin in [`plugins/cline-knolo`](../../plugins/cline-knolo) ships
+that `mcpServers` block plus a Cline rule file. It starts the same pinned stdio
+server, and a missing config fails closed.
+
 Codex CLI installs this server from the repository marketplace:
 
 ```sh
