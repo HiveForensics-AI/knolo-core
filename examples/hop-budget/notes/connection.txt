@@ -1,0 +1,3 @@
+The last connection. Why does the cheapest prefix miss a feasible route?
+{"n":4,"edges":[[0,1,1],[0,2,3],[1,2,1],[2,3,1]],"from":0,"to":3,"maxEdges":2}
+Each triple is [start,end,fare]. A traveler can take at most two rides. Reaching stop 2 via stop 1 costs 2 but leaves no ride for stop 3. The direct ride to stop 2 costs 3 and leaves one. The cheapest feasible route is 0 to 2 to 3 for 4. A solver that discards an arrival on cost alone can report no route. Allowing one more ride changes the answer to 3.
