@@ -1217,6 +1217,100 @@ test('zoned timestamps precede unparseable labels with a stable legacy fallback'
   );
 });
 
+test('empty and omitted updated_at give the same session citation and pin', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  const dir = path.join(config.grokHome, 'sessions', 'transit');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'summary.json');
+  const summary = {
+    session_summary: 'Public tram timetable',
+    created_at: '2026-12-01T09:00:00Z',
+  };
+  await writeFile(file, JSON.stringify(summary));
+  // A second session makes the fingerprint sensitive to selection order.
+  const earlier = path.join(config.grokHome, 'sessions', 'earlier');
+  await mkdir(earlier);
+  await writeFile(
+    path.join(earlier, 'summary.json'),
+    JSON.stringify({ updated_at: '2026-11-30T09:00:00Z' })
+  );
+  const first = await buildBox(config);
+  for (const [index, updated_at] of ['', '  '].entries()) {
+    await writeFile(file, JSON.stringify({ ...summary, updated_at }));
+    const reused = await buildBox(config);
+    assert.deepEqual(reused.scopes.transcripts, first.scopes.transcripts);
+    const output = path.join(home, `fresh-${index}`);
+    const fresh = await buildBox({ ...config, output });
+    assert.equal(
+      fresh.scopes.transcripts.sha256,
+      first.scopes.transcripts.sha256
+    );
+    assert.match(await indexedText(output), /when: 2026-12-01T09:00:00Z/);
+  }
+
+  const updated_at = '2026-12-02T10:00:00Z';
+  await writeFile(file, JSON.stringify({ ...summary, updated_at }));
+  const changed = await buildBox(config);
+  assert.notEqual(
+    changed.scopes.transcripts.stateRoot,
+    first.scopes.transcripts.stateRoot
+  );
+  assert.match(await indexedText(config.output), /when: 2026-12-02T10:00:00Z/);
+});
+
+test('a pin missing the creation time citation is refreshed once', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  const source = 'sessions/transit/summary.json';
+  const file = path.join(config.grokHome, source);
+  await mkdir(path.dirname(file), { recursive: true });
+  const created_at = '2026-12-01T09:00:00Z';
+  const session_summary = 'Public tram timetable';
+  await writeFile(file, JSON.stringify({ session_summary, created_at }));
+
+  // An older build with updated_at: '' omitted when but hashed the same body.
+  const body = `summary: ${session_summary}\ncreated: ${created_at}`;
+  const locator = 'lines 1-2';
+  const old = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    policy: box.boxPolicy(),
+    objects: [
+      {
+        kind: 'chunk',
+        meta: { scope: 'transcripts', path: source, locator },
+        bytes: Buffer.from(`source: ${source}\nlocator: ${locator}\n\n${body}`),
+      },
+    ],
+  });
+  const transcripts = {
+    stateRoot: old.stateRoot,
+    sha256: createHash('sha256').update(old.bytes).digest('hex'),
+    sourceDigest: createHash('sha256')
+      .update(`${source}\0${body}\0`)
+      .digest('hex'),
+    builtAt: '2026-12-01T12:00:00Z',
+  };
+  await mkdir(config.output, { recursive: true });
+  await writeFile(path.join(config.output, 'transcripts.v5'), old.bytes);
+  await writeFile(
+    path.join(config.output, 'pins.json'),
+    JSON.stringify({ version: 1, scopes: { transcripts }, skipped: [] })
+  );
+  const strict = await box.verifyBox(config, { strict: true });
+  assert.equal(strict.scopes[0].pinMatches, true);
+  assert.equal(strict.scopes[0].stale, true);
+  assert.equal(strict.ok, false);
+  const rebuilt = await buildBox(config, new Date('2026-12-02T00:00:00Z'));
+  assert.notEqual(rebuilt.scopes.transcripts.stateRoot, old.stateRoot);
+  assert.match(await indexedText(config.output), /when: 2026-12-01T09:00:00Z/);
+  assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+  const again = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+  assert.deepEqual(again.scopes.transcripts, rebuilt.scopes.transcripts);
+});
+
 test('build indexes sessions whose summary.json has non-string fields', async () => {
   const home = await tempHome();
   const grok = path.join(home, 'grok');
