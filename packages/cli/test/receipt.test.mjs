@@ -337,9 +337,9 @@ test('export writes a bundle that verifies against the image file', async () => 
       ],
       { core, cwd, homeDir: home, print: (line) => lines.push(line) }
     );
-    const bundle = JSON.parse(
-      await readFile(path.join(cwd, 'refund.receipt.json'), 'utf8')
-    );
+    const raw = await readFile(path.join(cwd, 'refund.receipt.json'), 'utf8');
+    const bundle = JSON.parse(raw);
+    assert.equal(raw, `${JSON.stringify(bundle, null, 2)}\n`);
     assert.equal(bundle.pack.reference, 'hiveforensicsai/refund-notes@1.0.0');
     assert.equal(bundle.receipt.caller.agentId, 'mcp');
     const report = await runReceiptCli(
@@ -353,6 +353,36 @@ test('export writes a bundle that verifies against the image file', async () => 
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('export keeps an exact-limit bundle verifiable and refuses an oversized batch before writing', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const maxBytes = 32 * 1024 * 1024;
+  const base = await run([...exportArgs, '--pack-ref', 'acme/notes@1']);
+  const room = maxBytes - Buffer.byteLength(`${JSON.stringify(base)}\n`);
+  const reference = `acme/notes@1${'a'.repeat(room - 2)}é`;
+  await run([...exportArgs, '--pack-ref', reference, '--out', 'exact.json']);
+  const exact = await fsPromises.stat(path.join(cwd, 'exact.json'));
+  assert.equal(exact.size, maxBytes);
+  const report = await run(['verify', 'exact.json', '--pack', 'skills.v5']);
+  assert.equal(report.ok, true);
+
+  const batch = ['export', '--all', ...exportArgs.slice(2), '--pack-ref'];
+  const manifest = await run([...batch, reference, '--out', 'batch']);
+  const [entry] = manifest.entries;
+  const raw = await readFile(path.join(cwd, 'batch', entry.file));
+  assert.equal(raw.length, maxBytes);
+  assert.equal(raw.at(-1), 0x0a);
+  assert.equal(entry.bundleSha256, `sha256-${sha256(raw)}`);
+  assert.ok(raw.equals(await readFile(path.join(cwd, 'exact.json'))));
+
+  await assert.rejects(
+    run([...batch, `${reference}x`, '--out', 'oversized']),
+    /33554432 bytes.*Nothing was written/
+  );
+  await assert.rejects(access(path.join(cwd, 'oversized')), { code: 'ENOENT' });
 });
 
 test('export and cite refuse to overwrite an existing --out file', async () => {
