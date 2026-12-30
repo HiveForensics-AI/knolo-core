@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knolo-ovos-pickup-example"
+version = "0.1.0"
+description = "Resolve a spoken branch choice against the Knolo image that offered it."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["ovos-workshop==8.0.0", "mcp==1.30.0"]
+
+[project.entry-points."opm.skill"]
+"knolo.pickup" = "knolo_pickup:PickupSkill"
+
+[tool.setuptools.package-data]
+knolo_pickup = ["locale/en-us/*.intent"]
