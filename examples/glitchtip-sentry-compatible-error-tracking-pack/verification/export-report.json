@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "license": "Apache-2.0",
+  "overrides": [],
+  "confirmations": [],
+  "images": [
+    {
+      "scope": "skills",
+      "sha256": "9c3f2992bf2986ce4f76dd4dcb94c6f4e977d3c3f24df93c062bf80949646600",
+      "stateRoot": "sha256-b4aae2bbf71fec2899c4ffb65b02835a49a95ef3c6227af0a3072ccb60178d08",
+      "bytes": 10492,
+      "chunks": 9,
+      "path": "verification/skills.v5"
+    }
+  ],
+  "findings": []
+}
