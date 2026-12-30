@@ -12,6 +12,7 @@ import {
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   mountPackFromBuffer,
+  measureKnoloReceiptCoverageV1,
   queryKnowledgeImageV5,
   queryWithReceipt,
   verifyKnoloReceiptBundleV1,
@@ -621,4 +622,125 @@ test('a query bundle with sorted object keys still verifies authorization', () =
     () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
     /Receipt bundle authorization mismatch/
   );
+});
+
+test('coverage separates a matching object from the visible byte budget', () => {
+  const text = 'Billing.\n 受付   時間.\n Billing 受付 時間.';
+  const image = imageWith(text);
+  const terms = [...billing, { text: '受付 時間', phrase: true }];
+  const bundle = textQueryBundle(image, 'billing "受付 時間"', terms);
+  const id = bundle.receipt.returned[0].objectId;
+  const first = Buffer.byteLength('Billing.\n');
+  const second = Buffer.byteLength('Billing.\n 受付   時間.\n');
+  const end = Buffer.byteLength(text);
+  bundle.receipt.returned = [
+    { objectId: id, start: 0, end: first },
+    { objectId: id, start: 0, end: first },
+    { objectId: id, start: first, end: second },
+    { objectId: id, start: second, end },
+  ];
+  const before = JSON.stringify(bundle);
+  const report = measureKnoloReceiptCoverageV1(bundle, image.bytes);
+  assert.deepEqual(report, {
+    receiptId: bundle.receipt.receiptId,
+    redactedCaller: true,
+    mode: 'all',
+    termCount: 2,
+    coveredTerms: 2,
+    firstSeenAt: [1, 3],
+    firstCompleteExcerpt: 4,
+    firstCompletePrefix: { excerpts: 3, bytes: first + second },
+    excerpts: [
+      { bytes: first, visibleTerms: 1, coveredSoFar: 1 },
+      { bytes: first, visibleTerms: 1, coveredSoFar: 1 },
+      { bytes: second - first, visibleTerms: 1, coveredSoFar: 2 },
+      { bytes: end - second, visibleTerms: 2, coveredSoFar: 2 },
+    ],
+  });
+  assert.equal(JSON.stringify(bundle), before);
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /billing|受付|box:reader|skills/i
+  );
+});
+
+test('coverage needs visible word boundaries and never stitches a phrase', () => {
+  const text = 'billingX Xbilling billing  hours open';
+  const image = imageWith(text);
+  const terms = [...billing, { text: 'hours open', phrase: true }];
+  const bundle = textQueryBundle(image, 'billing "hours open"', terms);
+  const id = bundle.receipt.returned[0].objectId;
+  bundle.receipt.returned = [
+    { objectId: id, start: 0, end: 7 }, // clipped on the right
+    { objectId: id, start: 10, end: 17 }, // clipped on the left
+    { objectId: id, start: 17, end: 26 }, // separators visible at both cuts
+    { objectId: id, start: 25, end: 33 },
+    { objectId: id, start: 32, end: text.length },
+  ];
+  const report = measureKnoloReceiptCoverageV1(bundle, image.bytes);
+  assert.deepEqual(
+    report.excerpts.map((s) => s.visibleTerms),
+    [0, 0, 1, 0, 0]
+  );
+  assert.deepEqual(report.firstSeenAt, [3, null]);
+  assert.equal(report.firstCompletePrefix, null);
+  assert.equal(report.firstCompleteExcerpt, null);
+});
+
+test('an OR or partial match can leave an entire term unseen', () => {
+  const text = '🧾 billing';
+  const image = imageWith(text);
+  for (const mode of ['any', 'partial']) {
+    const bundle = textQueryBundle(
+      image,
+      'billing OR doors',
+      [...billing, { text: 'doors', phrase: false }],
+      { mode }
+    );
+    bundle.receipt.returned[0].end = Buffer.byteLength(text);
+    const report = measureKnoloReceiptCoverageV1(bundle, image.bytes);
+    assert.equal(report.mode, mode);
+    assert.deepEqual(report.firstSeenAt, [1, null]);
+    assert.equal(report.firstCompletePrefix, null);
+    bundle.receipt.returned[0].end = 3;
+    assert.throws(
+      () => measureKnoloReceiptCoverageV1(bundle, image.bytes),
+      /complete UTF-8/
+    );
+  }
+});
+
+test('an empty result or an empty plan never reports full coverage', () => {
+  const image = imageWith('unrelated');
+  for (const terms of [billing, []]) {
+    const bundle = textQueryBundle(image, 'billing', terms);
+    const report = measureKnoloReceiptCoverageV1(bundle, image.bytes);
+    assert.equal(report.coveredTerms, 0);
+    assert.equal(report.firstCompletePrefix, null);
+    assert.equal(report.firstCompleteExcerpt, null);
+    assert.deepEqual(report.excerpts, []);
+    assert.deepEqual(
+      report.firstSeenAt,
+      terms.map(() => null)
+    );
+  }
+});
+
+test('coverage verifies the bundle first and requires a text query', () => {
+  const image = imageWith('billing');
+  const bundle = textQueryBundle(image, 'billing', billing);
+  bundle.receipt.returned[0].end = 8;
+  assert.throws(
+    () => measureKnoloReceiptCoverageV1(bundle, image.bytes),
+    /evidence range/
+  );
+  assert.throws(
+    () => measureKnoloReceiptCoverageV1(bundle, imageWith('another').bytes),
+    /digest mismatch/
+  );
+  for (const other of [queryBundle(image), evidenceBundle(image)])
+    assert.throws(
+      () => measureKnoloReceiptCoverageV1(other, image.bytes),
+      /V5 text plan/
+    );
 });

@@ -572,17 +572,40 @@ function termHits(
 ): { matched: number; occurrences: number } {
   let matched = 0;
   let occurrences = 0;
+  const haystack = normalizeQueryText(text);
   for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
+    const count = wholeWordCount(haystack, term.text);
     if (count > 0) matched += 1;
     occurrences += count;
   }
   return { matched, occurrences };
 }
 
-function wholeWordCount(text: string, term: string): number {
-  const needle = normalizeQueryText(term);
+// Use the same phrase and word boundaries for search and receipt coverage.
+// Normalization trims whitespace, so remember visible separators at a cut.
+export function visibleTermIndexes(
+  text: string,
+  terms: KnowledgeTextQueryTermV1[],
+  startsObject: boolean,
+  endsObject: boolean
+): number[] {
   const haystack = normalizeQueryText(text);
+  const left = startsObject || /^\s/u.test(text);
+  const right = endsObject || /\s$/u.test(text);
+  const visible: number[] = [];
+  terms.forEach((term, i) => {
+    if (wholeWordCount(haystack, term.text, left, right)) visible.push(i);
+  });
+  return visible;
+}
+
+function wholeWordCount(
+  haystack: string,
+  term: string,
+  leftBoundary = true,
+  rightBoundary = true
+): number {
+  const needle = normalizeQueryText(term);
   if (!needle) return 0;
   let count = 0;
   let from = 0;
@@ -595,7 +618,12 @@ function wholeWordCount(text: string, term: string): number {
     const afterIndex = index + needle.length;
     const before = haystack.slice(Math.max(0, index - 2), index);
     const after = haystack.slice(afterIndex, afterIndex + 2);
-    if (!/(?:\p{L}|\p{M})$/u.test(before) && !/^(?:\p{L}|\p{M})/u.test(after))
+    if (
+      (leftBoundary || index > 0) &&
+      (rightBoundary || afterIndex < haystack.length) &&
+      !/(?:\p{L}|\p{M})$/u.test(before) &&
+      !/^(?:\p{L}|\p{M})/u.test(after)
+    )
       count += 1;
     from = index + 1;
   }

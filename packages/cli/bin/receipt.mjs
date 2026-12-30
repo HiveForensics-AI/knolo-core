@@ -28,7 +28,8 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
-  if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'verify' || action === 'coverage')
+    return verifyBundle(args.slice(1), options, action);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -37,11 +38,13 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt coverage <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+coverage verifies a text query and counts plan terms visible in the returned excerpts.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,13 +350,19 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
-async function verifyBundle(args, options) {
+async function verifyBundle(args, options, action) {
+  if (action === 'coverage') {
+    for (const arg of args) {
+      if (arg.startsWith('--') && arg !== '--pack')
+        throw new Error(`Unknown coverage option ${arg}.`);
+    }
+  }
   const { positional, flags } = parseFlags(args);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
   if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt verify does not contact a registry.');
+    throw new Error(`Receipt ${action} does not contact a registry.`);
   }
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
@@ -362,12 +371,17 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+  const bytes = await readBundleImage(bundle, flags.pack, action, {
     cwd,
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  if (action === 'coverage' && !core.measureKnoloReceiptCoverageV1)
+    throw new Error('Update @knolo/core to use receipt coverage.');
+  const report =
+    action === 'coverage'
+      ? core.measureKnoloReceiptCoverageV1(bundle, bytes)
+      : core.verifyKnoloReceiptBundleV1(bundle, bytes);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -615,7 +629,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +654,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {

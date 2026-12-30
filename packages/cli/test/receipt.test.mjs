@@ -75,9 +75,11 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
-  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
-  const queryResult = core.queryKnowledgeImageV5(image, expression);
+function queryReceipt(image, plan) {
+  const expression = plan
+    ? 'billing note'
+    : 'FROM chunk SEARCH "billing" LIMIT 5';
+  const queryResult = core.queryKnowledgeImageV5(image, plan ?? expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
@@ -100,7 +102,9 @@ function queryReceipt(image) {
     durationMs: 4,
     queryResult,
     authorization,
-    returned: hit ? [{ objectId: hit.objectId, start: 0, end: 7 }] : [],
+    returned: hit
+      ? [{ objectId: hit.objectId, start: 0, end: plan ? 8 : 7 }]
+      : [],
   };
   return {
     ...body,
@@ -680,7 +684,8 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
       assert.deepEqual(reads, [1, 1]);
@@ -722,6 +727,7 @@ test('receipt help says a receipt is an integrity check', () => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /knolo receipt coverage/);
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
@@ -1338,6 +1344,78 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
         ),
       /Receipt bundle was not found/
     );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('receipt coverage verifies a local text query without printing the query or caller', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image, {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [],
+      search: null,
+      limit: 5,
+      textQuery: {
+        mode: 'all',
+        rank: 'relevance',
+        terms: ['billing', 'note'].map((text) => ({ text, phrase: false })),
+      },
+    });
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', receipt.receiptId + '.json'),
+      JSON.stringify(receipt)
+    );
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const options = { core, cwd, homeDir: home, print: () => {} };
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--out',
+        'bundle.json',
+      ],
+      options
+    );
+    const args = ['coverage', 'bundle.json', '--pack', 'skills.v5'];
+    const result = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.receiptId, receipt.receiptId);
+    assert.equal(report.redactedCaller, false);
+    assert.deepEqual(report.firstSeenAt, [1, null]);
+    assert.equal(report.firstCompletePrefix, null);
+    assert.doesNotMatch(result.stdout, /billing|note|run-1|box:reader/);
+    await assert.rejects(
+      runReceiptCli([...args, '--out', 'unused.json'], options),
+      /Unknown coverage option/
+    );
+    await assert.rejects(
+      runReceiptCli(
+        [...args.slice(0, 3), 'https://example.invalid/pack'],
+        options
+      ),
+      /does not contact a registry/
+    );
+    await writeFile(
+      path.join(cwd, 'skills.v5'),
+      imageWith('new version').bytes
+    );
+    await assert.rejects(runReceiptCli(args, options), /digest mismatch/);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });

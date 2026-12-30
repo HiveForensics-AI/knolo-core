@@ -71,6 +71,40 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Which search terms reached the reader?
+
+A document can match both `billing` and `note` while the reader only sees
+the opening eight bytes, `billing `. Check the recorded excerpts locally.
+
+```bash
+knolo receipt coverage refund.receipt.json --pack ./skills.v5
+```
+
+The command verifies the bundle with the same local pack or cache as
+`verify`. It requires a V5 text query. It prints counts and positions
+without printing query text, excerpts, object IDs or caller details.
+Keep the bundle private if it contains sensitive information.
+
+For the example above, `firstSeenAt: [1, null]` means the first term appears
+in excerpt one and the second has no visible match. Positions follow
+`receipt.queryResult.plan.textQuery.terms` in order. Each quoted phrase is
+one term. A search using OR or partial matching can legitimately leave
+terms unseen.
+
+- `firstCompleteExcerpt` is the first excerpt containing every term.
+- `firstCompletePrefix` gives the number of excerpts and bytes read by the
+  time all terms have appeared, counting repeated ranges each time. These
+  fields are `null` for empty plans and whenever their condition is unmet.
+- `excerpts` gives each range's byte length, its visible term count and
+  the cumulative distinct count in recorded order.
+
+A word must fit inside one excerpt with visible word boundaries. An
+object edge counts as a boundary. A cut alone does not, even if the next
+byte outside the excerpt happens to be a space. Separate ranges never
+form a phrase. Use complete UTF-8 ranges. This diagnostic measures the
+ranges recorded in this bundle. It cannot establish that a person read
+them or that the excerpts support a claim.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
