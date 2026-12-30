@@ -333,6 +333,7 @@ test('evidence verify checks the digest and pins and does not replay the tool', 
   assert.equal(report.integrity, 'record-and-pins');
   assert.equal(report.toolReplayed, false);
   assert.equal(report.tool, 'knolo_kite_verify');
+  assert.deepEqual(report.recordedOutcome, bundle.receipt.outcome);
 
   const changed = structuredClone(bundle);
   changed.receipt.outcome = { ...changed.receipt.outcome, ok: false };
@@ -345,6 +346,39 @@ test('evidence verify checks the digest and pins and does not replay the tool', 
   const redactedReport = verifyKnoloReceiptBundleV1(redacted, image.bytes);
   assert.equal(redactedReport.redactedCaller, true);
   assert.equal(redactedReport.toolReplayed, false);
+});
+
+test('a verified evidence receipt can record an unsuccessful tool run', () => {
+  const image = imageWith('billing note');
+  const bundle = evidenceBundle(image);
+  const { recordDigest, ...body } = bundle.receipt;
+  body.outcome = {
+    ok: false,
+    status: 'BOUND_EXCEEDED',
+    code: 'limit',
+    roots: { graph: 'recorded-root' },
+  };
+  bundle.receipt = { ...body, recordDigest: evidenceDigest(body) };
+  assert.notEqual(bundle.receipt.recordDigest, recordDigest);
+  const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.equal(report.ok, true);
+  assert.equal(report.toolReplayed, false);
+  assert.deepEqual(report.recordedOutcome, {
+    ok: false,
+    status: 'BOUND_EXCEEDED',
+    code: 'limit',
+  });
+  body.outcome.code = 'changed after verification';
+  assert.equal(report.recordedOutcome.code, 'limit');
+
+  const redacted = redact(bundle);
+  redacted.receipt.outcome = { ok: false };
+  assert.deepEqual(
+    verifyKnoloReceiptBundleV1(redacted, image.bytes).recordedOutcome,
+    { ok: false }
+  );
+  const query = verifyKnoloReceiptBundleV1(queryBundle(image), image.bytes);
+  assert.equal(Object.hasOwn(query, 'recordedOutcome'), false);
 });
 
 test('receipt schemas accept the bundles and reject a tampered version', async () => {
