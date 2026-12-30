@@ -232,20 +232,33 @@ function lines(value) {
 function expandPattern(entry) {
   if (!/[*?]/.test(entry)) return [path.resolve(workspace, entry)];
   const absolute = path.resolve(workspace, entry);
-  const segments = absolute.split(path.sep).filter((part) => part.length > 0);
-  const found = [];
-  walk(path.parse(absolute).root, segments, 0, found);
-  return found.length > 0 ? found.sort() : [absolute];
+  const root = path.parse(absolute).root;
+  const rawSegments = absolute
+    .slice(root.length)
+    .split(path.sep)
+    .filter((part) => part.length > 0);
+  const segments = [];
+  for (const part of rawSegments) {
+    if (part === '**' && segments[segments.length - 1] === '**') continue;
+    segments.push(part);
+  }
+  const found = new Set();
+  const visited = new Set();
+  walk(root, segments, 0, found, visited);
+  return found.size > 0 ? [...found].sort() : [absolute];
 }
 
-function walk(dir, segments, index, found) {
+function walk(dir, segments, index, found, visited) {
+  const visitKey = `${index}\0${dir}`;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
   if (index === segments.length) {
-    found.push(dir);
+    found.add(dir);
     return;
   }
   const segment = segments[index];
   if (!segment.includes('*') && !segment.includes('?')) {
-    walk(path.join(dir, segment), segments, index + 1, found);
+    walk(path.join(dir, segment), segments, index + 1, found, visited);
     return;
   }
   let names;
@@ -255,28 +268,50 @@ function walk(dir, segments, index, found) {
     return;
   }
   if (segment === '**') {
-    walk(dir, segments, index + 1, found);
+    walk(dir, segments, index + 1, found, visited);
     for (const name of names) {
       if (name.isSymbolicLink() || !name.isDirectory()) continue;
-      walk(path.join(dir, name.name), segments, index, found);
+      walk(path.join(dir, name.name), segments, index, found, visited);
     }
     return;
   }
-  const matcher = globToRegExp(segment);
+  const normalizedSegment = segment.replace(/\*+/g, '*');
   for (const name of names) {
-    if (name.isSymbolicLink() || !matcher.test(name.name)) continue;
-    walk(path.join(dir, name.name), segments, index + 1, found);
+    if (
+      name.isSymbolicLink() ||
+      !matchGlobSegment(normalizedSegment, name.name)
+    )
+      continue;
+    walk(path.join(dir, name.name), segments, index + 1, found, visited);
   }
 }
 
-function globToRegExp(segment) {
-  let pattern = '^';
-  for (const char of segment) {
-    if (char === '*') pattern += '[^/]*';
-    else if (char === '?') pattern += '[^/]';
-    else pattern += char.replace(/[\\^$+.|(){}\[\]]/g, '\\$&');
+function matchGlobSegment(pattern, text) {
+  if (text.includes('/')) return false;
+  let p = 0;
+  let t = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (t < text.length) {
+    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === text[t])) {
+      p += 1;
+      t += 1;
+    } else if (p < pattern.length && pattern[p] === '*') {
+      starIdx = p;
+      matchIdx = t;
+      p += 1;
+    } else if (starIdx !== -1) {
+      p = starIdx + 1;
+      matchIdx += 1;
+      t = matchIdx;
+    } else {
+      return false;
+    }
   }
-  return new RegExp(`${pattern}$`);
+  while (p < pattern.length && pattern[p] === '*') {
+    p += 1;
+  }
+  return p === pattern.length;
 }
 
 function pair(entry, count, label) {
@@ -323,8 +358,32 @@ function argsForDiff(left, right) {
   return ['diff', left, right];
 }
 
+function formatSpawnError(error) {
+  if (error instanceof Error) {
+    const code =
+      typeof error.code === 'string' && error.code.length > 0 ? error.code : '';
+    if (code && !error.message.includes(code)) {
+      return `${code}: ${error.message}`;
+    }
+    return error.message || code || 'failed to spawn command';
+  }
+  return String(error);
+}
+
 function check(name, artifact, args, accept) {
   const result = knolo(args);
+  const formattedArtifact = String(artifact).includes(' = ')
+    ? String(artifact)
+    : display(artifact);
+  if (result.error) {
+    return {
+      artifact: formattedArtifact,
+      check: name,
+      status: 'fail',
+      root: '',
+      detail: clip(formatSpawnError(result.error)),
+    };
+  }
   const stdout = result.stdout ?? '';
   const stderr = result.stderr ?? '';
   const code = result.status ?? 1;
@@ -337,17 +396,19 @@ function check(name, artifact, args, accept) {
       detail: error instanceof Error ? error.message : String(error),
     };
   }
+  const signalDetail =
+    result.status === null && result.signal
+      ? `terminated by signal ${result.signal}`
+      : '';
   return {
-    artifact: String(artifact).includes(' = ')
-      ? String(artifact)
-      : display(artifact),
+    artifact: formattedArtifact,
     check: name,
     status: accepted.status ?? (accepted.ok ? 'pass' : 'fail'),
     root: accepted.root ?? extractRoot(stdout) ?? '',
     detail:
       accepted.ok || accepted.status === 'changed'
         ? ''
-        : clip(accepted.detail || stderr || stdout),
+        : clip(accepted.detail || stderr || stdout || signalDetail),
   };
 }
 
@@ -400,6 +461,15 @@ function compareCommittedPack(file, spec, baseFile) {
     });
   } finally {
     closeSync(fd);
+  }
+  if (shown.error) {
+    return failed(
+      file,
+      'pack diff',
+      new Error(
+        `diff-base could not be read (${formatSpawnError(shown.error)}).`
+      )
+    );
   }
   if (shown.status !== 0) {
     return failed(file, 'pack diff', new Error('diff-base could not be read.'));
@@ -676,6 +746,8 @@ function writeSummary(items) {
 
 function cell(value) {
   return `\`${String(value ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
     .replace(/\|/g, '\\|')
     .replace(/`/g, "'")}\``;
 }

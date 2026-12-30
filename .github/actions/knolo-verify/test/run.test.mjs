@@ -908,6 +908,92 @@ test('an empty selection fails closed', () => {
   }
 });
 
+test('W10-BUG-03 regression: glob matching avoids ReDoS and collapses duplicate ** traversal', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-glob-'));
+  try {
+    mkdirSync(path.join(dir, 'a', 'b', 'c'), { recursive: true });
+    writeFileSync(path.join(dir, `${'a'.repeat(40)}c.knolo`), 'dummy');
+    writeFileSync(path.join(dir, 'a', 'b', 'c', 'target.knolo'), 'dummy');
+
+    const fake = path.join(dir, 'fake-knolo.mjs');
+    writeFileSync(
+      fake,
+      `console.log(JSON.stringify({ verified: true, stateRoot: 'sha256-' + '1'.repeat(64) }));
+`
+    );
+
+    // Catastrophic backtracking pattern must complete in linear time (old RegExp hangs exponentially).
+    const start = performance.now();
+    const redos = runRunner(dir, { packs: `${'a*'.repeat(16)}b.knolo` }, fake);
+    const elapsedMs = performance.now() - start;
+    assert.ok(
+      elapsedMs < 5000,
+      `expected linear-time glob matching, took ${elapsedMs.toFixed(1)}ms`
+    );
+    assert.equal(redos.results.length, 1);
+
+    // Consecutive ** segments must collapse and emit each matched file once.
+    const dedup = runRunner(dir, { packs: '**/**/**/**/*.knolo' }, fake);
+    assert.equal(dedup.status, 0);
+    assert.equal(dedup.results.length, 2);
+    const artifacts = dedup.results.map((r) => r.artifact).sort();
+    assert.deepEqual(artifacts, [
+      'a/b/c/target.knolo',
+      `${'a'.repeat(40)}c.knolo`,
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('W10-BUG-03 regression: GITHUB_STEP_SUMMARY sanitizes CR/LF and control characters in table cells', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-summary-'));
+  try {
+    writeFileSync(path.join(dir, 'pack.knolo'), 'dummy');
+    const fake = path.join(dir, 'fake-knolo.mjs');
+    const payload = JSON.stringify({
+      verified: true,
+      stateRoot: 'sha256-abc\r\n| forged | fake | pass | root |\n## Injected',
+    });
+    writeFileSync(fake, `console.log(${JSON.stringify(payload)});\n`);
+
+    const run = runRunner(dir, { packs: 'pack.knolo' }, fake);
+    assert.equal(run.status, 0);
+    const summaryLines = run.summary.split(/\r?\n/);
+    const tableRows = summaryLines.filter((line) => line.startsWith('|'));
+    assert.equal(
+      tableRows.length,
+      3,
+      `expected header + separator + 1 data row, got ${tableRows.length}: ${run.summary}`
+    );
+    assert.equal(
+      summaryLines.some((line) => line.trim().startsWith('## Injected')),
+      false
+    );
+    assert.equal(
+      summaryLines.some((line) => line.includes('| forged |')),
+      false
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('W10-BUG-03 regression: spawnSync result.error is propagated into row detail', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-spawn-'));
+  try {
+    writeFileSync(path.join(dir, 'pack.knolo'), 'dummy');
+    const missingBin = path.join(dir, 'nonexistent-knolo-binary-xyz');
+    const run = runRunner(dir, { packs: 'pack.knolo' }, missingBin);
+    assert.equal(run.status, 1);
+    assert.equal(run.results.length, 1);
+    assert.equal(run.results[0].status, 'fail');
+    assert.match(run.results[0].detail, /ENOENT/i);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function spawnRunner(workspace, temp, inputs) {
   const summary = path.join(temp, `summary-${inputs.packs}.md`);
   const output = path.join(temp, `output-${inputs.packs}.txt`);
