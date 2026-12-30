@@ -1138,7 +1138,12 @@ test('batch export (--all) fails closed and writes nothing when any qualifying q
     );
     assert.notEqual(result.status, 0, result.stdout);
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /Nothing was written/);
+    assert.equal(
+      result.stderr.trim(),
+      `knolo: Receipt ${tamperedQ.receiptId}.json: Receipt bundle record digest mismatch. Nothing was written.`
+    );
+    assert.doesNotMatch(result.stderr, new RegExp(validQ.receiptId));
+    assert.doesNotMatch(result.stderr, /tampered|billing/);
     await assert.rejects(access(path.join(cwd, 'should-not-exist')));
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -1262,7 +1267,9 @@ test('batch export (--all) enforces --out, --principal, and non-file target chec
           ],
           { core, cwd, homeDir: home, print: () => {} }
         ),
-      /does not match --principal/
+      {
+        message: `Receipt ${q1.receiptId}.json: Query receipt principal does not match --principal. Nothing was written.`,
+      }
     );
     await assert.rejects(access(path.join(cwd, 'principal-mismatch')));
   } finally {
