@@ -1,0 +1,46 @@
+{
+  "Juniper": {
+    "report": {
+      "ok": true,
+      "version": "knolo-receipt-bundle-v1",
+      "type": "openclaw-knolo-query-v1",
+      "receiptId": "qr_cc2a37cdf76f437daf385e06",
+      "byteSha256": "b28ee3c0327fae5915973df01f878a2cfdc2474a12d48948cf61893686b6271d",
+      "stateRoot": "sha256-bd7457dc43037268f6ab666304700f9c027a9dae071ebd878bfc638db0d72ee3",
+      "principal": "box:reader",
+      "redactedCaller": true,
+      "integrity": "record-and-replay",
+      "decision": "allow"
+    },
+    "cite": {
+      "version": "knolo-verified-answer-v1",
+      "bundleSha256": "sha256-dda6064efa97dd9ca63974b38d7dc317a93999bfd591b0c817fe7195c3fc6f20",
+      "pack": {
+        "byteSha256": "b28ee3c0327fae5915973df01f878a2cfdc2474a12d48948cf61893686b6271d",
+        "stateRoot": "sha256-bd7457dc43037268f6ab666304700f9c027a9dae071ebd878bfc638db0d72ee3"
+      }
+    }
+  },
+  "Linden": {
+    "report": {
+      "ok": true,
+      "version": "knolo-receipt-bundle-v1",
+      "type": "openclaw-knolo-query-v1",
+      "receiptId": "qr_e8cd7a506d8c49f7ab253ace",
+      "byteSha256": "b28ee3c0327fae5915973df01f878a2cfdc2474a12d48948cf61893686b6271d",
+      "stateRoot": "sha256-bd7457dc43037268f6ab666304700f9c027a9dae071ebd878bfc638db0d72ee3",
+      "principal": "box:reader",
+      "redactedCaller": true,
+      "integrity": "record-and-replay",
+      "decision": "allow"
+    },
+    "cite": {
+      "version": "knolo-verified-answer-v1",
+      "bundleSha256": "sha256-a33de8ef82360f57225d8bab36cd1ac0430eaf30a6e985cb9f74278d0101325e",
+      "pack": {
+        "byteSha256": "b28ee3c0327fae5915973df01f878a2cfdc2474a12d48948cf61893686b6271d",
+        "stateRoot": "sha256-bd7457dc43037268f6ab666304700f9c027a9dae071ebd878bfc638db0d72ee3"
+      }
+    }
+  }
+}
