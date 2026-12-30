@@ -17,11 +17,21 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir> | --dry-run] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
   try {
+    const dryRun = argv.includes('--dry-run');
+    if (argv.some((arg) => arg.startsWith('--dry-run='))) {
+      throw new BoxError('BOX_CONFIG', '--dry-run takes no value.');
+    }
+    if (dryRun && command !== 'export') {
+      throw new BoxError('BOX_CONFIG', '--dry-run is only valid for export.');
+    }
+    if (dryRun && argv.some((arg) => arg.startsWith('--out='))) {
+      throw new BoxError('BOX_CONFIG', 'Pass either --dry-run or --out <dir>.');
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
@@ -94,6 +104,7 @@ export async function main(
       const report = await exportBox({
         config,
         out: flag(argv, '--out'),
+        dryRun,
         license: flag(argv, '--license'),
         scopes: flags(argv, '--scope'),
         allowPrivate: argv.includes('--allow-private'),
