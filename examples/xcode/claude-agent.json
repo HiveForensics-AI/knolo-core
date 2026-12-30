@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "type": "stdio",
+      "command": "/opt/homebrew/bin/npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.7",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "env": {
+        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      }
+    }
+  }
+}
