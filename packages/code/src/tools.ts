@@ -238,12 +238,16 @@ export async function codeImageExpand(
     }
     const loaded = await loadCodeImage(resolveRoot(input.root));
     const located = chunkAtAnchor(loaded.pack, input.chunkId);
-    const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
-      chunkId: located?.id ?? input.chunkId,
-      start: input.start ?? null,
-      end: input.end ?? null,
-    });
-    const cached = cache.get(key);
+    // An anchor already resolved the block. Avoid caching a separate result
+    // per line or letting a cached id bypass byte-range checks for its aliases.
+    const key = located
+      ? undefined
+      : cacheKey(loaded.pin.packDigest, 'code_image_expand', {
+          chunkId: input.chunkId,
+          start: input.start ?? null,
+          end: input.end ?? null,
+        });
+    const cached = key && cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const found = located ?? findChunk(loaded.pack, input.chunkId);
     const receipt = blockReceipt(loaded.pack, found);
@@ -269,7 +273,7 @@ export async function codeImageExpand(
       ],
       { packDigest: loaded.pin.packDigest, receipt }
     );
-    cache.set(key, JSON.stringify(result));
+    if (key) cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -377,7 +381,14 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
   // The innermost declaration has to be inside every other match.
   // A shortest span alone can select the wrong sibling on a shared line.
   const inner = matches.filter((c) => c.start === start && c.end === end);
-  if (inner.length !== 1)
+  // A one-line JS/TS declaration can also sit beside a longer sibling on
+  // its first or last line. The image has no columns to tell them apart.
+  // Python def/class headers start on their own lines.
+  const sharedEdge =
+    start === end &&
+    !anchor[1].endsWith('.py') &&
+    matches.some((c) => c !== inner[0] && (c.start === line || c.end === line));
+  if (inner.length !== 1 || sharedEdge)
     throw new CodeImageError(
       'CODE_QUERY',
       'Multiple chunks share that line. Expand an exact chunk id instead.'
