@@ -1424,6 +1424,10 @@ async function loadMount(
     policy = JSON.parse(
       (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
     ) as KnowledgePolicyV1;
+    // null and '' have the same root as omitted rules but fail evaluation.
+    if (policy?.rules !== undefined && !Array.isArray(policy.rules)) {
+      throw new Error('rules must be an array.');
+    }
     if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
       throw new Error('policy root does not match the image commit');
     }
