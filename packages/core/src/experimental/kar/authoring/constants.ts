@@ -42,6 +42,8 @@ export const CEG_LIMITS: Readonly<CegLimits> = Object.freeze({
 });
 
 const NOOP = (): void => {};
+const PROBE_TARGET: object = {};
+const REFLECT_APPLY = Reflect.apply;
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJECT_TO_STRING = Object.prototype.toString;
 const DATE_VALUE_OF = Date.prototype.valueOf;
@@ -55,8 +57,10 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const FINALIZATION_REGISTRY_PROBE: object = {};
-const REGEXP_EXEC = RegExp.prototype.exec;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
 const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
@@ -81,94 +85,150 @@ const STRING_VALUE_OF = String.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_TO_STRING =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.toString
+    : undefined;
+const ABORT_SIGNAL_ABORTED =
+  typeof AbortSignal === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+    : undefined;
+const ABORT_CONTROLLER_SIGNAL =
+  typeof AbortController === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')?.get
+    : undefined;
+const BLOB_SIZE =
+  typeof Blob === 'function'
+    ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+    : undefined;
+const TEXT_ENCODER_ENCODING =
+  typeof TextEncoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+    : undefined;
+const TEXT_DECODER_ENCODING =
+  typeof TextDecoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+    : undefined;
+const DOM_EXCEPTION_NAME =
+  typeof DOMException === 'function'
+    ? Object.getOwnPropertyDescriptor(DOMException.prototype, 'name')?.get
+    : undefined;
+
+const NODE_UTIL_TYPES = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => {
+            types?: {
+              isNativeError?: (v: unknown) => boolean;
+              isGeneratorObject?: (v: unknown) => boolean;
+              isMapIterator?: (v: unknown) => boolean;
+              isSetIterator?: (v: unknown) => boolean;
+              isModuleNamespaceObject?: (v: unknown) => boolean;
+              isExternal?: (v: unknown) => boolean;
+              isArgumentsObject?: (v: unknown) => boolean;
+            };
+          };
+        };
+      }
+    ).process;
+    return typeof proc?.getBuiltinModule === 'function'
+      ? proc.getBuiltinModule('node:util')?.types
+      : undefined;
+  } catch {
+    return undefined;
+  }
+})();
 
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return HAS_OWN.call(value, key);
-}
-
-function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') {
-    return ERROR_IS_ERROR(value);
-  }
-  if (hasOwn(value, Symbol.toStringTag)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (
-    proto !== null &&
-    proto !== Object.prototype &&
-    Symbol.toStringTag in value
-  ) {
-    return false;
-  }
-  try {
-    return OBJECT_TO_STRING.call(value) === '[object Error]';
-  } catch {
-    return true;
-  }
+  return REFLECT_APPLY(HAS_OWN, value, [key]);
 }
 
 function isBuiltInNonRecord(value: object): boolean {
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  if (hasErrorBrand(value)) return true;
+  if (NODE_UTIL_TYPES) {
+    try {
+      if (
+        NODE_UTIL_TYPES.isNativeError?.(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject?.(value) ||
+        NODE_UTIL_TYPES.isMapIterator?.(value) ||
+        NODE_UTIL_TYPES.isSetIterator?.(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject?.(value) ||
+        NODE_UTIL_TYPES.isExternal?.(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject?.(value)
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
   try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    if (REFLECT_APPLY(OBJECT_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
   } catch {
     return true;
   }
   if (TYPED_ARRAY_TAG) {
     try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) !== undefined) return true;
     } catch {
       // Non-TypedArray throws or returns undefined.
     }
   }
   try {
-    DATE_VALUE_OF.call(value);
+    REFLECT_APPLY(DATE_VALUE_OF, value, []);
     return true;
   } catch {
     /* not Date */
   }
   try {
-    MAP_HAS.call(value, undefined);
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
     return true;
   } catch {
     /* not Map */
   }
   try {
-    SET_HAS.call(value, undefined);
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
     return true;
   } catch {
     /* not Set */
   }
   try {
-    WEAK_MAP_HAS.call(value, value);
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [PROBE_TARGET]);
     return true;
   } catch {
     /* not WeakMap */
   }
   try {
-    WEAK_SET_HAS.call(value, value);
+    REFLECT_APPLY(WEAK_SET_HAS, value, [PROBE_TARGET]);
     return true;
   } catch {
     /* not WeakSet */
   }
-  try {
-    REGEXP_EXEC.call(value, '');
-    return true;
-  } catch {
-    /* not RegExp */
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
     return true;
   } catch {
     /* not Promise */
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
       return true;
     } catch {
       /* not ArrayBuffer */
@@ -176,7 +236,7 @@ function isBuiltInNonRecord(value: object): boolean {
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
       return true;
     } catch {
       /* not SharedArrayBuffer */
@@ -184,47 +244,15 @@ function isBuiltInNonRecord(value: object): boolean {
   }
   if (DATA_VIEW_BYTE_LENGTH) {
     try {
-      DATA_VIEW_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(DATA_VIEW_BYTE_LENGTH, value, []);
       return true;
     } catch {
       /* not DataView */
     }
   }
-  try {
-    BOOLEAN_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Boolean */
-  }
-  try {
-    NUMBER_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Number */
-  }
-  try {
-    STRING_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not String */
-  }
-  try {
-    SYMBOL_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Symbol */
-  }
-  if (BIGINT_VALUE_OF) {
-    try {
-      BIGINT_VALUE_OF.call(value);
-      return true;
-    } catch {
-      /* not BigInt */
-    }
-  }
   if (WEAK_REF_DEREF) {
     try {
-      WEAK_REF_DEREF.call(value);
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
       return true;
     } catch {
       /* not WeakRef */
@@ -232,39 +260,149 @@ function isBuiltInNonRecord(value: object): boolean {
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
     try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, FINALIZATION_REGISTRY_PROBE);
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [PROBE_TARGET]);
       return true;
     } catch {
       /* not FinalizationRegistry */
     }
   }
+  for (const fn of [
+    URL_HREF,
+    URL_SEARCH_PARAMS_TO_STRING,
+    ABORT_SIGNAL_ABORTED,
+    ABORT_CONTROLLER_SIGNAL,
+    BLOB_SIZE,
+    TEXT_ENCODER_ENCODING,
+    TEXT_DECODER_ENCODING,
+    DOM_EXCEPTION_NAME,
+    BOOLEAN_VALUE_OF,
+    NUMBER_VALUE_OF,
+    STRING_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    BIGINT_VALUE_OF,
+  ]) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not exotic built-in */
+    }
+  }
   return false;
+}
+
+function isCrossRealmObjectPrototype(proto: object): boolean {
+  try {
+    if (Object.getPrototypeOf(proto) !== null) return false;
+    if (hasOwn(proto, Symbol.toStringTag)) return false;
+    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+    if (
+      !ctorDesc ||
+      !hasOwn(ctorDesc, 'value') ||
+      typeof ctorDesc.value !== 'function'
+    ) {
+      return false;
+    }
+    const ctor = ctorDesc.value;
+    const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+    if (
+      !ctorProtoDesc ||
+      !hasOwn(ctorProtoDesc, 'value') ||
+      ctorProtoDesc.value !== proto
+    ) {
+      return false;
+    }
+    const fnProto = Object.getPrototypeOf(ctor);
+    if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
+      return false;
+    }
+    const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
+    const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+    return (
+      Boolean(
+        toStringDesc &&
+        hasOwn(toStringDesc, 'value') &&
+        typeof toStringDesc.value === 'function'
+      ) &&
+      Boolean(
+        hasOwnDesc &&
+        hasOwn(hasOwnDesc, 'value') &&
+        typeof hasOwnDesc.value === 'function'
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+function hasAllowedOverridePrototype(record: object): boolean {
+  let proto = Object.getPrototypeOf(record);
+  let depth = 0;
+  while (proto !== null && proto !== Object.prototype) {
+    depth += 1;
+    if (depth > 8) return false;
+    if (
+      Array.isArray(proto) ||
+      hasOwn(proto, Symbol.toStringTag) ||
+      isBuiltInNonRecord(proto)
+    ) {
+      return false;
+    }
+    if (hasOwn(proto, 'constructor')) {
+      if (!isCrossRealmObjectPrototype(proto)) {
+        return false;
+      }
+      return true;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return true;
 }
 
 export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
   if (override === undefined) return { ...CEG_LIMITS };
-  if (
-    override === null ||
-    typeof override !== 'object' ||
-    Array.isArray(override) ||
-    isBuiltInNonRecord(override)
-  ) {
+  if (override === null || typeof override !== 'object') {
     throw new Error('CEG limits override must be an object.');
   }
   const record = override as Record<string, unknown>;
+  let ownKeys: Array<string | symbol>;
+  try {
+    if (
+      Array.isArray(record) ||
+      isBuiltInNonRecord(record) ||
+      !hasAllowedOverridePrototype(record)
+    ) {
+      throw new Error('CEG limits override must be an object.');
+    }
+    ownKeys = Reflect.ownKeys(record);
+  } catch {
+    throw new Error('CEG limits override must be an object.');
+  }
   const resolved: CegLimits = { ...CEG_LIMITS };
-  for (const key of Object.keys(CEG_LIMITS) as Array<keyof CegLimits>) {
-    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
-    const value = record[key];
+  for (const key of ownKeys) {
+    if (typeof key === 'symbol') {
+      throw new Error('CEG limits override must not contain symbol keys.');
+    }
+    if (!hasOwn(CEG_LIMITS, key)) {
+      throw new Error(`Unknown CEG limit "${key}".`);
+    }
+    let value: unknown;
+    try {
+      value = record[key];
+    } catch {
+      throw new Error(`CEG limit ${key} could not be read.`);
+    }
     if (value === undefined) continue;
     if (
       typeof value !== 'number' ||
       !Number.isSafeInteger(value) ||
+      Object.is(value, -0) ||
       value < 1
     ) {
       throw new Error(`CEG limit ${key} must be a positive safe integer.`);
     }
-    resolved[key] = value;
+    resolved[key as keyof CegLimits] = value;
   }
   return resolved;
 }
