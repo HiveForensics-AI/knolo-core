@@ -4,6 +4,7 @@ import {
   applyHardConstraints,
   buildPack,
   mountPack,
+  query,
   queryWithReceipt,
   verifyReceipt,
 } from '../dist/index.js';
@@ -41,6 +42,25 @@ test('quoted and required phrases must all occur in the body, including after ex
         ['match']
       );
       verifyReceipt(receipt, pack);
+    }
+  }
+});
+
+test('quotes alone filter gaps and boost the matching block without requirePhrases', async () => {
+  const docs = [
+    { id: 'match', text: 'Red blue paint.' },
+    { id: 'gap', text: 'Red paint blue.' },
+  ];
+  for (const format of [3, 4]) {
+    const pack = await mount(docs, format);
+    for (const enabled of [false, true]) {
+      const opts = { queryExpansion: { enabled } };
+      const plain = query(pack, 'red blue', opts);
+      const match = plain.find((hit) => hit.source === 'match');
+      const quoted = query(pack, '"red blue"', opts);
+      assert.ok(plain.some((hit) => hit.source === 'gap'));
+      assert.deepEqual(quoted.map((hit) => hit.source), ['match']);
+      assert.ok(match && quoted[0].score > match.score);
     }
   }
 });
