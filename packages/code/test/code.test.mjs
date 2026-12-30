@@ -627,6 +627,42 @@ test('an oversized first hit cannot hide a later overload or its receipt', async
   }
 });
 
+test('a type-only overload query keeps a callable implementation visible', async () => {
+  const dir = await mkdirTemp();
+  const signatures = Array.from(
+    { length: 65 },
+    (_, i) =>
+      `export function measure(x: "case_${i}", source: PulseEmitter): number;`
+  );
+  const implementation = [
+    ...signatures,
+    '// ' + 'a'.repeat(6500),
+    'export function measure(x: string, source: unknown) { return x.length; }',
+  ].join('\n');
+  const api = 'export interface PulseEmitter { start(): void; }';
+  await writeFile(path.join(dir, 'measure.ts'), api + '\n' + implementation);
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'PulseEmitter',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.equal(result.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const get = (kind) => result.chunks.find((c) => c.kind === kind);
+  assert.equal(get('export').text, api);
+  assert.equal(get('function').text, implementation);
+  const outline = get('structure');
+  assert.equal(outline.text, '');
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: outline.id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.match(expanded.chunks[0].text, /PulseEmitter/);
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [

@@ -315,10 +315,18 @@ function finish(
     const fits = () =>
       Buffer.byteLength(JSON.stringify(partial)) <= MAX_RESPONSE_BYTES;
     if (fits()) {
-      const exact = (c: CodeToolChunk) =>
-        c.name === symbol && (c.kind === 'function' || c.kind === 'method');
+      const callable = (c: CodeToolChunk) =>
+        c.kind === 'function' || c.kind === 'method';
+      const implementation =
+        chunks.find((c) => callable(c) && c.name === symbol) ??
+        chunks.find(callable);
+      const exact = (c: CodeToolChunk) => c.name === symbol && callable(c);
       const candidates = [...chunks.entries()].sort(
-        ([, a], [, b]) => Number(exact(b)) - Number(exact(a))
+        ([, a], [, b]) =>
+          Number(exact(b)) -
+          Number(exact(a)) +
+          Number(b === implementation) -
+          Number(a === implementation)
       );
       for (const [i, chunk] of candidates) {
         if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) continue;
