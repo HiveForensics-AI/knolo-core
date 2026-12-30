@@ -237,14 +237,15 @@ export async function codeImageExpand(
       );
     }
     const loaded = await loadCodeImage(resolveRoot(input.root));
+    const located = chunkAtAnchor(loaded.pack, input.chunkId);
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
-      chunkId: input.chunkId,
+      chunkId: located?.id ?? input.chunkId,
       start: input.start ?? null,
       end: input.end ?? null,
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const found = findChunk(loaded.pack, input.chunkId);
+    const found = located ?? findChunk(loaded.pack, input.chunkId);
     const receipt = blockReceipt(loaded.pack, found);
     verifyBlockReceipt(loaded.pack, receipt, found.text);
     let text = found.text;
@@ -342,6 +343,46 @@ function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
     if (chunk.kind === kind) chunks.push(chunk);
   }
   return chunks;
+}
+
+// Scanned paths cannot contain '#'. An anchor therefore cannot be a block
+// id, which either has no '#' or carries a full range, kind and name.
+function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
+  const anchor = /^([^#]+)#L([1-9]\d*)$/u.exec(id);
+  if (!anchor) return undefined;
+  const line = Number(anchor[2]);
+  if (!Number.isSafeInteger(line)) return undefined;
+  const matches: CodeToolChunk[] = [];
+  let start = 1;
+  let end = Infinity;
+  for (let blockId = 0; blockId < pack.blocks.length; blockId++) {
+    const chunk = chunkFromBlock(pack, blockId);
+    if (
+      chunk.kind === 'structure' ||
+      chunk.path !== anchor[1] ||
+      line < chunk.start ||
+      line > chunk.end
+    )
+      continue;
+    matches.push(chunk);
+    start = Math.max(start, chunk.start);
+    end = Math.min(end, chunk.end);
+  }
+  if (!matches.length)
+    throw new CodeImageError(
+      'CODE_NOT_FOUND',
+      'No code chunk covers that line.'
+    );
+
+  // The innermost declaration has to be inside every other match.
+  // A shortest span alone can select the wrong sibling on a shared line.
+  const inner = matches.filter((c) => c.start === start && c.end === end);
+  if (inner.length !== 1)
+    throw new CodeImageError(
+      'CODE_QUERY',
+      'Multiple chunks share that line. Expand an exact chunk id instead.'
+    );
+  return inner[0];
 }
 
 function findChunk(pack: Pack, id: string): CodeToolChunk {
