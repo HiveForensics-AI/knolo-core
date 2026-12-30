@@ -12,11 +12,64 @@ export type CegDiagnostic = {
   message: string;
 };
 
-const HAS_OWN = Object.prototype.hasOwnProperty;
+const MAX_DIAGNOSTICS_LENGTH = 1_000_000;
+
+type NodeUtilTypes = {
+  isNativeError?: (value: unknown) => boolean;
+  isDate?: (value: unknown) => boolean;
+  isMap?: (value: unknown) => boolean;
+  isSet?: (value: unknown) => boolean;
+  isWeakMap?: (value: unknown) => boolean;
+  isWeakSet?: (value: unknown) => boolean;
+  isPromise?: (value: unknown) => boolean;
+  isRegExp?: (value: unknown) => boolean;
+  isAnyArrayBuffer?: (value: unknown) => boolean;
+  isArrayBufferView?: (value: unknown) => boolean;
+  isBoxedPrimitive?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isAsyncFunction?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isProxy?: (value: unknown) => boolean;
+};
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const proc = (
+      globalThis as unknown as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (typeof proc?.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util') as
+        { types?: NodeUtilTypes } | undefined;
+      if (mod?.types && typeof mod.types === 'object') {
+        return mod.types;
+      }
+    }
+  } catch {
+    // non-Node or restricted runtime
+  }
+  return undefined;
+}
+
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
+const OBJECT_PROTO = Object.prototype;
+const HAS_OWN = OBJECT_PROTO.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
-const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_GET_OWN_PROPERTY_SYMBOLS = Object.getOwnPropertySymbols;
+const OBJ_TO_STRING = OBJECT_PROTO.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
 const REFLECT_APPLY = Reflect.apply;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
+const ERROR_CTOR = Error;
 
 const DATE_GET_TIME = Date.prototype.getTime;
 const MAP_HAS = Map.prototype.has;
@@ -30,24 +83,24 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+const REGEXP_SOURCE = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   RegExp.prototype,
   'source'
 )?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
-  Symbol.toStringTag
+  SYMBOL_TO_STRING_TAG
 )?.get;
-const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+const DATA_VIEW_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   DataView.prototype,
   'buffer'
 )?.get;
@@ -57,146 +110,433 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const ERROR_IS_ERROR =
-  typeof (Error as { isError?: unknown }).isError === 'function'
-    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
-    : undefined;
+const MAP_ITERATOR_NEXT = (() => {
+  try {
+    return (
+      new Map().entries() as unknown as {
+        next?: (...args: unknown[]) => unknown;
+      }
+    ).next;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITERATOR_NEXT = (() => {
+  try {
+    return (
+      new Set().values() as unknown as {
+        next?: (...args: unknown[]) => unknown;
+      }
+    ).next;
+  } catch {
+    return undefined;
+  }
+})();
+const ARRAY_ITERATOR_NEXT = (() => {
+  try {
+    return (
+      [][Symbol.iterator]() as unknown as {
+        next?: (...args: unknown[]) => unknown;
+      }
+    ).next;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITERATOR_NEXT = (() => {
+  try {
+    return (
+      ''[Symbol.iterator]() as unknown as {
+        next?: (...args: unknown[]) => unknown;
+      }
+    ).next;
+  } catch {
+    return undefined;
+  }
+})();
+const REGEXP_STRING_ITERATOR_NEXT = (() => {
+  try {
+    return (
+      ''.matchAll(/a/g) as unknown as {
+        next?: (...args: unknown[]) => unknown;
+      }
+    ).next;
+  } catch {
+    return undefined;
+  }
+})();
+const GENERATOR_RETURN = (() => {
+  try {
+    return (
+      (function* () {})() as unknown as {
+        return?: (...args: unknown[]) => unknown;
+      }
+    ).return;
+  } catch {
+    return undefined;
+  }
+})();
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
-function hasBuiltinBrand(value: object): boolean {
-  if (ERROR_IS_ERROR) {
+function getProtoGetter(
+  ctorName: string,
+  prop: string
+): (() => unknown) | undefined {
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return undefined;
+    return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+  } catch {
+    return undefined;
+  }
+}
+
+function getProtoMethod(
+  ctorName: string,
+  prop: string
+): ((...args: unknown[]) => unknown) | undefined {
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: Record<string, unknown> }).prototype;
+    const fn = proto?.[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getIntlProbe(
+  ctorName: string,
+  prop: string,
+  isGetter = false
+): ((...args: unknown[]) => unknown) | undefined {
+  try {
+    const intlObj = (
+      globalThis as unknown as {
+        Intl?: Record<string, { prototype?: Record<string, unknown> }>;
+      }
+    ).Intl;
+    const proto = intlObj?.[ctorName]?.prototype;
+    if (!proto) return undefined;
+    if (isGetter) {
+      return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+    }
+    const fn = proto[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function collectHostBrandSymbols(): ReadonlyArray<symbol> {
+  const syms = new Set<symbol>();
+  const factories: Array<() => unknown> = [
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () => (typeof Response === 'function' ? new Response() : null),
+    () =>
+      typeof Request === 'function' ? new Request('http://localhost') : null,
+    () => {
+      if (typeof MessageChannel !== 'function') return null;
+      const ch = new MessageChannel();
+      const port = ch.port1;
+      ch.port1.close();
+      ch.port2.close();
+      return port;
+    },
+  ];
+  for (const make of factories) {
     try {
-      if (ERROR_IS_ERROR(value)) return true;
+      const inst = make();
+      if (inst && typeof inst === 'object') {
+        for (const sym of OBJ_GET_OWN_PROPERTY_SYMBOLS(inst)) {
+          syms.add(sym);
+        }
+      }
     } catch {
-      return true;
+      // global unavailable in this runtime
     }
   }
-  if (value instanceof Error) return true;
+  return [...syms];
+}
+
+function collectProtoSymbolGetters(ctorName: string): ReadonlyArray<Function> {
+  const getters: Function[] = [];
   try {
-    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-      return true;
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return getters;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return getters;
+    for (const sym of OBJ_GET_OWN_PROPERTY_SYMBOLS(proto)) {
+      const getter = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, sym)?.get;
+      if (typeof getter !== 'function') continue;
+      let throwsOnPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        throwsOnPlain = true;
+      }
+      if (throwsOnPlain) getters.push(getter);
     }
   } catch {
-    return true;
+    // ignore unavailable constructor
   }
+  return getters;
+}
+
+const HOST_BRAND_SYMBOLS = collectHostBrandSymbols();
+
+const CORE_SLOT_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  ...(BIGINT_VALUE_OF
+    ? ([[BIGINT_VALUE_OF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_SOURCE
+    ? ([[REGEXP_SOURCE, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SHARED_ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[SHARED_ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(DATA_VIEW_BUFFER
+    ? ([[DATA_VIEW_BUFFER, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(MAP_ITERATOR_NEXT
+    ? ([[MAP_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SET_ITERATOR_NEXT
+    ? ([[SET_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(GENERATOR_RETURN
+    ? ([[GENERATOR_RETURN, []]] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+const EXTRA_HOST_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  ...(WEAK_REF_DEREF
+    ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
+  ...(ARRAY_ITERATOR_NEXT
+    ? ([[ARRAY_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(STRING_ITERATOR_NEXT
+    ? ([[STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_STRING_ITERATOR_NEXT
+    ? ([[REGEXP_STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...([
+    [getProtoGetter('DOMException', 'name'), []],
+    [getProtoGetter('AbortController', 'signal'), []],
+    [getProtoGetter('AbortSignal', 'aborted'), []],
+    [getProtoGetter('URL', 'href'), []],
+    [getProtoGetter('URLSearchParams', 'size'), []],
+    [getProtoMethod('URLSearchParams', 'entries'), []],
+    [
+      getProtoMethod('EventTarget', 'removeEventListener'),
+      ['__knolo_probe__', NOOP],
+    ],
+    [getProtoGetter('Event', 'type'), []],
+    [getProtoMethod('Headers', 'has'), ['x']],
+    ...collectProtoSymbolGetters('Headers').map(
+      (getter) => [getter, []] as [Function, unknown[]]
+    ),
+    [getProtoMethod('FormData', 'has'), ['x']],
+    [getProtoGetter('Response', 'status'), []],
+    [getProtoGetter('Request', 'url'), []],
+    [getProtoGetter('Blob', 'size'), []],
+    [getProtoGetter('TextEncoder', 'encoding'), []],
+    [getProtoGetter('TextDecoder', 'encoding'), []],
+    [getProtoGetter('ReadableStream', 'locked'), []],
+    [getProtoGetter('WritableStream', 'locked'), []],
+    [getProtoGetter('TransformStream', 'readable'), []],
+    [getProtoGetter('MessageChannel', 'port1'), []],
+    [getIntlProbe('DateTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('NumberFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Collator', 'resolvedOptions'), []],
+    [getIntlProbe('PluralRules', 'resolvedOptions'), []],
+    [getIntlProbe('RelativeTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('ListFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Segmenter', 'resolvedOptions'), []],
+    [getIntlProbe('DisplayNames', 'resolvedOptions'), []],
+    [getIntlProbe('Locale', 'baseName', true), []],
+  ].filter(([fn]) => typeof fn === 'function') as Array<[Function, unknown[]]>),
+];
+
+const SLOT_CLEARED_OBJECTS = new WeakSet<object>();
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, record, [key]);
+}
+
+function safeIsArray(value: unknown): value is unknown[] {
   try {
-    REFLECT_APPLY(DATE_GET_TIME, value, []);
-    return true;
+    return ARRAY_IS_ARRAY(value);
   } catch {
-    /* not Date */
+    return false;
   }
+}
+
+function safeIsArrayBufferView(value: unknown): boolean {
   try {
-    REFLECT_APPLY(MAP_HAS, value, [undefined]);
-    return true;
+    return ARRAY_BUFFER_IS_VIEW(value);
   } catch {
-    /* not Map */
+    return false;
   }
+}
+
+function hasNodeUtilBrand(value: object): boolean {
+  const types = NODE_UTIL_TYPES;
+  if (!types) return false;
   try {
-    REFLECT_APPLY(SET_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Set */
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakMap */
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakSet */
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    /* not Promise */
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+    if (types.isPromise?.(value)) {
+      try {
+        REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      } catch {
+        // ignore hostile species constructor
+      }
       return true;
-    } catch {
-      /* not RegExp */
     }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+    if (
+      types.isNativeError?.(value) ||
+      types.isDate?.(value) ||
+      types.isMap?.(value) ||
+      types.isSet?.(value) ||
+      types.isWeakMap?.(value) ||
+      types.isWeakSet?.(value) ||
+      types.isRegExp?.(value) ||
+      types.isAnyArrayBuffer?.(value) ||
+      types.isArrayBufferView?.(value) ||
+      types.isBoxedPrimitive?.(value) ||
+      types.isArgumentsObject?.(value) ||
+      types.isMapIterator?.(value) ||
+      types.isSetIterator?.(value) ||
+      types.isGeneratorObject?.(value) ||
+      types.isAsyncFunction?.(value) ||
+      types.isExternal?.(value) ||
+      types.isModuleNamespaceObject?.(value)
+    ) {
       return true;
-    } catch {
-      /* not ArrayBuffer */
     }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not SharedArrayBuffer */
-    }
-  }
-  if (TYPED_ARRAY_TO_STRING_TAG) {
-    try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+    if (OBJ_GET_OWN_PROPERTY_SYMBOLS(value).length > 0) {
+      if (types.isKeyObject?.(value) || types.isCryptoKey?.(value)) {
         return true;
-    } catch {
-      /* not TypedArray */
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const sym of HOST_BRAND_SYMBOLS) {
+    if (hasOwn(value, sym)) return true;
+  }
+  if (hasNodeUtilBrand(value)) return true;
+  const errCtor = ERROR_CTOR as unknown as { stackTraceLimit?: number };
+  let savedLimit: number | undefined;
+  let canSuppressStack = false;
+  try {
+    const desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(ERROR_CTOR, 'stackTraceLimit');
+    if (
+      desc &&
+      !hasOwn(desc, 'get') &&
+      !hasOwn(desc, 'set') &&
+      desc.writable === true
+    ) {
+      savedLimit = errCtor.stackTraceLimit;
+      errCtor.stackTraceLimit = 0;
+      canSuppressStack = true;
+    }
+  } catch {
+    canSuppressStack = false;
+  }
+  try {
+    if (!NODE_UTIL_TYPES) {
+      if (TYPED_ARRAY_TO_STRING_TAG) {
+        try {
+          if (
+            REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined
+          ) {
+            return true;
+          }
+        } catch {
+          // not a TypedArray
+        }
+      }
+      for (const [fn, args] of CORE_SLOT_PROBES) {
+        try {
+          REFLECT_APPLY(fn, value, args);
+          return true;
+        } catch {
+          // not this built-in slot
+        }
+      }
+    }
+    for (const [fn, args] of EXTRA_HOST_PROBES) {
+      try {
+        REFLECT_APPLY(fn, value, args);
+        return true;
+      } catch {
+        // not this host built-in slot
+      }
+    }
+    return false;
+  } finally {
+    if (canSuppressStack) {
+      try {
+        errCtor.stackTraceLimit = savedLimit;
+      } catch {
+        // ignore restore errors
+      }
     }
   }
-  if (DATA_VIEW_BUFFER) {
-    try {
-      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-      return true;
-    } catch {
-      /* not DataView */
-    }
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
-      return true;
-    } catch {
-      /* not WeakRef */
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
-      return true;
-    } catch {
-      /* not FinalizationRegistry */
-    }
-  }
-  for (const fn of [
-    STRING_VALUE_OF,
-    NUMBER_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
-  ]) {
-    try {
-      REFLECT_APPLY(fn, value, []);
-      return true;
-    } catch {
-      /* not boxed primitive */
-    }
-  }
-  return false;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (ARRAY_IS_ARRAY(value)) return false;
+    if (safeIsArray(value) || safeIsArrayBufferView(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) return false;
+    if (proto !== OBJECT_PROTO && proto !== null) return false;
+    if (hasOwn(value, SYMBOL_TO_STRING_TAG)) return false;
+    if (value instanceof ERROR_CTOR) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (SLOT_CLEARED_OBJECTS.has(value)) return true;
     if (hasBuiltinBrand(value)) return false;
+    if (
+      NODE_UTIL_TYPES !== undefined &&
+      NODE_UTIL_TYPES.isProxy?.(value) === false
+    ) {
+      SLOT_CLEARED_OBJECTS.add(value);
+    }
     return true;
   } catch {
     return false;
@@ -208,42 +548,116 @@ function isSeverity(value: unknown): value is CegSeverity {
 }
 
 function readOwnField(record: Record<string, unknown>, key: string): unknown {
-  return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+  } catch {
+    throw new TypeError(`CEG diagnostic field "${key}" could not be read.`);
+  }
+  if (!desc) return undefined;
+  if (hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
+    if (typeof desc.get !== 'function') return undefined;
+    try {
+      return REFLECT_APPLY(desc.get, record, []);
+    } catch {
+      throw new TypeError(`CEG diagnostic field "${key}" could not be read.`);
+    }
+  }
+  return desc.value;
 }
 
-function snapshotDenseArray(diagnostics: readonly CegDiagnostic[]): unknown[] {
-  let isArr = false;
+function readArrayLength(diagnostics: readonly unknown[]): number {
+  let len: unknown;
   try {
-    isArr = ARRAY_IS_ARRAY(diagnostics);
+    len = diagnostics.length;
   } catch {
-    isArr = false;
+    throw new TypeError('CEG diagnostics array length could not be read.');
   }
-  if (!isArr) {
-    throw new TypeError('CEG diagnostics must be a dense array.');
-  }
-  const len = diagnostics.length;
   if (
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     len < 0 ||
-    Object.is(len, -0)
+    Object.is(len, -0) ||
+    len > MAX_DIAGNOSTICS_LENGTH
   ) {
     throw new TypeError('CEG diagnostics array length is invalid.');
   }
-  if (Object.keys(diagnostics).length < len) {
+  return len;
+}
+
+function snapshotDenseArray(diagnostics: readonly CegDiagnostic[]): unknown[] {
+  if (!safeIsArray(diagnostics)) {
+    throw new TypeError('CEG diagnostics must be a dense array.');
+  }
+  const len = readArrayLength(diagnostics);
+  let keyCount: number;
+  try {
+    keyCount = Object.keys(diagnostics).length;
+  } catch {
+    throw new TypeError('CEG diagnostics array keys could not be enumerated.');
+  }
+  if (keyCount < len) {
     throw new TypeError('CEG diagnostics array must not be sparse.');
   }
   const items: unknown[] = [];
   for (let index = 0; index < len; index += 1) {
-    if (!REFLECT_APPLY(HAS_OWN, diagnostics, [index])) {
-      throw new TypeError('CEG diagnostics array must not be sparse.');
+    let beforeLen: unknown;
+    try {
+      beforeLen = diagnostics.length;
+    } catch {
+      throw new TypeError('CEG diagnostics array length could not be read.');
     }
-    items.push(diagnostics[index]);
-    if (diagnostics.length !== len) {
+    if (!Object.is(beforeLen, len)) {
       throw new TypeError(
         'CEG diagnostics array length mutated during traversal.'
       );
     }
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(diagnostics, String(index));
+    } catch {
+      throw new TypeError('CEG diagnostics element could not be read.');
+    }
+    if (!desc) {
+      throw new TypeError('CEG diagnostics array must not be sparse.');
+    }
+    let item: unknown;
+    if (hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
+      if (typeof desc.get !== 'function') {
+        item = undefined;
+      } else {
+        try {
+          item = REFLECT_APPLY(desc.get, diagnostics, []);
+        } catch {
+          throw new TypeError('CEG diagnostics element could not be read.');
+        }
+      }
+    } else {
+      item = desc.value;
+    }
+    let afterLen: unknown;
+    try {
+      afterLen = diagnostics.length;
+    } catch {
+      throw new TypeError('CEG diagnostics array length could not be read.');
+    }
+    if (!Object.is(afterLen, len)) {
+      throw new TypeError(
+        'CEG diagnostics array length mutated during traversal.'
+      );
+    }
+    items.push(item);
+  }
+  let endLen: unknown;
+  try {
+    endLen = diagnostics.length;
+  } catch {
+    throw new TypeError('CEG diagnostics array length could not be read.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new TypeError(
+      'CEG diagnostics array length mutated during traversal.'
+    );
   }
   return items;
 }
@@ -298,20 +712,14 @@ export function diagnostic(
 
 export function hasErrors(diagnostics: readonly CegDiagnostic[]): boolean {
   const items = snapshotDenseArray(diagnostics);
+  let foundError = false;
   for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (!isPlainRecord(item)) {
-      throw new TypeError('CEG diagnostic entry must be a plain object.');
+    const entry = snapshotDiagnostic(items[index]);
+    if (entry.severity === 'error') {
+      foundError = true;
     }
-    const severity = readOwnField(item, 'severity');
-    if (!isSeverity(severity)) {
-      throw new TypeError(
-        'CEG diagnostic severity must be error, warning, or info.'
-      );
-    }
-    if (severity === 'error') return true;
   }
-  return false;
+  return foundError;
 }
 
 /** Keys that assign through `Object.prototype` instead of creating an own property. */
