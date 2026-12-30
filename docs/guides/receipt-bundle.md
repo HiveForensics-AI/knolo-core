@@ -54,6 +54,17 @@ knolo receipt export --all \
   --redact
 ```
 
+To export one UTC day, add `--since 2026-12-01 --before 2026-12-02` to
+`receipt export --all`. Each bound is optional. `--since` includes the start
+and `--before` excludes the end, so adjacent exports do not overlap. Use
+`YYYY-MM-DD` for midnight UTC or a UTC timestamp such as `2026-12-01T12:30:00Z`
+or `2026-12-01T12:30:00.500Z`.
+
+Selection uses the receipt's recorded `createdAt` before bundle verification.
+It does not establish when an event actually happened. The manifest lists
+excluded filenames as `outside-window`. A missing or invalid UTC timestamp
+on a query receipt stops a filtered batch before any files are written.
+
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch

@@ -35,12 +35,13 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --all [--since <UTC>] [--before <UTC>] [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
+--since includes the start and --before excludes the end. Use a UTC date or timestamp ending in Z.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -51,7 +52,7 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 }
 
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'export');
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
@@ -181,6 +182,16 @@ async function exportAllReceipts(flags, options) {
       throw new Error(
         `Receipt id does not match ${entry.name}. Nothing was written.`
       );
+    }
+    if (flags.since !== undefined || flags.before !== undefined) {
+      const time = utcTime(record.createdAt, `Receipt ${entry.name} createdAt`);
+      if (
+        (flags.since !== undefined && time < flags.since) ||
+        (flags.before !== undefined && time >= flags.before)
+      ) {
+        skipped.push({ file: entry.name, reason: 'outside-window' });
+        continue;
+      }
     }
     const bundle = await buildAndValidateBundle(record, {
       config,
@@ -709,7 +720,20 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function utcTime(value, label) {
+  if (typeof value === 'string') {
+    const timestamp = value.replace(/T(\d{2}:\d{2}:\d{2})Z$/, 'T$1.000Z');
+    const ms = Date.parse(timestamp);
+    if (Number.isFinite(ms) && new Date(ms).toISOString() === timestamp) {
+      return ms;
+    }
+  }
+  throw new Error(
+    `${label} must be a valid UTC timestamp. Nothing was written.`
+  );
+}
+
+function parseFlags(args, action) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -723,6 +747,8 @@ function parseFlags(args) {
       continue;
     }
     if (
+      arg === '--since' ||
+      arg === '--before' ||
       arg === '--audit-dir' ||
       arg === '--config' ||
       arg === '--policy' ||
@@ -736,7 +762,13 @@ function parseFlags(args) {
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
-      if (arg === '--audit-dir') flags.auditDir = value;
+      if (arg === '--since' || arg === '--before') {
+        const key = arg.slice(2);
+        if (flags[key] !== undefined)
+          throw new Error(`${arg} can be used once.`);
+        const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
+        flags[key] = utcTime(day ? `${value}T00:00:00Z` : value, arg);
+      } else if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;
@@ -744,6 +776,18 @@ function parseFlags(args) {
     }
     if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
     positional.push(arg);
+  }
+  if (flags.since !== undefined || flags.before !== undefined) {
+    if (action !== 'export' || !flags.all) {
+      throw new Error('--since and --before require receipt export --all.');
+    }
+    if (
+      flags.since !== undefined &&
+      flags.before !== undefined &&
+      flags.since >= flags.before
+    ) {
+      throw new Error('--since must be earlier than --before.');
+    }
   }
   return { positional, flags };
 }

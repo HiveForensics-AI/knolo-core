@@ -888,7 +888,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  createdAt = '2026-12-01T00:00:00.000Z'
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -902,7 +903,7 @@ function queryReceiptWithId(
   const body = {
     version: 'openclaw-knolo-query-v1',
     receiptId,
-    createdAt: '2026-12-01T00:00:00.000Z',
+    createdAt,
     imageId: 'skills',
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
@@ -923,6 +924,122 @@ function queryReceiptWithId(
     ),
   };
 }
+
+test('batch export selects a half-open UTC window by receipt creation time', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const audit = path.join(cwd, 'audit');
+    await mkdir(audit);
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    const image = imageWith('billing note');
+    const times = [
+      '2026-12-02T00:00:00.000Z',
+      '2026-12-01T23:59:59.999Z',
+      '2026-12-01T00:00:00.000Z',
+      '2026-11-30T23:59:59.999Z',
+    ];
+    const ids = times.map((_, i) => `qr_${String(i).padStart(24, '0')}`);
+    for (const [i, time] of times.entries()) {
+      const record = queryReceiptWithId(image, ids[i], undefined, time);
+      await writeFile(
+        path.join(audit, `${ids[i]}.json`),
+        JSON.stringify(record)
+      );
+    }
+    const batch = (out, ...args) =>
+      runReceiptCli(
+        [
+          'export',
+          '--all',
+          '--audit-dir',
+          'audit',
+          '--policy',
+          'policy.json',
+          '--out',
+          out,
+          ...args,
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      );
+    const result = await batch(
+      'day',
+      '--since',
+      '2026-12-01',
+      '--before',
+      '2026-12-02',
+      '--redact'
+    );
+    assert.deepEqual(
+      result.entries.map((row) => row.receiptId),
+      ids.slice(1, 3)
+    );
+    assert.deepEqual(result.skipped, [
+      { file: `${ids[0]}.json`, reason: 'outside-window' },
+      { file: `${ids[3]}.json`, reason: 'outside-window' },
+    ]);
+    for (const row of result.entries) {
+      const bundle = JSON.parse(
+        await readFile(path.join(cwd, 'day', row.file), 'utf8')
+      );
+      assert.equal(
+        core.verifyKnoloReceiptBundleV1(bundle, image.bytes).redactedCaller,
+        true
+      );
+    }
+    assert.equal((await batch('late', '--since', times[0])).exportedCount, 1);
+    assert.equal((await batch('early', '--before', times[3])).exportedCount, 0);
+    assert.equal((await batch('all')).exportedCount, 4);
+
+    const record = queryReceiptWithId(image, ids[3]);
+    for (const createdAt of ['2026-02-30T00:00:00.000Z', undefined]) {
+      await writeFile(
+        path.join(audit, `${ids[3]}.json`),
+        JSON.stringify({ ...record, createdAt })
+      );
+      await assert.rejects(batch('bad', '--since', '2026-12-01'), {
+        message: `Receipt ${ids[3]}.json createdAt must be a valid UTC timestamp. Nothing was written.`,
+      });
+      await assert.rejects(access(path.join(cwd, 'bad')), { code: 'ENOENT' });
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('receipt time bounds reject invalid windows and non-batch commands', async () => {
+  const batch = (...args) =>
+    runReceiptCli(['export', '--all', ...args], { core });
+  await assert.rejects(batch('--since'), /--since requires a value/);
+  await assert.rejects(
+    batch('--since', '2026-02-29'),
+    /--since must be a valid UTC timestamp/
+  );
+  await assert.rejects(
+    batch('--before', '2026-12-01T12:00:00'),
+    /--before must be a valid UTC timestamp/
+  );
+  await assert.rejects(
+    batch('--since', '2026-12-01', '--since', '2026-12-02'),
+    /--since can be used once/
+  );
+  for (const end of ['2026-12-01', '2026-12-02T00:00:00Z']) {
+    await assert.rejects(
+      batch('--since', '2026-12-02', '--before', end),
+      /--since must be earlier than --before/
+    );
+  }
+  for (const args of [
+    ['export', 'qr_000000000000000000000001', '--since', '2026-12-01'],
+    ['verify', '--all', '--since', '2026-12-01'],
+    ['cite', '--before', '2026-12-01'],
+  ]) {
+    await assert.rejects(
+      runReceiptCli(args, { core }),
+      /require receipt export --all/
+    );
+  }
+});
 
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
