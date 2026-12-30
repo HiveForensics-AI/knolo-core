@@ -14,7 +14,7 @@ from mcp import StdioServerParameters, stdio_client
 from strands import Agent
 from strands.tools.mcp import MCPClient
 
-PUBLISHED_PACKAGE = "@knolo/mcp@0.2.6"
+PUBLISHED_PACKAGE = "@knolo/mcp@0.2.7"
 
 
 def mcp_config_path() -> Path | None:

@@ -15,7 +15,7 @@ panel and edit the config:
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.7",
         "--config",
         "/absolute/knolo-mcp.json"
       ],
@@ -28,7 +28,7 @@ panel and edit the config:
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
 path fails closed. `npx` and Node 20+ must be on the `PATH` Kiro uses.
-`@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.7` is the npm release. The server does not listen on a port.
 There is no remote URL. Save the file and Kiro reconnects the server; the MCP
 servers tab shows the connection state.
 

@@ -14,7 +14,7 @@ is [`config.toml`](config.toml):
 name = "knolo"
 transport = "stdio"
 command = "npx"
-args = ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+args = ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
 ```
 
 Replace `/absolute/knolo-mcp.json` with the absolute path to your Knolo MCP
@@ -29,7 +29,7 @@ vibe mcp add knolo \
   --transport stdio \
   --command npx \
   --arg=-y \
-  --arg @knolo/mcp@0.2.6 \
+  --arg @knolo/mcp@0.2.7 \
   --arg=--config \
   --arg /absolute/knolo-mcp.json
 ```

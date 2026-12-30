@@ -1,6 +1,6 @@
 {
   "name": "@knolo/evidence-gate",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Deterministic claim-level evidence decisions and offline certificates for Knolo Knowledge Images.",
   "keywords": [

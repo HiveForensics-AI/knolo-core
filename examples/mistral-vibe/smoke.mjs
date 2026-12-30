@@ -61,8 +61,8 @@ test('mistral-vibe config.toml example mounts the pinned demo image over stdio',
   );
   assert.equal(server.command, 'npx', 'Vibe example must start npx');
   assert.ok(
-    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.6'),
-    'Vibe example must pin @knolo/mcp@0.2.6'
+    Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.7'),
+    'Vibe example must pin @knolo/mcp@0.2.7'
   );
   const configFlag = server.args.indexOf('--config');
   const exampleConfig = server.args[configFlag + 1];

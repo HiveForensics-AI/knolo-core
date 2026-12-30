@@ -16,7 +16,7 @@ Kiro reads MCP server definitions from `~/.kiro/settings/mcp.json` (global) or
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.6",
+        "@knolo/mcp@0.2.7",
         "--config",
         "/absolute/knolo-mcp.json"
       ],

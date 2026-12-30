@@ -1,6 +1,6 @@
 # openai_agents_python
 
-One [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) process reads a pinned Knolo V5 Knowledge Image through `@knolo/mcp@0.2.6`. The server is stdio only. The SDK owns the model. This example does not call one, and it does not read an API key.
+One [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) process reads a pinned Knolo V5 Knowledge Image through `@knolo/mcp@0.2.7`. The server is stdio only. The SDK owns the model. This example does not call one, and it does not read an API key.
 
 `MCPServerStdio` starts `knolo-mcp`. A search returns hits and an `openclaw-knolo-query-v1` receipt id. The fixture has no pinned graph, so the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
 
@@ -39,10 +39,10 @@ py -3.12 examples/openai_agents_python/smoke.py
 `prepare-fixture.mjs` writes a two-chunk image, a deny-default policy, and `knolo-mcp.json` under a temporary directory. Omit `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` to start the published server instead:
 
 ```bash
-npx -y @knolo/mcp@0.2.6 --config "$KNOLO_MCP_CONFIG"
+npx -y @knolo/mcp@0.2.7 --config "$KNOLO_MCP_CONFIG"
 ```
 
-The local commands above start `node` with `packages/mcp/bin/knolo-mcp.mjs`. That path does not fetch the package from the registry. Omitting `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` starts the published `@knolo/mcp@0.2.6` package with `npx`.
+The local commands above start `node` with `packages/mcp/bin/knolo-mcp.mjs`. That path does not fetch the package from the registry. Omitting `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` starts the published `@knolo/mcp@0.2.7` package with `npx`.
 
 The smoke expects the four tool names, then searches for `enterprise refunds`. It expects the refunds excerpt, an object id, a `sha256-` state root, and a `qr_` receipt id. It does not call `Runner.run` and it does not construct an `Agent`. It also points the server at an unwritable audit directory and checks that `knolo_search` returns `AUDIT_UNAVAILABLE`.
 
