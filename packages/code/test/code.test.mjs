@@ -512,6 +512,109 @@ test('expand returns one verified range', async () => {
   assert.equal(expanded.receipt.packDigest, queried.packDigest);
 });
 
+test('line anchors expand the innermost pinned chunk with its original receipt', async () => {
+  const root = await mkdirTemp();
+  const file = 'two words/读.ts';
+  await mkdir(path.join(root, 'two words'));
+  const lines = [
+    '// outside a declaration',
+    'export class Parser {',
+    '  read() {',
+    "    return '雪';",
+    '  }',
+    '}',
+  ];
+  const source = path.join(root, file);
+  await writeFile(source, lines.join('\r\n'));
+  await writeFile(path.join(root, '读.ts'), lines.join('\n'));
+  const pin = await code.buildCodeImage(root);
+  await writeFile(source, 'throw new Error("changed since build");');
+  const expand = (chunkId, range) =>
+    code.codeImageExpand({ root, chunkId, ...range });
+  const id = 'chunk/two words/读.ts#L3-L5/method/read';
+  const direct = await expand(id);
+  assert.equal(direct.ok, true);
+  assert.equal(direct.receipt.id, id);
+  assert.equal(direct.receipt.packDigest, pin.packDigest);
+  assert.match(direct.chunks[0].text, /return '雪'/);
+  for (const line of [3, 4, 5]) {
+    assert.deepEqual(await expand(file + '#L' + line), direct);
+  }
+  const outer = await expand(file + '#L2');
+  assert.equal(outer.receipt.id, 'chunk/two words/读.ts#L2-L6/class/Parser');
+  const offset = bytes(direct.chunks[0].text.split('雪')[0]);
+  const range = { start: offset, end: offset + 3 };
+  const sliced = await expand(file + '#L4', range);
+  assert.equal(sliced.chunks[0].text, '雪');
+  assert.deepEqual(sliced, await expand(id, range));
+  const split = await expand(file + '#L4', { end: offset + 1 });
+  assert.equal(split.error, 'CODE_RANGE');
+
+  // The cached id must still go through the pin check.
+  const image = path.join(root, '.knolo/workspace.knolo');
+  const raw = await readFile(image);
+  raw[20] ^= 1;
+  await writeFile(image, raw);
+  const stale = await expand(file + '#L4');
+  assert.equal(stale.error, 'CODE_PIN_MISMATCH');
+  assert.equal(stale.chunks, undefined);
+});
+
+test('line anchors do not guess a file, a structure or a same-line sibling', async () => {
+  const root = await mkdirTemp();
+  await writeFile(
+    path.join(root, 'api.ts'),
+    [
+      '// header',
+      'export const left = 1, right = 2;',
+      '',
+      'function a() {',
+      '  return 1;',
+      '} function b() {',
+      '  return 2; }',
+    ].join('\n')
+  );
+  await code.buildCodeImage(root);
+  const expand = (chunkId) => code.codeImageExpand({ root, chunkId });
+  for (const ref of [
+    'api.ts#L1',
+    'api.ts#L3',
+    'api.ts#L0',
+    'api.ts#L1.5',
+    'api.ts#L9007199254740992',
+    'missing/api.ts#L2',
+    'API.ts#L2',
+  ]) {
+    const result = await expand(ref);
+    assert.equal(result.error, 'CODE_NOT_FOUND', ref);
+    assert.equal(result.chunks, undefined);
+  }
+  for (const ref of ['api.ts#L2', 'api.ts#L6']) {
+    const ambiguous = await expand(ref);
+    assert.equal(ambiguous.error, 'CODE_QUERY', ref);
+    assert.match(ambiguous.message, /chunk id/);
+    assert.equal(ambiguous.chunks, undefined);
+  }
+  assert.equal((await expand('structure/api.ts')).ok, true);
+  assert.equal((await expand('chunk/api.ts#L2-L2/export/left')).ok, true);
+});
+
+test('line anchors work with the CLI and on existing Python images', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'mod.py'), 'def answer():\n    return 42\n');
+  await code.buildCodeImage(dir);
+  const child = spawnSync(
+    process.execPath,
+    [cliPath, 'expand', '--root', dir, 'mod.py#L2'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stdout || child.stderr);
+  assert.equal(
+    JSON.parse(child.stdout).receipt.id,
+    'chunk/mod.py#L1-L2/function/answer'
+  );
+});
+
 test('mcp lists the code tools and answers one query', async () => {
   const [{ Client }, { InMemoryTransport }] = await Promise.all([
     import('@modelcontextprotocol/client'),
@@ -546,6 +649,13 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
+  const expanded = await client.callTool({
+    name: 'code_image_expand',
+    arguments: { root: dir, chunkId: 'routes.ts#L12' },
+  });
+  const hit = body.chunks.find((chunk) => chunk.name === 'addRouteHandler');
+  assert.equal(expanded.isError, undefined);
+  assert.equal(JSON.parse(expanded.content[0].text).receipt.id, hit.id);
   await client.close();
 });
 
