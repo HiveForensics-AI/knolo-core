@@ -59,6 +59,55 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+### Export just one search across several images
+
+Suppose a search hits the handbook but finds nothing in the FAQ. Its first
+receipt might be the FAQ miss. Picking `receipts[0]` would leave out the
+handbook evidence. Using `--all` would include unrelated searches from the
+same audit directory.
+
+Save the full `structuredContent` of the `knolo_search` call locally.
+This example uses an MCP client that is already connected.
+
+```js
+import { writeFile } from 'node:fs/promises';
+
+const result = await client.callTool({
+  name: 'knolo_search',
+  arguments: { query: 'enterprise refunds', imageIds: ['faq', 'handbook'] },
+});
+if (result.isError || !result.structuredContent) throw new Error('Search failed');
+await writeFile('search.json', JSON.stringify(result.structuredContent), {
+  flag: 'wx',
+  mode: 0o600,
+});
+```
+
+Use the same local config and a **new** directory under an existing parent.
+This option is available in the workspace CLI.
+
+```bash
+node packages/cli/bin/knolo.mjs receipt export --from-search search.json \
+  --config knolo-mcp.json --out ./reply --redact
+```
+
+Each `entries` row on stdout identifies the image, receipt, match mode,
+hit count, file and bundle digest. The directory contains just the listed
+`<receipt-id>.receipt.json` files, including one for the FAQ miss. There is
+no directory manifest or list of skipped files. Verify or cite each file
+with its corresponding image as below.
+
+The CLI reads only the named records. It checks the query and caller across
+mounts, replays each original receipt against its configured image and
+policy, and compares the ordered hits, byte ranges and excerpt text with
+the saved result before writing. A missing record or mismatched hit stops
+the export. This checks the supplied selection. The records have no shared
+request ID that could prove every mount was included.
+
+Keep `search.json` private. `--redact` removes the caller from each bundle.
+The query, policy and principal stay in it. If the question is private,
+do not share the receipt.
+
 ## Verify
 
 ```bash

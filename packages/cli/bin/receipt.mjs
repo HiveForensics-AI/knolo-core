@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -36,11 +37,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --from-search <result.json> --config <knolo-mcp.json> --out <new-dir> [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
+With --from-search, checks a saved knolo_search result and exports only its receipts, including misses.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -51,7 +54,15 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 }
 
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(
+    args,
+    args.includes('--from-search')
+  );
+  if (flags.fromSearch) {
+    if (positional.length || !flags.config || !flags.out)
+      throw new Error(usage());
+    return exportSearchReceipts(flags, options);
+  }
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
@@ -75,8 +86,8 @@ async function exportReceipt(args, options) {
   if (receipt.receiptId !== receiptId) {
     throw new Error('Receipt id does not match the file. Nothing was written.');
   }
-  const bundle = await buildAndValidateBundle(receipt, {
-    config,
+  const { bundle } = await buildAndValidateBundle(receipt, {
+    mount: findMount(config, receipt),
     flags,
     cwd,
     core,
@@ -98,6 +109,166 @@ async function exportReceipt(args, options) {
     })
   );
   return bundle;
+}
+
+function matchesSearchReceipt(item, record) {
+  return (
+    item?.receiptId === record.receiptId &&
+    item.imageId === record.imageId &&
+    item.stateRoot === record.stateRoot &&
+    item.planRoot === record.queryResult?.planRoot &&
+    item.resultRoot === record.queryResult?.resultRoot &&
+    typeof item.match === 'string' &&
+    item.match === record.match
+  );
+}
+
+function checkSearchHits(core, bytes, record, hits, offset) {
+  if (!record.returned.length) return offset;
+  const image = core.mountKnowledgeImageV5(bytes);
+  const objects = new Map(image.objects.map((obj) => [obj.id, obj]));
+  // knolo_search preserves a leading U+FEFF in an excerpt.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  for (const { objectId, start, end } of record.returned) {
+    const hit = hits[offset++];
+    const obj = objects.get(objectId);
+    if (
+      !obj ||
+      !matchesSearchReceipt(hit, record) ||
+      hit.objectId !== objectId ||
+      hit.start !== start ||
+      hit.end !== end ||
+      hit.kind !== obj.kind ||
+      hit.excerpt !== decoder.decode(obj.bytes.subarray(start, end))
+    ) {
+      throw new Error(`Search hit does not match receipt ${record.receiptId}.`);
+    }
+  }
+  return offset;
+}
+
+// A search returns one receipt per mount, including mounts with no hits.
+// Walk those references, never the rest of the caller's audit directory.
+async function exportSearchReceipts(flags, options) {
+  const cwd = options.cwd ?? process.cwd();
+  const core = requiredCore(options.core);
+  const outDir = path.resolve(cwd, flags.out);
+  if (await assertDirectoryTarget(outDir)) {
+    throw new Error('--from-search requires a new output directory.');
+  }
+  const result = await readJson(
+    path.resolve(cwd, flags.fromSearch),
+    'Search result'
+  );
+  if (
+    result?.version !== 1 ||
+    !Array.isArray(result.hits) ||
+    !Array.isArray(result.receipts) ||
+    !result.receipts.length
+  ) {
+    throw new Error('Expected a knolo_search result with hits and receipts.');
+  }
+  const config = await readJson(
+    path.resolve(cwd, flags.config),
+    'knolo-mcp.json'
+  );
+  const auditDir = resolveAuditDir(flags, config, cwd);
+  if (!Array.isArray(config.mounts))
+    throw new Error('Search export requires configured mounts.');
+  const mounts = new Map();
+  for (const mount of config.mounts) {
+    if (typeof mount?.id !== 'string' || !mount.id || mounts.has(mount.id))
+      throw new Error('Expected a unique ID for each search mount.');
+    mounts.set(mount.id, mount);
+  }
+  const prepared = [];
+  const entries = [];
+  let first;
+  let hitIndex = 0;
+  for (const ref of result.receipts) {
+    const id = ref?.receiptId;
+    if (typeof id !== 'string' || !QUERY_ID.test(id)) {
+      throw new Error('Invalid query receipt ID in search result.');
+    }
+    const mount = mounts.get(ref.imageId);
+    if (!mount?.path || !mount.policyPath) {
+      throw new Error(`Missing or repeated search mount for ${id}.`);
+    }
+    mounts.delete(ref.imageId);
+    const filePath = path.join(auditDir, `${id}.json`);
+    const info = await lstat(filePath).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!info?.isFile()) {
+      throw new Error(`Expected a regular audit file for receipt ${id}.`);
+    }
+    const record = await readJson(filePath, 'Receipt');
+    if (
+      record?.version !== QUERY_VERSION ||
+      !matchesSearchReceipt(ref, record)
+    ) {
+      throw new Error(`Search result does not match receipt ${id}.`);
+    }
+    first ??= record;
+    if (
+      first.query !== record.query ||
+      first.caller?.agentId !== record.caller?.agentId ||
+      first.caller?.runId !== record.caller?.runId ||
+      first.caller?.sessionId !== record.caller?.sessionId
+    ) {
+      throw new Error('Search receipts must have the same query and caller.');
+    }
+    if (
+      mount.sha256 !== record.byteSha256 ||
+      mount.stateRoot !== record.stateRoot ||
+      mount.principal !== record.authorization?.principal
+    ) {
+      throw new Error(
+        `Configured pins or principal do not match receipt ${id}.`
+      );
+    }
+    // Verify the complete record before dropping its caller and record digest.
+    const { bundle, bytes } = await buildAndValidateBundle(record, {
+      mount,
+      flags: {},
+      cwd,
+      core,
+      imageCache: new Map(),
+    });
+    hitIndex = checkSearchHits(core, bytes, record, result.hits, hitIndex);
+    if (flags.redact) {
+      bundle.receipt = redactReceipt(record);
+      bundle.redacted = { caller: true };
+      core.verifyKnoloReceiptBundleV1(bundle, bytes);
+    }
+    const file = `${id}.receipt.json`;
+    const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+    if (Buffer.byteLength(serialized) > MAX_JSON_BYTES) {
+      throw new Error(`Receipt ${id} is too large to verify.`);
+    }
+    prepared.push({ fileName: file, serialized });
+    entries.push({
+      imageId: record.imageId,
+      receiptId: id,
+      match: record.match,
+      hitCount: record.returned.length,
+      file,
+      bundleSha256: `sha256-${digest(Buffer.from(serialized))}`,
+    });
+  }
+  if (hitIndex !== result.hits.length) {
+    throw new Error('Search result contains hits without matching receipts.');
+  }
+  await publishBatch(outDir, prepared, { newDirectory: true });
+  const report = {
+    ok: true,
+    action: 'export-search',
+    exportedCount: entries.length,
+    redactedCaller: flags.redact,
+    entries,
+  };
+  (options.print ?? console.log)(JSON.stringify(report));
+  return report;
 }
 
 async function exportAllReceipts(flags, options) {
@@ -182,8 +353,8 @@ async function exportAllReceipts(flags, options) {
         `Receipt id does not match ${entry.name}. Nothing was written.`
       );
     }
-    const bundle = await buildAndValidateBundle(record, {
-      config,
+    const { bundle } = await buildAndValidateBundle(record, {
+      mount: findMount(config, record),
       flags,
       cwd,
       core,
@@ -223,28 +394,14 @@ async function exportAllReceipts(flags, options) {
   };
   const manifestPath = path.join(outDir, 'manifest.json');
   const manifestSerialized = `${JSON.stringify(manifest, null, 2)}\n`;
-
-  const writtenFiles = [];
-  try {
-    await mkdir(outDir, { recursive: true, mode: 0o700 });
-    for (const item of prepared) {
-      const target = path.join(outDir, item.fileName);
-      await writeNewFile(target, item.serialized, { batch: true });
-      writtenFiles.push(target);
-    }
-    await writeNewFile(manifestPath, manifestSerialized, { batch: true });
-    writtenFiles.push(manifestPath);
-  } catch (error) {
-    for (const file of writtenFiles) {
-      await unlink(file).catch(() => {});
-    }
-    if (!outExisted) {
-      // Another exporter may have published here after our preflight.
-      // Remove only an empty directory, never its remaining contents.
-      await rmdir(outDir).catch(() => {});
-    }
-    throw new Error(`${messageOf(error)} Nothing was written.`);
-  }
+  await publishBatch(
+    outDir,
+    [
+      ...prepared,
+      { fileName: 'manifest.json', serialized: manifestSerialized },
+    ],
+    { outExisted }
+  );
 
   (options.print ?? console.log)(
     JSON.stringify({
@@ -260,11 +417,32 @@ async function exportAllReceipts(flags, options) {
   return manifest;
 }
 
+async function publishBatch(outDir, prepared, { outExisted, newDirectory }) {
+  await mkdir(outDir, { recursive: !newDirectory, mode: 0o700 });
+  const writtenFiles = [];
+  try {
+    for (const item of prepared) {
+      const target = path.join(outDir, item.fileName);
+      await writeNewFile(target, item.serialized, { batch: true });
+      writtenFiles.push(target);
+    }
+  } catch (error) {
+    for (const file of writtenFiles) {
+      await unlink(file).catch(() => {});
+    }
+    if (!outExisted) {
+      // Another exporter may have published here after our preflight.
+      // Remove only an empty directory, never its remaining contents.
+      await rmdir(outDir).catch(() => {});
+    }
+    throw new Error(`${messageOf(error)} Nothing was written.`);
+  }
+}
+
 async function buildAndValidateBundle(
   receipt,
-  { config, flags, cwd, core, imageCache }
+  { mount, flags, cwd, core, imageCache }
 ) {
-  const mount = findMount(config, receipt);
   const policy = await loadPolicy(flags, mount, cwd);
   const principal = resolvePrincipal(receipt, flags);
   if (flags.packRef && !PACK_REF.test(flags.packRef)) {
@@ -306,8 +484,9 @@ async function buildAndValidateBundle(
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
+    return { bundle, bytes: cached.bytes };
   }
-  return bundle;
+  return { bundle };
 }
 
 async function readAuditDirEntries(auditDir) {
@@ -709,11 +888,22 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, fromSearch = false) {
   const positional = [];
   const flags = { redact: false, all: false };
+  const searchFlags = new Set([
+    '--from-search',
+    '--config',
+    '--out',
+    '--redact',
+  ]);
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (fromSearch && !searchFlags.delete(arg)) {
+      throw new Error(
+        'Invalid or repeated option for --from-search. ' + usage()
+      );
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
@@ -723,6 +913,7 @@ function parseFlags(args) {
       continue;
     }
     if (
+      (fromSearch && arg === '--from-search') ||
       arg === '--audit-dir' ||
       arg === '--config' ||
       arg === '--policy' ||
@@ -736,7 +927,8 @@ function parseFlags(args) {
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
-      if (arg === '--audit-dir') flags.auditDir = value;
+      if (arg === '--from-search') flags.fromSearch = value;
+      else if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;
