@@ -56,9 +56,14 @@ Rebuild first if the line refers to a newer revision.
 
 The tool returns the unique innermost declaration covering that line, including
 its usual id and block receipt. Byte offsets still start at the beginning of
-the chunk. A line outside all declarations returns `CODE_NOT_FOUND`. If two
+the chunk. The optional byte range includes `start` and excludes `end`. Both
+offsets must be nonnegative integers on UTF-8 boundaries.
+
+A line outside all declarations returns `CODE_NOT_FOUND`. If two
 declarations share a line and neither is strictly inside the other, use the
-exact chunk id from a query to resolve `CODE_QUERY`.
+exact chunk id from a query to resolve `CODE_QUERY`. The same applies when a
+single-line JavaScript or TypeScript declaration shares a boundary line with
+another declaration. The image records lines and omits column positions.
 
 ## Function-calling sketch
 
