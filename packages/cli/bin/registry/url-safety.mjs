@@ -166,7 +166,7 @@ export function assertSafeRedirectTarget(currentUrl, location, { initialUrl } = 
   }
   if (
     isPrivateOrLocalHost(next.hostname) &&
-    !isPrivateOrLocalHost(initial.hostname)
+    (!isPrivateOrLocalHost(initial.hostname) || next.origin !== initial.origin)
   ) {
     throw new Error('Redirect target must not point to a private or local address.');
   }

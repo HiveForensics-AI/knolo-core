@@ -167,10 +167,36 @@ test('redirect safety keeps HTTPS and allows a local target only from a local or
     () => assertSafeRedirectTarget('https://hub.example/a', 'https://127.0.0.1/b'),
     /private or local/
   );
-  // A local dev registry keeps working: local -> local is allowed.
+  // A local dev registry keeps working: same-origin local -> local is allowed.
   assert.equal(
     assertSafeRedirectTarget('http://127.0.0.1:8080/a', '/b').hostname,
     '127.0.0.1'
+  );
+  // Cross-origin private -> private redirects (e.g. local registry to IMDS or
+  // another internal host/port) must fail closed.
+  assert.throws(
+    () =>
+      assertSafeRedirectTarget(
+        'http://127.0.0.1:3000/a',
+        'http://169.254.169.254/latest/meta-data/'
+      ),
+    /private or local/
+  );
+  assert.throws(
+    () =>
+      assertSafeRedirectTarget(
+        'http://127.0.0.1:3000/a',
+        'http://10.0.0.5:8080/upload'
+      ),
+    /private or local/
+  );
+  assert.throws(
+    () =>
+      assertSafeRedirectTarget(
+        'http://127.0.0.1:3000/a',
+        'http://127.0.0.1:9000/other'
+      ),
+    /private or local/
   );
   // Relative redirects resolve against the current URL.
   assert.equal(
