@@ -35,6 +35,42 @@ test('Node V5 query stores atomically persist, reopen, and refresh root-bound st
   }
 });
 
+test('a rejected V5 history append leaves the previous history readable', (t) => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('one'), meta: { rank: 1 } },
+    ],
+  });
+  const first = queryKnowledgeImageV5(image, 'FROM chunk ORDER BY meta.rank DESC LIMIT 1');
+  // The query accepts this extra field, but the history reader drops it.
+  const extended = queryKnowledgeImageV5(image, {
+    ...first.plan,
+    orderBy: { ...first.plan.orderBy, nulls: 'last' },
+  });
+  const file = temp('history-append');
+  t.after(() => rmSync(file.directory, { recursive: true, force: true }));
+  const store = DurableKnowledgeQueryHistoryStoreV5.open(file.path);
+  let previous;
+  try {
+    previous = store.append(first, 1);
+    const bytes = readFileSync(file.path);
+    assert.throws(() => store.append(extended, 2), /query history plan root mismatch/i);
+    assert.equal(store.historyRoot, previous.historyRoot);
+    assert.deepEqual(readFileSync(file.path), bytes);
+    assert.deepEqual(store.snapshot(), previous);
+  } finally {
+    store.close();
+  }
+
+  const reopened = DurableKnowledgeQueryHistoryStoreV5.open(file.path);
+  try {
+    assert.deepEqual(reopened.snapshot(), previous);
+    assert.equal(reopened.append(first, 2).entries.length, 2);
+  } finally {
+    reopened.close();
+  }
+});
+
 test('Node V5 query stores reject corruption and preserve lock safety', () => {
   const image = createKnowledgeImageV5({ objects: [{ kind: 'source', bytes: new TextEncoder().encode('one'), meta: {} }] });
   const files = [temp('index-corrupt'), temp('history-corrupt')];

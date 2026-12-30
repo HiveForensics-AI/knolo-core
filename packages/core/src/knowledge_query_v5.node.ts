@@ -162,9 +162,9 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   append(result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
     this.assertOpen();
     const next = appendKnowledgeQueryHistoryV5(this.current, result, at);
-    this.persist(next);
+    const snapshot = this.persist(next);
     this.current = next;
-    return this.snapshot();
+    return snapshot;
   }
 
   close(): void {
@@ -173,11 +173,12 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     rmSync(`${this.filePath}.lock`, { force: true });
   }
 
-  private persist(history: KnowledgeQueryHistoryV1): void {
-    writeFileDurablySync(
-      this.filePath,
-      serializeKnowledgeQueryHistoryV1(history)
-    );
+  private persist(history: KnowledgeQueryHistoryV1): KnowledgeQueryHistoryV1 {
+    const bytes = serializeKnowledgeQueryHistoryV1(history);
+    // Check that the reader can reconstruct the plan before replacing the file.
+    const snapshot = deserializeKnowledgeQueryHistoryV1(bytes);
+    writeFileDurablySync(this.filePath, bytes);
+    return snapshot;
   }
   private assertOpen(): void {
     if (this.closed)
