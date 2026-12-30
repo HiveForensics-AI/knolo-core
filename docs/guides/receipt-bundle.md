@@ -90,6 +90,13 @@ sorted-key JSON record, without a `sha256-` prefix. Query receipts use a
 different digest: `digestDomain('openclaw-query-receipt', canonicalCbor(...))`,
 written as `sha256-` plus hex.
 
+For evidence receipts, `verifyKnoloReceiptBundleV1` returns `recordedOutcome`
+with the original `ok`, `status` and `code` fields when present. A receipt
+can pass verification (`ok: true`) while reporting a failed tool run
+(`recordedOutcome.ok: false`). These fields describe what the receipt says.
+A caller-redacted bundle omits the original record digest. The verifier
+cannot authenticate its recorded outcome against that digest.
+
 Evidence verify does not replay `knolo_kar_evaluate`, `knolo_kar_verify`,
 `knolo_cortex_verify`, `knolo_kite_evaluate`, or `knolo_kite_verify`. A
 matching digest means the record and the pins agree. It does not mean the

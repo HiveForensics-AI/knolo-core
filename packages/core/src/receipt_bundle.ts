@@ -96,6 +96,7 @@ export type KnoloReceiptBundleReportV1 = {
   decision?: KnowledgeAuthorizationResultV1['decision'];
   tool?: string;
   toolReplayed?: false;
+  recordedOutcome?: { ok?: boolean; status?: string; code?: string };
 };
 
 /**
@@ -257,11 +258,12 @@ function verifyEvidence(
   )) {
     throw new Error('Evidence receipt graph digest is invalid.');
   }
-  parseOutcome(receipt.outcome);
+  const recordedOutcome = parseOutcome(receipt.outcome);
   return {
     ok: true,
     version: KNOLO_RECEIPT_BUNDLE_VERSION,
     type: KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
+    recordedOutcome,
     receiptId: stringField(receipt, 'receiptId', 'Evidence receipt'),
     byteSha256: bundle.pack.byteSha256,
     stateRoot: image.stateRoot,
@@ -597,33 +599,32 @@ function parseCaller(value: unknown): void {
   }
 }
 
-function parseOutcome(value: unknown): void {
+function parseOutcome(value: unknown) {
   const outcome = record(value, 'Evidence outcome');
   rejectUnknown(
     outcome,
     ['status', 'ok', 'code', 'roots'],
     'Evidence outcome'
   );
-  if (
-    own(outcome, 'status') &&
-    outcome.status !== undefined &&
-    typeof outcome.status !== 'string'
-  ) {
-    throw new Error('Evidence outcome status is invalid.');
+  const summary: NonNullable<KnoloReceiptBundleReportV1['recordedOutcome']> =
+    {};
+  if (own(outcome, 'status') && outcome.status !== undefined) {
+    if (typeof outcome.status !== 'string') {
+      throw new Error('Evidence outcome status is invalid.');
+    }
+    summary.status = outcome.status;
   }
-  if (
-    own(outcome, 'ok') &&
-    outcome.ok !== undefined &&
-    typeof outcome.ok !== 'boolean'
-  ) {
-    throw new Error('Evidence outcome ok is invalid.');
+  if (own(outcome, 'ok') && outcome.ok !== undefined) {
+    if (typeof outcome.ok !== 'boolean') {
+      throw new Error('Evidence outcome ok is invalid.');
+    }
+    summary.ok = outcome.ok;
   }
-  if (
-    own(outcome, 'code') &&
-    outcome.code !== undefined &&
-    typeof outcome.code !== 'string'
-  ) {
-    throw new Error('Evidence outcome code is invalid.');
+  if (own(outcome, 'code') && outcome.code !== undefined) {
+    if (typeof outcome.code !== 'string') {
+      throw new Error('Evidence outcome code is invalid.');
+    }
+    summary.code = outcome.code;
   }
   if (own(outcome, 'roots') && outcome.roots !== undefined) {
     const roots = record(outcome.roots, 'Evidence outcome roots');
@@ -633,6 +634,7 @@ function parseOutcome(value: unknown): void {
       }
     }
   }
+  return summary;
 }
 
 function requireFields(
