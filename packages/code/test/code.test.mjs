@@ -55,7 +55,7 @@ async function mkdirTemp() {
   return dir;
 }
 
-test('concurrent builds publish each workspace image and its pin together', async (t) => {
+async function publishPair(t, failFirstPin) {
   const { default: fs } = await import('node:fs/promises');
   const { syncBuiltinESMExports } = await import('node:module');
   const dir = await mkdirTemp();
@@ -69,7 +69,16 @@ test('concurrent builds publish each workspace image and its pin together', asyn
   const ready = new Promise((resolve) => (scanned = resolve));
   const gate = new Promise((resolve) => (release = resolve));
   const writes = [];
-  const { mkdir: make, writeFile: write } = fs;
+  const { mkdir: make, writeFile: write, rename } = fs;
+  const full = Object.assign(new Error('pin write failed'), { code: 'ENOSPC' });
+  let fail = failFirstPin;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (fail && to === path.join(output, code.PIN_NAME)) {
+      fail = false;
+      throw full;
+    }
+    return rename(from, to);
+  });
   let builds = 0;
   t.mock.method(fs, 'mkdir', async (folder, ...args) => {
     const result = await make(folder, ...args);
@@ -97,6 +106,16 @@ test('concurrent builds publish each workspace image and its pin together', asyn
     // Wait for both writers before restoring the mocks, even on failure.
     await Promise.allSettled([a, b]);
     assert.deepEqual(writes, ['image', 'pin', 'image', 'pin']);
+    if (failFirstPin) {
+      await assert.rejects(a, (error) => error === full);
+      const successful = await b;
+      assert.deepEqual((await code.loadCodeImage(dir)).pin, successful);
+      assert.deepEqual(
+        (await fs.readdir(output)).sort(),
+        [code.PACK_NAME, code.PIN_NAME].sort()
+      );
+      return;
+    }
     const [first, second] = await Promise.all([a, b]);
     assert.notEqual(first.fileSha256, second.fileSha256);
     const { pin } = await code.loadCodeImage(dir);
@@ -107,6 +126,14 @@ test('concurrent builds publish each workspace image and its pin together', asyn
     syncBuiltinESMExports();
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+test('concurrent builds publish each workspace image and its pin together', async (t) => {
+  await publishPair(t, false);
+});
+
+test('concurrent builds recover from a failed pin without leaking temporary files', async (t) => {
+  await publishPair(t, true);
 });
 
 test('sample structure is under 30 percent of the route file', async () => {
