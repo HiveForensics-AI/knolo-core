@@ -129,9 +129,11 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         signal: controller.signal,
       });
       if (!res.ok) {
+        const responseText = await res.text();
         const error = new OllamaHttpError(
-          `Ollama ${pathname} failed (${res.status}): ${await res.text()}`,
-          res.status
+          `Ollama ${pathname} failed (${res.status}): ${responseText}`,
+          res.status,
+          responseText
         );
         throw error;
       }
@@ -154,18 +156,47 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
 
 class OllamaHttpError extends Error {
   readonly status: number;
+  readonly body: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, body = '') {
     super(message);
     this.name = 'OllamaHttpError';
     this.status = status;
+    this.body = body;
   }
 }
 
+const MODEL_NOT_FOUND_PATTERN =
+  /^model\s+(?:'[^'\r\n]+'|"[^"\r\n]+"|[^\s'"]+)\s+not found\b/i;
+
+function isModelNotFoundResponse(body: string): boolean {
+  const trimmed = body.trim();
+  if (!trimmed) return false;
+  let message = trimmed;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        Object.prototype.hasOwnProperty.call(parsed, 'error') &&
+        typeof (parsed as { error?: unknown }).error === 'string'
+      ) {
+        message = (parsed as { error: string }).error.trim();
+      }
+    } catch {
+      // Fall back to checking the raw response text.
+    }
+  }
+  return MODEL_NOT_FOUND_PATTERN.test(message);
+}
+
 function isLegacyFallbackError(error: unknown): boolean {
-  return (
-    error instanceof OllamaHttpError && [404, 405, 501].includes(error.status)
-  );
+  if (!(error instanceof OllamaHttpError)) return false;
+  if (error.status === 405 || error.status === 501) return true;
+  if (error.status !== 404) return false;
+  return !isModelNotFoundResponse(error.body);
 }
 
 function parseVector(value: unknown, label: string): Float32Array {
