@@ -1,0 +1,24 @@
+{
+  "query": "faster clock fewer pulses",
+  "objectId": "sha256-a2fc074ddf039f2698b0dc2e8d4211955e75c535416be9cabc9bafe39fa3a9a8",
+  "verify": {
+    "ok": true,
+    "version": "knolo-receipt-bundle-v1",
+    "type": "openclaw-knolo-query-v1",
+    "receiptId": "qr_85372432148648ceaa7e7a7d",
+    "byteSha256": "90f5ffdc29850ab330d0c8d0e182588609215c3ea8bc76c21197c8c23c736ba6",
+    "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07",
+    "principal": "box:reader",
+    "redactedCaller": true,
+    "integrity": "record-and-replay",
+    "decision": "allow"
+  },
+  "cite": {
+    "version": "knolo-verified-answer-v1",
+    "bundleSha256": "sha256-93a894a39b8575cdd3b4ff6abbe619006a8daf34a16c21a0d31eb137ec358ba5",
+    "pack": {
+      "byteSha256": "90f5ffdc29850ab330d0c8d0e182588609215c3ea8bc76c21197c8c23c736ba6",
+      "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07"
+    }
+  }
+}
