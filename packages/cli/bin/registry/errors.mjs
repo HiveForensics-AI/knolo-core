@@ -21,10 +21,39 @@ export class RegistryNetworkError extends Error {
   }
 }
 
+const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f]+/g;
+const MAX_ERROR_MESSAGE_LENGTH = 1024;
+
+function sanitizeDisplayText(text) {
+  return text.replace(CONTROL_CHARS_GLOBAL, ' ').trim().slice(0, MAX_ERROR_MESSAGE_LENGTH);
+}
+
+function sanitizeDisplayUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    return sanitizeDisplayText(`${parsed.origin}${parsed.pathname}`);
+  } catch {
+    return sanitizeDisplayText(rawUrl);
+  }
+}
+
 export function registryErrorMessage(details = {}) {
   const { status, code, body, url } =
     details && typeof details === 'object' ? details : {};
-  if (status === 401 || code === 'unauthenticated') {
+  const safeStatus =
+    typeof status === 'number' &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599
+      ? status
+      : undefined;
+  const safeUrl = sanitizeDisplayUrl(url);
+  if (safeStatus === 401 || code === 'unauthenticated') {
     return 'Hub authentication failed. Use Authorization: Bearer kno_…; a revoked token can also return 401. GitHub sign-in is only required to mint tokens.';
   }
   if (
@@ -35,11 +64,12 @@ export function registryErrorMessage(details = {}) {
     typeof body.error === 'string' &&
     body.error.trim()
   ) {
-    return body.error.trim();
+    const cleaned = sanitizeDisplayText(body.error);
+    if (cleaned) return cleaned;
   }
-  if (status === 404 || code === 'not_found') return 'Registry resource not found.';
-  if (status === 410 || code === 'yanked') return 'Registry version is yanked.';
-  if (status === 413 || code === 'too_large') return 'Registry artifact is too large.';
-  if (status === 503 || code === 'unconfigured') return 'Registry is not configured.';
-  return `Registry request failed${status ? ` with HTTP ${status}` : ''}${url ? `: ${url}` : '.'}`;
+  if (safeStatus === 404 || code === 'not_found') return 'Registry resource not found.';
+  if (safeStatus === 410 || code === 'yanked') return 'Registry version is yanked.';
+  if (safeStatus === 413 || code === 'too_large') return 'Registry artifact is too large.';
+  if (safeStatus === 503 || code === 'unconfigured') return 'Registry is not configured.';
+  return `Registry request failed${safeStatus ? ` with HTTP ${safeStatus}` : ''}${safeUrl ? `: ${safeUrl}` : '.'}`;
 }
