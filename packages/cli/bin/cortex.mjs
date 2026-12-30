@@ -8,8 +8,15 @@
 import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { types } from 'node:util';
 import { loadCoreModule } from './load-core.mjs';
-import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  KAR_CLI_MAX_TEXT_BYTES,
+  readBounded,
+  readBoundedJson,
+  resolveUserPath,
+} from './kar-limits.mjs';
 
 const USAGE = `Usage:
   knolo cortex find <image> --question "..." [--top-k 100] [--policy policy.json] --out candidates.json
@@ -72,7 +79,7 @@ async function runAsk(flags, forcedMode) {
 async function writeTrace(result) {
   const json = `${JSON.stringify(result.trace, null, 2)}\n`;
   if (result.flags.out) {
-    const out = path.resolve(process.cwd(), result.flags.out);
+    const out = resolveUserPath(result.flags.out);
     // Windows can follow a dangling file symlink even with 'wx'. Inspect the
     // directory entry itself, then keep exclusive creation for competing writers.
     if (lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -110,9 +117,24 @@ async function verify(flags) {
   const answer = required(flags, 'answer');
   const image = required(flags, 'image');
   const trace = assertJsonObject(readBoundedJson(answer, KAR_CLI_MAX_TEXT_BYTES), 'Cortex answer file');
+  let rawTraceQuestion;
+  try {
+    rawTraceQuestion = REFLECT_APPLY(HAS_OWN, trace, ['question'])
+      ? trace.question
+      : undefined;
+  } catch {
+    throw new Error('Cortex answer file question could not be read.');
+  }
+  if (
+    flags.question === undefined &&
+    rawTraceQuestion !== undefined &&
+    typeof rawTraceQuestion !== 'string'
+  ) {
+    throw new Error('Cortex answer file question must be a string.');
+  }
   const verified = await api.verifyCortexAnswer({
     image: new Uint8Array(readBounded(image, KAR_CLI_MAX_IMAGE_BYTES)),
-    question: flags.question ?? (Object.hasOwn(trace, 'question') ? trace.question : undefined),
+    question: flags.question ?? rawTraceQuestion,
     result: trace,
     ...(flags.graph ? { graph: readBoundedJson(flags.graph) } : {}),
   });
@@ -120,9 +142,115 @@ async function verify(flags) {
   console.log(`ok ${verified.traceRoot}`);
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROBE_OBJ = {};
+
+function hasExoticBrand(value) {
+  try {
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isExternal(value)
+    ) {
+      return true;
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [PROBE_OBJ]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
+export function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    try {
+      if (REFLECT_APPLY(HAS_OWN, current, ['__proto__'])) return true;
+      if (ARRAY_IS_ARRAY(current)) {
+        const len = current.length;
+        if (
+          typeof len !== 'number' ||
+          !Number.isSafeInteger(len) ||
+          len < 0 ||
+          Object.is(len, -0)
+        ) {
+          return true;
+        }
+      }
+      for (const key of Object.keys(current)) {
+        if (key === '__proto__') return true;
+        stack.push(current[key]);
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 function assertJsonObject(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let validPlain = false;
+  try {
+    if (value && typeof value === 'object' && !ARRAY_IS_ARRAY(value)) {
+      const proto = OBJ_GET_PROTO(value);
+      validPlain =
+        (proto === Object.prototype || proto === null) &&
+        !hasExoticBrand(value);
+    }
+  } catch {
     throw new Error(`${label} must contain a JSON object.`);
+  }
+  if (!validPlain) {
+    throw new Error(`${label} must contain a JSON object.`);
+  }
+  if (hasOwnProtoKey(value)) {
+    throw new Error(`${label} must not contain an own __proto__ key.`);
   }
   return value;
 }
