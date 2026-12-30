@@ -215,6 +215,21 @@ try {
     Array.isArray(search.hits) && search.hits.length > 0,
     'MCP search returns a hit'
   );
+  // Relevance gate: a hit must actually be about the queried entity, not
+  // merely exist. The queried LEI is in the pinned snapshot (checked
+  // below), and at least one returned hit must carry that LEI or the
+  // entity name in its serialized payload.
+  const expectedLei = '5493006YXGLYXCXC1235';
+  const expectedName =
+    'BlackRock Liability Solutions Funds III £ Tailored Fund XXII';
+  const snapshotEntity = entities.find((e) => e.lei === expectedLei);
+  assert.ok(snapshotEntity, 'queried LEI exists in pinned snapshot');
+  assert.equal(snapshotEntity.name, expectedName, 'queried LEI name');
+  const hitsText = JSON.stringify(search.hits);
+  assert.ok(
+    hitsText.includes(expectedLei) || hitsText.includes(expectedName),
+    'MCP search hit is relevant to the queried LEI/name'
+  );
   const receiptId =
     search.receipts?.[0]?.receiptId ?? search.hits[0]?.receiptId;
   assert.match(receiptId ?? '', /^qr_/, 'MCP search returns a real receipt id');

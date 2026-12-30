@@ -120,9 +120,9 @@ identical-method CPU sparse computation, declared as such in
 
 ## Pins
 
-- `verification/skills.v5` SHA-256: `e89d214ab137495e4ef614bb2f1495bc180a71480ea589fa42166f4a7ef1efeb`
-- `stateRoot`: `sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb`
-- Export: `4,837 chunks, 51,778,059 bytes, `skipped: []``, Apache-2.0, no `--allow-private`.
+- `verification/skills.v5` SHA-256: `35af3564fe3078b5a8de9dc55b67f17076709540146e10b783b3d444c17de6d8`
+- `stateRoot`: `sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce`
+- Export: `4,837 chunks, 51,778,066 bytes, `skipped: []``, Apache-2.0, no `--allow-private`.
 
 ## Build and verify
 
@@ -137,8 +137,9 @@ node examples/gleif-lei-ownership-pack/verify.mjs
 
 `verify.mjs` checks the snapshot pins, counts, field whitelist, and
 absence of sole proprietors, then starts the real local `@knolo/mcp`
-stdio server against the pinned image, runs a live `knolo_search`,
-exports the audit receipt with `knolo receipt export --redact`, verifies
+stdio server against the pinned image, runs a live `knolo_search`
+and asserts a returned hit actually carries the queried LEI or entity
+name (relevance, not just hit count), exports the audit receipt with `knolo receipt export --redact`, verifies
 it (`ok: true`, `integrity: record-and-replay`), cites it
 (`knolo-verified-answer-v1`), and confirms fail-closed behavior: a
 tampered bundle digest is rejected and flipping one byte of a copy of
@@ -146,9 +147,16 @@ the image fails both `knolo verify` and receipt verification. Receipts
 prove integrity and replay against the pin, not that a reported
 relationship is true.
 
-Size and latency, measured: the image is 51,778,059 bytes and the
-pinned snapshot adds 31,984,397 bytes of gzip data, so this is a bulk
-reference pack, not a lightweight example. A full `verify.mjs` run
+Size and latency, measured: the image is 51,778,066 bytes and the
+pinned snapshot adds 31,984,397 bytes of gzip data (about 84 MB of
+committed binary data in total), so this is a bulk reference pack, not
+a lightweight example. This repository does not use Git LFS (no LFS
+rules in `.gitattributes`, no LFS step in CI), so the snapshot and
+image are committed as plain binaries like every other pack artifact;
+that is a declared limit of this pack, and a maintainer who prefers
+LFS or a release-asset layout can move them without changing the pins.
+Because verification at this size is minutes-scale, CI runs it in its
+own `gleif-pack-verify` job instead of the main test job. A full `verify.mjs` run
 (snapshot gates, MCP search, receipt export/verify/cite, tamper checks)
 took about 3 minutes on a 16-core clean-room instance; search over an
 image of this size is minutes-scale in the current runtime. An earlier

@@ -2,8 +2,8 @@
   "version": "knolo-receipt-bundle-v1",
   "type": "openclaw-knolo-query-v1",
   "pack": {
-    "byteSha256": "e89d214ab137495e4ef614bb2f1495bc180a71480ea589fa42166f4a7ef1efeb",
-    "stateRoot": "sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb"
+    "byteSha256": "35af3564fe3078b5a8de9dc55b67f17076709540146e10b783b3d444c17de6d8",
+    "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce"
   },
   "principal": "box:reader",
   "policy": {
@@ -29,18 +29,18 @@
   },
   "receipt": {
     "version": "openclaw-knolo-query-v1",
-    "receiptId": "qr_e0d77a914ca2452da2cbc66f",
-    "createdAt": "2026-12-30T02:38:01.253Z",
+    "receiptId": "qr_2a434309d37b457b9c789f87",
+    "createdAt": "2026-12-30T03:06:34.306Z",
     "imageId": "skills",
-    "byteSha256": "e89d214ab137495e4ef614bb2f1495bc180a71480ea589fa42166f4a7ef1efeb",
-    "stateRoot": "sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb",
+    "byteSha256": "35af3564fe3078b5a8de9dc55b67f17076709540146e10b783b3d444c17de6d8",
+    "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
     "query": "5493006YXGLYXCXC1235 BlackRock Liability Solutions Funds LEI ownership",
     "match": "partial",
     "hitCount": 5,
-    "durationMs": 38964,
+    "durationMs": 50415,
     "queryResult": {
       "version": 1,
-      "stateRoot": "sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb",
+      "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
       "plan": {
         "version": 1,
         "source": "knowledge-image-v5",
@@ -106,11 +106,11 @@
           "kind": "chunk"
         }
       ],
-      "resultRoot": "sha256-a63a4d7c0e0b3dea2c689096b22ad4a8c0f2ecb7fa0aa308f013abf2b98a2763"
+      "resultRoot": "sha256-a39f0328fc9e48327a7757a009a4d2b56658aee6f45cf3ac85d0f99a2cb07cd0"
     },
     "authorization": {
       "version": 1,
-      "stateRoot": "sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb",
+      "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
       "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
       "planRoot": "sha256-6dc4944ceb36886dce3526f1d17b8973966a4ecf3c37ee3a254d25e175f8c51b",
       "principal": "box:reader",
@@ -139,7 +139,7 @@
         }
       ],
       "deniedHits": [],
-      "authorizationRoot": "sha256-43907296a50150f2b41897c33ef55fb09b9217331883a5bdc622ab13aeba8203"
+      "authorizationRoot": "sha256-76cb82789c376bf72b6cd637c792009b263239befad2ffdf08ee1acf78a25f2c"
     },
     "returned": [
       {

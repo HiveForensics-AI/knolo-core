@@ -20,8 +20,6 @@ jobs:
         run: npm run release:check
       - name: Verify EU AI Act challenge pack receipts
         run: node examples/eu-ai-act-engineering-readiness-pack/verify.mjs
-      - name: Verify GLEIF LEI ownership pack receipts
-        run: node examples/gleif-lei-ownership-pack/verify.mjs
       - name: Check V5 formatting policy
         run: npm run format:check:all
       - name: Check cross-runtime golden vectors
@@ -30,6 +28,28 @@ jobs:
       - run: npm run trustbench:test
       - name: Run clean-environment V5 smoke
         run: npm run smoke:v5
+
+  gleif-pack-verify:
+    name: Verify GLEIF LEI ownership pack (bulk, minutes-scale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build local MCP and CLI
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/box
+          npm run build --workspace @knolo/mcp
+          npm run build --workspace @knolo/cli
+      - name: Verify GLEIF LEI ownership pack receipts
+        run: node examples/gleif-lei-ownership-pack/verify.mjs
 
   knolo-verify-action:
     runs-on: ubuntu-latest

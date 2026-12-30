@@ -292,7 +292,7 @@ writeSkill(
   'index-name-collisions',
   `# LEI index — legal-name collisions (entity-resolution audit)
 
-Different LEIs can carry identical or near-identical legal names. This index summarizes a GPU entity-resolution audit over all ${fmt(collisions.entities)} graph entities (method: ${collisions.method}). A collision is a triage signal for impersonation, shell-company, or duplicate-registration checks; it never asserts two LEIs are the same entity, and no records were merged.
+Different LEIs can carry identical or near-identical legal names. This index summarizes a CPU sparse entity-resolution audit over all ${fmt(collisions.entities)} graph entities (method: ${collisions.method}). A collision is a triage signal for impersonation, shell-company, or duplicate-registration checks; it never asserts two LEIs are the same entity, and no records were merged.
 
 - Exact normalized-name collision groups: ${fmt(collisions.exact_collision_groups)} groups covering ${fmt(collisions.entities_in_exact_collisions)} entities.
 - Exact collision groups spanning more than one jurisdiction: ${fmt(collisions.cross_jurisdiction_exact_groups)}.
