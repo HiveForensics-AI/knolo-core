@@ -225,7 +225,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ) {
       const name = ts.isConstructorDeclaration(node)
         ? 'constructor'
-        : nodeName(node.name, 'anon');
+        : ((group && literalName(node.name)) ?? nodeName(node.name, 'anon'));
       chunks.push(nodeChunk(source, filePath, node, 'method', name, group));
     } else if (ts.isFunctionDeclaration(node)) {
       chunks.push(
@@ -309,6 +309,20 @@ function isCallableDeclaration(
   );
 }
 
+// Quoted, escaped and literal computed keys can name the same method.
+// Preserve source spelling for dynamic expressions and private names.
+function literalName(name: ts.PropertyName | undefined): string | undefined {
+  if (!name) return undefined;
+  if (ts.isIdentifier(name)) return name.text;
+  const key = ts.isComputedPropertyName(name) ? name.expression : name;
+  if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
+}
+
+function overloadKey(name: ts.PropertyName | undefined): string {
+  const key = literalName(name);
+  return key === undefined ? 'syntax:' + name?.getText() : 'key:' + key;
+}
+
 // A type mentioned only in an overload should lead to the implementation.
 // Work within a single sibling list. Ambient signatures without a body stay separate.
 function indexOverloads(
@@ -318,6 +332,7 @@ function indexOverloads(
   for (let i = 1; i < siblings.length; i++) {
     const body = siblings[i];
     if (!isCallableDeclaration(body) || !body.body) continue;
+    const key = overloadKey(body.name);
     let first = i;
     while (first > 0) {
       const prev = siblings[first - 1];
@@ -325,7 +340,7 @@ function indexOverloads(
         !isCallableDeclaration(prev) ||
         prev.body ||
         prev.kind !== body.kind ||
-        prev.name?.getText() !== body.name?.getText() ||
+        overloadKey(prev.name) !== key ||
         (ts.getCombinedModifierFlags(prev) & ts.ModifierFlags.Static) !==
           (ts.getCombinedModifierFlags(body) & ts.ModifierFlags.Static)
       )

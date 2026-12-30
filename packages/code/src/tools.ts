@@ -297,15 +297,15 @@ function finish(
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
-  // An outline can outrank the overload group it describes. Reserve space for
-  // the exact callable without changing the hit order bound by the receipt.
-  const focus = chunks.find(
-    (c) => c.name === symbol && (c.kind === 'function' || c.kind === 'method')
-  );
-  if (focus) {
+  // Try exact callables first, then fill in whole hits in ranking order.
+  // Only change which bodies are present. The receipt fixes the hit order.
+  if (
+    symbol &&
+    chunks.some((c) => c.kind === 'function' || c.kind === 'method')
+  ) {
     const partial = baseResult(
       tool,
-      chunks.map((c) => (c === focus ? c : { ...c, text: '' })),
+      chunks.map((c) => ({ ...c, text: '' })),
       {
         ...extra,
         truncated: true,
@@ -315,18 +315,19 @@ function finish(
     const fits = () =>
       Buffer.byteLength(JSON.stringify(partial)) <= MAX_RESPONSE_BYTES;
     if (fits()) {
-      for (const [i, chunk] of chunks.entries()) {
-        if (
-          chunk === focus ||
-          Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES
-        ) {
-          continue;
-        }
+      const exact = (c: CodeToolChunk) =>
+        c.name === symbol && (c.kind === 'function' || c.kind === 'method');
+      const candidates = [...chunks.entries()].sort(
+        ([, a], [, b]) => Number(exact(b)) - Number(exact(a))
+      );
+      for (const [i, chunk] of candidates) {
+        if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) continue;
         const tokens = estimateTokens(chunk.text);
+        const empty = partial.chunks[i];
         partial.chunks[i] = chunk;
         partial.tokenEstimate += tokens;
         if (!fits()) {
-          partial.chunks[i] = { ...chunk, text: '' };
+          partial.chunks[i] = empty;
           partial.tokenEstimate -= tokens;
         }
       }
