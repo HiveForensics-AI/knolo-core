@@ -552,10 +552,21 @@ test('line anchors expand the innermost pinned chunk with its original receipt',
 
   // JSON cache keys collapse -0 into 0 and non-finite numbers into null.
   assert.equal((await expand(id, { start: 0 })).ok, true);
-  for (const range of [{ start: -0 }, { end: NaN }, { end: Infinity }]) {
-    const invalid = await expand(file + '#L4', range);
-    assert.equal(invalid.error, 'CODE_RANGE');
-    assert.equal(invalid.chunks, undefined);
+  assert.equal((await expand(id, { end: 0 })).ok, true);
+  for (const ref of [id, file + '#L4']) {
+    for (const range of [
+      { start: -0 },
+      { end: -0 },
+      { start: NaN },
+      { end: Infinity },
+      { start: -Infinity },
+      { end: null },
+    ]) {
+      const invalid = await expand(ref, range);
+      assert.equal(invalid.error, 'CODE_RANGE');
+      assert.equal(invalid.chunks, undefined);
+    }
+    assert.deepEqual(await expand(ref), direct);
   }
 
   // An anchor must still go through the pin check.
