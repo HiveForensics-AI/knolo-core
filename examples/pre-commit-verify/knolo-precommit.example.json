@@ -1,0 +1,14 @@
+{
+  "packs": [
+    "conformance/packs/verified-v4.knolo"
+  ],
+  "images": [
+    "examples/glama/demo.v5"
+  ],
+  "receiptBundles": [
+    {
+      "bundle": "examples/ci-receipt-verify/query.receipt.json",
+      "pack": "examples/glama/demo.v5"
+    }
+  ]
+}
