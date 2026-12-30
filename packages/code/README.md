@@ -65,6 +65,23 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+## Python stub files
+
+A compiled Python extension may publish its callable signatures in a `.pyi`
+file with no matching Python source. In a checkout with this change, run
+`knolo-code build --python-stubs` or pass `includePythonStubs: true` to
+`code_image_build`. The same option goes in the second argument to
+`scanWorkspace`, `buildCodeImage` or `codeImageBuild`.
+
+The Python scanner keeps classes, functions and methods. Each overload has
+its own line range. If both `client.py` and `client.pyi` exist, use
+`knolo-code structure client.pyi` to select the stub. This reads declarations
+without importing the extension or resolving types.
+
+Stubs are off by default. Generated files can exceed the regular 256 KiB or
+200-chunk limits. The same limits apply when you opt in. Pass the option
+again on each rebuild.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
