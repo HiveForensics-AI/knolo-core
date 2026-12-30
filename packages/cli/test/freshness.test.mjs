@@ -649,3 +649,40 @@ test('freshness still rejects malformed JSON and a BOM that is not leading', (t)
   assert.equal(receipt.status, 1);
   assert.match(receipt.stderr, /Receipt JSON is invalid/);
 });
+
+test('freshness --out replaces a saved BOM receipt and preserves other source files', async (t) => {
+  const { runFreshnessCli } = await import(
+    pathToFileURL(path.join(cliRoot, 'bin/freshness.mjs')).href
+  );
+  const cwd = withTempDir(t, 'knolo-freshness-bom-repeat-out-');
+  const docsDir = path.join(cwd, 'docs');
+  mkdirSync(docsDir);
+  const source = path.join(docsDir, 'claims.json');
+  writeFileSync(source, `${JSON.stringify([BOM_CLAIMS[0]], null, 2)}\n`);
+  const output = path.join(docsDir, 'receipt.json');
+  const run = (out) =>
+    runFreshnessCli(
+      ['./docs', '--as-of', '2026-12-27', '--out', out],
+      { core, cwd, print: () => {} }
+    );
+
+  const first = await run(output);
+  assert.equal(first.exitCode, 0);
+  const receipt = readFileSync(output, 'utf8');
+  writeFileSync(output, `${UTF8_BOM}${receipt}`);
+  const repeated = await run(output);
+  assert.equal(repeated.exitCode, 0);
+  assert.equal(readFileSync(output, 'utf8'), receipt);
+
+  const sourceText = readFileSync(source, 'utf8');
+  writeFileSync(source, `${UTF8_BOM}${sourceText}`);
+  await assert.rejects(run(source), /Refusing to overwrite source file/);
+  assert.equal(readFileSync(source, 'utf8'), `${UTF8_BOM}${sourceText}`);
+
+  writeFileSync(output, `${UTF8_BOM}${UTF8_BOM}${receipt}`);
+  await assert.rejects(run(output), /Refusing to overwrite source file/);
+  assert.equal(
+    readFileSync(output, 'utf8'),
+    `${UTF8_BOM}${UTF8_BOM}${receipt}`
+  );
+});

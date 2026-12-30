@@ -183,7 +183,7 @@ function excludeOutputReceipt(files, outPath, core) {
   return files.filter((filePath) => {
     if (path.resolve(filePath) !== outPath) return true;
     try {
-      const prior = JSON.parse(readFileSync(outPath, 'utf8'));
+      const prior = JSON.parse(stripLeadingBom(readFileSync(outPath, 'utf8')));
       core.verifyKnowledgeFreshnessReceiptV1(prior);
       return false;
     } catch {
