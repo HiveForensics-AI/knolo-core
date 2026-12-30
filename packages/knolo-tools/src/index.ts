@@ -912,7 +912,8 @@ export class KnoloOpenClawService {
 
   async evaluateKite(
     request: KnoloKiteRequest,
-    caller: KnoloCaller
+    caller: KnoloCaller,
+    assertCurrent?: () => void
   ): Promise<KnoloKiteEvaluation> {
     const prepared = await this.prepareKite(request, caller);
     const api = await loadKite();
@@ -962,14 +963,16 @@ export class KnoloOpenClawService {
       prepared,
       caller,
       'knolo_kite_evaluate',
-      outcome
+      outcome,
+      assertCurrent
     );
     return { ...evaluation, receiptId: receipt.receiptId };
   }
 
   async verifyKite(
     request: KnoloKiteVerifyRequest,
-    caller: KnoloCaller
+    caller: KnoloCaller,
+    assertCurrent?: () => void
   ): Promise<KnoloKiteVerification> {
     assertKiteJsonSize('certificate', request.certificate);
     const prepared = await this.prepareKite(request, caller);
@@ -1015,7 +1018,8 @@ export class KnoloOpenClawService {
       prepared,
       caller,
       'knolo_kite_verify',
-      outcome
+      outcome,
+      assertCurrent
     );
     return { ...verification, receiptId: receipt.receiptId };
   }
@@ -1056,17 +1060,21 @@ export class KnoloOpenClawService {
     prepared: PreparedKite,
     caller: KnoloCaller,
     tool: 'knolo_kite_evaluate' | 'knolo_kite_verify',
-    outcome: KnoloEvidenceOutcome
+    outcome: KnoloEvidenceOutcome,
+    assertCurrent?: () => void
   ): Promise<KnoloEvidenceReceiptV1> {
-    return this.writeEvidenceReceipt({
-      imageId: prepared.mount.config.id,
-      byteSha256: prepared.mount.byteSha256,
-      stateRoot: prepared.mount.image.stateRoot,
-      caller,
-      tool,
-      graphSha256: prepared.graphSha256,
-      outcome,
-    });
+    return this.writeEvidenceReceipt(
+      {
+        imageId: prepared.mount.config.id,
+        byteSha256: prepared.mount.byteSha256,
+        stateRoot: prepared.mount.image.stateRoot,
+        caller,
+        tool,
+        graphSha256: prepared.graphSha256,
+        outcome,
+      },
+      assertCurrent
+    );
   }
 
   async writeEvidenceReceipt(
