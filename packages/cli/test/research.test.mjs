@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -61,7 +62,7 @@ test('research help states the evidence limit', () => {
   const help = run(['research', '--help'], process.cwd());
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /research package/);
-  assert.match(help.stdout, /research verify/);
+  assert.match(help.stdout, /research verify .*--source <file>/);
   assert.match(help.stdout, /--graph/);
   assert.match(help.stdout, /does not mean a claim is proven/);
   assert.doesNotMatch(help.stdout, /Claim proven/);
@@ -137,6 +138,106 @@ test('package is byte-identical, refuses overwrite, and the question is searchab
     const hits = JSON.parse(query.stdout).hits;
     assert.ok(hits.length >= 1);
     assert.match(hits[0].snippet, /refunds/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('research verify checks the complete source set by basename and exact bytes', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-sources-'));
+  try {
+    const notes = 'Valve inspection passed on Monday.\r\n';
+    const policy = 'Inspect every week.\n';
+    mkdirSync(path.join(dir, 'review'));
+    for (const [name, text] of [['notes.md', notes], ['policy.md', policy]]) {
+      writeFileSync(path.join(dir, name), text);
+      writeFileSync(path.join(dir, 'review', name), text);
+    }
+    const packed = run([
+      'research', 'package', '--question', 'When was the valve inspected?',
+      '--agent', 'reviewer', '--source', 'notes.md', '--source', 'policy.md',
+      '--out', 'report.knolo',
+    ], dir);
+    assert.equal(packed.status, 0, packed.stderr);
+    const args = ['research', 'verify', 'report.knolo'];
+    const both = ['--source', 'review/policy.md', '--source', 'review/notes.md'];
+    const original = run([...args, '--json'], dir);
+    assert.equal(original.status, 0, original.stderr);
+    assert.equal('sourceFilesChecked' in JSON.parse(original.stdout), false);
+    const checked = run([...args, ...both, '--json'], dir);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.deepEqual(JSON.parse(checked.stdout), {
+      ...JSON.parse(original.stdout),
+      sourceFilesChecked: 2,
+    });
+    assert.match(run([...args, ...both], dir).stdout, /source files\s+2 checked/);
+
+    function rejected(options, reason) {
+      const result = run([...args, ...options, '--json'], dir);
+      assert.equal(result.status, 1, result.stdout);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, reason);
+    }
+    rejected(['--source'], /Missing value for --source/);
+    rejected(['--source', 'notes.md'], /RESEARCH_SOURCE_MISMATCH.*policy\.md/);
+    rejected(
+      ['--source', 'notes.md', '--source', 'review/notes.md'],
+      /RESEARCH_SOURCE_MISMATCH.*notes\.md/
+    );
+    writeFileSync(path.join(dir, 'terms.md'), policy);
+    rejected(
+      ['--source', 'notes.md', '--source', 'terms.md'],
+      /RESEARCH_SOURCE_MISMATCH.*terms\.md/
+    );
+    for (const edit of [
+      notes.replace('Monday', 'Friday'),
+      notes.replace('\r\n', '\n'),
+    ]) {
+      writeFileSync(path.join(dir, 'review', 'notes.md'), edit);
+      rejected(both, /RESEARCH_SOURCE_MISMATCH.*notes\.md/);
+    }
+    assert.equal(run([...args, '--json'], dir).stdout, original.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('research verify refuses ambiguous source names and inconsistent source digests', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-labels-'));
+  try {
+    function source(day) {
+      const bytes = Buffer.from(`Valve inspection passed on ${day}.\n`);
+      const sha256 = `sha256-${createHash('sha256').update(bytes).digest('hex')}`;
+      return { kind: 'chunk', bytes, meta: { source: 'notes.md', sha256 } };
+    }
+    const monday = source('Monday');
+    const friday = source('Friday');
+    writeFileSync(path.join(dir, 'notes.md'), monday.bytes);
+    for (const [chunks, reason] of [
+      [[monday, friday], /RESEARCH_PACK_INVALID.*repeated source/],
+      [[{ ...monday, meta: friday.meta }], /RESEARCH_PACK_INVALID.*source digest/],
+    ]) {
+      const report = createKnowledgeImageV5({
+        actor: 'knolo-research',
+        sequence: 1,
+        objects: [
+          {
+            kind: 'metadata',
+            bytes: Buffer.from('When?'),
+            meta: { role: 'research-pack', agent: 'reviewer' },
+          },
+          ...chunks,
+        ],
+      });
+      writeFileSync(path.join(dir, 'report.knolo'), report.bytes);
+      const result = run(
+        ['research', 'verify', 'report.knolo', '--source', 'notes.md', '--json'],
+        dir
+      );
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, reason);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

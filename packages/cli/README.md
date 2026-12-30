@@ -63,6 +63,8 @@ record and does not copy the cited image. Pass `--graph` when that trace
 records KAR evaluations. The checked graph is stored in the image. The
 command does not call a model and does not download an image.
 `knolo research verify <image>` re-checks those stored records.
+If you have the original files, repeat `--source <file>` for the complete
+set. The CLI compares basenames and exact bytes in any order.
 `--cited` supplies the cited bytes. Without them, digest mode says the
 bytes were not supplied. `--require-material` fails when they are missing.
 `examples/skills/research-and-cite` and `examples/skills/share-findings`

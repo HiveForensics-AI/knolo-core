@@ -55,6 +55,22 @@ an image.
 knolo research verify dist/research.knolo --cited cite.knolo --json
 ```
 
+**Compare with a second copy of the sources.** Editing `notes.md` after
+packaging leaves the image intact. A receiver who has a separate copy can
+check whether its bytes match. For the two-file example at the top, run
+this from the receiver's directory.
+
+```bash
+knolo research verify dist/research.knolo --source policy.md --source notes.md --json
+```
+
+Check for `"sourceFilesChecked": 2` in the result. Supply every original file
+once, in any order. Directories can differ. Basenames, file bytes (including
+line endings) and stored file digests must match. Use a path such as `./-h`
+for names starting with a dash. A missing, extra, repeated or changed
+source fails the command. Without `--source`, the CLI opens no originals.
+Use `--cited` to check a cited image independently.
+
 [Google ADK](../../examples/google_adk_python/README.md)
 and [Pydantic AI](../../examples/pydantic_ai/README.md) both mount it with
 the existing read-only server and call `knolo_search`. The server does not

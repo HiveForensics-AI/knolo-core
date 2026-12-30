@@ -158,12 +158,18 @@ try {
     throw new Error('knolo verify did not accept the pack.');
   const research = JSON.parse(
     run(
-      ['research', 'verify', 'cited.knolo', '--cited', 'cite.knolo', '--json'],
+      [
+        'research', 'verify', 'cited.knolo', '--source', 'notes.md',
+        '--cited', 'cite.knolo', '--json',
+      ],
       dir
     )
   );
   if (research.ok !== true || research.traceChecked !== true || research.graphChecked !== true) {
     throw new Error('knolo research verify did not re-check the citation.');
+  }
+  if (research.sourceFilesChecked !== 1) {
+    throw new Error('knolo research verify did not check the original notes.');
   }
   if (research.sha256 !== sha256(packed)) {
     throw new Error('The research pin is not the file SHA-256.');
