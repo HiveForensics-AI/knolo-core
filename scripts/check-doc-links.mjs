@@ -39,14 +39,74 @@ function collectMarkdownFiles(directory) {
   return files;
 }
 
+// Parentheses in an unbracketed destination must balance. An escaped closing
+// parenthesis (or one inside <...>) does not end the Markdown link.
+function destinationEnd(text, start) {
+  const bracketed = text[start] === '<';
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && /[()<>\\]/.test(text[i + 1])) {
+      i++;
+    } else if (bracketed) {
+      if (ch === '>') return i + 1;
+      if (ch === '\n' || ch === '\r') return -1;
+    } else if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      if (!depth) return i;
+      depth--;
+    } else if (/\s/.test(ch)) {
+      return depth ? -1 : i;
+    }
+  }
+  return -1;
+}
+
+function* inlineLinks(text, imagesOnly = false) {
+  const start = imagesOnly ? /!\[([^\]]*)\]\(\s*/g : /\[([^\]]*)\]\(\s*/g;
+  const end =
+    /(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)/y;
+  let match;
+  while ((match = start.exec(text))) {
+    const offset = start.lastIndex;
+    const stop = destinationEnd(text, offset);
+    if (stop <= offset) continue;
+    end.lastIndex = stop;
+    if (!end.test(text)) continue;
+    const raw = text.slice(offset, stop);
+    const target = raw.startsWith('<') ? raw.slice(1, -1) : raw;
+    start.lastIndex = end.lastIndex;
+    yield {
+      index: match.index,
+      end: end.lastIndex,
+      label: match[1],
+      target: target.replace(/\\([()<>\\])/g, '$1'),
+    };
+  }
+}
+
+function stripLinks(text, imagesOnly = false) {
+  let label = '';
+  let offset = 0;
+  for (const link of inlineLinks(text, imagesOnly)) {
+    label += text.slice(offset, link.index) + link.label;
+    offset = link.end;
+  }
+  return label + text.slice(offset);
+}
+
+function readMarkdown(filename) {
+  // Ignore image destinations, but keep the alt text inside linked badges.
+  return stripLinks(readFileSync(filename, 'utf8'), true);
+}
+
 function headingSlugs(markdown) {
   const slugs = new Set();
   const counts = new Map();
   const headingPattern = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm;
   for (const match of markdown.matchAll(headingPattern)) {
-    const heading = match[1]
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    const heading = stripLinks(match[1])
       .replace(/[`*_~]/g, '')
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -70,19 +130,13 @@ function isExternalTarget(target) {
 
 const markdownFiles = collectMarkdownFiles(root);
 const failures = [];
-const linkPattern =
-  /(!?)\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g;
 
 for (const filename of markdownFiles) {
-  const markdown = readFileSync(filename, 'utf8');
+  const markdown = readMarkdown(filename);
   const sourceRelative = path.relative(root, filename);
   const sourceSlugs = headingSlugs(markdown);
 
-  for (const match of markdown.matchAll(linkPattern)) {
-    if (match[1] === '!') continue;
-    const rawTarget = match[2].startsWith('<')
-      ? match[2].slice(1, -1)
-      : match[2];
+  for (const { target: rawTarget } of inlineLinks(markdown)) {
     if (isExternalTarget(rawTarget)) continue;
 
     const [rawPath, rawFragment] = rawTarget.split('#', 2);
@@ -99,7 +153,7 @@ for (const filename of markdownFiles) {
 
     if (!fragment || !/\.mdx?$/i.test(resolved)) continue;
     const targetMarkdown =
-      resolved === filename ? markdown : readFileSync(resolved, 'utf8');
+      resolved === filename ? markdown : readMarkdown(resolved);
     const targetSlugs =
       resolved === filename ? sourceSlugs : headingSlugs(targetMarkdown);
     assert.equal(
