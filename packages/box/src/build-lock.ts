@@ -1,4 +1,4 @@
-import { mkdir, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BoxError } from './errors.js';
@@ -12,6 +12,7 @@ const RETRY_MS = 50;
 const WINDOWS_EPERM_WAIT_MS = 1_000;
 const WINDOWS_CLEANUP_WAIT_MS = 500;
 const MAX_TIMER_MS = 2_147_483_647;
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 
 export type BuildLockOptions = {
   waitMs?: number;
@@ -67,7 +68,7 @@ export async function withBuildLock<T>(
         epermDeadline = undefined;
         const remaining = deadline - performance.now();
         if (remaining <= 0) throw busyError();
-        await delay(Math.min(retryMs, remaining));
+        await delay(Math.max(1, Math.min(retryMs, remaining)));
         continue;
       }
       if (platform === 'win32' && code === 'EPERM') {
@@ -79,7 +80,7 @@ export async function withBuildLock<T>(
           throw error;
         }
         const remaining = Math.min(deadline, epermDeadline) - now;
-        await delay(Math.min(retryMs, remaining));
+        await delay(Math.max(1, Math.min(retryMs, remaining)));
         continue;
       }
       throw error;
@@ -113,16 +114,24 @@ async function removeBuildLock(
   const deadline = performance.now() + windowsCleanupWaitMs;
   for (;;) {
     try {
+      const info = await lstat(lock);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          'Refusing to remove .build.lock because it is not a directory.'
+        );
+      }
       await rmdir(lock);
       return;
     } catch (error) {
+      if (error instanceof BoxError) throw error;
       const code = errnoCode(error);
       if (platform !== 'win32' || (code !== 'EBUSY' && code !== 'EPERM')) {
         throw error;
       }
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw error;
-      await delay(Math.min(retryMs, remaining));
+      await delay(Math.max(1, Math.min(retryMs, remaining)));
     }
   }
 }
@@ -141,7 +150,13 @@ function checkedDuration(
   min = 0
 ): number {
   if (value === undefined) return fallback;
-  if (!Number.isFinite(value) || value < min || value > MAX_TIMER_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    Object.is(value, -0) ||
+    value < min ||
+    value > MAX_TIMER_MS
+  ) {
     throw new RangeError(
       `${name} must be a finite number between ${min} and ${MAX_TIMER_MS}.`
     );
@@ -150,16 +165,22 @@ function checkedDuration(
 }
 
 function errnoCode(error: unknown): string | undefined {
-  return error && typeof error === 'object'
-    ? (error as NodeJS.ErrnoException).code
-    : undefined;
+  if (!error || typeof error !== 'object') return undefined;
+  try {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function ownOption<K extends keyof BuildLockOptions>(
   options: BuildLockOptions,
   key: K
 ): BuildLockOptions[K] {
-  return Object.prototype.hasOwnProperty.call(options, key)
-    ? options[key]
-    : undefined;
+  try {
+    return HAS_OWN(options, key) ? options[key] : undefined;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'Build lock options could not be read.');
+  }
 }
