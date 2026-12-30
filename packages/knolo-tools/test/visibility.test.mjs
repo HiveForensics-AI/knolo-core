@@ -204,6 +204,40 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
   }
 });
 
+test('verifyDiagnostics isolates failed mounts and preserves caller visibility', async () => {
+  const { root, service, sharedImage } = await mixedAudienceFixture();
+  try {
+    const owner = { agentId: 'owner' };
+    const [shared, other] = await service.verify(undefined, owner);
+    const sharedPath = path.join(root, 'shared.v5');
+    await rm(sharedPath);
+    await assert.rejects(service.verify(undefined, owner), {
+      code: 'IMAGE_UNAVAILABLE',
+    });
+    const missing = {
+      imageId: 'shared-skills',
+      valid: false,
+      code: 'IMAGE_UNAVAILABLE',
+    };
+    assert.deepEqual(await service.verifyDiagnostics(owner), [missing, other]);
+    assert.deepEqual(await service.verifyDiagnostics({ agentId: 'helper' }), [
+      missing,
+    ]);
+    await assert.rejects(service.verifyDiagnostics({ agentId: 'outsider' }), {
+      code: 'ACCESS_DENIED',
+    });
+
+    await writeFile(sharedPath, sharedImage.bytes);
+    await writeFile(path.join(root, 'private-memory.v5'), 'invalid copy');
+    assert.deepEqual(await service.verifyDiagnostics(owner), [
+      shared,
+      { imageId: 'private-memory', valid: false, code: 'IMAGE_INVALID' },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a caller with zero visible mounts fails closed without revealing mount IDs', async () => {
   const { root, service } = await mixedAudienceFixture();
   try {

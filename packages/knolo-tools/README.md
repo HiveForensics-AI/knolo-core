@@ -10,6 +10,13 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+Use `await service.verifyDiagnostics(caller)` to check all visible mounts in
+configuration order, even when an image is missing or invalid. Each success
+is a normal verification row. Failures contain only `imageId`, `valid: false`
+and `code` (`IMAGE_UNAVAILABLE` or `IMAGE_INVALID`). Check `valid` on every
+row. A caller with no visible mounts still gets `ACCESS_DENIED`.
+`verify(undefined, caller)` continues to reject on the first failed check.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
