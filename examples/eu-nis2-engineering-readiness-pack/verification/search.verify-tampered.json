@@ -1,0 +1,11 @@
+{
+  "ok": false,
+  "tamperedByteDigest": {
+    "exitCode": 1,
+    "error": "knolo: Receipt bundle pack byte digest mismatch."
+  },
+  "tamperedStateRoot": {
+    "exitCode": 1,
+    "error": "knolo: Receipt bundle state root mismatch."
+  }
+}
