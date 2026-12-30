@@ -170,6 +170,19 @@ test('V5 EQL boolean and null literals are case-insensitive', () => {
   }
 });
 
+test('V5 EQL normalizes negative-zero metadata literals to zero', () => {
+  const plan = parseKnowledgeQueryV5('FROM chunk WHERE meta.rank = -0');
+  assert.equal(plan.filters[0]?.value, 0);
+  assert.equal(Object.is(plan.filters[0]?.value, -0), false);
+
+  const image = createKnowledgeImageV5({
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('ranked'), meta: { rank: 0 } }],
+  });
+  const zeroResult = queryKnowledgeImageV5(image, 'FROM chunk WHERE meta.rank = 0');
+  const negativeZeroResult = queryKnowledgeImageV5(image, 'FROM chunk WHERE meta.rank = -0');
+  assert.deepEqual(negativeZeroResult, zeroResult);
+});
+
 test('an executable plan object is validated before it runs', () => {
   const image = createKnowledgeImageV5({
     objects: [

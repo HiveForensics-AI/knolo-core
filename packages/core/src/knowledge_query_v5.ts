@@ -392,7 +392,7 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
   if (keyword === 'null') return null;
   if (/^-?\d+$/u.test(token.value)) {
     const value = Number(token.value);
-    if (Number.isSafeInteger(value)) return value;
+    if (Number.isSafeInteger(value)) return Object.is(value, -0) ? 0 : value;
   }
   throw new Error(`Invalid V5 EQL literal: ${token.value}.`);
 }
