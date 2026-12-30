@@ -59,6 +59,9 @@ _ROOT_FIELDS = (
 )
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
+_MAX_META_DEPTH = 64
+_MAX_META_NODES = 10_000
+_MAX_META_BYTES = 4096
 
 
 @dataclass
@@ -136,9 +139,9 @@ def verify_kar_v5(
 ) -> KarVerification:
     try:
         session = _open_session(image, sidecar_json, plan_json_text)
+        actual = _evaluation_from(session, proposition)
     except KarRunError as error:
         return KarVerification(False, error.code, str(error), None)
-    actual = _evaluation_from(session, proposition)
     return _compare_claim(actual, claimed_json, proposition)
 
 
@@ -214,10 +217,14 @@ def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Sess
         mounted = mount_knowledge_image_v5(image)
     except InvalidKnowledgeImageError as error:
         raise KarRunError("KAR_IMAGE_REJECTED", str(error)) from error
+    if not isinstance(sidecar_json, str):
+        raise KarRunError("KAR_SIDECAR_INVALID", "KAR sidecar JSON must be a string.")
     try:
         sidecar = parse_json(sidecar_json)
     except JsonError as error:
         raise KarRunError("KAR_SIDECAR_INVALID", str(error)) from error
+    if not isinstance(plan_json_text, str):
+        raise KarRunError("KAR_PLAN_INVALID", "KAR plan JSON must be a string.")
     try:
         plan_input = parse_json(plan_json_text)
     except JsonError as error:
@@ -229,7 +236,7 @@ def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Sess
             meta = _value_to_json(obj.meta)
         except KarRunError:
             raise
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError, RecursionError) as error:
             raise KarRunError("KAR_IMAGE_REJECTED", str(error)) from error
         rows.append(
             _ObjectRow(
@@ -334,6 +341,10 @@ def _binding_error(
 
 
 def _evaluation_from(session: _Session, proposition: str) -> KarEvaluation:
+    if not isinstance(proposition, str) or _has_lone_surrogate(proposition):
+        raise KarRunError(
+            "KAR_PLAN_INVALID", "KAR proposition must be a valid UTF-8 string."
+        )
     certificate = evaluate_bound(
         BoundInputs(
             image_input=Json.null(),
@@ -415,6 +426,13 @@ def frontiers_from(certificate: KarResult) -> Json:
 
 
 def _compare_claim(actual: KarEvaluation, claimed_json: str, proposition: str) -> KarVerification:
+    if not isinstance(claimed_json, str):
+        return KarVerification(
+            False,
+            "KAR_RESULT_INVALID",
+            "The claimed result is not a KAR certificate.",
+            actual.status,
+        )
     try:
         claimed_value = parse_json(claimed_json)
     except JsonError:
@@ -790,23 +808,100 @@ def _object_source(kind: str, meta: Json) -> str | None:
     return kind
 
 
+def _has_lone_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
 def _value_to_json(value: object) -> Json:
+    return _value_to_json_bounded(value, 0, [_MAX_META_NODES], set())
+
+
+def _value_to_json_bounded(
+    value: object, depth: int, budget: list[int], active: set[int]
+) -> Json:
+    if depth > _MAX_META_DEPTH:
+        raise KarRunError(
+            "KAR_IMAGE_REJECTED", "KAR metadata exceeds maximum nesting depth"
+        )
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise KarRunError(
+            "KAR_IMAGE_REJECTED", "KAR metadata exceeds maximum node count"
+        )
     if value is None:
         return Json.null()
     if isinstance(value, bool):
         return Json.bool(value)
     if isinstance(value, int):
         if value < _I64_MIN or value > _I64_MAX:
-            raise KarRunError("KAR_IMAGE_REJECTED", "KAR metadata integer is out of range")
+            raise KarRunError(
+                "KAR_IMAGE_REJECTED", "KAR metadata integer is out of range"
+            )
         return Json.int(value)
     if isinstance(value, str):
+        if _has_lone_surrogate(value):
+            raise KarRunError(
+                "KAR_IMAGE_REJECTED", "KAR metadata string contains a lone surrogate"
+            )
         return Json.string(value)
     if isinstance(value, bytes):
-        return Json.object([(str(index), Json.int(byte)) for index, byte in enumerate(value)])
+        if len(value) > _MAX_META_BYTES:
+            raise KarRunError(
+                "KAR_IMAGE_REJECTED", "KAR metadata bytes value exceeds size limit"
+            )
+        budget[0] -= len(value)
+        if budget[0] < 0:
+            raise KarRunError(
+                "KAR_IMAGE_REJECTED", "KAR metadata exceeds maximum node count"
+            )
+        return Json.object(
+            [(str(index), Json.int(byte)) for index, byte in enumerate(value)]
+        )
     if isinstance(value, list):
-        return Json.array([_value_to_json(item) for item in value])
+        obj_id = id(value)
+        if obj_id in active:
+            raise KarRunError("KAR_IMAGE_REJECTED", "KAR metadata contains a cycle")
+        active.add(obj_id)
+        try:
+            return Json.array(
+                [
+                    _value_to_json_bounded(item, depth + 1, budget, active)
+                    for item in value
+                ]
+            )
+        finally:
+            active.discard(obj_id)
     if isinstance(value, dict):
-        return Json.object([(str(key), _value_to_json(item)) for key, item in value.items()])
+        obj_id = id(value)
+        if obj_id in active:
+            raise KarRunError("KAR_IMAGE_REJECTED", "KAR metadata contains a cycle")
+        active.add(obj_id)
+        try:
+            pairs: list[tuple[str, Json]] = []
+            seen_keys: set[str] = set()
+            for key, item in value.items():
+                if type(key) is not str:
+                    raise KarRunError(
+                        "KAR_IMAGE_REJECTED",
+                        "KAR metadata object keys must be strings",
+                    )
+                if _has_lone_surrogate(key):
+                    raise KarRunError(
+                        "KAR_IMAGE_REJECTED",
+                        "KAR metadata object key contains a lone surrogate",
+                    )
+                if key in seen_keys:
+                    raise KarRunError(
+                        "KAR_IMAGE_REJECTED",
+                        "KAR metadata contains duplicate object keys",
+                    )
+                seen_keys.add(key)
+                pairs.append(
+                    (key, _value_to_json_bounded(item, depth + 1, budget, active))
+                )
+            return Json.object(pairs)
+        finally:
+            active.discard(obj_id)
     raise KarRunError("KAR_IMAGE_REJECTED", "unsupported KAR metadata value")
 
 
