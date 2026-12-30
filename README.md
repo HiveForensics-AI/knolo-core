@@ -285,6 +285,8 @@ claude mcp add knolo -- npx -y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.jso
 
 `claude mcp list` shows the server. Claude Desktop, Cursor, VS Code, and other
 clients are in the [MCP package guide](packages/mcp/README.md#clients).
+The Glama listing is
+[Knolo on Glama](https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core).
 
 ### Use the V5 kernel directly
 

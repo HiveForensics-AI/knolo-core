@@ -97,6 +97,6 @@ an optional avatar URL:
 | Directory | Listing URL | Version |
 | --- | --- | --- |
 | Smithery | Not listed | |
-| Glama | Not listed | |
+| Glama | https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core | |
 | PulseMCP | Not listed | |
 | mcp.so | Not listed | |

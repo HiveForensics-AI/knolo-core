@@ -121,13 +121,15 @@ note is [Docker](../../docs/integrations/docker.md).
 The Glama catalog check uses the pinned demo in
 [`examples/glama`](../../examples/glama/README.md). Its start command is
 `node examples/glama/start.mjs`. A start with no config still fails closed.
-The demo server does not listen on a port.
+The demo server does not listen on a port. The live listing is
+[Knolo on Glama](https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core).
 
 [Goose](../../docs/integrations/goose.md) launches this server as a stdio
 extension. The draft is
 [`listings/goose/extension.yaml`](listings/goose/extension.yaml). Goose does
-not receive a URL. The server does not listen on a port. Submitting the
-extension is a separate pull request.
+not receive a URL. The server does not listen on a port. Goose no longer
+accepts new third-party directory entries. Publish the server to the
+official MCP Registry.
 
 The [awesome-mcp-servers](listings/awesome-mcp-servers.md) line belongs under
 Knowledge & Memory. It names this package as a local TypeScript server and

@@ -174,7 +174,8 @@ operational guides for Knolo.
   missing config fails closed.
 - [Goose](integrations/goose.md) — a stdio extension draft for Goose. The
   server does not listen on a port. `@knolo/mcp@0.2.7` is the published
-  command Goose launches. The directory pull request is separate.
+  command Goose launches. Goose no longer accepts new third-party directory
+  entries. Publish the server to the official MCP Registry.
 - [Continue](integrations/continue.md) — a stdio block for Continue agent
   mode. The server does not listen on a port. `@knolo/mcp@0.2.7` is the
   published command. Publishing the block to Continue Hub is a separate

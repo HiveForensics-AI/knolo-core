@@ -39,6 +39,7 @@ The server does not download images, write knowledge, or call a model. An unwrit
 
 Continuous integration checks that the draft is a stdio `npx` command for `@knolo/mcp@0.2.7` and that the file has no URL. It does not install the Goose app. The same fixture search the other host jobs run is what this command returns once Goose starts it.
 
-Submitting the extension to the Goose directory is a separate pull request.
+Goose no longer accepts new third-party directory entries. Publish the
+server to the official MCP Registry.
 
 Server configuration is documented in the [`@knolo/mcp` README](../../packages/mcp/README.md).
