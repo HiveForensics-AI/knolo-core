@@ -141,40 +141,1000 @@ type ParsedLexicalIndex = {
   termReferences: Map<number, VqfPhraseReference[]>;
 };
 
-const readerCache = new WeakMap<Uint8Array, LexicalPostingsReader>();
+type NodeUtilTypes = {
+  isNativeError(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isAnyArrayBuffer(value: unknown): boolean;
+  isBoxedPrimitive(value: unknown): boolean;
+  isArgumentsObject(value: unknown): boolean;
+  isGeneratorObject(value: unknown): boolean;
+  isModuleNamespaceObject(value: unknown): boolean;
+  isMapIterator(value: unknown): boolean;
+  isSetIterator(value: unknown): boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (proc && typeof proc.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util') as
+        { types?: NodeUtilTypes } | undefined;
+      if (mod && mod.types && typeof mod.types.isNativeError === 'function') {
+        return mod.types;
+      }
+    }
+  } catch {
+    // non-Node or older Node runtime; fall back to pure ECMAScript probes
+  }
+  return undefined;
+})();
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const REFLECT_APPLY = Reflect.apply;
+const NOOP = (): void => {};
+const WEAK_PROBE: object = {};
+
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTO(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin as (
+  this: unknown,
+  target: number,
+  start: number,
+  end?: number
+) => unknown;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const MAP_ENTRIES = Map.prototype.entries;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+const ARRAY_ITERATOR_PROTO = OBJ_GET_PROTO([][Symbol.iterator]());
+const STRING_ITERATOR_PROTO = OBJ_GET_PROTO(''[Symbol.iterator]());
+const REGEXP_STRING_ITERATOR_PROTO = OBJ_GET_PROTO('a'.matchAll(/a/g));
+const MAP_ITERATOR_PROTO = OBJ_GET_PROTO(new Map().values());
+const SET_ITERATOR_PROTO = OBJ_GET_PROTO(new Set().values());
+
+const WELL_KNOWN_SYMBOLS = new Set<symbol>(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((entry): entry is symbol => typeof entry === 'symbol')
+);
+
+function getProtoGetter(
+  proto: unknown,
+  key: PropertyKey
+): ((this: unknown) => unknown) | undefined {
+  if (!proto || typeof proto !== 'object') return undefined;
+  return Object.getOwnPropertyDescriptor(proto, key)?.get;
+}
+
+type SlotProbe = readonly [
+  (this: unknown, ...args: never[]) => unknown,
+  unknown[],
+];
+
+function makeVerifiedProbe(
+  fn: unknown,
+  args: unknown[],
+  sampleFactory: () => object
+): SlotProbe | undefined {
+  if (typeof fn !== 'function') return undefined;
+  const callable = fn as (this: unknown, ...a: never[]) => unknown;
+  let sampleNull: object;
+  let sampleObj: object;
+  try {
+    sampleNull = Object.setPrototypeOf(sampleFactory(), null);
+    sampleObj = Object.setPrototypeOf(sampleFactory(), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const plainFixtures: object[] = [
+    {},
+    {
+      name: 'x',
+      message: 'y',
+      code: 1,
+      type: 't',
+      locked: false,
+      status: 200,
+      method: 'GET',
+      baseName: 'en',
+      href: 'https://example.com/',
+      aborted: false,
+      size: 1,
+      encoding: 'utf-8',
+      readable: {},
+      next: NOOP,
+    },
+  ];
+  for (const plain of plainFixtures) {
+    let rejected = false;
+    try {
+      REFLECT_APPLY(callable, plain, args);
+    } catch {
+      rejected = true;
+    }
+    if (!rejected) return undefined;
+  }
+  try {
+    REFLECT_APPLY(callable, sampleNull, args);
+    REFLECT_APPLY(callable, sampleObj, args);
+    return [callable, args] as const;
+  } catch {
+    return undefined;
+  }
+}
+
+const INTL_NS =
+  typeof Intl === 'object' && Intl !== null
+    ? (Intl as unknown as Record<string, unknown>)
+    : undefined;
+const INTL_SEGMENTER =
+  typeof INTL_NS?.Segmenter === 'function'
+    ? (INTL_NS.Segmenter as {
+        prototype?: object;
+        new (locale: string): object;
+      })
+    : undefined;
+
+const BUILTIN_PROTOTYPES = new Set<object>(
+  [
+    RegExp.prototype,
+    Date.prototype,
+    Map.prototype,
+    Set.prototype,
+    WeakMap.prototype,
+    WeakSet.prototype,
+    typeof WeakRef === 'function' ? WeakRef.prototype : undefined,
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype
+      : undefined,
+    Promise.prototype,
+    Error.prototype,
+    ArrayBuffer.prototype,
+    typeof SharedArrayBuffer === 'function'
+      ? SharedArrayBuffer.prototype
+      : undefined,
+    DataView.prototype,
+    TYPED_ARRAY_PROTO,
+    ARRAY_ITERATOR_PROTO,
+    STRING_ITERATOR_PROTO,
+    REGEXP_STRING_ITERATOR_PROTO,
+    MAP_ITERATOR_PROTO,
+    SET_ITERATOR_PROTO,
+    typeof URL === 'function' ? URL.prototype : undefined,
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype
+      : undefined,
+    typeof AbortSignal === 'function' ? AbortSignal.prototype : undefined,
+    typeof AbortController === 'function'
+      ? AbortController.prototype
+      : undefined,
+    typeof Blob === 'function' ? Blob.prototype : undefined,
+    typeof TextEncoder === 'function' ? TextEncoder.prototype : undefined,
+    typeof TextDecoder === 'function' ? TextDecoder.prototype : undefined,
+    typeof DOMException === 'function' ? DOMException.prototype : undefined,
+    typeof EventTarget === 'function' ? EventTarget.prototype : undefined,
+    typeof Event === 'function' ? Event.prototype : undefined,
+    typeof ReadableStream === 'function' ? ReadableStream.prototype : undefined,
+    typeof WritableStream === 'function' ? WritableStream.prototype : undefined,
+    typeof TransformStream === 'function'
+      ? TransformStream.prototype
+      : undefined,
+    typeof Headers === 'function' ? Headers.prototype : undefined,
+    typeof FormData === 'function' ? FormData.prototype : undefined,
+    typeof Response === 'function' ? Response.prototype : undefined,
+    typeof Request === 'function' ? Request.prototype : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+      ? Intl.DateTimeFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.NumberFormat === 'function'
+      ? Intl.NumberFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+      ? Intl.Collator.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function'
+      ? Intl.PluralRules.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.RelativeTimeFormat === 'function'
+      ? Intl.RelativeTimeFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.ListFormat === 'function'
+      ? Intl.ListFormat.prototype
+      : undefined,
+    INTL_SEGMENTER ? INTL_SEGMENTER.prototype : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+      ? Intl.DisplayNames.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.Locale === 'function'
+      ? Intl.Locale.prototype
+      : undefined,
+  ].filter((proto): proto is object =>
+    Boolean(proto && typeof proto === 'object')
+  )
+);
+
+const SLOT_PROBES: readonly SlotProbe[] = (() => {
+  const probes: SlotProbe[] = [];
+  const add = (probe: SlotProbe | undefined): void => {
+    if (probe) probes.push(probe);
+  };
+  const addProtoGetters = (
+    ctor: unknown,
+    keys: readonly string[],
+    sampleFactory: () => object
+  ): void => {
+    if (typeof ctor !== 'function') return;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto || typeof proto !== 'object') return;
+    for (const key of keys) {
+      const probe = makeVerifiedProbe(
+        getProtoGetter(proto, key),
+        [],
+        sampleFactory
+      );
+      if (probe) {
+        probes.push(probe);
+        break;
+      }
+    }
+    for (const sym of Object.getOwnPropertySymbols(proto)) {
+      if (Symbol.keyFor(sym) !== undefined || WELL_KNOWN_SYMBOLS.has(sym)) {
+        continue;
+      }
+      const probe = makeVerifiedProbe(
+        getProtoGetter(proto, sym),
+        [],
+        sampleFactory
+      );
+      if (probe) probes.push(probe);
+    }
+  };
+
+  if (typeof WeakRef === 'function') {
+    add(makeVerifiedProbe(WeakRef.prototype.deref, [], () => new WeakRef({})));
+  }
+  if (typeof FinalizationRegistry === 'function') {
+    add(
+      makeVerifiedProbe(
+        FinalizationRegistry.prototype.unregister,
+        [WEAK_PROBE],
+        () => new FinalizationRegistry(NOOP)
+      )
+    );
+  }
+  addProtoGetters(
+    typeof URL === 'function' ? URL : undefined,
+    ['href'],
+    () => new URL('https://example.com')
+  );
+  if (typeof URLSearchParams === 'function') {
+    add(
+      makeVerifiedProbe(
+        URLSearchParams.prototype.has,
+        [''],
+        () => new URLSearchParams('a=1')
+      )
+    );
+  }
+  addProtoGetters(
+    typeof AbortSignal === 'function' ? AbortSignal : undefined,
+    ['aborted'],
+    () => new AbortController().signal
+  );
+  addProtoGetters(
+    typeof AbortController === 'function' ? AbortController : undefined,
+    ['signal'],
+    () => new AbortController()
+  );
+  addProtoGetters(
+    typeof Blob === 'function' ? Blob : undefined,
+    ['size'],
+    () => new Blob(['x'])
+  );
+  addProtoGetters(
+    typeof TextEncoder === 'function' ? TextEncoder : undefined,
+    ['encoding'],
+    () => new TextEncoder()
+  );
+  addProtoGetters(
+    typeof TextDecoder === 'function' ? TextDecoder : undefined,
+    ['encoding'],
+    () => new TextDecoder()
+  );
+  addProtoGetters(
+    typeof DOMException === 'function' ? DOMException : undefined,
+    ['name', 'message', 'code'],
+    () => new DOMException('')
+  );
+  if (typeof EventTarget === 'function') {
+    add(
+      makeVerifiedProbe(
+        EventTarget.prototype.removeEventListener,
+        ['x', NOOP],
+        () => new EventTarget()
+      )
+    );
+    addProtoGetters(EventTarget, [], () => new EventTarget());
+  }
+  addProtoGetters(
+    typeof Event === 'function' ? Event : undefined,
+    ['type'],
+    () => new Event('x')
+  );
+  addProtoGetters(
+    typeof ReadableStream === 'function' ? ReadableStream : undefined,
+    ['locked'],
+    () => new ReadableStream()
+  );
+  addProtoGetters(
+    typeof WritableStream === 'function' ? WritableStream : undefined,
+    ['locked'],
+    () => new WritableStream()
+  );
+  addProtoGetters(
+    typeof TransformStream === 'function' ? TransformStream : undefined,
+    ['readable'],
+    () => new TransformStream()
+  );
+  if (typeof Headers === 'function') {
+    add(makeVerifiedProbe(Headers.prototype.has, ['x'], () => new Headers()));
+    addProtoGetters(Headers, [], () => new Headers());
+  }
+  if (typeof FormData === 'function') {
+    add(makeVerifiedProbe(FormData.prototype.has, ['x'], () => new FormData()));
+    addProtoGetters(FormData, [], () => new FormData());
+  }
+  addProtoGetters(
+    typeof Response === 'function' ? Response : undefined,
+    ['status'],
+    () => new Response('x')
+  );
+  addProtoGetters(
+    typeof Request === 'function' ? Request : undefined,
+    ['method'],
+    () => new Request('https://example.com')
+  );
+  if (typeof Intl !== 'undefined') {
+    if (typeof Intl.DateTimeFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.DateTimeFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.DateTimeFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.NumberFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.NumberFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.NumberFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.Collator === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.Collator.prototype.resolvedOptions,
+          [],
+          () => new Intl.Collator('en')
+        )
+      );
+    }
+    if (typeof Intl.PluralRules === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.PluralRules.prototype.resolvedOptions,
+          [],
+          () => new Intl.PluralRules('en')
+        )
+      );
+    }
+    if (typeof Intl.RelativeTimeFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.RelativeTimeFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.RelativeTimeFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.ListFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.ListFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.ListFormat('en')
+        )
+      );
+    }
+    if (INTL_SEGMENTER && INTL_SEGMENTER.prototype) {
+      add(
+        makeVerifiedProbe(
+          (
+            INTL_SEGMENTER.prototype as {
+              resolvedOptions?: (this: unknown) => unknown;
+            }
+          ).resolvedOptions,
+          [],
+          () => new INTL_SEGMENTER('en')
+        )
+      );
+    }
+    if (typeof Intl.DisplayNames === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.DisplayNames.prototype.resolvedOptions,
+          [],
+          () => new Intl.DisplayNames('en', { type: 'region' })
+        )
+      );
+    }
+    addProtoGetters(
+      typeof Intl.Locale === 'function' ? Intl.Locale : undefined,
+      ['baseName'],
+      () => new Intl.Locale('en')
+    );
+  }
+  add(
+    makeVerifiedProbe(ARRAY_ITERATOR_PROTO?.next, [], () =>
+      [][Symbol.iterator]()
+    )
+  );
+  add(
+    makeVerifiedProbe(STRING_ITERATOR_PROTO?.next, [], () =>
+      ''[Symbol.iterator]()
+    )
+  );
+  add(
+    makeVerifiedProbe(REGEXP_STRING_ITERATOR_PROTO?.next, [], () =>
+      'a'.matchAll(/a/g)
+    )
+  );
+  add(
+    makeVerifiedProbe(MAP_ITERATOR_PROTO?.next, [], () => new Map().values())
+  );
+  add(
+    makeVerifiedProbe(SET_ITERATOR_PROTO?.next, [], () => new Set().values())
+  );
+  return probes;
+})();
+
+const INSTANCE_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  const syms = new Set<symbol>();
+  const sampleFactories: Array<() => object | null> = [
+    () => (typeof DOMException === 'function' ? new DOMException('') : null),
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof Event === 'function' ? new Event('x') : null),
+    () => (typeof Headers === 'function' ? new Headers() : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () => (typeof Response === 'function' ? new Response('x') : null),
+    () =>
+      typeof Request === 'function' ? new Request('https://example.com') : null,
+    () => (typeof ReadableStream === 'function' ? new ReadableStream() : null),
+    () => (typeof WritableStream === 'function' ? new WritableStream() : null),
+    () =>
+      typeof TransformStream === 'function' ? new TransformStream() : null,
+    () =>
+      typeof AbortController === 'function'
+        ? new AbortController().signal
+        : null,
+    () =>
+      typeof AbortController === 'function' ? new AbortController() : null,
+    () => (typeof Blob === 'function' ? new Blob(['x']) : null),
+    () => (typeof TextEncoder === 'function' ? new TextEncoder() : null),
+    () => (typeof TextDecoder === 'function' ? new TextDecoder() : null),
+  ];
+  for (const factory of sampleFactories) {
+    try {
+      const sample = factory();
+      if (!sample || typeof sample !== 'object') continue;
+      for (const sym of Object.getOwnPropertySymbols(sample)) {
+        if (Symbol.keyFor(sym) === undefined && !WELL_KNOWN_SYMBOLS.has(sym)) {
+          syms.add(sym);
+        }
+      }
+    } catch {
+      // ignore unavailable built-in
+    }
+  }
+  return [...syms];
+})();
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, record, [key]);
+}
+
+function ownField(record: object, key: PropertyKey): unknown {
+  return hasOwn(record, key)
+    ? (record as Record<PropertyKey, unknown>)[key]
+    : undefined;
+}
+
+function suppressRejectedPromise(value: object): void {
+  try {
+    const chained = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]) as
+      Promise<unknown> | undefined;
+    if (chained && typeof chained.catch === 'function') {
+      chained.catch(NOOP);
+    }
+  } catch {
+    // not a Promise or hostile constructor
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (BUILTIN_PROTOTYPES.has(value)) return true;
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (hasOwn(value, Symbol.toStringTag)) {
+      suppressRejectedPromise(value);
+      return true;
+    }
+    if (
+      (value as Record<PropertyKey, unknown>)[Symbol.toStringTag] !== undefined
+    ) {
+      suppressRejectedPromise(value);
+      return true;
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      suppressRejectedPromise(value);
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (NODE_UTIL_TYPES) {
+    try {
+      if (NODE_UTIL_TYPES.isPromise(value)) {
+        suppressRejectedPromise(value);
+        return true;
+      }
+      if (
+        NODE_UTIL_TYPES.isNativeError(value) ||
+        NODE_UTIL_TYPES.isDate(value) ||
+        NODE_UTIL_TYPES.isRegExp(value) ||
+        NODE_UTIL_TYPES.isMap(value) ||
+        NODE_UTIL_TYPES.isSet(value) ||
+        NODE_UTIL_TYPES.isWeakMap(value) ||
+        NODE_UTIL_TYPES.isWeakSet(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject(value) ||
+        NODE_UTIL_TYPES.isMapIterator(value) ||
+        NODE_UTIL_TYPES.isSetIterator(value)
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  } else {
+    if (MAP_SIZE) {
+      try {
+        REFLECT_APPLY(MAP_SIZE, value, []);
+        return true;
+      } catch {
+        // not Map
+      }
+    }
+    if (SET_SIZE) {
+      try {
+        REFLECT_APPLY(SET_SIZE, value, []);
+        return true;
+      } catch {
+        // not Set
+      }
+    }
+    try {
+      REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not WeakMap
+    }
+    try {
+      REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not WeakSet
+    }
+    try {
+      const chained = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]) as
+        Promise<unknown> | undefined;
+      if (chained && typeof chained.catch === 'function') {
+        chained.catch(NOOP);
+      }
+      return true;
+    } catch {
+      // not Promise
+    }
+    if (ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not ArrayBuffer
+      }
+    }
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not SharedArrayBuffer
+      }
+    }
+    try {
+      REFLECT_APPLY(SYMBOL_VALUE_OF, value, []);
+      return true;
+    } catch {
+      // not boxed Symbol
+    }
+    if (BIGINT_VALUE_OF) {
+      try {
+        REFLECT_APPLY(BIGINT_VALUE_OF, value, []);
+        return true;
+      } catch {
+        // not boxed BigInt
+      }
+    }
+  }
+  if (INSTANCE_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of INSTANCE_BRAND_SYMBOLS) {
+        if (hasOwn(value, sym)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  for (const [fn, args] of SLOT_PROBES) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) {
+      suppressRejectedPromise(value);
+      return false;
+    }
+    Reflect.ownKeys(value);
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+function snapshotDenseArray(value: unknown, errorMessage: string): unknown[] {
+  let isArr = false;
+  let len = -1;
+  try {
+    isArr = Array.isArray(value);
+    if (isArr) {
+      len = (value as unknown[]).length;
+    }
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (!isArr || !isNonNegativeSafeInt(len)) {
+    throw new Error(errorMessage);
+  }
+  const arr = value as unknown[];
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i += 1) {
+    let curLen: unknown;
+    let present = false;
+    let item: unknown;
+    try {
+      curLen = arr.length;
+      present = hasOwn(arr, i);
+      if (present) item = arr[i];
+    } catch {
+      throw new Error(errorMessage);
+    }
+    if (!Object.is(curLen, len) || !present) {
+      throw new Error(errorMessage);
+    }
+    out.push(item);
+  }
+  let endLen: unknown;
+  try {
+    endLen = arr.length;
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error(errorMessage);
+  }
+  return out;
+}
+
+function snapshotUint8Array(value: unknown, errorMessage: string): Uint8Array {
+  if (!value || typeof value !== 'object') {
+    throw new Error(errorMessage);
+  }
+  try {
+    if (!ArrayBuffer.isView(value)) throw new Error(errorMessage);
+    if (
+      !TYPED_ARRAY_TAG ||
+      REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) !== 'Uint8Array'
+    ) {
+      throw new Error(errorMessage);
+    }
+    if (
+      typeof TYPED_ARRAY_COPY_WITHIN !== 'function' ||
+      typeof TYPED_ARRAY_BUFFER !== 'function' ||
+      typeof TYPED_ARRAY_BYTE_OFFSET !== 'function' ||
+      typeof TYPED_ARRAY_BYTE_LENGTH !== 'function'
+    ) {
+      throw new Error(errorMessage);
+    }
+    // O(1) guard rejecting detached and shrunk OOB resizable ArrayBuffer views
+    REFLECT_APPLY(TYPED_ARRAY_COPY_WITHIN, value, [0, 0, 0]);
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      value,
+      []
+    ) as ArrayBufferLike;
+    const byteOffset = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_OFFSET,
+      value,
+      []
+    ) as number;
+    const byteLength = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_LENGTH,
+      value,
+      []
+    ) as number;
+    new DataView(buffer, byteOffset, byteLength);
+    return Uint8Array.from(new Uint8Array(buffer, byteOffset, byteLength));
+  } catch {
+    throw new Error(errorMessage);
+  }
+}
+
+function snapshotUint32Array(
+  value: unknown,
+  errorMessage: string
+): Uint32Array {
+  if (!value || typeof value !== 'object') {
+    throw new Error(errorMessage);
+  }
+  try {
+    if (!ArrayBuffer.isView(value)) throw new Error(errorMessage);
+    if (
+      !TYPED_ARRAY_TAG ||
+      REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) !== 'Uint32Array'
+    ) {
+      throw new Error(errorMessage);
+    }
+    if (
+      typeof TYPED_ARRAY_COPY_WITHIN !== 'function' ||
+      typeof TYPED_ARRAY_BUFFER !== 'function' ||
+      typeof TYPED_ARRAY_BYTE_OFFSET !== 'function' ||
+      typeof TYPED_ARRAY_BYTE_LENGTH !== 'function'
+    ) {
+      throw new Error(errorMessage);
+    }
+    REFLECT_APPLY(TYPED_ARRAY_COPY_WITHIN, value, [0, 0, 0]);
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      value,
+      []
+    ) as ArrayBufferLike;
+    const byteOffset = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_OFFSET,
+      value,
+      []
+    ) as number;
+    const byteLength = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_LENGTH,
+      value,
+      []
+    ) as number;
+    new DataView(buffer, byteOffset, byteLength);
+    return Uint32Array.from(
+      new Uint32Array(buffer, byteOffset, byteLength / 4)
+    );
+  } catch {
+    throw new Error(errorMessage);
+  }
+}
+
+function snapshotLexiconOptions(
+  options: VqfLexicalIndexOptions | undefined
+): VqfLexicalIndexOptions {
+  if (options === undefined) return {};
+  if (!isPlainRecord(options)) {
+    throw new Error('Expected plain VQF lexical-index options.');
+  }
+  const out: VqfLexicalIndexOptions = {};
+  const pageSize = ownField(options, 'pageSize');
+  if (pageSize !== undefined) {
+    if (typeof pageSize !== 'number' || Object.is(pageSize, -0)) {
+      throw new RangeError('Invalid VQF lexicon page size.');
+    }
+    out.pageSize = pageSize;
+  }
+  const microblockTargetBytes = ownField(options, 'microblockTargetBytes');
+  if (microblockTargetBytes !== undefined) {
+    if (
+      typeof microblockTargetBytes !== 'number' ||
+      Object.is(microblockTargetBytes, -0)
+    ) {
+      throw new RangeError('Invalid VQF microblock target size.');
+    }
+    out.microblockTargetBytes = microblockTargetBytes;
+  }
+  const limits = ownField(options, 'limits');
+  if (limits !== undefined) {
+    out.limits = limits as VqfLexicalIndexLimits;
+  }
+  const profile = ownField(options, 'profile');
+  if (profile !== undefined) {
+    out.profile = profile as VqfCompressionProfile;
+  }
+  const phraseFactoring = ownField(options, 'phraseFactoring');
+  if (phraseFactoring !== undefined) {
+    if (
+      typeof phraseFactoring !== 'boolean' &&
+      !isPlainRecord(phraseFactoring)
+    ) {
+      throw new Error('Expected plain VQF phrase-factoring options.');
+    }
+    out.phraseFactoring = phraseFactoring as
+      boolean | VqfPhraseFactoringOptions;
+  }
+  return out;
+}
+
+type CachedParsedIndex = {
+  snapshot: Uint8Array;
+  parsed: ParsedLexicalIndex;
+};
+
+const readerCache = new WeakMap<Uint8Array, CachedParsedIndex>();
+
+function checkParsedAgainstLimits(
+  snapshotLength: number,
+  parsed: ParsedLexicalIndex,
+  limits: IndexLimits
+): void {
+  if (snapshotLength > limits.maxBytes) {
+    throw new RangeError('VQF input exceeds the byte buffer limit.');
+  }
+  if (parsed.statistics.termCount > limits.maxTerms) {
+    throw new RangeError('VQF lexical index exceeds the term limit.');
+  }
+  if (parsed.statistics.documentPostingCount > limits.maxDocuments) {
+    throw new RangeError('VQF lexical index exceeds the document limit.');
+  }
+  if (parsed.statistics.positionCount > limits.maxPositions) {
+    throw new RangeError('VQF lexical index exceeds the position limit.');
+  }
+  if (parsed.statistics.phraseCount > limits.maxPhrases) {
+    throw new RangeError('VQF lexical index exceeds the phrase limit.');
+  }
+}
 
 function codecLimits(options: VqfLexicalIndexLimits = {}): IndexLimits {
-  const maxTerms = options.maxTerms ?? 1_000_000;
-  const maxDocuments = options.maxDocuments ?? 1_000_000;
-  const maxPositions = options.maxPositions ?? 16_000_000;
-  const maxPhrases = options.maxPhrases ?? 1_000_000;
-  const maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
+  if (!isPlainRecord(options)) {
+    throw new RangeError('Invalid VQF lexical-index limits.');
+  }
+  const rawMaxTerms = ownField(options, 'maxTerms');
+  const rawMaxDocuments = ownField(options, 'maxDocuments');
+  const rawMaxPositions = ownField(options, 'maxPositions');
+  const rawMaxPhrases = ownField(options, 'maxPhrases');
+  const rawMaxBytes = ownField(options, 'maxBytes');
+  const maxTerms = rawMaxTerms === undefined ? 1_000_000 : rawMaxTerms;
+  const maxDocuments =
+    rawMaxDocuments === undefined ? 1_000_000 : rawMaxDocuments;
+  const maxPositions =
+    rawMaxPositions === undefined ? 16_000_000 : rawMaxPositions;
+  const maxPhrases = rawMaxPhrases === undefined ? 1_000_000 : rawMaxPhrases;
+  const maxBytes = rawMaxBytes === undefined ? 512 * 1024 * 1024 : rawMaxBytes;
+  if (!isNonNegativeSafeInt(maxBytes)) {
+    throw new RangeError('Invalid VQF byte buffer limit.');
+  }
   checkBufferLimit(maxBytes);
-  for (const [name, value] of Object.entries({
-    maxTerms,
-    maxDocuments,
-    maxPositions,
-    maxPhrases,
-  })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 16_000_000) {
+  const limitPairs: Array<[string, unknown]> = [
+    ['maxTerms', maxTerms],
+    ['maxDocuments', maxDocuments],
+    ['maxPositions', maxPositions],
+    ['maxPhrases', maxPhrases],
+  ];
+  for (const [name, value] of limitPairs) {
+    if (!isNonNegativeSafeInt(value) || value > 16_000_000) {
       throw new RangeError(`Invalid VQF lexical-index ${name} limit.`);
     }
   }
-  return { maxTerms, maxDocuments, maxPositions, maxBytes, maxPhrases };
+  return {
+    maxTerms: maxTerms as number,
+    maxDocuments: maxDocuments as number,
+    maxPositions: maxPositions as number,
+    maxBytes,
+    maxPhrases: maxPhrases as number,
+  };
 }
 
 function requireTargetBytes(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1 || value > 512 * 1024 * 1024) {
+  if (!isNonNegativeSafeInt(value) || value < 1 || value > 512 * 1024 * 1024) {
     throw new RangeError('Invalid VQF microblock target size.');
   }
   return value;
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return (
-    left.length === right.length &&
-    left.every((byte, index) => byte === right[index])
-  );
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function writeLengthDelimited(writer: VqfByteWriter, bytes: Uint8Array): void {
@@ -193,32 +1153,38 @@ function readLengthDelimited(
 function canonicalDocuments(
   documents: VqfLexicalDocument[]
 ): VqfLexicalDocument[] {
-  if (!Array.isArray(documents)) {
-    throw new Error('Expected VQF posting documents.');
-  }
-  const sorted = documents.map((document) => {
-    if (!document || typeof document !== 'object') {
+  const rawDocs = snapshotDenseArray(
+    documents,
+    'Expected VQF posting documents.'
+  );
+  const sorted: VqfLexicalDocument[] = [];
+  for (const document of rawDocs) {
+    if (!isPlainRecord(document)) {
       throw new Error('Expected VQF posting document.');
     }
-    const blockId = document.blockId;
-    if (!Number.isSafeInteger(blockId) || blockId < 0) {
+    const blockId = ownField(document, 'blockId');
+    if (!isNonNegativeSafeInt(blockId)) {
       throw new RangeError('Invalid VQF posting block id.');
     }
-    if (!Array.isArray(document.positions)) {
-      throw new Error('Expected VQF posting positions.');
-    }
-    const positions = [...document.positions].sort((a, b) => a - b);
-    for (let i = 0; i < positions.length; i++) {
-      const position = positions[i];
-      if (!Number.isSafeInteger(position) || position < 0) {
+    const rawPositions = snapshotDenseArray(
+      ownField(document, 'positions'),
+      'Expected VQF posting positions.'
+    );
+    const positions: number[] = [];
+    for (const position of rawPositions) {
+      if (!isNonNegativeSafeInt(position)) {
         throw new RangeError('Invalid VQF posting position.');
       }
-      if (i > 0 && position <= positions[i - 1]) {
+      positions.push(position);
+    }
+    positions.sort((a, b) => a - b);
+    for (let i = 1; i < positions.length; i++) {
+      if (positions[i] <= positions[i - 1]) {
         throw new Error('VQF posting positions must be strictly increasing.');
       }
     }
-    return { blockId, positions };
-  });
+    sorted.push({ blockId, positions });
+  }
   sorted.sort((a, b) => a.blockId - b.blockId);
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].blockId === sorted[i - 1].blockId) {
@@ -229,32 +1195,40 @@ function canonicalDocuments(
 }
 
 function canonicalizeStreams(streams: VqfLexicalStream[]): VqfLexicalStream[] {
-  if (!Array.isArray(streams)) throw new Error('Expected VQF lexical streams.');
+  const rawStreams = snapshotDenseArray(
+    streams,
+    'Expected VQF lexical streams.'
+  );
   const seenIds = new Set<number>();
   const seenTerms = new Set<string>();
-  return streams.map((stream) => {
-    if (!stream || typeof stream !== 'object') {
+  const out: VqfLexicalStream[] = [];
+  for (const stream of rawStreams) {
+    if (!isPlainRecord(stream)) {
       throw new Error('Expected VQF lexical stream.');
     }
-    const termId = stream.termId;
-    if (!Number.isSafeInteger(termId) || termId < 1) {
+    const termId = ownField(stream, 'termId');
+    if (!isNonNegativeSafeInt(termId) || termId < 1) {
       throw new RangeError('Invalid VQF posting term id.');
     }
     if (seenIds.has(termId)) throw new Error('Duplicate VQF posting term id.');
     seenIds.add(termId);
-    if (typeof stream.term !== 'string') {
+    const term = ownField(stream, 'term');
+    if (typeof term !== 'string') {
       throw new Error('Expected VQF lexicon term.');
     }
-    if (seenTerms.has(stream.term)) {
+    if (seenTerms.has(term)) {
       throw new Error('Duplicate VQF lexicon term.');
     }
-    seenTerms.add(stream.term);
-    return {
+    seenTerms.add(term);
+    out.push({
       termId,
-      term: stream.term,
-      documents: canonicalDocuments(stream.documents),
-    };
-  });
+      term,
+      documents: canonicalDocuments(
+        ownField(stream, 'documents') as VqfLexicalDocument[]
+      ),
+    });
+  }
+  return out;
 }
 
 function writePostingList(
@@ -582,10 +1556,14 @@ function encodeBody(
   options: VqfLexicalIndexOptions,
   limits: IndexLimits
 ): VqfEncodedLexicalIndex {
-  if (streams.length > limits.maxTerms) {
+  const rawStreams = snapshotDenseArray(
+    streams,
+    'Expected VQF lexical streams.'
+  );
+  if (rawStreams.length > limits.maxTerms) {
     throw new RangeError('VQF lexical index exceeds the term limit.');
   }
-  const canonical = canonicalizeStreams(streams);
+  const canonical = canonicalizeStreams(rawStreams as VqfLexicalStream[]);
   const resolved = resolveVqfPhraseOptions(options);
   const unfactored = serializeLexicalIndex(
     canonical,
@@ -624,7 +1602,84 @@ export function encodeVqfLexicalIndex(
   streams: VqfLexicalStream[],
   options: VqfLexicalIndexOptions = {}
 ): VqfEncodedLexicalIndex {
-  return encodeBody(streams, options, codecLimits(options.limits));
+  const safeOptions = snapshotLexiconOptions(options);
+  return encodeBody(streams, safeOptions, codecLimits(safeOptions.limits));
+}
+
+function snapshotLegacyLexicon(
+  lexicon: Map<string, number> | Iterable<readonly [string, number]>
+): { entries: Array<[string, number]>; idToTerm: Map<number, string> } {
+  if (lexicon === null || typeof lexicon !== 'object') {
+    throw new Error('Expected VQF legacy lexicon.');
+  }
+  let rawPairs: Iterable<unknown>;
+  let isNativeMap = false;
+  if (MAP_SIZE) {
+    try {
+      REFLECT_APPLY(MAP_SIZE, lexicon, []);
+      isNativeMap = true;
+    } catch {
+      isNativeMap = false;
+    }
+  }
+  if (isNativeMap) {
+    rawPairs = REFLECT_APPLY(MAP_ENTRIES, lexicon, []) as Iterable<unknown>;
+  } else {
+    rawPairs = lexicon as Iterable<unknown>;
+  }
+  const entries: Array<[string, number]> = [];
+  const seenTerms = new Set<string>();
+  const idToTerm = new Map<number, string>();
+  const rawList: unknown[] = [];
+  let isLexArray = false;
+  if (!isNativeMap) {
+    try {
+      isLexArray = Array.isArray(lexicon);
+    } catch {
+      throw new Error('Expected VQF legacy lexicon.');
+    }
+  }
+  if (isLexArray) {
+    const snappedLex = snapshotDenseArray(
+      lexicon,
+      'Expected VQF legacy lexicon.'
+    );
+    for (const pair of snappedLex) {
+      rawList.push(pair);
+    }
+  } else {
+    try {
+      for (const pair of rawPairs) {
+        rawList.push(pair);
+      }
+    } catch {
+      throw new Error('Expected VQF legacy lexicon.');
+    }
+  }
+  for (const pair of rawList) {
+    const snapped = snapshotDenseArray(pair, 'Expected VQF lexicon entry.');
+    if (snapped.length < 2) {
+      throw new Error('Expected VQF lexicon entry.');
+    }
+    const term = snapped[0];
+    const termId = snapped[1];
+    if (typeof term !== 'string') {
+      throw new Error('Expected VQF lexicon term.');
+    }
+    if (!isNonNegativeSafeInt(termId) || termId < 1) {
+      throw new RangeError('Invalid VQF posting term id.');
+    }
+    if (seenTerms.has(term)) {
+      throw new Error('Duplicate VQF lexicon term.');
+    }
+    if (idToTerm.has(termId)) {
+      throw new Error('Duplicate VQF posting term id.');
+    }
+    seenTerms.add(term);
+    idToTerm.set(termId, term);
+    entries.push([term, termId]);
+  }
+  return { entries, idToTerm };
 }
 
 export function encodeVqfLexicalIndexFromLegacy(
@@ -632,12 +1687,21 @@ export function encodeVqfLexicalIndexFromLegacy(
   postings: Uint32Array,
   options: VqfLexicalIndexOptions & { offsetBlockIds?: boolean } = {}
 ): VqfEncodedLexicalIndex {
-  const entries = lexicon instanceof Map ? lexicon : new Map(lexicon);
-  const idToTerm = new Map(
-    [...entries.entries()].map(([term, termId]) => [termId, term])
+  const safeOptions = snapshotLexiconOptions(options);
+  const rawOffsetBlockIds = ownField(options, 'offsetBlockIds');
+  if (
+    rawOffsetBlockIds !== undefined &&
+    typeof rawOffsetBlockIds !== 'boolean'
+  ) {
+    throw new Error('Expected boolean offsetBlockIds option.');
+  }
+  const snappedPostings = snapshotUint32Array(
+    postings,
+    'Expected V4 lexical postings Uint32Array.'
   );
-  const reader = createLegacyLexicalPostingsReader(postings, {
-    offsetBlockIds: options.offsetBlockIds,
+  const { entries, idToTerm } = snapshotLegacyLexicon(lexicon);
+  const reader = createLegacyLexicalPostingsReader(snappedPostings, {
+    offsetBlockIds: rawOffsetBlockIds,
   });
   const seen = new Set<number>();
   const streams: VqfLexicalStream[] = [];
@@ -660,7 +1724,7 @@ export function encodeVqfLexicalIndexFromLegacy(
     if (seen.has(termId)) continue;
     streams.push({ termId, term, documents: [] });
   }
-  return encodeVqfLexicalIndex(streams, options);
+  return encodeVqfLexicalIndex(streams, safeOptions);
 }
 
 function parseLexicalIndex(
@@ -1094,11 +2158,13 @@ export function decodeVqfLexicalIndex(
   statistics: VqfLexicalIndexStatistics;
   lexicon: VqfEncodedLexiconPages;
 } {
-  if (!(bytes instanceof Uint8Array)) {
-    throw new Error('Expected VQF lexical-index bytes.');
-  }
-  const limits = codecLimits(options.limits);
-  const parsed = parseLexicalIndex(bytes, limits);
+  const safeOptions = snapshotLexiconOptions(options);
+  const limits = codecLimits(safeOptions.limits);
+  const snapshot = snapshotUint8Array(
+    bytes,
+    'Expected VQF lexical-index bytes.'
+  );
+  const parsed = parseLexicalIndex(snapshot, limits);
   const canonical = encodeBody(
     parsed.streams,
     {
@@ -1109,7 +2175,7 @@ export function decodeVqfLexicalIndex(
     },
     limits
   );
-  if (!equalBytes(canonical.bytes, bytes)) {
+  if (!equalBytes(canonical.bytes, snapshot)) {
     throw new Error('Non-canonical VQF lexical-index body.');
   }
   return {
@@ -1124,9 +2190,14 @@ export function lookupVqfLexicalTerm(
   term: string,
   options: VqfLexicalIndexOptions = {}
 ): { termId: number; ordinal: number } | undefined {
-  const decoded = decodeVqfLexicalIndex(bytes, options);
+  if (typeof term !== 'string') {
+    throw new Error('Expected VQF lexicon term.');
+  }
+  const safeOptions = snapshotLexiconOptions(options);
+  const limits = codecLimits(safeOptions.limits);
+  const decoded = decodeVqfLexicalIndex(bytes, safeOptions);
   const ordinal = lookupLexiconTerm(decoded.lexicon, term, {
-    maxBytes: codecLimits(options.limits).maxBytes,
+    maxBytes: limits.maxBytes,
   });
   if (ordinal === undefined) return undefined;
   const stream = decoded.streams.find((entry) => entry.term === term);
@@ -1208,7 +2279,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
   }
 
   termIds(): Iterable<number> {
-    return this.streamOrder;
+    return this.streamOrder.slice();
   }
 
   termOrder(termId: number): number {
@@ -1221,6 +2292,13 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
     termId: number,
     options: LexicalPostingsReadOptions = {}
   ): Iterable<LexicalPosting> {
+    if (!isPlainRecord(options)) {
+      throw new Error('Expected plain VQF posting read options.');
+    }
+    const positionsOpt = ownField(options, 'positions');
+    if (positionsOpt !== undefined && typeof positionsOpt !== 'boolean') {
+      throw new Error('Expected boolean VQF posting positions option.');
+    }
     const term = this.terms.get(termId);
     if (!term) throw new Error('Absent VQF posting term.');
     this.query.postingListsRead++;
@@ -1230,7 +2308,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
         term.ordinal >= block.firstOrdinal && term.ordinal <= block.lastOrdinal
     );
     if (blockIndex >= 0) this.seenMicroblocks.add(blockIndex);
-    const copyPositions = options.positions !== false;
+    const copyPositions = positionsOpt !== false;
     const reader = new VqfByteReader(
       this.postingStream.subarray(term.offset, term.offset + term.length)
     );
@@ -1311,37 +2389,59 @@ export function createVqfLexicalPostingsReader(
   bytes: Uint8Array,
   options: VqfLexicalIndexOptions = {}
 ): LexicalPostingsReader {
-  if (!(bytes instanceof Uint8Array)) {
-    throw new Error('Expected VQF lexical-index bytes.');
-  }
+  const safeOptions = snapshotLexiconOptions(options);
+  const limits = codecLimits(safeOptions.limits);
+  const snapshot = snapshotUint8Array(
+    bytes,
+    'Expected VQF lexical-index bytes.'
+  );
   const cached = readerCache.get(bytes);
-  if (cached) return cached;
-  const parsed = parseLexicalIndex(bytes, codecLimits(options.limits));
+  if (cached) {
+    if (equalBytes(cached.snapshot, snapshot)) {
+      checkParsedAgainstLimits(snapshot.length, cached.parsed, limits);
+      return new VqfLexicalPostingsReader(cached.parsed);
+    }
+    readerCache.delete(bytes);
+  }
+  const parsed = parseLexicalIndex(snapshot, limits);
   const canonical = encodeBody(
     parsed.streams,
     {
       pageSize: parsed.pageSize,
       microblockTargetBytes: parsed.microblockTargetBytes,
-      limits: options.limits,
+      limits,
       phraseFactoring: parsed.phraseParameters ?? false,
     },
-    codecLimits(options.limits)
+    limits
   );
-  if (!equalBytes(canonical.bytes, bytes)) {
+  if (!equalBytes(canonical.bytes, snapshot)) {
     throw new Error('Non-canonical VQF lexical-index body.');
   }
-  const reader = new VqfLexicalPostingsReader(parsed);
-  readerCache.set(bytes, reader);
-  return reader;
+  readerCache.set(bytes, { snapshot, parsed });
+  return new VqfLexicalPostingsReader(parsed);
 }
 
 export function attachVqfLexicalIndex(
   pack: Pack,
   options: VqfLexicalIndexOptions = {}
 ): Pack {
-  const encoded = encodeVqfLexicalIndexFromLegacy(pack.lexicon, pack.postings, {
-    ...options,
-    offsetBlockIds: (pack.meta?.version ?? 1) >= 3,
-  });
+  if (!isPlainRecord(pack)) {
+    throw new Error('Expected plain Pack object.');
+  }
+  const safeOptions = snapshotLexiconOptions(options);
+  const meta = ownField(pack, 'meta');
+  const rawVersion =
+    meta !== undefined && isPlainRecord(meta)
+      ? ownField(meta, 'version')
+      : undefined;
+  const version = typeof rawVersion === 'number' ? rawVersion : 1;
+  const encoded = encodeVqfLexicalIndexFromLegacy(
+    ownField(pack, 'lexicon') as Map<string, number>,
+    ownField(pack, 'postings') as Uint32Array,
+    {
+      ...safeOptions,
+      offsetBlockIds: version >= 3,
+    }
+  );
   return { ...pack, vqfLexicalIndex: encoded.bytes };
 }
