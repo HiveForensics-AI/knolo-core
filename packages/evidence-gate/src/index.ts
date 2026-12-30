@@ -525,7 +525,9 @@ function applicable(
   }
   if (policy.minAuthority !== undefined) {
     const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
-    if (
+    if (typeof authority === 'bigint') {
+      if (authority < policy.minAuthority) return false;
+    } else if (
       typeof authority !== 'number' ||
       !Number.isFinite(authority) ||
       authority < policy.minAuthority
