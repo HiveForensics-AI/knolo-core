@@ -76,7 +76,8 @@ const result = await client.callTool({
   name: 'knolo_search',
   arguments: { query: 'enterprise refunds', imageIds: ['faq', 'handbook'] },
 });
-if (result.isError || !result.structuredContent) throw new Error('Search failed');
+if (result.isError || !result.structuredContent)
+  throw new Error('Search failed');
 await writeFile('search.json', JSON.stringify(result.structuredContent), {
   flag: 'wx',
   mode: 0o600,
