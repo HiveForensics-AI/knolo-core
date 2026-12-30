@@ -620,7 +620,7 @@ test('config mismatch and a missing evidence principal write nothing', async () 
   }
 });
 
-test('verify and cite each read the lockfile cache once', async (t) => {
+test('verify, cite and bibliography each read the cached image once', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith();
@@ -680,10 +680,31 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
-      assert.deepEqual(reads, [1, 1]);
+      const raw = await readFile(path.join(cwd, 'refund.receipt.json'));
+      const other = path.join(cwd, 'other.json');
+      await writeFile(other, Buffer.concat([raw, Buffer.from('\n')]));
+      const bibliography = () =>
+        runReceiptCli(
+          ['bibliography', 'refund.receipt.json', 'other.json', '--pack', ref],
+          { core, cwd, homeDir: home, print: () => {} }
+        );
+      reader.mock.resetCalls();
+      assert.equal((await bibliography()).length, 2);
+      reads.push(
+        reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+      );
+      assert.deepEqual(reads, [1, 1, 1]);
+      const mismatch = JSON.parse(raw);
+      mismatch.pack.reference = 'hiveforensicsai/refund-notes@2.0.0';
+      await writeFile(other, JSON.stringify(mismatch));
+      await assert.rejects(
+        bibliography,
+        /other.json.*reference does not match/
+      );
     } finally {
       reader.mock.restore();
       syncBuiltinESMExports();
@@ -1342,4 +1363,135 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('bibliography checks mixed receipts and identifies exact files without leaking their content', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = await exportQuery(cwd, home);
+  const evidence = evidenceReceipt(image);
+  await writeFile(
+    path.join(cwd, 'audit', evidence.receiptId + '.json'),
+    JSON.stringify(evidence)
+  );
+  await runReceiptCli(
+    [
+      'export',
+      evidence.receiptId,
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+      '--principal',
+      'box:reader',
+      '--redact',
+      '--out',
+      'evidence.json',
+    ],
+    { core, cwd, homeDir: home, print: () => {} }
+  );
+  const first = await readFile(path.join(cwd, 'refund.receipt.json'));
+  const second = await readFile(path.join(cwd, 'evidence.json'));
+  const bom = Buffer.concat([Buffer.from('\uFEFF'), first]);
+  await writeFile(path.join(cwd, 'copy.json'), first);
+  await writeFile(path.join(cwd, 'bom.json'), bom);
+  const args = [
+    cliPath,
+    'receipt',
+    'bibliography',
+    'refund.receipt.json',
+    'evidence.json',
+    'copy.json',
+    'bom.json',
+    '--pack',
+    'skills.v5',
+    '--out',
+    'refs.json',
+  ];
+  const result = spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const entries = JSON.parse(result.stdout);
+  assert.deepEqual(
+    entries.map((e) => e.id),
+    [first, second, bom].map((b) => 'knolo-' + sha256(b))
+  );
+  assert.equal(
+    await readFile(path.join(cwd, 'refs.json'), 'utf8'),
+    result.stdout
+  );
+  assert.equal(entries[0].type, 'dataset');
+  assert.match(entries[0].title, /query receipt/i);
+  assert.match(entries[0].note, /query replayed/i);
+  assert.match(entries[1].note, /tool was not replayed/i);
+  assert.match(entries[1].note, /redacted/i);
+  assert.ok(
+    entries.every(
+      (e) =>
+        e.note.includes(image.stateRoot) && e.note.includes(sha256(image.bytes))
+    )
+  );
+  assert.doesNotMatch(
+    result.stdout,
+    /billing|refund|run-1|SATISFIED|box:reader|hiveforensicsai|qr_|er_/i
+  );
+
+  const again = spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  assert.notEqual(again.status, 0);
+  assert.equal(again.stdout, '');
+  assert.match(again.stderr, /overwrite/i);
+  assert.equal(
+    await readFile(path.join(cwd, 'refs.json'), 'utf8'),
+    result.stdout
+  );
+});
+
+test('bibliography emits no partial entries when a later bundle fails verification', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await exportQuery(cwd, home);
+  const original = await readFile(
+    path.join(cwd, 'refund.receipt.json'),
+    'utf8'
+  );
+  await writeFile(
+    path.join(cwd, 'broken.json'),
+    original.replace('billing', 'billinx')
+  );
+  const lines = [];
+  const run = (...args) =>
+    runReceiptCli(['bibliography', ...args], {
+      cwd,
+      homeDir: home,
+      core,
+      print: (line) => lines.push(line),
+    });
+  await assert.rejects(
+    run(
+      'refund.receipt.json',
+      'broken.json',
+      '--pack',
+      'skills.v5',
+      '--out',
+      'refs.json'
+    ),
+    /broken.json.*digest/i
+  );
+  await assert.rejects(run('--pack', 'skills.v5'), /Usage/);
+  await assert.rejects(run('refund.receipt.json'), /Usage/);
+  await assert.rejects(
+    run('refund.receipt.json', '--pack', 'https://example.com/image'),
+    /registry/
+  );
+  await assert.rejects(
+    run('refund.receipt.json', '--pack', 'skills.v5', '--all'),
+    /--all/
+  );
+  await assert.rejects(
+    run('refund.receipt.json', '--pack', 'skills.v5', '--pack', 'other.v5'),
+    /Duplicate option/
+  );
+  assert.deepEqual(lines, []);
+  await assert.rejects(access(path.join(cwd, 'refs.json')), { code: 'ENOENT' });
 });
