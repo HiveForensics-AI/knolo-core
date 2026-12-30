@@ -2,13 +2,15 @@ import {
   closeSync,
   constants as fsConstants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
+import { types } from 'node:util';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
   mountKnowledgeImageV5,
@@ -31,6 +33,9 @@ import {
 } from './knowledge_query_history_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 
+const MAX_QUERY_STORE_BYTES = 64 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65536;
+
 export class DurableKnowledgeQueryIndexStoreV5 {
   private closed = false;
   private constructor(
@@ -45,6 +50,10 @@ export class DurableKnowledgeQueryIndexStoreV5 {
   ): DurableKnowledgeQueryIndexStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable query index store');
     const image = resolveKnowledgeImage(imageInput);
+    assertStorePathNotDirectoryOrSymlink(
+      filePath,
+      'V5 durable query index store'
+    );
     const lockPath = acquireLock(filePath);
     try {
       const bytes = readRegularFileSync(
@@ -120,6 +129,10 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     initial?: KnowledgeQueryHistoryV1
   ): DurableKnowledgeQueryHistoryStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable query history store');
+    assertStorePathNotDirectoryOrSymlink(
+      filePath,
+      'V5 durable query history store'
+    );
     const lockPath = acquireLock(filePath);
     try {
       const bytes = readRegularFileSync(
@@ -199,11 +212,36 @@ function validateStoreFilePath(filePath: string, label: string): void {
     filePath.endsWith('/') ||
     filePath.endsWith('\\') ||
     filePath === '.' ||
-    filePath === '..'
+    filePath === '..' ||
+    filePath.endsWith('/.') ||
+    filePath.endsWith('\\.') ||
+    filePath.endsWith('/..') ||
+    filePath.endsWith('\\..')
   ) {
     throw new Error(
       `${label} filePath must name a file rather than a directory path.`
     );
+  }
+}
+
+function assertStorePathNotDirectoryOrSymlink(
+  filePath: string,
+  label: string
+): void {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (st.isDirectory()) {
+    throw new Error(
+      `${label} filePath must name a file rather than a directory path: ${filePath}.`
+    );
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`${label} path is not a regular file: ${filePath}.`);
   }
 }
 
@@ -238,112 +276,227 @@ function releaseLockQuietly(lockPath: string): void {
 }
 
 function readRegularFileSync(filePath: string, label: string): Uint8Array {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const lstat = lstatSync(filePath, { bigint: true });
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(`${label} path is not a regular file: ${filePath}.`);
+  }
+  const flags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOFOLLOW ?? 0);
   let fd: number;
   try {
     fd = openSync(filePath, flags);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EISDIR') {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EISDIR') {
       throw new Error(`${label} path is not a regular file: ${filePath}.`);
     }
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new Error(`${label} path is not a regular file: ${filePath}.`);
     }
-    return new Uint8Array(readFileSync(fd));
+    const sameDev =
+      lstat.dev === 0n || stat.dev === 0n || lstat.dev === stat.dev;
+    if (
+      !sameDev ||
+      (lstat.ino !== 0n && stat.ino !== 0n && lstat.ino !== stat.ino)
+    ) {
+      throw new Error(`${label} path changed during open: ${filePath}.`);
+    }
+    if (stat.size > BigInt(MAX_QUERY_STORE_BYTES)) {
+      throw new Error(`${label} exceeds ${MAX_QUERY_STORE_BYTES} bytes.`);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const scratch = new Uint8Array(READ_CHUNK_BYTES);
+    while (true) {
+      const remaining = MAX_QUERY_STORE_BYTES + 1 - total;
+      const toRead = Math.min(remaining, scratch.byteLength);
+      const bytesRead = readSync(fd, scratch, 0, toRead, null);
+      if (bytesRead <= 0) break;
+      total += bytesRead;
+      if (total > MAX_QUERY_STORE_BYTES) {
+        throw new Error(`${label} exceeds ${MAX_QUERY_STORE_BYTES} bytes.`);
+      }
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } finally {
     closeSync(fd);
   }
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const WEAK_PROBE: object = {};
+const DOM_EXCEPTION_GETTER = (() => {
+  if (typeof DOMException !== 'function') return undefined;
+  try {
+    const stripped = Object.setPrototypeOf(new DOMException('probe'), null);
+    const plain = {};
+    const nullObj = Object.create(null);
+    for (const prop of ['name', 'message', 'code']) {
+      const desc = Object.getOwnPropertyDescriptor(
+        DOMException.prototype,
+        prop
+      );
+      if (typeof desc?.get !== 'function') continue;
+      let okStripped = false;
+      try {
+        REFLECT_APPLY(desc.get, stripped, []);
+        okStripped = true;
+      } catch {
+        /* try next */
+      }
+      if (!okStripped) continue;
+      let throwsPlain = false;
+      try {
+        REFLECT_APPLY(desc.get, plain, []);
+      } catch {
+        throwsPlain = true;
+      }
+      let throwsNull = false;
+      try {
+        REFLECT_APPLY(desc.get, nullObj, []);
+      } catch {
+        throwsNull = true;
+      }
+      if (throwsPlain && throwsNull) return desc.get;
+    }
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: ReadonlyArray<symbol> = (() => {
+  if (typeof DOMException !== 'function') return Object.freeze([]);
+  try {
+    return Object.freeze(
+      Object.getOwnPropertySymbols(new DOMException('probe')).filter(
+        (sym) => Symbol.keyFor(sym) === undefined
+      )
+    );
+  } catch {
+    return Object.freeze([]);
+  }
+})();
+
 function hasOwn(obj: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(obj, key);
+  return REFLECT_APPLY(HAS_OWN, obj, [key]);
 }
 
-
-const NOOP = (): void => {};
-const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
-const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-
 function hasExoticBrand(value: object): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
-    if (ERROR_IS_ERROR(value)) return true;
-  } else {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isAsyncFunction(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isExternal(value) ||
+      types.isCryptoKey(value) ||
+      types.isKeyObject(value)
+    ) {
+      return true;
+    }
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (WEAK_REF_DEREF) {
     try {
-      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      /* not URL */
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      /* not URLSearchParams */
+    }
+  }
+  for (let i = 0; i < DOM_EXCEPTION_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [DOM_EXCEPTION_BRAND_SYMBOLS[i]!])) {
+        return true;
+      }
     } catch {
       return true;
     }
   }
-  try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
-  } catch {
-    return true;
-  }
-  if (TYPED_ARRAY_TAG_PROBE) {
+  if (DOM_EXCEPTION_GETTER) {
     try {
-      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
     } catch {
-      // Non-TypedArray throws or returns undefined.
+      /* not DOMException */
     }
-  }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
-  }
-  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
-    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
-  }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
   }
   return false;
 }
@@ -351,8 +504,8 @@ function hasExoticBrand(value: object): boolean {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
-    const proto = Object.getPrototypeOf(value);
+    if (ARRAY_IS_ARRAY(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
     return !hasExoticBrand(value);
   } catch {
@@ -363,8 +516,20 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function resolveKnowledgeImage(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): KnowledgeImageV5 {
-  if (isPlainObject(input) && hasOwn(input, 'bytes')) {
-    return mountKnowledgeImageV5(input.bytes as Uint8Array);
+  if (isPlainObject(input)) {
+    let rawBytes: unknown;
+    let hasBytes = false;
+    try {
+      if (hasOwn(input, 'bytes')) {
+        hasBytes = true;
+        rawBytes = input.bytes;
+      }
+    } catch {
+      throw new Error('Malformed V5 knowledge image input.');
+    }
+    if (hasBytes) {
+      return mountKnowledgeImageV5(rawBytes as Uint8Array);
+    }
   }
   return mountKnowledgeImageV5(input as ArrayBufferLike | Uint8Array);
 }
