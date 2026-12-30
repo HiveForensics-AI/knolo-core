@@ -12,162 +12,519 @@ import { cegNodeId } from './ids.js';
 import { compareText, type CegSourceV1 } from './model.js';
 
 const MAX_PLAN_DEPTH = 32;
+const MAX_LINT_SNAPSHOT_NODES = 500_000;
 
-const OBJECT_PROTO = Object.prototype;
+type NodeUtilTypes = {
+  isAnyArrayBuffer?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isArrayBufferView?: (value: unknown) => boolean;
+  isAsyncFunction?: (value: unknown) => boolean;
+  isBoxedPrimitive?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isDate?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+  isMap?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isNativeError?: (value: unknown) => boolean;
+  isPromise?: (value: unknown) => boolean;
+  isProxy?: (value: unknown) => boolean;
+  isRegExp?: (value: unknown) => boolean;
+  isSet?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isWeakMap?: (value: unknown) => boolean;
+  isWeakSet?: (value: unknown) => boolean;
+};
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (name: string) => { types?: NodeUtilTypes };
+        };
+      }
+    ).process;
+    if (typeof proc?.getBuiltinModule === 'function') {
+      return proc.getBuiltinModule('node:util')?.types;
+    }
+  } catch {
+    // non-Node or restricted runtime
+  }
+  return undefined;
+}
+
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
+const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
-const OBJ_HAS_OWN = OBJECT_PROTO.hasOwnProperty;
-const OBJ_TO_STRING = OBJECT_PROTO.toString;
+const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
 const REFLECT_APPLY = Reflect.apply;
 const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
-const ERROR_CTOR = Error;
-const ERROR_IS_ERROR_CANDIDATE = (
-  Error as { isError?: (value: unknown) => boolean }
-).isError;
-const ERROR_IS_ERROR =
-  typeof ERROR_IS_ERROR_CANDIDATE === 'function'
-    ? ERROR_IS_ERROR_CANDIDATE
-    : undefined;
 const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  Map.prototype,
-  'size'
-)?.get;
-const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  Set.prototype,
-  'size'
-)?.get;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
-const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   RegExp.prototype,
   'source'
 )?.get;
-const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
     ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  SYMBOL_TO_STRING_TAG
+)?.get;
+const DATA_VIEW_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const MAP_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Map().entries())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Set().values())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const ARRAY_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF([][Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const REGEXP_STRING_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(''.matchAll(/a/g))?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const GENERATOR_RETURN = (() => {
+  try {
+    const gen = (function* () {})();
+    return OBJ_GET_PROTOTYPE_OF(gen)?.return as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
-const BUILTIN_PROTOTYPES = new Set<object>([
-  Error.prototype,
-  Map.prototype,
-  Set.prototype,
-  WeakMap.prototype,
-  WeakSet.prototype,
-  Promise.prototype,
-  Date.prototype,
-  RegExp.prototype,
-  ArrayBuffer.prototype,
-  ...(typeof SharedArrayBuffer === 'function'
-    ? [SharedArrayBuffer.prototype]
-    : []),
-  Boolean.prototype,
-  Number.prototype,
-  String.prototype,
-  ...(typeof BigInt === 'function' ? [BigInt.prototype] : []),
-  Symbol.prototype,
-]);
+function getProtoGetter(
+  ctorName: string,
+  prop: string
+): (() => unknown) | undefined {
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return undefined;
+    return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+  } catch {
+    return undefined;
+  }
+}
 
-const INTERNAL_SLOT_PROBES: ReadonlyArray<
-  ((...args: never[]) => unknown) | undefined
-> = [
-  DATE_GET_TIME,
-  MAP_SIZE_GETTER,
-  SET_SIZE_GETTER,
-  REGEXP_SOURCE_GETTER,
-  ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-  SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-  BOOLEAN_VALUE_OF,
-  NUMBER_VALUE_OF,
-  STRING_VALUE_OF,
-  BIGINT_VALUE_OF,
-  SYMBOL_VALUE_OF,
+function getProtoMethod(
+  ctorName: string,
+  prop: string
+): ((...args: unknown[]) => unknown) | undefined {
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: Record<string, unknown> }).prototype;
+    const fn = proto?.[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getIntlProbe(
+  ctorName: string,
+  prop: string,
+  isGetter = false
+): ((...args: unknown[]) => unknown) | undefined {
+  try {
+    const intlObj = (
+      globalThis as unknown as {
+        Intl?: Record<string, { prototype?: Record<string, unknown> }>;
+      }
+    ).Intl;
+    const proto = intlObj?.[ctorName]?.prototype;
+    if (!proto) return undefined;
+    if (isGetter) {
+      return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+    }
+    const fn = proto[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function collectHostBrandSymbols(): ReadonlyArray<symbol> {
+  const syms = new Set<symbol>();
+  const factories: Array<() => unknown> = [
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () => (typeof Response === 'function' ? new Response() : null),
+    () =>
+      typeof Request === 'function' ? new Request('http://localhost') : null,
+  ];
+  for (const make of factories) {
+    try {
+      const inst = make();
+      if (inst && typeof inst === 'object') {
+        for (const sym of Object.getOwnPropertySymbols(inst)) {
+          syms.add(sym);
+        }
+      }
+    } catch {
+      // global unavailable in this runtime
+    }
+  }
+  return [...syms];
+}
+
+function collectProtoSymbolGetters(ctorName: string): ReadonlyArray<Function> {
+  const getters: Function[] = [];
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return getters;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return getters;
+    for (const sym of Object.getOwnPropertySymbols(proto)) {
+      const getter = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, sym)?.get;
+      if (typeof getter !== 'function') continue;
+      let throwsOnPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        throwsOnPlain = true;
+      }
+      if (throwsOnPlain) getters.push(getter);
+    }
+  } catch {
+    // ignore unavailable constructor
+  }
+  return getters;
+}
+
+const HOST_BRAND_SYMBOLS = collectHostBrandSymbols();
+
+const CORE_SLOT_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  ...(BIGINT_VALUE_OF
+    ? ([[BIGINT_VALUE_OF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_SOURCE
+    ? ([[REGEXP_SOURCE, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SHARED_ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[SHARED_ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(DATA_VIEW_BUFFER
+    ? ([[DATA_VIEW_BUFFER, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(MAP_ITERATOR_NEXT
+    ? ([[MAP_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SET_ITERATOR_NEXT
+    ? ([[SET_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(GENERATOR_RETURN
+    ? ([[GENERATOR_RETURN, []]] as Array<[Function, unknown[]]>)
+    : []),
 ];
 
-function hasOwn(record: object, key: PropertyKey): boolean {
-  return REFLECT_APPLY(OBJ_HAS_OWN, record, [key]);
+const EXTRA_HOST_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  ...(WEAK_REF_DEREF
+    ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
+  ...(ARRAY_ITERATOR_NEXT
+    ? ([[ARRAY_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(STRING_ITERATOR_NEXT
+    ? ([[STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_STRING_ITERATOR_NEXT
+    ? ([[REGEXP_STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...([
+    [getProtoGetter('DOMException', 'name'), []],
+    [getProtoGetter('AbortController', 'signal'), []],
+    [getProtoGetter('AbortSignal', 'aborted'), []],
+    [getProtoGetter('URL', 'href'), []],
+    [getProtoGetter('URLSearchParams', 'size'), []],
+    [getProtoMethod('URLSearchParams', 'entries'), []],
+    [
+      getProtoMethod('EventTarget', 'removeEventListener'),
+      ['__knolo_probe__', NOOP],
+    ],
+    [getProtoGetter('Event', 'type'), []],
+    [getProtoMethod('Headers', 'has'), ['x']],
+    ...collectProtoSymbolGetters('Headers').map(
+      (getter) => [getter, []] as [Function, unknown[]]
+    ),
+    [getProtoMethod('FormData', 'has'), ['x']],
+    [getProtoGetter('Response', 'status'), []],
+    [getProtoGetter('Request', 'url'), []],
+    [getProtoGetter('Blob', 'size'), []],
+    [getProtoGetter('TextEncoder', 'encoding'), []],
+    [getProtoGetter('TextDecoder', 'encoding'), []],
+    [getProtoGetter('ReadableStream', 'locked'), []],
+    [getProtoGetter('WritableStream', 'locked'), []],
+    [getProtoGetter('TransformStream', 'readable'), []],
+    [getIntlProbe('DateTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('NumberFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Collator', 'resolvedOptions'), []],
+    [getIntlProbe('PluralRules', 'resolvedOptions'), []],
+    [getIntlProbe('RelativeTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('ListFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Segmenter', 'resolvedOptions'), []],
+    [getIntlProbe('DisplayNames', 'resolvedOptions'), []],
+    [getIntlProbe('Locale', 'baseName', true), []],
+  ].filter(([fn]) => typeof fn === 'function') as Array<[Function, unknown[]]>),
+];
+
+const SLOT_CLEARED_OBJECTS = new WeakSet<object>();
+
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, obj, [key]);
 }
 
-function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function hasBuiltinBrand(value: object): boolean {
-  for (const probe of INTERNAL_SLOT_PROBES) {
-    if (!probe) continue;
-    try {
-      REFLECT_APPLY(probe, value, []);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
+function safeIsArray(value: unknown): value is unknown[] {
   try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  return false;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) return false;
-  try {
-    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
-    const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== null && BUILTIN_PROTOTYPES.has(proto)) return false;
-    if (proto !== OBJECT_PROTO && proto !== null) return false;
-    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [SYMBOL_TO_STRING_TAG])) {
-      return false;
-    }
-    if (
-      (ERROR_IS_ERROR !== undefined &&
-        REFLECT_APPLY(ERROR_IS_ERROR, ERROR_CTOR, [value])) ||
-      value instanceof ERROR_CTOR
-    ) {
-      return false;
-    }
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-      return false;
-    }
-    return !hasBuiltinBrand(value);
+    return ARRAY_IS_ARRAY(value);
   } catch {
     return false;
   }
+}
+
+function safeIsArrayBufferView(value: unknown): boolean {
+  try {
+    return ARRAY_BUFFER_IS_VIEW(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasNodeUtilBrand(value: object): boolean {
+  const types = NODE_UTIL_TYPES;
+  if (!types) return false;
+  try {
+    if (types.isPromise?.(value)) {
+      try {
+        REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      } catch {
+        // ignore hostile species constructor
+      }
+      return true;
+    }
+    return Boolean(
+      types.isNativeError?.(value) ||
+      types.isDate?.(value) ||
+      types.isMap?.(value) ||
+      types.isSet?.(value) ||
+      types.isWeakMap?.(value) ||
+      types.isWeakSet?.(value) ||
+      types.isRegExp?.(value) ||
+      types.isAnyArrayBuffer?.(value) ||
+      types.isArrayBufferView?.(value) ||
+      types.isBoxedPrimitive?.(value) ||
+      types.isArgumentsObject?.(value) ||
+      types.isMapIterator?.(value) ||
+      types.isSetIterator?.(value) ||
+      types.isGeneratorObject?.(value) ||
+      types.isAsyncFunction?.(value) ||
+      types.isExternal?.(value) ||
+      types.isModuleNamespaceObject?.(value) ||
+      types.isKeyObject?.(value) ||
+      types.isCryptoKey?.(value)
+    );
+  } catch {
+    return true;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const sym of HOST_BRAND_SYMBOLS) {
+    if (hasOwn(value, sym)) return true;
+  }
+  if (hasNodeUtilBrand(value)) return true;
+  const errCtor = Error as unknown as { stackTraceLimit?: number };
+  let savedLimit: number | undefined;
+  let canSuppressStack = false;
+  try {
+    const desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(Error, 'stackTraceLimit');
+    if (
+      desc &&
+      !hasOwn(desc, 'get') &&
+      !hasOwn(desc, 'set') &&
+      desc.writable === true
+    ) {
+      savedLimit = errCtor.stackTraceLimit;
+      errCtor.stackTraceLimit = 0;
+      canSuppressStack = true;
+    }
+  } catch {
+    canSuppressStack = false;
+  }
+  try {
+    if (!NODE_UTIL_TYPES) {
+      if (TYPED_ARRAY_TO_STRING_TAG) {
+        try {
+          if (
+            REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined
+          ) {
+            return true;
+          }
+        } catch {
+          // not a TypedArray
+        }
+      }
+      for (const [fn, args] of CORE_SLOT_PROBES) {
+        try {
+          REFLECT_APPLY(fn, value, args);
+          return true;
+        } catch {
+          // not this built-in slot
+        }
+      }
+    }
+    for (const [fn, args] of EXTRA_HOST_PROBES) {
+      try {
+        REFLECT_APPLY(fn, value, args);
+        return true;
+      } catch {
+        // not this host built-in slot
+      }
+    }
+    return false;
+  } finally {
+    if (canSuppressStack) {
+      try {
+        errCtor.stackTraceLimit = savedLimit;
+      } catch {
+        // ignore restore errors
+      }
+    }
+  }
+}
+
+function isPlainObjectCore(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (safeIsArray(value) || safeIsArrayBufferView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasOwn(value, SYMBOL_TO_STRING_TAG)) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (SLOT_CLEARED_OBJECTS.has(value)) return true;
+    if (hasBuiltinBrand(value)) return false;
+    if (
+      NODE_UTIL_TYPES !== undefined &&
+      NODE_UTIL_TYPES.isProxy?.(value) === false
+    ) {
+      SLOT_CLEARED_OBJECTS.add(value);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeArrayLength(length: unknown, max: number): length is number {
+  return (
+    typeof length === 'number' &&
+    Number.isSafeInteger(length) &&
+    length >= 0 &&
+    !Object.is(length, -0) &&
+    length <= max
+  );
+}
+
+function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.enumerable = true;
+  descriptor.writable = true;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isPlainObjectCore(value);
 }
 
 function safeOwnField(
@@ -175,8 +532,14 @@ function safeOwnField(
   key: string
 ): { ok: true; value: unknown } | { ok: false } {
   try {
-    if (!hasOwn(record, key)) return { ok: true, value: undefined };
-    return { ok: true, value: record[key] };
+    const desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+    if (!desc) return { ok: true, value: undefined };
+    if (hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
+      const getter = desc.get;
+      if (typeof getter !== 'function') return { ok: true, value: undefined };
+      return { ok: true, value: REFLECT_APPLY(getter, record, []) };
+    }
+    return { ok: true, value: desc.value };
   } catch {
     return { ok: false };
   }
@@ -191,6 +554,7 @@ function snapshotPlainShallow(
   } catch {
     return null;
   }
+  if (keys.length > MAX_LINT_SNAPSHOT_NODES) return null;
   const out = Object.create(null) as Record<string, unknown>;
   for (const key of keys) {
     let value: unknown;
@@ -204,22 +568,26 @@ function snapshotPlainShallow(
   return out;
 }
 
-function snapshotStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  let len: number;
+function snapshotStringArray(
+  value: unknown,
+  maxLength = MAX_LINT_SNAPSHOT_NODES
+): string[] | null {
+  if (!safeIsArray(value)) return null;
+  let len: unknown;
   try {
     len = value.length;
   } catch {
     return null;
   }
+  if (!isSafeArrayLength(len, maxLength)) return null;
   const out: string[] = [];
   for (let index = 0; index < len; index += 1) {
     let item: unknown;
     try {
-      if (value.length !== len) return null;
+      if (!Object.is(value.length, len)) return null;
       if (!hasOwn(value, String(index))) return null;
       item = value[index];
-      if (value.length !== len) return null;
+      if (!Object.is(value.length, len)) return null;
     } catch {
       return null;
     }
@@ -227,7 +595,7 @@ function snapshotStringArray(value: unknown): string[] | null {
     out.push(item);
   }
   try {
-    return value.length === len ? out : null;
+    return Object.is(value.length, len) ? out : null;
   } catch {
     return null;
   }
@@ -266,22 +634,24 @@ function ownOptionalString(
 function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
   if (!isPlainRecord(catalog)) return null;
   const rawObjectsField = safeOwnField(catalog, 'objects');
-  if (!rawObjectsField.ok || !Array.isArray(rawObjectsField.value)) return null;
+  if (!rawObjectsField.ok || !safeIsArray(rawObjectsField.value)) return null;
   const rawObjects = rawObjectsField.value;
-  let objLen: number;
+  let objLen: unknown;
   try {
     objLen = rawObjects.length;
   } catch {
     return null;
   }
+  if (!isSafeArrayLength(objLen, MAX_LINT_SNAPSHOT_NODES)) return null;
+  let remainingBudget = MAX_LINT_SNAPSHOT_NODES - objLen;
   const objects: EvidenceObject[] = [];
   for (let i = 0; i < objLen; i += 1) {
     let raw: unknown;
     try {
-      if (rawObjects.length !== objLen) return null;
+      if (!Object.is(rawObjects.length, objLen)) return null;
       if (!hasOwn(rawObjects, i)) return null;
       raw = rawObjects[i];
-      if (rawObjects.length !== objLen) return null;
+      if (!Object.is(rawObjects.length, objLen)) return null;
     } catch {
       return null;
     }
@@ -325,6 +695,8 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
       } catch {
         return null;
       }
+      if (metaKeys.length > remainingBudget) return null;
+      remainingBudget -= metaKeys.length;
       for (const k of metaKeys) {
         let v: unknown;
         try {
@@ -346,7 +718,7 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
     });
   }
   try {
-    if (rawObjects.length !== objLen) return null;
+    if (!Object.is(rawObjects.length, objLen)) return null;
   } catch {
     return null;
   }
@@ -402,19 +774,26 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
 function snapshotPlanInput(
   value: unknown,
   active: Set<object>,
-  depth: number
+  depth: number,
+  budget: { count: number } = { count: 0 }
 ): { ok: true; value: unknown } | { ok: false } {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'number' && Object.is(value, -0)) return { ok: false };
     return { ok: true, value };
   }
   if (active.has(value) || depth > MAX_PLAN_DEPTH) return { ok: false };
-  if (Array.isArray(value)) {
+  budget.count += 1;
+  if (budget.count > MAX_LINT_SNAPSHOT_NODES) return { ok: false };
+  if (safeIsArray(value)) {
     active.add(value);
-    let len: number;
+    let len: unknown;
     try {
       len = value.length;
     } catch {
+      active.delete(value);
+      return { ok: false };
+    }
+    if (!isSafeArrayLength(len, MAX_LINT_SNAPSHOT_NODES - budget.count)) {
       active.delete(value);
       return { ok: false };
     }
@@ -423,19 +802,19 @@ function snapshotPlanInput(
       for (let i = 0; i < len; i += 1) {
         let raw: unknown;
         try {
-          if (value.length !== len) return { ok: false };
+          if (!Object.is(value.length, len)) return { ok: false };
           if (!hasOwn(value, i)) return { ok: false };
           raw = value[i];
-          if (value.length !== len) return { ok: false };
+          if (!Object.is(value.length, len)) return { ok: false };
         } catch {
           return { ok: false };
         }
-        const child = snapshotPlanInput(raw, active, depth + 1);
+        const child = snapshotPlanInput(raw, active, depth + 1, budget);
         if (!child.ok) return child;
         copy.push(child.value);
       }
       try {
-        if (value.length !== len) return { ok: false };
+        if (!Object.is(value.length, len)) return { ok: false };
       } catch {
         return { ok: false };
       }
@@ -454,6 +833,9 @@ function snapshotPlanInput(
     } catch {
       return { ok: false };
     }
+    if (keys.length > MAX_LINT_SNAPSHOT_NODES - budget.count) {
+      return { ok: false };
+    }
     for (const key of keys) {
       let raw: unknown;
       try {
@@ -461,7 +843,7 @@ function snapshotPlanInput(
       } catch {
         return { ok: false };
       }
-      const child = snapshotPlanInput(raw, active, depth + 1);
+      const child = snapshotPlanInput(raw, active, depth + 1, budget);
       if (!child.ok) return child;
       defineOwn(copy, key, child.value);
     }
@@ -498,9 +880,9 @@ export function lintCegSource(
     !rawEvidenceField.ok ||
     !isPlainRecord(rawEvidenceField.value) ||
     !rawRelationsField.ok ||
-    !Array.isArray(rawRelationsField.value) ||
+    !safeIsArray(rawRelationsField.value) ||
     !rawBindingsField.ok ||
-    !Array.isArray(rawBindingsField.value)
+    !safeIsArray(rawBindingsField.value)
   ) {
     return [
       diagnostic(
@@ -528,6 +910,19 @@ export function lintCegSource(
         'CEG_SOURCE_INVALID',
         '',
         'CEG Source is not a ceg-source-1 object.'
+      ),
+    ];
+  }
+  if (
+    conceptKeys.length > MAX_LINT_SNAPSHOT_NODES ||
+    evidenceKeys.length > MAX_LINT_SNAPSHOT_NODES
+  ) {
+    return [
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        '',
+        'CEG Source exceeds maximum allowed key count.'
       ),
     ];
   }
@@ -596,7 +991,7 @@ export function lintCegSource(
 
   const relationKey = new Set<string>();
   const validRelations: CegSourceV1['relations'] = [];
-  let relLen: number;
+  let relLen: unknown;
   try {
     relLen = rawRelations.length;
   } catch {
@@ -609,11 +1004,21 @@ export function lintCegSource(
       ),
     ];
   }
+  if (!isSafeArrayLength(relLen, MAX_LINT_SNAPSHOT_NODES)) {
+    return [
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        'relations',
+        'Relations array length is invalid.'
+      ),
+    ];
+  }
   for (let index = 0; index < relLen; index += 1) {
     const path = `relations[${index}]`;
     let relation: unknown;
     try {
-      if (rawRelations.length !== relLen) {
+      if (!Object.is(rawRelations.length, relLen)) {
         diagnostics.push(
           diagnostic(
             'error',
@@ -627,7 +1032,7 @@ export function lintCegSource(
       relation = hasOwn(rawRelations, String(index))
         ? rawRelations[index]
         : undefined;
-      if (rawRelations.length !== relLen) {
+      if (!Object.is(rawRelations.length, relLen)) {
         diagnostics.push(
           diagnostic(
             'error',
@@ -724,11 +1129,32 @@ export function lintCegSource(
     }
     relationKey.add(key);
   }
+  try {
+    if (!Object.is(rawRelations.length, relLen)) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'relations',
+          'Relations array length changed during lint.'
+        )
+      );
+    }
+  } catch {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        'relations',
+        'Relations array length changed during lint.'
+      )
+    );
+  }
 
   const bindingKey = new Set<string>();
   const evidenceConcepts = new Map<string, Set<string>>();
   const validBindings: CegSourceV1['bindings'] = [];
-  let bindLen: number;
+  let bindLen: unknown;
   try {
     bindLen = rawBindings.length;
   } catch {
@@ -741,11 +1167,21 @@ export function lintCegSource(
       ),
     ];
   }
+  if (!isSafeArrayLength(bindLen, MAX_LINT_SNAPSHOT_NODES)) {
+    return [
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        'bindings',
+        'Bindings array length is invalid.'
+      ),
+    ];
+  }
   for (let index = 0; index < bindLen; index += 1) {
     const path = `bindings[${index}]`;
     let binding: unknown;
     try {
-      if (rawBindings.length !== bindLen) {
+      if (!Object.is(rawBindings.length, bindLen)) {
         diagnostics.push(
           diagnostic(
             'error',
@@ -759,7 +1195,7 @@ export function lintCegSource(
       binding = hasOwn(rawBindings, String(index))
         ? rawBindings[index]
         : undefined;
-      if (rawBindings.length !== bindLen) {
+      if (!Object.is(rawBindings.length, bindLen)) {
         diagnostics.push(
           diagnostic(
             'error',
@@ -908,6 +1344,27 @@ export function lintCegSource(
     used.add(typedBinding.concept);
     evidenceConcepts.set(typedBinding.evidence, used);
   }
+  try {
+    if (!Object.is(rawBindings.length, bindLen)) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'bindings',
+          'Bindings array length changed during lint.'
+        )
+      );
+    }
+  } catch {
+    diagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        'bindings',
+        'Bindings array length changed during lint.'
+      )
+    );
+  }
 
   const bound = new Set(validBindings.map((binding) => binding.concept));
   const incident = new Set<string>();
@@ -953,7 +1410,7 @@ export function lintCegSource(
     );
   } else if (rawRequirementsField.value !== undefined) {
     const rawRequirements = rawRequirementsField.value;
-    if (!Array.isArray(rawRequirements)) {
+    if (!safeIsArray(rawRequirements)) {
       diagnostics.push(
         diagnostic(
           'error',
@@ -964,65 +1421,89 @@ export function lintCegSource(
       );
     } else {
       try {
-        const reqLen = rawRequirements.length;
-        for (let index = 0; index < reqLen; index += 1) {
-          if (rawRequirements.length !== reqLen) {
+        const reqLen: unknown = rawRequirements.length;
+        if (!isSafeArrayLength(reqLen, MAX_LINT_SNAPSHOT_NODES)) {
+          diagnostics.push(
+            diagnostic(
+              'error',
+              'CEG_SOURCE_INVALID',
+              'requirements',
+              'Source requirements must be an array of strings.'
+            )
+          );
+        } else {
+          let mutated = false;
+          for (let index = 0; index < reqLen; index += 1) {
+            if (!Object.is(rawRequirements.length, reqLen)) {
+              mutated = true;
+              diagnostics.push(
+                diagnostic(
+                  'error',
+                  'CEG_SOURCE_INVALID',
+                  'requirements',
+                  'Source requirements length changed during lint.'
+                )
+              );
+              break;
+            }
+            let name: unknown;
+            try {
+              name = hasOwn(rawRequirements, String(index))
+                ? rawRequirements[index]
+                : undefined;
+            } catch {
+              diagnostics.push(
+                diagnostic(
+                  'error',
+                  'CEG_SOURCE_INVALID',
+                  `requirements[${index}]`,
+                  'Requirement name must be a string.'
+                )
+              );
+              continue;
+            }
+            if (!Object.is(rawRequirements.length, reqLen)) {
+              mutated = true;
+              diagnostics.push(
+                diagnostic(
+                  'error',
+                  'CEG_SOURCE_INVALID',
+                  'requirements',
+                  'Source requirements length changed during lint.'
+                )
+              );
+              break;
+            }
+            if (typeof name !== 'string') {
+              diagnostics.push(
+                diagnostic(
+                  'error',
+                  'CEG_SOURCE_INVALID',
+                  `requirements[${index}]`,
+                  'Requirement name must be a string.'
+                )
+              );
+              continue;
+            }
+            validRequirements.push(name);
+            if (!usedRequirements.has(name)) {
+              diagnostics.push(
+                diagnostic(
+                  'warning',
+                  'CEG_UNUSED_REQUIREMENT',
+                  `requirements`,
+                  `Requirement "${name}" is never bound.`
+                )
+              );
+            }
+          }
+          if (!mutated && !Object.is(rawRequirements.length, reqLen)) {
             diagnostics.push(
               diagnostic(
                 'error',
                 'CEG_SOURCE_INVALID',
                 'requirements',
                 'Source requirements length changed during lint.'
-              )
-            );
-            break;
-          }
-          let name: unknown;
-          try {
-            name = hasOwn(rawRequirements, String(index))
-              ? rawRequirements[index]
-              : undefined;
-          } catch {
-            diagnostics.push(
-              diagnostic(
-                'error',
-                'CEG_SOURCE_INVALID',
-                `requirements[${index}]`,
-                'Requirement name must be a string.'
-              )
-            );
-            continue;
-          }
-          if (rawRequirements.length !== reqLen) {
-            diagnostics.push(
-              diagnostic(
-                'error',
-                'CEG_SOURCE_INVALID',
-                'requirements',
-                'Source requirements length changed during lint.'
-              )
-            );
-            break;
-          }
-          if (typeof name !== 'string') {
-            diagnostics.push(
-              diagnostic(
-                'error',
-                'CEG_SOURCE_INVALID',
-                `requirements[${index}]`,
-                'Requirement name must be a string.'
-              )
-            );
-            continue;
-          }
-          validRequirements.push(name);
-          if (!usedRequirements.has(name)) {
-            diagnostics.push(
-              diagnostic(
-                'warning',
-                'CEG_UNUSED_REQUIREMENT',
-                `requirements`,
-                `Requirement "${name}" is never bound.`
               )
             );
           }
@@ -1324,9 +1805,16 @@ export function conceptNodeIds(source: CegSourceV1): Record<string, string> {
   } catch {
     return ids;
   }
+  if (keys.length > MAX_LINT_SNAPSHOT_NODES) return ids;
   for (const name of keys.sort(compareText)) {
     if (name.length === 0) continue;
-    defineOwn(ids, name, cegNodeId(name));
+    let nodeId: string;
+    try {
+      nodeId = cegNodeId(name);
+    } catch {
+      continue;
+    }
+    defineOwn(ids, name, nodeId);
   }
   return ids;
 }
