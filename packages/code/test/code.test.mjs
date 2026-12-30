@@ -500,6 +500,43 @@ test('constructor and method overloads stay in their class and scope', async () 
   assert.equal(calls[1].text, lines.slice(3, 5).join('\r\n').trim());
 });
 
+test('overloads compare property keys before display-name sanitization', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Stream {',
+    "  'read'(x: string): number;",
+    '  read(x: number): number;',
+    "  ['read'](x: string | number) { return Number(x); }",
+    '  write\\u0042yte(x: number): void;',
+    '  writeByte(x: number) {}',
+    '}',
+    // Incomplete edits can leave a different method next to a signature.
+    // Both keys below have the same display name in the scanned image.
+    'class Editing {',
+    "  'a-b'(x: string): void;",
+    "  'a b'(x: string) {}",
+    '  #work(x: number): void;',
+    '  work(x: number) {}',
+    '}',
+  ];
+  await writeFile(path.join(dir, 'stream.ts'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const methods = chunks.filter((c) => c.kind === 'method');
+  assert.deepEqual(
+    methods.map((c) => [c.start, c.end]),
+    [
+      [2, 4],
+      [5, 6],
+      [9, 9],
+      [10, 10],
+      [11, 11],
+      [12, 12],
+    ]
+  );
+  assert.equal(methods[0].name, 'read');
+  assert.equal(methods[0].text, lines.slice(1, 4).join('\n').trim());
+});
+
 test('large gaps between overloads leave short implementations expandable', async () => {
   const dir = await mkdirTemp();
   const body = 'function load(n: number) { return n; }';
@@ -555,6 +592,39 @@ test('a crowded overload query keeps the exact callable and its receipt', async 
     JSON.stringify(await code.codeImageQuery(input)),
     JSON.stringify(result)
   );
+});
+
+test('an oversized first hit cannot hide a later overload or its receipt', async () => {
+  const dir = await mkdirTemp();
+  const big = 'function read() {\n// ' + 'read plankton '.repeat(1500) + '\n}';
+  const api = [
+    'export function read(x: "plankton"): number;',
+    'export function read(x: string) { return x.length; }',
+  ].join('\n');
+  await writeFile(path.join(dir, 'a.ts'), big);
+  await writeFile(path.join(dir, 'b.ts'), api);
+  await code.buildCodeImage(dir);
+  for (const query of ['read', 'plankton']) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query,
+      type: 'function',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.truncated, true);
+    assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+    assert.deepEqual(
+      result.chunks.map((c) => c.path),
+      ['a.ts', 'b.ts']
+    );
+    assert.deepEqual(
+      result.chunks.map((c) => c.text),
+      ['', api]
+    );
+    assert.equal(result.tokenEstimate, code.estimateTokens(api));
+    assert.equal(result.receipt.verified, true);
+    assert.equal(result.receipt.hits.length, 2);
+  }
 });
 
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
