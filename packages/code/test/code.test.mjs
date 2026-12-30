@@ -55,6 +55,60 @@ async function mkdirTemp() {
   return dir;
 }
 
+test('concurrent builds publish each workspace image and its pin together', async (t) => {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const dir = await mkdirTemp();
+  const output = path.join(dir, '.knolo');
+  const source = path.join(dir, 'sample.ts');
+  await writeFile(source, 'export const revision = 1;\n');
+
+  // Let the two scans see different revisions, then release both writers
+  // in the same turn. Observe the real writes without relying on a timer.
+  let scanned, release;
+  const ready = new Promise((resolve) => (scanned = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  const writes = [];
+  const { mkdir: make, writeFile: write } = fs;
+  let builds = 0;
+  t.mock.method(fs, 'mkdir', async (folder, ...args) => {
+    const result = await make(folder, ...args);
+    if (folder === output) {
+      if (++builds === 1) scanned();
+      else release();
+      await gate;
+    }
+    return result;
+  });
+  t.mock.method(fs, 'writeFile', (file, ...args) => {
+    if (path.dirname(file) === output) {
+      writes.push(
+        path.basename(file).startsWith(code.PACK_NAME + '.') ? 'image' : 'pin'
+      );
+    }
+    return write(file, ...args);
+  });
+  try {
+    syncBuiltinESMExports();
+    const a = code.buildCodeImage(dir);
+    await Promise.race([ready, a]);
+    await writeFile(source, 'export const revision = 2;\n');
+    const b = code.buildCodeImage(dir).finally(release);
+    // Wait for both writers before restoring the mocks, even on failure.
+    await Promise.allSettled([a, b]);
+    assert.deepEqual(writes, ['image', 'pin', 'image', 'pin']);
+    const [first, second] = await Promise.all([a, b]);
+    assert.notEqual(first.fileSha256, second.fileSha256);
+    const { pin } = await code.loadCodeImage(dir);
+    assert.ok([first.fileSha256, second.fileSha256].includes(pin.fileSha256));
+  } finally {
+    release();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('sample structure is under 30 percent of the route file', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
