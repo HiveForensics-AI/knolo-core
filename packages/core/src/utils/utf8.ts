@@ -9,6 +9,9 @@ export type TextDecoderLike = { decode: (u8: Uint8Array) => string };
 export type TextEncoderLike = { encode: (s: string) => Uint8Array };
 
 const REPLACEMENT = '\uFFFD';
+const REFLECT_APPLY = Reflect.apply;
+const UINT8_SET = Uint8Array.prototype.set;
+const STRING_CHAR_CODE_AT = String.prototype.charCodeAt;
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
@@ -41,18 +44,26 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get as ((this: unknown) => number) | undefined;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer === 'function'
-    ? (Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get as ((this: unknown) => number) | undefined)
+    ? (Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get as ((this: unknown) => number) | undefined)
     : undefined;
 
 function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   if (!sharedArrayBufferByteLengthGetter) return false;
   try {
-    sharedArrayBufferByteLengthGetter.call(value);
+    REFLECT_APPLY(sharedArrayBufferByteLengthGetter, value, []);
     return true;
   } catch {
     return false;
   }
+}
+
+function copyBytes(view: Uint8Array): Uint8Array {
+  const out = new Uint8Array(view.byteLength);
+  REFLECT_APPLY(UINT8_SET, out, [view]);
+  return out;
 }
 
 function readViewBytes(
@@ -64,18 +75,18 @@ function readViewBytes(
   if (!bufferGetter || !byteOffsetGetter || !byteLengthGetter) return undefined;
   let buffer: ArrayBufferLike;
   try {
-    buffer = bufferGetter.call(input);
+    buffer = REFLECT_APPLY(bufferGetter, input, []);
   } catch {
     return undefined;
   }
   try {
-    const byteOffset = byteOffsetGetter.call(input);
-    const byteLength = byteLengthGetter.call(input);
+    const byteOffset = REFLECT_APPLY(byteOffsetGetter, input, []);
+    const byteLength = REFLECT_APPLY(byteLengthGetter, input, []);
     if (byteLength === 0) return new Uint8Array(0);
     const view = new Uint8Array(buffer, byteOffset, byteLength);
-    return isSharedArrayBuffer(buffer) ? view.slice() : view;
+    return isSharedArrayBuffer(buffer) ? copyBytes(view) : view;
   } catch {
-    // A view backed by a detached ArrayBuffer decodes as empty in TextDecoder.
+    // A view backed by a detached or shrunk OOB ArrayBuffer decodes as empty in TextDecoder.
     return new Uint8Array(0);
   }
 }
@@ -98,7 +109,7 @@ function toUtf8ByteView(input: unknown): Uint8Array {
   if (fromView) return fromView;
   if (arrayBufferByteLengthGetter) {
     try {
-      const byteLength = arrayBufferByteLengthGetter.call(input);
+      const byteLength = REFLECT_APPLY(arrayBufferByteLengthGetter, input, []);
       return byteLength === 0
         ? new Uint8Array(0)
         : new Uint8Array(input as ArrayBuffer, 0, byteLength);
@@ -108,10 +119,14 @@ function toUtf8ByteView(input: unknown): Uint8Array {
   }
   if (sharedArrayBufferByteLengthGetter) {
     try {
-      const byteLength = sharedArrayBufferByteLengthGetter.call(input);
+      const byteLength = REFLECT_APPLY(
+        sharedArrayBufferByteLengthGetter,
+        input,
+        []
+      );
       return byteLength === 0
         ? new Uint8Array(0)
-        : new Uint8Array(input as SharedArrayBuffer, 0, byteLength).slice();
+        : copyBytes(new Uint8Array(input as SharedArrayBuffer, 0, byteLength));
     } catch {
       // Not a SharedArrayBuffer instance.
     }
@@ -124,7 +139,10 @@ function toUtf8ByteView(input: unknown): Uint8Array {
 function fromCodePoint(cp: number): string {
   if (cp < 0x10000) return String.fromCharCode(cp);
   const offset = cp - 0x10000;
-  return String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+  return String.fromCharCode(
+    0xd800 + (offset >> 10),
+    0xdc00 + (offset & 0x3ff)
+  );
 }
 
 export function getTextDecoder(): TextDecoderLike {
@@ -196,13 +214,18 @@ export function getTextEncoder(): TextEncoderLike {
     return te;
   } catch {
     return {
-      encode: (s: string) => {
-        const str = s === undefined ? '' : String(s);
+      encode: (s?: string) => {
+        // Template literal matches WHATWG USVString ToString coercion:
+        // undefined -> "", objects invoke toString, and Symbol throws TypeError.
+        const str = s === undefined ? '' : `${s}`;
         const out: number[] = [];
         for (let i = 0; i < str.length; i++) {
-          let cp = str.charCodeAt(i);
+          let cp = REFLECT_APPLY(STRING_CHAR_CODE_AT, str, [i]);
           if (cp >= 0xd800 && cp <= 0xdfff) {
-            const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+            const next =
+              i + 1 < str.length
+                ? REFLECT_APPLY(STRING_CHAR_CODE_AT, str, [i + 1])
+                : 0;
             if (cp <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
               cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
               i++;
@@ -214,7 +237,11 @@ export function getTextEncoder(): TextEncoderLike {
           if (cp < 0x80) out.push(cp);
           else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
           else if (cp < 0x10000)
-            out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+            out.push(
+              0xe0 | (cp >> 12),
+              0x80 | ((cp >> 6) & 0x3f),
+              0x80 | (cp & 0x3f)
+            );
           else
             out.push(
               0xf0 | (cp >> 18),
