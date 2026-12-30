@@ -888,7 +888,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  { imageId = 'skills', runId = `run-${receiptId.slice(-4)}` } = {}
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -903,12 +904,12 @@ function queryReceiptWithId(
     version: 'openclaw-knolo-query-v1',
     receiptId,
     createdAt: '2026-12-01T00:00:00.000Z',
-    imageId: 'skills',
+    imageId,
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
-    caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
+    caller: { agentId: 'mcp', runId },
     query: expression,
-    match: 'all',
+    match: hit ? 'all' : 'none',
     hitCount: authorization.allowedHits.length,
     durationMs: 4,
     queryResult,
@@ -923,6 +924,214 @@ function queryReceiptWithId(
     ),
   };
 }
+
+async function savedSearch(t) {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const auditDir = path.join(cwd, 'private-audit');
+  await mkdir(auditDir);
+  const json = (file, value) =>
+    writeFile(path.join(cwd, file), JSON.stringify(value));
+  const config = { auditDir, mounts: [] };
+  const search = { version: 1, receipts: [], hits: [] };
+  await json('policy.json', policy);
+  for (const [id, text, digit] of [
+    ['faq', 'returns only', 'b'],
+    ['manual', 'billing address', 'a'],
+  ]) {
+    const image = imageWith(text);
+    const receiptId = `qr_${digit.repeat(24)}`;
+    const record = queryReceiptWithId(image, receiptId, undefined, {
+      imageId: id,
+      runId: 'one-search',
+    });
+    const { stateRoot, planRoot, resultRoot } = record.queryResult;
+    const ref = {
+      receiptId,
+      imageId: id,
+      stateRoot,
+      planRoot,
+      resultRoot,
+      match: record.match,
+    };
+    config.mounts.push({
+      id,
+      path: path.join(cwd, `${id}.v5`),
+      policyPath: path.join(cwd, 'policy.json'),
+      principal: 'box:reader',
+      agents: ['mcp'],
+      sha256: record.byteSha256,
+      stateRoot,
+    });
+    await writeFile(path.join(cwd, `${id}.v5`), image.bytes);
+    await json(`private-audit/${receiptId}.json`, record);
+    search.receipts.push(ref);
+    for (const span of record.returned) {
+      search.hits.push({ ...ref, ...span, kind: 'chunk', excerpt: 'billing' });
+    }
+  }
+  await json('config.json', config);
+  await json('search.json', search);
+  const args = [
+    'export',
+    '--from-search',
+    'search.json',
+    '--config',
+    'config.json',
+    '--out',
+    'share',
+  ];
+  const run = (...extra) =>
+    runReceiptCli([...args, ...extra], {
+      core,
+      cwd,
+      homeDir: home,
+      print: () => {},
+    });
+  return { cwd, args, run, search, config, json };
+}
+
+test('export --from-search shares the matching and zero-hit receipts, not the rest of the audit log', async (t) => {
+  const { cwd, args, search, config, json } = await savedSearch(t);
+  // A different search of the very same mount must stay private.
+  const other = queryReceiptWithId(
+    imageWith('billing address'),
+    `qr_${'c'.repeat(24)}`,
+    'FROM chunk SEARCH "address" LIMIT 5',
+    { imageId: 'manual' }
+  );
+  await json(`private-audit/${other.receiptId}.json`, other);
+  await writeFile(path.join(config.auditDir, 'qr_unrelated.json'), '{');
+  const result = spawnSync(
+    process.execPath,
+    [cliPath, 'receipt', ...args, '--redact'],
+    {
+      cwd,
+      encoding: 'utf8',
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.exportedCount, 2);
+  assert.deepEqual(
+    report.entries.map((e) => e.match),
+    ['none', 'all']
+  );
+  assert.deepEqual(
+    report.entries.map((e) => e.imageId),
+    ['faq', 'manual']
+  );
+  assert.deepEqual(
+    report.entries.map((e) => e.hitCount),
+    [0, 1]
+  );
+  assert.deepEqual(
+    (await readdir(path.join(cwd, 'share'))).sort(),
+    search.receipts.map((r) => `${r.receiptId}.receipt.json`).sort()
+  );
+  for (const entry of report.entries) {
+    const bytes = await readFile(path.join(cwd, 'share', entry.file));
+    assert.equal(entry.bundleSha256, `sha256-${sha256(bytes)}`);
+    const bundle = JSON.parse(bytes);
+    assert.equal(bundle.receipt.imageId, entry.imageId);
+    assert.equal(bundle.receipt.query, 'FROM chunk SEARCH "billing" LIMIT 5');
+    assert.equal('caller' in bundle.receipt, false);
+    assert.doesNotMatch(
+      result.stdout + bytes,
+      /private-audit|qr_unrelated|qr_c{24}/
+    );
+    const pack = await readFile(path.join(cwd, `${entry.imageId}.v5`));
+    assert.equal(core.verifyKnoloReceiptBundleV1(bundle, pack).ok, true);
+  }
+});
+
+test('export --from-search rejects inconsistent results before publishing any files', async (t) => {
+  const { cwd, search, config, run, json } = await savedSearch(t);
+  for (const change of [
+    (s) => (s.receipts.length = 0),
+    (s) => s.receipts.push(s.receipts[1]),
+    (s) => (s.receipts[0].receiptId = '../other'),
+    (s) => (s.receipts[1].receiptId = `qr_${'d'.repeat(24)}`),
+    (s) => (s.receipts[1].resultRoot = s.receipts[0].resultRoot),
+    (s) => (s.receipts[1].match = 'none'),
+    (s) => (s.hits[0].receiptId = s.receipts[0].receiptId),
+    (s) => (s.hits[0].excerpt = 'another'),
+    (s) => s.hits[0].end--,
+    (s) => s.hits.pop(),
+    (s) => s.hits.push(s.hits[0]),
+  ]) {
+    const altered = structuredClone(search);
+    change(altered);
+    await json('search.json', altered);
+    await assert.rejects(run('--redact'), /receipt|search/i);
+    await assert.rejects(access(path.join(cwd, 'share')));
+  }
+  await json('search.json', search);
+  config.mounts[1].sha256 = config.mounts[0].sha256;
+  await json('config.json', config);
+  await assert.rejects(run(), /pin/i);
+  await assert.rejects(access(path.join(cwd, 'share')));
+});
+
+test('export --from-search checks the original record and caller before redaction', async (t) => {
+  const { cwd, search, run, json } = await savedSearch(t);
+  const id = search.receipts[1].receiptId;
+  const file = `private-audit/${id}.json`;
+  const other = queryReceiptWithId(
+    imageWith('billing address'),
+    id,
+    undefined,
+    {
+      imageId: 'manual',
+      runId: 'other-search',
+    }
+  );
+  await json(file, other);
+  await assert.rejects(run('--redact'), /same query and caller/);
+  other.caller.runId = 'one-search';
+  await json(file, other);
+  await assert.rejects(run('--redact'), /record digest mismatch/);
+  await assert.rejects(access(path.join(cwd, 'share')));
+});
+
+test('export --from-search treats revoked arrays as invalid input before publishing', async (t) => {
+  const { cwd, search, config, run } = await savedSearch(t);
+  for (const field of ['hits', 'receipts', 'mounts']) {
+    await t.test(field, async (t) => {
+      // JSON files cannot contain proxies. Substitute one at the parse boundary
+      // so the actual export path exercises the throwing Array.isArray case.
+      const { proxy, revoke } = Proxy.revocable([], {});
+      revoke();
+      const source = JSON.stringify(field === 'mounts' ? config : search);
+      const parse = JSON.parse;
+      t.mock.method(JSON, 'parse', (text, ...args) => {
+        const value = parse(text, ...args);
+        if (text === source) value[field] = proxy;
+        return value;
+      });
+      await assert.rejects(run('--redact'), {
+        name: 'Error',
+        message:
+          field === 'mounts'
+            ? 'Search export requires configured mounts.'
+            : 'Expected a knolo_search result with hits and receipts.',
+      });
+      await assert.rejects(access(path.join(cwd, 'share')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('export --from-search refuses ambiguous selectors and an existing share directory', async (t) => {
+  const { run, cwd } = await savedSearch(t);
+  await assert.rejects(run('--all'), /usage|--from-search/i);
+  await assert.rejects(run('--from-search', 'search.json'), /--from-search/);
+  await assert.rejects(run(`qr_${'a'.repeat(24)}`), /usage|--from-search/i);
+  await mkdir(path.join(cwd, 'share'));
+  await writeFile(path.join(cwd, 'share', 'old.txt'), 'private');
+  await assert.rejects(run(), /new|exists/i);
+  assert.deepEqual(await readdir(path.join(cwd, 'share')), ['old.txt']);
+});
 
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
