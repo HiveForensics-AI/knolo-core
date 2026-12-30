@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import { canonicalCbor, digestDomain } from '@knolo/core';
 
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
@@ -105,27 +106,29 @@ export function calibrateReflexCapabilityV1(
     throw new Error(
       'Calibration requires both successful and failed observations.'
     );
+  const sortedCandidateAtomIds = cfg.candidateAtomIds
+    .slice()
+    .sort(compareBytes);
   const pairs = normalizePairs(cfg);
-  const features = buildFeatures(cfg.candidateAtomIds, pairs);
+  const features = buildFeatures(sortedCandidateAtomIds, pairs);
   const minObservations =
     cfg.minObservations ?? Math.max(8, features.length + 1);
   if (sorted.length < minObservations)
     throw new Error(
       `Calibration requires at least ${minObservations} observations; received ${sorted.length}.`
     );
-  const matrix = sorted.map((observation) =>
-    featureVector(observation, cfg.candidateAtomIds, pairs)
+  const activeRows = buildActiveFeatureRows(
+    sorted,
+    sortedCandidateAtomIds,
+    pairs
   );
   const labels = sorted.map((observation) => (observation.success ? 1 : 0));
-  const fit = fitLogistic(matrix, labels, cfg);
+  const fit = fitLogistic(activeRows, features.length, labels, cfg);
   const resultFeatures = features.map((feature, index) => ({
     ...feature,
     coefficient: fit.weights[index],
     standardError: fit.standardErrors[index],
   }));
-  const sortedCandidateAtomIds = cfg.candidateAtomIds
-    .slice()
-    .sort(compareBytes);
   const coefficientDigest = digestDomain(
     'reflex-calibration-coefficients',
     canonicalCbor(
@@ -170,27 +173,283 @@ export function calibrateReflexCapabilityV1(
   };
 }
 
+const MAX_CALIBRATION_ARRAY_LEN = 1_000_000;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const OBJ_GET_OWN_DESC = Object.getOwnPropertyDescriptor;
+const IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ: object = {};
+type DomExceptionCtor = {
+  new (message?: string): object;
+  readonly prototype: object;
+};
+const WELL_KNOWN_SYMBOLS: ReadonlySet<symbol> = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((sym): sym is symbol => typeof sym === 'symbol')
+);
+const DOM_EXCEPTION_CTOR = (globalThis as { DOMException?: DomExceptionCtor })
+  .DOMException;
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  if (typeof DOM_EXCEPTION_CTOR !== 'function') return undefined;
+  let probeObj: object;
+  try {
+    probeObj = Object.setPrototypeOf(
+      new DOM_EXCEPTION_CTOR(''),
+      null
+    ) as object;
+  } catch {
+    return undefined;
+  }
+  for (const prop of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOM_EXCEPTION_CTOR.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
+    let threwOnPlain = false;
+    try {
+      REFLECT_APPLY(getter, {}, []);
+    } catch {
+      threwOnPlain = true;
+    }
+    if (!threwOnPlain) continue;
+    try {
+      REFLECT_APPLY(getter, probeObj, []);
+      return getter;
+    } catch {
+      // try next property
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOM_EXCEPTION_CTOR !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOM_EXCEPTION_CTOR('')).filter(
+      (sym) => !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+function hasExoticOrBuiltinBrand(value: object): boolean {
+  if (
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isRegExp(value) ||
+    types.isPromise(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isArrayBuffer(value) ||
+    types.isSharedArrayBuffer(value) ||
+    types.isDataView(value) ||
+    types.isTypedArray(value) ||
+    types.isArgumentsObject(value) ||
+    types.isGeneratorObject(value) ||
+    types.isMapIterator(value) ||
+    types.isSetIterator(value) ||
+    types.isModuleNamespaceObject(value)
+  ) {
+    return true;
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      // not a URL
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['k']);
+      return true;
+    } catch {
+      // not a URLSearchParams
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      // not a DOMException
+    }
+  }
+  for (let i = 0; i < DOM_EXCEPTION_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [DOM_EXCEPTION_BRAND_SYMBOLS[i]])) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasAllowedRecordPrototype(proto: object | null): boolean {
+  if (proto === Object.prototype || proto === null) return true;
+  if (hasExoticOrBuiltinBrand(proto)) return false;
+  if (
+    REFLECT_APPLY(HAS_OWN, proto, ['constructor']) ||
+    REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])
+  ) {
+    return false;
+  }
+  return OBJ_GET_PROTO(proto) === Object.prototype;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (IS_ARRAY(value)) return false;
+    if (hasExoticOrBuiltinBrand(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (!hasAllowedRecordPrototype(proto)) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  try {
+    return Boolean(REFLECT_APPLY(HAS_OWN, value, [key]));
+  } catch {
+    return false;
+  }
 }
 
 function ownValue(record: Record<string, unknown>, key: string): unknown {
-  return hasOwn(record, key) ? record[key] : undefined;
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = OBJ_GET_OWN_DESC(record, key);
+  } catch {
+    throw new TypeError(
+      `Calibration property "${key}" could not be inspected.`
+    );
+  }
+  if (!desc) return undefined;
+  if (hasOwn(desc, 'value')) return desc.value;
+  if (typeof desc.get === 'function') {
+    return REFLECT_APPLY(desc.get, record, []);
+  }
+  return undefined;
+}
+
+function hasLoneUtf16Surrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNonEmptyUtf8Text(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !hasLoneUtf16Surrogate(value)
+  );
 }
 
 function snapshotDenseArray(value: unknown): unknown[] | null {
-  if (!Array.isArray(value)) return null;
-  const length = value.length;
-  const out = new Array<unknown>(length);
-  for (let i = 0; i < length; i += 1) {
-    if (!hasOwn(value, i)) return null;
-    out[i] = value[i];
+  let isArr = false;
+  try {
+    isArr = IS_ARRAY(value);
+  } catch {
+    return null;
   }
-  if (value.length !== length) return null;
+  if (!isArr) return null;
+  const arr = value as unknown[];
+  let length: number;
+  try {
+    length = arr.length;
+  } catch {
+    return null;
+  }
+  if (
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > MAX_CALIBRATION_ARRAY_LEN
+  ) {
+    return null;
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < length; i += 1) {
+    let curLen: number;
+    try {
+      curLen = arr.length;
+    } catch {
+      return null;
+    }
+    if (!Object.is(curLen, length) || !hasOwn(arr, i)) return null;
+    let elem: unknown;
+    try {
+      elem = ownValue(arr as unknown as Record<string, unknown>, String(i));
+      curLen = arr.length;
+    } catch {
+      return null;
+    }
+    if (!Object.is(curLen, length)) return null;
+    out.push(elem);
+  }
+  let endLen: number;
+  try {
+    endLen = arr.length;
+  } catch {
+    return null;
+  }
+  if (!Object.is(endLen, length)) return null;
   return out;
 }
 
@@ -198,13 +457,13 @@ function snapshotConfig(config: unknown): ReflexCalibrationConfigV1 {
   if (!isPlainRecord(config))
     throw new Error('Calibration config must be an object.');
   const modelId = ownValue(config, 'modelId');
-  if (typeof modelId !== 'string' || !modelId.trim())
+  if (!isNonEmptyUtf8Text(modelId))
     throw new Error('Calibration modelId is required.');
   const modelRevision = ownValue(config, 'modelRevision');
-  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+  if (!isNonEmptyUtf8Text(modelRevision))
     throw new Error('Calibration modelRevision is required.');
   const family = ownValue(config, 'family');
-  if (typeof family !== 'string' || !family.trim())
+  if (!isNonEmptyUtf8Text(family))
     throw new Error('Calibration family is required.');
 
   const rawCandidates = snapshotDenseArray(
@@ -213,7 +472,7 @@ function snapshotConfig(config: unknown): ReflexCalibrationConfigV1 {
   if (
     !rawCandidates ||
     rawCandidates.length === 0 ||
-    rawCandidates.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
+    rawCandidates.some((atomId) => !isNonEmptyUtf8Text(atomId))
   )
     throw new Error('Calibration candidateAtomIds are required.');
   const candidateAtomIds = rawCandidates as string[];
@@ -316,19 +575,19 @@ function snapshotObservation(
   )
     throw new Error('Invalid Reflex ablation observation schema.');
   const id = ownValue(observation, 'id');
-  if (typeof id !== 'string' || !id.trim())
+  if (!isNonEmptyUtf8Text(id))
     throw new Error('Ablation observation id is required.');
   const modelId = ownValue(observation, 'modelId');
-  if (typeof modelId !== 'string' || !modelId.trim())
+  if (!isNonEmptyUtf8Text(modelId))
     throw new Error('Ablation observation modelId is required.');
   const modelRevision = ownValue(observation, 'modelRevision');
-  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+  if (!isNonEmptyUtf8Text(modelRevision))
     throw new Error('Ablation observation modelRevision is required.');
   const family = ownValue(observation, 'family');
-  if (typeof family !== 'string' || !family.trim())
+  if (!isNonEmptyUtf8Text(family))
     throw new Error('Ablation observation family is required.');
   const queryId = ownValue(observation, 'queryId');
-  if (typeof queryId !== 'string' || !queryId.trim())
+  if (!isNonEmptyUtf8Text(queryId))
     throw new Error('Ablation observation queryId is required.');
 
   const datasetSplit = ownValue(observation, 'datasetSplit');
@@ -339,7 +598,7 @@ function snapshotObservation(
   if (
     !rawAtoms ||
     new Set(rawAtoms).size !== rawAtoms.length ||
-    rawAtoms.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
+    rawAtoms.some((atomId) => !isNonEmptyUtf8Text(atomId))
   )
     throw new Error(`Invalid ablation atom IDs: ${id}`);
   const atomIds = rawAtoms as string[];
@@ -408,13 +667,12 @@ function normalizePairs(
 }
 
 function buildFeatures(
-  atomIds: string[],
+  sortedAtomIds: string[],
   pairs: Array<[string, string]>
 ): Array<Omit<ReflexCalibrationFeatureV1, 'coefficient' | 'standardError'>> {
-  const sorted = atomIds.slice().sort(compareBytes);
   return [
     { name: 'intercept', kind: 'intercept', atomIds: [] },
-    ...sorted.map((atomId) => ({
+    ...sortedAtomIds.map((atomId) => ({
       name: `atom:${atomId}`,
       kind: 'atom' as const,
       atomIds: [atomId],
@@ -427,27 +685,54 @@ function buildFeatures(
   ];
 }
 
-function featureVector(
-  observation: ReflexAblationObservationV1,
-  atomIds: string[],
+function buildActiveFeatureRows(
+  observations: ReflexAblationObservationV1[],
+  sortedAtomIds: string[],
   pairs: Array<[string, string]>
-): number[] {
-  const selected = new Set(observation.atomIds);
-  const sorted = atomIds.slice().sort(compareBytes);
-  return [
-    1,
-    ...sorted.map((atomId) => (selected.has(atomId) ? 1 : 0)),
-    ...pairs.map(([left, right]) =>
-      selected.has(left) && selected.has(right) ? 1 : 0
-    ),
-  ];
+): Int32Array[] {
+  const atomCount = sortedAtomIds.length;
+  const atomIndexById = new Map<string, number>();
+  for (let i = 0; i < atomCount; i += 1) {
+    atomIndexById.set(sortedAtomIds[i], i);
+  }
+  const pairMasks = new Int32Array(pairs.length);
+  for (let k = 0; k < pairs.length; k += 1) {
+    pairMasks[k] =
+      (1 << atomIndexById.get(pairs[k][0])!) |
+      (1 << atomIndexById.get(pairs[k][1])!);
+  }
+  const cacheByMask = new Map<number, Int32Array>();
+  const rows = new Array<Int32Array>(observations.length);
+  for (let row = 0; row < observations.length; row += 1) {
+    const atomIds = observations[row].atomIds;
+    let atomMask = 0;
+    for (let i = 0; i < atomIds.length; i += 1) {
+      atomMask |= 1 << atomIndexById.get(atomIds[i])!;
+    }
+    let active = cacheByMask.get(atomMask);
+    if (!active) {
+      const indices: number[] = [0];
+      for (let i = 0; i < atomCount; i += 1) {
+        if ((atomMask & (1 << i)) !== 0) indices.push(1 + i);
+      }
+      const pairBase = 1 + atomCount;
+      for (let k = 0; k < pairMasks.length; k += 1) {
+        const pairMask = pairMasks[k];
+        if ((atomMask & pairMask) === pairMask) indices.push(pairBase + k);
+      }
+      active = Int32Array.from(indices);
+      cacheByMask.set(atomMask, active);
+    }
+    rows[row] = active;
+  }
+  return rows;
 }
 
 const SINGULAR_HESSIAN_ERROR =
   'Calibration Hessian is singular or ill-conditioned; increase l2 or remove collinear/unobserved atoms.';
 
 function buildHessianAndGradient(
-  matrix: number[][],
+  activeRows: Int32Array[],
   labels: number[],
   weights: number[],
   l2: number
@@ -458,17 +743,32 @@ function buildHessianAndGradient(
     { length: dimension },
     () => new Array(dimension).fill(0) as number[]
   );
-  for (let row = 0; row < matrix.length; row++) {
-    const probability = sigmoid(dot(matrix[row], weights));
+  for (let row = 0; row < activeRows.length; row += 1) {
+    const active = activeRows[row];
+    const activeLen = active.length;
+    let linearPredictor = 0;
+    for (let a = 0; a < activeLen; a += 1) {
+      linearPredictor += weights[active[a]];
+    }
+    const probability = sigmoid(linearPredictor);
     const variance = Math.max(probability * (1 - probability), 1e-8);
     const residual = probability - labels[row];
-    for (let i = 0; i < dimension; i++) {
-      gradient[i] += matrix[row][i] * residual;
-      for (let j = 0; j < dimension; j++)
-        hessian[i][j] += matrix[row][i] * variance * matrix[row][j];
+    for (let a = 0; a < activeLen; a += 1) {
+      const i = active[a];
+      gradient[i] += residual;
+      const hessRow = hessian[i];
+      for (let b = a; b < activeLen; b += 1) {
+        hessRow[active[b]] += variance;
+      }
     }
   }
-  for (let i = 1; i < dimension; i++) {
+  for (let i = 0; i < dimension; i += 1) {
+    const hessRow = hessian[i];
+    for (let j = i + 1; j < dimension; j += 1) {
+      hessian[j][i] = hessRow[j];
+    }
+  }
+  for (let i = 1; i < dimension; i += 1) {
     gradient[i] += l2 * weights[i];
     hessian[i][i] += l2;
   }
@@ -480,7 +780,8 @@ function normalizeZero(value: number): number {
 }
 
 function fitLogistic(
-  matrix: number[][],
+  activeRows: Int32Array[],
+  dimension: number,
   labels: number[],
   config: ReflexCalibrationConfigV1
 ): {
@@ -489,7 +790,6 @@ function fitLogistic(
   iterations: number;
   converged: boolean;
 } {
-  const dimension = matrix[0].length;
   const weights = new Array(dimension).fill(0) as number[];
   const l2 = config.l2 ?? 0.01;
   const maxIterations = config.maxIterations ?? 100;
@@ -499,7 +799,7 @@ function fitLogistic(
   for (let iter = 1; iter <= maxIterations; iter++) {
     iterations = iter;
     const { hessian, gradient } = buildHessianAndGradient(
-      matrix,
+      activeRows,
       labels,
       weights,
       l2
@@ -517,7 +817,7 @@ function fitLogistic(
       break;
     }
   }
-  const { hessian } = buildHessianAndGradient(matrix, labels, weights, l2);
+  const { hessian } = buildHessianAndGradient(activeRows, labels, weights, l2);
   const inverse = invertMatrix(hessian);
   const standardErrors = inverse.map((row, index) => {
     const diagonal = row[index];
@@ -606,11 +906,11 @@ function invertMatrix(matrix: number[][]): number[][] {
       augmented[column],
     ];
     const divisor = augmented[column][column];
-    for (let j = 0; j < size * 2; j++) augmented[column][j] /= divisor;
+    for (let j = column; j < size * 2; j++) augmented[column][j] /= divisor;
     for (let row = 0; row < size; row++) {
       if (row === column) continue;
       const factor = augmented[row][column];
-      for (let j = 0; j < size * 2; j++)
+      for (let j = column; j < size * 2; j++)
         augmented[row][j] -= factor * augmented[column][j];
     }
   }
@@ -629,9 +929,7 @@ function sigmoid(value: number): number {
     : Math.exp(value) / (1 + Math.exp(value));
 }
 
-function dot(left: number[], right: number[]): number {
-  return left.reduce((sum, value, index) => sum + value * right[index], 0);
-}
+const UTF8_ENCODER = new TextEncoder();
 
 function numberToken(value: number): string {
   if (!Number.isFinite(value)) {
@@ -641,12 +939,22 @@ function numberToken(value: number): string {
 }
 
 function compareBytes(left: string, right: string): number {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
-  const length = Math.min(leftBytes.length, rightBytes.length);
-  for (let index = 0; index < length; index++) {
-    if (leftBytes[index] !== rightBytes[index])
-      return leftBytes[index] - rightBytes[index];
+  const minLen = Math.min(left.length, right.length);
+  for (let index = 0; index < minLen; index += 1) {
+    const leftCode = left.charCodeAt(index);
+    const rightCode = right.charCodeAt(index);
+    if (leftCode >= 0x80 || rightCode >= 0x80) {
+      const leftBytes = UTF8_ENCODER.encode(left);
+      const rightBytes = UTF8_ENCODER.encode(right);
+      const length = Math.min(leftBytes.length, rightBytes.length);
+      for (let byteIndex = 0; byteIndex < length; byteIndex += 1) {
+        if (leftBytes[byteIndex] !== rightBytes[byteIndex]) {
+          return leftBytes[byteIndex] - rightBytes[byteIndex];
+        }
+      }
+      return leftBytes.length - rightBytes.length;
+    }
+    if (leftCode !== rightCode) return leftCode - rightCode;
   }
-  return leftBytes.length - rightBytes.length;
+  return left.length - right.length;
 }
