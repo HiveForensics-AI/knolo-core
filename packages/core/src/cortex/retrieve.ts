@@ -294,11 +294,91 @@ function escapeEql(query: string): string {
   return query.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"');
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const sharedArrayBufferByteLengthGetter = typeof SharedArrayBuffer === 'function'
+  ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+  : undefined;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) return false;
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (!value || typeof value !== 'object' || !sharedArrayBufferByteLengthGetter) return false;
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  const detachedProp = (buffer as ArrayBuffer & { detached?: boolean }).detached;
+  if (typeof detachedProp === 'boolean') return detachedProp;
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
-  if (input instanceof Uint8Array) return new Uint8Array(input);
+  if (input && typeof input === 'object' && ArrayBuffer.isView(input)) {
+    try {
+      if (typedArrayTagGetter?.call(input) === 'Uint8Array') {
+        const buffer = typedArrayBufferGetter
+          ? (typedArrayBufferGetter.call(input) as ArrayBufferLike)
+          : (input as Uint8Array).buffer;
+        if (isRealArrayBuffer(buffer)) {
+          if (!isDetachedArrayBuffer(buffer)) {
+            const byteOffset = typedArrayByteOffsetGetter
+              ? Number(typedArrayByteOffsetGetter.call(input))
+              : (input as Uint8Array).byteOffset;
+            const byteLength = typedArrayByteLengthGetter
+              ? Number(typedArrayByteLengthGetter.call(input))
+              : (input as Uint8Array).byteLength;
+            const copy = new Uint8Array(byteLength);
+            copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+            return copy;
+          }
+        } else if (isRealSharedArrayBuffer(buffer)) {
+          const byteOffset = typedArrayByteOffsetGetter
+            ? Number(typedArrayByteOffsetGetter.call(input))
+            : (input as Uint8Array).byteOffset;
+          const byteLength = typedArrayByteLengthGetter
+            ? Number(typedArrayByteLengthGetter.call(input))
+            : (input as Uint8Array).byteLength;
+          const copy = new Uint8Array(byteLength);
+          copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+          return copy;
+        }
+      }
+    } catch {
+      // Fall through to CortexError.
+    }
+    throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
+  }
   // A view over the caller's buffer would let later writes change a mounted
   // image, so ArrayBuffer inputs are copied too.
-  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
+  if (isRealArrayBuffer(input) && !isDetachedArrayBuffer(input)) {
+    const view = new Uint8Array(input);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
+  }
   throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
 }
 
