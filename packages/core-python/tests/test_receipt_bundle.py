@@ -116,6 +116,31 @@ def test_bundle_must_be_an_object_and_image_must_be_bytes_or_path():
         verify_receipt_bundle_v1(bundle, 42)
 
 
+def test_unsafe_json_integers_are_rejected():
+    # Python reads these exactly; JSON.parse would round them, so the two
+    # verifiers would digest different records. Reject instead of diverging.
+    with pytest.raises(ReceiptBundleError, match="safe integers"):
+        parse_receipt_bundle_json('{"a": 9007199254740993}')
+    with pytest.raises(ReceiptBundleError, match="safe integers"):
+        parse_receipt_bundle_json('{"a": -9007199254740993}')
+    assert parse_receipt_bundle_json('{"a": 9007199254740991}') == {"a": 9007199254740991}
+    _, bundle = load("eql-search.json")
+    bundle["receipt"]["durationMs"] = 2**53
+    with pytest.raises(ReceiptBundleError, match="safe integers"):
+        verify_receipt_bundle_v1(bundle, IMAGE)
+
+
+def test_internal_errors_surface_as_receipt_bundle_error():
+    # Helpers mirror TypeScript code that throws plain errors; the public API
+    # re-raises them as ReceiptBundleError with the message unchanged.
+    _, bundle = load("eql-search.json")
+    bundle["receipt"]["durationMs"] = 1.5
+    with pytest.raises(ReceiptBundleError) as caught:
+        verify_receipt_bundle_v1(bundle, IMAGE)
+    assert type(caught.value) is ReceiptBundleError
+    assert str(caught.value) == "V5 CBOR numbers must be safe integers."
+
+
 def run_cli(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "knolo.receipt_bundle_cli", *args],

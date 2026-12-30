@@ -910,8 +910,35 @@ def _image_bytes(image: Any) -> bytes:
     raise ReceiptBundleError("Receipt bundle image must be bytes or a file path.")
 
 
+def _reject_unsafe_integers(value: Any, depth: int = 0) -> None:
+    """Reject integers JavaScript cannot represent exactly (|n| > 2^53 - 1).
+
+    Python reads such JSON integers exactly while `JSON.parse` rounds them, so
+    the two verifiers would digest different records. Rejecting them keeps the
+    verdict identical instead of silently diverging.
+    """
+    if depth > _MAX_BUNDLE_DEPTH:
+        return
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        if abs(value) > _MAX_SAFE_INTEGER:
+            raise ReceiptBundleError("Receipt bundle JSON integers must be safe integers.")
+        return
+    if isinstance(value, dict):
+        for item in value.values():
+            _reject_unsafe_integers(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_unsafe_integers(item, depth + 1)
+
+
 def parse_receipt_bundle_json(raw: bytes | str) -> Any:
-    """Parse bundle JSON: UTF-8 only (a leading BOM is skipped, as the CLI does), no NaN or Infinity."""
+    """Parse bundle JSON: UTF-8 only (a leading BOM is skipped, as the CLI does), no NaN or Infinity.
+
+    Integers outside the JavaScript safe range are rejected, since Python
+    would otherwise read them exactly where `JSON.parse` rounds them.
+    """
     if isinstance(raw, str):
         data = raw.encode("utf-8")
     else:
@@ -928,8 +955,14 @@ def parse_receipt_bundle_json(raw: bytes | str) -> Any:
     def reject_constant(name: str) -> Any:
         raise ReceiptBundleError("Receipt bundle JSON is invalid.")
 
+    def parse_int(text_value: str) -> int:
+        value = int(text_value)
+        if abs(value) > _MAX_SAFE_INTEGER:
+            raise ReceiptBundleError("Receipt bundle JSON integers must be safe integers.")
+        return value
+
     try:
-        return json.loads(text, parse_constant=reject_constant)
+        return json.loads(text, parse_constant=reject_constant, parse_int=parse_int)
     except ReceiptBundleError:
         raise
     except (ValueError, RecursionError) as exc:
@@ -940,7 +973,20 @@ def verify_receipt_bundle_v1(bundle: Any, image: Any) -> ReceiptBundleReportV1:
     """Verify a parsed `knolo-receipt-bundle-v1` bundle against image bytes or an image path.
 
     Raises ReceiptBundleError with the same message `verifyKnoloReceiptBundleV1` throws.
+    Internal helpers mirror TypeScript code that throws plain errors; those are
+    re-raised here as ReceiptBundleError with the message unchanged, so callers
+    only ever see the one error type.
     """
+    try:
+        return _verify_receipt_bundle_v1(bundle, image)
+    except ReceiptBundleError:
+        raise
+    except ValueError as exc:
+        raise ReceiptBundleError(str(exc)) from exc
+
+
+def _verify_receipt_bundle_v1(bundle: Any, image: Any) -> ReceiptBundleReportV1:
+    _reject_unsafe_integers(bundle)
     parsed = _parse_bundle(bundle)
     data = _image_bytes(image)
     byte_sha256 = hashlib.sha256(data).hexdigest()

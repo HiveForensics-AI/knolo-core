@@ -123,7 +123,9 @@ python -m knolo.receipt_bundle_cli cite refund.receipt.json --pack skills.v5
 ```
 
 A failed check raises `ReceiptBundleError`, and the command exits 1 with
-nothing on stdout. Nothing is downloaded, and the image is not rebuilt.
+nothing on stdout. Integers outside the JavaScript safe range are rejected,
+since Python would otherwise read them exactly where `JSON.parse` rounds
+them. Nothing is downloaded, and the image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
 
 ## Release Readiness
