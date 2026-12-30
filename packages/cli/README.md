@@ -297,6 +297,12 @@ be combined.
 
 ### Build a Knowledge Pack
 
+Local sources accept `.md`, `.txt`, and `.json` files, ignoring extension
+case. Directory scans skip other file types. If you name an unsupported file
+directly, `knolo add <name> <path>` leaves the configuration unchanged.
+`knolo build` also checks files listed in `knolo.config.json` and stops before
+replacing the previous pack if a file has an unsupported type.
+
 ```bash
 knolo build
 ```
