@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -188,6 +188,37 @@ test('oversized files and chunk caps fail closed', async () => {
     assert.equal(error.code, 'CODE_TOO_MANY_CHUNKS');
     return true;
   });
+});
+
+test('mixed-case extensions select the right parser and preserve source paths', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const files = {
+    'Parser.PY': 'def readInvoice():\n    return 42\n',
+    'Card.TsX': 'export function Card() { return <div />; }\n',
+    'Store.JS': 'export function loadStock() { return 5; }\n',
+    'Types.D.TS': 'declare function omitMe(): void;\n',
+    'vendor.Min.Js': 'function omitMe(){}\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    await writeFile(path.join(dir, name), text);
+  }
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((c) => c.kind === 'structure')
+      .map((c) => c.path)
+      .sort(),
+    ['Card.TsX', 'Parser.PY', 'Store.JS']
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({ root: dir, query: 'readInvoice' });
+  assert.equal(result.ok, true);
+  assert.ok(
+    result.chunks.some(
+      (c) => c.name === 'readInvoice' && c.path === 'Parser.PY'
+    )
+  );
 });
 
 test('python signatures omit function bodies', async () => {
