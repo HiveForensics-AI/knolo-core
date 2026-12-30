@@ -1201,6 +1201,7 @@ function readLogicalSegmentPayload(
 function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
   const value = decodeCbor(payload);
   if (!Array.isArray(value)) throw new Error('Invalid V5 object segment.');
+  let previousId: string | undefined;
   return value.map((entry) => {
     const object = asRecord(entry);
     const id = asString(object.id);
@@ -1209,6 +1210,12 @@ function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
     const meta = asRecord(object.meta);
     if (digestDomain('object', canonicalCbor({ kind, bytes, meta })) !== id)
       throw new Error('V5 object identity mismatch.');
+    // KIP-0002 defines the object segment as sorted by object ID. Enforcing
+    // strictly increasing IDs keeps one canonical image per logical content
+    // and rejects duplicate objects; every producer already sorts.
+    if (previousId !== undefined && id <= previousId)
+      throw new Error('V5 object segment is not sorted by object id.');
+    previousId = id;
     return { id, kind, bytes, meta };
   });
 }
@@ -1216,6 +1223,7 @@ function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
 function decodeEvents(payload: Uint8Array): KnowledgeEventV1[] {
   const value = decodeCbor(payload);
   if (!Array.isArray(value)) throw new Error('Invalid V5 event segment.');
+  let previousId: string | undefined;
   return value.map((entry) => {
     const event = asRecord(entry);
     const id = asDigest(event.id);
@@ -1237,6 +1245,11 @@ function decodeEvents(payload: Uint8Array): KnowledgeEventV1[] {
       digestDomain('event', canonicalCbor({ ...normalized })) !== id
     )
       throw new Error('V5 event identity mismatch.');
+    // KIP-0002 defines the event segment as sorted by event ID, as with
+    // objects above.
+    if (previousId !== undefined && id <= previousId)
+      throw new Error('V5 event segment is not sorted by event id.');
+    previousId = id;
     return { ...normalized, version: 1, id };
   });
 }

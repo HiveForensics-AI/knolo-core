@@ -800,6 +800,7 @@ def _decode_objects(payload: bytes) -> list[KnowledgeObjectV5]:
     if not isinstance(value, list):
         raise InvalidKnowledgeImageError("invalid V5 object segment")
     objects = []
+    previous_id = None
     for entry in value:
         obj = _as_map(entry)
         object_id = _as_digest(obj.get("id"))
@@ -808,6 +809,13 @@ def _decode_objects(payload: bytes) -> list[KnowledgeObjectV5]:
         meta = _as_map(obj.get("meta"))
         if _digest_domain("object", _cbor_encode({"kind": kind, "bytes": raw_bytes, "meta": meta})) != object_id:
             raise InvalidKnowledgeImageError("V5 object identity mismatch")
+        # KIP-0002 defines the object segment as sorted by object ID.
+        # Enforcing strictly increasing IDs keeps one canonical image per
+        # logical content and rejects duplicate objects; every producer
+        # already sorts.
+        if previous_id is not None and object_id <= previous_id:
+            raise InvalidKnowledgeImageError("V5 object segment is not sorted by object id")
+        previous_id = object_id
         objects.append(KnowledgeObjectV5(object_id, kind, raw_bytes, meta))
     return objects
 
@@ -817,6 +825,7 @@ def _decode_events(payload: bytes) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise InvalidKnowledgeImageError("invalid V5 event segment")
     events = []
+    previous_id = None
     for entry in value:
         event = _as_map(entry)
         event_id = _as_digest(event.get("id"))
@@ -833,6 +842,11 @@ def _decode_events(payload: bytes) -> list[dict[str, Any]]:
         }
         if normalized["version"] != 1 or not normalized["actor"] or normalized["actorCounter"] < 1 or _digest_domain("event", _cbor_encode(normalized)) != event_id:
             raise InvalidKnowledgeImageError("V5 event identity mismatch")
+        # KIP-0002 defines the event segment as sorted by event ID, as with
+        # objects above.
+        if previous_id is not None and event_id <= previous_id:
+            raise InvalidKnowledgeImageError("V5 event segment is not sorted by event id")
+        previous_id = event_id
         events.append({**normalized, "id": event_id})
     return events
 
