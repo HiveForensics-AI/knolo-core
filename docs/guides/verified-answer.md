@@ -48,3 +48,28 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.14` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## Paste a citation into a report
+
+Run this command from a checkout that includes the Markdown option.
+
+```bash
+node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json \
+  --pack ./skills.v5 --format markdown --out citation.md
+```
+
+Paste the blockquote under the result. It includes the bundle SHA-256, image
+SHA-256 and state root. It omits the pack reference, query, caller, principal,
+paths and excerpts. The bundle itself can still contain private data.
+
+The note tells readers whether Knolo replayed a query and checked its
+authorization or checked an evidence record without running the tool again.
+It also says when caller redaction removed the record digest. A reader with
+the original files can rerun the command without `--out` and compare all
+three digests. Changing even the line endings of the bundle changes its hash.
+Review the claim separately.
+
+Use `--format json` or omit `--format` for the original
+`knolo-verified-answer-v1` object, including the optional pack reference.
+The [meteor example](../../examples/receipt-bundle/README.md#reproduce-a-markdown-report)
+shows how to recalculate the numbers next to a citation.

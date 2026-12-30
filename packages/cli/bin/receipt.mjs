@@ -37,12 +37,12 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--format <json|markdown>] [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
-cite prints a knolo-verified-answer-v1 object after that check succeeds.
+cite defaults to knolo-verified-answer-v1 JSON. Use --format markdown for a report with the checked digests and verification scope.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
@@ -373,7 +373,7 @@ async function verifyBundle(args, options) {
 }
 
 async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, { cite: true });
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -407,8 +407,9 @@ async function citeBundle(args, options) {
     homeDir,
     core,
   });
+  let report;
   try {
-    core.verifyKnoloReceiptBundleV1(bundle, bytes);
+    report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
   } catch (error) {
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -424,10 +425,33 @@ async function citeBundle(args, options) {
         : {}),
     },
   };
-  const serialized = `${JSON.stringify(answer, null, 2)}\n`;
-  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
-  (options.print ?? console.log)(serialized.trimEnd());
+  const text =
+    flags.format === 'markdown'
+      ? markdownCitation(answer, report)
+      : JSON.stringify(answer, null, 2);
+  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), text + '\n');
+  (options.print ?? console.log)(text);
   return answer;
+}
+
+function markdownCitation(answer, report) {
+  // Only include verified digests and fixed wording. The reference, query
+  // and caller can contain private text or Markdown supplied by the sender.
+  const replay = report.integrity === 'record-and-replay';
+  const record = report.redactedCaller
+    ? 'Caller redacted. No record digest to check.'
+    : 'Record digest checked.';
+  return [
+    replay ? '> **Knolo query receipt**' : '> **Knolo evidence receipt**',
+    replay
+      ? '> Knolo replayed the query and checked its authorization.'
+      : '> Knolo checked the image pins and did not replay the tool.',
+    `> ${record} Claims still need review.`,
+    '>',
+    `> - Bundle SHA-256 \`${answer.bundleSha256}\``,
+    `> - Image SHA-256 \`${answer.pack.byteSha256}\``,
+    `> - State root \`${answer.pack.stateRoot}\``,
+  ].join('\n');
 }
 
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
@@ -687,7 +711,7 @@ async function writeNewFile(filePath, text, { batch = false } = {}) {
     ) {
       const hint = batch
         ? ''
-        : ' Alternatively, omit --out to print JSON to stdout.';
+        : ' Alternatively, omit --out to print to stdout.';
       throw new Error(
         `Cannot publish ${filePath} (${error.code}). Choose a directory that permits hard links.${hint}`,
         { cause: error }
@@ -709,11 +733,20 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, { cite = false } = {}) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (cite && arg === '--format') {
+      if (flags.format) throw new Error('Pass --format only once.');
+      const format = args[++index];
+      if (format !== 'json' && format !== 'markdown') {
+        throw new Error('--format requires json or markdown.');
+      }
+      flags.format = format;
+      continue;
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;

@@ -726,6 +726,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
+  assert.match(result.stdout, /--format <json\|markdown>/);
   assert.match(result.stdout, /does not cover an answer sentence/);
 });
 
@@ -837,6 +838,141 @@ test('cite prints a verified answer and leaves the bundle unchanged', async () =
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('cite renders only the checked pins and scope in a Markdown report', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = await exportQuery(cwd, home);
+  const pathToBundle = path.join(cwd, 'refund.receipt.json');
+  // Replay the same query with a different digest after changing the encoding.
+  const raw =
+    '\uFEFF' + (await readFile(pathToBundle, 'utf8')).replaceAll('\n', '\r\n');
+  await writeFile(pathToBundle, raw);
+  const args = ['cite', 'refund.receipt.json', '--pack', 'skills.v5'];
+  const output = [];
+  const run = (...flags) =>
+    runReceiptCli([...args, ...flags], {
+      core,
+      cwd,
+      homeDir: home,
+      print: (line) => output.push(line),
+    });
+  const answer = await run();
+  assert.deepEqual(await run('--format', 'json'), answer);
+  assert.equal(output[0], output[1]);
+  assert.deepEqual(
+    await run('--format', 'markdown', '--out', 'cite.md'),
+    answer
+  );
+  const expected = [
+    '> **Knolo query receipt**',
+    '> Knolo replayed the query and checked its authorization.',
+    '> Record digest checked. Claims still need review.',
+    '>',
+    `> - Bundle SHA-256 \`sha256-${sha256(raw)}\``,
+    `> - Image SHA-256 \`${sha256(image.bytes)}\``,
+    `> - State root \`${image.stateRoot}\``,
+  ].join('\n');
+  assert.equal(output[2], expected);
+  assert.equal(
+    await readFile(path.join(cwd, 'cite.md'), 'utf8'),
+    expected + '\n'
+  );
+  assert.equal(await readFile(pathToBundle, 'utf8'), raw);
+  await assert.rejects(
+    run('--format', 'markdown', '--out', 'cite.md'),
+    /overwrite/
+  );
+  assert.equal(output.length, 3);
+});
+
+test('Markdown distinguishes redacted evidence from a replayed query', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = await exportQuery(cwd, home);
+  const receipt = evidenceReceipt(image);
+  await writeFile(
+    path.join(cwd, 'audit', receipt.receiptId + '.json'),
+    JSON.stringify(receipt)
+  );
+  await runReceiptCli(
+    [
+      'export',
+      receipt.receiptId,
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+      '--principal',
+      'box:reader',
+      '--redact',
+      '--out',
+      'evidence.json',
+      '--pack-ref',
+      'private/internal@1.0.0',
+    ],
+    { core, cwd, homeDir: home, print: () => {} }
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      cliPath,
+      'receipt',
+      'cite',
+      'evidence.json',
+      '--pack',
+      'skills.v5',
+      '--format',
+      'markdown',
+    ],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Knolo evidence receipt/);
+  assert.match(result.stdout, /did not replay the tool/);
+  assert.match(result.stdout, /Caller redacted\. No record digest/);
+  assert.doesNotMatch(
+    result.stdout,
+    /private|box:reader|SATISFIED|Record digest checked/
+  );
+});
+
+test('only cite accepts a single supported format and a verified bundle', async (t) => {
+  const { cwd, home, exportArgs } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const lines = [];
+  const run = (args) =>
+    runReceiptCli(args, {
+      core,
+      cwd,
+      homeDir: home,
+      print: (line) => lines.push(line),
+    });
+  const args = ['bundle.json', '--pack', 'skills.v5'];
+  for (const options of [
+    ['cite', ...args, '--format'],
+    ['cite', ...args, '--format', 'html'],
+    ['cite', ...args, '--format', 'json', '--format', 'markdown'],
+    ['verify', ...args, '--format', 'markdown'],
+    [...exportArgs, '--format', 'markdown'],
+  ]) {
+    await assert.rejects(run(options), /--format/);
+  }
+  await run([...exportArgs, '--out', 'bundle.json']);
+  lines.length = 0;
+  await writeFile(path.join(cwd, 'skills.v5'), imageWith('another pack').bytes);
+  await assert.rejects(
+    run(['cite', ...args, '--format', 'markdown', '--out', 'citation.md']),
+    /Nothing was written/
+  );
+  assert.deepEqual(lines, []);
+  await assert.rejects(access(path.join(cwd, 'citation.md')), {
+    code: 'ENOENT',
+  });
 });
 
 test('cite omits reference when the bundle has none', async () => {
