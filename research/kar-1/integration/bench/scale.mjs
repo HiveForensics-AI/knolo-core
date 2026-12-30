@@ -1,6 +1,18 @@
-import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { types as utilTypes } from 'node:util';
 import { resolveAnchor } from '../../dist/anchor.js';
 import { closeFrontiers } from '../../dist/closure.js';
 import { selectCover } from '../../dist/cover.js';
@@ -10,27 +22,667 @@ import { validatePlan } from '../../dist/plan.js';
 import { bind, makeGraph, makeImage, makePlan } from '../../test/support.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const sizes = [100, 1000, 10000, 50000];
-const families = [
-  { name: 'chain-degree-1', degree: 1, depth: (count) => count - 1 },
-  { name: 'local-degree-3-depth-4', degree: 3, depth: () => 4 },
-];
+export const DEFAULT_OUTPUT_PATH = path.join(here, 'scale-results.json');
+export const DEFAULT_SIZES = Object.freeze([100, 1000, 10000, 50000]);
+export const DEFAULT_FAMILIES = Object.freeze([
+  Object.freeze({
+    name: 'chain-degree-1',
+    degree: 1,
+    depth: (count) => count - 1,
+  }),
+  Object.freeze({
+    name: 'local-degree-3-depth-4',
+    degree: 3,
+    depth: () => 4,
+  }),
+]);
 
-function percentile(samples, p) {
-  const sorted = [...samples].sort((left, right) => left - right);
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const PROMISE_THEN = Promise.prototype.then;
+const REFLECT_APPLY = Reflect.apply;
+const NOOP = () => {};
+const WEAK_PROBE = {};
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTO(Uint8Array.prototype);
+const ARRAY_ITERATOR_PROTO = OBJ_GET_PROTO([][Symbol.iterator]());
+const STRING_ITERATOR_PROTO = OBJ_GET_PROTO(''[Symbol.iterator]());
+const REGEXP_STRING_ITERATOR_PROTO = OBJ_GET_PROTO('a'.matchAll(/a/g));
+const MAP_ITERATOR_PROTO = OBJ_GET_PROTO(new Map().values());
+const SET_ITERATOR_PROTO = OBJ_GET_PROTO(new Set().values());
+
+const WELL_KNOWN_SYMBOLS = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => Symbol[key])
+    .filter((entry) => typeof entry === 'symbol')
+);
+
+function getProtoGetter(proto, key) {
+  if (!proto || typeof proto !== 'object') return undefined;
+  return Object.getOwnPropertyDescriptor(proto, key)?.get;
+}
+
+function makeVerifiedProbe(fn, args, sampleFactory) {
+  if (typeof fn !== 'function') return undefined;
+  let sampleNull;
+  let sampleObj;
+  try {
+    sampleNull = Object.setPrototypeOf(sampleFactory(), null);
+    sampleObj = Object.setPrototypeOf(sampleFactory(), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const plainFixtures = [
+    {},
+    Object.create(null),
+    {
+      name: 'x',
+      message: 'y',
+      code: 1,
+      type: 't',
+      locked: false,
+      status: 200,
+      method: 'GET',
+      baseName: 'en',
+      href: 'https://example.com/',
+      aborted: false,
+      size: 1,
+      encoding: 'utf-8',
+      readable: {},
+      next: NOOP,
+    },
+  ];
+  for (const plain of plainFixtures) {
+    let rejected = false;
+    try {
+      REFLECT_APPLY(fn, plain, args);
+    } catch {
+      rejected = true;
+    }
+    if (!rejected) return undefined;
+  }
+  try {
+    REFLECT_APPLY(fn, sampleNull, args);
+    REFLECT_APPLY(fn, sampleObj, args);
+    return [fn, args];
+  } catch {
+    return undefined;
+  }
+}
+
+const BUILTIN_PROTOTYPES = new Set(
+  [
+    RegExp.prototype,
+    Date.prototype,
+    Map.prototype,
+    Set.prototype,
+    WeakMap.prototype,
+    WeakSet.prototype,
+    typeof WeakRef === 'function' ? WeakRef.prototype : undefined,
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype
+      : undefined,
+    Promise.prototype,
+    Error.prototype,
+    ArrayBuffer.prototype,
+    typeof SharedArrayBuffer === 'function'
+      ? SharedArrayBuffer.prototype
+      : undefined,
+    DataView.prototype,
+    TYPED_ARRAY_PROTO,
+    ARRAY_ITERATOR_PROTO,
+    STRING_ITERATOR_PROTO,
+    REGEXP_STRING_ITERATOR_PROTO,
+    MAP_ITERATOR_PROTO,
+    SET_ITERATOR_PROTO,
+    typeof URL === 'function' ? URL.prototype : undefined,
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype
+      : undefined,
+    typeof AbortSignal === 'function' ? AbortSignal.prototype : undefined,
+    typeof AbortController === 'function'
+      ? AbortController.prototype
+      : undefined,
+    typeof Blob === 'function' ? Blob.prototype : undefined,
+    typeof TextEncoder === 'function' ? TextEncoder.prototype : undefined,
+    typeof TextDecoder === 'function' ? TextDecoder.prototype : undefined,
+    typeof DOMException === 'function' ? DOMException.prototype : undefined,
+    typeof EventTarget === 'function' ? EventTarget.prototype : undefined,
+    typeof Event === 'function' ? Event.prototype : undefined,
+    typeof ReadableStream === 'function' ? ReadableStream.prototype : undefined,
+    typeof WritableStream === 'function' ? WritableStream.prototype : undefined,
+    typeof TransformStream === 'function'
+      ? TransformStream.prototype
+      : undefined,
+    typeof Headers === 'function' ? Headers.prototype : undefined,
+    typeof FormData === 'function' ? FormData.prototype : undefined,
+    typeof Response === 'function' ? Response.prototype : undefined,
+    typeof Request === 'function' ? Request.prototype : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+      ? Intl.DateTimeFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.NumberFormat === 'function'
+      ? Intl.NumberFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+      ? Intl.Collator.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function'
+      ? Intl.PluralRules.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.RelativeTimeFormat === 'function'
+      ? Intl.RelativeTimeFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.ListFormat === 'function'
+      ? Intl.ListFormat.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+      ? Intl.Segmenter.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+      ? Intl.DisplayNames.prototype
+      : undefined,
+    typeof Intl !== 'undefined' && typeof Intl.Locale === 'function'
+      ? Intl.Locale.prototype
+      : undefined,
+  ].filter((proto) => proto && typeof proto === 'object')
+);
+
+const SLOT_PROBES = (() => {
+  const probes = [];
+  const add = (probe) => {
+    if (probe) probes.push(probe);
+  };
+  const addProtoGetters = (ctor, keys, sampleFactory) => {
+    if (typeof ctor !== 'function') return;
+    for (const key of keys) {
+      const probe = makeVerifiedProbe(
+        getProtoGetter(ctor.prototype, key),
+        [],
+        sampleFactory
+      );
+      if (probe) {
+        probes.push(probe);
+        break;
+      }
+    }
+    for (const sym of Object.getOwnPropertySymbols(ctor.prototype)) {
+      if (Symbol.keyFor(sym) !== undefined || WELL_KNOWN_SYMBOLS.has(sym)) {
+        continue;
+      }
+      const probe = makeVerifiedProbe(
+        getProtoGetter(ctor.prototype, sym),
+        [],
+        sampleFactory
+      );
+      if (probe) probes.push(probe);
+    }
+  };
+
+  if (typeof WeakRef === 'function') {
+    add(makeVerifiedProbe(WeakRef.prototype.deref, [], () => new WeakRef({})));
+  }
+  if (typeof FinalizationRegistry === 'function') {
+    add(
+      makeVerifiedProbe(
+        FinalizationRegistry.prototype.unregister,
+        [WEAK_PROBE],
+        () => new FinalizationRegistry(NOOP)
+      )
+    );
+  }
+  addProtoGetters(
+    typeof URL === 'function' ? URL : undefined,
+    ['href'],
+    () => new URL('https://example.com')
+  );
+  if (typeof URLSearchParams === 'function') {
+    add(
+      makeVerifiedProbe(
+        URLSearchParams.prototype.has,
+        [''],
+        () => new URLSearchParams('a=1')
+      )
+    );
+  }
+  addProtoGetters(
+    typeof AbortSignal === 'function' ? AbortSignal : undefined,
+    ['aborted'],
+    () => new AbortController().signal
+  );
+  addProtoGetters(
+    typeof AbortController === 'function' ? AbortController : undefined,
+    ['signal'],
+    () => new AbortController()
+  );
+  addProtoGetters(
+    typeof Blob === 'function' ? Blob : undefined,
+    ['size'],
+    () => new Blob(['x'])
+  );
+  addProtoGetters(
+    typeof TextEncoder === 'function' ? TextEncoder : undefined,
+    ['encoding'],
+    () => new TextEncoder()
+  );
+  addProtoGetters(
+    typeof TextDecoder === 'function' ? TextDecoder : undefined,
+    ['encoding'],
+    () => new TextDecoder()
+  );
+  addProtoGetters(
+    typeof DOMException === 'function' ? DOMException : undefined,
+    ['name', 'message', 'code'],
+    () => new DOMException('')
+  );
+  if (typeof EventTarget === 'function') {
+    add(
+      makeVerifiedProbe(
+        EventTarget.prototype.removeEventListener,
+        ['x', NOOP],
+        () => new EventTarget()
+      )
+    );
+    addProtoGetters(EventTarget, [], () => new EventTarget());
+  }
+  addProtoGetters(
+    typeof Event === 'function' ? Event : undefined,
+    ['type'],
+    () => new Event('x')
+  );
+  addProtoGetters(
+    typeof ReadableStream === 'function' ? ReadableStream : undefined,
+    ['locked'],
+    () => new ReadableStream()
+  );
+  addProtoGetters(
+    typeof WritableStream === 'function' ? WritableStream : undefined,
+    ['locked'],
+    () => new WritableStream()
+  );
+  addProtoGetters(
+    typeof TransformStream === 'function' ? TransformStream : undefined,
+    ['readable'],
+    () => new TransformStream()
+  );
+  if (typeof Headers === 'function') {
+    add(makeVerifiedProbe(Headers.prototype.has, ['x'], () => new Headers()));
+    addProtoGetters(Headers, [], () => new Headers());
+  }
+  if (typeof FormData === 'function') {
+    add(makeVerifiedProbe(FormData.prototype.has, ['x'], () => new FormData()));
+    addProtoGetters(FormData, [], () => new FormData());
+  }
+  addProtoGetters(
+    typeof Response === 'function' ? Response : undefined,
+    ['status'],
+    () => new Response('x')
+  );
+  addProtoGetters(
+    typeof Request === 'function' ? Request : undefined,
+    ['method'],
+    () => new Request('https://example.com')
+  );
+  if (typeof Intl !== 'undefined') {
+    if (typeof Intl.DateTimeFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.DateTimeFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.DateTimeFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.NumberFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.NumberFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.NumberFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.Collator === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.Collator.prototype.resolvedOptions,
+          [],
+          () => new Intl.Collator('en')
+        )
+      );
+    }
+    if (typeof Intl.PluralRules === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.PluralRules.prototype.resolvedOptions,
+          [],
+          () => new Intl.PluralRules('en')
+        )
+      );
+    }
+    if (typeof Intl.RelativeTimeFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.RelativeTimeFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.RelativeTimeFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.ListFormat === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.ListFormat.prototype.resolvedOptions,
+          [],
+          () => new Intl.ListFormat('en')
+        )
+      );
+    }
+    if (typeof Intl.Segmenter === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.Segmenter.prototype.resolvedOptions,
+          [],
+          () => new Intl.Segmenter('en')
+        )
+      );
+    }
+    if (typeof Intl.DisplayNames === 'function') {
+      add(
+        makeVerifiedProbe(
+          Intl.DisplayNames.prototype.resolvedOptions,
+          [],
+          () => new Intl.DisplayNames('en', { type: 'region' })
+        )
+      );
+    }
+    addProtoGetters(
+      typeof Intl.Locale === 'function' ? Intl.Locale : undefined,
+      ['baseName'],
+      () => new Intl.Locale('en')
+    );
+  }
+  add(
+    makeVerifiedProbe(ARRAY_ITERATOR_PROTO?.next, [], () =>
+      [][Symbol.iterator]()
+    )
+  );
+  add(
+    makeVerifiedProbe(STRING_ITERATOR_PROTO?.next, [], () =>
+      ''[Symbol.iterator]()
+    )
+  );
+  add(
+    makeVerifiedProbe(REGEXP_STRING_ITERATOR_PROTO?.next, [], () =>
+      'a'.matchAll(/a/g)
+    )
+  );
+  return probes;
+})();
+
+const INSTANCE_BRAND_SYMBOLS = (() => {
+  const syms = new Set();
+  const sampleFactories = [
+    () => (typeof DOMException === 'function' ? new DOMException('') : null),
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof Event === 'function' ? new Event('x') : null),
+    () => (typeof Headers === 'function' ? new Headers() : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () => (typeof Response === 'function' ? new Response('x') : null),
+    () =>
+      typeof Request === 'function' ? new Request('https://example.com') : null,
+    () => (typeof ReadableStream === 'function' ? new ReadableStream() : null),
+    () => (typeof WritableStream === 'function' ? new WritableStream() : null),
+    () =>
+      typeof TransformStream === 'function' ? new TransformStream() : null,
+    () =>
+      typeof AbortController === 'function'
+        ? new AbortController().signal
+        : null,
+    () =>
+      typeof AbortController === 'function' ? new AbortController() : null,
+    () => (typeof Blob === 'function' ? new Blob(['x']) : null),
+    () => (typeof TextEncoder === 'function' ? new TextEncoder() : null),
+    () => (typeof TextDecoder === 'function' ? new TextDecoder() : null),
+  ];
+  for (const factory of sampleFactories) {
+    try {
+      const sample = factory();
+      if (!sample || typeof sample !== 'object') continue;
+      for (const sym of Object.getOwnPropertySymbols(sample)) {
+        if (Symbol.keyFor(sym) === undefined && !WELL_KNOWN_SYMBOLS.has(sym)) {
+          syms.add(sym);
+        }
+      }
+    } catch {
+      // ignore unavailable built-in
+    }
+  }
+  return [...syms];
+})();
+
+function hasOwn(record, key) {
+  return REFLECT_APPLY(HAS_OWN, record, [key]);
+}
+
+function safeOwnField(record, key, label) {
+  try {
+    return hasOwn(record, key) ? record[key] : undefined;
+  } catch {
+    throw new TypeError(`${label} is not accessible`);
+  }
+}
+
+function suppressIfPromise(value) {
+  try {
+    if (utilTypes.isPromise(value)) {
+      const handled = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      if (handled && typeof handled === 'object') {
+        try {
+          REFLECT_APPLY(PROMISE_THEN, handled, [NOOP, NOOP]);
+        } catch {
+          // ignore
+        }
+      }
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function hasExoticBrand(value) {
+  if (suppressIfPromise(value)) {
+    return true;
+  }
+  if (BUILTIN_PROTOTYPES.has(value)) {
+    return true;
+  }
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    if (value[Symbol.toStringTag] !== undefined) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+    if (
+      utilTypes.isNativeError(value) ||
+      utilTypes.isDate(value) ||
+      utilTypes.isRegExp(value) ||
+      utilTypes.isMap(value) ||
+      utilTypes.isSet(value) ||
+      utilTypes.isWeakMap(value) ||
+      utilTypes.isWeakSet(value) ||
+      utilTypes.isAnyArrayBuffer(value) ||
+      utilTypes.isBoxedPrimitive(value) ||
+      utilTypes.isArgumentsObject(value) ||
+      utilTypes.isGeneratorObject(value) ||
+      utilTypes.isModuleNamespaceObject(value) ||
+      utilTypes.isMapIterator(value) ||
+      utilTypes.isSetIterator(value) ||
+      utilTypes.isCryptoKey(value) ||
+      utilTypes.isKeyObject(value) ||
+      utilTypes.isExternal(value)
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (INSTANCE_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of INSTANCE_BRAND_SYMBOLS) {
+        if (hasOwn(value, sym)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  for (const [fn, args] of SLOT_PROBES) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== 'object') return false;
+  if (suppressIfPromise(value)) return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasOwn(value, '__proto__')) return false;
+    Reflect.ownKeys(value);
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainArray(value) {
+  if (value === null || typeof value !== 'object') return false;
+  if (suppressIfPromise(value)) return false;
+  try {
+    if (!Array.isArray(value)) return false;
+    if (OBJ_GET_PROTO(value) !== Array.prototype) return false;
+    if (hasOwn(value, Symbol.toStringTag) || hasOwn(value, '__proto__')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function snapshotDenseArray(value, label, minLength = 1) {
+  if (!isPlainArray(value)) {
+    throw new TypeError(`${label} must be a plain array`);
+  }
+  let len;
+  try {
+    len = value.length;
+  } catch {
+    throw new TypeError(`${label} length is not accessible`);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    Object.is(len, -0) ||
+    len < minLength
+  ) {
+    throw new RangeError(`${label} must have length >= ${minLength}`);
+  }
+  const out = [];
+  for (let index = 0; index < len; index += 1) {
+    let present = false;
+    let item;
+    try {
+      present = hasOwn(value, index);
+      item = present ? value[index] : undefined;
+    } catch {
+      throw new TypeError(`${label}[${index}] is not accessible`);
+    }
+    if (!present) {
+      throw new TypeError(`${label} must not be a sparse array`);
+    }
+    out.push(item);
+  }
+  let endLen;
+  try {
+    endLen = value.length;
+  } catch {
+    throw new TypeError(`${label} length is not accessible`);
+  }
+  if (!Object.is(endLen, len)) {
+    throw new TypeError(`${label} length changed during inspection`);
+  }
+  return out;
+}
+
+function assertPositiveSafeInt(value, label, min = 1) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < min
+  ) {
+    throw new RangeError(`${label} must be a safe integer >= ${min}`);
+  }
+  return value;
+}
+
+function assertFiniteNumber(value, label) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    Object.is(value, -0)
+  ) {
+    throw new RangeError(`${label} must be a finite non-negative-zero number`);
+  }
+  return value;
+}
+
+function snapshotFiniteSamples(samples) {
+  const raw = snapshotDenseArray(samples, 'samples', 1);
+  for (let index = 0; index < raw.length; index += 1) {
+    assertFiniteNumber(raw[index], `samples[${index}]`);
+  }
+  return raw;
+}
+
+export function percentile(samples, p) {
+  const clean = snapshotFiniteSamples(samples);
+  assertFiniteNumber(p, 'p');
+  if (p < 0 || p > 100) {
+    throw new RangeError('p must be between 0 and 100');
+  }
+  const sorted = clean.sort((left, right) => left - right);
   const rank = Math.ceil((p / 100) * sorted.length);
   return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
 
-function summarize(samples) {
+export function summarize(samples) {
+  const clean = snapshotFiniteSamples(samples);
+  let max = clean[0];
+  for (let index = 1; index < clean.length; index += 1) {
+    if (clean[index] > max) max = clean[index];
+  }
   return {
-    p50: percentile(samples, 50),
-    p95: percentile(samples, 95),
-    max: Math.max(...samples),
+    p50: percentile(clean, 50),
+    p95: percentile(clean, 95),
+    max,
   };
 }
 
-function build(count, degree) {
+export function build(count, degree) {
+  assertPositiveSafeInt(count, 'count', 2);
+  assertPositiveSafeInt(degree, 'degree', 1);
   const width = String(count - 1).length;
   const idOf = (index) => `n${String(index).padStart(width, '0')}`;
   const nodes = [];
@@ -40,7 +692,12 @@ function build(count, degree) {
     for (let step = 1; step <= degree; step += 1) {
       const target = index + step;
       if (target >= count) continue;
-      relations.push({ id: `r-${idOf(index)}-${step}`, from: idOf(index), relation: 'supports', to: idOf(target) });
+      relations.push({
+        id: `r-${idOf(index)}-${step}`,
+        from: idOf(index),
+        relation: 'supports',
+        to: idOf(target),
+      });
     }
   }
   const rows = [];
@@ -52,15 +709,101 @@ function build(count, degree) {
     bindings.push(bind(`b-${evidenceId}`, idOf(index), evidenceId, ['need']));
   }
   const image = makeImage(rows);
-  const graph = makeGraph(image.knowledgeRoot, { nodes, relations, bindings, note: `scale-${count}-d${degree}` });
-  return { image: image.image, graph, anchor: idOf(0), relations: relations.length };
+  const graph = makeGraph(image.knowledgeRoot, {
+    nodes,
+    relations,
+    bindings,
+    note: `scale-${count}-d${degree}`,
+  });
+  return {
+    image: image.image,
+    graph,
+    anchor: idOf(0),
+    relations: relations.length,
+  };
 }
 
-function measure(count, family) {
-  const built = build(count, family.degree);
-  const depth = family.depth(count);
+export function FRONTIER_SIZE(closed) {
+  if (!isPlainRecord(closed)) {
+    throw new TypeError('closed result must be a plain object');
+  }
+  const ok = safeOwnField(closed, 'ok', 'closed.ok');
+  if (typeof ok !== 'boolean') {
+    throw new TypeError('closed.ok must be a boolean');
+  }
+  if (!ok) return 0;
+  const frontiers = safeOwnField(closed, 'frontiers', 'closed.frontiers');
+  if (!isPlainRecord(frontiers)) {
+    throw new TypeError('closed.frontiers must be a plain object');
+  }
+  let total = 0;
+  let keys;
+  try {
+    keys = Object.keys(frontiers);
+  } catch {
+    throw new TypeError('closed.frontiers keys are not accessible');
+  }
+  for (const key of keys) {
+    const ids = safeOwnField(frontiers, key, `closed.frontiers.${key}`);
+    const snap = snapshotDenseArray(ids, `closed.frontiers.${key}`, 0);
+    total += snap.length;
+  }
+  return total;
+}
+
+function validateFamily(family) {
+  if (!isPlainRecord(family)) {
+    throw new TypeError('family must be a plain object');
+  }
+  const name = safeOwnField(family, 'name', 'family.name');
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new TypeError('family.name must be a non-empty string');
+  }
+  const degree = assertPositiveSafeInt(
+    safeOwnField(family, 'degree', 'family.degree'),
+    'family.degree',
+    1
+  );
+  const depthFn = safeOwnField(family, 'depth', 'family.depth');
+  if (typeof depthFn !== 'function') {
+    throw new TypeError('family.depth must be a function');
+  }
+  return { name, degree, depth: depthFn };
+}
+
+function normalizeNonNegZero(value) {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+export function measure(count, family, options = {}) {
+  assertPositiveSafeInt(count, 'count', 2);
+  const cleanFamily = validateFamily(family);
+  if (!isPlainRecord(options)) {
+    throw new TypeError('options must be a plain object');
+  }
+  const rawReps = safeOwnField(options, 'reps', 'options.reps');
+  const reps =
+    rawReps === undefined
+      ? count <= 100
+        ? 15
+        : count <= 1000
+          ? 9
+          : count <= 10000
+            ? 5
+            : 3
+      : assertPositiveSafeInt(rawReps, 'options.reps', 1);
+
+  const built = build(count, cleanFamily.degree);
+  const depth = assertPositiveSafeInt(
+    cleanFamily.depth(count),
+    'family.depth(count)',
+    1
+  );
   const plan = makePlan({
-    anchor: { mode: 'supplied', witness: [{ nodeId: built.anchor, queryTerm: 'scale' }] },
+    anchor: {
+      mode: 'supplied',
+      witness: [{ nodeId: built.anchor, queryTerm: 'scale' }],
+    },
     frontierMap: { supports: 'F_S' },
     depth,
     cardinalityBound: 1,
@@ -80,7 +823,6 @@ function measure(count, family) {
   const preparedGraph = prepareGraph(built.graph);
   const validated = validatePlan(plan);
   const nodeIds = new Set(preparedGraph.nodes.map((node) => node.id));
-  const reps = count <= 100 ? 15 : count <= 1000 ? 9 : count <= 10000 ? 5 : 3;
   const anchor = [];
   const closure = [];
   const cover = [];
@@ -89,36 +831,92 @@ function measure(count, family) {
   let frontierSize = 0;
   let edges = 0;
   let status = '';
+  let baselineKarRoot = '';
+
   for (let rep = 0; rep < reps; rep += 1) {
-    if (global.gc) global.gc();
+    if (typeof globalThis.gc === 'function') globalThis.gc();
     const before = process.memoryUsage().heapUsed;
     const anchorStart = performance.now();
-    const resolved = resolveAnchor('scale the lodging rule', nodeIds, validated.anchor);
-    anchor.push(performance.now() - anchorStart);
+    const resolved = resolveAnchor(
+      'scale the lodging rule',
+      nodeIds,
+      validated.anchor
+    );
+    anchor.push(normalizeNonNegZero(performance.now() - anchorStart));
+    if (resolved.rejected) {
+      throw new Error(`anchor rejected for ${cleanFamily.name} ${count}`);
+    }
     const closureStart = performance.now();
-    const closed = closeFrontiers(preparedGraph, validated, resolved.commitment.nodes);
-    closure.push(performance.now() - closureStart);
+    const closed = closeFrontiers(
+      preparedGraph,
+      validated,
+      resolved.commitment.nodes
+    );
+    closure.push(normalizeNonNegZero(performance.now() - closureStart));
+    if (!closed.ok) {
+      throw new Error(`closure failed for ${cleanFamily.name} ${count}`);
+    }
     const coverStart = performance.now();
-    const selected = selectCover(validated, closed.ok ? closed.admissions : [], preparedImage.texts);
-    cover.push(performance.now() - coverStart);
-    heap.push(process.memoryUsage().heapUsed - before);
-    const full = evaluate(built.image, built.graph, 'scale the lodging rule', plan);
+    const selected = selectCover(
+      validated,
+      closed.admissions,
+      preparedImage.texts
+    );
+    cover.push(normalizeNonNegZero(performance.now() - coverStart));
+    heap.push(normalizeNonNegZero(process.memoryUsage().heapUsed - before));
+    const full = evaluate(
+      built.image,
+      built.graph,
+      'scale the lodging rule',
+      plan
+    );
     const verifyStart = performance.now();
-    const verdict = verify(built.image, built.graph, 'scale the lodging rule', plan, full);
-    verification.push(performance.now() - verifyStart);
-    if (!verdict.ok) throw new Error(`verify failed for ${family.name} ${count}`);
-    frontierSize = FRONTIER_SIZE(closed);
-    edges = closed.edges;
-    status = selected.status;
-    if (!closed.ok) throw new Error(`closure failed for ${family.name} ${count}`);
+    const verdict = verify(
+      built.image,
+      built.graph,
+      'scale the lodging rule',
+      plan,
+      full
+    );
+    verification.push(normalizeNonNegZero(performance.now() - verifyStart));
+    if (!verdict.ok) {
+      throw new Error(`verify failed for ${cleanFamily.name} ${count}`);
+    }
+    if (full.status !== selected.status) {
+      throw new Error(
+        `split-phase status mismatch for ${cleanFamily.name} ${count}: ${selected.status} !== ${full.status}`
+      );
+    }
+    const currentFrontierSize = FRONTIER_SIZE(closed);
+    const currentEdges = closed.edges;
+    const currentStatus = selected.status;
+    const currentKarRoot = full.roots?.karRoot ?? '';
+    if (typeof currentKarRoot !== 'string' || currentKarRoot.length === 0) {
+      throw new Error(`missing karRoot for ${cleanFamily.name} ${count}`);
+    }
+    if (rep === 0) {
+      frontierSize = currentFrontierSize;
+      edges = currentEdges;
+      status = currentStatus;
+      baselineKarRoot = currentKarRoot;
+    } else if (
+      currentFrontierSize !== frontierSize ||
+      currentEdges !== edges ||
+      currentStatus !== status ||
+      currentKarRoot !== baselineKarRoot
+    ) {
+      throw new Error(
+        `nondeterministic replay for ${cleanFamily.name} ${count} at rep ${rep}`
+      );
+    }
   }
-  if (family.degree === 1 && depth === count - 1 && edges !== count - 1) {
+  if (cleanFamily.degree === 1 && depth === count - 1 && edges !== count - 1) {
     throw new Error(`expected ${count - 1} edges, saw ${edges}`);
   }
   return {
-    family: family.name,
+    family: cleanFamily.name,
     nodes: count,
-    degree: family.degree,
+    degree: cleanFamily.degree,
     depth,
     relations: built.relations,
     reps,
@@ -133,17 +931,222 @@ function measure(count, family) {
   };
 }
 
-function FRONTIER_SIZE(closed) {
-  if (!closed.ok) return 0;
-  return Object.values(closed.frontiers).reduce((sum, ids) => sum + ids.length, 0);
+function getErrCode(err) {
+  if (err === null || typeof err !== 'object') return undefined;
+  try {
+    return typeof err.code === 'string' ? err.code : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-const results = [];
-for (const family of families) {
-  for (const count of sizes) {
-    const row = measure(count, family);
-    results.push(row);
-    fs.writeFileSync(path.join(here, 'scale-results.json'), `${JSON.stringify(results, null, 2)}\n`);
-    console.log(`${row.family} n=${row.nodes} closure p50=${row.closureMs.p50.toFixed(2)}ms edges=${row.visitedEdges} frontier=${row.frontierSize}`);
+function isAllowedDarwinSystemSymlink(prefix) {
+  if (process.platform !== 'darwin') return false;
+  if (prefix !== '/var' && prefix !== '/tmp' && prefix !== '/etc') return false;
+  try {
+    return realpathSync(prefix) === `/private${prefix}`;
+  } catch {
+    return false;
   }
+}
+
+function assertSafeAncestors(resolvedPath) {
+  const dir = path.dirname(resolvedPath);
+  const parsed = path.parse(dir);
+  const rel = dir.slice(parsed.root.length);
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  let cursor = parsed.root;
+  for (const part of parts) {
+    cursor = path.join(cursor, part);
+    let st = null;
+    try {
+      st = lstatSync(cursor);
+    } catch (err) {
+      if (getErrCode(err) === 'ENOENT') break;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      if (isAllowedDarwinSystemSymlink(cursor)) continue;
+      throw new Error(`Refusing to traverse symbolic link ancestor: ${cursor}`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`Refusing to traverse non-directory ancestor: ${cursor}`);
+    }
+  }
+}
+
+function assertSafeLeaf(resolvedPath) {
+  let existing = null;
+  try {
+    existing = lstatSync(resolvedPath);
+  } catch (err) {
+    if (getErrCode(err) !== 'ENOENT') throw err;
+  }
+  if (existing !== null) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symbolic link: ${resolvedPath}`);
+    }
+    if (existing.isDirectory()) {
+      throw new Error(`Refusing to overwrite directory: ${resolvedPath}`);
+    }
+    if (!existing.isFile()) {
+      throw new Error(
+        `Refusing to overwrite non-regular file: ${resolvedPath}`
+      );
+    }
+  }
+}
+
+function validateOutPath(outPath) {
+  if (
+    typeof outPath !== 'string' ||
+    outPath.trim().length === 0 ||
+    outPath.includes('\0')
+  ) {
+    throw new TypeError(
+      'outPath must be a non-empty path string without NUL bytes'
+    );
+  }
+  if (/[\\/]$/.test(outPath)) {
+    throw new TypeError('outPath must not end with a path separator');
+  }
+  const resolved = path.resolve(outPath);
+  assertSafeAncestors(resolved);
+  assertSafeLeaf(resolved);
+  return resolved;
+}
+
+export function writeReportAtomic(outPath, serialized) {
+  if (typeof serialized !== 'string') {
+    throw new TypeError('serialized report payload must be a string');
+  }
+  const resolved = validateOutPath(outPath);
+  const dir = path.dirname(resolved);
+  mkdirSync(dir, { recursive: true });
+  assertSafeAncestors(resolved);
+  assertSafeLeaf(resolved);
+  const tmpName = `.${path.basename(resolved)}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  const tmpPath = path.join(dir, tmpName);
+  let fd = null;
+  let tempCreated = false;
+  try {
+    fd = openSync(
+      tmpPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+      0o644
+    );
+    tempCreated = true;
+    writeFileSync(fd, serialized, 'utf8');
+    closeSync(fd);
+    fd = null;
+    assertSafeAncestors(resolved);
+    assertSafeLeaf(resolved);
+    renameSync(tmpPath, resolved);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+    if (tempCreated) {
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+    throw err;
+  }
+  return resolved;
+}
+
+export function runScaleBenchmark(options = {}) {
+  if (!isPlainRecord(options)) {
+    throw new TypeError('options must be a plain object');
+  }
+  const rawSizes = safeOwnField(options, 'sizes', 'options.sizes');
+  const rawSizesSnap =
+    rawSizes === undefined
+      ? [...DEFAULT_SIZES]
+      : snapshotDenseArray(rawSizes, 'options.sizes', 1);
+  const cleanSizes = rawSizesSnap.map((item, i) =>
+    assertPositiveSafeInt(item, `options.sizes[${i}]`, 2)
+  );
+
+  const rawFamilies = safeOwnField(options, 'families', 'options.families');
+  const rawFamiliesSnap =
+    rawFamilies === undefined
+      ? [...DEFAULT_FAMILIES]
+      : snapshotDenseArray(rawFamilies, 'options.families', 1);
+  const cleanFamilies = rawFamiliesSnap.map((item) => validateFamily(item));
+
+  const rawWriteFile = safeOwnField(options, 'writeFile', 'options.writeFile');
+  if (rawWriteFile !== undefined && typeof rawWriteFile !== 'boolean') {
+    throw new TypeError('options.writeFile must be a boolean');
+  }
+  const shouldWrite = rawWriteFile ?? true;
+
+  const rawLog = safeOwnField(options, 'log', 'options.log');
+  if (rawLog !== undefined && typeof rawLog !== 'boolean') {
+    throw new TypeError('options.log must be a boolean');
+  }
+  const shouldLog = rawLog ?? true;
+
+  const rawOutPath = safeOwnField(options, 'outPath', 'options.outPath');
+  const outPath = rawOutPath === undefined ? DEFAULT_OUTPUT_PATH : rawOutPath;
+  if (shouldWrite) {
+    validateOutPath(outPath);
+  }
+  const rawReps = safeOwnField(options, 'reps', 'options.reps');
+  if (rawReps !== undefined) {
+    assertPositiveSafeInt(rawReps, 'options.reps', 1);
+  }
+
+  const results = [];
+  for (const family of cleanFamilies) {
+    for (const count of cleanSizes) {
+      const row = measure(
+        count,
+        family,
+        rawReps === undefined ? {} : { reps: rawReps }
+      );
+      results.push(row);
+      if (shouldWrite) {
+        writeReportAtomic(outPath, `${JSON.stringify(results, null, 2)}\n`);
+      }
+      if (shouldLog) {
+        console.log(
+          `${row.family} n=${row.nodes} closure p50=${row.closureMs.p50.toFixed(2)}ms edges=${row.visitedEdges} frontier=${row.frontierSize}`
+        );
+      }
+    }
+  }
+  return results;
+}
+
+function isDirectMain(metaUrl) {
+  const entry = process.argv[1];
+  if (typeof entry !== 'string' || entry.length === 0) return false;
+  let scriptPath = fileURLToPath(metaUrl);
+  let argvPath = path.resolve(entry);
+  try {
+    scriptPath = realpathSync(scriptPath);
+  } catch {
+    // fall back to unresolved path
+  }
+  try {
+    argvPath = realpathSync(argvPath);
+  } catch {
+    // fall back to unresolved path
+  }
+  if (process.platform === 'win32') {
+    return scriptPath.toLowerCase() === argvPath.toLowerCase();
+  }
+  return scriptPath === argvPath;
+}
+
+if (isDirectMain(import.meta.url)) {
+  runScaleBenchmark();
 }
