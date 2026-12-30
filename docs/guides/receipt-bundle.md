@@ -57,7 +57,8 @@ knolo receipt export --all \
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
-fails closed and writes nothing.
+writes nothing. The error names the failing input file (for example,
+`qr_00000000000000000000000b.json`) so you can inspect it in `auditDir`.
 
 ## Verify
 

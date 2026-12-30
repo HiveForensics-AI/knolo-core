@@ -182,13 +182,20 @@ async function exportAllReceipts(flags, options) {
         `Receipt id does not match ${entry.name}. Nothing was written.`
       );
     }
-    const bundle = await buildAndValidateBundle(record, {
-      config,
-      flags,
-      cwd,
-      core,
-      imageCache,
-    });
+    let bundle;
+    try {
+      bundle = await buildAndValidateBundle(record, {
+        config,
+        flags,
+        cwd,
+        core,
+        imageCache,
+      });
+    } catch (error) {
+      throw new Error(`Receipt ${entry.name}: ${messageOf(error)}`, {
+        cause: error,
+      });
+    }
     const fileName = `${record.receiptId}.receipt.json`;
     const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
     prepared.push({
