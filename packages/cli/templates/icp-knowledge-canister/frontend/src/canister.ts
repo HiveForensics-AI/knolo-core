@@ -3,7 +3,13 @@ import type { ActorMethod, ActorSubclass } from '@dfinity/agent';
 import { IDL } from '@dfinity/candid';
 import type { InterfaceFactory } from '@dfinity/candid/lib/cjs/idl';
 
-import { resolveCanisterId, resolveNetwork, resolveReplicaHost } from './canisterConfig';
+import {
+  IC_REPLICA_HOST,
+  LOCAL_REPLICA_HOST,
+  resolveCanisterId,
+  resolveNetwork,
+  resolveReplicaHost,
+} from './canisterConfig';
 
 export type Opt<T> = [] | [T];
 
@@ -65,18 +71,45 @@ export const idlFactory: InterfaceFactory = ({ IDL: idl }) => {
 };
 
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  try {
+    if (error instanceof Error) {
+      const msg = typeof error.message === 'string' ? error.message.trim() : '';
+      return msg || 'Unknown error';
+    }
+    const text = String(error).trim();
+    return text || 'Unknown error';
+  } catch {
+    return 'Unknown error';
+  }
 }
 
-export function getClientConfig(locationLike: Pick<Location, 'hostname'> = window.location) {
+function nonEmptyEnv(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+export function getClientConfig(
+  locationLike: Pick<Location, 'hostname'> = window.location
+) {
+  const env = import.meta.env;
   const network = resolveNetwork(
-    import.meta.env.VITE_DFX_NETWORK ?? __KNOLO_DFX_NETWORK__,
+    nonEmptyEnv(env?.VITE_DFX_NETWORK) ?? nonEmptyEnv(__KNOLO_DFX_NETWORK__),
     locationLike.hostname
-  );
-  const host = resolveReplicaHost(locationLike.hostname, import.meta.env.VITE_IC_HOST);
+  ).toLowerCase();
+  const explicitHost = nonEmptyEnv(env?.VITE_IC_HOST);
+  const host =
+    explicitHost ??
+    (network === 'ic'
+      ? IC_REPLICA_HOST
+      : network === 'local'
+        ? LOCAL_REPLICA_HOST
+        : resolveReplicaHost(locationLike.hostname, undefined));
   const canisterId = resolveCanisterId(
-    import.meta.env.VITE_KNOLO_CANISTER_ID,
-    __KNOLO_CANISTER_ID__
+    nonEmptyEnv(env?.VITE_KNOLO_CANISTER_ID),
+    nonEmptyEnv(__KNOLO_CANISTER_ID__)
   );
 
   return { canisterId, host, network };
@@ -104,7 +137,7 @@ async function createKnoloActor(): Promise<ActorSubclass<KnoloService>> {
   }
 
   const agent = new HttpAgent({ host: config.host });
-  if (config.network !== 'ic') {
+  if (config.network.toLowerCase() !== 'ic') {
     await agent.fetchRootKey().catch((error: unknown) => {
       throw new Error(
         `Unable to fetch the local replica root key from ${config.host}: ${formatError(error)}`
