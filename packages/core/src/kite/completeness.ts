@@ -1,8 +1,248 @@
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import { KiteError } from './errors.js';
 import type { KiteCompleteness, KiteCompletenessRule } from './types.js';
 
-function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_SET_ADD = WeakSet.prototype.add;
+const CLEARED_WEB_SLOTS = new WeakSet<object>();
+
+type NodeUtilTypesSubset = {
+  isNativeError?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isProxy?: (value: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
+        };
+      }
+    ).process;
+    return proc?.getBuiltinModule?.('node:util/types');
+  } catch {
+    return undefined;
+  }
+})();
+
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const DOM_EXCEPTION_NAME =
+  typeof DOMException === 'function'
+    ? Object.getOwnPropertyDescriptor(DOMException.prototype, 'name')?.get
+    : undefined;
+const MAP_ITERATOR_NEXT: (() => unknown) | undefined = (() => {
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF(new Map().entries()) as {
+      next?: () => unknown;
+    } | null;
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITERATOR_NEXT: (() => unknown) | undefined = (() => {
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF(new Set().values()) as {
+      next?: () => unknown;
+    } | null;
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const GENERATOR_RETURN: (() => unknown) | undefined = (() => {
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF((function* () {})()) as {
+      return?: () => unknown;
+    } | null;
+    return typeof proto?.return === 'function' ? proto.return : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const ARRAY_ITERATOR_NEXT: (() => unknown) | undefined = (() => {
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF([].values()) as {
+      next?: () => unknown;
+    } | null;
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITERATOR_NEXT: (() => unknown) | undefined = (() => {
+  try {
+    const proto = OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]()) as {
+      next?: () => unknown;
+    } | null;
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+function hasWebBuiltinSlot(value: object): boolean {
+  if (WEAK_SET_HAS.call(CLEARED_WEB_SLOTS, value)) return false;
+  const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  const target = Error as { stackTraceLimit?: unknown };
+  const restore = Boolean(limit?.writable);
+  if (restore) {
+    target.stackTraceLimit = 0;
+  }
+  try {
+    if (URL_HREF) {
+      try {
+        REFLECT_APPLY(URL_HREF, value, []);
+        return true;
+      } catch {
+        // not a URL
+      }
+    }
+    if (URL_SEARCH_PARAMS_HAS) {
+      try {
+        REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+        return true;
+      } catch {
+        // not a URLSearchParams
+      }
+    }
+    if (DOM_EXCEPTION_NAME) {
+      try {
+        REFLECT_APPLY(DOM_EXCEPTION_NAME, value, []);
+        return true;
+      } catch {
+        // not a DOMException
+      }
+    }
+    if (!NODE_UTIL_TYPES?.isMapIterator && MAP_ITERATOR_NEXT) {
+      try {
+        REFLECT_APPLY(MAP_ITERATOR_NEXT, value, []);
+        return true;
+      } catch {
+        // not a MapIterator
+      }
+    }
+    if (!NODE_UTIL_TYPES?.isSetIterator && SET_ITERATOR_NEXT) {
+      try {
+        REFLECT_APPLY(SET_ITERATOR_NEXT, value, []);
+        return true;
+      } catch {
+        // not a SetIterator
+      }
+    }
+    if (!NODE_UTIL_TYPES?.isGeneratorObject && GENERATOR_RETURN) {
+      try {
+        REFLECT_APPLY(GENERATOR_RETURN, value, []);
+        return true;
+      } catch {
+        // not a Generator
+      }
+    }
+    if (ARRAY_ITERATOR_NEXT) {
+      try {
+        REFLECT_APPLY(ARRAY_ITERATOR_NEXT, value, []);
+        return true;
+      } catch {
+        // not an ArrayIterator
+      }
+    }
+    if (STRING_ITERATOR_NEXT) {
+      try {
+        REFLECT_APPLY(STRING_ITERATOR_NEXT, value, []);
+        return true;
+      } catch {
+        // not a StringIterator
+      }
+    }
+  } finally {
+    if (restore) {
+      target.stackTraceLimit = limit?.value;
+    }
+  }
+  if (!NODE_UTIL_TYPES?.isProxy?.(value)) {
+    WEAK_SET_ADD.call(CLEARED_WEB_SLOTS, value);
+  }
+  return false;
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (NODE_UTIL_TYPES?.isNativeError?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isGeneratorObject?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isExternal?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isMapIterator?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isSetIterator?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isKeyObject?.(value)) return true;
+    if (NODE_UTIL_TYPES?.isCryptoKey?.(value)) return true;
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (Symbol.toStringTag in value) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+    if (hasBuiltInSlot(value)) return true;
+    if (hasWebBuiltinSlot(value)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function safeHasOwn(value: object, key: PropertyKey): boolean | null {
+  try {
+    return REFLECT_APPLY(HAS_OWN, value, [key]);
+  } catch {
+    return null;
+  }
+}
+
+function readOwnField(
+  record: Record<string, unknown>,
+  key: string,
+  message: string,
+  path: string
+): unknown {
+  try {
+    return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+  } catch (error) {
+    throw new KiteError('KITE_RULES_INVALID', message, path, error);
+  }
 }
 
 function assertHasLookup(
@@ -10,7 +250,16 @@ function assertHasLookup(
   path: string,
   message: string
 ): (key: string) => boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch (error) {
+    throw new KiteError('KITE_RULES_INVALID', message, path, error);
+  }
+  if (isArr) {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
   let hasFn: unknown;
@@ -31,33 +280,93 @@ function assertHasLookup(
   };
 }
 
+function readLengthSafe(
+  arr: unknown[],
+  path: string,
+  message: string
+): unknown {
+  try {
+    return arr.length;
+  } catch (error) {
+    throw new KiteError('KITE_RULES_INVALID', message, path, error);
+  }
+}
+
 function assertDenseArray<T>(
   value: unknown,
   path: string,
   message: string
 ): T[] {
-  if (!Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch (error) {
+    throw new KiteError('KITE_RULES_INVALID', message, path, error);
+  }
+  if (!isArr) {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const length = value.length;
+  const arr = value as unknown[];
+  const length = readLengthSafe(arr, path, message);
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0)
+  ) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  if (length > 0) {
+    const first = safeHasOwn(arr, 0);
+    if (first === null) {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
+    if (!first) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Sparse array element at ${path}[0] is not allowed.`,
+        `${path}[0]`
+      );
+    }
+    const last = safeHasOwn(arr, length - 1);
+    if (last === null) {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
+    if (!last) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Sparse array element at ${path}[${length - 1}] is not allowed.`,
+        `${path}[${length - 1}]`
+      );
+    }
+  }
   const snapshot: T[] = [];
   for (let i = 0; i < length; i += 1) {
-    if (value.length !== length) {
+    if (!Object.is(readLengthSafe(arr, path, message), length)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         `Array length at ${path} changed during validation.`,
         path
       );
     }
-    if (!hasOwn(value, i)) {
+    const present = safeHasOwn(arr, i);
+    if (present === null) {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
+    if (!present) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         `Sparse array element at ${path}[${i}] is not allowed.`,
         `${path}[${i}]`
       );
     }
-    const item = value[i] as T;
-    if (value.length !== length) {
+    let item: T;
+    try {
+      item = arr[i] as T;
+    } catch (error) {
+      throw new KiteError('KITE_RULES_INVALID', message, path, error);
+    }
+    if (!Object.is(readLengthSafe(arr, path, message), length)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         `Array length at ${path} changed during validation.`,
@@ -66,7 +375,7 @@ function assertDenseArray<T>(
     }
     snapshot.push(item);
   }
-  if (value.length !== length) {
+  if (!Object.is(readLengthSafe(arr, path, message), length)) {
     throw new KiteError(
       'KITE_RULES_INVALID',
       `Array length at ${path} changed during validation.`,
@@ -77,21 +386,19 @@ function assertDenseArray<T>(
 }
 
 function assertRule(raw: unknown, index: number): KiteCompletenessRule {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  const path = `completeness.${index}`;
+  if (!isPlainRecord(raw)) {
     throw new KiteError(
       'KITE_RULES_INVALID',
-      'Completeness rule must be an object.',
-      `completeness.${index}`
+      'Completeness rule must be a plain object.',
+      path
     );
   }
-  const record = raw as Record<string, unknown>;
-  const id = hasOwn(record, 'id') ? record.id : undefined;
-  const collection = hasOwn(record, 'collection')
-    ? record.collection
-    : undefined;
-  const obligationId = hasOwn(record, 'obligationId')
-    ? record.obligationId
-    : undefined;
+  const fieldErr =
+    'Completeness rule must have own non-empty string id, collection, and obligationId.';
+  const id = readOwnField(raw, 'id', fieldErr, path);
+  const collection = readOwnField(raw, 'collection', fieldErr, path);
+  const obligationId = readOwnField(raw, 'obligationId', fieldErr, path);
   if (
     typeof id !== 'string' ||
     id.trim().length === 0 ||
@@ -100,11 +407,7 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
     typeof obligationId !== 'string' ||
     obligationId.trim().length === 0
   ) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Completeness rule must have own non-empty string id, collection, and obligationId.',
-      `completeness.${index}`
-    );
+    throw new KiteError('KITE_RULES_INVALID', fieldErr, path);
   }
   return { id, collection, obligationId };
 }
@@ -112,21 +415,21 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
 function signedCollectionsById(
   completeness: KiteCompleteness
 ): Map<string, Set<string>> {
-  if (
-    !completeness ||
-    typeof completeness !== 'object' ||
-    Array.isArray(completeness)
-  ) {
+  if (!isPlainRecord(completeness)) {
     throw new KiteError(
       'KITE_RULES_INVALID',
-      'Completeness must be an object.',
+      'Completeness must be a plain object.',
       'completeness'
     );
   }
+  const rawDeclarations = readOwnField(
+    completeness,
+    'declarations',
+    'Completeness declarations must be an array.',
+    'completeness.declarations'
+  );
   const declarations = assertDenseArray<unknown>(
-    hasOwn(completeness, 'declarations')
-      ? completeness.declarations
-      : undefined,
+    rawDeclarations,
     'completeness.declarations',
     'Completeness declarations must be an array.'
   );
@@ -135,19 +438,18 @@ function signedCollectionsById(
   for (let i = 0; i < declarations.length; i += 1) {
     const item = declarations[i];
     const path = `completeness.declarations.${i}`;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    if (!isPlainRecord(item)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
-        'Completeness declaration must be an object.',
+        'Completeness declaration must be a plain object.',
         path
       );
     }
-    const record = item as Record<string, unknown>;
-    const id = hasOwn(record, 'id') ? record.id : undefined;
-    const collection = hasOwn(record, 'collection')
-      ? record.collection
-      : undefined;
-    const signed = hasOwn(record, 'signed') ? record.signed : undefined;
+    const fieldErr =
+      'Completeness declaration must have own non-empty string id, non-empty string collection, and boolean signed.';
+    const id = readOwnField(item, 'id', fieldErr, path);
+    const collection = readOwnField(item, 'collection', fieldErr, path);
+    const signed = readOwnField(item, 'signed', fieldErr, path);
     if (
       typeof id !== 'string' ||
       id.trim().length === 0 ||
@@ -155,11 +457,7 @@ function signedCollectionsById(
       collection.trim().length === 0 ||
       typeof signed !== 'boolean'
     ) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'Completeness declaration must have own non-empty string id, non-empty string collection, and boolean signed.',
-        path
-      );
+      throw new KiteError('KITE_RULES_INVALID', fieldErr, path);
     }
     if (seenIds.has(id)) {
       throw new KiteError(
@@ -180,6 +478,24 @@ function signedCollectionsById(
   return byId;
 }
 
+function assertConsistentRuleCollections(
+  rules: readonly KiteCompletenessRule[]
+): void {
+  const collectionById = new Map<string, string>();
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i];
+    const existing = collectionById.get(rule.id);
+    if (existing !== undefined && existing !== rule.collection) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Completeness rule id "${rule.id}" maps to conflicting collections.`,
+        `rules.completeness.${i}.collection`
+      );
+    }
+    collectionById.set(rule.id, rule.collection);
+  }
+}
+
 function isRuleSigned(
   rule: KiteCompletenessRule,
   signedById: ReadonlyMap<string, ReadonlySet<string>>
@@ -198,6 +514,7 @@ export function coveredObligationIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   const isUnmet = assertHasLookup(
     unmet,
     'unmet',
@@ -265,6 +582,7 @@ export function completenessGapIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   const signedById = signedCollectionsById(completeness);
   return [
     ...new Set(
@@ -283,5 +601,6 @@ export function negativeCollections(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  assertConsistentRuleCollections(checkedRules);
   return [...new Set(checkedRules.map((rule) => rule.collection))].sort();
 }
