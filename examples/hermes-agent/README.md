@@ -71,7 +71,8 @@ Python dependencies including the `mcp` extra. All 19 assertions passed in
 each of two independent processes (38 total). No language model was invoked.
 
 If you do not already have the pinned Hermes environment, prepare it in an
-external disposable directory using Git, uv and Python 3.11–3.14. This setup
+external disposable directory using Git, uv and Python 3.14 (the pinned lockfile
+requires Python 3.14+). This setup
 requires network access to download public dependencies; the smoke itself
 does not require a network connection.
 
@@ -84,7 +85,7 @@ mkdir "$SETUP_DIR/home"
   cd "$SETUP_DIR/hermes"
   env HOME="$SETUP_DIR/home" UV_CACHE_DIR="$SETUP_DIR/cache" \
     UV_PROJECT_ENVIRONMENT="$SETUP_DIR/venv" \
-    uv --no-config sync --frozen --no-dev --no-install-project --extra mcp --no-build
+    uv --no-config sync --frozen --no-dev --no-install-project --extra mcp --no-build --python 3.14
 )
 HERMES_SRC="$SETUP_DIR/hermes"
 HERMES_PYTHON="$SETUP_DIR/venv/bin/python"
@@ -94,7 +95,11 @@ Run from the Knolo repository root. Set `HERMES_SRC` to the absolute path of
 the official Hermes source checkout and `HERMES_PYTHON` to the absolute path
 of its prepared Python environment. Each process uses its own disposable
 operating-system home and Hermes home, and inherits no provider credentials.
-The script refuses a non-empty Hermes home and the default `~/.hermes`.
+The script refuses a non-empty Hermes home and the default `~/.hermes`. The path-normalization regression can be run without Hermes or dependencies, including on Python 3.11:
+
+```bash
+python3 -m unittest discover -s examples/hermes-agent -p test_hermes_smoke.py
+```
 
 ```bash
 NODE_BIN="$(command -v node)"

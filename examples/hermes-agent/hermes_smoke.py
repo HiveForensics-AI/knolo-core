@@ -63,8 +63,8 @@ def require_fresh_home() -> Path:
     raw = os.environ.get("HERMES_HOME", "").strip()
     if not raw:
         fail("set HERMES_HOME to an empty disposable directory")
-    home = Path(raw).expanduser()
-    if home.resolve() == (Path.home() / ".hermes").resolve():
+    home = Path(raw).expanduser().resolve()
+    if home == (Path.home() / ".hermes").resolve():
         fail("HERMES_HOME points at the real ~/.hermes profile")
     if not home.is_dir():
         fail(f"HERMES_HOME must be an existing empty directory: {home}")
