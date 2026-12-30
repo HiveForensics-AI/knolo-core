@@ -8,12 +8,7 @@ import {
   type Pack,
 } from '@knolo/core';
 import { CodeImageError } from './errors.js';
-import {
-  PYTHON_CHUNKER,
-  scanWorkspace,
-  typescriptChunkerId,
-  type CodeChunk,
-} from './scan.js';
+import type { CodeChunk } from './scan.js';
 
 export const PACK_NAME = 'workspace.knolo';
 export const PIN_NAME = 'workspace.pin.json';
@@ -36,6 +31,9 @@ export type LoadedCodeImage = {
 
 export async function buildCodeImage(root: string): Promise<CodePin> {
   const resolved = path.resolve(root);
+  // The scanner loads TypeScript. Reading an existing image never needs it.
+  const { PYTHON_CHUNKER, scanWorkspace, typescriptChunkerId } =
+    await import('./scan.js');
   const chunks = await scanWorkspace(resolved);
   const bytes = await buildPack(
     chunks.map((chunk) => ({
