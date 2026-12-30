@@ -437,6 +437,71 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('add rejects an unsupported file before adding or replacing a source', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-type-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const config = path.join(cwd, 'knolo.config.json');
+  const before = readFileSync(config);
+  writeFileSync(path.join(cwd, 'labels.csv'), 'id,tag\n34,fluorite\n');
+
+  for (const name of ['labels', 'docs']) {
+    assert.throws(
+      () => runCli(['add', name, 'labels.csv'], cwd),
+      /Unsupported file type for labels\.csv\. Expected \.md, \.txt, or \.json\./
+    );
+    assert.deepEqual(readFileSync(config), before);
+  }
+});
+
+test('build rejects a mixed source list without replacing the last pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-type-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  const out = path.join(cwd, 'dist/knowledge.knolo');
+  const before = readFileSync(out);
+
+  // A valid source used to hide the unsupported entry and publish a partial pack.
+  writeFileSync(
+    path.join(cwd, 'docs/hello.md'),
+    'Changed since the last build.'
+  );
+  writeFileSync(path.join(cwd, 'labels.csv'), 'id,tag\n34,fluorite\n');
+  const config = path.join(cwd, 'knolo.config.json');
+  const data = JSON.parse(readFileSync(config, 'utf8'));
+  data.sources.push({ name: 'labels', path: './labels.csv' });
+  writeFileSync(config, JSON.stringify(data));
+
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /Unsupported file type for \.\/labels\.csv/
+  );
+  assert.deepEqual(readFileSync(out), before);
+});
+
+test('directory scans still filter files and explicit extensions ignore case', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-source-dir-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  mkdirSync(path.join(cwd, 'batch.csv'));
+  writeFileSync(path.join(cwd, 'batch.csv/skip.csv'), 'unrelated,entry');
+  writeFileSync(
+    path.join(cwd, 'batch.csv/notes.md'),
+    'Review notes for fluorite'
+  );
+  writeFileSync(path.join(cwd, 'review.TxT'), 'Classify fluorite as a mineral');
+
+  runCli(['add', 'docs', 'batch.csv'], cwd);
+  runCli(['add', 'review', 'review.TxT'], cwd);
+  assert.match(runCli(['build'], cwd), /indexed 2 files/);
+  const { hits } = JSON.parse(runCli(['query', 'fluorite', '--json'], cwd));
+  assert.deepEqual(hits.map((hit) => hit.source).sort(), [
+    'batch.csv/notes.md',
+    'review.TxT',
+  ]);
+});
+
 test('build skips empty source files instead of failing', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
   runCli(['init'], cwd);

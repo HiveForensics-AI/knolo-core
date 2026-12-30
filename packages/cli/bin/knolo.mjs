@@ -602,6 +602,16 @@ async function cmdAdd(args) {
   return await cmdAddLocal(args);
 }
 
+// Filter directory entries, but never silently drop a file named by the user.
+function assertSupportedSourceFile(inputPath) {
+  const extension = path.extname(path.resolve(inputPath)).toLowerCase();
+  if (!SUPPORTED_EXTENSIONS.has(extension)) {
+    throw createError(
+      `Unsupported file type for ${inputPath}. Expected .md, .txt, or .json.`
+    );
+  }
+}
+
 async function cmdAddLocal(args) {
   const [name, sourcePath] = args;
   if (!name || !sourcePath) throw createError('Usage: knolo add <name> <path>');
@@ -609,6 +619,9 @@ async function cmdAddLocal(args) {
   const resolved = path.resolve(process.cwd(), sourcePath);
   if (!existsSync(resolved))
     throw createError(`Source path does not exist: ${sourcePath}`);
+
+  if ((await fs.lstat(resolved)).isFile())
+    assertSupportedSourceFile(sourcePath);
 
   const config = readConfig();
   const normalized =
@@ -784,9 +797,8 @@ async function collectSourceFiles(sources) {
     const stats = await fs.lstat(resolved);
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
-      if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
-        files.push({ sourceName: source.name, absolutePath: resolved });
-      }
+      assertSupportedSourceFile(source.path);
+      files.push({ sourceName: source.name, absolutePath: resolved });
     } else if (stats.isDirectory()) {
       for (const file of await walkDir(resolved))
         files.push({ sourceName: source.name, absolutePath: file });
@@ -834,11 +846,7 @@ async function collectNamedFiles(sourceName, inputPath) {
   const stats = await fs.lstat(resolved);
   if (stats.isSymbolicLink()) return [];
   if (stats.isFile()) {
-    if (!SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
-      throw createError(
-        `Unsupported file type for ${inputPath}. Expected .md, .txt, or .json.`
-      );
-    }
+    assertSupportedSourceFile(inputPath);
     return [{ sourceName, absolutePath: resolved }];
   }
   if (!stats.isDirectory())
