@@ -15,6 +15,7 @@ import {
 import type { KarVerification } from './verify.js';
 import { verifyKar } from './verify.js';
 import { canonicalize } from './canonicalize.js';
+import { hasBuiltInSlot } from '../../utils/builtin_slots.js';
 import type { KarImageInput } from './v5.js';
 
 /**
@@ -72,11 +73,32 @@ export type KarDossier = {
   evaluation: KarEvaluation;
 };
 
+function safeStatusText(status: unknown): string {
+  if (typeof status === 'string') return status;
+  if (typeof status === 'symbol') {
+    try {
+      return Symbol.prototype.toString.call(status);
+    } catch {
+      return 'Symbol()';
+    }
+  }
+  if (
+    status === null ||
+    status === undefined ||
+    typeof status === 'number' ||
+    typeof status === 'boolean' ||
+    typeof status === 'bigint'
+  ) {
+    return String(status);
+  }
+  return 'unknown';
+}
+
 export function karDossierStatusStatement(status: Status): string {
   if (status === 'SATISFIED') return 'Evidence requirements satisfied';
   if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS')
     return 'Evidence requirements not satisfied';
-  return `Evaluation did not decide evidence requirements: ${status}`;
+  return `Evaluation did not decide evidence requirements: ${safeStatusText(status)}`;
 }
 
 /**
@@ -352,18 +374,170 @@ const DOSSIER_MANIFEST_IMAGE_KEYS = keySet<KarDossierManifest['image']>({
 const reflectApply: typeof Reflect.apply = Reflect.apply;
 const objectHasOwnProperty = Object.prototype.hasOwnProperty;
 const objectToString = Object.prototype.toString;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
+const functionToString = Function.prototype.toString;
 const WEAK_LOOKUP_SENTINEL = Object.create(null) as object;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF_GET =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const BLOB_SIZE_GET =
+  typeof Blob === 'function'
+    ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+    : undefined;
+const ABORT_SIGNAL_ABORTED_GET =
+  typeof AbortSignal === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+    : undefined;
+const TEXT_ENCODER_ENCODING_GET =
+  typeof TextEncoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+    : undefined;
+const TEXT_DECODER_ENCODING_GET =
+  typeof TextDecoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+    : undefined;
+const WELL_KNOWN_SYMBOLS: ReadonlySet<symbol> = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((value): value is symbol => typeof value === 'symbol')
+);
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function' || !DOMException.prototype) {
+    return undefined;
+  }
+  for (const prop of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOMException.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
+    try {
+      let threwPlain = false;
+      try {
+        reflectApply(getter, {}, []);
+      } catch {
+        threwPlain = true;
+      }
+      if (!threwPlain) continue;
+
+      let threwFake = false;
+      try {
+        reflectApply(getter, { name: 'x', message: 'y', code: 1 }, []);
+      } catch {
+        threwFake = true;
+      }
+      if (!threwFake) continue;
+
+      reflectApply(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), null),
+        []
+      );
+      reflectApply(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), Object.prototype),
+        []
+      );
+      return getter;
+    } catch {
+      // Probe failed for this getter; try next.
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+const MAP_ITERATOR_NEXT = Object.getPrototypeOf(new Map().entries())?.next as
+  (() => unknown) | undefined;
+const SET_ITERATOR_NEXT = Object.getPrototypeOf(new Set().values())?.next as
+  (() => unknown) | undefined;
+const ARRAY_ITERATOR_NEXT = Object.getPrototypeOf([].values())?.next as
+  (() => unknown) | undefined;
+const STRING_ITERATOR_NEXT = Object.getPrototypeOf(''[Symbol.iterator]())
+  ?.next as (() => unknown) | undefined;
+const REGEXP_STRING_ITERATOR_NEXT = Object.getPrototypeOf('a'.matchAll(/a/g))
+  ?.next as (() => unknown) | undefined;
+const GENERATOR_RETURN = Object.getPrototypeOf(
+  (function* () {
+    yield 0;
+  })()
+)?.return as ((value?: unknown) => unknown) | undefined;
+
+type UtilTypesCheck = (value: unknown) => boolean;
+type NodeUtilTypes = Partial<Record<string, UtilTypesCheck>>;
+
+const NODE_UTIL_SLOT_CHECK_NAMES = [
+  'isNativeError',
+  'isDate',
+  'isMap',
+  'isSet',
+  'isRegExp',
+  'isPromise',
+  'isWeakMap',
+  'isWeakSet',
+  'isBoxedPrimitive',
+  'isAnyArrayBuffer',
+  'isArrayBufferView',
+  'isArgumentsObject',
+  'isGeneratorObject',
+  'isMapIterator',
+  'isSetIterator',
+  'isModuleNamespaceObject',
+  'isCryptoKey',
+  'isKeyObject',
+  'isExternal',
+] as const;
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (id: string) => NodeUtilTypes | undefined;
+      };
+    };
+    return host.process?.getBuiltinModule?.('node:util/types');
+  } catch {
+    return undefined;
+  }
+}
+
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
+const NODE_UTIL_SLOT_CHECKS: UtilTypesCheck[] | undefined = (() => {
+  if (!NODE_UTIL_TYPES) return undefined;
+  const checks: UtilTypesCheck[] = [];
+  for (const name of NODE_UTIL_SLOT_CHECK_NAMES) {
+    const fn = NODE_UTIL_TYPES[name];
+    if (typeof fn === 'function') checks.push(fn);
+  }
+  return checks.length > 0 ? checks : undefined;
+})();
+
+const OBJECT_PROTO_METHODS = [
+  ['toString', Object.prototype.toString],
+  ['hasOwnProperty', Object.prototype.hasOwnProperty],
+  ['valueOf', Object.prototype.valueOf],
+  ['isPrototypeOf', Object.prototype.isPrototypeOf],
+  ['propertyIsEnumerable', Object.prototype.propertyIsEnumerable],
+] as const;
+
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -408,9 +582,6 @@ function safeIsArray(value: unknown): value is unknown[] {
 }
 
 function hasNonPlainBuiltInSlot(value: object): boolean {
-  if (ERROR_IS_ERROR && reflectApply(ERROR_IS_ERROR, Error, [value]) === true) {
-    return true;
-  }
   if (value instanceof Error) return true;
   if (
     TYPED_ARRAY_TO_STRING_TAG &&
@@ -418,58 +589,128 @@ function hasNonPlainBuiltInSlot(value: object): boolean {
   ) {
     return true;
   }
-  if (MAP_SIZE) {
-    try {
-      reflectApply(MAP_SIZE, value, []);
-      return true;
-    } catch {
-      // Not a Map.
+  if (NODE_UTIL_SLOT_CHECKS) {
+    for (const check of NODE_UTIL_SLOT_CHECKS) {
+      if (check(value)) return true;
+    }
+  } else {
+    if (isRealError(value) || hasBuiltInSlot(value)) return true;
+    for (const probe of [
+      MAP_ITERATOR_NEXT,
+      SET_ITERATOR_NEXT,
+      GENERATOR_RETURN,
+    ]) {
+      if (!probe) continue;
+      try {
+        reflectApply(probe, value, []);
+        return true;
+      } catch {
+        // Not this iterator/generator brand.
+      }
     }
   }
-  if (SET_SIZE) {
+  for (const probe of [
+    ARRAY_ITERATOR_NEXT,
+    STRING_ITERATOR_NEXT,
+    REGEXP_STRING_ITERATOR_NEXT,
+  ]) {
+    if (!probe) continue;
     try {
-      reflectApply(SET_SIZE, value, []);
+      reflectApply(probe, value, []);
       return true;
     } catch {
-      // Not a Set.
+      // Not this iterator brand.
     }
   }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
+  if (DOM_EXCEPTION_GETTER) {
     try {
-      reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      reflectApply(DOM_EXCEPTION_GETTER, value, []);
       return true;
     } catch {
-      // Not an ArrayBuffer.
+      // Not a DOMException.
     }
   }
-  if (DATA_VIEW_BYTE_LENGTH) {
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
     try {
-      reflectApply(DATA_VIEW_BYTE_LENGTH, value, []);
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (hasOwn(value, sym)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      reflectApply(WEAK_REF_DEREF, value, []);
       return true;
     } catch {
-      // Not a DataView.
+      // Not a WeakRef.
     }
   }
-  try {
-    reflectApply(WEAK_MAP_HAS, value, [WEAK_LOOKUP_SENTINEL]);
-    return true;
-  } catch {
-    // Not a WeakMap.
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      reflectApply(FINALIZATION_UNREGISTER, value, [WEAK_LOOKUP_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
   }
-  try {
-    reflectApply(WEAK_SET_HAS, value, [WEAK_LOOKUP_SENTINEL]);
-    return true;
-  } catch {
-    // Not a WeakSet.
+  if (URL_HREF_GET) {
+    try {
+      reflectApply(URL_HREF_GET, value, []);
+      return true;
+    } catch {
+      // Not a URL.
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      reflectApply(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      // Not a URLSearchParams.
+    }
+  }
+  if (BLOB_SIZE_GET) {
+    try {
+      reflectApply(BLOB_SIZE_GET, value, []);
+      return true;
+    } catch {
+      // Not a Blob.
+    }
+  }
+  if (ABORT_SIGNAL_ABORTED_GET) {
+    try {
+      reflectApply(ABORT_SIGNAL_ABORTED_GET, value, []);
+      return true;
+    } catch {
+      // Not an AbortSignal.
+    }
+  }
+  if (TEXT_ENCODER_ENCODING_GET) {
+    try {
+      reflectApply(TEXT_ENCODER_ENCODING_GET, value, []);
+      return true;
+    } catch {
+      // Not a TextEncoder.
+    }
+  }
+  if (TEXT_DECODER_ENCODING_GET) {
+    try {
+      reflectApply(TEXT_DECODER_ENCODING_GET, value, []);
+      return true;
+    } catch {
+      // Not a TextDecoder.
+    }
   }
   return false;
 }
 
 function isRealError(value: unknown): value is Error {
   if (!value || typeof value !== 'object') return false;
-  if (ERROR_IS_ERROR) {
+  if (typeof NODE_UTIL_TYPES?.isNativeError === 'function') {
     try {
-      return reflectApply(ERROR_IS_ERROR, Error, [value]) === true;
+      return NODE_UTIL_TYPES.isNativeError(value) === true;
     } catch {
       return false;
     }
@@ -482,45 +723,93 @@ function isRealError(value: unknown): value is Error {
   }
 }
 
+function isNativeRealmMethod(
+  fn: unknown,
+  expectedName: string,
+  sameRealmFn: unknown,
+  expectedFnProto: unknown
+): boolean {
+  if (typeof fn !== 'function' || fn === sameRealmFn) return false;
+  if (typeof NODE_UTIL_TYPES?.isProxy === 'function') {
+    if (NODE_UTIL_TYPES.isProxy(fn)) return false;
+  }
+  if (Object.getPrototypeOf(fn) !== expectedFnProto) return false;
+  return (
+    reflectApply(functionToString, fn, []) ===
+    `function ${expectedName}() { [native code] }`
+  );
+}
+
 function isCrossRealmObjectPrototype(proto: object): boolean {
   try {
+    if (proto === Object.prototype) return false;
+    if (typeof NODE_UTIL_TYPES?.isProxy === 'function') {
+      if (NODE_UTIL_TYPES.isProxy(proto)) return false;
+    }
     if (Object.getPrototypeOf(proto) !== null) return false;
-    if (hasOwn(proto, Symbol.toStringTag)) return false;
+    if (Object.keys(proto).length > 0) return false;
+    if (Object.getOwnPropertySymbols(proto).length > 0) return false;
+    if (hasOwn(proto, 'toJSON')) return false;
     const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
     if (
       !ctorDesc ||
+      ctorDesc.enumerable !== false ||
       !hasOwn(ctorDesc, 'value') ||
       typeof ctorDesc.value !== 'function'
     ) {
       return false;
     }
     const ctor = ctorDesc.value;
+    if (ctor === Object) return false;
+    if (typeof NODE_UTIL_TYPES?.isProxy === 'function') {
+      if (NODE_UTIL_TYPES.isProxy(ctor)) return false;
+    }
+    if (
+      reflectApply(functionToString, ctor, []) !==
+      'function Object() { [native code] }'
+    ) {
+      return false;
+    }
     const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
     if (
       !ctorProtoDesc ||
       !hasOwn(ctorProtoDesc, 'value') ||
-      ctorProtoDesc.value !== proto
+      ctorProtoDesc.value !== proto ||
+      ctorProtoDesc.writable !== false ||
+      ctorProtoDesc.enumerable !== false ||
+      ctorProtoDesc.configurable !== false
     ) {
       return false;
     }
     const fnProto = Object.getPrototypeOf(ctor);
-    if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
+    if (
+      typeof fnProto !== 'function' ||
+      fnProto === Function.prototype ||
+      Object.getPrototypeOf(fnProto) !== proto
+    ) {
       return false;
     }
-    const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
-    const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-    return (
-      Boolean(
-        toStringDesc &&
-        hasOwn(toStringDesc, 'value') &&
-        typeof toStringDesc.value === 'function'
-      ) &&
-      Boolean(
-        hasOwnDesc &&
-        hasOwn(hasOwnDesc, 'value') &&
-        typeof hasOwnDesc.value === 'function'
-      )
-    );
+    if (typeof NODE_UTIL_TYPES?.isProxy === 'function') {
+      if (NODE_UTIL_TYPES.isProxy(fnProto)) return false;
+    }
+    if (
+      reflectApply(functionToString, fnProto, []) !==
+      'function () { [native code] }'
+    ) {
+      return false;
+    }
+    for (const [methodName, sameRealmFn] of OBJECT_PROTO_METHODS) {
+      const desc = Object.getOwnPropertyDescriptor(proto, methodName);
+      if (
+        !desc ||
+        desc.enumerable !== false ||
+        !hasOwn(desc, 'value') ||
+        !isNativeRealmMethod(desc.value, methodName, sameRealmFn, fnProto)
+      ) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
