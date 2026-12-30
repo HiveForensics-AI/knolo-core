@@ -490,6 +490,64 @@ test('a second sha256 mount without --id does not replace the first', async () =
   }
 });
 
+test('mount add keeps MCP options only when refreshing the same pinned image', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(cwd, 'knolo-mcp.json');
+  const readConfig = async () => JSON.parse(await readFile(configPath, 'utf8'));
+  const add = (id, files, ...args) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--policy',
+        files.policyPath,
+        '--config',
+        configPath,
+        '--id',
+        id,
+        ...args,
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+    );
+
+  const files = await writeImage(cwd, imageWith(boxPolicy));
+  await add('skills', files, '--audit-dir', 'audit');
+  const config = await readConfig();
+  const [original] = config.mounts;
+  config.mounts[0] = {
+    ...original,
+    kite: {},
+    builtAt: '2026-11-09T00:00:00.000Z',
+    sourceDigest: 'ab'.repeat(32),
+    sourceRoots: [path.join(cwd, 'skills')],
+  };
+  await writeFile(configPath, JSON.stringify(config));
+
+  await add('skills', files, '--agent', 'receiver');
+  assert.deepEqual((await readConfig()).mounts, [
+    { ...config.mounts[0], agents: ['mcp', 'receiver'] },
+  ]);
+
+  await add('copy', files);
+  const image = imageWith(boxPolicy, 'shipping');
+  const other = await writeImage(home, image);
+  await add('skills', other);
+  assert.deepEqual((await readConfig()).mounts, [
+    { ...original, id: 'copy' },
+    {
+      ...original,
+      path: other.imagePath,
+      policyPath: other.policyPath,
+      sha256: other.digest,
+      stateRoot: image.stateRoot,
+    },
+  ]);
+});
+
 test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
   const { cwd, home } = await layout();
   try {
