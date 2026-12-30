@@ -185,6 +185,10 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Amp](integrations/amp.md) — a local stdio server for Amp under the
+  literal dotted `amp.mcpServers` key. The server does not listen on a
+  port. `@knolo/mcp@0.2.7` is the published command. A missing config
+  fails closed.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
