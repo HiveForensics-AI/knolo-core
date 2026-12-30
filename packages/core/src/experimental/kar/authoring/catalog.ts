@@ -48,13 +48,22 @@ export function openEvidenceCatalog(
       },
     };
   } catch (error) {
-    const message =
-      error instanceof KarError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : 'Image rejected.';
-    const code = error instanceof KarError ? error.code : 'KAR_IMAGE_REJECTED';
+    let message = 'Image rejected.';
+    let code = 'KAR_IMAGE_REJECTED';
+    try {
+      if (error instanceof KarError) {
+        const errMessage = error.message;
+        const errCode = error.code;
+        if (typeof errMessage === 'string') message = errMessage;
+        if (typeof errCode === 'string') code = errCode;
+      } else if (error instanceof Error) {
+        const errMessage = error.message;
+        if (typeof errMessage === 'string') message = errMessage;
+      }
+    } catch {
+      message = 'Image rejected.';
+      code = 'KAR_IMAGE_REJECTED';
+    }
     return {
       ok: false,
       diagnostics: [
@@ -69,6 +78,88 @@ export function openEvidenceCatalog(
   }
 }
 
+type NormalizedSelector =
+  | { strategy: 'objectId'; objectId: string }
+  | { strategy: 'locator'; locator: string }
+  | { strategy: 'source'; source: string; namespace?: string }
+  | { strategy: 'meta'; entries: Array<[string, string]> };
+
+function evidenceNotFound(path: string): {
+  ok: false;
+  diagnostic: CegDiagnostic;
+} {
+  return {
+    ok: false,
+    diagnostic: diagnostic(
+      'error',
+      'CEG_EVIDENCE_NOT_FOUND',
+      path,
+      'No Knowledge Image object matches this evidence selector.'
+    ),
+  };
+}
+
+function normalizeSelector(selector: unknown): NormalizedSelector | null {
+  if (!isPlainRecord(selector)) return null;
+  try {
+    const snapshot: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(selector)) {
+      const value = selector[key];
+      if (value !== undefined && !ALLOWED_SELECTOR_KEYS.has(key)) return null;
+      snapshot[key] = value;
+    }
+    let chosen: (typeof SELECTOR_STRATEGIES)[number] | null = null;
+    for (const strategy of SELECTOR_STRATEGIES) {
+      if (hasOwn(snapshot, strategy) && snapshot[strategy] !== undefined) {
+        if (chosen !== null) return null;
+        chosen = strategy;
+      }
+    }
+    if (chosen === null) return null;
+    const nsVal = hasOwn(snapshot, 'namespace')
+      ? snapshot.namespace
+      : undefined;
+    const hasNamespace = nsVal !== undefined;
+    if (hasNamespace && (chosen !== 'source' || typeof nsVal !== 'string')) {
+      return null;
+    }
+
+    if (chosen === 'objectId') {
+      return typeof snapshot.objectId === 'string'
+        ? { strategy: 'objectId', objectId: snapshot.objectId }
+        : null;
+    }
+    if (chosen === 'locator') {
+      return typeof snapshot.locator === 'string'
+        ? { strategy: 'locator', locator: snapshot.locator }
+        : null;
+    }
+    if (chosen === 'source') {
+      if (typeof snapshot.source !== 'string') return null;
+      return hasNamespace
+        ? {
+            strategy: 'source',
+            source: snapshot.source,
+            namespace: nsVal as string,
+          }
+        : { strategy: 'source', source: snapshot.source };
+    }
+    const selectorMeta = snapshot.meta;
+    if (!isPlainRecord(selectorMeta)) return null;
+    const keys = Object.keys(selectorMeta);
+    if (keys.length === 0) return null;
+    const entries: Array<[string, string]> = [];
+    for (const key of keys) {
+      const value = selectorMeta[key];
+      if (typeof value !== 'string') return null;
+      entries.push([key, value]);
+    }
+    return { strategy: 'meta', entries };
+  } catch {
+    return null;
+  }
+}
+
 export function resolveEvidenceSelector(
   selector: CegEvidenceSelector,
   catalog: EvidenceCatalog,
@@ -76,104 +167,63 @@ export function resolveEvidenceSelector(
 ):
   | { ok: true; id: string; text: string }
   | { ok: false; diagnostic: CegDiagnostic } {
-  if (!isPlainRecord(catalog) || !hasOwn(catalog, 'objects')) {
-    return {
-      ok: false,
-      diagnostic: diagnostic(
-        'error',
-        'CEG_EVIDENCE_NOT_FOUND',
-        path,
-        'No Knowledge Image object matches this evidence selector.'
-      ),
-    };
+  const normalized = normalizeSelector(selector);
+  if (!normalized || !isPlainRecord(catalog)) {
+    return evidenceNotFound(path);
   }
-  const rawObjects = catalog.objects;
-  if (!Array.isArray(rawObjects)) {
-    return {
-      ok: false,
-      diagnostic: diagnostic(
-        'error',
-        'CEG_EVIDENCE_NOT_FOUND',
-        path,
-        'No Knowledge Image object matches this evidence selector.'
-      ),
-    };
+  let rawObjects: unknown;
+  let len = 0;
+  try {
+    if (!hasOwn(catalog, 'objects')) {
+      return evidenceNotFound(path);
+    }
+    rawObjects = catalog.objects;
+    if (!Array.isArray(rawObjects)) {
+      return evidenceNotFound(path);
+    }
+    const rawLen = rawObjects.length;
+    if (
+      typeof rawLen !== 'number' ||
+      !Number.isSafeInteger(rawLen) ||
+      rawLen < 0 ||
+      Object.is(rawLen, -0)
+    ) {
+      return evidenceNotFound(path);
+    }
+    len = rawLen;
+  } catch {
+    return evidenceNotFound(path);
   }
-  const len = rawObjects.length;
+  const objectList = rawObjects as unknown[];
   const matches: Array<{ id: string; text: string }> = [];
   for (let i = 0; i < len; i += 1) {
-    if (rawObjects.length !== len) {
-      return {
-        ok: false,
-        diagnostic: diagnostic(
-          'error',
-          'CEG_EVIDENCE_NOT_FOUND',
-          path,
-          'No Knowledge Image object matches this evidence selector.'
-        ),
-      };
-    }
-    if (!Object.prototype.hasOwnProperty.call(rawObjects, i)) {
-      return {
-        ok: false,
-        diagnostic: diagnostic(
-          'error',
-          'CEG_EVIDENCE_NOT_FOUND',
-          path,
-          'No Knowledge Image object matches this evidence selector.'
-        ),
-      };
-    }
-    const object = rawObjects[i];
-    if (rawObjects.length !== len) {
-      return {
-        ok: false,
-        diagnostic: diagnostic(
-          'error',
-          'CEG_EVIDENCE_NOT_FOUND',
-          path,
-          'No Knowledge Image object matches this evidence selector.'
-        ),
-      };
-    }
-    if (selectorMatches(selector, object)) {
-      if (!isPlainRecord(object)) {
-        return {
-          ok: false,
-          diagnostic: diagnostic(
-            'error',
-            'CEG_EVIDENCE_NOT_FOUND',
-            path,
-            'No Knowledge Image object matches this evidence selector.'
-          ),
-        };
+    let object: unknown;
+    try {
+      if (!Object.is(objectList.length, len)) {
+        return evidenceNotFound(path);
       }
-      const id = hasOwn(object, 'id') ? object.id : undefined;
-      const text = hasOwn(object, 'text') ? object.text : undefined;
-      if (typeof id !== 'string' || typeof text !== 'string') {
-        return {
-          ok: false,
-          diagnostic: diagnostic(
-            'error',
-            'CEG_EVIDENCE_NOT_FOUND',
-            path,
-            'No Knowledge Image object matches this evidence selector.'
-          ),
-        };
+      if (!hasOwn(objectList, i)) {
+        return evidenceNotFound(path);
       }
-      matches.push({ id, text });
+      object = objectList[i];
+      if (!Object.is(objectList.length, len)) {
+        return evidenceNotFound(path);
+      }
+    } catch {
+      return evidenceNotFound(path);
     }
+    const matched = matchEvidenceObject(normalized, object);
+    if (matched) matches.push(matched);
   }
-  if (rawObjects.length !== len || matches.length === 0) {
-    return {
-      ok: false,
-      diagnostic: diagnostic(
-        'error',
-        'CEG_EVIDENCE_NOT_FOUND',
-        path,
-        'No Knowledge Image object matches this evidence selector.'
-      ),
-    };
+  try {
+    if (!Object.is(objectList.length, len)) {
+      return evidenceNotFound(path);
+    }
+  } catch {
+    return evidenceNotFound(path);
+  }
+  if (matches.length === 0) {
+    return evidenceNotFound(path);
   }
   if (matches.length > 1) {
     return {
@@ -189,13 +239,47 @@ export function resolveEvidenceSelector(
   return { ok: true, id: matches[0]!.id, text: matches[0]!.text };
 }
 
+type NodeUtilTypes = {
+  isNativeError(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isAnyArrayBuffer(value: unknown): boolean;
+  isBoxedPrimitive(value: unknown): boolean;
+  isArgumentsObject(value: unknown): boolean;
+  isGeneratorObject(value: unknown): boolean;
+  isModuleNamespaceObject(value: unknown): boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (proc && typeof proc.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util') as
+        { types?: NodeUtilTypes } | undefined;
+      if (mod && mod.types && typeof mod.types.isNativeError === 'function') {
+        return mod.types;
+      }
+    }
+  } catch {
+    // non-Node or older Node runtime; fall back to pure ECMAScript probes
+  }
+  return undefined;
+})();
+
 const TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
+const GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const REFLECT_APPLY = Reflect.apply;
+const TYPED_ARRAY_PROTO = GET_PROTOTYPE_OF(Uint8Array.prototype);
 const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
@@ -210,9 +294,87 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const ABORT_SIGNAL_ABORTED =
+  typeof AbortSignal === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+    : undefined;
+const ABORT_CONTROLLER_SIGNAL =
+  typeof AbortController === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')?.get
+    : undefined;
+const BLOB_SIZE =
+  typeof Blob === 'function'
+    ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+    : undefined;
+const TEXT_ENCODER_ENCODING =
+  typeof TextEncoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+    : undefined;
+const TEXT_DECODER_ENCODING =
+  typeof TextDecoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+    : undefined;
+const WELL_KNOWN_SYMBOLS = new Set<symbol>(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((entry): entry is symbol => typeof entry === 'symbol')
+);
+const DOM_EXCEPTION_GETTER: ((this: unknown) => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function') return undefined;
+  let sampleNull: object;
+  let sampleObj: object;
+  try {
+    sampleNull = Object.setPrototypeOf(new DOMException(''), null);
+    sampleObj = Object.setPrototypeOf(new DOMException(''), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const proto = DOMException.prototype;
+  for (const key of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(proto, key)?.get;
+    if (typeof getter !== 'function') continue;
+    let rejectsEmpty = false;
+    try {
+      REFLECT_APPLY(getter, {}, []);
+    } catch {
+      rejectsEmpty = true;
+    }
+    if (!rejectsEmpty) continue;
+    let rejectsPlainFields = false;
+    try {
+      REFLECT_APPLY(getter, { name: 'x', message: 'y', code: 1 }, []);
+    } catch {
+      rejectsPlainFields = true;
+    }
+    if (!rejectsPlainFields) continue;
+    try {
+      REFLECT_APPLY(getter, sampleNull, []);
+      REFLECT_APPLY(getter, sampleObj, []);
+      return getter;
+    } catch {
+      // try next DOMException getter
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => Symbol.keyFor(sym) === undefined && !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
@@ -222,119 +384,162 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const SENTINEL_TARGET = {};
-const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
-  .isError;
-const NOOP = () => {};
+const SENTINEL_TARGET: object = {};
+const NOOP = (): void => {};
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, record, [key]);
+}
 
 function hasExoticBrand(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    (typeof WeakRef === 'function' && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === 'function' &&
+      value === FinalizationRegistry.prototype) ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype ||
+    (typeof SharedArrayBuffer === 'function' &&
+      value === SharedArrayBuffer.prototype) ||
+    value === DataView.prototype ||
+    value === TYPED_ARRAY_PROTO ||
+    (typeof URL === 'function' && value === URL.prototype) ||
+    (typeof URLSearchParams === 'function' &&
+      value === URLSearchParams.prototype) ||
+    (typeof AbortSignal === 'function' && value === AbortSignal.prototype) ||
+    (typeof AbortController === 'function' &&
+      value === AbortController.prototype) ||
+    (typeof Blob === 'function' && value === Blob.prototype) ||
+    (typeof TextEncoder === 'function' && value === TextEncoder.prototype) ||
+    (typeof TextDecoder === 'function' && value === TextDecoder.prototype) ||
+    (typeof DOMException === 'function' && value === DOMException.prototype)
+  ) {
+    return true;
+  }
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+  } catch {
+    return true;
+  }
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    if (
+      (value as Record<PropertyKey, unknown>)[Symbol.toStringTag] !== undefined
+    ) {
+      return true;
+    }
+    let cursor: unknown = GET_PROTOTYPE_OF(value);
+    while (cursor && typeof cursor === 'object') {
+      if (hasOwn(cursor, Symbol.toStringTag)) return true;
+      cursor = GET_PROTOTYPE_OF(cursor);
+    }
+    if (REFLECT_APPLY(TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (NODE_UTIL_TYPES) {
     try {
-      if (ERROR_IS_ERROR(value)) return true;
+      if (
+        NODE_UTIL_TYPES.isNativeError(value) ||
+        NODE_UTIL_TYPES.isDate(value) ||
+        NODE_UTIL_TYPES.isRegExp(value) ||
+        NODE_UTIL_TYPES.isMap(value) ||
+        NODE_UTIL_TYPES.isSet(value) ||
+        NODE_UTIL_TYPES.isWeakMap(value) ||
+        NODE_UTIL_TYPES.isWeakSet(value) ||
+        NODE_UTIL_TYPES.isPromise(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject(value)
+      ) {
+        return true;
+      }
     } catch {
       return true;
     }
-  }
-  try {
-    DATE_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a Date
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REGEXP_SOURCE.call(value);
-      return true;
-    } catch {
-      // not a RegExp
+  } else {
+    if (MAP_SIZE) {
+      try {
+        REFLECT_APPLY(MAP_SIZE, value, []);
+        return true;
+      } catch {
+        // not a Map
+      }
     }
-  }
-  if (MAP_SIZE) {
-    try {
-      MAP_SIZE.call(value);
-      return true;
-    } catch {
-      // not a Map
+    if (SET_SIZE) {
+      try {
+        REFLECT_APPLY(SET_SIZE, value, []);
+        return true;
+      } catch {
+        // not a Set
+      }
     }
-  }
-  if (SET_SIZE) {
     try {
-      SET_SIZE.call(value);
+      REFLECT_APPLY(WEAK_MAP_HAS, value, [SENTINEL_TARGET]);
       return true;
     } catch {
-      // not a Set
+      // not a WeakMap
     }
-  }
-  try {
-    WEAK_MAP_HAS.call(value as WeakMap<object, unknown>, value);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    WEAK_SET_HAS.call(value as WeakSet<object>, value);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(WEAK_SET_HAS, value, [SENTINEL_TARGET]);
       return true;
     } catch {
-      // not an ArrayBuffer
+      // not a WeakSet
     }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      const chained = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]) as
+        Promise<unknown> | undefined;
+      if (chained && typeof chained.catch === 'function') {
+        chained.catch(NOOP);
+      }
       return true;
     } catch {
-      // not a SharedArrayBuffer
+      // not a Promise
     }
-  }
-  try {
-    BOOLEAN_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Boolean
-  }
-  try {
-    NUMBER_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Number
-  }
-  try {
-    STRING_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed String
-  }
-  try {
-    SYMBOL_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Symbol
-  }
-  if (BIGINT_VALUE_OF) {
+    if (ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not an ArrayBuffer
+      }
+    }
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not a SharedArrayBuffer
+      }
+    }
     try {
-      BIGINT_VALUE_OF.call(value);
+      REFLECT_APPLY(SYMBOL_VALUE_OF, value, []);
       return true;
     } catch {
-      // not a boxed BigInt
+      // not a boxed Symbol
+    }
+    if (BIGINT_VALUE_OF) {
+      try {
+        REFLECT_APPLY(BIGINT_VALUE_OF, value, []);
+        return true;
+      } catch {
+        // not a boxed BigInt
+      }
     }
   }
   if (WEAK_REF_DEREF) {
     try {
-      WEAK_REF_DEREF.call(value);
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
       return true;
     } catch {
       // not a WeakRef
@@ -342,33 +547,96 @@ function hasExoticBrand(value: object): boolean {
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
     try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [SENTINEL_TARGET]);
       return true;
     } catch {
       // not a FinalizationRegistry
     }
   }
-  try {
-    if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
-    let cursor: unknown = Object.getPrototypeOf(value);
-    while (cursor && typeof cursor === 'object') {
-      if (HAS_OWN.call(cursor, Symbol.toStringTag)) return true;
-      cursor = Object.getPrototypeOf(cursor);
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      // not a URL
     }
-    return TO_STRING.call(value) !== '[object Object]';
-  } catch {
-    return true;
   }
-}
-
-function hasOwn(record: object, key: string): boolean {
-  return HAS_OWN.call(record, key);
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      // not URLSearchParams
+    }
+  }
+  if (ABORT_SIGNAL_ABORTED) {
+    try {
+      REFLECT_APPLY(ABORT_SIGNAL_ABORTED, value, []);
+      return true;
+    } catch {
+      // not AbortSignal
+    }
+  }
+  if (ABORT_CONTROLLER_SIGNAL) {
+    try {
+      REFLECT_APPLY(ABORT_CONTROLLER_SIGNAL, value, []);
+      return true;
+    } catch {
+      // not AbortController
+    }
+  }
+  if (BLOB_SIZE) {
+    try {
+      REFLECT_APPLY(BLOB_SIZE, value, []);
+      return true;
+    } catch {
+      // not Blob
+    }
+  }
+  if (TEXT_ENCODER_ENCODING) {
+    try {
+      REFLECT_APPLY(TEXT_ENCODER_ENCODING, value, []);
+      return true;
+    } catch {
+      // not TextEncoder
+    }
+  }
+  if (TEXT_DECODER_ENCODING) {
+    try {
+      REFLECT_APPLY(TEXT_DECODER_ENCODING, value, []);
+      return true;
+    } catch {
+      // not TextDecoder
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      // not DOMException
+    }
+  }
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (hasOwn(value, sym)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    return !hasExoticBrand(value);
+  } catch {
     return false;
-  return !hasExoticBrand(value);
+  }
 }
 
 const ALLOWED_SELECTOR_KEYS = new Set([
@@ -380,59 +648,48 @@ const ALLOWED_SELECTOR_KEYS = new Set([
 ]);
 const SELECTOR_STRATEGIES = ['objectId', 'source', 'locator', 'meta'] as const;
 
-function selectorMatches(
-  selector: CegEvidenceSelector,
+function matchEvidenceObject(
+  selector: NormalizedSelector,
   object: unknown
-): boolean {
-  if (!isPlainRecord(selector) || !isPlainRecord(object)) return false;
-  const record = selector as Record<string, unknown>;
-  const snapped: Record<string, unknown> = Object.create(null);
-  for (const key of Object.keys(record)) {
-    const val = record[key];
-    if (val !== undefined && !ALLOWED_SELECTOR_KEYS.has(key)) return false;
-    snapped[key] = val;
-  }
-  let chosen: (typeof SELECTOR_STRATEGIES)[number] | null = null;
-  for (const strategy of SELECTOR_STRATEGIES) {
-    if (hasOwn(snapped, strategy) && snapped[strategy] !== undefined) {
-      if (chosen !== null) return false;
-      chosen = strategy;
-    }
-  }
-  if (chosen === null) return false;
-  const nsVal = hasOwn(snapped, 'namespace') ? snapped.namespace : undefined;
-  const hasNamespace = nsVal !== undefined;
-  if (hasNamespace && (chosen !== 'source' || typeof nsVal !== 'string'))
-    return false;
+): { id: string; text: string } | null {
+  if (!isPlainRecord(object)) return null;
+  try {
+    const id = hasOwn(object, 'id') ? object.id : undefined;
+    const text = hasOwn(object, 'text') ? object.text : undefined;
+    if (typeof id !== 'string' || typeof text !== 'string') return null;
 
-  if (chosen === 'objectId')
-    return (
-      typeof snapped.objectId === 'string' && object.id === snapped.objectId
-    );
-  if (chosen === 'locator')
-    return (
-      typeof snapped.locator === 'string' && object.locator === snapped.locator
-    );
-  if (chosen === 'source') {
-    if (typeof snapped.source !== 'string' || object.source !== snapped.source)
-      return false;
-    if (hasNamespace && object.namespace !== nsVal) return false;
-    return true;
-  }
-  const selectorMeta = snapped.meta;
-  const objectMeta = hasOwn(object, 'meta') ? object.meta : undefined;
-  if (!isPlainRecord(selectorMeta) || !isPlainRecord(objectMeta)) return false;
-  const entries = Object.entries(selectorMeta);
-  if (entries.length === 0) return false;
-  for (const [key, value] of entries) {
-    if (typeof value !== 'string') return false;
-    if (key === 'kind') {
-      if (object.kind !== value) return false;
-      continue;
+    if (selector.strategy === 'objectId') {
+      return id === selector.objectId ? { id, text } : null;
     }
-    if (!hasOwn(objectMeta, key) || objectMeta[key] !== value) return false;
+    if (selector.strategy === 'locator') {
+      const locator = hasOwn(object, 'locator') ? object.locator : undefined;
+      return locator === selector.locator ? { id, text } : null;
+    }
+    if (selector.strategy === 'source') {
+      const source = hasOwn(object, 'source') ? object.source : undefined;
+      if (source !== selector.source) return null;
+      if (selector.namespace !== undefined) {
+        const namespace = hasOwn(object, 'namespace')
+          ? object.namespace
+          : undefined;
+        if (namespace !== selector.namespace) return null;
+      }
+      return { id, text };
+    }
+    const objectMeta = hasOwn(object, 'meta') ? object.meta : undefined;
+    if (!isPlainRecord(objectMeta)) return null;
+    for (const [key, value] of selector.entries) {
+      if (key === 'kind') {
+        const kind = hasOwn(object, 'kind') ? object.kind : undefined;
+        if (kind !== value) return null;
+        continue;
+      }
+      if (!hasOwn(objectMeta, key) || objectMeta[key] !== value) return null;
+    }
+    return { id, text };
+  } catch {
+    return null;
   }
-  return true;
 }
 
 function toEvidenceObject(
