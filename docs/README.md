@@ -20,6 +20,8 @@ operational guides for Knolo.
 - [Verified answer](guides/verified-answer.md) — paste a
   `knolo-verified-answer-v1` object after `knolo receipt cite`. It points at
   a receipt bundle.
+- [Parcel fees in dbt and DuckDB](../examples/dbt-duckdb/README.md) —
+  trace a fee increase and a matching decrease to two rate cards.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.

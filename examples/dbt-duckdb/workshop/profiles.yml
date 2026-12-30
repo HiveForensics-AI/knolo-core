@@ -1,0 +1,10 @@
+freight:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: freight.duckdb
+      threads: 1
+      settings:
+        autoinstall_known_extensions: false
+        autoload_known_extensions: false
