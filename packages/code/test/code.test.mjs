@@ -661,6 +661,25 @@ test('a type-only overload query keeps a callable implementation visible', async
   });
   assert.equal(expanded.ok, true);
   assert.match(expanded.chunks[0].text, /PulseEmitter/);
+
+  // A higher-ranked function can be too large even on its own. Its
+  // presence must not let the outline displace the next implementation.
+  await writeFile(
+    path.join(dir, 'oversized.ts'),
+    'function overloadHelp() {\n // ' + 'PulseEmitter '.repeat(1550) + '\n}'
+  );
+  await code.buildCodeImage(dir);
+  const crowded = await code.codeImageQuery({
+    root: dir,
+    query: 'PulseEmitter',
+  });
+  assert.equal(crowded.ok, true);
+  assert.equal(crowded.chunks[0].name, 'overloadHelp');
+  assert.equal(crowded.chunks[0].text, '');
+  const hit = crowded.chunks.find((c) => c.id === get('function').id);
+  assert.equal(hit.text, implementation);
+  assert.equal(crowded.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(crowded)) <= code.MAX_RESPONSE_BYTES);
 });
 
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {

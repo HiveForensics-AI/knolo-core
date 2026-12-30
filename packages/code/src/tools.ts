@@ -297,7 +297,8 @@ function finish(
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
-  // Try exact callables first, then fill in whole hits in ranking order.
+  // Prefer exact callables, then the first callable that fits. Fill the
+  // remaining space with whole hits in ranking order.
   // Only change which bodies are present. The receipt fixes the hit order.
   if (
     symbol &&
@@ -317,27 +318,28 @@ function finish(
     if (fits()) {
       const callable = (c: CodeToolChunk) =>
         c.kind === 'function' || c.kind === 'method';
-      const implementation =
-        chunks.find((c) => callable(c) && c.name === symbol) ??
-        chunks.find(callable);
       const exact = (c: CodeToolChunk) => c.name === symbol && callable(c);
-      const candidates = [...chunks.entries()].sort(
-        ([, a], [, b]) =>
-          Number(exact(b)) -
-          Number(exact(a)) +
-          Number(b === implementation) -
-          Number(a === implementation)
-      );
-      for (const [i, chunk] of candidates) {
-        if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) continue;
+      const order = chunks
+        .map((_, i) => i)
+        .sort((a, b) => Number(exact(chunks[b])) - Number(exact(chunks[a])));
+      const include = (i: number) => {
+        const chunk = chunks[i];
+        if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) return false;
         const tokens = estimateTokens(chunk.text);
         const empty = partial.chunks[i];
         partial.chunks[i] = chunk;
         partial.tokenEstimate += tokens;
-        if (!fits()) {
-          partial.chunks[i] = empty;
-          partial.tokenEstimate -= tokens;
-        }
+        if (fits()) return true;
+        partial.chunks[i] = empty;
+        partial.tokenEstimate -= tokens;
+        return false;
+      };
+      // An outline can outrank the implementation for a type-only query.
+      for (const i of order) {
+        if (callable(chunks[i]) && include(i)) break;
+      }
+      for (const i of order) {
+        if (partial.chunks[i] !== chunks[i]) include(i);
       }
       return partial;
     }
