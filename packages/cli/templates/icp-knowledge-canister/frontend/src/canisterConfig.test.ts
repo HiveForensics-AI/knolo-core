@@ -29,6 +29,44 @@ describe('canister config helpers', () => {
   it('uses ic defaults away from localhost', () => {
     expect(isLocalPage('knolo.example')).toBe(false);
     expect(resolveNetwork(undefined, 'knolo.example')).toBe('ic');
-    expect(resolveReplicaHost('knolo.example', undefined)).toBe(IC_REPLICA_HOST);
+    expect(resolveReplicaHost('knolo.example', undefined)).toBe(
+      IC_REPLICA_HOST
+    );
+  });
+
+  it('accepts valid https and loopback http replica host overrides', () => {
+    expect(resolveReplicaHost('knolo.example', 'https://icp-api.io/')).toBe(
+      'https://icp-api.io'
+    );
+    expect(resolveReplicaHost('localhost', 'http://127.0.0.1:4943/')).toBe(
+      'http://127.0.0.1:4943'
+    );
+    expect(resolveReplicaHost('localhost', 'http://[::1]:4943')).toBe(
+      'http://[::1]:4943'
+    );
+  });
+
+  it('rejects unsafe schemes, credentials, cleartext remote http, and malformed host overrides', () => {
+    for (const bad of [
+      'javascript:alert(1)',
+      'https://user:pass@evil.example',
+      'https://@evil.example',
+      'https:@evil.example',
+      'https:\\@evil.example',
+      'https:\\evil.example',
+      'https:evil.example',
+      'https:///evil.example',
+      'ftp://icp-api.io',
+      'http://evil.example:4943',
+      'https://icp-api.io?q=1',
+      'https://icp-api.io?',
+      'https://icp-api.io#frag',
+      'https://icp-api.io#',
+      'not a url with spaces',
+    ]) {
+      expect(() => resolveReplicaHost('knolo.example', bad)).toThrow(
+        /Invalid replica host override/
+      );
+    }
   });
 });
