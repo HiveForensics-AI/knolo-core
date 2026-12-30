@@ -221,6 +221,14 @@ export type KnoloVerification = {
   stale?: boolean;
 };
 
+export type KnoloVerificationDiagnostic =
+  | KnoloVerification
+  | {
+      imageId: string;
+      valid: false;
+      code: 'IMAGE_INVALID' | 'IMAGE_UNAVAILABLE';
+    };
+
 export type KnoloStatus = {
   imageId: string;
   stateRoot: string;
@@ -631,19 +639,33 @@ export class KnoloOpenClawService {
       : this.selectMounts(undefined, caller);
     const results: KnoloVerification[] = [];
     for (const mount of mounts) {
-      const checked = await loadMount(mount.config, this.#config.maxImageBytes);
-      const fresh = await sourceFreshness(
-        checked.config,
-        this.#config.grokHome
-      );
-      results.push({
-        imageId: checked.config.id,
-        byteSha256: checked.byteSha256,
-        stateRoot: checked.image.stateRoot,
-        commitDigest: checked.image.commitDigest,
-        valid: true,
-        ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
-      });
+      results.push(await verifyMount(mount.config, this.#config));
+    }
+    return results;
+  }
+
+  async verifyDiagnostics(
+    caller: KnoloCaller
+  ): Promise<KnoloVerificationDiagnostic[]> {
+    const mounts = this.selectMounts(undefined, caller);
+    const config = this.#config;
+    const results: KnoloVerificationDiagnostic[] = [];
+    for (const mount of mounts) {
+      try {
+        results.push(await verifyMount(mount.config, config));
+      } catch (error) {
+        if (
+          !(error instanceof KnoloPluginError) ||
+          (error.code !== 'IMAGE_INVALID' && error.code !== 'IMAGE_UNAVAILABLE')
+        ) {
+          throw error;
+        }
+        results.push({
+          imageId: mount.config.id,
+          valid: false,
+          code: error.code,
+        });
+      }
     }
     return results;
   }
@@ -1368,6 +1390,22 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       1024 * 1024 * 1024,
       'maxAuditBytes'
     ),
+  };
+}
+
+async function verifyMount(
+  mount: KnoloMountConfig,
+  config: NormalizedConfig
+): Promise<KnoloVerification> {
+  const checked = await loadMount(mount, config.maxImageBytes);
+  const fresh = await sourceFreshness(checked.config, config.grokHome);
+  return {
+    imageId: checked.config.id,
+    byteSha256: checked.byteSha256,
+    stateRoot: checked.image.stateRoot,
+    commitDigest: checked.image.commitDigest,
+    valid: true,
+    ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
   };
 }
 
