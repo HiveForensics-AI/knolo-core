@@ -287,8 +287,10 @@ export function verifyKarCoverage(input: {
       domainPack: rawDomainPack as KarCoverageDomainPack | null | undefined,
     });
   } catch (error) {
-    if (error instanceof KarError)
-      return { ok: false, code: error.code, reason: error.message };
+    const karError = extractKarError(error);
+    if (karError) {
+      return { ok: false, code: karError.code, reason: karError.reason };
+    }
     return {
       ok: false,
       code: 'KAR_COVERAGE_INVALID',
@@ -358,27 +360,467 @@ export function verifyKarCoverage(input: {
   return { ok: true, code: 'VERIFIED', reason: '' };
 }
 
+const VALID_STATUSES = new Set<string>([
+  'SATISFIED',
+  'UNSATISFIED_EVIDENCE_REQUIREMENTS',
+  'SEARCH_BOUND_EXCEEDED',
+  'CLOSURE_BOUND_EXCEEDED',
+  'ANCHOR_REJECTED',
+  'GRAPH_NOT_BOUND',
+  'GRAPH_INVALID',
+  'PLAN_INVALID',
+]);
+const VALID_DISPOSITIONS = new Set<string>(['met', 'gap', 'blocked']);
+const VALID_FRONTIERS = new Set<string>(FRONTIERS);
+const VALID_SLOT_STATES = new Set<string>([
+  'met',
+  'unadmitted',
+  'admitted-but-uncovered',
+  'not-required',
+  'not-evaluated',
+]);
+const MAX_RENDER_SLOTS = 64;
+const MAX_RENDER_UNADMITTED_TOKENS = 1024;
+
+function readNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  message: string
+): string {
+  const value = readOwnData(record, key, path, message);
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    hasControl(value) ||
+    hasLoneSurrogate(value)
+  ) {
+    throw invalid(path, message);
+  }
+  return value;
+}
+
+function readNonNegativeSafeInt(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+  message: string
+): number {
+  const value = readOwnData(record, key, path, message);
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
+    throw invalid(path, message);
+  }
+  return value;
+}
+
+function snapshotDenseOwnDataArray(
+  value: unknown,
+  path: string,
+  maxLength: number,
+  message: string
+): unknown[] {
+  if (!safeIsArray(value)) {
+    throw invalid(path, message);
+  }
+  let length: unknown;
+  try {
+    length = value.length;
+  } catch {
+    throw invalid(path, message);
+  }
+  if (!isSafeArrayLength(length, maxLength)) {
+    throw invalid(path, message);
+  }
+  const out: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      if (!Object.is(value.length, length)) {
+        throw invalid(path, `${path} array mutated during traversal.`);
+      }
+      desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(value, index);
+    } catch (error) {
+      if (isKarError(error)) throw error;
+      throw invalid(`${path}[${index}]`, message);
+    }
+    if (!desc || hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
+      throw invalid(`${path}[${index}]`, message);
+    }
+    try {
+      if (!Object.is(value.length, length)) {
+        throw invalid(path, `${path} array mutated during traversal.`);
+      }
+    } catch (error) {
+      if (isKarError(error)) throw error;
+      throw invalid(path, message);
+    }
+    out.push(desc.value);
+  }
+  try {
+    if (!Object.is(value.length, length)) {
+      throw invalid(path, `${path} array mutated during traversal.`);
+    }
+  } catch (error) {
+    if (isKarError(error)) throw error;
+    throw invalid(path, message);
+  }
+  return out;
+}
+
+type RenderCaseSnapshot = {
+  id: string;
+  proposition: string;
+  status: string;
+  statement: string;
+  disposition: string;
+  planRoot: string;
+  karRoot: string;
+  slots: Array<{ frontier: string; slot: string; unadmittedTokens: string[] }>;
+  coverage: Array<{ frontier: Frontier; covered: number; required: number }>;
+};
+
 export function renderKarCoverage(report: KarCoverageReport): string {
   if (!isRecord(report)) {
     throw invalid('report', 'Coverage report must be a plain object.');
   }
+  const format = readOwnData(
+    report,
+    'format',
+    'report.format',
+    'Coverage report format must be kar-coverage-report-1.'
+  );
+  if (format !== KAR_COVERAGE_FORMAT) {
+    throw invalid(
+      'report.format',
+      'Coverage report format must be kar-coverage-report-1.'
+    );
+  }
+  const rawManifest = readOwnData(
+    report,
+    'manifest',
+    'report.manifest',
+    'Coverage report manifest must be a plain object.'
+  );
+  if (!isRecord(rawManifest)) {
+    throw invalid(
+      'report.manifest',
+      'Coverage report manifest must be a plain object.'
+    );
+  }
+  const coverageRoot = readNonEmptyString(
+    rawManifest,
+    'coverageRoot',
+    'report.manifest.coverageRoot',
+    'Coverage report manifest.coverageRoot must be a non-empty string.'
+  );
+  const semanticRoot = readNonEmptyString(
+    report,
+    'semanticRoot',
+    'report.semanticRoot',
+    'Coverage report semanticRoot must be a non-empty string.'
+  );
+  const rawImage = readOwnData(
+    report,
+    'image',
+    'report.image',
+    'Coverage report image must be a plain object.'
+  );
+  if (!isRecord(rawImage)) {
+    throw invalid(
+      'report.image',
+      'Coverage report image must be a plain object.'
+    );
+  }
+  const knowledgeRoot = readNonEmptyString(
+    rawImage,
+    'knowledgeRoot',
+    'report.image.knowledgeRoot',
+    'Coverage report image.knowledgeRoot must be a non-empty string.'
+  );
+  const rawStateRoot = readOptionalOwnData(
+    rawImage,
+    'stateRoot',
+    'report.image.stateRoot',
+    'Coverage report image.stateRoot must be a string or null.'
+  );
+  let stateRoot: string | null = null;
+  if (rawStateRoot !== undefined && rawStateRoot !== null) {
+    if (
+      typeof rawStateRoot !== 'string' ||
+      hasControl(rawStateRoot) ||
+      hasLoneSurrogate(rawStateRoot)
+    ) {
+      throw invalid(
+        'report.image.stateRoot',
+        'Coverage report image.stateRoot must be a string or null.'
+      );
+    }
+    stateRoot = rawStateRoot;
+  }
+  const rawDomainPack = readOptionalOwnData(
+    report,
+    'domainPack',
+    'report.domainPack',
+    'Coverage report domainPack must be an own data property.'
+  );
+  const domainPack = readDomainPack(rawDomainPack);
+  const rawCounts = readOwnData(
+    report,
+    'counts',
+    'report.counts',
+    'Coverage report counts must be a plain object.'
+  );
+  if (!isRecord(rawCounts)) {
+    throw invalid(
+      'report.counts',
+      'Coverage report counts must be a plain object.'
+    );
+  }
+  const countCases = readNonNegativeSafeInt(
+    rawCounts,
+    'cases',
+    'report.counts.cases',
+    'Coverage report counts.cases must be a non-negative integer.'
+  );
+  const countMet = readNonNegativeSafeInt(
+    rawCounts,
+    'met',
+    'report.counts.met',
+    'Coverage report counts.met must be a non-negative integer.'
+  );
+  const countGap = readNonNegativeSafeInt(
+    rawCounts,
+    'gap',
+    'report.counts.gap',
+    'Coverage report counts.gap must be a non-negative integer.'
+  );
+  const countBlocked = readNonNegativeSafeInt(
+    rawCounts,
+    'blocked',
+    'report.counts.blocked',
+    'Coverage report counts.blocked must be a non-negative integer.'
+  );
+  const rawCases = readOwnData(
+    report,
+    'cases',
+    'report.cases',
+    'Coverage report cases must be a dense array.'
+  );
+  const snappedCases = snapshotDenseOwnDataArray(
+    rawCases,
+    'report.cases',
+    KAR_COVERAGE_MAX_CASES,
+    'Coverage report cases must be a dense array of plain objects.'
+  );
+  const rows: RenderCaseSnapshot[] = [];
+  for (let i = 0; i < snappedCases.length; i += 1) {
+    const rawRow = snappedCases[i];
+    const rowPath = `report.cases[${i}]`;
+    if (!isRecord(rawRow)) {
+      throw invalid(rowPath, 'Coverage report case must be a plain object.');
+    }
+    const id = readNonEmptyString(
+      rawRow,
+      'id',
+      `${rowPath}.id`,
+      'Coverage report case id must be a non-empty string.'
+    );
+    const proposition = readNonEmptyString(
+      rawRow,
+      'proposition',
+      `${rowPath}.proposition`,
+      'Coverage report case proposition must be a non-empty string.'
+    );
+    const status = readNonEmptyString(
+      rawRow,
+      'status',
+      `${rowPath}.status`,
+      'Coverage report case status must be a valid KAR status.'
+    );
+    if (!VALID_STATUSES.has(status)) {
+      throw invalid(
+        `${rowPath}.status`,
+        'Coverage report case status must be a valid KAR status.'
+      );
+    }
+    const statement = readNonEmptyString(
+      rawRow,
+      'statement',
+      `${rowPath}.statement`,
+      'Coverage report case statement must be a non-empty string.'
+    );
+    const disposition = readNonEmptyString(
+      rawRow,
+      'disposition',
+      `${rowPath}.disposition`,
+      'Coverage report case disposition must be met, gap, or blocked.'
+    );
+    if (!VALID_DISPOSITIONS.has(disposition)) {
+      throw invalid(
+        `${rowPath}.disposition`,
+        'Coverage report case disposition must be met, gap, or blocked.'
+      );
+    }
+    const planRoot = readNonEmptyString(
+      rawRow,
+      'planRoot',
+      `${rowPath}.planRoot`,
+      'Coverage report case planRoot must be a non-empty string.'
+    );
+    const karRoot = readNonEmptyString(
+      rawRow,
+      'karRoot',
+      `${rowPath}.karRoot`,
+      'Coverage report case karRoot must be a non-empty string.'
+    );
+    const rawSlots = readOwnData(
+      rawRow,
+      'slots',
+      `${rowPath}.slots`,
+      'Coverage report case slots must be a dense array.'
+    );
+    const snappedSlots = snapshotDenseOwnDataArray(
+      rawSlots,
+      `${rowPath}.slots`,
+      MAX_RENDER_SLOTS,
+      'Coverage report case slots must be a dense array.'
+    );
+    const slots: RenderCaseSnapshot['slots'] = [];
+    for (let s = 0; s < snappedSlots.length; s += 1) {
+      const rawSlot = snappedSlots[s];
+      const slotPath = `${rowPath}.slots[${s}]`;
+      if (!isRecord(rawSlot)) {
+        throw invalid(slotPath, 'Coverage report slot must be a plain object.');
+      }
+      const frontier = readNonEmptyString(
+        rawSlot,
+        'frontier',
+        `${slotPath}.frontier`,
+        'Coverage report slot frontier must be a valid frontier.'
+      );
+      if (!VALID_FRONTIERS.has(frontier)) {
+        throw invalid(
+          `${slotPath}.frontier`,
+          'Coverage report slot frontier must be a valid frontier.'
+        );
+      }
+      const slotState = readNonEmptyString(
+        rawSlot,
+        'slot',
+        `${slotPath}.slot`,
+        'Coverage report slot state is invalid.'
+      );
+      if (!VALID_SLOT_STATES.has(slotState)) {
+        throw invalid(
+          `${slotPath}.slot`,
+          'Coverage report slot state is invalid.'
+        );
+      }
+      const rawTokens = readOwnData(
+        rawSlot,
+        'unadmittedTokens',
+        `${slotPath}.unadmittedTokens`,
+        'Coverage report slot unadmittedTokens must be a dense string array.'
+      );
+      const snappedTokens = snapshotDenseOwnDataArray(
+        rawTokens,
+        `${slotPath}.unadmittedTokens`,
+        MAX_RENDER_UNADMITTED_TOKENS,
+        'Coverage report slot unadmittedTokens must be a dense string array.'
+      );
+      const unadmittedTokens: string[] = [];
+      for (let t = 0; t < snappedTokens.length; t += 1) {
+        const token = snappedTokens[t];
+        if (
+          typeof token !== 'string' ||
+          token.length === 0 ||
+          hasControl(token) ||
+          hasLoneSurrogate(token)
+        ) {
+          throw invalid(
+            `${slotPath}.unadmittedTokens[${t}]`,
+            'Coverage report unadmitted token must be a non-empty string.'
+          );
+        }
+        unadmittedTokens.push(token);
+      }
+      slots.push({ frontier, slot: slotState, unadmittedTokens });
+    }
+    const rawCoverage = readOwnData(
+      rawRow,
+      'coverage',
+      `${rowPath}.coverage`,
+      'Coverage report case coverage must be a plain object.'
+    );
+    if (!isRecord(rawCoverage)) {
+      throw invalid(
+        `${rowPath}.coverage`,
+        'Coverage report case coverage must be a plain object.'
+      );
+    }
+    const coverage: RenderCaseSnapshot['coverage'] = [];
+    for (const frontier of FRONTIERS) {
+      const pairPath = `${rowPath}.coverage.${frontier}`;
+      const rawPair = readOwnData(
+        rawCoverage,
+        frontier,
+        pairPath,
+        `Coverage report missing coverage entry for ${frontier}.`
+      );
+      if (!isRecord(rawPair)) {
+        throw invalid(
+          pairPath,
+          `Coverage report coverage entry for ${frontier} must be a plain object.`
+        );
+      }
+      const covered = readNonNegativeSafeInt(
+        rawPair,
+        'covered',
+        `${pairPath}.covered`,
+        'Coverage report covered count must be a non-negative integer.'
+      );
+      const required = readNonNegativeSafeInt(
+        rawPair,
+        'required',
+        `${pairPath}.required`,
+        'Coverage report required count must be a non-negative integer.'
+      );
+      coverage.push({ frontier, covered, required });
+    }
+    rows.push({
+      id,
+      proposition,
+      status,
+      statement,
+      disposition,
+      planRoot,
+      karRoot,
+      slots,
+      coverage,
+    });
+  }
+
   const lines: string[] = [];
   lines.push('EVIDENCE COVERAGE');
-  lines.push(`format ${report.format}`);
-  lines.push(`CoverageRoot ${report.manifest.coverageRoot}`);
-  lines.push(`SemanticRoot ${report.semanticRoot}`);
-  lines.push(`KnowledgeRoot ${report.image.knowledgeRoot}`);
-  if (report.image.stateRoot)
-    lines.push(`V5StateRoot ${report.image.stateRoot}`);
+  lines.push(`format ${format}`);
+  lines.push(`CoverageRoot ${coverageRoot}`);
+  lines.push(`SemanticRoot ${semanticRoot}`);
+  lines.push(`KnowledgeRoot ${knowledgeRoot}`);
+  if (stateRoot) lines.push(`V5StateRoot ${stateRoot}`);
   lines.push(
-    report.domainPack
-      ? `DomainPack ${report.domainPack.id} ${report.domainPack.version} ${report.domainPack.root}`
+    domainPack
+      ? `DomainPack ${domainPack.id} ${domainPack.version} ${domainPack.root}`
       : 'DomainPack (none)'
   );
   lines.push(
-    `cases ${report.counts.cases} met ${report.counts.met} gap ${report.counts.gap} blocked ${report.counts.blocked}`
+    `cases ${countCases} met ${countMet} gap ${countGap} blocked ${countBlocked}`
   );
-  for (const row of report.cases) {
+  for (const row of rows) {
     lines.push('');
     lines.push(`CASE ${row.id}`);
     lines.push('PROPOSITION');
@@ -398,10 +840,9 @@ export function renderKarCoverage(report: KarCoverageReport): string {
       lines.push(`${slot.frontier} ${slot.slot}${tokens}`);
     }
     lines.push('COVERAGE');
-    for (const frontier of FRONTIERS) {
-      const pair = row.coverage[frontier];
+    for (const pair of row.coverage) {
       lines.push(
-        `${frontier} covered ${pair.covered} required ${pair.required}`
+        `${pair.frontier} covered ${pair.covered} required ${pair.required}`
       );
     }
   }
@@ -590,7 +1031,8 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
-    length <= 0
+    length <= 0 ||
+    Object.is(length, -0)
   ) {
     throw invalid('cases', 'Coverage requires at least one case.');
   }
@@ -605,25 +1047,32 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
   for (let index = 0; index < length; index += 1) {
     let desc: PropertyDescriptor | undefined;
     try {
-      desc = Object.getOwnPropertyDescriptor(input, index);
-    } catch {
+      if (!Object.is(input.length, length)) {
+        throw invalid(
+          'cases',
+          'Coverage cases array mutated during traversal.'
+        );
+      }
+      desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(input, index);
+    } catch (error) {
+      if (isKarError(error)) throw error;
       throw invalid(`cases[${index}]`, 'Coverage case entry is unreadable.');
     }
-    if (!desc || 'get' in desc || 'set' in desc) {
+    if (!desc || hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
       throw invalid(
         `cases[${index}]`,
         'Coverage cases must be a dense array of own data elements.'
       );
     }
     try {
-      if (input.length !== length) {
+      if (!Object.is(input.length, length)) {
         throw invalid(
           'cases',
           'Coverage cases array mutated during traversal.'
         );
       }
     } catch (error) {
-      if (error instanceof KarError) throw error;
+      if (isKarError(error)) throw error;
       throw invalid('cases', 'Coverage cases length is unreadable.');
     }
     const item = desc.value;
@@ -673,6 +1122,14 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
     );
     cases.push({ id, proposition, plan });
   }
+  try {
+    if (!Object.is(input.length, length)) {
+      throw invalid('cases', 'Coverage cases array mutated during traversal.');
+    }
+  } catch (error) {
+    if (isKarError(error)) throw error;
+    throw invalid('cases', 'Coverage cases length is unreadable.');
+  }
   cases.sort((left, right) => compareText(left.id, right.id));
   return cases;
 }
@@ -715,16 +1172,16 @@ function readDomainPack(value: unknown): KarCoverageDomainPack | null {
   }
   if (
     !idDesc ||
-    'get' in idDesc ||
-    'set' in idDesc ||
+    hasOwn(idDesc, 'get') ||
+    hasOwn(idDesc, 'set') ||
     !idDesc.enumerable ||
     !versionDesc ||
-    'get' in versionDesc ||
-    'set' in versionDesc ||
+    hasOwn(versionDesc, 'get') ||
+    hasOwn(versionDesc, 'set') ||
     !versionDesc.enumerable ||
     !rootDesc ||
-    'get' in rootDesc ||
-    'set' in rootDesc ||
+    hasOwn(rootDesc, 'get') ||
+    hasOwn(rootDesc, 'set') ||
     !rootDesc.enumerable
   ) {
     throw invalid(
@@ -800,18 +1257,57 @@ function compareText(left: string, right: string): number {
   return 0;
 }
 
-function safeIsArray(value: unknown): value is unknown[] {
+type NodeUtilTypes = {
+  isAnyArrayBuffer?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isArrayBufferView?: (value: unknown) => boolean;
+  isAsyncFunction?: (value: unknown) => boolean;
+  isBoxedPrimitive?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isDate?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+  isMap?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isNativeError?: (value: unknown) => boolean;
+  isPromise?: (value: unknown) => boolean;
+  isProxy?: (value: unknown) => boolean;
+  isRegExp?: (value: unknown) => boolean;
+  isSet?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isWeakMap?: (value: unknown) => boolean;
+  isWeakSet?: (value: unknown) => boolean;
+};
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
   try {
-    return Array.isArray(value);
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (name: string) => { types?: NodeUtilTypes };
+        };
+      }
+    ).process;
+    if (typeof proc?.getBuiltinModule === 'function') {
+      return proc.getBuiltinModule('node:util')?.types;
+    }
   } catch {
-    return false;
+    // non-Node or restricted runtime
   }
+  return undefined;
 }
 
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
 const REFLECT_APPLY = Reflect.apply;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
 const DATE_GET_TIME = Date.prototype.getTime;
 const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
@@ -824,24 +1320,24 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+const REGEXP_SOURCE = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   RegExp.prototype,
   'source'
 )?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
-  Symbol.toStringTag
+  SYMBOL_TO_STRING_TAG
 )?.get;
-const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+const DATA_VIEW_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   DataView.prototype,
   'buffer'
 )?.get;
@@ -851,149 +1347,447 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const ERROR_IS_ERROR =
-  typeof (Error as { isError?: unknown }).isError === 'function'
-    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
-    : undefined;
+const MAP_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Map().entries())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Set().values())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const ARRAY_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF([][Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const REGEXP_STRING_ITERATOR_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(''.matchAll(/a/g))?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const GENERATOR_RETURN = (() => {
+  try {
+    const gen = (function* () {})();
+    return OBJ_GET_PROTOTYPE_OF(gen)?.return as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
 const WEAK_PROBE: object = {};
 const NOOP = (): void => {};
 
-function hasBuiltinBrand(value: object): boolean {
-  if (ERROR_IS_ERROR) {
-    try {
-      if (ERROR_IS_ERROR(value)) return true;
-    } catch {
-      return true;
-    }
-  }
-  if (value instanceof Error) return true;
+function getProtoGetter(
+  ctorName: string,
+  prop: string
+): (() => unknown) | undefined {
   try {
-    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-      return true;
-    }
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return undefined;
+    return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
   } catch {
-    return true;
+    return undefined;
   }
-  try {
-    REFLECT_APPLY(DATE_GET_TIME, value, []);
-    return true;
-  } catch {
-    /* not Date */
-  }
-  try {
-    REFLECT_APPLY(MAP_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Map */
-  }
-  try {
-    REFLECT_APPLY(SET_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Set */
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakMap */
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakSet */
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    /* not Promise */
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REFLECT_APPLY(REGEXP_SOURCE, value, []);
-      return true;
-    } catch {
-      /* not RegExp */
-    }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not ArrayBuffer */
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not SharedArrayBuffer */
-    }
-  }
-  if (TYPED_ARRAY_TO_STRING_TAG) {
-    try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
-        return true;
-    } catch {
-      /* not TypedArray */
-    }
-  }
-  if (DATA_VIEW_BUFFER) {
-    try {
-      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-      return true;
-    } catch {
-      /* not DataView */
-    }
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
-      return true;
-    } catch {
-      /* not WeakRef */
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
-      return true;
-    } catch {
-      /* not FinalizationRegistry */
-    }
-  }
-  for (const fn of [
-    STRING_VALUE_OF,
-    NUMBER_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
-  ]) {
-    try {
-      REFLECT_APPLY(fn, value, []);
-      return true;
-    } catch {
-      /* not boxed primitive */
-    }
-  }
-  return false;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || safeIsArray(value)) return false;
+function getProtoMethod(
+  ctorName: string,
+  prop: string
+): ((...args: unknown[]) => unknown) | undefined {
   try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return undefined;
+    const proto = (ctor as { prototype?: Record<string, unknown> }).prototype;
+    const fn = proto?.[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getIntlProbe(
+  ctorName: string,
+  prop: string,
+  isGetter = false
+): ((...args: unknown[]) => unknown) | undefined {
+  try {
+    const intlObj = (
+      globalThis as unknown as {
+        Intl?: Record<string, { prototype?: Record<string, unknown> }>;
+      }
+    ).Intl;
+    const proto = intlObj?.[ctorName]?.prototype;
+    if (!proto) return undefined;
+    if (isGetter) {
+      return OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+    }
+    const fn = proto[prop];
+    return typeof fn === 'function'
+      ? (fn as (...args: unknown[]) => unknown)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function collectHostBrandSymbols(): ReadonlyArray<symbol> {
+  const syms = new Set<symbol>();
+  const factories: Array<() => unknown> = [
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () => (typeof Response === 'function' ? new Response() : null),
+    () =>
+      typeof Request === 'function' ? new Request('http://localhost') : null,
+  ];
+  for (const make of factories) {
+    try {
+      const inst = make();
+      if (inst && typeof inst === 'object') {
+        for (const sym of Object.getOwnPropertySymbols(inst)) {
+          syms.add(sym);
+        }
+      }
+    } catch {
+      // global unavailable in this runtime
+    }
+  }
+  return [...syms];
+}
+
+function collectProtoSymbolGetters(ctorName: string): ReadonlyArray<Function> {
+  const getters: Function[] = [];
+  try {
+    const ctor = (globalThis as unknown as Record<string, unknown>)[ctorName];
+    if (typeof ctor !== 'function') return getters;
+    const proto = (ctor as { prototype?: object }).prototype;
+    if (!proto) return getters;
+    for (const sym of Object.getOwnPropertySymbols(proto)) {
+      const getter = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(proto, sym)?.get;
+      if (typeof getter !== 'function') continue;
+      let throwsOnPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        throwsOnPlain = true;
+      }
+      if (throwsOnPlain) getters.push(getter);
+    }
+  } catch {
+    // ignore unavailable constructor
+  }
+  return getters;
+}
+
+const HOST_BRAND_SYMBOLS = collectHostBrandSymbols();
+
+const CORE_SLOT_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  ...(BIGINT_VALUE_OF
+    ? ([[BIGINT_VALUE_OF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_SOURCE
+    ? ([[REGEXP_SOURCE, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SHARED_ARRAY_BUFFER_BYTE_LENGTH
+    ? ([[SHARED_ARRAY_BUFFER_BYTE_LENGTH, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(DATA_VIEW_BUFFER
+    ? ([[DATA_VIEW_BUFFER, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(MAP_ITERATOR_NEXT
+    ? ([[MAP_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(SET_ITERATOR_NEXT
+    ? ([[SET_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(GENERATOR_RETURN
+    ? ([[GENERATOR_RETURN, []]] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+const EXTRA_HOST_PROBES: ReadonlyArray<[Function, unknown[]]> = [
+  ...(WEAK_REF_DEREF
+    ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
+  ...(ARRAY_ITERATOR_NEXT
+    ? ([[ARRAY_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(STRING_ITERATOR_NEXT
+    ? ([[STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(REGEXP_STRING_ITERATOR_NEXT
+    ? ([[REGEXP_STRING_ITERATOR_NEXT, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...([
+    [getProtoGetter('DOMException', 'name'), []],
+    [getProtoGetter('AbortController', 'signal'), []],
+    [getProtoGetter('AbortSignal', 'aborted'), []],
+    [getProtoGetter('URL', 'href'), []],
+    [getProtoGetter('URLSearchParams', 'size'), []],
+    [getProtoMethod('URLSearchParams', 'entries'), []],
+    [
+      getProtoMethod('EventTarget', 'removeEventListener'),
+      ['__knolo_probe__', NOOP],
+    ],
+    [getProtoGetter('Event', 'type'), []],
+    [getProtoMethod('Headers', 'has'), ['x']],
+    ...collectProtoSymbolGetters('Headers').map(
+      (getter) => [getter, []] as [Function, unknown[]]
+    ),
+    [getProtoMethod('FormData', 'has'), ['x']],
+    [getProtoGetter('Response', 'status'), []],
+    [getProtoGetter('Request', 'url'), []],
+    [getProtoGetter('Blob', 'size'), []],
+    [getProtoGetter('TextEncoder', 'encoding'), []],
+    [getProtoGetter('TextDecoder', 'encoding'), []],
+    [getProtoGetter('ReadableStream', 'locked'), []],
+    [getProtoGetter('WritableStream', 'locked'), []],
+    [getProtoGetter('TransformStream', 'readable'), []],
+    [getIntlProbe('DateTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('NumberFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Collator', 'resolvedOptions'), []],
+    [getIntlProbe('PluralRules', 'resolvedOptions'), []],
+    [getIntlProbe('RelativeTimeFormat', 'resolvedOptions'), []],
+    [getIntlProbe('ListFormat', 'resolvedOptions'), []],
+    [getIntlProbe('Segmenter', 'resolvedOptions'), []],
+    [getIntlProbe('DisplayNames', 'resolvedOptions'), []],
+    [getIntlProbe('Locale', 'baseName', true), []],
+  ].filter(([fn]) => typeof fn === 'function') as Array<[Function, unknown[]]>),
+];
+
+const SLOT_CLEARED_OBJECTS = new WeakSet<object>();
+
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, obj, [key]);
+}
+
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function safeIsArrayBufferView(value: unknown): boolean {
+  try {
+    return ARRAY_BUFFER_IS_VIEW(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasNodeUtilBrand(value: object): boolean {
+  const types = NODE_UTIL_TYPES;
+  if (!types) return false;
+  try {
+    if (types.isPromise?.(value)) {
+      try {
+        REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      } catch {
+        // ignore hostile species constructor
+      }
+      return true;
+    }
+    return Boolean(
+      types.isNativeError?.(value) ||
+      types.isDate?.(value) ||
+      types.isMap?.(value) ||
+      types.isSet?.(value) ||
+      types.isWeakMap?.(value) ||
+      types.isWeakSet?.(value) ||
+      types.isRegExp?.(value) ||
+      types.isAnyArrayBuffer?.(value) ||
+      types.isArrayBufferView?.(value) ||
+      types.isBoxedPrimitive?.(value) ||
+      types.isArgumentsObject?.(value) ||
+      types.isMapIterator?.(value) ||
+      types.isSetIterator?.(value) ||
+      types.isGeneratorObject?.(value) ||
+      types.isAsyncFunction?.(value) ||
+      types.isExternal?.(value) ||
+      types.isModuleNamespaceObject?.(value) ||
+      types.isKeyObject?.(value) ||
+      types.isCryptoKey?.(value)
+    );
+  } catch {
+    return true;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const sym of HOST_BRAND_SYMBOLS) {
+    if (hasOwn(value, sym)) return true;
+  }
+  if (hasNodeUtilBrand(value)) return true;
+  const errCtor = Error as unknown as { stackTraceLimit?: number };
+  let savedLimit: number | undefined;
+  let canSuppressStack = false;
+  try {
+    const desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(Error, 'stackTraceLimit');
+    if (
+      desc &&
+      !hasOwn(desc, 'get') &&
+      !hasOwn(desc, 'set') &&
+      desc.writable === true
+    ) {
+      savedLimit = errCtor.stackTraceLimit;
+      errCtor.stackTraceLimit = 0;
+      canSuppressStack = true;
+    }
+  } catch {
+    canSuppressStack = false;
+  }
+  try {
+    if (!NODE_UTIL_TYPES) {
+      if (TYPED_ARRAY_TO_STRING_TAG) {
+        try {
+          if (
+            REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined
+          ) {
+            return true;
+          }
+        } catch {
+          // not a TypedArray
+        }
+      }
+      for (const [fn, args] of CORE_SLOT_PROBES) {
+        try {
+          REFLECT_APPLY(fn, value, args);
+          return true;
+        } catch {
+          // not this built-in slot
+        }
+      }
+    }
+    for (const [fn, args] of EXTRA_HOST_PROBES) {
+      try {
+        REFLECT_APPLY(fn, value, args);
+        return true;
+      } catch {
+        // not this host built-in slot
+      }
+    }
+    return false;
+  } finally {
+    if (canSuppressStack) {
+      try {
+        errCtor.stackTraceLimit = savedLimit;
+      } catch {
+        // ignore restore errors
+      }
+    }
+  }
+}
+
+function isPlainObjectCore(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (safeIsArray(value) || safeIsArrayBufferView(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
+    if (hasOwn(value, SYMBOL_TO_STRING_TAG)) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (SLOT_CLEARED_OBJECTS.has(value)) return true;
     if (hasBuiltinBrand(value)) return false;
+    if (
+      NODE_UTIL_TYPES !== undefined &&
+      NODE_UTIL_TYPES.isProxy?.(value) === false
+    ) {
+      SLOT_CLEARED_OBJECTS.add(value);
+    }
     return true;
   } catch {
     return false;
   }
+}
+
+function isSafeArrayLength(length: unknown, max: number): length is number {
+  return (
+    typeof length === 'number' &&
+    Number.isSafeInteger(length) &&
+    length >= 0 &&
+    !Object.is(length, -0) &&
+    length <= max
+  );
+}
+
+function isKarError(error: unknown): boolean {
+  try {
+    return error instanceof KarError;
+  } catch {
+    return false;
+  }
+}
+
+function extractKarError(
+  error: unknown
+): { code: string; reason: string } | null {
+  try {
+    if (!(error instanceof KarError)) return null;
+    const code = error.code;
+    const reason = error.message;
+    if (
+      typeof code !== 'string' ||
+      code.length === 0 ||
+      typeof reason !== 'string' ||
+      reason.length === 0
+    ) {
+      return null;
+    }
+    return { code, reason };
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return isPlainObjectCore(value);
 }
 
 function readOwnData(
@@ -1004,11 +1798,11 @@ function readOwnData(
 ): unknown {
   let desc: PropertyDescriptor | undefined;
   try {
-    desc = Object.getOwnPropertyDescriptor(record, key);
+    desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch {
     throw invalid(path, message);
   }
-  if (!desc || 'get' in desc || 'set' in desc) {
+  if (!desc || hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
     throw invalid(path, message);
   }
   return desc.value;
@@ -1022,12 +1816,12 @@ function readOptionalOwnData(
 ): unknown {
   let desc: PropertyDescriptor | undefined;
   try {
-    desc = Object.getOwnPropertyDescriptor(record, key);
+    desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(record, key);
   } catch {
     throw invalid(path, message);
   }
   if (!desc) return undefined;
-  if ('get' in desc || 'set' in desc) {
+  if (hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
     throw invalid(path, message);
   }
   return desc.value;
