@@ -96,6 +96,7 @@ export async function main(
         out: flag(argv, '--out'),
         license: flag(argv, '--license'),
         scopes: flags(argv, '--scope'),
+        strict: argv.includes('--strict'),
         allowPrivate: argv.includes('--allow-private'),
         allowFindings: argv.includes('--allow-findings'),
       });
@@ -207,9 +208,11 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
 }
 
 function formatExportFailure(report: BoxExportReport): string {
-  const pin = report.findings.find((finding) => finding.code === 'pin');
-  if (pin) {
-    return `export blocked (${pin.scope}): ${pin.detail}. Nothing was written.`;
+  const blocker = report.findings.find(
+    (finding) => finding.code === 'pin' || finding.code === 'stale'
+  );
+  if (blocker) {
+    return `export blocked (${blocker.scope}): ${blocker.detail}. Nothing was written.`;
   }
   const license = report.findings.find((finding) => finding.code === 'license');
   if (license) {

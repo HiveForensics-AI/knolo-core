@@ -243,6 +243,65 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
   }
 });
 
+test('strict export checks only selected sources before writing any image', async () => {
+  const { home, output, configPath } = await builtBox();
+  try {
+    const files = path.join(home, 'files');
+    await mkdir(files);
+    await writeFile(path.join(files, 'public.md'), 'Public shipping guide.\n');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    config.scopes.files.roots = [files];
+    await writeFile(configPath, JSON.stringify(config));
+    await buildBox(config);
+    const pins = await readFile(path.join(output, 'pins.json'), 'utf8');
+    const skill = path.join(home, 'skills', 'refund-notes', 'SKILL.md');
+    await writeFile(skill, 'Public refund window changed.\n');
+    const out = path.join(home, 'strict');
+    const args = [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'MIT',
+      '--strict',
+    ];
+    const failed = await runExport(home, [...args, '--allow-findings']);
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /skills.*knolo-box build/);
+    const report = JSON.parse(failed.stdout);
+    assert.equal(report.ok, false);
+    assert.deepEqual(
+      report.findings.map((f) => [f.code, f.scope]),
+      [['stale', 'skills']]
+    );
+    assert.ok(report.images.every((image) => !image.path));
+    await assert.rejects(readdir(out), { code: 'ENOENT' });
+    assert.equal(await readFile(path.join(output, 'pins.json'), 'utf8'), pins);
+
+    const selected = await runExport(home, [...args, '--scope', 'files']);
+    assert.equal(selected.code, 0, selected.stderr);
+    assert.deepEqual((await readdir(out)).sort(), [
+      'export-report.json',
+      'files.v5',
+    ]);
+    const options = {
+      config,
+      out: path.join(home, 'regular'),
+      scopes: ['skills'],
+      license: 'MIT',
+    };
+    assert.equal((await exportBox(options)).ok, true);
+    await rm(skill);
+    const missing = await exportBox({ ...options, strict: true });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.findings[0].code, 'stale');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('refuses an --out that is an existing regular file and leaves it untouched', async () => {
   const { home, configPath } = await builtBox();
   const out = path.join(home, 'export-is-a-file');
