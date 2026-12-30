@@ -315,6 +315,87 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('Python stubs are opt-in and preserve overload ranges', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'codec.pyi'),
+    [
+      'from typing import overload',
+      'class Codec:',
+      '    @overload',
+      '    def decode(self, data: bytes) -> str: ...',
+      '    @overload',
+      '    def decode(self, data: str) -> str: ...',
+      '',
+      'def create() -> Codec: ...',
+      '',
+    ].join('\r\n')
+  );
+  await assert.rejects(code.scanWorkspace(dir), { code: 'CODE_NO_SOURCES' });
+  const chunks = await code.scanWorkspace(dir, { includePythonStubs: true });
+  const methods = chunks.filter((chunk) => chunk.kind === 'method');
+  const ids = methods.map((chunk) => chunk.id);
+  assert.deepEqual(ids, [
+    'chunk/codec.pyi#L3-L4/method/decode',
+    'chunk/codec.pyi#L5-L6/method/decode',
+  ]);
+  assert.match(methods[1].text, /^@overload\n\s+def decode\(self, data: str/u);
+  const outline = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.match(outline.text, /class Codec:/u);
+  assert.match(outline.text, /def create\(\) -> Codec/u);
+});
+
+test('Python stubs coexist with their implementation', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'client.py'), 'def create():\n    return 1\n');
+  const original = await code.scanWorkspace(dir);
+  await writeFile(path.join(dir, 'client.pyi'), 'def create() -> int: ...\n');
+  await writeFile(path.join(dir, 'other.pyi.bak'), 'def backup(): ...\n');
+  await mkdir(path.join(dir, 'dist'));
+  await writeFile(path.join(dir, 'dist', 'other.pyi'), 'def built(): ...\n');
+  const options = { includePythonStubs: true };
+  const chunks = await code.scanWorkspace(dir, options);
+  const functions = chunks.filter((chunk) => chunk.kind === 'function');
+  const ids = functions.map((chunk) => chunk.id);
+  assert.deepEqual(ids, [
+    'chunk/client.py#L1-L2/function/create',
+    'chunk/client.pyi#L1-L1/function/create',
+  ]);
+  assert.deepEqual(await code.scanWorkspace(dir, options), chunks);
+  assert.deepEqual(await code.scanWorkspace(dir), original);
+});
+
+test('enabled Python stubs obey the normal source limits', async () => {
+  const dir = await mkdirTemp();
+  const file = path.join(dir, 'native.pyi');
+  const scan = () => code.scanWorkspace(dir, { includePythonStubs: true });
+  await writeFile(file, Buffer.alloc(code.MAX_FILE_BYTES + 1, 10));
+  await assert.rejects(scan(), { code: 'CODE_FILE_TOO_LARGE' });
+  await writeFile(file, Buffer.from([0xff]));
+  await assert.rejects(scan(), { code: 'CODE_INVALID_UTF8' });
+  const functions = Array.from(
+    { length: code.MAX_CHUNKS_PER_FILE + 1 },
+    (_, i) => `def f${i}() -> int: ...`
+  );
+  await writeFile(file, functions.join('\n'));
+  await assert.rejects(scan(), { code: 'CODE_TOO_MANY_CHUNKS' });
+});
+
+test('CLI can build an image from a stub-only package', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'native.pyi'), 'def sense() -> int: ...\n');
+  const built = spawnSync(
+    process.execPath,
+    [cliPath, 'build', '--python-stubs', '--root', dir],
+    { encoding: 'utf8' }
+  );
+  assert.equal(built.status, 0, built.stderr || built.stdout);
+  const structure = await code.codeImageStructure('native.pyi', dir);
+  assert.equal(structure.ok, true);
+  assert.match(structure.chunks[0].text, /def sense\(\) -> int/u);
+  assert.equal(structure.packDigest, JSON.parse(built.stdout).packDigest);
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
@@ -546,6 +627,19 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
+
+  await writeFile(path.join(dir, 'sensor.pyi'), 'def sense() -> int: ...\n');
+  const withStubs = await client.callTool({
+    name: 'code_image_build',
+    arguments: { root: dir, includePythonStubs: true },
+  });
+  assert.equal(withStubs.isError, undefined);
+  const stub = await client.callTool({
+    name: 'code_image_structure',
+    arguments: { root: dir, pathOrSymbol: 'sensor.pyi' },
+  });
+  assert.equal(stub.isError, undefined);
+  assert.match(JSON.parse(stub.content[0].text).chunks[0].text, /sense/u);
   await client.close();
 });
 

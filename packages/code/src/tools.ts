@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import type { CodeKind, CodeScanOptions } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -104,10 +104,11 @@ export async function codeImageStatus(
 }
 
 export async function codeImageBuild(
-  root?: string
+  root?: string,
+  options?: CodeScanOptions
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    const pin = await buildCodeImage(resolveRoot(root));
+    const pin = await buildCodeImage(resolveRoot(root), options);
     return pinResult('code_image_build', pin);
   } catch (error) {
     return failure(error);

@@ -13,6 +13,7 @@ import {
   scanWorkspace,
   typescriptChunkerId,
   type CodeChunk,
+  type CodeScanOptions,
 } from './scan.js';
 
 export const PACK_NAME = 'workspace.knolo';
@@ -34,9 +35,12 @@ export type LoadedCodeImage = {
   chunksByHeading: Map<number, string>;
 };
 
-export async function buildCodeImage(root: string): Promise<CodePin> {
+export async function buildCodeImage(
+  root: string,
+  options?: CodeScanOptions
+): Promise<CodePin> {
   const resolved = path.resolve(root);
-  const chunks = await scanWorkspace(resolved);
+  const chunks = await scanWorkspace(resolved, options);
   const bytes = await buildPack(
     chunks.map((chunk) => ({
       id: chunk.path,

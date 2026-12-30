@@ -37,9 +37,10 @@ export function createCodeMcpServer(): McpServer {
     'code_image_build',
     {
       description:
-        'Rebuild the local V4 code Knowledge Image for a workspace. The raw sources stay on disk. The image stores chunks and structure skeletons.',
+        'Rebuild the local V4 code Knowledge Image for a workspace. The raw sources stay on disk. Set includePythonStubs to include .pyi declarations.',
       inputSchema: z.object({
         root: z.string().min(1).optional(),
+        includePythonStubs: z.boolean().optional(),
       }),
       annotations: {
         readOnlyHint: false,
@@ -48,7 +49,7 @@ export function createCodeMcpServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async ({ root }) => respond(await codeImageBuild(root))
+    async ({ root, ...opts }) => respond(await codeImageBuild(root, opts))
   );
 
   server.registerTool(

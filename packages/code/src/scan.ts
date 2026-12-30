@@ -33,6 +33,10 @@ const KIND_ORDER = {
   export: 4,
 } as const;
 
+export type CodeScanOptions = {
+  includePythonStubs?: boolean;
+};
+
 export type CodeKind = keyof typeof KIND_ORDER;
 
 export type CodeChunk = {
@@ -50,10 +54,13 @@ export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
 
-export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
+export async function scanWorkspace(
+  root: string,
+  options: CodeScanOptions = {}
+): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
   const realRoot = await realpath(resolved);
-  const files = await collectFiles(resolved, realRoot);
+  const files = await collectFiles(resolved, realRoot, options);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
@@ -87,8 +94,9 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
+    const extension = path.extname(file);
     const extracted =
-      path.extname(file) === '.py'
+      extension === '.py' || extension === '.pyi'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
@@ -111,9 +119,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   return chunks;
 }
 
-async function collectFiles(root: string, realRoot: string): Promise<string[]> {
+async function collectFiles(
+  root: string,
+  realRoot: string,
+  options: CodeScanOptions
+): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, realRoot, root, found);
+  await walk(root, realRoot, root, found, options);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
@@ -122,7 +134,8 @@ async function walk(
   root: string,
   realRoot: string,
   directory: string,
-  found: string[]
+  found: string[],
+  options: CodeScanOptions
 ): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true });
   entries.sort((left, right) =>
@@ -153,11 +166,11 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, realRoot, full, found);
+      await walk(root, realRoot, full, found, options);
       continue;
     }
     if (!entry.isFile()) continue;
-    if (!isSourceFile(entry.name)) continue;
+    if (!isSourceFile(entry.name, options)) continue;
     const relative = path.relative(root, full);
     if (escapesRoot(relative)) {
       throw new CodeImageError(
@@ -177,9 +190,11 @@ function escapesRoot(relative: string): boolean {
   );
 }
 
-function isSourceFile(name: string): boolean {
+function isSourceFile(name: string, options: CodeScanOptions): boolean {
+  const extension = path.extname(name);
+  if (extension === '.pyi') return options.includePythonStubs === true;
   if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
-  return SOURCE_EXTENSIONS.has(path.extname(name));
+  return SOURCE_EXTENSIONS.has(extension);
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {

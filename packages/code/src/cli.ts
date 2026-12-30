@@ -14,7 +14,7 @@ import type { CodeKind } from './scan.js';
 const USAGE = `knolo-code <command>
 
 Commands:
-  build [--root dir]
+  build [--root dir] [--python-stubs]
   status [--root dir]
   query [--root dir] [--top-k 5] [--path file] [--type kind] <text>
   structure [--root dir] <path-or-symbol>
@@ -34,7 +34,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error('knolo-code: serving stdio');
     return 0;
   }
-  const parsed = parseArgs(rest);
+  const parsed = parseArgs(rest, command);
   try {
     const result = await run(command ?? '', parsed);
     console.log(JSON.stringify(result));
@@ -54,7 +54,11 @@ async function run(
   command: string,
   parsed: ParsedArgs
 ): Promise<CodeToolResult | CodeToolFailure> {
-  if (command === 'build') return codeImageBuild(parsed.root);
+  if (command === 'build') {
+    return codeImageBuild(parsed.root, {
+      includePythonStubs: parsed.includePythonStubs === true,
+    });
+  }
   if (command === 'status') return codeImageStatus(parsed.root);
   if (command === 'query') {
     const query = parsed.positionals.join(' ');
@@ -108,6 +112,7 @@ async function run(
 }
 
 type ParsedArgs = {
+  includePythonStubs?: boolean;
   root?: string;
   path?: string;
   type?: CodeKind;
@@ -117,12 +122,14 @@ type ParsedArgs = {
   positionals: string[];
 };
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
+function parseArgs(argv: readonly string[], command?: string): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
     const next = argv[index + 1];
-    if (token === '--root' && next) {
+    if (command === 'build' && token === '--python-stubs') {
+      parsed.includePythonStubs = true;
+    } else if (token === '--root' && next) {
       parsed.root = next;
       index += 1;
     } else if (token === '--path' && next) {
