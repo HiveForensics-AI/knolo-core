@@ -1,0 +1,9 @@
+# Append this block to
+# ~/Library/Developer/Xcode/CodingAssistant/codex/config.toml
+# (the Codex home Xcode uses exclusively).
+# If the Xcode build you use ignores that folder, put the same block in
+# .codex/config.toml at the workspace root.
+[mcp_servers.knolo]
+command = "/opt/homebrew/bin/npx"
+args = ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
+env = { PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" }

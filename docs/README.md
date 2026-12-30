@@ -108,6 +108,13 @@ operational guides for Knolo.
 - [Code image](code/README.md) — local V4 pack of a workspace and the Grok
   Build plugin that retrieves structure before full chunks. The published
   `@knolo/code` check is recorded on that page. npm `latest` is `0.1.2`.
+- [Xcode](integrations/xcode.md) — a `mcpServers.knolo` entry in a project
+  `.mcp.json` or `ClaudeAgentConfig/.claude.json`, and a
+  `[mcp_servers.knolo]` block in Xcode's Codex `config.toml`, for the coding
+  agents in Xcode 26.3 and later. The server does not listen on a port.
+  `@knolo/mcp@0.2.7` is the published command. Xcode agents use a minimal
+  `PATH`, so the samples use an absolute `npx` path. A missing config fails
+  closed.
 - [Google ADK](integrations/google-adk.md) — Python and TypeScript agents
   that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
