@@ -1,0 +1,108 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "90f5ffdc29850ab330d0c8d0e182588609215c3ea8bc76c21197c8c23c736ba6",
+    "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_85372432148648ceaa7e7a7d",
+    "createdAt": "2026-12-30T15:45:31.142Z",
+    "imageId": "pulse-train",
+    "byteSha256": "90f5ffdc29850ab330d0c8d0e182588609215c3ea8bc76c21197c8c23c736ba6",
+    "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07",
+    "query": "faster clock fewer pulses",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 5,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "faster",
+              "phrase": false
+            },
+            {
+              "text": "clock",
+              "phrase": false
+            },
+            {
+              "text": "fewer",
+              "phrase": false
+            },
+            {
+              "text": "pulses",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-7e04b4f707501a38e715553c015ca1ea8fea5821256d03ed19803bba6a5b2053",
+      "hits": [
+        {
+          "objectId": "sha256-a2fc074ddf039f2698b0dc2e8d4211955e75c535416be9cabc9bafe39fa3a9a8",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-4656149d06f97bb2e23c443075534225de5a9b30e7cb3c5b3774958118f838b2"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-20795c65c5242ffa579e5190b3c1a99eae0724327be9e37eab6c9d53c25a9a07",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-7e04b4f707501a38e715553c015ca1ea8fea5821256d03ed19803bba6a5b2053",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-a2fc074ddf039f2698b0dc2e8d4211955e75c535416be9cabc9bafe39fa3a9a8",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-b91496aacde9f8eb5990ba80486a582acdc87a44c982cb6a2003be36c6bad7c8"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-a2fc074ddf039f2698b0dc2e8d4211955e75c535416be9cabc9bafe39fa3a9a8",
+        "start": 0,
+        "end": 785
+      }
+    ]
+  }
+}
