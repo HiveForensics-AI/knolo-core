@@ -286,33 +286,44 @@ type SnappedAuthorityKeyring = {
 };
 
 function snapshotAuthorityKeyring(keyring: unknown): SnappedAuthorityKeyring {
-  if (!isRecordObject(keyring)) {
-    return { keyringRoot: undefined, keys: null };
-  }
-  const keyringRoot = ownField(keyring, 'keyringRoot') as Digest | undefined;
-  const rawKeys = ownField(keyring, 'keys');
-  if (!Array.isArray(rawKeys)) {
-    return { keyringRoot, keys: null };
-  }
-  const keys: SnappedAuthorityKey[] = [];
-  for (let i = 0; i < rawKeys.length; i += 1) {
-    if (!own(rawKeys, i)) {
+  let keyringRoot: Digest | undefined;
+  let rawKeys: unknown;
+  try {
+    if (!isRecordObject(keyring)) {
+      return { keyringRoot: undefined, keys: null };
+    }
+    keyringRoot = ownField(keyring, 'keyringRoot') as Digest | undefined;
+    rawKeys = ownField(keyring, 'keys');
+    if (!Array.isArray(rawKeys)) {
       return { keyringRoot, keys: null };
     }
-    const entry = rawKeys[i];
-    if (!isRecordObject(entry)) {
-      continue;
+  } catch {
+    return { keyringRoot: undefined, keys: null };
+  }
+  const keys: SnappedAuthorityKey[] = [];
+  try {
+    const length = rawKeys.length;
+    for (let i = 0; i < length; i += 1) {
+      if (!own(rawKeys, i)) {
+        return { keyringRoot, keys: null };
+      }
+      const entry = rawKeys[i];
+      if (!isRecordObject(entry)) {
+        continue;
+      }
+      const rawPublicKey = ownField(entry, 'publicKey');
+      const snappedKey = snapshotUint8Array(rawPublicKey);
+      keys.push({
+        principal: ownField(entry, 'principal'),
+        keyId: ownField(entry, 'keyId'),
+        publicKey: snappedKey && snappedKey.byteLength === 32 ? snappedKey : undefined,
+        revokedAt: ownField(entry, 'revokedAt'),
+        notBefore: ownField(entry, 'notBefore'),
+        notAfter: ownField(entry, 'notAfter'),
+      });
     }
-    const rawPublicKey = ownField(entry, 'publicKey');
-    const snappedKey = snapshotUint8Array(rawPublicKey);
-    keys.push({
-      principal: ownField(entry, 'principal'),
-      keyId: ownField(entry, 'keyId'),
-      publicKey: snappedKey && snappedKey.byteLength === 32 ? snappedKey : undefined,
-      revokedAt: ownField(entry, 'revokedAt'),
-      notBefore: ownField(entry, 'notBefore'),
-      notAfter: ownField(entry, 'notAfter'),
-    });
+  } catch {
+    return { keyringRoot, keys: null };
   }
   return { keyringRoot, keys };
 }
@@ -620,6 +631,10 @@ function isValidExchangeKeyTimestamp(value: unknown): value is number | undefine
   );
 }
 
+function isValidVerificationNow(now: unknown): now is number {
+  return typeof now === 'number' && Number.isSafeInteger(now) && now >= 0 && !Object.is(now, -0);
+}
+
 function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { expectedKeyringRoot: Digest | undefined; resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
@@ -627,6 +642,7 @@ function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number
   // and picks the HTTP status from its words. A name from the record could change
   // the status, and the peer could find out which keys this keyring has.
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+    if (!isValidVerificationNow(now)) throw new Error('V5 exchange verification timestamp is invalid.');
     if (algorithm !== 'Ed25519' || !keyId || !snapped.keys) return undefined;
     const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
     if (matches.length !== 1) return undefined;
@@ -691,6 +707,7 @@ function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: numbe
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+    if (!isValidVerificationNow(now)) return undefined;
     const principalKeys = signerKeys(snapped, principal, algorithm, keyId, label);
     const signer = shownName(principal, 'this signer');
     if (keyId !== undefined) {
