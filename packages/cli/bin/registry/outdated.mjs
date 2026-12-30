@@ -80,7 +80,7 @@ function resolveOutdatedRegistry(lockRegistry, requested, env) {
   return resolveRegistryUrl({ value: flag, env });
 }
 
-function pinFromEntry(name, entry) {
+export function pinFromEntry(name, entry) {
   const parsed = parsePackName(name);
   if (parsed.name !== name)
     throw new Error(`Lockfile pack name is invalid: ${name}.`);

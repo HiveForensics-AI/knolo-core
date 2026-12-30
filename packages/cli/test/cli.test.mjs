@@ -2473,6 +2473,152 @@ test('hub add maps a missing manifest to a stable not-found error', async () => 
   );
 });
 
+test('install downloads the packs of a lockfile on another machine', async () => {
+  const registryModule = (name) =>
+    import(
+      pathToFileURL(path.resolve(process.cwd(), `bin/registry/${name}.mjs`))
+        .href
+    );
+  const { runHubAdd } = await registryModule('commands');
+  const { runHubInstall } = await registryModule('install');
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+
+  const registry = 'https://hub.example.test';
+  const packs = new Map();
+  for (const slug of ['returns', 'billing']) {
+    const bytes = await core.buildPack([{ id: `${slug}.md`, text: slug }]);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const manifest = {
+      name: `acme/${slug}`,
+      version: '1.0.0',
+      sha256,
+      url: `https://blob.example.test/sha256/${sha256}.knolo`,
+      sizeBytes: bytes.length,
+      yanked: false,
+    };
+    packs.set(slug, { bytes, manifest });
+  }
+  let requests = [];
+  const fetchImpl = async (url) => {
+    requests.push(String(url));
+    for (const [slug, { bytes, manifest }] of packs) {
+      if (String(url) === `${registry}/api/v1/packs/acme/${slug}/1.0.0`)
+        return jsonResponse(manifest, manifest.yanked ? 410 : 200);
+      if (String(url) === manifest.url) return new Response(bytes);
+    }
+    return jsonResponse({ error: 'Not found.', code: 'not_found' }, 404);
+  };
+
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-install-'));
+  const lockPath = path.join(cwd, 'knolo.lock.json');
+  const machine = () => {
+    const printed = [];
+    const homeDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-home-'));
+    // The registry of the lockfile counts, not the one of the environment.
+    const env = { KNOLO_HUB_URL: 'https://other.example.test' };
+    return {
+      printed,
+      cacheFile: (slug) =>
+        path.join(
+          homeDir,
+          '.knolo/cache/sha256',
+          `${packs.get(slug).manifest.sha256}.knolo`
+        ),
+      options: {
+        core,
+        cwd,
+        homeDir,
+        env,
+        fetchImpl,
+        print: (line) => printed.push(line),
+        warn: () => {},
+      },
+    };
+  };
+
+  await assert.rejects(
+    runHubInstall([], machine().options),
+    /knolo\.lock\.json is missing/
+  );
+  const first = machine();
+  for (const slug of packs.keys())
+    await runHubAdd([`acme/${slug}@1.0.0`, '--registry', registry], {
+      ...first.options,
+      print: () => {},
+    });
+  await runHubInstall([], first.options);
+  assert.deepEqual(first.printed, [
+    'cached acme/billing@1.0.0',
+    'cached acme/returns@1.0.0',
+  ]);
+
+  // Another machine has the lockfile, but not the packs.
+  const lockText = readFileSync(lockPath, 'utf8').replaceAll('  ', '\t');
+  writeFileSync(lockPath, lockText);
+  const second = machine();
+  await runHubInstall([], second.options);
+  assert.deepEqual(second.printed, [
+    'added  acme/billing@1.0.0',
+    'added  acme/returns@1.0.0',
+  ]);
+  for (const [slug, { bytes }] of packs)
+    assert.deepEqual(readFileSync(second.cacheFile(slug)), Buffer.from(bytes));
+  assert.equal(readFileSync(lockPath, 'utf8'), lockText);
+
+  // Only a pack that is missing or damaged is downloaded again.
+  writeFileSync(second.cacheFile('billing'), 'damaged');
+  requests = [];
+  const { packs: report } = await runHubInstall(['--json'], second.options);
+  assert.deepEqual(
+    report.map(({ name, status }) => [name, status]),
+    [
+      ['acme/billing', 'added'],
+      ['acme/returns', 'cached'],
+    ]
+  );
+  assert.deepEqual(JSON.parse(second.printed.at(-1)), { packs: report });
+  assert.deepEqual(
+    readFileSync(report[0].path),
+    Buffer.from(packs.get('billing').bytes)
+  );
+  assert.equal(requests.length, 2);
+
+  packs.get('returns').manifest.yanked = true;
+  const third = machine();
+  await assert.rejects(
+    runHubInstall([], third.options),
+    /Could not install acme\/returns@1\.0\.0: version yanked; use --force/
+  );
+  await runHubInstall(['--force'], third.options);
+  assert.ok(existsSync(third.cacheFile('returns')));
+
+  // A registry cannot replace the bytes behind a pin, not even with --force.
+  const other = await core.buildPack([{ id: 'other.md', text: 'other' }]);
+  const { manifest } = packs.get('billing');
+  manifest.sha256 = createHash('sha256').update(other).digest('hex');
+  packs.get('billing').bytes = other;
+  const fourth = machine();
+  await assert.rejects(
+    runHubInstall(['--force'], fourth.options),
+    /Could not install acme\/billing@1\.0\.0: the registry has other bytes than knolo\.lock\.json pins/
+  );
+  assert.equal(existsSync(fourth.cacheFile('billing')), false);
+
+  writeFileSync(lockPath, '{ "packs": {} }');
+  const command = spawnSync(process.execPath, [cliPath, 'install'], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(command.stdout, 'knolo.lock.json pins no packs.\n');
+  await assert.rejects(
+    runHubInstall(['acme/returns'], first.options),
+    /To add a pack, run "knolo add acme\/returns"/
+  );
+  assert.equal(command.status, 0);
+});
+
 test('hub add refuses a conflicting lockfile digest without force', async () => {
   const { runHubAdd } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
