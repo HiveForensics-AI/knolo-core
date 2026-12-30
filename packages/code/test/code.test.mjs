@@ -550,7 +550,15 @@ test('line anchors expand the innermost pinned chunk with its original receipt',
   const split = await expand(file + '#L4', { end: offset + 1 });
   assert.equal(split.error, 'CODE_RANGE');
 
-  // The cached id must still go through the pin check.
+  // JSON cache keys collapse -0 into 0 and non-finite numbers into null.
+  assert.equal((await expand(id, { start: 0 })).ok, true);
+  for (const range of [{ start: -0 }, { end: NaN }, { end: Infinity }]) {
+    const invalid = await expand(file + '#L4', range);
+    assert.equal(invalid.error, 'CODE_RANGE');
+    assert.equal(invalid.chunks, undefined);
+  }
+
+  // An anchor must still go through the pin check.
   const image = path.join(root, '.knolo/workspace.knolo');
   const raw = await readFile(image);
   raw[20] ^= 1;
@@ -572,6 +580,15 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
       '  return 1;',
       '} function b() {',
       '  return 2; }',
+      'function short() {} function long() {',
+      '  return 3;',
+      '} function last() {}',
+      'export const first = 1, second = [',
+      '  2, 3,',
+      '];',
+      'class Container {',
+      '  single() {}',
+      '}',
     ].join('\n')
   );
   await code.buildCodeImage(root);
@@ -589,12 +606,16 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
     assert.equal(result.error, 'CODE_NOT_FOUND', ref);
     assert.equal(result.chunks, undefined);
   }
-  for (const ref of ['api.ts#L2', 'api.ts#L6']) {
+  for (const line of [2, 6, 8, 10, 11]) {
+    const ref = 'api.ts#L' + line;
     const ambiguous = await expand(ref);
     assert.equal(ambiguous.error, 'CODE_QUERY', ref);
     assert.match(ambiguous.message, /chunk id/);
     assert.equal(ambiguous.chunks, undefined);
   }
+  assert.equal((await expand('api.ts#L9')).chunks[0].name, 'long');
+  assert.equal((await expand('api.ts#L15')).chunks[0].name, 'single');
+  assert.equal((await expand('chunk/api.ts#L8-L8/function/short')).ok, true);
   assert.equal((await expand('structure/api.ts')).ok, true);
   assert.equal((await expand('chunk/api.ts#L2-L2/export/left')).ok, true);
 });
@@ -602,7 +623,16 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
 test('line anchors work with the CLI and on existing Python images', async () => {
   const dir = await mkdirTemp();
   await writeFile(path.join(dir, 'mod.py'), 'def answer():\n    return 42\n');
+  await writeFile(
+    path.join(dir, 'box.py'),
+    'class Box:\n    def read(self): return 42\n'
+  );
   await code.buildCodeImage(dir);
+  const method = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'box.py#L2',
+  });
+  assert.equal(method.receipt.id, 'chunk/box.py#L2-L2/method/read');
   const child = spawnSync(
     process.execPath,
     [cliPath, 'expand', '--root', dir, 'mod.py#L2'],
