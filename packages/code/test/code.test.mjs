@@ -3,15 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import {
-  cp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -558,13 +550,14 @@ test('mcp lists the code tools and answers one query', async () => {
 });
 
 test('the CLI loads the scanner only for builds and the server only for MCP', async (t) => {
+  const fs = await import('node:fs/promises');
   const dir = await tempSample();
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
   // Trace the real entry point. Avoid wall-clock thresholds on shared CI.
   async function loaded(command) {
     const coverage = await mkdirTemp();
-    t.after(() => rm(coverage, { recursive: true, force: true }));
+    t.after(() => fs.rm(coverage, { recursive: true, force: true }));
     const child = spawnSync(
       process.execPath,
       [cliPath, command, '--root', dir],
@@ -577,7 +570,7 @@ test('the CLI loads the scanner only for builds and the server only for MCP', as
     );
     assert.equal(child.status, 0, child.stderr);
     const urls = new Set();
-    for (const file of await readdir(coverage)) {
+    for (const file of await fs.readdir(coverage)) {
       const report = JSON.parse(
         await readFile(path.join(coverage, file), 'utf8')
       );
