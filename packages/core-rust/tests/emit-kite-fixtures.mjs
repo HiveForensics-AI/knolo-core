@@ -9,6 +9,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deriveKiteWorld } from '../../core/dist/kite/index.js';
 
+const USAGE =
+  'Usage: node packages/core-rust/tests/emit-kite-fixtures.mjs [--check]';
+const cliArgs = process.argv.slice(2);
+if (cliArgs.length > 1 || (cliArgs.length === 1 && cliArgs[0] !== '--check')) {
+  console.error(USAGE);
+  process.exit(1);
+}
+const checkOnly = cliArgs[0] === '--check';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outPath = path.join(here, 'fixtures/kite-v1/cases.json');
 const digest = `sha256-${'ab'.repeat(32)}`;
@@ -128,7 +137,7 @@ const cases = [
 });
 
 const body = `${JSON.stringify({ format: 'kite-replay-v1', cases }, null, 2)}\n`;
-if (process.argv.includes('--check')) {
+if (checkOnly) {
   const current = readFileSync(outPath, 'utf8');
   if (current !== body) {
     throw new Error(
