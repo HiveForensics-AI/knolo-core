@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scopes": {
+    "skills": {
+      "sha256": "22ec06a7d3865903d1f62c79faaae4d8a5667bea9d57a621acacd6e56e27778d",
+      "stateRoot": "sha256-9c93f11f78f9d36e1f76a35b03c0145f3c0bed5a35dfbf5842c40b946cc1ca81",
+      "builtAt": "2026-12-30T09:13:28.489Z",
+      "sourceDigest": "f69ace1bc1ed538490845615acbc461de0fd2d8a3382264175e9be252d9981d7"
+    }
+  },
+  "skipped": []
+}
