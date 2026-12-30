@@ -1,0 +1,172 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "35af3564fe3078b5a8de9dc55b67f17076709540146e10b783b3d444c17de6d8",
+    "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_2a434309d37b457b9c789f87",
+    "createdAt": "2026-12-30T03:06:34.306Z",
+    "imageId": "skills",
+    "byteSha256": "35af3564fe3078b5a8de9dc55b67f17076709540146e10b783b3d444c17de6d8",
+    "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
+    "query": "5493006YXGLYXCXC1235 BlackRock Liability Solutions Funds LEI ownership",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 50415,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "5493006yxglyxcxc1235",
+              "phrase": false
+            },
+            {
+              "text": "blackrock",
+              "phrase": false
+            },
+            {
+              "text": "liability",
+              "phrase": false
+            },
+            {
+              "text": "solutions",
+              "phrase": false
+            },
+            {
+              "text": "funds",
+              "phrase": false
+            },
+            {
+              "text": "lei",
+              "phrase": false
+            },
+            {
+              "text": "ownership",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-6dc4944ceb36886dce3526f1d17b8973966a4ecf3c37ee3a254d25e175f8c51b",
+      "hits": [
+        {
+          "objectId": "sha256-40880aeab81a8d0fc0abba0949026a8d79f95034c83beaf68aa16dd023a431b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8d5278b72bc1321e8a0390a25e7a2fed1244767992b0aa0c583378912b0bd27c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8b571df2d9fc50b9d34386743cd6281cf7bb6e2c211294050e1ea921a15a7945",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8dfd115abf6f454ac9b78784657ca076baa4c367bf78c704acf578c19a8c807c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d8d79af52d93a8686931039f74b4947e54e047b312d68425e9d2ccd777ed5967",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a39f0328fc9e48327a7757a009a4d2b56658aee6f45cf3ac85d0f99a2cb07cd0"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-90722bef2476897d427bcf1f8fc7cc613fbf57a9f57ec76ab6773b52e952e0ce",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-6dc4944ceb36886dce3526f1d17b8973966a4ecf3c37ee3a254d25e175f8c51b",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-40880aeab81a8d0fc0abba0949026a8d79f95034c83beaf68aa16dd023a431b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8d5278b72bc1321e8a0390a25e7a2fed1244767992b0aa0c583378912b0bd27c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8b571df2d9fc50b9d34386743cd6281cf7bb6e2c211294050e1ea921a15a7945",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8dfd115abf6f454ac9b78784657ca076baa4c367bf78c704acf578c19a8c807c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d8d79af52d93a8686931039f74b4947e54e047b312d68425e9d2ccd777ed5967",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-76cb82789c376bf72b6cd637c792009b263239befad2ffdf08ee1acf78a25f2c"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-40880aeab81a8d0fc0abba0949026a8d79f95034c83beaf68aa16dd023a431b3",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-8d5278b72bc1321e8a0390a25e7a2fed1244767992b0aa0c583378912b0bd27c",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-8b571df2d9fc50b9d34386743cd6281cf7bb6e2c211294050e1ea921a15a7945",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-8dfd115abf6f454ac9b78784657ca076baa4c367bf78c704acf578c19a8c807c",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-d8d79af52d93a8686931039f74b4947e54e047b312d68425e9d2ccd777ed5967",
+        "start": 0,
+        "end": 1600
+      }
+    ]
+  }
+}
