@@ -46,8 +46,19 @@ Add this to the workspace `.gitignore`:
 npx knolo-code build --root .
 npx knolo-code structure --root . routes.ts
 npx knolo-code query --root . --top-k 5 addRouteHandler
-npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
+npx knolo-code expand --root . 'routes.ts#L12'
 ```
+
+If a review points to a line, pass the exact image path and a one-based line
+number as `chunkId` to `code_image_expand`, for example `routes.ts#L12`.
+Use forward slashes. This reads the pinned image even if the file has changed.
+Rebuild first if the line refers to a newer revision.
+
+The tool returns the unique innermost declaration covering that line, including
+its usual id and block receipt. Byte offsets still start at the beginning of
+the chunk. A line outside all declarations returns `CODE_NOT_FOUND`. If two
+declarations share a line and neither is strictly inside the other, use the
+exact chunk id from a query to resolve `CODE_QUERY`.
 
 ## Function-calling sketch
 
@@ -63,7 +74,7 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 }
 ```
 
-Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
+Use `code_image_structure` to explore a file. Expand a chunk by id or by a pinned line when you need the full declaration.
 
 ## Fixture savings
 
