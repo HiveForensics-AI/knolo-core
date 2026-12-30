@@ -237,17 +237,27 @@ export async function codeImageExpand(
       );
     }
     const loaded = await loadCodeImage(resolveRoot(input.root));
+    // Validate before serializing a cache key. JSON maps -0 to 0 and
+    // non-finite numbers to null, which also represents an omitted offset.
+    for (const offset of [input.start, input.end]) {
+      if (
+        offset !== undefined &&
+        (!Number.isSafeInteger(offset) || Object.is(offset, -0))
+      ) {
+        throw new CodeImageError(
+          'CODE_RANGE',
+          'The range must be integer byte offsets.'
+        );
+      }
+    }
     const located = chunkAtAnchor(loaded.pack, input.chunkId);
-    // An anchor already resolved the block. Avoid caching a separate result
-    // per line or letting a cached id bypass byte-range checks for its aliases.
-    const key = located
-      ? undefined
-      : cacheKey(loaded.pin.packDigest, 'code_image_expand', {
-          chunkId: input.chunkId,
-          start: input.start ?? null,
-          end: input.end ?? null,
-        });
-    const cached = key && cache.get(key);
+    // All lines in one chunk share the exact id's cache entry.
+    const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
+      chunkId: located?.id ?? input.chunkId,
+      start: input.start ?? null,
+      end: input.end ?? null,
+    });
+    const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const found = located ?? findChunk(loaded.pack, input.chunkId);
     const receipt = blockReceipt(loaded.pack, found);
@@ -273,7 +283,7 @@ export async function codeImageExpand(
       ],
       { packDigest: loaded.pin.packDigest, receipt }
     );
-    if (key) cache.set(key, JSON.stringify(result));
+    cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -479,19 +489,6 @@ function sourceDigest(docId: string, text: string): string {
 }
 
 function sliceUtf8(text: string, start: number, end: number): string {
-  if (
-    typeof start !== 'number' ||
-    typeof end !== 'number' ||
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    Object.is(start, -0) ||
-    Object.is(end, -0)
-  ) {
-    throw new CodeImageError(
-      'CODE_RANGE',
-      'The range must be integer byte offsets.'
-    );
-  }
   const bytes = Buffer.from(text, 'utf8');
   if (start < 0 || end < start || end > bytes.length) {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
