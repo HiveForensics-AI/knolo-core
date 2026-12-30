@@ -1,6 +1,58 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function readUtf8Strict(filePath) {
+  return UTF8_DECODER.decode(readFileSync(filePath));
+}
+
+async function lstatOrNull(filePath) {
+  try {
+    return await lstat(filePath);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+function resolveRealpath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  try {
+    return realpathSync.native
+      ? realpathSync.native(resolved)
+      : realpathSync(resolved);
+  } catch {
+    const tail = [];
+    let current = resolved;
+    while (true) {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      tail.push(path.basename(current));
+      current = parent;
+      try {
+        const realParent = realpathSync.native
+          ? realpathSync.native(current)
+          : realpathSync(current);
+        return path.join(realParent, ...tail.reverse());
+      } catch {
+        // Walk upward until an existing ancestor is found.
+      }
+    }
+  }
+}
+
+function canonicalizePath(targetPath) {
+  const real = resolveRealpath(targetPath);
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+function pathsReferToSameFile(leftPath, rightPath) {
+  return canonicalizePath(leftPath) === canonicalizePath(rightPath);
+}
 
 const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
 const SKIP_DIRS = new Set([
@@ -65,15 +117,15 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   let receipt;
   if (positional.length === 1) {
     const targetPath = path.resolve(cwd, positional[0]);
-    if (!existsSync(targetPath)) {
+    const stats = await lstatOrNull(targetPath);
+    if (!stats) {
       throw new Error(`Target path not found: ${positional[0]}`);
     }
-    const stats = await lstat(targetPath);
     if (stats.isSymbolicLink()) {
       throw new Error(`Refusing to follow symbolic link: ${positional[0]}`);
     }
     if (stats.isFile()) {
-      if (outPath === targetPath) {
+      if (outPath && pathsReferToSameFile(outPath, targetPath)) {
         throw new Error(
           `Refusing to overwrite the input file with --out: ${positional[0]}`
         );
@@ -108,6 +160,10 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   }
 
   if (outPath) {
+    const outStats = await lstatOrNull(outPath);
+    if (outStats?.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symbolic link: ${flags.out}`);
+    }
     mkdirSync(path.dirname(outPath), { recursive: true });
     writeFileSync(outPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   }
@@ -132,15 +188,16 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
     );
   }
   const receiptPath = path.resolve(cwd, positional[0]);
-  if (!existsSync(receiptPath)) {
+  const receiptStats = await lstatOrNull(receiptPath);
+  if (!receiptStats) {
     throw new Error(`Receipt file not found: ${positional[0]}`);
   }
-  if ((await lstat(receiptPath)).isSymbolicLink()) {
+  if (receiptStats.isSymbolicLink()) {
     throw new Error(`Refusing to follow symbolic link: ${positional[0]}`);
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    parsed = JSON.parse(readUtf8Strict(receiptPath));
   } catch (error) {
     throw new Error(
       `Receipt JSON is invalid: ${error instanceof Error ? error.message : String(error)}`
@@ -150,10 +207,11 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   let imageBytes;
   if (flags.pack) {
     const packPath = path.resolve(cwd, flags.pack);
-    if (!existsSync(packPath)) {
+    const packStats = await lstatOrNull(packPath);
+    if (!packStats) {
       throw new Error(`Pack file not found: ${flags.pack}`);
     }
-    if ((await lstat(packPath)).isSymbolicLink()) {
+    if (packStats.isSymbolicLink()) {
       throw new Error(`Refusing to follow symbolic link: ${flags.pack}`);
     }
     imageBytes = Uint8Array.from(readFileSync(packPath));
@@ -175,10 +233,11 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
 
 function excludeOutputReceipt(files, outPath, core) {
   if (!outPath) return files;
+  const canonicalOut = canonicalizePath(outPath);
   return files.filter((filePath) => {
-    if (path.resolve(filePath) !== outPath) return true;
+    if (canonicalizePath(filePath) !== canonicalOut) return true;
     try {
-      const prior = JSON.parse(readFileSync(outPath, 'utf8'));
+      const prior = JSON.parse(readUtf8Strict(filePath));
       core.verifyKnowledgeFreshnessReceiptV1(prior);
       return false;
     } catch {
@@ -191,12 +250,16 @@ function excludeOutputReceipt(files, outPath, core) {
 
 async function collectConfigSources(cwd) {
   const configPath = path.resolve(cwd, CONFIG_FILE);
-  if (!existsSync(configPath)) {
+  const configStats = await lstatOrNull(configPath);
+  if (!configStats) {
     throw new Error(
       `${CONFIG_FILE} not found. Pass a path or V5 image: knolo freshness <path-or-image>.`
     );
   }
-  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  if (configStats.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symbolic link: ${CONFIG_FILE}`);
+  }
+  const config = JSON.parse(readUtf8Strict(configPath));
   if (
     !config ||
     !Array.isArray(config.sources) ||
@@ -210,12 +273,12 @@ async function collectConfigSources(cwd) {
       throw new Error(`Invalid source entry in ${CONFIG_FILE}.`);
     }
     const resolved = path.resolve(cwd, source.path);
-    if (!existsSync(resolved)) {
+    const stats = await lstatOrNull(resolved);
+    if (!stats) {
       throw new Error(
         `Configured source "${source.name ?? source.path}" not found at ${source.path}.`
       );
     }
-    const stats = await lstat(resolved);
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
       if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
@@ -272,7 +335,7 @@ function entriesFromFile(filePath, relPath) {
       `Unsupported file type for freshness check: ${relPath}. Expected .md, .txt, .json, or a V5 Knowledge Image.`
     );
   }
-  const text = readFileSync(filePath, 'utf8');
+  const text = readUtf8Strict(filePath);
   if (ext !== '.json') {
     return [
       {
