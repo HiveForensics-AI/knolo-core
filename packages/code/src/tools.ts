@@ -171,10 +171,15 @@ export async function codeImageQuery(
     const chunks = queried.hits.map((hit) =>
       chunkFromBlock(loaded.pack, hit.blockId)
     );
-    const result = finish('code_image_query', chunks, {
-      packDigest: loaded.pin.packDigest,
-      receipt: queried.receipt,
-    });
+    const result = finish(
+      'code_image_query',
+      chunks,
+      {
+        packDigest: loaded.pin.packDigest,
+        receipt: queried.receipt,
+      },
+      input.query.trim()
+    );
     cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
@@ -283,11 +288,51 @@ export function failure(error: unknown): CodeToolFailure {
 function finish(
   tool: string,
   chunks: CodeToolChunk[],
-  extra: { packDigest: string; receipt: BlockReceipt | Record<string, unknown> }
+  extra: {
+    packDigest: string;
+    receipt: BlockReceipt | Record<string, unknown>;
+  },
+  symbol?: string
 ): CodeToolResult {
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
+  // An outline can outrank the overload group it describes. Reserve space for
+  // the exact callable without changing the hit order bound by the receipt.
+  const focus = chunks.find(
+    (c) => c.name === symbol && (c.kind === 'function' || c.kind === 'method')
+  );
+  if (focus) {
+    const partial = baseResult(
+      tool,
+      chunks.map((c) => (c === focus ? c : { ...c, text: '' })),
+      {
+        ...extra,
+        truncated: true,
+        note: 'Use code_image_expand with an id to read omitted source.',
+      }
+    );
+    const fits = () =>
+      Buffer.byteLength(JSON.stringify(partial)) <= MAX_RESPONSE_BYTES;
+    if (fits()) {
+      for (const [i, chunk] of chunks.entries()) {
+        if (
+          chunk === focus ||
+          Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES
+        ) {
+          continue;
+        }
+        const tokens = estimateTokens(chunk.text);
+        partial.chunks[i] = chunk;
+        partial.tokenEstimate += tokens;
+        if (!fits()) {
+          partial.chunks[i] = { ...chunk, text: '' };
+          partial.tokenEstimate -= tokens;
+        }
+      }
+      return partial;
+    }
+  }
   const slim = baseResult(
     tool,
     chunks.map((chunk) => ({ ...chunk, text: '' })),
