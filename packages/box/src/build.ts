@@ -560,11 +560,11 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-async function readScopeDigest(
+export async function readScopeDigest(
   config: BoxConfig,
   name: BoxScopeName,
   pin: BoxPin | undefined,
-  emptyDigest: string | undefined
+  emptyDigest?: string
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
   const digest = await digestScopeSources({
     scope: name,

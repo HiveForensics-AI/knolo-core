@@ -7,14 +7,14 @@ import {
 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
-import type { BoxPins } from './build.js';
+import { readScopeDigest, type BoxPins } from './build.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
 
 export type BoxExportFinding =
   | KnowledgePublishFindingV5
   | {
-      code: 'pin';
+      code: 'pin' | 'stale';
       scope: BoxScopeName;
       detail: string;
     };
@@ -42,6 +42,7 @@ export async function exportBox(input: {
   out: string | undefined;
   license: string | undefined;
   scopes: readonly string[];
+  strict?: boolean;
   allowPrivate?: boolean;
   allowFindings?: boolean;
 }): Promise<BoxExportReport> {
@@ -107,7 +108,18 @@ export async function exportBox(input: {
     }
     findings.push(...report.findings);
     const destination = path.join(out, `${scope}.v5`);
-    const accepted = pinMatches && report.ok;
+    const stale =
+      input.strict === true &&
+      (await readScopeDigest(input.config, scope, pins.scopes[scope])).stale;
+    if (stale) {
+      findings.push({
+        code: 'stale',
+        scope,
+        detail:
+          'sources changed or could not be checked. Run knolo-box build before exporting',
+      });
+    }
+    const accepted = pinMatches && report.ok && !stale;
     images.push({
       scope,
       sha256: report.sha256,
@@ -120,7 +132,12 @@ export async function exportBox(input: {
   }
 
   const blocking = findings.some((finding) => {
-    if (finding.code === 'license' || finding.code === 'pin') return true;
+    if (
+      finding.code === 'license' ||
+      finding.code === 'pin' ||
+      finding.code === 'stale'
+    )
+      return true;
     if (finding.code === 'private-scope') return input.allowPrivate !== true;
     return input.allowFindings !== true;
   });
