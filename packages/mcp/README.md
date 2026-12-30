@@ -308,7 +308,8 @@ query is `QUERY_INVALID`.
 `knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
 is where the excerpt stopped. It can be less than the requested `end`, and
 it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
-that `end` to read the rest.
+that `end` to read the rest. A request with `start` greater than `end`
+returns `QUERY_INVALID` before the server refreshes mounted files.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool

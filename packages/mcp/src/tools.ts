@@ -152,6 +152,12 @@ export function registerKnoloTools(
     },
     async ({ imageId, objectId, stateRoot, start, end }) => {
       try {
+        if (start != null && end != null && start > end) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'Evidence byte range is invalid.'
+          );
+        }
         await refresh?.();
         const result = await service.get(
           {
