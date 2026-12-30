@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+import { types } from 'node:util';
 import {
   adoptExchangeReceipt,
   exportExchangeDirectory,
@@ -199,33 +201,88 @@ export async function runExchangeCli(argv) {
       );
     }
     const body = await readDiscoverJson(response);
+    const publisherEntry = isPlainRecord(body)
+      ? readOwnSafe(body, 'publisher')
+      : { ok: false, has: false, value: undefined };
     const publisher =
-      isPlainRecord(body) && Object.hasOwn(body, 'publisher')
-        ? body.publisher
+      publisherEntry.ok && publisherEntry.has
+        ? publisherEntry.value
         : undefined;
+    const exchangeEntry = isPlainRecord(publisher)
+      ? readOwnSafe(publisher, 'exchange')
+      : { ok: false, has: false, value: undefined };
     const exchange =
-      isPlainRecord(publisher) && Object.hasOwn(publisher, 'exchange')
-        ? publisher.exchange
-        : undefined;
-    if (!Array.isArray(exchange) || exchange.length === 0)
+      exchangeEntry.ok && exchangeEntry.has ? exchangeEntry.value : undefined;
+    if (!isArraySafe(exchange)) {
       throw new Error('V5 exchange advertisement is missing.');
+    }
+    let exchangeLen;
+    try {
+      exchangeLen = exchange.length;
+    } catch {
+      throw new Error('V5 exchange advertisement is missing.');
+    }
+    if (
+      typeof exchangeLen !== 'number' ||
+      !Number.isSafeInteger(exchangeLen) ||
+      exchangeLen <= 0 ||
+      Object.is(exchangeLen, -0)
+    ) {
+      throw new Error('V5 exchange advertisement is missing.');
+    }
+    let hasEnds;
+    try {
+      hasEnds =
+        Object.hasOwn(exchange, 0) && Object.hasOwn(exchange, exchangeLen - 1);
+    } catch {
+      throw new Error('V5 exchange advertisement entry is invalid.');
+    }
+    if (!hasEnds) {
+      throw new Error('V5 exchange advertisement entry is invalid.');
+    }
     const validated = [];
-    for (let i = 0; i < exchange.length; i += 1) {
-      const endpoint = Object.hasOwn(exchange, i) ? exchange[i] : undefined;
+    for (let i = 0; i < exchangeLen; i += 1) {
+      let hasEndpoint;
+      let endpoint;
+      try {
+        hasEndpoint = Object.hasOwn(exchange, i);
+        endpoint = hasEndpoint ? exchange[i] : undefined;
+      } catch {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
+      if (!hasEndpoint || !isPlainRecord(endpoint)) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
+      const urlEntry = readOwnSafe(endpoint, 'url');
+      const keyIdEntry = readOwnSafe(endpoint, 'keyId');
+      const keyringRootEntry = readOwnSafe(endpoint, 'keyringRoot');
+      if (!urlEntry.ok || !keyIdEntry.ok || !keyringRootEntry.ok) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
+      const url = urlEntry.has ? urlEntry.value : undefined;
+      const keyId = keyIdEntry.has ? keyIdEntry.value : undefined;
+      const keyringRoot = keyringRootEntry.has
+        ? keyringRootEntry.value
+        : undefined;
       if (
-        !isPlainRecord(endpoint) ||
-        !Object.hasOwn(endpoint, 'url') ||
-        !Object.hasOwn(endpoint, 'keyId') ||
-        !Object.hasOwn(endpoint, 'keyringRoot') ||
-        !isValidAdvertisementUrl(endpoint.url) ||
-        typeof endpoint.keyId !== 'string' ||
-        !/^[\x21-\x7e]{1,256}$/.test(endpoint.keyId) ||
-        typeof endpoint.keyringRoot !== 'string' ||
-        !/^sha256-[0-9a-f]{64}$/.test(endpoint.keyringRoot)
+        !isValidAdvertisementUrl(url) ||
+        typeof keyId !== 'string' ||
+        !/^[\x21-\x7e]{1,256}$/.test(keyId) ||
+        typeof keyringRoot !== 'string' ||
+        !/^sha256-[0-9a-f]{64}$/.test(keyringRoot)
       ) {
         throw new Error('V5 exchange advertisement entry is invalid.');
       }
-      validated.push(endpoint);
+      validated.push({ url, keyId, keyringRoot });
+    }
+    let endExchangeLen;
+    try {
+      endExchangeLen = exchange.length;
+    } catch {
+      throw new Error('V5 exchange advertisement entry is invalid.');
+    }
+    if (!Object.is(endExchangeLen, exchangeLen)) {
+      throw new Error('V5 exchange advertisement entry is invalid.');
     }
     for (const endpoint of validated) {
       console.log(`url: ${endpoint.url}`);
@@ -263,13 +320,262 @@ function isNonEmptyText(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF_GET =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
-function isValidAdvertisementUrl(value) {
+function readOwnSafe(record, key) {
+  if (!record || typeof record !== 'object') {
+    return { ok: false, has: false, value: undefined };
+  }
+  try {
+    const has = Object.hasOwn(record, key);
+    const value = has ? record[key] : undefined;
+    return { ok: true, has, value };
+  } catch {
+    return { ok: false, has: false, value: undefined };
+  }
+}
+
+function hasExoticBrand(value) {
+  if (
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isRegExp(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isPromise(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isAnyArrayBuffer(value) ||
+    types.isArrayBufferView(value) ||
+    types.isArgumentsObject(value) ||
+    types.isGeneratorObject(value) ||
+    types.isMapIterator(value) ||
+    types.isSetIterator(value) ||
+    types.isModuleNamespaceObject(value) ||
+    types.isExternal(value)
+  ) {
+    return true;
+  }
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (URL_HREF_GET) {
+    try {
+      Reflect.apply(URL_HREF_GET, value, []);
+      return true;
+    } catch {
+      // not a URL
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      Reflect.apply(URL_SEARCH_PARAMS_HAS, value, ['a']);
+      return true;
+    } catch {
+      // not a URLSearchParams
+    }
+  }
+  return false;
+}
+
+export function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedIpv4Octets(a, b, c) {
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 88 && c === 99) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  return false;
+}
+
+function parseIpv6Groups(host) {
+  let raw = host;
+  let embedded = null;
+  const lastColon = raw.lastIndexOf(':');
+  if (lastColon !== -1 && raw.slice(lastColon + 1).includes('.')) {
+    const v4 = raw.slice(lastColon + 1);
+    if (isIP(v4) !== 4) return null;
+    const octets = v4.split('.').map(Number);
+    embedded = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]];
+    raw = raw.slice(0, lastColon);
+  }
+  const halves = raw.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const parsePart = (part) => {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    return Number.parseInt(part, 16);
+  };
+  const leftNums = [];
+  for (const part of left) {
+    const n = parsePart(part);
+    if (n === null) return null;
+    leftNums.push(n);
+  }
+  const rightNums = [];
+  for (const part of right) {
+    const n = parsePart(part);
+    if (n === null) return null;
+    rightNums.push(n);
+  }
+  if (embedded) rightNums.push(...embedded);
+  if (halves.length === 1) {
+    return leftNums.length === 8 ? leftNums : null;
+  }
+  const missing = 8 - (leftNums.length + rightNums.length);
+  if (missing < 1) return null;
+  return [...leftNums, ...new Array(missing).fill(0), ...rightNums];
+}
+
+function isBlockedIpv6(host) {
+  const groups = parseIpv6Groups(host);
+  if (!groups) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const prefix6Zero =
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0;
+  // Unspecified ::, loopback ::1, and IPv4-compatible ::/96
+  if (prefix6Zero) return true;
+  // IPv4-mapped ::ffff:0:0/96
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff)
+    return true;
+  // IPv4-translated ::ffff:0:0:0/96
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0)
+    return true;
+  // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+  if (g0 === 0x0064 && g1 === 0xff9b) {
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+    if (g2 === 0x0001) return true;
+  }
+  // Discard-only 0100::/64
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  // Teredo 2001:0000::/32, benchmarking 2001:2::/48, ORCHID 2001:10::/28 & 2001:20::/28, doc 2001:db8::/32
+  if (g0 === 0x2001) {
+    if (g1 === 0x0000 || g1 === 0x0db8) return true;
+    if (g1 === 0x0002 && g2 === 0) return true;
+    if ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020) return true;
+  }
+  // 6to4 2002::/16 embedding a blocked IPv4 address
+  if (g0 === 0x2002) {
+    const a = (g1 >> 8) & 0xff;
+    const b = g1 & 0xff;
+    const c = (g2 >> 8) & 0xff;
+    if (isBlockedIpv4Octets(a, b, c)) return true;
+  }
+  // ULA fc00::/7, link-local fe80::/10, site-local fec0::/10, multicast ff00::/8
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
+  if ((g0 & 0xff00) === 0xff00) return true;
+  // Suppress unused variable warnings for g6/g7 check consistency
+  void g6;
+  void g7;
+  return false;
+}
+
+function isDisallowedAdvertisementHostname(hostname) {
+  if (typeof hostname !== 'string' || hostname.length === 0) return true;
+  const lower = hostname.toLowerCase();
+  if (lower.includes('%')) return true;
+  const isBracketed = lower.startsWith('[') && lower.endsWith(']');
+  const unbracketed = isBracketed ? lower.slice(1, -1) : lower;
+  if (isBracketed || unbracketed.includes(':')) {
+    return isBlockedIpv6(unbracketed);
+  }
+  const trimmed = unbracketed.replace(/\.+$/, '');
+  if (!trimmed || trimmed.includes('..') || trimmed.startsWith('.')) {
+    return true;
+  }
+  const ipVersion = isIP(trimmed);
+  if (ipVersion === 4) {
+    const [a, b, c] = trimmed.split('.').map(Number);
+    return isBlockedIpv4Octets(a, b, c);
+  }
+  if (ipVersion === 6) {
+    return isBlockedIpv6(trimmed);
+  }
+  if (
+    trimmed === 'localhost' ||
+    trimmed.endsWith('.localhost') ||
+    trimmed.endsWith('.local') ||
+    trimmed.endsWith('.internal') ||
+    trimmed.endsWith('.localdomain') ||
+    trimmed.endsWith('.home.arpa') ||
+    !trimmed.includes('.')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isValidAdvertisementUrl(value) {
   if (
     typeof value !== 'string' ||
     value.length === 0 ||
@@ -283,6 +589,7 @@ function isValidAdvertisementUrl(value) {
     return (
       parsed.protocol === 'https:' &&
       parsed.hostname.length > 0 &&
+      !isDisallowedAdvertisementHostname(parsed.hostname) &&
       !parsed.username &&
       !parsed.password &&
       !parsed.search &&
@@ -308,7 +615,9 @@ function waitForShutdownSignal() {
 function parseStrictInteger(raw, min, message) {
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) throw new Error(message);
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < min) throw new Error(message);
+  if (!Number.isSafeInteger(value) || value < min || Object.is(value, -0)) {
+    throw new Error(message);
+  }
   return value;
 }
 
@@ -321,6 +630,21 @@ function readTruncateHook() {
 const DISCOVER_MAX_BYTES = 1024 * 1024;
 const DISCOVER_TIMEOUT_MS = 15_000;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function copyChunk(value) {
+  if (value instanceof Uint8Array) {
+    return Uint8Array.prototype.slice.call(value);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return Uint8Array.prototype.slice.call(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+    );
+  }
+  if (value instanceof ArrayBuffer) {
+    return new Uint8Array(value).slice();
+  }
+  return Buffer.from(value);
+}
 
 async function readDiscoverJson(response) {
   const declaredLength = response.headers?.get?.('content-length');
@@ -339,7 +663,7 @@ async function readDiscoverJson(response) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunk = value instanceof Uint8Array ? value : Buffer.from(value);
+        const chunk = copyChunk(value);
         total += chunk.byteLength;
         if (total > DISCOVER_MAX_BYTES) {
           await reader.cancel().catch(() => {});
@@ -371,19 +695,65 @@ async function readDiscoverJson(response) {
 }
 
 function parse(argv) {
-  if (!Array.isArray(argv)) {
+  if (!isArraySafe(argv)) {
     throw new Error('Exchange arguments must be an array of strings.');
   }
-  const positional = [];
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
+  if (len > 0) {
+    let hasEnds;
+    try {
+      hasEnds = Object.hasOwn(argv, 0) && Object.hasOwn(argv, len - 1);
+    } catch {
       throw new Error('Exchange arguments must be strings.');
     }
-    const arg = argv[i];
+    if (!hasEnds) {
+      throw new Error('Exchange arguments must be strings.');
+    }
+  }
+  const snapshot = [];
+  for (let i = 0; i < len; i += 1) {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.hasOwn(argv, i);
+      arg = hasArg ? argv[i] : undefined;
+    } catch {
+      throw new Error('Exchange arguments must be strings.');
+    }
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Exchange arguments must be strings.');
+    }
     if (arg.includes('\0')) {
       throw new Error('Exchange arguments must not contain NUL bytes.');
     }
+    snapshot.push(arg);
+  }
+  let endLen;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new Error('Exchange arguments must not mutate during parsing.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error('Exchange arguments must not mutate during parsing.');
+  }
+  const positional = [];
+  const flags = Object.create(null);
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const arg = snapshot[i];
     if (
       arg === '--config' ||
       arg === '--to' ||
@@ -400,8 +770,8 @@ function parse(argv) {
       const key = arg.slice(2);
       if (Object.hasOwn(flags, key))
         throw new Error(`Duplicate flag for exchange: ${arg}`);
-      const hasValue = Object.hasOwn(argv, i + 1);
-      const value = hasValue ? argv[i + 1] : undefined;
+      const hasValue = i + 1 < snapshot.length;
+      const value = hasValue ? snapshot[i + 1] : undefined;
       const numericFlag = arg === '--now' || arg === '--ttl';
       if (
         !hasValue ||
