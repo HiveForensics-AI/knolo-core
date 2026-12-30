@@ -190,6 +190,91 @@ test('oversized files and chunk caps fail closed', async () => {
   });
 });
 
+test('Python package exports keep their names and source range', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'from .client import Client, connect',
+    '',
+    '__all__ = [',
+    '    "Client",  # public class',
+    "    'connect',",
+    ']',
+    'def helper():',
+    '    return 42',
+  ];
+  await writeFile(path.join(dir, '__init__.py'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const exports = chunks.filter((chunk) => chunk.kind === 'export');
+  assert.equal(exports.length, 1);
+  assert.equal(exports[0].id, 'chunk/__init__.py#L3-L6/export/exports');
+  assert.equal(exports[0].text, lines.slice(2, 6).join('\n'));
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.equal(exports[0].signature, `__all__ = ["Client", 'connect']`);
+  assert.ok(structure.text.includes(exports[0].signature));
+  assert.doesNotMatch(structure.text, /public class|return 42/u);
+  assert.match(structure.text, /def helper/u);
+});
+
+test('Python export tuples distinguish a singleton from a string', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'single.py'), '__all__ = ("Client",)\n');
+  await writeFile(path.join(dir, 'string.py'), '__all__ = ("Client")\n');
+  await writeFile(path.join(dir, 'pair.py'), "__all__=('read', 'write')\n");
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.path),
+    ['pair.py', 'single.py']
+  );
+});
+
+test('Python export scanning skips examples and computed lists', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    '"""Example:',
+    '__all__ = ["example"]',
+    '"""',
+    'class Model:',
+    '    __all__ = ["field"]',
+    '__all__ = ["base"] + extra',
+    '__all__ = [name for name in items]',
+    '__all__ = get_names()',
+    '__all__ = ["one" "two"]',
+    '__all__ = ["real"]  # trailing comment',
+  ];
+  await writeFile(path.join(dir, 'api.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.start),
+    [10]
+  );
+});
+
+test('Python keyword arguments do not declare package exports', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'options = [dict(',
+    '    note=")]",  # )]',
+    '__all__ = ["option"]',
+    ')]',
+    '__all__ = ["visible"]',
+  ];
+  await writeFile(path.join(dir, 'options.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.start),
+    [5]
+  );
+});
+
+test('unfinished Python export lists preserve later functions', async () => {
+  const dir = await mkdirTemp();
+  const lines = ['__all__ = [', '    "lost",', 'def saved():', '    pass'];
+  await writeFile(path.join(dir, 'partial.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.equal(chunks.some((chunk) => chunk.kind === 'export'), false);
+  assert.equal(chunks.find((chunk) => chunk.name === 'saved').start, 3);
+});
+
 test('python signatures omit function bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
