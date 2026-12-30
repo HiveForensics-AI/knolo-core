@@ -273,6 +273,42 @@ test('exportBox previews without out and rejects ambiguous dryRun values', async
   }
 });
 
+test('export rejects --dry-run assignments before writing to --out', async () => {
+  const { home, configPath } = await builtBox();
+  try {
+    const args = ['export', '--config', configPath, '--license', 'MIT'];
+    const out = path.join(home, 'export');
+    for (const flag of ['--dry-run=true', '--dry-run=false', '--dry-run=']) {
+      const result = await runExport(home, [...args, flag, '--out', out]);
+      assert.ok(!(await readdir(home)).includes('export'), flag);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /--dry-run/);
+      assert.equal(result.stdout, '');
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('init rejects --dry-run before creating a config', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
+  try {
+    const result = await runExport(home, [
+      'init',
+      '--config',
+      path.join(home, 'box.json'),
+      '--tolerant',
+      '--dry-run',
+    ]);
+    assert.deepEqual(await readdir(home), []);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--dry-run/);
+    assert.equal(result.stdout, '');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('export --dry-run checks the same images without creating an output', async () => {
   const { home, configPath } = await builtBox();
   try {
@@ -290,6 +326,8 @@ test('export --dry-run checks the same images without creating an output', async
       ['--dry-run', '--out', out],
       ['--out', out, '--dry-run'],
       ['--out', '--dry-run'],
+      ['--dry-run', '--out'],
+      ['--dry-run', `--out=${out}`],
     ]) {
       const conflict = await runExport(home, [...args, ...flags]);
       assert.equal(conflict.code, 1);

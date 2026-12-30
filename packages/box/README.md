@@ -41,9 +41,10 @@ After building this checkout, run
 to check the pinned images before staging a release. This runs the same
 scope, pin, license and content checks. The JSON on stdout includes
 `dryRun: true` and omits image paths. A blocked export still exits with
-status 1. The preview skips all destination checks and writes. Choose
-either `--dry-run` or `--out <dir>`. Passing both is an error. When calling
-`exportBox` directly, use `dryRun: true` and `out: undefined`.
+status 1. The preview skips all destination checks and writes. Only
+`export` accepts `--dry-run`. It takes no value and cannot be combined
+with `--out <dir>`. When calling `exportBox` directly, use `dryRun: true`
+and `out: undefined`.
 
 `knolo-box build` writes:
 
