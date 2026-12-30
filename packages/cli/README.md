@@ -348,6 +348,42 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Which objects do your queries miss?
+
+A billing query still returns five hits after you add a sixth policy. Did the
+new policy rank sixth, or did the query miss it altogether? Save one EQL query
+per line and run `v5 reach` against the image:
+
+```bash
+cat > checks.eql <<'EQL'
+# Billing smoke tests
+FROM chunk SEARCH "billing" LIMIT 5
+FROM chunk SEARCH "refund" LIMIT 2
+EQL
+knolo v5 reach ./dist/knowledge.v5 checks.eql --kind chunk
+knolo v5 reach ./dist/knowledge.v5 checks.eql --kind chunk --require-all --json
+```
+
+For a chunk at rank six on line 2, the report suggests raising `LIMIT` from 5
+to 6. If several lines could surface the chunk, it picks the smallest increase,
+then the earliest line. Blank lines and full-line `#` comments count toward
+line numbers. Write the file in UTF-8.
+
+- A direct hit takes precedence over a match through a join. Both count as
+  reached. Omit `--kind` to check all objects. The filter applies to the
+  report, so a source query can still reach a chunk through a join.
+- `beyondLimit` means a larger limit would return the object directly or via
+  a join. `unseen` means it did not appear in the first 1,000 hits of any query,
+  including their joins. EQL stops at 1,000. The report flags lines at that cap.
+- `--json` lists object IDs, the line, original limit and one-based rank of
+  each match, and the parent hit ID for joins. It omits query text, metadata
+  and object contents.
+
+The command reads both files locally. With `--require-all`, it prints the
+report and exits 3 if any object in scope went unreached. An empty scope,
+a file with no queries or an invalid query exits 1 without a report.
+A zero-hit query alone never fails the check.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.

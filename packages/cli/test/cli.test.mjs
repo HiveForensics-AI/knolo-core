@@ -389,6 +389,7 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
     .filter(Boolean);
 
   assert.ok(entries.includes('package/bin/knolo.mjs'));
+  assert.ok(entries.includes('package/bin/reach.mjs'));
   assert.ok(entries.includes('package/bin/registry/commands.mjs'));
   assert.ok(entries.includes('package/bin/registry/credentials.mjs'));
   assert.ok(entries.includes('package/bin/registry/http.mjs'));
@@ -2720,6 +2721,161 @@ test('v5 compress rejects --index and points to --attach-index', async () => {
   const indexed = JSON.parse(runCli(['v5', 'info', './indexed.v5'], cwd));
   assert.equal(indexed.image.stateRoot, image.stateRoot);
   assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
+});
+
+async function reachFixture(t, rows) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo reach '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: rows.map(([kind, n, group = n]) => ({
+      kind,
+      meta: { n, group, note: 'metadata marker' },
+      bytes: new TextEncoder().encode('billing content marker'),
+    })),
+  });
+  writeFileSync(path.join(cwd, 'test.v5'), image.bytes);
+  const ids = new Map(image.objects.map((o) => [Number(o.meta.n), o.id]));
+  const id = (n) => ids.get(n);
+  function run(suite, ...flags) {
+    writeFileSync(path.join(cwd, 'checks.eql'), suite);
+    return spawnSync(
+      process.execPath,
+      [cliPath, 'v5', 'reach', 'test.v5', 'checks.eql', ...flags],
+      { cwd, encoding: 'utf8' }
+    );
+  }
+  return { image, id, run, cwd };
+}
+
+test('v5 reach finds the smallest LIMIT change even when every query hits', async (t) => {
+  const { image, id, run } = await reachFixture(t, [
+    ['chunk', 1],
+    ['chunk', 2],
+    ['chunk', 3],
+    ['source', 4],
+  ]);
+  const suite =
+    '\uFEFF# Smoke tests\r\n\r\nFROM chunk SEARCH "billing" ORDER BY meta.n LIMIT 1\r\nFROM chunk ORDER BY meta.n LIMIT 2\r\nFROM chunk ORDER BY meta.n LIMIT 2';
+  const r = run(suite, '--json', '--require-all');
+  assert.equal(r.status, 3, r.stderr);
+  assert.doesNotMatch(r.stdout, /billing|marker/);
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.stateRoot, image.stateRoot);
+  assert.deepEqual(report.counts, {
+    direct: 2,
+    joined: 0,
+    beyondLimit: 1,
+    unseen: 1,
+  });
+  assert.deepEqual(
+    report.queries.map((q) => [q.line, q.returned]),
+    [
+      [3, 1],
+      [4, 2],
+      [5, 2],
+    ]
+  );
+  assert.deepEqual(
+    report.objects.find((o) => o.id === id(3)),
+    {
+      id: id(3),
+      kind: 'chunk',
+      status: 'beyondLimit',
+      line: 4,
+      limit: 2,
+      rank: 3,
+    }
+  );
+  const plain = run(suite);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok(
+    plain.stdout.includes(id(3) + ': line 4, raise LIMIT from 2 to 3.')
+  );
+  assert.ok(plain.stdout.includes(id(4) + ': unseen.'));
+  const wider = suite.replace('LIMIT 2', 'LIMIT 3');
+  const changed = run(wider, '--kind', 'chunk', '--require-all');
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.match(changed.stdout, /Reached 3\/3/);
+});
+
+test('v5 reach ties joined objects to the rank of the parent hit', async (t) => {
+  const { run, id } = await reachFixture(t, [
+    ['source', 1],
+    ['source', 2],
+    ['chunk', 3, 1],
+    ['chunk', 4, 1],
+    ['chunk', 5, 2],
+  ]);
+  const join =
+    'FROM source JOIN chunk ON meta.group = meta.group ORDER BY meta.n';
+  const suite =
+    join +
+    ' LIMIT 1\nFROM chunk WHERE meta.n = 4\nFROM chunk WHERE meta.n = 10';
+  const r = run(suite, '--kind', 'chunk', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  const { objects, queries, counts } = JSON.parse(r.stdout);
+  assert.deepEqual(counts, { direct: 1, joined: 1, beyondLimit: 1, unseen: 0 });
+  const row = (n) => objects.find((o) => o.id === id(n));
+  assert.equal(row(3).parentId, id(1));
+  assert.equal(row(4).status, 'direct');
+  assert.equal(row(4).parentId, undefined);
+  assert.equal(row(5).parentId, id(2));
+  assert.equal(row(5).rank, 2);
+  assert.equal(queries[2].returned, 0);
+  const all = run(suite.replace('LIMIT 1', 'LIMIT 2'), '--require-all');
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /Line 3: no hits/);
+});
+
+test('v5 reach respects the EQL default and never recommends LIMIT 1001', async (t) => {
+  const { run, id } = await reachFixture(
+    t,
+    Array.from({ length: 1001 }, (_, i) => ['chunk', i + 1])
+  );
+  const r = run('FROM chunk ORDER BY meta.n', '--require-all', '--json');
+  assert.equal(r.status, 3, r.stderr);
+  const { objects, counts, queries } = JSON.parse(r.stdout);
+  assert.deepEqual(queries, [
+    { line: 1, limit: 100, returned: 100, atCap: true },
+  ]);
+  assert.deepEqual(counts, {
+    direct: 100,
+    joined: 0,
+    beyondLimit: 900,
+    unseen: 1,
+  });
+  assert.equal(objects.find((o) => o.id === id(1000)).rank, 1000);
+  assert.equal(objects.find((o) => o.id === id(1001)).status, 'unseen');
+});
+
+test('v5 reach rejects bad input without a partial report or query text', async (t) => {
+  const { run, cwd } = await reachFixture(t, [['chunk', 1]]);
+  const malformed = run(
+    'FROM chunk\n# comment\nFROM chunk unexpectedMarker',
+    '--json'
+  );
+  assert.equal(malformed.status, 1);
+  assert.equal(malformed.stdout, '');
+  assert.match(malformed.stderr, /Invalid EQL on line 3/);
+  assert.doesNotMatch(malformed.stderr, /unexpectedMarker/);
+  for (const args of [
+    [' \n# no queries'],
+    [Buffer.from([255])],
+    ['FROM *', '--kind', 'source'],
+    ['FROM *', '--out', 'file'],
+  ]) {
+    const r = run(...args);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+  }
+  assert.deepEqual(readdirSync(cwd).sort(), ['checks.eql', 'test.v5']);
+  assert.match(
+    runCli(['v5', 'reach', '--help'], cwd),
+    /knolo v5 reach .*--require-all/
+  );
 });
 
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
