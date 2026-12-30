@@ -4,12 +4,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildPack } from '../packages/core/dist/index.js';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const USAGE = 'Usage: node scripts/regenerate-python-fixture.mjs [--check]';
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== '--check')) {
+  throw new Error(USAGE);
+}
+
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..'
+);
 const fixtureDir = path.join(repoRoot, 'packages/core-python/tests/fixtures');
 const corpusDir = path.join(fixtureDir, 'corpus');
 const target = path.join(fixtureDir, 'simple.knolo');
 
-const checkOnly = process.argv.includes('--check');
+const checkOnly = args[0] === '--check';
 const corpus = [
   { file: 'intro.md', id: 'intro.md', namespace: 'docs.alpha' },
   { file: 'runtime.md', id: 'runtime.md', namespace: 'docs.beta' },
@@ -56,7 +65,9 @@ const bytes = await buildPack(await loadDocs(), { graph: { enabled: true } });
 if (checkOnly) {
   const existing = await readFile(target);
   if (Buffer.compare(Buffer.from(bytes), existing) !== 0) {
-    throw new Error(`Fixture bytes differ from ${path.relative(repoRoot, target)}`);
+    throw new Error(
+      `Fixture bytes differ from ${path.relative(repoRoot, target)}`
+    );
   }
   console.log(`Fixture matches ${path.relative(repoRoot, target)}`);
 } else {
