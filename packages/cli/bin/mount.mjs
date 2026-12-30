@@ -356,8 +356,16 @@ function newConfig(agentId, auditDir, cwd, mount) {
 
 function replaceMount(config, mount) {
   const mounts = mountsOf(config);
+  // Keep MCP options such as KITE and source freshness on a refresh. Graph
+  // pins and source metadata must not follow the ID to a different image.
+  const sameImage = mounts.find(
+    (item) =>
+      item.id === mount.id &&
+      item.sha256 === mount.sha256 &&
+      item.stateRoot === mount.stateRoot
+  );
   const next = mounts.filter((item) => item.id !== mount.id);
-  next.push(mount);
+  next.push({ ...sameImage, ...mount });
   return { ...config, mounts: next };
 }
 
