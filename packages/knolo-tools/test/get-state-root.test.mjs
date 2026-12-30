@@ -63,8 +63,36 @@ async function createServiceFixture(mountPolicy = policy) {
       },
     ],
   });
-  return { root, image, service };
+  return { root, image, service, policyPath };
 }
+
+test('reload and verify reject non-array policy rules even when the policy root matches', async (t) => {
+  const base = { version: 1, default: 'allow' };
+  const { root, image, service, policyPath } = await createServiceFixture(base);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const caller = { agentId: 'mcp' };
+  const invalidPolicy = {
+    code: 'IMAGE_INVALID',
+    message: /rules must be an array/,
+  };
+
+  for (const rules of [null, '']) {
+    await writeFile(policyPath, JSON.stringify({ ...base, rules }));
+    await assert.rejects(service.reload(), invalidPolicy);
+    await assert.rejects(service.verify('support', caller), invalidPolicy);
+  }
+
+  // A failed reload must leave the last usable policy in place.
+  const result = await service.get(
+    {
+      imageId: 'support',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    },
+    caller
+  );
+  assert.equal(result.content, 'Annual enterprise refunds apply.');
+});
 
 test('get rejects malformed stateRoot with QUERY_INVALID before checking mount equality', async () => {
   const { root, image, service } = await createServiceFixture();
