@@ -1,0 +1,12 @@
+{
+  "byteSha256Tamper": {
+    "ok": false,
+    "exitCode": 1,
+    "error": "knolo: Receipt bundle pack byte digest mismatch."
+  },
+  "stateRootTamper": {
+    "ok": false,
+    "exitCode": 1,
+    "error": "knolo: Receipt bundle state root mismatch."
+  }
+}
