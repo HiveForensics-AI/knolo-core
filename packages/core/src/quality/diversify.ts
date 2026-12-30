@@ -1,5 +1,5 @@
 // src/quality/diversify.ts
-import { jaccard5 } from './similarity.js';
+import { forEachNgram } from './similarity.js';
 
 export type HitLike = { blockId: number; score: number; text: string; source?: string };
 
@@ -32,7 +32,7 @@ export function diversifyAndDedupe(
   const sim: (a: HitLike, b: HitLike) => number =
     typeof rawSim === 'function'
       ? (rawSim as (a: HitLike, b: HitLike) => number)
-      : (a, b) => jaccard5(a.text, b.text);
+      : textSimilarity();
   const limit =
     typeof k === 'number' && Number.isFinite(k) && !Object.is(k, -0)
       ? Math.max(0, Math.floor(k))
@@ -111,4 +111,65 @@ export function diversifyAndDedupe(
   }
 
   return kept;
+}
+
+// Assign exact 5-grams consecutive IDs for this selection only. Each text
+// keeps one bit per distinct gram in the words it touches. Two texts share
+// a gram exactly when the corresponding bit is set in both words.
+function textSimilarity(): NonNullable<DiversifyOptions['sim']> {
+  type Row = { size: number; words: Map<number, number> };
+  const ids = new Map<string, number>();
+  const rows = new Map<string, Row>();
+
+  function row(text: string): Row {
+    const previous = rows.get(text);
+    if (previous) return previous;
+
+    const words = new Map<number, number>();
+    let size = 0;
+    forEachNgram(text, 5, (gram) => {
+      let id = ids.get(gram);
+      if (id === undefined) {
+        id = ids.size;
+        ids.set(gram, id);
+      }
+      const address = Math.floor(id / 32);
+      const bit = 1 << (id & 31);
+      const word = words.get(address) ?? 0;
+      if ((word & bit) === 0) {
+        words.set(address, word | bit);
+        size++;
+      }
+    });
+    const result = { size, words };
+    rows.set(text, result);
+    return result;
+  }
+
+  return (a, b) => {
+    const leftText = a.text;
+    const rightText = b.text;
+    const left = row(leftText);
+    const right = row(rightText);
+    let small = left.words;
+    let large = right.words;
+    if (small.size > large.size) {
+      small = right.words;
+      large = left.words;
+    }
+    let shared = 0;
+    for (const [address, word] of small) {
+      shared += popcount(word & (large.get(address) ?? 0));
+    }
+    const union = left.size + right.size - shared;
+    return union ? shared / union : 1;
+  };
+}
+
+// Count the intersections in pairs of bits, nibbles and then bytes.
+// The high byte of the product holds the sum of the four byte counts.
+function popcount(bits: number): number {
+  bits -= (bits >>> 1) & 0x55555555;
+  bits = (bits & 0x33333333) + ((bits >>> 2) & 0x33333333);
+  return Math.imul((bits + (bits >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
