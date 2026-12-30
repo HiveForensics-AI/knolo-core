@@ -1,5 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -34,6 +41,10 @@ export type LoadedCodeImage = {
   chunksByHeading: Map<number, string>;
 };
 
+// Atomic renames protect individual files. Keep both renames from each
+// build together when the same server handles concurrent build requests.
+const publications = new Map<string, Promise<void>>();
+
 export async function buildCodeImage(root: string): Promise<CodePin> {
   const resolved = path.resolve(root);
   const chunks = await scanWorkspace(resolved);
@@ -54,13 +65,25 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
   };
   const directory = path.join(resolved, '.knolo');
+  const workspace = await realpath(resolved);
   await mkdir(directory, { recursive: true });
-  await writeAtomic(path.join(directory, PACK_NAME), bytes);
-  await writeAtomic(
-    path.join(directory, PIN_NAME),
-    Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
-  );
-  return pin;
+  const previous = publications.get(workspace) ?? Promise.resolve();
+  const publish = previous.then(async () => {
+    await writeAtomic(path.join(directory, PACK_NAME), bytes);
+    await writeAtomic(
+      path.join(directory, PIN_NAME),
+      Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
+    );
+  });
+  // The caller sees its own failure, but the next build can still publish.
+  const tail = publish.catch(() => {});
+  publications.set(workspace, tail);
+  try {
+    await publish;
+    return pin;
+  } finally {
+    if (publications.get(workspace) === tail) publications.delete(workspace);
+  }
 }
 
 export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
