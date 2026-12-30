@@ -550,6 +550,20 @@ test('line anchors expand the innermost pinned chunk with its original receipt',
   const split = await expand(file + '#L4', { end: offset + 1 });
   assert.equal(split.error, 'CODE_RANGE');
 
+  // Empty ranges still need a boundary, even though no bytes are decoded.
+  for (const ref of [id, file + '#L4']) {
+    for (const start of [offset, offset + 3, bytes(direct.chunks[0].text)]) {
+      const empty = await expand(ref, { start, end: start });
+      assert.equal(empty.chunks[0].text, '');
+      assert.deepEqual(empty.receipt, direct.receipt);
+    }
+    for (const start of [offset + 1, offset + 2]) {
+      const invalid = await expand(ref, { start, end: start });
+      assert.equal(invalid.error, 'CODE_RANGE');
+      assert.equal(invalid.chunks, undefined);
+    }
+  }
+
   // JSON cache keys collapse -0 into 0 and non-finite numbers into null.
   assert.equal((await expand(id, { start: 0 })).ok, true);
   assert.equal((await expand(id, { end: 0 })).ok, true);

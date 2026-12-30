@@ -493,15 +493,17 @@ function sliceUtf8(text: string, start: number, end: number): string {
   if (start < 0 || end < start || end > bytes.length) {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
   }
-  const sliced = bytes.subarray(start, end);
-  const decoded = sliced.toString('utf8');
-  if (!sliced.equals(Buffer.from(decoded, 'utf8'))) {
+  // Buffer.from produced valid UTF-8. Even an empty range must not start
+  // or end on a continuation byte (10xxxxxx).
+  const splitsCharacter = (offset: number) =>
+    offset < bytes.length && (bytes[offset] & 0xc0) === 0x80;
+  if (splitsCharacter(start) || splitsCharacter(end)) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range splits a UTF-8 code unit.'
     );
   }
-  return decoded;
+  return bytes.toString('utf8', start, end);
 }
 
 function containsSymbol(text: string, symbol: string): boolean {
