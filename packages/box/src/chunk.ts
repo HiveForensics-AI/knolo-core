@@ -6,13 +6,31 @@ export type TextSlice = {
   text: string;
 };
 
+// Require a closed block with a mapping key so an opening horizontal rule
+// alone cannot turn a Markdown heading into a YAML comment.
+function frontMatterEnd(lines: string[]): number {
+  if (!/^\uFEFF?---[ \t]*$/u.test(lines[0] ?? '')) return 0;
+  let hasKey = false;
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (/^---[ \t]*$/u.test(line)) return hasKey ? i + 1 : 0;
+    if (!line.trim() || line.startsWith('#')) continue;
+    if (hasKey && /^[ \t]/u.test(line)) continue;
+    if (!/^[\w.-]+:(?:[ \t]|$)/u.test(line)) return 0;
+    hasKey = true;
+  }
+  return 0;
+}
+
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
+    const bodyStart = frontMatterEnd(lines);
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
     for (const [index, line] of lines.entries()) {
+      if (index < bodyStart) continue;
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (match?.[1]) {
         const marker = match[1];
