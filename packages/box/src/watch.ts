@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { types } from 'node:util';
 import { SCOPE_NAMES, type BoxConfig } from './config.js';
 import { rebuildChanged, type BoxRebuild } from './build.js';
 import { BoxError } from './errors.js';
@@ -41,23 +42,137 @@ export type BoxWatchOptions = {
  */
 export async function watchBox(
   config: BoxConfig,
-  options: BoxWatchOptions = {}
+  options?: BoxWatchOptions
 ): Promise<void> {
+  let opts: Record<string, unknown>;
+  if (options === undefined) {
+    opts = {};
+  } else if (isPlainNonArrayObject(options)) {
+    opts = options;
+  } else {
+    throw new BoxError('BOX_CONFIG', 'Box watch options must be an object.');
+  }
+  const debounceRead = readOwnSafe(opts, 'debounceMs');
+  if (!debounceRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
   const debounceMs = checkedMs(
-    options.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS,
+    (debounceRead.value === undefined
+      ? DEFAULT_WATCH_DEBOUNCE_MS
+      : debounceRead.value) as number,
     'debounce'
   );
+  const intervalRead = readOwnSafe(opts, 'intervalMs');
+  if (!intervalRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
   const intervalMs = checkedMs(
-    options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS,
+    (intervalRead.value === undefined
+      ? DEFAULT_WATCH_INTERVAL_MS
+      : intervalRead.value) as number,
     'interval'
   );
-  const signal = options.signal;
-  if (signal?.aborted) return;
+  const signalRead = readOwnSafe(opts, 'signal');
+  if (!signalRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
+  let signal: AbortSignal | undefined;
+  let signalAddListener:
+    | ((
+        type: string,
+        listener: () => void,
+        options?: { once?: boolean }
+      ) => void)
+    | undefined;
+  let signalRemoveListener:
+    ((type: string, listener: () => void) => void) | undefined;
+  if (signalRead.value !== undefined) {
+    const rawSignal = signalRead.value;
+    if (!rawSignal || typeof rawSignal !== 'object') {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Box watch signal must be an AbortSignal.'
+      );
+    }
+    let aborted: unknown;
+    let addListener: unknown;
+    let removeListener: unknown;
+    try {
+      aborted = (rawSignal as { aborted?: unknown }).aborted;
+      addListener = (rawSignal as { addEventListener?: unknown })
+        .addEventListener;
+      removeListener = (rawSignal as { removeEventListener?: unknown })
+        .removeEventListener;
+    } catch {
+      throw new BoxError('BOX_CONFIG', 'Box watch signal could not be read.');
+    }
+    if (
+      typeof aborted !== 'boolean' ||
+      typeof addListener !== 'function' ||
+      typeof removeListener !== 'function'
+    ) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Box watch signal must be an AbortSignal.'
+      );
+    }
+    if (aborted) return;
+    signal = rawSignal as AbortSignal;
+    signalAddListener = addListener as typeof signalAddListener;
+    signalRemoveListener = removeListener as typeof signalRemoveListener;
+  }
 
-  const log = options.onLog ?? (() => undefined);
-  const now = options.now ?? (() => new Date());
-  const output = path.resolve(config.output);
+  const onLogRead = readOwnSafe(opts, 'onLog');
+  if (!onLogRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
+  if (onLogRead.value !== undefined && typeof onLogRead.value !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'Box watch onLog must be a function.');
+  }
+  const rawLog =
+    (onLogRead.value as ((line: string) => void) | undefined) ??
+    (() => undefined);
+  const log = (line: string): void => {
+    try {
+      rawLog(line);
+    } catch {
+      // Never let a failing logger turn a background watch tick into an unhandled rejection.
+    }
+  };
+  const nowRead = readOwnSafe(opts, 'now');
+  if (!nowRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
+  if (nowRead.value !== undefined && typeof nowRead.value !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'Box watch now must be a function.');
+  }
+  const now = (nowRead.value as (() => Date) | undefined) ?? (() => new Date());
+  const onRebuildRead = readOwnSafe(opts, 'onRebuild');
+  if (!onRebuildRead.ok) {
+    throw new BoxError('BOX_CONFIG', 'Box watch options could not be read.');
+  }
+  if (
+    onRebuildRead.value !== undefined &&
+    typeof onRebuildRead.value !== 'function'
+  ) {
+    throw new BoxError('BOX_CONFIG', 'Box watch onRebuild must be a function.');
+  }
+  const onRebuild = onRebuildRead.value as
+    ((event: BoxRebuild) => void) | undefined;
   const roots = watchRoots(config);
+  const outputRead = readOwnSafe(config as unknown as object, 'output');
+  if (
+    !outputRead.ok ||
+    typeof outputRead.value !== 'string' ||
+    outputRead.value.trim().length === 0 ||
+    outputRead.value.includes('\0')
+  ) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Box config output must be a non-empty NUL-free path.'
+    );
+  }
+  const output = path.resolve(outputRead.value);
   type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
   const watchers = new Map<string, WatchedDirectory>();
   const parentWatchers = new Map<string, WatchedDirectory>();
@@ -94,7 +209,20 @@ export async function watchBox(
     }
     closeWatchers();
   };
-  signal?.addEventListener('abort', onAbort, { once: true });
+  if (signal && signalAddListener) {
+    try {
+      REFLECT_APPLY(signalAddListener, signal, [
+        'abort',
+        onAbort,
+        { once: true },
+      ]);
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Box watch signal could not be observed.'
+      );
+    }
+  }
 
   const check = (): void => {
     if (closed) return;
@@ -115,16 +243,13 @@ export async function watchBox(
                 ? `rebuilt ${result.scopes.join(', ')}`
                 : `rebuild of ${result.scopes.join(', ')} failed: ${result.reason}`
             );
-            options.onRebuild?.(result);
+            onRebuild?.(result);
           }
         } catch (error) {
-          log(
-            `check failed: ${error instanceof Error ? error.message : 'unknown error'}`
-          );
+          log(`check failed: ${safeErrorMessage(error, 'unknown error')}`);
           // Keep a contended check pending even when interval polling is off.
           // schedule() also respects shutdown and the configured debounce.
-          if (error instanceof BoxError && error.code === 'BOX_BUSY')
-            schedule();
+          if (isBoxBusyError(error)) schedule();
         }
       } while (pending && !closed);
     })().finally(() => {
@@ -250,26 +375,302 @@ export async function watchBox(
     if (intervalMs > 0 && !closed) interval = setInterval(check, intervalMs);
 
     await new Promise<void>((resolve) => {
-      if (!signal) return;
-      if (closed || signal.aborted) return resolve();
-      signal.addEventListener('abort', () => resolve(), { once: true });
+      if (!signal || !signalAddListener) return;
+      let alreadyAborted = false;
+      try {
+        alreadyAborted = Boolean(signal.aborted);
+      } catch {
+        return resolve();
+      }
+      if (closed || alreadyAborted) return resolve();
+      try {
+        REFLECT_APPLY(signalAddListener, signal, [
+          'abort',
+          () => resolve(),
+          { once: true },
+        ]);
+      } catch {
+        resolve();
+      }
     });
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    if (signal && signalRemoveListener) {
+      try {
+        REFLECT_APPLY(signalRemoveListener, signal, ['abort', onAbort]);
+      } catch {
+        // Ignore teardown failures on a mutated or revoked AbortSignal.
+      }
+    }
     onAbort();
     await running;
     closeWatchers();
   }
 }
 
-export function watchRoots(config: BoxConfig): string[] {
-  const roots = new Set<string>();
-  for (const name of SCOPE_NAMES) {
-    for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ARRAY_ITER_NEXT = (
+  OBJ_GET_PROTO([][Symbol.iterator]()) as { next?: () => unknown } | null
+)?.next;
+const STRING_ITER_NEXT = (
+  OBJ_GET_PROTO(''[Symbol.iterator]()) as { next?: () => unknown } | null
+)?.next;
+const REGEXP_ITER_NEXT = (
+  OBJ_GET_PROTO('a'.matchAll(/a/g)) as { next?: () => unknown } | null
+)?.next;
+const URLSP_TO_STRING =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.toString
+    : undefined;
+
+function protoGetter(
+  ctorName: string,
+  prop: string
+): ((this: unknown) => unknown) | undefined {
+  const ctor = (globalThis as Record<string, unknown>)[ctorName];
+  if (typeof ctor !== 'function') return undefined;
+  const proto = (ctor as { prototype?: object }).prototype;
+  if (!proto || typeof proto !== 'object') return undefined;
+  return Object.getOwnPropertyDescriptor(proto, prop)?.get;
+}
+
+const EXTRA_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: unknown[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [WEAK_REF_DEREF, []],
+  [FINALIZATION_REGISTRY_UNREGISTER, [{}]],
+  [ARRAY_ITER_NEXT, []],
+  [STRING_ITER_NEXT, []],
+  [REGEXP_ITER_NEXT, []],
+  [URLSP_TO_STRING, []],
+  [protoGetter('URL', 'href'), []],
+  [protoGetter('AbortSignal', 'aborted'), []],
+  [protoGetter('DOMException', 'name'), []],
+  [protoGetter('Blob', 'size'), []],
+  [protoGetter('TextEncoder', 'encoding'), []],
+  [protoGetter('TextDecoder', 'encoding'), []],
+];
+
+function safeErrorMessage(error: unknown, fallback: string): string {
+  try {
+    if (
+      error instanceof Error ||
+      (error && typeof error === 'object' && types.isNativeError(error))
+    ) {
+      const msg = (error as { message?: unknown }).message;
+      if (typeof msg === 'string' && msg.length > 0) return msg;
+    }
+  } catch {
+    // Fall through to safe fallback.
+  }
+  return fallback;
+}
+
+function isBoxBusyError(error: unknown): boolean {
+  try {
+    return error instanceof BoxError && error.code === 'BOX_BUSY';
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isExternal(value)
+    ) {
+      return true;
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [probe, args] of EXTRA_BRAND_PROBES) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, args as unknown[]);
+      return true;
+    } catch {
+      /* not this exotic brand */
     }
   }
-  return [...roots].sort();
+  return false;
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(
+  target: object,
+  key: PropertyKey
+): { ok: true; present: boolean; value: unknown } | { ok: false } {
+  try {
+    const present = REFLECT_APPLY(HAS_OWN, target, [key]) as boolean;
+    return {
+      ok: true,
+      present,
+      value: present
+        ? (target as Record<PropertyKey, unknown>)[key]
+        : undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function isPlainNonArrayObject(
+  value: unknown
+): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+export function watchRoots(config: BoxConfig): string[] {
+  if (!isPlainNonArrayObject(config)) {
+    throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
+  }
+  const scopesRead = readOwnSafe(config, 'scopes');
+  if (!scopesRead.ok || !isPlainNonArrayObject(scopesRead.value)) {
+    throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
+  }
+  const scopes = scopesRead.value;
+  const roots = new Map<string, string>();
+  const caseInsensitive = process.platform === 'win32';
+  for (const name of SCOPE_NAMES) {
+    const scopeRead = readOwnSafe(scopes, name);
+    if (!scopeRead.ok || !isPlainNonArrayObject(scopeRead.value)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    const scopeRootsRead = readOwnSafe(scopeRead.value, 'roots');
+    if (!scopeRootsRead.ok || !isArraySafe(scopeRootsRead.value)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    const scopeRoots = scopeRootsRead.value;
+    let len: number;
+    try {
+      len = scopeRoots.length;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    if (len > 0) {
+      let hasEnds = false;
+      try {
+        hasEnds =
+          (REFLECT_APPLY(HAS_OWN, scopeRoots, [0]) as boolean) &&
+          (REFLECT_APPLY(HAS_OWN, scopeRoots, [len - 1]) as boolean);
+      } catch {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" roots must not be sparse.`
+        );
+      }
+      if (!hasEnds) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" roots must not be sparse.`
+        );
+      }
+    }
+    for (let index = 0; index < len; index += 1) {
+      const entryRead = readOwnSafe(scopeRoots, index);
+      if (!entryRead.ok || !entryRead.present) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" roots must not be sparse.`
+        );
+      }
+      const root = entryRead.value;
+      if (
+        typeof root !== 'string' ||
+        root.trim().length === 0 ||
+        root.includes('\0')
+      ) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" root must be a non-empty NUL-free path.`
+        );
+      }
+      const resolved = path.resolve(root);
+      const dedupKey = caseInsensitive ? resolved.toLowerCase() : resolved;
+      if (!roots.has(dedupKey)) roots.set(dedupKey, resolved);
+    }
+    let afterLen: number;
+    try {
+      afterLen = scopeRoots.length;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots mutated during read.`
+      );
+    }
+    if (afterLen !== len) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots mutated during read.`
+      );
+    }
+  }
+  return [...roots.values()].sort();
 }
 
 function insideOutput(target: string, output: string): boolean {
@@ -283,7 +684,13 @@ function insideOutput(target: string, output: string): boolean {
 }
 
 function checkedMs(value: number, label: string): number {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_WATCH_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0 ||
+    value > MAX_WATCH_MS
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
       `--${label} must be a whole number of milliseconds from 0 to ${MAX_WATCH_MS}.`
