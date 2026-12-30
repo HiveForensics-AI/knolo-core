@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
@@ -9,19 +9,235 @@ import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
 
+const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+function isArraySafe(value: unknown): value is readonly unknown[] {
+  try {
+    return IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function normalizeArgv(argv: readonly string[]): string[] {
+  if (!isArraySafe(argv)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
+  }
+  let len: number;
+  try {
+    len = argv.length;
+  } catch {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
+  }
+  const snapshot: string[] = [];
+  for (let index = 0; index < len; index += 1) {
+    let present: boolean;
+    let item: unknown;
+    try {
+      present = Boolean(REFLECT_APPLY(HAS_OWN, argv, [index]));
+      item = present ? argv[index] : undefined;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'CLI arguments must be NUL-free strings.'
+      );
+    }
+    if (!present) {
+      throw new BoxError('BOX_CONFIG', 'CLI arguments must not be sparse.');
+    }
+    if (typeof item !== 'string' || item.includes('\0')) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'CLI arguments must be NUL-free strings.'
+      );
+    }
+    snapshot.push(item);
+  }
+  let endLen: number;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must not mutate.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must not mutate.');
+  }
+  return snapshot;
+}
+
+async function readBoundedRegularText(
+  filePath: string,
+  maxBytes: number
+): Promise<string> {
+  const handle = await open(filePath, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxBytes) {
+      throw new Error('invalid mcp config file');
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const chunkSize = Math.min(Math.max(maxBytes + 1, 1), 64 * 1024);
+    const buffer = Buffer.alloc(chunkSize);
+    while (true) {
+      const remaining = maxBytes - total + 1;
+      const toRead = Math.min(chunkSize, remaining);
+      const { bytesRead } = await handle.read(buffer, 0, toRead, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error('invalid mcp config file');
+      }
+      chunks.push(Uint8Array.from(buffer.subarray(0, bytesRead)));
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(out);
+  } finally {
+    await handle.close();
+  }
+}
+
+const USAGE =
+  'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]';
+
+type CommandArgSpec = {
+  boolFlags: ReadonlySet<string>;
+  valueFlags: ReadonlySet<string>;
+  msFlags?: ReadonlySet<string>;
+};
+
+const COMMAND_ARG_SPECS: Readonly<Record<string, CommandArgSpec>> = {
+  init: {
+    boolFlags: new Set(['--tolerant', '--auto-rebuild', '--force', '--merge']),
+    valueFlags: new Set([
+      '--config',
+      '--root',
+      '--skills',
+      '--managed-skills',
+      '--memory',
+      '--transcripts',
+      '--files',
+      '--agent',
+      '--hub-skills',
+    ]),
+  },
+  build: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  status: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  verify: {
+    boolFlags: new Set(['--strict']),
+    valueFlags: new Set(['--config']),
+  },
+  'ensure-fresh': {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+  export: {
+    boolFlags: new Set(['--allow-private', '--allow-findings']),
+    valueFlags: new Set(['--config', '--out', '--license', '--scope']),
+  },
+  watch: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config', '--debounce', '--interval']),
+    msFlags: new Set(['--debounce', '--interval']),
+  },
+  mcp: {
+    boolFlags: new Set(),
+    valueFlags: new Set(['--config']),
+  },
+};
+
+function validateCommandArgs(
+  command: string,
+  argv: readonly string[]
+): 'ok' | 'help' {
+  const spec = Object.prototype.hasOwnProperty.call(COMMAND_ARG_SPECS, command)
+    ? COMMAND_ARG_SPECS[command]
+    : undefined;
+  if (!spec) {
+    throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
+  }
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--help' || arg === '-h') {
+      return 'help';
+    }
+    if (spec.boolFlags.has(arg)) continue;
+    if (spec.valueFlags.has(arg)) {
+      const next = argv[index + 1];
+      if (next === undefined) return 'ok';
+      if (spec.msFlags?.has(arg)) {
+        index += 1;
+        continue;
+      }
+      if (next.startsWith('--')) return 'ok';
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      throw new BoxError('BOX_CONFIG', `Unknown flag ${arg} for ${command}.`);
+    }
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Unexpected argument ${arg} for ${command}.`
+    );
+  }
+  return 'ok';
+}
+
 export async function main(
-  argv: readonly string[],
+  rawArgv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): Promise<number> {
+  let argv: string[];
+  try {
+    argv = normalizeArgv(rawArgv);
+  } catch (error) {
+    const message =
+      error instanceof BoxError
+        ? `${error.code}: ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : 'unknown error';
+    console.error(`knolo-box: ${message}`);
+    return 1;
+  }
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
-    console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
-    );
+    console.error(USAGE);
     return command ? 0 : 1;
   }
   try {
+    if (validateCommandArgs(command, argv) === 'help') {
+      console.error(USAGE);
+      return 0;
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
@@ -147,20 +363,27 @@ export async function main(
 async function assertMcpConfig(configPath: string): Promise<void> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(
-      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
-    );
+    const raw = await readBoundedRegularText(configPath, MAX_MCP_CONFIG_BYTES);
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
   } catch {
     throw new BoxError(
       'BOX_CONFIG',
       'No images were built. Add a scope with text, then run knolo-box build.'
     );
   }
-  const mounts =
-    parsed && typeof parsed === 'object'
-      ? (parsed as { mounts?: unknown }).mounts
-      : undefined;
-  if (!Array.isArray(mounts) || mounts.length === 0) {
+  let mounts: unknown;
+  try {
+    mounts =
+      parsed &&
+      typeof parsed === 'object' &&
+      !isArraySafe(parsed) &&
+      Boolean(REFLECT_APPLY(HAS_OWN, parsed, ['mounts']))
+        ? (parsed as { mounts?: unknown }).mounts
+        : undefined;
+  } catch {
+    mounts = undefined;
+  }
+  if (!isArraySafe(mounts) || mounts.length === 0) {
     throw new BoxError(
       'BOX_CONFIG',
       'No images were built. Add a scope with text, then run knolo-box build.'
@@ -178,10 +401,10 @@ function flag(argv: readonly string[], name: string): string | undefined {
 
 function flags(argv: readonly string[], name: string): string[] {
   const values: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
+  for (let index = 1; index < argv.length; index += 1) {
     if (argv[index] !== name) continue;
     const value = argv[index + 1];
-    if (!value || value.startsWith('--')) {
+    if (!value || !value.trim() || value.startsWith('--')) {
       throw new BoxError('BOX_CONFIG', `${name} needs a path.`);
     }
     values.push(value);
@@ -203,7 +426,14 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
       `${name} needs a whole number of milliseconds.`
     );
   }
-  return Number(value);
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || Object.is(parsed, -0)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${name} needs a whole number of milliseconds.`
+    );
+  }
+  return parsed;
 }
 
 function formatExportFailure(report: BoxExportReport): string {
