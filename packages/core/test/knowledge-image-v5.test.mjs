@@ -8,6 +8,7 @@ import {
   decodeCbor,
   decodeCanonicalCbor,
   V5_MAX_CBOR_DEPTH,
+  digestBytes,
   digestDomain,
   inspectKnowledgeImageV5,
   migrateV4ToV5,
@@ -47,6 +48,103 @@ test('V4 claims and agents migrate as traceable JSON objects', async () => {
   const image = mountKnowledgeImageV5(migration.image);
   assert.deepEqual(image.objects.map((object) => object.kind).sort(), ['agents', 'chunk', 'chunk', 'claims', 'metadata', 'source', 'source']);
   assert.equal(migration.receipt.stateRoot, 'sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059');
+});
+
+// Rebuilds an image with the object/event segment payloads replaced and the
+// whole digest chain (roots, segment digests, commit, superblock) recomputed,
+// so only the segment content under test differs from a valid image.
+function rebuildImage(image, { objects, events }) {
+  const mounted = mountKnowledgeImageV5(image.bytes);
+  const payloadOf = (kind) => {
+    const segment = mounted.segments.find((entry) => entry.kind === kind);
+    return image.bytes.slice(segment.offset + 48, segment.offset + segment.length);
+  };
+  const objectPayload = objects ? canonicalCbor(objects) : payloadOf(1);
+  const eventPayload = events ? canonicalCbor(events) : payloadOf(2);
+  const commit = {
+    ...mounted.commit,
+    objectRoot: digestDomain(
+      'object-root',
+      canonicalCbor((objects ?? mounted.objects).map((object) => object.id))
+    ),
+    eventRoot: digestDomain(
+      'event-root',
+      canonicalCbor((events ?? mounted.events).map((event) => event.id))
+    ),
+    objectSegmentDigest: digestDomain('segment', objectPayload),
+    eventSegmentDigest: digestDomain('segment', eventPayload),
+  };
+  const commitPayload = canonicalCbor(commit);
+  const segment = (kind, payload) => {
+    const out = new Uint8Array(48 + payload.length);
+    const view = new DataView(out.buffer);
+    out.set(new TextEncoder().encode('KSEG'), 0);
+    view.setUint8(4, kind);
+    view.setUint8(5, 1);
+    view.setBigUint64(8, BigInt(payload.length), true);
+    out.set(digestBytes(digestDomain('segment', payload)), 16);
+    out.set(payload, 48);
+    return out;
+  };
+  const body = [segment(1, objectPayload), segment(2, eventPayload)];
+  const commitSegment = segment(3, commitPayload);
+  const commitOffset = 272 + body[0].length + body[1].length;
+  const commitDigest = digestDomain('commit', commitPayload);
+  const stateRoot = digestDomain('state', digestBytes(commitDigest));
+  const superblock = new Uint8Array(128);
+  const superblockView = new DataView(superblock.buffer);
+  superblock.set(new TextEncoder().encode('KNLOSB1\0'), 0);
+  superblockView.setBigUint64(8, 1n, true);
+  superblockView.setBigUint64(16, BigInt(commitOffset), true);
+  superblockView.setBigUint64(24, BigInt(commitSegment.length), true);
+  superblock.set(digestBytes(commitDigest), 32);
+  superblock.set(digestBytes(stateRoot), 64);
+  superblock.set(digestBytes(digestDomain('superblock', superblock.slice(0, 96))), 96);
+  const out = new Uint8Array(commitOffset + commitSegment.length);
+  out.set(image.bytes.slice(0, 16), 0);
+  out.set(superblock, 16);
+  out.set(body[0], 272);
+  out.set(body[1], 272 + body[0].length);
+  out.set(commitSegment, commitOffset);
+  return out;
+}
+
+test('V5 verifier rejects object and event segments that are not sorted by id', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'fixture',
+    objects: [0, 1, 2, 3].map((index) => ({
+      kind: 'metadata',
+      bytes: new TextEncoder().encode(`object-${index}`),
+      meta: { index },
+    })),
+  });
+  const mounted = mountKnowledgeImageV5(image.bytes);
+  assert.ok(mounted.objects.length > 1 && mounted.events.length > 1);
+  // KIP-0002: the object segment is sorted by object ID and the event
+  // segment by event ID. Reversed or duplicated entries keep a valid digest
+  // chain here, so only the canonical order can reject them.
+  const reversedObjects = [...mounted.objects].reverse();
+  assert.throws(
+    () => mountKnowledgeImageV5(rebuildImage(image, { objects: reversedObjects })),
+    /object segment is not sorted/
+  );
+  const duplicatedObjects = [mounted.objects[0], ...mounted.objects];
+  assert.throws(
+    () => mountKnowledgeImageV5(rebuildImage(image, { objects: duplicatedObjects })),
+    /object segment is not sorted/
+  );
+  const reversedEvents = [...mounted.events].reverse();
+  assert.throws(
+    () => mountKnowledgeImageV5(rebuildImage(image, { events: reversedEvents })),
+    /event segment is not sorted/
+  );
+  const duplicatedEvents = [mounted.events[0], ...mounted.events];
+  assert.throws(
+    () => mountKnowledgeImageV5(rebuildImage(image, { events: duplicatedEvents })),
+    /event segment is not sorted/
+  );
+  // The untouched image still verifies.
+  assert.equal(verifyKnowledgeImageV5(image.bytes).stateRoot, image.stateRoot);
 });
 
 test('V5 canonical CBOR and state roots are deterministic', () => {

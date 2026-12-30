@@ -317,6 +317,87 @@ def test_old_reader_skips_kind_129_when_required_segments_are_ordinary(image_byt
     assert image.segments[-1]["flags"] == 0
 
 
+def test_rejects_object_and_event_segments_not_sorted_by_id(image_bytes: bytes):
+    # KIP-0002: the object segment is sorted by object ID and the event
+    # segment by event ID. These images keep a valid digest chain, so only
+    # the canonical order can reject them.
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    def make_object(index: int) -> dict:
+        body = {"kind": "metadata", "bytes": f"object-{index}".encode(), "meta": {"index": index}}
+        return {"id": _digest_domain("object", _cbor_encode(body)), **body}
+
+    objects = sorted((make_object(index) for index in range(4)), key=lambda item: item["id"])
+    sorted_payload = _cbor_encode(objects)
+    sorted_root = _digest_domain("object-root", _cbor_encode([item["id"] for item in objects]))
+    assert mount_knowledge_image_v5(_image_with_object_payload(image_bytes, sorted_payload, sorted_root))
+
+    for mutated in (list(reversed(objects)), [objects[0], *objects]):
+        payload = _cbor_encode(mutated)
+        root_digest = _digest_domain("object-root", _cbor_encode([item["id"] for item in mutated]))
+        with pytest.raises(InvalidKnowledgeImageError, match="object segment is not sorted"):
+            mount_knowledge_image_v5(_image_with_object_payload(image_bytes, payload, root_digest))
+
+    def make_event(index: int) -> dict:
+        body = {
+            "version": 1,
+            "transactionId": _digest_domain("transaction", b"x"),
+            "parents": [],
+            "actor": "fixture",
+            "actorCounter": index + 1,
+            "kind": "metadata.put",
+            "target": objects[0]["id"],
+            "payload": objects[0]["id"],
+            "provenance": {},
+        }
+        return {"id": _digest_domain("event", _cbor_encode(body)), **body}
+
+    events = sorted((make_event(index) for index in range(4)), key=lambda item: item["id"])
+    for mutated_events in (list(reversed(events)), [events[0], *events]):
+        with pytest.raises(InvalidKnowledgeImageError, match="event segment is not sorted"):
+            mount_knowledge_image_v5(
+                _image_with_event_payload(
+                    image_bytes,
+                    _cbor_encode(mutated_events),
+                    _digest_domain("event-root", _cbor_encode([item["id"] for item in mutated_events])),
+                )
+            )
+
+
+def _image_with_event_payload(image_bytes: bytes, event_payload: bytes, event_root: str) -> bytes:
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    def segment(kind: int, payload: bytes) -> bytes:
+        header = bytearray(48)
+        header[0:4] = b"KSEG"
+        header[4] = kind
+        header[5] = 1
+        struct.pack_into("<Q", header, 8, len(payload))
+        header[16:48] = _segment_digest(payload)
+        return bytes(header) + payload
+
+    original = mount_knowledge_image_v5(image_bytes)
+    object_segment = next(item for item in original.segments if item["kind"] == 1)
+    object_payload = image_bytes[object_segment["offset"] + 48 : object_segment["offset"] + object_segment["length"]]
+    commit = {
+        **original.commit,
+        "eventRoot": event_root,
+        "eventSegmentDigest": "sha256-" + _segment_digest(event_payload).hex(),
+    }
+    commit_payload = _cbor_encode(commit)
+    body = segment(1, object_payload) + segment(2, event_payload)
+    commit_offset = 16 + 128 * 2 + len(body)
+    commit_digest = _digest_domain("commit", commit_payload)
+    state_root = _digest_domain("state", bytes.fromhex(commit_digest[7:]))
+    superblock = bytearray(128)
+    superblock[0:8] = b"KNLOSB1\x00"
+    struct.pack_into("<QQQ", superblock, 8, 1, commit_offset, 48 + len(commit_payload))
+    superblock[32:64] = bytes.fromhex(commit_digest[7:])
+    superblock[64:96] = bytes.fromhex(state_root[7:])
+    superblock[96:128] = bytes.fromhex(_digest_domain("superblock", bytes(superblock[:96]))[7:])
+    return image_bytes[:16] + bytes(superblock) + bytes(128) + body + segment(3, commit_payload)
+
+
 def test_old_reader_rejects_flagged_required_segment_with_changed_payload(image_bytes: bytes):
     mutated = bytearray(image_bytes)
     offset = 16 + 128 * 2
