@@ -98,6 +98,18 @@ for (const edge of edges) {
   childrenOf.get(edge.p).push(edge);
 }
 
+// Entities left with no relationship after cleaning dropped every edge
+// touching an excluded or missing endpoint. Declared in the manifest;
+// the build refuses drift so the overview wording stays honest.
+const isolatedCount = entities.filter(
+  (e) => !parentsOf.has(e.lei) && !childrenOf.has(e.lei)
+).length;
+if (manifest.isolatedEntities !== isolatedCount) {
+  throw new Error(
+    `isolated entity count mismatch: manifest ${manifest.isolatedEntities}, actual ${isolatedCount}.`
+  );
+}
+
 const TYPE_CODE = {
   IS_DIRECTLY_CONSOLIDATED_BY: 'DP',
   IS_ULTIMATELY_CONSOLIDATED_BY: 'UP',
@@ -199,7 +211,7 @@ writeSkill(
   'overview',
   `# GLEIF LEI ownership graph — overview
 
-This pack indexes the complete GLEIF Level 2 ownership graph from the Golden Copy published ${manifest.publishDate} UTC: ${fmt(entities.length)} legal entities and ${fmt(edges.length)} relationship records (${fmt(entities.length + edges.length)} records total), enriched with Level 1 entity reference data. Every entity here participates in at least one reported relationship: direct or ultimate accounting consolidation parent, fund manager, sub-fund, feeder fund, or international branch. Search by LEI, legal name, jurisdiction, or parent LEI; cite the LEI and the Golden Copy publish date.
+This pack indexes the complete GLEIF Level 2 ownership graph from the Golden Copy published ${manifest.publishDate} UTC: ${fmt(entities.length)} legal entities and ${fmt(edges.length)} relationship records (${fmt(entities.length + edges.length)} records total), enriched with Level 1 entity reference data. All but ${fmt(isolatedCount)} of these entities participate in at least one reported relationship: direct or ultimate accounting consolidation parent, fund manager, sub-fund, feeder fund, or international branch. The ${fmt(isolatedCount)} isolated entities remain in the snapshot because cleaning dropped every relationship touching them (excluded or missing endpoint); they are counted as isolatedEntities in data/manifest.json rather than silently dropped. Search by LEI, legal name, jurisdiction, or parent LEI; cite the LEI and the Golden Copy publish date.
 
 ## Why this pack exists
 
@@ -207,7 +219,7 @@ An auditor check on 2026-12-29 found no GLEIF or LEI pack in examples/ and no op
 
 ## Fields
 
-Entity lines are compact: LEI (ISO 17442), legal name, jur: legal jurisdiction, cat: entity category when not GENERAL, entity/registration status when not ACTIVE/ISSUED, headquarters city and country, val: validation level when not fully corroborated (PARTIAL or SUPPLIED-ONLY), par: parent LEIs by relationship code (DP direct consolidation parent, UP ultimate consolidation parent, FM fund manager, SF sub-fund of, FT feeder to, BR international branch of), and succ: successor LEI when reported. The full relationship list, legal form, registration authority, creation year, and child counts are in the pinned snapshot and indexes; parent LEIs embedded in each entity line make the graph searchable in both directions by LEI. The pinned snapshot in data/ additionally carries registration authority entity id, legal-address city and country when different from headquarters, initial registration and next renewal dates, managing LOU, and conformity flag.
+Entity lines are compact: LEI (ISO 17442), legal name, jur: legal jurisdiction, cat: entity category when not GENERAL, entity/registration status when not ACTIVE/ISSUED, headquarters city and country, val: validation level when not fully corroborated (PARTIAL or SUPPLIED-ONLY), par: parent LEIs by relationship code (DP direct consolidation parent, UP ultimate consolidation parent, FM fund manager, SF sub-fund of, FT feeder to, BR international branch of), and succ: successor LEI when reported. The full relationship list, legal form, registration authority, and creation year are in the pinned snapshot; child counts are not stored in the snapshot — the top-parents index lists counts for the 500 parents with the most reported children, and any other child count is derivable by counting relationship records for that parent LEI in data/edges.jsonl.gz; parent LEIs embedded in each entity line make the graph searchable in both directions by LEI. The pinned snapshot in data/ additionally carries registration authority entity id, legal-address city and country when different from headquarters, initial registration and next renewal dates, managing LOU, and conformity flag.
 
 ## Reading the data
 

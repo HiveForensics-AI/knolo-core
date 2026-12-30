@@ -29,8 +29,11 @@ receipt-verifiable offline.
   jurisdiction, entity category, entity and registration status,
   headquarters city and country, validation level when not fully
   corroborated, parent LEIs by relationship code, and successor LEI when
-  reported. Legal form, registration authority, creation year, and child
-  counts are in the pinned snapshot.
+  reported. Legal form, registration authority, and creation year are in
+  the pinned snapshot. Child counts are not stored in the snapshot: the
+  top-parents index lists counts for the 500 parents with the most
+  reported children, and any other child count is derivable by counting
+  relationship records for that parent LEI in `data/edges.jsonl.gz`.
 - Relationships embedded in each entity line as parent LEIs by code
   (DP direct, UP ultimate, FM fund manager, SF sub-fund, FT feeder, BR
   branch): 128,073 direct-consolidation, 134,264 ultimate-consolidation,
@@ -66,7 +69,11 @@ columns kept are mapped in `data/manifest.json`; address lines, postal
 codes, other entity names, and associated or successor names were never
 copied. Sole proprietors (natural persons) were excluded: 26 graph nodes
 removed, 162 relationships touching an excluded or missing endpoint
-dropped, and 4 relationship endpoints had no Level 1 record. Duplicate
+dropped, and 4 relationship endpoints had no Level 1 record. That
+cleaning left 77 entities with no remaining relationship in the
+snapshot; they are kept and declared as `isolatedEntities` in
+`data/manifest.json` (the build refuses drift from that count) rather
+than silently dropped. Duplicate
 LEIs in the source: 0. Duplicate relationship keys: 0. One annulled
 entity (`4469000001BG7ASKSB18`) fails the ISO 17442 mod-97 checksum in
 the source data; it is kept and flagged in the manifest rather than
@@ -113,9 +120,9 @@ identical-method CPU sparse computation, declared as such in
 
 ## Pins
 
-- `verification/skills.v5` SHA-256: `ff602a622de97cc2af75f1f88c9731286012d27646a324ad96d2012822ed401a`
-- `stateRoot`: `sha256-94886ba4af812d1e69178473cafb97c33c8ac81870e344631820e1bab3eb4643`
-- Export: `6,431 chunks, 91,118,941 bytes, `skipped: []``, Apache-2.0, no `--allow-private`.
+- `verification/skills.v5` SHA-256: `e89d214ab137495e4ef614bb2f1495bc180a71480ea589fa42166f4a7ef1efeb`
+- `stateRoot`: `sha256-9cec7465e091d3a1e4215efd6c72a4894d5c16439c50a166469929256aa7f4eb`
+- Export: `4,837 chunks, 51,778,059 bytes, `skipped: []``, Apache-2.0, no `--allow-private`.
 
 ## Build and verify
 
@@ -139,7 +146,7 @@ the image fails both `knolo verify` and receipt verification. Receipts
 prove integrity and replay against the pin, not that a reported
 relationship is true.
 
-Size and latency, measured: the image is 51,777,596 bytes and the
+Size and latency, measured: the image is 51,778,059 bytes and the
 pinned snapshot adds 31,984,397 bytes of gzip data, so this is a bulk
 reference pack, not a lightweight example. A full `verify.mjs` run
 (snapshot gates, MCP search, receipt export/verify/cite, tamper checks)
