@@ -66,13 +66,47 @@ export function readImageClaimGraph(
   }
 }
 
+type NodeUtilTypes = {
+  isNativeError(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isAnyArrayBuffer(value: unknown): boolean;
+  isBoxedPrimitive(value: unknown): boolean;
+  isArgumentsObject(value: unknown): boolean;
+  isGeneratorObject(value: unknown): boolean;
+  isModuleNamespaceObject(value: unknown): boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (proc && typeof proc.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util') as
+        { types?: NodeUtilTypes } | undefined;
+      if (mod && mod.types && typeof mod.types.isNativeError === 'function') {
+        return mod.types;
+      }
+    }
+  } catch {
+    // non-Node or older Node runtime; fall back to pure ECMAScript probes
+  }
+  return undefined;
+})();
+
 const TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
+const GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const REFLECT_APPLY = Reflect.apply;
+const TYPED_ARRAY_PROTO = GET_PROTOTYPE_OF(Uint8Array.prototype);
 const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
@@ -87,9 +121,87 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const ABORT_SIGNAL_ABORTED =
+  typeof AbortSignal === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+    : undefined;
+const ABORT_CONTROLLER_SIGNAL =
+  typeof AbortController === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')?.get
+    : undefined;
+const BLOB_SIZE =
+  typeof Blob === 'function'
+    ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+    : undefined;
+const TEXT_ENCODER_ENCODING =
+  typeof TextEncoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+    : undefined;
+const TEXT_DECODER_ENCODING =
+  typeof TextDecoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+    : undefined;
+const WELL_KNOWN_SYMBOLS = new Set<symbol>(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((entry): entry is symbol => typeof entry === 'symbol')
+);
+const DOM_EXCEPTION_GETTER: ((this: unknown) => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function') return undefined;
+  let sampleNull: object;
+  let sampleObj: object;
+  try {
+    sampleNull = Object.setPrototypeOf(new DOMException(''), null);
+    sampleObj = Object.setPrototypeOf(new DOMException(''), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const proto = DOMException.prototype;
+  for (const key of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(proto, key)?.get;
+    if (typeof getter !== 'function') continue;
+    let rejectsEmpty = false;
+    try {
+      REFLECT_APPLY(getter, {}, []);
+    } catch {
+      rejectsEmpty = true;
+    }
+    if (!rejectsEmpty) continue;
+    let rejectsPlainFields = false;
+    try {
+      REFLECT_APPLY(getter, { name: 'x', message: 'y', code: 1 }, []);
+    } catch {
+      rejectsPlainFields = true;
+    }
+    if (!rejectsPlainFields) continue;
+    try {
+      REFLECT_APPLY(getter, sampleNull, []);
+      REFLECT_APPLY(getter, sampleObj, []);
+      return getter;
+    } catch {
+      // try next DOMException getter
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => Symbol.keyFor(sym) === undefined && !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
@@ -99,119 +211,162 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const SENTINEL_TARGET = {};
-const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
-  .isError;
-const NOOP = () => {};
+const SENTINEL_TARGET: object = {};
+const NOOP = (): void => {};
+
+function hasOwnProp(record: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, record, [key]);
+}
 
 function hasExoticBrand(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    (typeof WeakRef === 'function' && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === 'function' &&
+      value === FinalizationRegistry.prototype) ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype ||
+    (typeof SharedArrayBuffer === 'function' &&
+      value === SharedArrayBuffer.prototype) ||
+    value === DataView.prototype ||
+    value === TYPED_ARRAY_PROTO ||
+    (typeof URL === 'function' && value === URL.prototype) ||
+    (typeof URLSearchParams === 'function' &&
+      value === URLSearchParams.prototype) ||
+    (typeof AbortSignal === 'function' && value === AbortSignal.prototype) ||
+    (typeof AbortController === 'function' &&
+      value === AbortController.prototype) ||
+    (typeof Blob === 'function' && value === Blob.prototype) ||
+    (typeof TextEncoder === 'function' && value === TextEncoder.prototype) ||
+    (typeof TextDecoder === 'function' && value === TextDecoder.prototype) ||
+    (typeof DOMException === 'function' && value === DOMException.prototype)
+  ) {
+    return true;
+  }
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+  } catch {
+    return true;
+  }
+  try {
+    if (hasOwnProp(value, Symbol.toStringTag)) return true;
+    if (
+      (value as Record<PropertyKey, unknown>)[Symbol.toStringTag] !== undefined
+    ) {
+      return true;
+    }
+    let cursor: unknown = GET_PROTOTYPE_OF(value);
+    while (cursor && typeof cursor === 'object') {
+      if (hasOwnProp(cursor, Symbol.toStringTag)) return true;
+      cursor = GET_PROTOTYPE_OF(cursor);
+    }
+    if (REFLECT_APPLY(TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (NODE_UTIL_TYPES) {
     try {
-      if (ERROR_IS_ERROR(value)) return true;
+      if (
+        NODE_UTIL_TYPES.isNativeError(value) ||
+        NODE_UTIL_TYPES.isDate(value) ||
+        NODE_UTIL_TYPES.isRegExp(value) ||
+        NODE_UTIL_TYPES.isMap(value) ||
+        NODE_UTIL_TYPES.isSet(value) ||
+        NODE_UTIL_TYPES.isWeakMap(value) ||
+        NODE_UTIL_TYPES.isWeakSet(value) ||
+        NODE_UTIL_TYPES.isPromise(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject(value)
+      ) {
+        return true;
+      }
     } catch {
       return true;
     }
-  }
-  try {
-    DATE_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a Date
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REGEXP_SOURCE.call(value);
-      return true;
-    } catch {
-      // not a RegExp
+  } else {
+    if (MAP_SIZE) {
+      try {
+        REFLECT_APPLY(MAP_SIZE, value, []);
+        return true;
+      } catch {
+        // not a Map
+      }
     }
-  }
-  if (MAP_SIZE) {
-    try {
-      MAP_SIZE.call(value);
-      return true;
-    } catch {
-      // not a Map
+    if (SET_SIZE) {
+      try {
+        REFLECT_APPLY(SET_SIZE, value, []);
+        return true;
+      } catch {
+        // not a Set
+      }
     }
-  }
-  if (SET_SIZE) {
     try {
-      SET_SIZE.call(value);
+      REFLECT_APPLY(WEAK_MAP_HAS, value, [SENTINEL_TARGET]);
       return true;
     } catch {
-      // not a Set
+      // not a WeakMap
     }
-  }
-  try {
-    WEAK_MAP_HAS.call(value as WeakMap<object, unknown>, value);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    WEAK_SET_HAS.call(value as WeakSet<object>, value);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      REFLECT_APPLY(WEAK_SET_HAS, value, [SENTINEL_TARGET]);
       return true;
     } catch {
-      // not an ArrayBuffer
+      // not a WeakSet
     }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      const chained = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]) as
+        Promise<unknown> | undefined;
+      if (chained && typeof chained.catch === 'function') {
+        chained.catch(NOOP);
+      }
       return true;
     } catch {
-      // not a SharedArrayBuffer
+      // not a Promise
     }
-  }
-  try {
-    BOOLEAN_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Boolean
-  }
-  try {
-    NUMBER_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Number
-  }
-  try {
-    STRING_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed String
-  }
-  try {
-    SYMBOL_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Symbol
-  }
-  if (BIGINT_VALUE_OF) {
+    if (ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not an ArrayBuffer
+      }
+    }
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+        return true;
+      } catch {
+        // not a SharedArrayBuffer
+      }
+    }
     try {
-      BIGINT_VALUE_OF.call(value);
+      REFLECT_APPLY(SYMBOL_VALUE_OF, value, []);
       return true;
     } catch {
-      // not a boxed BigInt
+      // not a boxed Symbol
+    }
+    if (BIGINT_VALUE_OF) {
+      try {
+        REFLECT_APPLY(BIGINT_VALUE_OF, value, []);
+        return true;
+      } catch {
+        // not a boxed BigInt
+      }
     }
   }
   if (WEAK_REF_DEREF) {
     try {
-      WEAK_REF_DEREF.call(value);
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
       return true;
     } catch {
       // not a WeakRef
@@ -219,72 +374,206 @@ function hasExoticBrand(value: object): boolean {
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
     try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [SENTINEL_TARGET]);
       return true;
     } catch {
       // not a FinalizationRegistry
     }
   }
-  try {
-    if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
-    let cursor: unknown = Object.getPrototypeOf(value);
-    while (cursor && typeof cursor === 'object') {
-      if (HAS_OWN.call(cursor, Symbol.toStringTag)) return true;
-      cursor = Object.getPrototypeOf(cursor);
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      // not a URL
     }
-    return TO_STRING.call(value) !== '[object Object]';
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      // not URLSearchParams
+    }
+  }
+  if (ABORT_SIGNAL_ABORTED) {
+    try {
+      REFLECT_APPLY(ABORT_SIGNAL_ABORTED, value, []);
+      return true;
+    } catch {
+      // not AbortSignal
+    }
+  }
+  if (ABORT_CONTROLLER_SIGNAL) {
+    try {
+      REFLECT_APPLY(ABORT_CONTROLLER_SIGNAL, value, []);
+      return true;
+    } catch {
+      // not AbortController
+    }
+  }
+  if (BLOB_SIZE) {
+    try {
+      REFLECT_APPLY(BLOB_SIZE, value, []);
+      return true;
+    } catch {
+      // not Blob
+    }
+  }
+  if (TEXT_ENCODER_ENCODING) {
+    try {
+      REFLECT_APPLY(TEXT_ENCODER_ENCODING, value, []);
+      return true;
+    } catch {
+      // not TextEncoder
+    }
+  }
+  if (TEXT_DECODER_ENCODING) {
+    try {
+      REFLECT_APPLY(TEXT_DECODER_ENCODING, value, []);
+      return true;
+    } catch {
+      // not TextDecoder
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      // not DOMException
+    }
+  }
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (hasOwnProp(value, sym)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+const READ_ERROR = Symbol('read-error');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
   } catch {
-    return true;
+    return false;
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return !hasExoticBrand(value);
-}
-
-function ownField(record: Record<string, unknown>, key: string): unknown {
-  return HAS_OWN.call(record, key) ? record[key] : undefined;
+function safeOwnField(record: Record<string, unknown>, key: string): unknown {
+  try {
+    return hasOwnProp(record, key) ? record[key] : undefined;
+  } catch {
+    return READ_ERROR;
+  }
 }
 
 function snapshotDenseArray(value: unknown): unknown[] | null {
-  if (!Array.isArray(value)) return null;
-  const len = value.length;
-  const out: unknown[] = [];
-  for (let i = 0; i < len; i += 1) {
-    if (value.length !== len) return null;
-    if (!HAS_OWN.call(value, i)) return null;
-    const item = value[i];
-    if (value.length !== len) return null;
-    out.push(item);
+  try {
+    if (!Array.isArray(value)) return null;
+    const len = value.length;
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      return null;
+    }
+    const out: unknown[] = [];
+    for (let i = 0; i < len; i += 1) {
+      if (!Object.is(value.length, len)) return null;
+      if (!hasOwnProp(value, i)) return null;
+      const item = value[i];
+      if (!Object.is(value.length, len)) return null;
+      out.push(item);
+    }
+    if (!Object.is(value.length, len)) return null;
+    return out;
+  } catch {
+    return null;
   }
-  if (value.length !== len) return null;
-  return out;
 }
 
-function isValidSelector(value: unknown): value is CegEvidenceSelector {
-  if (!isRecord(value)) return false;
-  const objectId = ownField(value, 'objectId');
-  if (typeof objectId === 'string' && objectId.length > 0) return true;
-  const locator = ownField(value, 'locator');
-  if (typeof locator === 'string' && locator.length > 0) return true;
-  const source = ownField(value, 'source');
-  const namespace = ownField(value, 'namespace');
-  if (
-    typeof source === 'string' &&
-    source.length > 0 &&
-    (namespace === undefined || typeof namespace === 'string')
-  ) {
-    return true;
-  }
-  const meta = ownField(value, 'meta');
-  if (isRecord(meta)) {
-    for (const entry of Object.values(meta)) {
-      if (typeof entry !== 'string') return false;
+const ALLOWED_SELECTOR_KEYS = new Set([
+  'objectId',
+  'source',
+  'namespace',
+  'locator',
+  'meta',
+]);
+const SELECTOR_STRATEGIES = ['objectId', 'source', 'locator', 'meta'] as const;
+
+function cloneValidSelector(value: unknown): CegEvidenceSelector | null {
+  if (!isRecord(value)) return null;
+  try {
+    const snap: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(value)) {
+      const entry = value[key];
+      if (entry !== undefined && !ALLOWED_SELECTOR_KEYS.has(key)) return null;
+      snap[key] = entry;
     }
-    return true;
+    let chosen: (typeof SELECTOR_STRATEGIES)[number] | null = null;
+    for (const strategy of SELECTOR_STRATEGIES) {
+      if (hasOwnProp(snap, strategy) && snap[strategy] !== undefined) {
+        if (chosen !== null) return null;
+        chosen = strategy;
+      }
+    }
+    if (chosen === null) return null;
+    const hasNamespace =
+      hasOwnProp(snap, 'namespace') && snap.namespace !== undefined;
+    if (
+      hasNamespace &&
+      (chosen !== 'source' || typeof snap.namespace !== 'string')
+    ) {
+      return null;
+    }
+    if (chosen === 'objectId') {
+      return typeof snap.objectId === 'string' && snap.objectId.length > 0
+        ? { objectId: snap.objectId }
+        : null;
+    }
+    if (chosen === 'locator') {
+      return typeof snap.locator === 'string' && snap.locator.length > 0
+        ? { locator: snap.locator }
+        : null;
+    }
+    if (chosen === 'source') {
+      if (typeof snap.source !== 'string' || snap.source.length === 0) {
+        return null;
+      }
+      return hasNamespace
+        ? { source: snap.source, namespace: snap.namespace as string }
+        : { source: snap.source };
+    }
+    if (!isRecord(snap.meta)) return null;
+    const metaKeys = Object.keys(snap.meta);
+    if (metaKeys.length === 0) return null;
+    const meta: Record<string, string> = {};
+    for (const k of metaKeys) {
+      const v = snap.meta[k];
+      if (typeof v !== 'string') return null;
+      Object.defineProperty(meta, k, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return { meta };
+  } catch {
+    return null;
   }
-  return false;
 }
 
 /**
@@ -334,8 +623,22 @@ export function importClaimGraph(
     };
   }
   let blockEvidence: Record<string, CegEvidenceSelector> | undefined;
-  if (options !== undefined && HAS_OWN.call(options, 'blockEvidence')) {
-    const rawBlockEvidence = options.blockEvidence;
+  if (options !== undefined) {
+    const rawBlockEvidence = safeOwnField(options, 'blockEvidence');
+    if (rawBlockEvidence === READ_ERROR) {
+      return {
+        ok: false,
+        diagnostics: sortDiagnostics([
+          ...diagnostics,
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            'options.blockEvidence',
+            'ClaimGraph blockEvidence must be an object.'
+          ),
+        ]),
+      };
+    }
     if (rawBlockEvidence !== undefined) {
       if (!isRecord(rawBlockEvidence)) {
         return {
@@ -354,9 +657,9 @@ export function importClaimGraph(
       blockEvidence = rawBlockEvidence as Record<string, CegEvidenceSelector>;
     }
   }
-  const version = ownField(input, 'version');
-  const nodes = snapshotDenseArray(ownField(input, 'nodes'));
-  const edges = snapshotDenseArray(ownField(input, 'edges'));
+  const version = safeOwnField(input, 'version');
+  const nodes = snapshotDenseArray(safeOwnField(input, 'nodes'));
+  const edges = snapshotDenseArray(safeOwnField(input, 'edges'));
   if (version !== 1 || nodes === null || edges === null) {
     return {
       ok: false,
@@ -383,8 +686,8 @@ export function importClaimGraph(
       );
       continue;
     }
-    const id = ownField(node, 'id');
-    const label = ownField(node, 'label');
+    const id = safeOwnField(node, 'id');
+    const label = safeOwnField(node, 'label');
     if (typeof id !== 'string' || id.length === 0 || isReservedObjectKey(id)) {
       diagnostics.push(
         diagnostic(
@@ -396,7 +699,18 @@ export function importClaimGraph(
       );
       continue;
     }
-    if (HAS_OWN.call(concepts, id)) {
+    if (label === READ_ERROR) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'nodes',
+          'Claim node label could not be read.'
+        )
+      );
+      continue;
+    }
+    if (hasOwnProp(concepts, id)) {
       diagnostics.push(
         diagnostic(
           'error',
@@ -425,10 +739,10 @@ export function importClaimGraph(
       );
       continue;
     }
-    const from = ownField(edge, 'from');
-    const p = ownField(edge, 'p');
-    const to = ownField(edge, 'to');
-    const rawEdgeEvidence = ownField(edge, 'evidence');
+    const from = safeOwnField(edge, 'from');
+    const p = safeOwnField(edge, 'p');
+    const to = safeOwnField(edge, 'to');
+    const rawEdgeEvidence = safeOwnField(edge, 'evidence');
     if (
       typeof from !== 'string' ||
       from.length === 0 ||
@@ -450,7 +764,32 @@ export function importClaimGraph(
       continue;
     }
     relations.push({ from, type: p, to });
-    if (Array.isArray(rawEdgeEvidence)) {
+    if (rawEdgeEvidence === READ_ERROR) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'edges',
+          'Claim edge evidence could not be read.'
+        )
+      );
+      continue;
+    }
+    let isEdgeEvidenceArray = false;
+    try {
+      isEdgeEvidenceArray = Array.isArray(rawEdgeEvidence);
+    } catch {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'edges',
+          'Claim edge evidence array must be dense and immutable.'
+        )
+      );
+      continue;
+    }
+    if (isEdgeEvidenceArray) {
       const snappedEdgeEvidence = snapshotDenseArray(rawEdgeEvidence);
       if (snappedEdgeEvidence === null) {
         diagnostics.push(
@@ -463,28 +802,41 @@ export function importClaimGraph(
         );
         continue;
       }
-      if (snappedEdgeEvidence.length > 0 && !blockEvidence)
+      if (snappedEdgeEvidence.length > 0 && !blockEvidence) {
         unmappedEvidence += 1;
+      }
       if (blockEvidence) {
         for (const block of snappedEdgeEvidence) {
           const key =
             typeof block === 'string'
               ? block
-              : typeof block === 'number' && Number.isSafeInteger(block)
+              : typeof block === 'number' &&
+                  Number.isSafeInteger(block) &&
+                  !Object.is(block, -0)
                 ? String(block)
                 : undefined;
           if (key === undefined) {
             unmappedEvidence += 1;
             continue;
           }
-          const selector = HAS_OWN.call(blockEvidence, key)
-            ? blockEvidence[key]
-            : undefined;
+          const selector = safeOwnField(blockEvidence, key);
+          if (selector === READ_ERROR) {
+            diagnostics.push(
+              diagnostic(
+                'error',
+                'CEG_SOURCE_INVALID',
+                `blockEvidence.${key}`,
+                'ClaimGraph blockEvidence selector is invalid.'
+              )
+            );
+            continue;
+          }
           if (selector === undefined) {
             unmappedEvidence += 1;
             continue;
           }
-          if (!isValidSelector(selector)) {
+          const cloned = cloneValidSelector(selector);
+          if (!cloned) {
             diagnostics.push(
               diagnostic(
                 'error',
@@ -496,7 +848,7 @@ export function importClaimGraph(
             continue;
           }
           const alias = `block-${key}`;
-          evidence[alias] = selector;
+          evidence[alias] = cloned;
           bindings.push({
             concept: to,
             evidence: alias,
