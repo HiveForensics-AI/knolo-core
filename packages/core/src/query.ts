@@ -9,7 +9,7 @@
  *  - Near-duplicate suppression + MMR diversity
  */
 
-import { tokenize, parsePhrases, normalize } from "./tokenize.js";
+import { tokenize, parsePhrases, normalize, type Token } from "./tokenize.js";
 import { rankBM25L } from "./rank.js";
 import type { Pack } from "./pack.js";
 import { minCoverSpan, proximityMultiplier } from "./quality/proximity.js";
@@ -489,6 +489,9 @@ export function applyHardConstraints(
   const namespaceFilter = constraints.namespace ?? new Set<string>();
   const sourceFilter = constraints.source ?? new Set<string>();
   const requiredPhrases = constraints.requiredPhrases ?? [];
+  // Direct callers may pass raw terms. Prepare each phrase on first use so
+  // scope filtering and failed matches still short-circuit later work.
+  const prepared: Token[][] = [];
 
   for (const [bid, data] of [...candidates]) {
     if (namespaceFilter.size > 0) {
@@ -506,8 +509,13 @@ export function applyHardConstraints(
       }
     }
     if (requiredPhrases.length > 0) {
-      const text = pack.blocks[bid] ?? "";
-      if (!requiredPhrases.every((phrase) => containsPhrase(text, phrase))) {
+      const tokens = tokenize(pack.blocks[bid] ?? "");
+      const matches = requiredPhrases.every((seq, index) => {
+        if (seq.length === 0) return false;
+        prepared[index] ??= tokenize(seq.join(" "));
+        return containsPhrase(tokens, prepared[index]);
+      });
+      if (!matches) {
         candidates.delete(bid);
         continue;
       }
@@ -1002,14 +1010,11 @@ function deriveExpansionTerms(
   return new Map(selected.map(([tid, score]) => [tid, opts.weight * Math.max(0.5, Math.min(1.5, score))]));
 }
 
-/** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */
-function containsPhrase(text: string, seq: string[]): boolean {
-  if (seq.length === 0) return false;
-  const seqNorm = tokenize(seq.join(" ")).map((t) => t.term);
-  const toks = tokenize(text).map((t) => t.term);
-  outer: for (let i = 0; i <= toks.length - seqNorm.length; i++) {
-    for (let j = 0; j < seqNorm.length; j++) {
-      if (toks[i + j] !== seqNorm[j]) continue outer;
+/** Match consecutive terms without re-tokenizing the block for each phrase. */
+function containsPhrase(tokens: Token[], phrase: Token[]): boolean {
+  outer: for (let i = 0; i <= tokens.length - phrase.length; i++) {
+    for (let j = 0; j < phrase.length; j++) {
+      if (tokens[i + j].term !== phrase[j].term) continue outer;
     }
     return true;
   }
