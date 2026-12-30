@@ -8,6 +8,8 @@ import {
 } from './knowledge_image_v5.js';
 import {
   verifyKnowledgeQueryResultV5,
+  visibleTermIndexes,
+  type KnowledgeTextQueryModeV1,
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
 import {
@@ -15,7 +17,7 @@ import {
   type KnowledgeAuthorizationResultV1,
 } from './knowledge_policy_v5.js';
 import { sha256Hex } from './utils/sha256.js';
-import { getTextEncoder } from './utils/utf8.js';
+import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
@@ -107,6 +109,10 @@ export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
+  return verifyAndMount(bundle, image).report;
+}
+
+function verifyAndMount(bundle: unknown, image: ArrayBufferLike | Uint8Array) {
   const parsed = parseBundle(bundle);
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
@@ -127,10 +133,100 @@ export function verifyKnoloReceiptBundleV1(
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
     throw new Error('Receipt bundle policy root mismatch.');
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
-    return verifyQuery(parsed, mounted);
+  const report =
+    parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+      ? verifyQuery(parsed, mounted)
+      : verifyEvidence(parsed, mounted);
+  return { report, parsed, mounted };
+}
+
+/** Diagnostic in recorded excerpt order. Excerpt numbers are one-based. */
+export type KnoloReceiptCoverageV1 = {
+  receiptId: string;
+  redactedCaller: boolean;
+  mode: KnowledgeTextQueryModeV1;
+  termCount: number;
+  coveredTerms: number;
+  firstSeenAt: (number | null)[];
+  firstCompleteExcerpt: number | null;
+  firstCompletePrefix: { excerpts: number; bytes: number } | null;
+  excerpts: { bytes: number; visibleTerms: number; coveredSoFar: number }[];
+};
+
+/**
+ * Verify, then count planned terms visible inside the recorded byte ranges.
+ * A cut cannot establish a word boundary. Never join separate excerpts to
+ * form a phrase or use text outside a range to complete a match.
+ */
+export function measureKnoloReceiptCoverageV1(
+  bundle: unknown,
+  image: ArrayBufferLike | Uint8Array
+): KnoloReceiptCoverageV1 {
+  const { report, parsed, mounted } = verifyAndMount(bundle, image);
+  const { queryResult, returned } = parsed.receipt;
+  const query = (queryResult as KnowledgeQueryResultV1 | undefined)?.plan
+    .textQuery;
+  if (report.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION || !query)
+    throw new Error('Coverage requires a query receipt with a V5 text plan.');
+
+  const objects = new Map(mounted.objects.map((o) => [o.id, o.bytes]));
+  const decoder = getTextDecoder();
+  const encoder = getTextEncoder();
+  const termCount = query.terms.length;
+  const firstSeenAt = Array<number | null>(termCount).fill(null);
+  let coveredTerms = 0;
+  let total = 0;
+  let firstCompleteExcerpt: number | null = null;
+  let firstCompletePrefix: KnoloReceiptCoverageV1['firstCompletePrefix'] = null;
+  const excerpts: KnoloReceiptCoverageV1['excerpts'] = [];
+  // verifyQuery already checked these ranges against the allowed hits.
+  type Span = { objectId: string; start: number; end: number };
+  for (const { objectId, start, end } of returned as Span[]) {
+    const bytes = objects.get(objectId)!;
+    const part = bytes.subarray(start, end);
+    const text = decoder.decode(part);
+    // The portable decoder replaces incomplete characters. Do not silently
+    // treat a replacement at a cut as a word boundary.
+    const encoded = encoder.encode(text);
+    if (
+      encoded.length !== part.length ||
+      !encoded.every((b, i) => b === part[i])
+    )
+      throw new Error('Coverage requires complete UTF-8 excerpts.');
+    const visible = visibleTermIndexes(
+      text,
+      query.terms,
+      start === 0,
+      end === bytes.length
+    );
+    const ordinal = excerpts.length + 1;
+    for (const i of visible) {
+      if (firstSeenAt[i] !== null) continue;
+      firstSeenAt[i] = ordinal;
+      coveredTerms++;
+    }
+    total += part.length;
+    if (termCount && visible.length === termCount)
+      firstCompleteExcerpt ??= ordinal;
+    if (termCount && coveredTerms === termCount)
+      firstCompletePrefix ??= { excerpts: ordinal, bytes: total };
+    excerpts.push({
+      bytes: part.length,
+      visibleTerms: visible.length,
+      coveredSoFar: coveredTerms,
+    });
   }
-  return verifyEvidence(parsed, mounted);
+  return {
+    receiptId: report.receiptId,
+    redactedCaller: report.redactedCaller,
+    mode: query.mode,
+    termCount,
+    coveredTerms,
+    firstSeenAt,
+    firstCompleteExcerpt,
+    firstCompletePrefix,
+    excerpts,
+  };
 }
 
 type ParsedBundle = {
@@ -520,7 +616,11 @@ function canonicalizeJson(
   if (depth > MAX_BUNDLE_NESTING_DEPTH) {
     throw new Error('Receipt bundle exceeds maximum nesting depth.');
   }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return value;
   }
   if (typeof value === 'number') {
@@ -599,11 +699,7 @@ function parseCaller(value: unknown): void {
 
 function parseOutcome(value: unknown): void {
   const outcome = record(value, 'Evidence outcome');
-  rejectUnknown(
-    outcome,
-    ['status', 'ok', 'code', 'roots'],
-    'Evidence outcome'
-  );
+  rejectUnknown(outcome, ['status', 'ok', 'code', 'roots'], 'Evidence outcome');
   if (
     own(outcome, 'status') &&
     outcome.status !== undefined &&
