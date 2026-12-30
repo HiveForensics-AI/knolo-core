@@ -1973,6 +1973,7 @@ fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
     let value = decode_cbor_exact(payload)?;
     if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 object CBOR".into())); }
     let entries = match value { CborValue::Array(items) => items, _ => return Err(KnoloError::InvalidPack("invalid V5 object segment".into())) };
+    let mut previous_id: Option<String> = None;
     entries.into_iter().map(|entry| {
         let map = as_map(&entry)?;
         let id = map_text(map, "id")?; let kind = map_text(map, "kind")?; let bytes = map_bytes(map, "bytes")?; let meta = map_value(map, "meta")?.clone();
@@ -1980,6 +1981,14 @@ fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
         as_map(&meta)?;
         let body = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(bytes.clone())), ("kind".into(), CborValue::Text(kind.clone())), ("meta".into(), meta.clone())]);
         if digest_domain("object", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("V5 object identity mismatch".into())); }
+        // KIP-0002 defines the object segment as sorted by object ID.
+        // Enforcing strictly increasing IDs keeps one canonical image per
+        // logical content and rejects duplicate objects; every producer
+        // already sorts.
+        if previous_id.as_deref().is_some_and(|previous| id.as_str() <= previous) {
+            return Err(KnoloError::InvalidPack("V5 object segment is not sorted by object id".into()));
+        }
+        previous_id = Some(id.clone());
         Ok(KnowledgeObjectV1 { id, kind, bytes, meta })
     }).collect()
 }
@@ -1988,6 +1997,7 @@ fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
     let value = decode_cbor_exact(payload)?;
     if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 event CBOR".into())); }
     let entries = match value { CborValue::Array(items) => items, _ => return Err(KnoloError::InvalidPack("invalid V5 event segment".into())) };
+    let mut previous_id: Option<String> = None;
     entries.into_iter().map(|entry| {
         let map = as_map(&entry)?; let id = map_digest(map, "id")?; let version = map_uint(map, "version")?; if version != 1 { return Err(KnoloError::InvalidPack("unsupported V5 event version".into())); }
         let transaction_id = map_digest(map, "transactionId")?; let actor = map_text(map, "actor")?; let actor_counter = map_uint(map, "actorCounter")?; let kind = map_text(map, "kind")?; let target = map_digest(map, "target")?; let payload_id = map_digest(map, "payload")?;
@@ -1996,6 +2006,12 @@ fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
         if actor.is_empty() || actor_counter < 1 { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
         let body = CborValue::Map(vec![("actor".into(), CborValue::Text(actor.clone())), ("actorCounter".into(), CborValue::UInt(actor_counter)), ("kind".into(), CborValue::Text(kind.clone())), ("parents".into(), map_value(map, "parents")?.clone()), ("payload".into(), CborValue::Text(payload_id.clone())), ("provenance".into(), map_value(map, "provenance")?.clone()), ("target".into(), CborValue::Text(target.clone())), ("transactionId".into(), CborValue::Text(transaction_id.clone())), ("version".into(), CborValue::UInt(1))]);
         if digest_domain("event", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
+        // KIP-0002 defines the event segment as sorted by event ID, as with
+        // objects above.
+        if previous_id.as_deref().is_some_and(|previous| id.as_str() <= previous) {
+            return Err(KnoloError::InvalidPack("V5 event segment is not sorted by event id".into()));
+        }
+        previous_id = Some(id.clone());
         Ok(KnowledgeEventV1 { id, transaction_id, actor, actor_counter, kind, target, payload: payload_id })
     }).collect()
 }
