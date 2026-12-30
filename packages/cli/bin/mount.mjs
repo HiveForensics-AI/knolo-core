@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -10,6 +11,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { types } from 'node:util';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -19,12 +21,192 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const DIGEST_PATTERN = /^sha256:([a-f0-9]{64})$/;
 const PACK_PATTERN = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF_GET =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ = {};
+const OPTION_KEYS = ['cwd', 'homeDir', 'core', 'addPack', 'print', 'env'];
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  if (
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isRegExp(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isPromise(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isAnyArrayBuffer(value) ||
+    types.isArrayBufferView(value) ||
+    types.isArgumentsObject(value) ||
+    types.isGeneratorObject(value) ||
+    types.isMapIterator(value) ||
+    types.isSetIterator(value) ||
+    types.isModuleNamespaceObject(value) ||
+    types.isExternal(value)
+  ) {
+    return true;
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (URL_HREF_GET) {
+    try {
+      Reflect.apply(URL_HREF_GET, value, []);
+      return true;
+    } catch {
+      // not a URL
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      Reflect.apply(URL_SEARCH_PARAMS_HAS, value, ['a']);
+      return true;
+    } catch {
+      // not a URLSearchParams
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function snapshotOptions(options) {
+  const safe = Object.create(null);
+  if (options === undefined) return safe;
+  if (!isPlainRecord(options)) {
+    throw new Error('Mount options must be a plain object.');
+  }
+  for (const key of OPTION_KEYS) {
+    let hasKey;
+    let value;
+    try {
+      hasKey = Object.hasOwn(options, key);
+      value = hasKey ? options[key] : undefined;
+    } catch {
+      throw new Error('Mount options must be a plain object.');
+    }
+    if (hasKey && value !== undefined) {
+      safe[key] = value;
+    }
+  }
+  return safe;
+}
+
 export async function runMountCli(args, options = {}) {
-  const action = args[0];
+  if (!isArraySafe(args)) {
+    throw new Error('Mount arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = args.length;
+  } catch {
+    throw new Error('Mount arguments must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Mount arguments must be an array of strings.');
+  }
+  if (len > 0) {
+    let hasEnds;
+    try {
+      hasEnds = Object.hasOwn(args, 0) && Object.hasOwn(args, len - 1);
+    } catch {
+      throw new Error('Mount arguments must be strings.');
+    }
+    if (!hasEnds) {
+      throw new Error('Mount arguments must be strings.');
+    }
+  }
+  const snapshot = [];
+  for (let i = 0; i < len; i += 1) {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.hasOwn(args, i);
+      arg = hasArg ? args[i] : undefined;
+    } catch {
+      throw new Error('Mount arguments must be strings.');
+    }
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Mount arguments must be strings.');
+    }
+    if (arg.includes('\0')) {
+      throw new Error('Mount arguments must not contain NUL bytes.');
+    }
+    snapshot.push(arg);
+  }
+  let endLen;
+  try {
+    endLen = args.length;
+  } catch {
+    throw new Error('Mount arguments must not mutate during parsing.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error('Mount arguments must not mutate during parsing.');
+  }
+  const safeOptions = snapshotOptions(options);
+  const action = snapshot[0];
   if (!action) throw new Error(usage());
-  if (action === 'list') return listMounts(args.slice(1), options);
-  if (action === 'remove') return removeMount(args.slice(1), options);
-  if (action === 'add') return addMount(args.slice(1), options);
+  if (action === 'list') return listMounts(snapshot.slice(1), safeOptions);
+  if (action === 'remove') return removeMount(snapshot.slice(1), safeOptions);
+  if (action === 'add') return addMount(snapshot.slice(1), safeOptions);
   throw new Error(`Unknown mount command ${action}.\n${usage()}`);
 }
 
@@ -202,7 +384,7 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
   }
   const name = `${packMatch[1]}/${packMatch[2]}`;
   const version = packMatch[3];
-  const entry = lock.packs[name];
+  const entry = Object.hasOwn(lock.packs, name) ? lock.packs[name] : undefined;
   if (entry && String(entry.version) !== version) {
     throw new Error(
       `Lockfile pins ${name} at ${entry.version}. Nothing was written.`
@@ -362,7 +544,7 @@ function replaceMount(config, mount) {
 }
 
 function mountsOf(config) {
-  if (!Array.isArray(config.mounts)) {
+  if (!isArraySafe(config.mounts)) {
     throw new Error('Config mounts must be an array. Nothing was written.');
   }
   return config.mounts;
@@ -377,6 +559,32 @@ function decodeUtf8OrThrow(bytes, label) {
   } catch {
     throw new Error(`${label} is not valid UTF-8. Nothing was written.`);
   }
+}
+
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    try {
+      if (Array.isArray(current)) {
+        for (let i = 0; i < current.length; i += 1) {
+          if (Object.hasOwn(current, i)) stack.push(current[i]);
+        }
+        continue;
+      }
+      if (Object.hasOwn(current, '__proto__')) return true;
+      for (const key of Object.keys(current)) {
+        stack.push(current[key]);
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function readPolicy(policyPath) {
@@ -397,6 +605,9 @@ async function readPolicy(policyPath) {
     const policy = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
       throw new Error('policy must be a JSON object');
+    }
+    if (hasOwnProtoKey(policy)) {
+      throw new Error('policy must not contain an own __proto__ key');
     }
     return policy;
   } catch (error) {
@@ -452,7 +663,12 @@ async function readConfig(configPath) {
     // readFile keeps and JSON.parse rejects. @knolo/mcp serves such a config,
     // so the mount commands read it too.
     const value = JSON.parse(text.replace(/^\uFEFF/, ''));
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      hasOwnProtoKey(value)
+    ) {
       throw new Error('not an object');
     }
     return { existed: true, value };
@@ -483,8 +699,15 @@ async function readLock(cwd) {
   } catch {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    hasOwnProtoKey(value)
+  ) {
+    throw new Error(
+      'knolo.lock.json must be a JSON object. Nothing was written.'
+    );
   }
   const packs =
     Object.hasOwn(value, 'packs') &&
@@ -497,6 +720,16 @@ async function readLock(cwd) {
 }
 
 async function writeConfig(configPath, value) {
+  try {
+    const existing = await lstat(configPath);
+    if (existing.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to overwrite symlink at ${configPath}. Nothing was written.`
+      );
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
   const directory = path.dirname(configPath);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = path.join(
@@ -517,7 +750,7 @@ async function writeConfig(configPath, value) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { agent: [] };
+  const flags = Object.assign(Object.create(null), { agent: [] });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (
@@ -529,15 +762,27 @@ function parseFlags(args) {
       arg === '--agent'
     ) {
       const value = args[index + 1];
-      if (!value || value.startsWith('--'))
+      if (!value || !value.trim() || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
       if (arg === '--agent') flags.agent.push(value);
-      else if (arg === '--audit-dir') flags.auditDir = value;
-      else flags[arg.slice(2)] = value;
+      else if (arg === '--audit-dir') {
+        if (Object.hasOwn(flags, 'auditDir')) {
+          throw new Error(`Duplicate option ${arg}.`);
+        }
+        flags.auditDir = value;
+      } else {
+        const key = arg.slice(2);
+        if (Object.hasOwn(flags, key)) {
+          throw new Error(`Duplicate option ${arg}.`);
+        }
+        flags[key] = value;
+      }
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     positional.push(arg);
   }
   return { positional, flags };
