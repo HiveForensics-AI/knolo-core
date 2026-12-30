@@ -515,6 +515,48 @@ test('large gaps between overloads leave short implementations expandable', asyn
   assert.equal(fns[1].text, body);
 });
 
+test('a crowded overload query keeps the exact callable and its receipt', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function decodeFrame(x: string): number;',
+    'export function decodeFrame(x: Uint8Array): number;',
+    '// ' + '測'.repeat(3000),
+    'export function decodeFrame(x: string | Uint8Array) { return x.length; }',
+  ].join('\n');
+  const other = [
+    'function example() {',
+    '  // ' + 'decodeFrame '.repeat(20) + '\\'.repeat(4000),
+    '  return decodeFrame("abc");',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'frames.ts'), [other, api].join('\n'));
+  await code.buildCodeImage(dir);
+  const input = { root: dir, query: 'decodeFrame' };
+  const result = await code.codeImageQuery(input);
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const hit = result.chunks.find((c) => c.name === input.query);
+  assert.equal(hit.text, api);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.receipt.hits.length, result.chunks.length);
+  const omitted = result.chunks.find((c) => c.name === 'example');
+  assert.equal(omitted.text, '');
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: omitted.id,
+  });
+  assert.equal(expanded.chunks[0].text, other);
+  assert.equal(
+    result.tokenEstimate,
+    result.chunks.reduce((sum, c) => sum + code.estimateTokens(c.text), 0)
+  );
+  assert.equal(
+    JSON.stringify(await code.codeImageQuery(input)),
+    JSON.stringify(result)
+  );
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [
