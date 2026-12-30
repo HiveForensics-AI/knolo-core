@@ -1095,6 +1095,33 @@ test('export --from-search checks the original record and caller before redactio
   await assert.rejects(access(path.join(cwd, 'share')));
 });
 
+test('export --from-search treats revoked arrays as invalid input before publishing', async (t) => {
+  const { cwd, search, config, run } = await savedSearch(t);
+  for (const field of ['hits', 'receipts', 'mounts']) {
+    await t.test(field, async (t) => {
+      // JSON files cannot contain proxies. Substitute one at the parse boundary
+      // so the actual export path exercises the throwing Array.isArray case.
+      const { proxy, revoke } = Proxy.revocable([], {});
+      revoke();
+      const source = JSON.stringify(field === 'mounts' ? config : search);
+      const parse = JSON.parse;
+      t.mock.method(JSON, 'parse', (text, ...args) => {
+        const value = parse(text, ...args);
+        if (text === source) value[field] = proxy;
+        return value;
+      });
+      await assert.rejects(run('--redact'), {
+        name: 'Error',
+        message:
+          field === 'mounts'
+            ? 'Search export requires configured mounts.'
+            : 'Expected a knolo_search result with hits and receipts.',
+      });
+      await assert.rejects(access(path.join(cwd, 'share')), { code: 'ENOENT' });
+    });
+  }
+});
+
 test('export --from-search refuses ambiguous selectors and an existing share directory', async (t) => {
   const { run, cwd } = await savedSearch(t);
   await assert.rejects(run('--all'), /usage|--from-search/i);

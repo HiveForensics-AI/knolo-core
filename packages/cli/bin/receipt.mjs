@@ -111,6 +111,17 @@ async function exportReceipt(args, options) {
   return bundle;
 }
 
+function searchArrayField(source, key) {
+  try {
+    const items = source?.[key];
+    return Array.isArray(items) ? [...items] : null;
+  } catch {
+    // A revoked proxy can throw even during Array.isArray. Let the caller
+    // report the same validation error as for a missing or non-array field.
+    return null;
+  }
+}
+
 function matchesSearchReceipt(item, record) {
   return (
     item?.receiptId === record.receiptId &&
@@ -160,23 +171,21 @@ async function exportSearchReceipts(flags, options) {
     path.resolve(cwd, flags.fromSearch),
     'Search result'
   );
-  if (
-    result?.version !== 1 ||
-    !Array.isArray(result.hits) ||
-    !Array.isArray(result.receipts) ||
-    !result.receipts.length
-  ) {
+  const hits = searchArrayField(result, 'hits');
+  const receipts = searchArrayField(result, 'receipts');
+  if (!hits || !receipts?.length || result.version !== 1) {
     throw new Error('Expected a knolo_search result with hits and receipts.');
   }
   const config = await readJson(
     path.resolve(cwd, flags.config),
     'knolo-mcp.json'
   );
-  const auditDir = resolveAuditDir(flags, config, cwd);
-  if (!Array.isArray(config.mounts))
+  const configuredMounts = searchArrayField(config, 'mounts');
+  if (!configuredMounts)
     throw new Error('Search export requires configured mounts.');
+  const auditDir = resolveAuditDir(flags, config, cwd);
   const mounts = new Map();
-  for (const mount of config.mounts) {
+  for (const mount of configuredMounts) {
     if (typeof mount?.id !== 'string' || !mount.id || mounts.has(mount.id))
       throw new Error('Expected a unique ID for each search mount.');
     mounts.set(mount.id, mount);
@@ -185,7 +194,7 @@ async function exportSearchReceipts(flags, options) {
   const entries = [];
   let first;
   let hitIndex = 0;
-  for (const ref of result.receipts) {
+  for (const ref of receipts) {
     const id = ref?.receiptId;
     if (typeof id !== 'string' || !QUERY_ID.test(id)) {
       throw new Error('Invalid query receipt ID in search result.');
@@ -235,7 +244,7 @@ async function exportSearchReceipts(flags, options) {
       core,
       imageCache: new Map(),
     });
-    hitIndex = checkSearchHits(core, bytes, record, result.hits, hitIndex);
+    hitIndex = checkSearchHits(core, bytes, record, hits, hitIndex);
     if (flags.redact) {
       bundle.receipt = redactReceipt(record);
       bundle.redacted = { caller: true };
@@ -256,7 +265,7 @@ async function exportSearchReceipts(flags, options) {
       bundleSha256: `sha256-${digest(Buffer.from(serialized))}`,
     });
   }
-  if (hitIndex !== result.hits.length) {
+  if (hitIndex !== hits.length) {
     throw new Error('Search result contains hits without matching receipts.');
   }
   await publishBatch(outDir, prepared, { newDirectory: true });
