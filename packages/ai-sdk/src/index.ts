@@ -183,18 +183,19 @@ function knoloToolSet(
       description: KNOLO_KITE_EVALUATE_DESCRIPTION,
       inputSchema: z.object(kiteSchema),
       execute: async (input, options) =>
-        run(options?.abortSignal, () =>
-          service.evaluateKite(kiteRequest(input), caller)
+        run(options?.abortSignal, (assertCurrent) =>
+          service.evaluateKite(kiteRequest(input), caller, assertCurrent)
         ),
     });
     tools.knolo_kite_verify = tool({
       description: KNOLO_KITE_VERIFY_DESCRIPTION,
       inputSchema: z.object({ ...kiteSchema, certificate: jsonObject }),
       execute: async (input, options) =>
-        run(options?.abortSignal, () =>
+        run(options?.abortSignal, (assertCurrent) =>
           service.verifyKite(
             { ...kiteRequest(input), certificate: input.certificate },
-            caller
+            caller,
+            assertCurrent
           )
         ),
     });
@@ -210,9 +211,10 @@ function knoloToolSet(
       plan: planSchema,
     }),
     execute: async ({ mountId, proposition, plan }, options) =>
-      run(options?.abortSignal, () =>
+      run(options?.abortSignal, (assertCurrent) =>
         evaluateEvidence({
           service,
+          assertCurrent,
           graphs,
           caller,
           mountId,
@@ -252,9 +254,10 @@ function knoloToolSet(
         }
       }),
     execute: async ({ mountId, proposition, plan, result, dossier }, options) =>
-      run(options?.abortSignal, () =>
+      run(options?.abortSignal, (assertCurrent) =>
         verifyEvidence({
           service,
+          assertCurrent,
           graphs,
           caller,
           mountId,
@@ -274,9 +277,10 @@ function knoloToolSet(
       answer: z.record(z.string(), z.unknown()),
     }),
     execute: async ({ mountId, question, answer }, options) =>
-      run(options?.abortSignal, () =>
+      run(options?.abortSignal, (assertCurrent) =>
         verifyCortexEvidence({
           service,
+          assertCurrent,
           graphs,
           caller,
           mountId,

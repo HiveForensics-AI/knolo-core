@@ -88,6 +88,7 @@ function questionOf(answer: unknown, supplied: string | undefined): string {
 
 export async function evaluateEvidence(input: {
   service: KnoloOpenClawService;
+  assertCurrent: () => void;
   graphs: ReadonlyMap<string, PinnedKarGraph>;
   caller: KnoloCaller;
   mountId: string;
@@ -101,19 +102,22 @@ export async function evaluateEvidence(input: {
     proposition: input.proposition,
     plan: input.plan,
   });
-  const receipt = await input.service.writeEvidenceReceipt({
-    imageId: mount.id,
-    byteSha256: mount.byteSha256,
-    stateRoot: mount.stateRoot,
-    caller: input.caller,
-    tool: 'knolo_kar_evaluate',
-    graphSha256: pinned.graphSha256,
-    outcome: {
-      status: evaluation.status,
-      ...(evaluation.code ? { code: evaluation.code } : {}),
-      roots: evaluation.certificate.roots,
+  const receipt = await input.service.writeEvidenceReceipt(
+    {
+      imageId: mount.id,
+      byteSha256: mount.byteSha256,
+      stateRoot: mount.stateRoot,
+      caller: input.caller,
+      tool: 'knolo_kar_evaluate',
+      graphSha256: pinned.graphSha256,
+      outcome: {
+        status: evaluation.status,
+        ...(evaluation.code ? { code: evaluation.code } : {}),
+        roots: evaluation.certificate.roots,
+      },
     },
-  });
+    input.assertCurrent
+  );
   return {
     status: evaluation.status,
     code: evaluation.code,
@@ -126,6 +130,7 @@ export async function evaluateEvidence(input: {
 
 export async function verifyEvidence(input: {
   service: KnoloOpenClawService;
+  assertCurrent: () => void;
   graphs: ReadonlyMap<string, PinnedKarGraph>;
   caller: KnoloCaller;
   mountId: string;
@@ -171,19 +176,22 @@ export async function verifyEvidence(input: {
         plan: input.plan,
         result: input.result,
       });
-  const receipt = await input.service.writeEvidenceReceipt({
-    imageId: mount.id,
-    byteSha256: mount.byteSha256,
-    stateRoot: mount.stateRoot,
-    caller: input.caller,
-    tool: 'knolo_kar_verify',
-    graphSha256: pinned.graphSha256,
-    outcome: {
-      ok: verdict.ok,
-      code: verdict.code,
-      ...(verdict.status ? { status: verdict.status } : {}),
+  const receipt = await input.service.writeEvidenceReceipt(
+    {
+      imageId: mount.id,
+      byteSha256: mount.byteSha256,
+      stateRoot: mount.stateRoot,
+      caller: input.caller,
+      tool: 'knolo_kar_verify',
+      graphSha256: pinned.graphSha256,
+      outcome: {
+        ok: verdict.ok,
+        code: verdict.code,
+        ...(verdict.status ? { status: verdict.status } : {}),
+      },
     },
-  });
+    input.assertCurrent
+  );
   return {
     ok: verdict.ok,
     code: verdict.code,
@@ -194,6 +202,7 @@ export async function verifyEvidence(input: {
 
 export async function verifyCortexEvidence(input: {
   service: KnoloOpenClawService;
+  assertCurrent: () => void;
   graphs: ReadonlyMap<string, PinnedKarGraph>;
   caller: KnoloCaller;
   mountId: string;
@@ -209,24 +218,27 @@ export async function verifyCortexEvidence(input: {
     result: input.answer,
     ...(usedGraph ? { graph: usedGraph.graph } : {}),
   });
-  const receipt = await input.service.writeEvidenceReceipt({
-    imageId: mount.id,
-    byteSha256: mount.byteSha256,
-    stateRoot: mount.stateRoot,
-    caller: input.caller,
-    tool: 'knolo_cortex_verify',
-    graphSha256: usedGraph ? usedGraph.graphSha256 : null,
-    outcome: verdict.ok
-      ? {
-          ok: true,
-          roots: {
-            traceRoot: verdict.traceRoot,
-            answerRoot: verdict.answerRoot,
-            evidenceRoot: verdict.evidenceRoot,
-          },
-        }
-      : { ok: false, code: verdict.code },
-  });
+  const receipt = await input.service.writeEvidenceReceipt(
+    {
+      imageId: mount.id,
+      byteSha256: mount.byteSha256,
+      stateRoot: mount.stateRoot,
+      caller: input.caller,
+      tool: 'knolo_cortex_verify',
+      graphSha256: usedGraph ? usedGraph.graphSha256 : null,
+      outcome: verdict.ok
+        ? {
+            ok: true,
+            roots: {
+              traceRoot: verdict.traceRoot,
+              answerRoot: verdict.answerRoot,
+              evidenceRoot: verdict.evidenceRoot,
+            },
+          }
+        : { ok: false, code: verdict.code },
+    },
+    input.assertCurrent
+  );
   return {
     ok: verdict.ok,
     ...(verdict.ok

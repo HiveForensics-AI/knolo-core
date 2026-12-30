@@ -390,6 +390,75 @@ test('a cancelled search leaves the audit slot for a live call', async (t) => {
   ]);
 });
 
+async function checkCancelledReceipt(tool, input, auditDir) {
+  const live = await tool.execute(input, executeOptions);
+  const controller = new AbortController();
+  const pending = tool.execute(input, {
+    ...executeOptions,
+    abortSignal: controller.signal,
+  });
+  const reason = new Error('Turn superseded');
+  controller.abort(reason);
+  await assert.rejects(pending, (error) => error === reason);
+  assert.deepEqual(await readdir(auditDir), [`${live.receiptId}.json`]);
+}
+
+test('cancelled graph calls preserve the last completed receipt', async (t) => {
+  const { config, root, supportImage, graph, proposition, plan, cortexImage } =
+    await graphFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  config.maxAuditRecords = 1;
+  const tools = await knoloTools(config);
+  const kar = { mountId: 'support', proposition, plan };
+  const result = evaluateKar(createKarSession({ image: supportImage, graph }), {
+    proposition,
+    plan,
+  });
+  const answer = await askCortex(
+    await createCortexSession({ image: cortexImage.bytes }),
+    { question: 'valve', mode: 'find_relevant' }
+  );
+  for (const [name, input] of [
+    ['knolo_kar_evaluate', kar],
+    ['knolo_kar_verify', { ...kar, result }],
+    ['knolo_cortex_verify', { mountId: 'cortex-v5', answer }],
+  ]) {
+    await t.test(name, () =>
+      checkCancelledReceipt(tools[name], input, config.auditDir)
+    );
+  }
+});
+
+test('cancelled KITE calls preserve the last completed receipt', async (t) => {
+  const { config, root } = await fixture({
+    objects: kiteObjects(),
+    maxAuditRecords: 1,
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  config.mounts[0].kite = {};
+  const tools = await knoloTools(config);
+  const input = {
+    mountId: 'support-policy',
+    ...(await kiteDocs()),
+    asOf: '2026-11-10',
+  };
+  const { certificate } = await tools.knolo_kite_evaluate.execute(
+    input,
+    executeOptions
+  );
+  assert.ok(certificate);
+  await t.test('knolo_kite_evaluate', () =>
+    checkCancelledReceipt(tools.knolo_kite_evaluate, input, config.auditDir)
+  );
+  await t.test('knolo_kite_verify', () =>
+    checkCancelledReceipt(
+      tools.knolo_kite_verify,
+      { ...input, certificate },
+      config.auditDir
+    )
+  );
+});
+
 test('cancelling one pending status call withholds only its result', async (t) => {
   const { config, root } = await fixture();
   t.after(() => rm(root, { recursive: true, force: true }));
