@@ -42,14 +42,16 @@ The command does not call a model and does not download an image.
 A packed trace is an integrity check. It does not mean a claim is proven.
 SATISFIED means the trace evidence requirements were met.`;
 
-const VERIFY_USAGE = `Usage: knolo research verify <image.knolo> [--cited <file>]... [--require-material] [--json]
+const VERIFY_USAGE = `Usage: knolo research verify <image.knolo> [--source <file>]... [--cited <file>]... [--require-material] [--json]
 
 Verifies the image roots, then re-checks a stored composition record, Cortex trace,
-and KAR graph with the existing verifiers. --cited supplies member bytes in member
-order. Without those bytes, digest mode succeeds and says the cited bytes were not
-supplied. --require-material fails when a member has no bytes. The command does not
-call a model and does not download an image. A verified trace is an integrity check.
-It does not mean a claim is proven. SATISFIED means evidence requirements were met.`;
+and KAR graph with the existing verifiers. Pass --source once per original file to
+check the complete set by basename and exact bytes, in any order.
+--cited supplies member bytes in member order. Without those bytes, digest mode
+succeeds and says the cited bytes were not supplied. --require-material fails
+when a member has no bytes. The command does not call a model and does not
+download an image. A verified trace is an integrity check. It does not mean a
+claim is proven. SATISFIED means evidence requirements were met.`;
 
 const USAGE = `${PACKAGE_USAGE}\n\n${VERIFY_USAGE}`;
 
@@ -239,6 +241,47 @@ async function packageResearch(flags) {
   );
 }
 
+// The packager writes one chunk per source, with a unique basename and file
+// digest. Only open paths supplied on the command line, never names from the pack.
+function verifySources(image, files) {
+  const remaining = new Map();
+  for (const object of image.objects) {
+    if (object.kind !== 'chunk') continue;
+    const name = object.meta?.source;
+    if (typeof name !== 'string' || !name || remaining.has(name)) {
+      throw new Error('RESEARCH_PACK_INVALID: missing or repeated source name.');
+    }
+    remaining.set(name, object);
+  }
+  for (const file of files) {
+    const name = path.basename(file);
+    const chunk = remaining.get(name);
+    if (!chunk) {
+      throw new Error(
+        `RESEARCH_SOURCE_MISMATCH: unknown or repeated --source ${JSON.stringify(name)}.`
+      );
+    }
+    const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
+    if (Buffer.compare(bytes, chunk.bytes) !== 0) {
+      throw new Error(
+        `RESEARCH_SOURCE_MISMATCH: bytes differ for ${JSON.stringify(name)}.`
+      );
+    }
+    if (chunk.meta.sha256 !== digest(bytes)) {
+      throw new Error(
+        `RESEARCH_PACK_INVALID: incorrect source digest for ${JSON.stringify(name)}.`
+      );
+    }
+    remaining.delete(name);
+  }
+  if (remaining.size) {
+    const missing = remaining.keys().next().value;
+    throw new Error(
+      `RESEARCH_SOURCE_MISMATCH: missing --source for ${JSON.stringify(missing)}.`
+    );
+  }
+}
+
 async function verifyResearch(flags) {
   if (!flags.image) {
     throw new Error(`RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`);
@@ -273,6 +316,8 @@ async function verifyResearch(flags) {
   if (Boolean(traces.length) !== Boolean(compositions.length) || (graphs.length && !traces.length)) {
     throw new Error('RESEARCH_PACK_INVALID: the citation, trace, and graph do not belong together.');
   }
+
+  if (flags.sources.length) verifySources(image, flags.sources);
 
   let members = [];
   let citedBytesSupplied = false;
@@ -390,6 +435,7 @@ async function verifyResearch(flags) {
     stateRoot: verification.stateRoot,
     sha256: digest(bytes),
     agent,
+    ...(flags.sources.length ? { sourceFilesChecked: flags.sources.length } : {}),
     compositionRoot,
     citedBytesSupplied,
     members,
@@ -414,12 +460,13 @@ async function verifyResearch(flags) {
       ? `${traceRoot}${traceStatuses.length ? ` ${traceStatuses.join(',')}` : ''}`
       : `${traceRoot ?? 'stored'} not re-checked`;
   const graphLine = !graphs.length ? 'none' : graphChecked ? 'checked' : 'present, cited bytes were not supplied';
+  const sourceLine = flags.sources.length ? `\nsource files     ${flags.sources.length} checked` : '';
   const digestNote =
     compositions.length === 1 && !citedBytesSupplied
       ? '\nCited bytes were not supplied.\n'
       : '\n';
   console.log(
-    `RESEARCH VERIFY\nstate root       ${summary.stateRoot}\nfile sha256      ${summary.sha256}\nagent            ${agent}\ncited            ${citedLines}\ntrace            ${traceLine}\ngraph            ${graphLine}\n${digestNote}A verified trace is an integrity check. It does not mean a claim is proven.\nSATISFIED means evidence requirements were met.`
+    `RESEARCH VERIFY\nstate root       ${summary.stateRoot}\nfile sha256      ${summary.sha256}\nagent            ${agent}${sourceLine}\ncited            ${citedLines}\ntrace            ${traceLine}\ngraph            ${graphLine}\n${digestNote}A verified trace is an integrity check. It does not mean a claim is proven.\nSATISFIED means evidence requirements were met.`
   );
 }
 
@@ -537,7 +584,7 @@ async function importFirst(candidates, check) {
 }
 
 function parseVerifyFlags(argv) {
-  const flags = { cited: [], help: false, json: false, requireMaterial: false, image: '' };
+  const flags = { cited: [], sources: [], help: false, json: false, requireMaterial: false, image: '' };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') {
@@ -552,12 +599,13 @@ function parseVerifyFlags(argv) {
       flags.requireMaterial = true;
       continue;
     }
-    if (arg === '--cited') {
+    if (arg === '--cited' || arg === '--source') {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) {
-        throw new Error('Missing value for --cited');
+        throw new Error(`Missing value for ${arg}`);
       }
-      flags.cited.push(value);
+      if (arg === '--source') flags.sources.push(value);
+      else flags.cited.push(value);
       index += 1;
       continue;
     }
