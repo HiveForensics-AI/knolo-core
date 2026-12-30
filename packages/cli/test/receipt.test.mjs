@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { minimumCover } from '../bin/receipt-select.mjs';
 import { runReceiptCli } from '../bin/receipt.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
@@ -620,7 +621,7 @@ test('config mismatch and a missing evidence principal write nothing', async () 
   }
 });
 
-test('verify and cite each read the lockfile cache once', async (t) => {
+test('verify, cite and select each read the lockfile cache once', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith();
@@ -684,6 +685,26 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
       }
       assert.deepEqual(reads, [1, 1]);
+      reader.mock.resetCalls();
+      const selection = await runReceiptCli(
+        [
+          'select',
+          'refund.receipt.json',
+          'refund.receipt.json',
+          '--pack',
+          ref,
+          '--span',
+          receipt.returned[0].objectId + ':0:7',
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      );
+      assert.equal(selection.pack.byteSha256, digest);
+      assert.deepEqual(selection.selected.map((file) => file.input), [1]);
+      assert.equal(selection.selected[0].redactedCaller, false);
+      assert.equal(
+        reader.mock.calls.filter((call) => call.arguments[0] === cached).length,
+        1
+      );
     } finally {
       reader.mock.restore();
       syncBuiltinESMExports();
@@ -1342,4 +1363,191 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('select finds a minimum handoff and verifies even unselected files', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(async () => {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  const bundle = await run([...exportArgs, '--redact']);
+  const { objectId } = bundle.receipt.returned[0];
+  const save = async (name, ranges, padding = '') => {
+    const copy = structuredClone(bundle);
+    copy.receipt.returned = ranges.map(([start, end]) => ({
+      objectId,
+      start,
+      end,
+    }));
+    const text = padding + JSON.stringify(copy);
+    await writeFile(path.join(cwd, name), text);
+    return text;
+  };
+
+  // Greedy picks the first four bytes, then needs both other files.
+  await save('a.json', [[0, 4]]);
+  const left = await save(
+    'b.json',
+    [
+      [0, 2],
+      [4, 5],
+    ],
+    '\uFEFF'
+  );
+  const right = await save('c.json', [
+    [2, 4],
+    [5, 6],
+  ]);
+  const args = ['select', 'a.json', 'b.json', 'c.json', '--pack', 'skills.v5'];
+  const spans = Array.from({ length: 6 }, (_, i) => [
+    '--span',
+    objectId + ':' + i + ':' + (i + 1),
+  ]).flat();
+  const cli = (...argv) =>
+    spawnSync(process.execPath, [cliPath, 'receipt', ...argv], {
+      cwd,
+      encoding: 'utf8',
+    });
+  const result = cli(...args, ...spans);
+  assert.equal(result.status, 0, result.stderr);
+  const plan = JSON.parse(result.stdout);
+  assert.equal(plan.totalBytes, Buffer.byteLength(left + right));
+  assert.deepEqual(plan.pack, bundle.pack);
+  assert.equal(plan.version, 'knolo-receipt-selection-v1');
+  assert.deepEqual(
+    plan.selected,
+    [left, right].map((raw, i) => ({
+      input: i + 2,
+      bytes: Buffer.byteLength(raw),
+      redactedCaller: true,
+      bundleSha256: 'sha256-' + sha256(raw),
+      covers: i ? [3, 4, 6] : [1, 2, 5],
+    }))
+  );
+  assert.doesNotMatch(result.stdout, /billing|box:reader|a\.json/);
+
+  // Never splice adjacent returned ranges or substitute an authorized hit.
+  await save('split.json', [
+    [0, 3],
+    [3, 6],
+  ]);
+  await assert.rejects(
+    run([
+      'select',
+      'split.json',
+      '--pack',
+      'skills.v5',
+      '--span',
+      objectId + ':2:4',
+    ]),
+    /span\(s\): 1/
+  );
+  await assert.rejects(
+    run([...args, '--span', objectId + ':6:7']),
+    /span\(s\): 1/
+  );
+
+  // The first input already covers this request. A broken second file still fails.
+  await save('bad.json', [[0, 1000]]);
+  const bad = cli(
+    'select',
+    'a.json',
+    'bad.json',
+    '--pack',
+    'skills.v5',
+    ...spans.slice(0, 2)
+  );
+  assert.notEqual(bad.status, 0);
+  assert.equal(bad.stdout, '');
+  assert.match(bad.stderr, /input 2: .*range/i);
+  await writeFile(path.join(cwd, 'other.v5'), imageWith('other billing').bytes);
+  await assert.rejects(
+    run(['select', 'a.json', '--pack', 'other.v5', ...spans]),
+    /digest mismatch/
+  );
+});
+
+test('select rejects malformed or unbounded requests before reading files', async () => {
+  const id = 'sha256-' + '0'.repeat(64);
+  const prefix = ['select', 'a.json', '--pack', 'skills.v5'];
+  for (const range of [
+    '-1:4',
+    '0:0',
+    '1:0',
+    '0:1.1',
+    '1:9007199254740992',
+    '0:8:9',
+    '0:2x',
+  ]) {
+    await assert.rejects(
+      runReceiptCli([...prefix, '--span', id + ':' + range]),
+      /Expected --span/
+    );
+  }
+  const args = [...prefix, '--span', id + ':0:1'];
+  await assert.rejects(
+    runReceiptCli([...args, '--pack', 'other']),
+    /only once/
+  );
+  await assert.rejects(runReceiptCli([...args, '--redact']), /Unknown/);
+  await assert.rejects(
+    runReceiptCli([...args, ...Array(64).fill('extra')]),
+    /64 bundles/
+  );
+  await assert.rejects(
+    runReceiptCli([
+      ...args,
+      ...Array(12)
+        .fill(['--span', id + ':1:2'])
+        .flat(),
+    ]),
+    /12 spans/
+  );
+});
+
+test('receipt selection matches exhaustive subsets, including byte and order ties', () => {
+  const brute = (files, count) => {
+    const answers = [];
+    for (let subset = 0; subset < 2 ** files.length; subset++) {
+      let covered = 0,
+        bytes = 0;
+      const indices = [];
+      files.forEach((file, i) => {
+        if (subset & (1 << i)) {
+          indices.push(i);
+          covered |= file.mask;
+          bytes += file.bytes;
+        }
+      });
+      if (covered === (1 << count) - 1) answers.push({ indices, bytes });
+    }
+    return answers.sort((a, b) => {
+      const diff = a.indices.length - b.indices.length || a.bytes - b.bytes;
+      if (diff) return diff;
+      for (let i = 0; i < a.indices.length; i++) {
+        if (a.indices[i] !== b.indices[i]) return a.indices[i] - b.indices[i];
+      }
+      return 0;
+    })[0];
+  };
+  let seed = 294;
+  const random = (n) => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) % n;
+  };
+  for (let trial = 0; trial < 1000; trial++) {
+    const count = 1 + random(6);
+    const files = Array.from({ length: 1 + random(8) }, () => ({
+      mask: random(2 ** count),
+      bytes: 1 + random(4),
+    }));
+    assert.deepEqual(minimumCover(files, count), brute(files, count));
+  }
+  assert.deepEqual(minimumCover(Array(64).fill({ mask: 4095, bytes: 5 }), 12), {
+    indices: [0],
+    bytes: 5,
+  });
 });

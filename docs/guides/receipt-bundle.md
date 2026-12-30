@@ -71,6 +71,35 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Select receipts for a handoff
+
+A reviewer needs two passages from a refund policy. Several searches returned
+the same passages. Which files should you attach? In a checkout built from
+this branch, supply the original object ID and half-open byte ranges from
+your citations. Replace the example ID with the one in your image.
+
+```sh
+id=sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+knolo receipt select a.json b.json both.json --pack ./skills.v5 \
+  --span "$id:0:18" --span "$id:40:58"
+```
+
+If only the third file covers both requests, `selected` contains one entry
+with `input: 3` and `covers: [1, 2]`. Both use one-based argument order.
+Match its `bundleSha256` against `knolo receipt cite` before attaching the
+original file. The command prints a JSON selection plan and writes no files.
+
+- Supply 1–64 bundles and 1–12 spans. Each nonempty range must fit within a
+  single `receipt.returned` entry for the same object. A search hit alone
+  does not count. Offsets count bytes from zero and exclude the end.
+- Every bundle must replay as an allowed query for the same principal on the
+  supplied image or local lockfile reference. An invalid input or uncovered
+  span exits nonzero with no partial selection.
+- The planner minimizes file count, then total file bytes, then input order.
+  It does not minimize disclosure. Review the selected files for query text,
+  caller information and unrelated results. The plan records byte coverage,
+  not support for a claim or proof of what a user actually saw.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
