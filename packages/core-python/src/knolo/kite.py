@@ -6,8 +6,10 @@ A passing replay means the certificate matches the declared rules and changes.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
+from .errors import InvalidKnowledgeImageError
 from .jsoncanon import Json, JsonError, parse_json, stringify
 from .v5 import _cbor_encode, _digest_domain
 
@@ -15,6 +17,25 @@ _KITE_WORLD_FORMAT = "knolo-kite-world-1"
 _KITE_RULES_FORMAT = "knolo-kite-rules-1"
 _KITE_COMPLETENESS_FORMAT = "knolo-kite-completeness-1"
 _KITE_CHANGE_KINDS = frozenset({"retract", "amend", "conflict"})
+_KITE_WORLD_LABELS = frozenset(
+    {
+        "SUPPORTED_CLOSED",
+        "SUPPORTED_OPEN_WORLD",
+        "REFUTED",
+        "CONFLICTED",
+        "UNDERDETERMINED",
+    }
+)
+_KITE_CERTIFICATE_VERDICTS = frozenset(
+    {
+        "WARRANTED_IN_SCOPE",
+        "REFUTED_IN_SCOPE",
+        "SUPPORTED_OPEN_WORLD",
+        "CONFLICTED",
+        "UNDERDETERMINED",
+    }
+)
+_MAX_U64 = (1 << 64) - 1
 
 
 @dataclass
@@ -115,18 +136,30 @@ class _World:
 
 
 def derive_kite_world(world_json: str) -> KiteDerivation:
-    world = _parse_world(parse_json(world_json))
+    if not isinstance(world_json, str):
+        raise ValueError("world_json must be a string")
+    try:
+        parsed = parse_json(world_json)
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds limit") from error
+    world = _parse_world(parsed)
     return _derive_world(world)
 
 
 def replay_kite_certificate(world_json: str, certificate_json: str) -> KiteVerification:
+    if not isinstance(world_json, str):
+        return KiteVerification(False, "KITE_CERTIFICATE_MISMATCH", "world_json must be a string")
+    if not isinstance(certificate_json, str):
+        return KiteVerification(
+            False, "KITE_CERTIFICATE_MISMATCH", "certificate_json must be a string"
+        )
     try:
         derived = derive_kite_world(world_json)
-    except (JsonError, ValueError) as error:
+    except (JsonError, ValueError, RecursionError, OverflowError, InvalidKnowledgeImageError) as error:
         return KiteVerification(False, "KITE_CERTIFICATE_MISMATCH", str(error))
     try:
         claimed = _parse_certificate(parse_json(certificate_json))
-    except (JsonError, ValueError) as error:
+    except (JsonError, ValueError, RecursionError, OverflowError) as error:
         return KiteVerification(False, "KITE_CERTIFICATE_MISMATCH", str(error))
     if derived.verdict == "BOUND_EXCEEDED" or derived.invariance_root is None:
         return KiteVerification(
@@ -148,7 +181,11 @@ def _derive_world(world: _World) -> KiteDerivation:
     met = [item.id for item in world.obligations if item.met]
     unmet = [item.id for item in world.obligations if not item.met]
     try:
-        count = _subset_count(len(world.changes), world.bounds.max_counterfactual_changes)
+        count = _subset_count(
+            len(world.changes),
+            world.bounds.max_counterfactual_changes,
+            max_value=min(world.bounds.max_variants, _MAX_U64),
+        )
     except ValueError:
         return _empty_bound(obligation_ids, source_partitions, negative_collections, met, unmet)
     if count > world.bounds.max_variants:
@@ -267,43 +304,63 @@ def _apply(obligations: list[_Obligation], changes: list[_Change]) -> set[str]:
 
 
 def _combinations(changes: list[_Change], size: int) -> list[list[_Change]]:
-    found: list[list[_Change]] = []
-    current: list[_Change] = []
-
-    def walk(start: int) -> None:
-        if len(current) == size:
-            found.append(list(current))
-            return
-        for index in range(start, len(changes)):
-            current.append(changes[index])
-            walk(index + 1)
-            current.pop()
-
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise ValueError("combination size must be a non-negative integer")
     if size == 0:
         return [[]]
-    walk(0)
-    return found
+    if size > len(changes):
+        return []
+    return [list(subset) for subset in itertools.combinations(changes, size)]
 
 
-def _subset_count(change_count: int, max_changes: int) -> int:
+def _subset_count(change_count: int, max_changes: int, *, max_value: int = _MAX_U64) -> int:
+    if (
+        isinstance(change_count, bool)
+        or not isinstance(change_count, int)
+        or change_count < 0
+        or isinstance(max_changes, bool)
+        or not isinstance(max_changes, int)
+        or max_changes < 0
+    ):
+        raise ValueError("subset counts must be non-negative integers")
+    if isinstance(max_value, bool) or not isinstance(max_value, int) or max_value < 0:
+        raise ValueError("max_value must be a non-negative integer")
+    cap = min(max_value, _MAX_U64)
     limit = min(max_changes, change_count)
     total = 0
     for size in range(limit + 1):
-        total += _binomial(change_count, size)
+        total += _binomial(change_count, size, max_value=cap - total)
+        if total > cap:
+            raise ValueError("variant count overflow")
     return total
 
 
-def _binomial(count: int, choose: int) -> int:
+def _binomial(count: int, choose: int, *, max_value: int = _MAX_U64) -> int:
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int)
+        or count < 0
+        or isinstance(choose, bool)
+        or not isinstance(choose, int)
+        or choose < 0
+    ):
+        raise ValueError("binomial arguments must be non-negative integers")
+    if isinstance(max_value, bool) or not isinstance(max_value, int) or max_value < 0:
+        raise ValueError("max_value must be a non-negative integer")
     if choose > count:
         return 0
+    cap = min(max_value, _MAX_U64)
+    k = min(choose, count - choose)
     result = 1
-    for index in range(1, choose + 1):
-        result *= count - choose + index
+    if result > cap:
+        raise ValueError("variant count overflow")
+    for index in range(1, k + 1):
+        result *= count - k + index
         if result % index:
             raise ValueError("variant count is not an integer")
         result //= index
-    if result > 2**64 - 1:
-        raise ValueError("variant count overflow")
+        if result > cap:
+            raise ValueError("variant count overflow")
     return result
 
 
@@ -530,19 +587,38 @@ def _parse_certificate(value: Json) -> KiteDerivation:
     verdict = _text(value, "verdict")
     if verdict == "BOUND_EXCEEDED":
         raise ValueError("An unfinished search is not a certificate.")
+    if verdict not in _KITE_CERTIFICATE_VERDICTS:
+        raise ValueError(f"unsupported certificate verdict: {verdict}")
+    base_world = _text(value, "baseWorld")
+    if base_world not in _KITE_WORLD_LABELS:
+        raise ValueError(f"unsupported certificate baseWorld: {base_world}")
+    agrees = _boolean(value, "agrees")
+    witness = _optional_string_array(_get(value, "witness"))
+    worlds_checked = _integer(value, "worldsChecked")
+    variants_checked = _integer(value, "variantsChecked")
+    counterfactual_changes = _integer(value, "counterfactualChanges")
+    invariance_root = _text(value, "invarianceRoot")
+    if not invariance_root:
+        raise ValueError("invarianceRoot must be non-empty")
+    if worlds_checked < 1 or worlds_checked != variants_checked:
+        raise ValueError("worldsChecked and variantsChecked must match and be >= 1")
+    if agrees and (witness is not None or counterfactual_changes != 0):
+        raise ValueError("agreeing certificate must have null witness and 0 counterfactualChanges")
+    if not agrees and (witness is None or counterfactual_changes != len(witness)):
+        raise ValueError("disagreeing certificate witness must match counterfactualChanges")
     return KiteDerivation(
         verdict,
-        _text(value, "baseWorld"),
+        base_world,
         _text(value, "question"),
         _optional_text(_get(value, "asOf")),
         _text(value, "stateRoot"),
         _optional_text(_get(value, "semanticRoot")),
-        _boolean(value, "agrees"),
-        _optional_string_array(_get(value, "witness")),
-        _integer(value, "worldsChecked"),
-        _integer(value, "variantsChecked"),
-        _integer(value, "counterfactualChanges"),
-        _text(value, "invarianceRoot"),
+        agrees,
+        witness,
+        worlds_checked,
+        variants_checked,
+        counterfactual_changes,
+        invariance_root,
         _string_array(_get(value, "negativeCollections")),
         _string_array(_get(value, "obligationIds")),
         _string_array(_get(value, "sourcePartitions")),
@@ -551,7 +627,64 @@ def _parse_certificate(value: Json) -> KiteDerivation:
     )
 
 
+def _require_non_bool_uint(value: int, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > _MAX_U64:
+        raise ValueError(f"{label} must be a non-negative integer")
+    return value
+
+
+def _require_str_list(values: object, label: str) -> list[str]:
+    if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+        raise ValueError(f"{label} must be a list of strings")
+    return values
+
+
 def certificate_json(derived: KiteDerivation) -> str:
+    if not isinstance(derived, KiteDerivation):
+        raise ValueError("derived must be a KiteDerivation")
+    if (
+        derived.verdict == "BOUND_EXCEEDED"
+        or derived.base_world is None
+        or derived.invariance_root is None
+    ):
+        raise ValueError("An unfinished search is not a certificate.")
+    if derived.verdict not in _KITE_CERTIFICATE_VERDICTS:
+        raise ValueError(f"unsupported certificate verdict: {derived.verdict}")
+    if derived.base_world not in _KITE_WORLD_LABELS:
+        raise ValueError(f"unsupported certificate baseWorld: {derived.base_world}")
+    if not isinstance(derived.invariance_root, str) or not derived.invariance_root:
+        raise ValueError("invariance_root must be a non-empty string")
+    if not isinstance(derived.question, str) or not isinstance(derived.state_root, str):
+        raise ValueError("question and state_root must be strings")
+    if derived.as_of is not None and not isinstance(derived.as_of, str):
+        raise ValueError("as_of must be a string or None")
+    if derived.semantic_root is not None and not isinstance(derived.semantic_root, str):
+        raise ValueError("semantic_root must be a string or None")
+    if not isinstance(derived.agrees, bool):
+        raise ValueError("agrees must be a boolean")
+    worlds_checked = _require_non_bool_uint(derived.worlds_checked, "worlds_checked")
+    variants_checked = _require_non_bool_uint(derived.variants_checked, "variants_checked")
+    counterfactual_changes = _require_non_bool_uint(
+        derived.counterfactual_changes, "counterfactual_changes"
+    )
+    if worlds_checked < 1 or worlds_checked != variants_checked:
+        raise ValueError("worlds_checked and variants_checked must match and be >= 1")
+    if derived.agrees:
+        if derived.witness is not None or counterfactual_changes != 0:
+            raise ValueError(
+                "agreeing certificate must have null witness and 0 counterfactualChanges"
+            )
+    else:
+        witness = _require_str_list(derived.witness, "witness")
+        if counterfactual_changes != len(witness):
+            raise ValueError(
+                "disagreeing certificate witness must match counterfactualChanges"
+            )
+    _require_str_list(derived.negative_collections, "negative_collections")
+    _require_str_list(derived.obligation_ids, "obligation_ids")
+    _require_str_list(derived.source_partitions, "source_partitions")
+    _require_str_list(derived.met, "met")
+    _require_str_list(derived.unmet, "unmet")
     return stringify(
         Json.object(
             [
@@ -598,9 +731,9 @@ def _expect_keys(value: Json, expected: list[str]) -> None:
     raw = value.as_object()
     if raw is None:
         raise ValueError("expected an object")
-    actual = ",".join(sorted(key for key, _ in raw))
-    wanted = ",".join(expected)
-    if actual != wanted:
+    actual_keys = sorted(key for key, _ in raw)
+    if actual_keys != expected:
+        wanted = ",".join(expected)
         raise ValueError(f"fields must be {wanted}")
 
 
@@ -621,15 +754,15 @@ def _text(value: Json, key: str) -> str:
 
 def _boolean(value: Json, key: str) -> bool:
     item = _get(value, key)
-    if item.kind != "bool":
+    if item.kind != "bool" or not isinstance(item.value, bool):
         raise ValueError(f"{key} must be a boolean")
-    return bool(item.value)
+    return item.value
 
 
 def _integer(value: Json, key: str) -> int:
     item = _get(value, key)
     number = item.as_int()
-    if number is None or number < 0:
+    if number is None or isinstance(number, bool) or number < 0 or number > _MAX_U64:
         raise ValueError(f"{key} must be unsigned")
     return number
 
