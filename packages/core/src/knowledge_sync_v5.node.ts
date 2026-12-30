@@ -1,6 +1,8 @@
 import {
   closeSync,
+  constants as fsConstants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readSync,
@@ -8,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { types } from 'node:util';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
   deserializeKnowledgeSyncReplayStateV1,
@@ -21,7 +24,7 @@ export type DurableKnowledgeSyncReplayStoreOptionsV1 = { maxEntries?: number };
 type ReplayStoreGuard = { closed: boolean };
 
 const MAX_REPLAY_STORE_BYTES = 16 * 1024 * 1024;
-const READ_CHUNK_BYTES = 8192;
+const READ_CHUNK_BYTES = 65536;
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -29,61 +32,100 @@ const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
 
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
-  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'buffer'
-)?.get;
 const WEAK_REF_DEREF =
   typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const ERROR_IS_ERROR =
-  typeof (Error as { isError?: unknown }).isError === 'function'
-    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
     : undefined;
 const WEAK_PROBE: object = {};
-const NOOP = (): void => {};
+const DOM_EXCEPTION_GETTER = (() => {
+  if (typeof DOMException !== 'function') return undefined;
+  try {
+    const stripped = Object.setPrototypeOf(new DOMException('probe'), null);
+    const plain = {};
+    const nullObj = Object.create(null);
+    for (const prop of ['name', 'message', 'code']) {
+      const desc = Object.getOwnPropertyDescriptor(
+        DOMException.prototype,
+        prop
+      );
+      if (typeof desc?.get !== 'function') continue;
+      let okStripped = false;
+      try {
+        REFLECT_APPLY(desc.get, stripped, []);
+        okStripped = true;
+      } catch {
+        /* try next */
+      }
+      if (!okStripped) continue;
+      let throwsPlain = false;
+      try {
+        REFLECT_APPLY(desc.get, plain, []);
+      } catch {
+        throwsPlain = true;
+      }
+      let throwsNull = false;
+      try {
+        REFLECT_APPLY(desc.get, nullObj, []);
+      } catch {
+        throwsNull = true;
+      }
+      if (throwsPlain && throwsNull) return desc.get;
+    }
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: ReadonlyArray<symbol> = (() => {
+  if (typeof DOMException !== 'function') return Object.freeze([]);
+  try {
+    return Object.freeze(
+      Object.getOwnPropertySymbols(new DOMException('probe')).filter(
+        (sym) => Symbol.keyFor(sym) === undefined
+      )
+    );
+  } catch {
+    return Object.freeze([]);
+  }
+})();
 
 function hasBuiltinBrand(value: object): boolean {
-  if (ERROR_IS_ERROR) {
-    try {
-      if (ERROR_IS_ERROR(value)) return true;
-    } catch {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isAsyncFunction(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isExternal(value) ||
+      types.isCryptoKey(value) ||
+      types.isKeyObject(value)
+    ) {
       return true;
     }
-  }
-  try {
     if (value instanceof Error) return true;
     if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
@@ -91,82 +133,6 @@ function hasBuiltinBrand(value: object): boolean {
     }
   } catch {
     return true;
-  }
-  try {
-    REFLECT_APPLY(DATE_GET_TIME, value, []);
-    return true;
-  } catch {
-    /* not Date */
-  }
-  try {
-    REFLECT_APPLY(MAP_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Map */
-  }
-  try {
-    REFLECT_APPLY(SET_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Set */
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakMap */
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakSet */
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    /* not Promise */
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REFLECT_APPLY(REGEXP_SOURCE, value, []);
-      return true;
-    } catch {
-      /* not RegExp */
-    }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not ArrayBuffer */
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not SharedArrayBuffer */
-    }
-  }
-  if (TYPED_ARRAY_TO_STRING_TAG) {
-    try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
-        return true;
-    } catch {
-      /* not TypedArray */
-    }
-  }
-  if (DATA_VIEW_BUFFER) {
-    try {
-      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-      return true;
-    } catch {
-      /* not DataView */
-    }
   }
   if (WEAK_REF_DEREF) {
     try {
@@ -184,18 +150,37 @@ function hasBuiltinBrand(value: object): boolean {
       /* not FinalizationRegistry */
     }
   }
-  for (const fn of [
-    STRING_VALUE_OF,
-    NUMBER_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
-  ]) {
+  if (URL_HREF) {
     try {
-      REFLECT_APPLY(fn, value, []);
+      REFLECT_APPLY(URL_HREF, value, []);
       return true;
     } catch {
-      /* not boxed primitive */
+      /* not URL */
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      /* not URLSearchParams */
+    }
+  }
+  for (let i = 0; i < DOM_EXCEPTION_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [DOM_EXCEPTION_BRAND_SYMBOLS[i]!])) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      /* not DOMException */
     }
   }
   return false;
@@ -224,6 +209,20 @@ function parseFilePath(filePath: unknown): string {
       'V5 durable sync replay store path must be a non-empty string without NUL bytes.'
     );
   }
+  if (
+    filePath.endsWith('/') ||
+    filePath.endsWith('\\') ||
+    filePath === '.' ||
+    filePath === '..' ||
+    filePath.endsWith('/.') ||
+    filePath.endsWith('\\.') ||
+    filePath.endsWith('/..') ||
+    filePath.endsWith('\\..')
+  ) {
+    throw new Error(
+      'V5 durable sync replay store path must name a file rather than a directory path.'
+    );
+  }
   return resolve(filePath);
 }
 
@@ -234,8 +233,15 @@ function parseMaxEntriesOption(options: unknown): number | undefined {
       'V5 durable sync replay store options must be a plain object.'
     );
   }
-  if (!REFLECT_APPLY(HAS_OWN, options, ['maxEntries'])) return undefined;
-  const rawMaxEntries = options.maxEntries;
+  let rawMaxEntries: unknown;
+  try {
+    if (!REFLECT_APPLY(HAS_OWN, options, ['maxEntries'])) return undefined;
+    rawMaxEntries = options.maxEntries;
+  } catch {
+    throw new Error(
+      'V5 durable sync replay store options must be a plain object.'
+    );
+  }
   if (rawMaxEntries === undefined) return undefined;
   if (
     typeof rawMaxEntries !== 'number' ||
@@ -271,26 +277,78 @@ function largerReplayCache(
   );
 }
 
-function readRegularFileBounded(filePath: string): Uint8Array {
-  const fd = openSync(filePath, 'r');
+function assertStorePathNotDirectoryOrSymlink(filePath: string): void {
+  let st: ReturnType<typeof lstatSync>;
   try {
-    const stat = fstatSync(fd);
+    st = lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (st.isDirectory()) {
+    throw new Error(
+      `V5 durable sync replay store path must name a file rather than a directory path: ${filePath}.`
+    );
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(
+      `V5 durable sync replay store path is not a regular file: ${filePath}.`
+    );
+  }
+}
+
+function readRegularFileBounded(filePath: string): Uint8Array {
+  const lstat = lstatSync(filePath, { bigint: true });
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(
+      `V5 durable sync replay store path is not a regular file: ${filePath}.`
+    );
+  }
+  const flags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  try {
+    fd = openSync(filePath, flags);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EISDIR') {
+      throw new Error(
+        `V5 durable sync replay store path is not a regular file: ${filePath}.`
+      );
+    }
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new Error(
         `V5 durable sync replay store path is not a regular file: ${filePath}.`
       );
     }
-    if (stat.size > MAX_REPLAY_STORE_BYTES) {
+    const sameDev =
+      lstat.dev === 0n || stat.dev === 0n || lstat.dev === stat.dev;
+    if (
+      !sameDev ||
+      (lstat.ino !== 0n && stat.ino !== 0n && lstat.ino !== stat.ino)
+    ) {
+      throw new Error(
+        `V5 durable sync replay store path changed during open: ${filePath}.`
+      );
+    }
+    if (stat.size > BigInt(MAX_REPLAY_STORE_BYTES)) {
       throw new Error(
         `V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`
       );
     }
-    const chunks: Buffer[] = [];
+    const chunks: Uint8Array[] = [];
     let total = 0;
+    const scratch = new Uint8Array(READ_CHUNK_BYTES);
     while (true) {
       const remaining = MAX_REPLAY_STORE_BYTES + 1 - total;
-      const scratch = Buffer.alloc(Math.min(remaining, READ_CHUNK_BYTES));
-      const bytesRead = readSync(fd, scratch, 0, scratch.length, null);
+      const toRead = Math.min(remaining, scratch.byteLength);
+      const bytesRead = readSync(fd, scratch, 0, toRead, null);
       if (bytesRead <= 0) break;
       total += bytesRead;
       if (total > MAX_REPLAY_STORE_BYTES) {
@@ -298,9 +356,17 @@ function readRegularFileBounded(filePath: string): Uint8Array {
           `V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`
         );
       }
-      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
     }
-    return new Uint8Array(Buffer.concat(chunks, total));
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } finally {
     closeSync(fd);
   }
@@ -323,6 +389,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
   ): DurableKnowledgeSyncReplayStoreV5 {
     const resolvedPath = parseFilePath(filePath);
     const maxEntries = parseMaxEntriesOption(options);
+    assertStorePathNotDirectoryOrSymlink(resolvedPath);
     const lockPath = acquireLock(resolvedPath);
     // The cache outlives close(). Once the lock is released another process may
     // own the file, so a closed store must refuse to persist replay state.
@@ -351,7 +418,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
       return new DurableKnowledgeSyncReplayStoreV5(resolvedPath, cache, guard);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        rmSync(lockPath, { force: true });
+        releaseLockQuietly(lockPath);
         throw error;
       }
       try {
@@ -366,7 +433,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
           guard
         );
       } catch (initialError) {
-        rmSync(lockPath, { force: true });
+        releaseLockQuietly(lockPath);
         throw initialError;
       }
     }
@@ -394,18 +461,29 @@ export class DurableKnowledgeSyncReplayStoreV5 {
 function acquireLock(filePath: string): string {
   const lockPath = `${filePath}.lock`;
   mkdirSync(dirname(filePath), { recursive: true });
-  let fd: number | null = null;
+  let created = false;
   try {
-    fd = openSync(lockPath, 'wx');
-    writeFileSync(fd, `${process.pid}\n`, 'utf8');
+    const fd = openSync(lockPath, 'wx');
+    created = true;
+    try {
+      writeFileSync(fd, `${process.pid}\n`, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(`V5 sync replay store is already locked: ${filePath}.`);
     }
-    rmSync(lockPath, { force: true });
+    if (created) releaseLockQuietly(lockPath);
     throw error;
-  } finally {
-    if (fd !== null) closeSync(fd);
   }
   return lockPath;
+}
+
+function releaseLockQuietly(lockPath: string): void {
+  try {
+    rmSync(lockPath, { force: true });
+  } catch {
+    // Preserve the original failure.
+  }
 }
