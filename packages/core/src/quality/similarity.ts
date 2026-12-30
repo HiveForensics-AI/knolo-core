@@ -24,7 +24,12 @@ function snapshotRealStringSet(value: unknown): Set<string> | null {
   return out;
 }
 
-export function ngramSet(s: string, n = 5): Set<string> {
+/** Visit overlapping windows without allocating a character array per window. */
+export function forEachNgram(
+  s: string,
+  n: number,
+  visit: (gram: string) => void
+): void {
   if (typeof s !== 'string') {
     throw new TypeError('n-gram input must be a string.');
   }
@@ -36,17 +41,26 @@ export function ngramSet(s: string, n = 5): Set<string> {
   ) {
     throw new RangeError('n-gram size must be a positive integer.');
   }
-  const t = normalize(s).trim();
+  const text = normalize(s).trim();
+  if (!text) return;
+
+  // Move both UTF-16 offsets by one Unicode code point at a time. For a
+  // short string the first window is the whole string, even when n is huge.
+  let end = 0;
+  for (let i = 0; i < n && end < text.length; i++) {
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+  }
+  visit(text.slice(0, end));
+  for (let start = 0; end < text.length;) {
+    start += text.codePointAt(start)! > 0xffff ? 2 : 1;
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+    visit(text.slice(start, end));
+  }
+}
+
+export function ngramSet(s: string, n = 5): Set<string> {
   const out = new Set<string>();
-  if (!t) return out;
-  const chars = Array.from(t);
-  if (chars.length < n) {
-    out.add(t);
-    return out;
-  }
-  for (let i = 0; i <= chars.length - n; i++) {
-    out.add(chars.slice(i, i + n).join(''));
-  }
+  forEachNgram(s, n, (gram) => out.add(gram));
   return out;
 }
 
