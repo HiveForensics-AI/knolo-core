@@ -278,6 +278,55 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_get rejects reversed offsets before refreshing installed images', async () => {
+  const { config, image, root } = await fixture();
+  const { service, graphs } = await createKnoloMcp(config);
+  let refreshes = 0;
+  const server = mcp.createKnoloMcpServer({
+    service,
+    graphs,
+    agentId: config.agentId,
+    maxHits: 4,
+    refresh: async () => {
+      refreshes++;
+    },
+  });
+  const client = new Client({ name: 'paging-test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(a), server.connect(b)]);
+    const get = (range) =>
+      call(client, 'knolo_get', {
+        imageId: 'support-policy',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        ...range,
+      });
+    for (const end of [3, 0]) {
+      const reversed = await get({ start: 8, end });
+      assert.equal(reversed.isError, true);
+      assert.equal(
+        textOf(reversed),
+        'QUERY_INVALID: Evidence byte range is invalid.'
+      );
+      assert.equal(refreshes, 0);
+    }
+    for (const range of [
+      { start: 0, end: 3 },
+      { start: null, end: 3 },
+      { start: 1, end: null },
+      {},
+    ]) {
+      const result = await get(range);
+      assert.notEqual(result.isError, true, textOf(result));
+    }
+    assert.equal(refreshes, 4);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
