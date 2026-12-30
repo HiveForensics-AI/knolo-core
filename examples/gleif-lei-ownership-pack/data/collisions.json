@@ -1,0 +1,936 @@
+{
+  "method": "char-3gram TF-IDF cosine (scipy sparse, CPU), jurisdiction blocking, threshold 0.90, exact-normalized duplicates excluded from near-duplicate pairs; GPU run attempted in collection environment but the instance GPU pool queued without starting, so these are the identical-method CPU numbers",
+  "entities": 361831,
+  "exact_collision_groups": 5384,
+  "entities_in_exact_collisions": 14173,
+  "cross_jurisdiction_exact_groups": 3063,
+  "near_duplicate_pairs_ge_0.90_within_jurisdiction": 35516,
+  "top_exact_groups": [
+    {
+      "normalized_name": "1",
+      "count": 130,
+      "jurisdictions": [
+        "AE-AZ",
+        "BG",
+        "CN",
+        "GB",
+        "GR",
+        "JP",
+        "KR",
+        "KY",
+        "LU",
+        "QA",
+        "TH"
+      ],
+      "leis": [
+        "213800ESZLCOS3BI7I84",
+        "213800FWWLECQADHEP35",
+        "213800G1NIL1AY1WZT35",
+        "213800HNCT3UVO38QT26",
+        "213800JZN15LQM3YOX46",
+        "213800XI9SHFE1HWS515",
+        "2549002DACDZ8VLJJJ52",
+        "2549006E8ZNZE2JIB431",
+        "2549007A3UHFAVL9C088",
+        "2549009OXI6XDWWTFU86",
+        "254900ABZO6K259QT504",
+        "254900DJTJ996YVYOR89"
+      ]
+    },
+    {
+      "normalized_name": "2",
+      "count": 67,
+      "jurisdictions": [
+        "AE-DU",
+        "BG",
+        "CN",
+        "GR",
+        "HK",
+        "IL",
+        "JP",
+        "KR",
+        "KY",
+        "LU",
+        "QA",
+        "RU",
+        "TH"
+      ],
+      "leis": [
+        "21380099V69PFFM1GQ48",
+        "213800W1QP1JS884SC89",
+        "253400AMAW3N9H41FW93",
+        "2549004OMCM4OPDU0S75",
+        "254900BPIGVNAOOV4J40",
+        "254900BSMO2W6FSOVS58",
+        "254900DYS3FGGUJXV360",
+        "254900HW1XDXQG3KJ223",
+        "254900KMIHC6LPYXNJ19",
+        "254900L1EYGQM27UOZ40",
+        "254900NV8Z2DMZD57E52",
+        "254900W7N2DPSZ2IXP14"
+      ]
+    },
+    {
+      "normalized_name": "A",
+      "count": 53,
+      "jurisdictions": ["JP", "KR", "LU", "RU", "TH", "TW"],
+      "leis": [
+        "2138004F7V4L179JUW73",
+        "213800ABHFP3YSRZY956",
+        "254900GPYHVZAEJEK431",
+        "254900OHGGPY0LD2RU75",
+        "254900W9AR97IZV7WJ04",
+        "254900WWSNKU62EHET32",
+        "254900Y4DYL9IN8XF802",
+        "35380002568CDJMNRS05",
+        "35380002789DELMOVZ83",
+        "3538000289CFGHINOR08",
+        "35380004679BCEFJNV56",
+        "3538000679CDGIQUWY24"
+      ]
+    },
+    {
+      "normalized_name": "GLOBAL EQUITY",
+      "count": 52,
+      "jurisdictions": ["CA", "GB", "GG", "HK", "IE", "LU", "US"],
+      "leis": [
+        "2138001W4IO3TXWVUU52",
+        "2138006DDM5NPXVKFK73",
+        "213800AQO4EZHXA6AL55",
+        "213800AR58ZBOHP6KF64",
+        "213800BTFWAF5J4WXY37",
+        "213800ICU45EIJ5NIQ08",
+        "213800V7F7EGS3W3XS08",
+        "2221003K2Y4TSKRJ1587",
+        "222100JQWKXS26HT2902",
+        "222100LIV1E5C7MXLY21",
+        "2549005U0Z70PQT4BT89",
+        "254900FHT3UIYHOKRK42"
+      ]
+    },
+    {
+      "normalized_name": "BALANCED",
+      "count": 43,
+      "jurisdictions": [
+        "BE",
+        "CH",
+        "GB",
+        "GG",
+        "HK",
+        "IE",
+        "LI",
+        "LU",
+        "NZ",
+        "US"
+      ],
+      "leis": [
+        "213800AYDR6FBO6OCF03",
+        "213800BB4EAV9WOTSP69",
+        "213800DKTWP4DIKE3I50",
+        "213800F2AFYHAMFOZT12",
+        "213800KQF4OU1VYVMJ08",
+        "213800Q686LH232RX723",
+        "213800QGJIW5JHE2KZ38",
+        "213800TWEY9J1ME7VZ60",
+        "213800WPUHBMWQ87T303",
+        "213800YGPGQNQ6ZD6O66",
+        "2549001HREI24VR8MD82",
+        "254900446UDOZARDTP90"
+      ]
+    },
+    {
+      "normalized_name": "ETF",
+      "count": 39,
+      "jurisdictions": ["HK", "JP", "TW"],
+      "leis": [
+        "2549001XD3XGX6BE7646",
+        "2549003QALDNS9HF4L77",
+        "2549006EQ3I5HB9XJ909",
+        "2549007YSYZVHEMYHP92",
+        "2549008D21QKLJR2HZ15",
+        "2549008FFC3IZF80I610",
+        "2549009EOJOA3KJZTX51",
+        "2549009QQ6CM0VU9DO10",
+        "2549009TLZWABBRK9H64",
+        "2549009USUGC32XPV709",
+        "254900AN9V1HIYGOND79",
+        "254900CLWAXOXZSO3144"
+      ]
+    },
+    {
+      "normalized_name": "GLOBAL BOND",
+      "count": 35,
+      "jurisdictions": ["CA", "CH", "GB", "HK", "IE", "LU", "US"],
+      "leis": [
+        "213800175VNZ17MFSL32",
+        "2138003JMNNQHPVAFG48",
+        "21380061CIFOLZEEUM20",
+        "213800N4AEAF9AGQIA23",
+        "213800Q5PSLJERKSAR49",
+        "213800YMLKXZE9BEI765",
+        "391200DQOS2PZMSKLT49",
+        "529900JCSCMERGX3XW06",
+        "5493002NCOTWYWWK8Y94",
+        "5493004FPJC35IONTV17",
+        "5493006D34BLBW3ZVM15",
+        "5493006ICPHR7YO7S238"
+      ]
+    },
+    {
+      "normalized_name": "EMERGING MARKETS EQUITY",
+      "count": 32,
+      "jurisdictions": ["AU", "GB", "IE", "LU", "US", "US-DE", "US-PA"],
+      "leis": [
+        "2138004JRVQYVYZH4S28",
+        "213800HPCIATVS1CHO08",
+        "213800KJFY9OXQH85B93",
+        "213800NSHA3F81FB1R07",
+        "213800YH75D42XPV7530",
+        "222100OVCPMJG309SC98",
+        "2549007LUQF4KZGGX077",
+        "5493000SONCNEWUFLH35",
+        "5493003FFGN2WVPZP594",
+        "5493009E5LW8GILXFU78",
+        "549300A5I1CMMCXTI756",
+        "549300BGB1D0MNTTI808"
+      ]
+    },
+    {
+      "normalized_name": "3",
+      "count": 30,
+      "jurisdictions": ["AE", "BG", "GR", "IL", "JP", "KR", "LU", "TW"],
+      "leis": [
+        "21380036QQBPBD197J24",
+        "2138006SDX6WL2V3O263",
+        "2138009DIZIBHMM4EX51",
+        "213800F955KUORJFE461",
+        "254900HYGG86P5TSGW06",
+        "254900LAS47JRDBNDT15",
+        "353800134AFLMPRWXY70",
+        "353800235BDIJLMNQZ56",
+        "3538004T76765X117O75",
+        "353800J4FVB1NL3H3M71",
+        "353800QT4065DX43LI78",
+        "353800ZO9SHPMJ2KPB23"
+      ]
+    },
+    {
+      "normalized_name": "GROWTH",
+      "count": 27,
+      "jurisdictions": [
+        "BE",
+        "CH",
+        "DE",
+        "HK",
+        "IE",
+        "LU",
+        "NZ",
+        "US",
+        "US-DE",
+        "US-MA"
+      ],
+      "leis": [
+        "2138004JYL8YAVQTM165",
+        "213800GV6DHSL8C64R80",
+        "213800O9H33IOY3PSI73",
+        "213800X4L91NWDB1Q407",
+        "213800ZFJWKNI71H3A18",
+        "222100RIE7QYKGBTFO06",
+        "2549000QUOD0FUV3N245",
+        "254900E085IHV1L3JH44",
+        "254900HI7TJI3APDZQ12",
+        "254900QJWJJ6U2IZCG61",
+        "39120034VW3V5PRO2L67",
+        "391200P7LOONNUGSGD70"
+      ]
+    },
+    {
+      "normalized_name": "HSBC",
+      "count": 25,
+      "jurisdictions": ["CH", "JP"],
+      "leis": [
+        "213800129DKQ17VO4351",
+        "21380018G6ZV57TVQU35",
+        "2138002H1G5WSJUU1O19",
+        "2138002J1R5WRHLZKJ59",
+        "2138003OGTPVOA5G3L22",
+        "21380086PTTIHUGZ9N91",
+        "2138008MVS76ER18RY02",
+        "2138009FQBWXIFYZFD46",
+        "2138009RVKR339LAKM73",
+        "213800BUQGEGSMZIA673",
+        "213800E51DG14AILPL41",
+        "213800LZE1AA3A2H3P26"
+      ]
+    },
+    {
+      "normalized_name": "5",
+      "count": 25,
+      "jurisdictions": ["BG", "CN", "FR", "JP", "KR", "LU", "TW"],
+      "leis": [
+        "2549001WVU3XMXMU0360",
+        "254900A7S0H3EPA8TA11",
+        "35380004BCEGMOQRUY75",
+        "3538004CPBA0N4SJB272",
+        "353800B6B9SM6EGVM591",
+        "353800EKAS5VQ9400F60",
+        "353800H3R6QY7J4W8X89",
+        "353800JWVBM9F9CTX408",
+        "353800NFROC8DI0RBA35",
+        "353800UIWNUID8ITMN32",
+        "353800WT1YVSNS08Z010",
+        "485100WLXK67EFDTDP26"
+      ]
+    },
+    {
+      "normalized_name": "ONE",
+      "count": 23,
+      "jurisdictions": ["JP", "LU", "US-WI"],
+      "leis": [
+        "213800PM97Z52BYY9A41",
+        "3538001289DLMQRUXY47",
+        "35380012ADEFGNPQRW14",
+        "3538001458AFGLOQWX95",
+        "35380014678DFOPRYZ05",
+        "3538001567ABOPQRUX24",
+        "35380025EFGHNPQVWY20",
+        "3538002UKZS4RZ01ML81",
+        "35380034AFJLMOPSTU86",
+        "35380038CGIKLPQVXY45",
+        "3538007N1O495D90NS55",
+        "353800BR4I2Z9BAB2B44"
+      ]
+    },
+    {
+      "normalized_name": "4",
+      "count": 23,
+      "jurisdictions": ["BG", "JP", "KR"],
+      "leis": [
+        "35380028ACDGINTUWX05",
+        "3538008TSC0MNPFWHA98",
+        "353800EAPQU89PICO943",
+        "353800TXSIPTXSTWU743",
+        "353800TZBZZBPI9AAD05",
+        "353800UVOOOHMHA7J441",
+        "353800Y4RYWMRCF18M91",
+        "353800YBPZCXLB58T018",
+        "529900C8LHHEEVN88Q06",
+        "529900F79ZSBRS94A812",
+        "529900MJJZUJXNXUXS18",
+        "529900T0J2AIQ0B96283"
+      ]
+    },
+    {
+      "normalized_name": "X ETF",
+      "count": 22,
+      "jurisdictions": ["JP"],
+      "leis": [
+        "3538002KS74D4DWKGW18",
+        "35380048DW6DK7SKJT94",
+        "3538004XH8VQUXW6KQ80",
+        "3538006WTY2VQ0YKFU03",
+        "3538007CCFQLDT27JI25",
+        "3538007ZP10QU6L2SD93",
+        "3538009T4CG26Z8PC128",
+        "353800AUNFRP5O1E1825",
+        "353800B9D4B5H44D8U22",
+        "353800C4AIW1B5TFEQ11",
+        "353800D1II3J3HKTIU87",
+        "353800DRWYJQWHP98P56"
+      ]
+    },
+    {
+      "normalized_name": "EMERGING MARKETS",
+      "count": 21,
+      "jurisdictions": ["BE", "CA", "GB", "LU", "US", "US-DE", "US-WA"],
+      "leis": [
+        "11ZE4X3FBRCZZXTBQC25",
+        "2138007RJIUL5PCJMZ30",
+        "529900JDK1HBU48ZS089",
+        "5493002DANCVJDN6B565",
+        "5493003VR84X2XD88O30",
+        "549300589EYDRWD71M87",
+        "5493005D79CNQBHX7M39",
+        "5493008D0FQ8ZFWY6Y04",
+        "5493009X33EO6XA0RT50",
+        "549300AIDBFR45UK7K91",
+        "549300BLVB8H8C5DUV35",
+        "549300C70JJXKF7WB955"
+      ]
+    },
+    {
+      "normalized_name": "RM",
+      "count": 21,
+      "jurisdictions": ["GB", "JP"],
+      "leis": [
+        "2138005RKUCIEKLXWM61",
+        "3538000PJFD2K69C7132",
+        "3538000QZI1YRTI3MQ09",
+        "3538000WDG1CDFYQZA27",
+        "35380019HLNRINEC1293",
+        "3538002P6CI5UXGEKD51",
+        "3538009Y5PSQH0448S20",
+        "353800C02YP3Q6GI5626",
+        "353800CTHVHINEHMOW73",
+        "353800DFCL4UM3L92H45",
+        "353800E0OV6EX3J6GS97",
+        "353800F89N8D8AS2JV08"
+      ]
+    },
+    {
+      "normalized_name": "GLOBAL OPPORTUNITIES",
+      "count": 21,
+      "jurisdictions": ["BE", "CY", "GB", "GR", "IE", "LU", "MT", "SG", "US"],
+      "leis": [
+        "213800AJ9JJFG6S48Q23",
+        "213800MR1DVI5NBHPZ77",
+        "213800Q3L7KXDN71UG36",
+        "213800TDZAE3GWGJMU42",
+        "2549001X5JAS03UO3588",
+        "25490067DSSCFEG9Z534",
+        "254900JRJ5XKRFALHD92",
+        "5299001RDC369G9JAE59",
+        "529900AVB6WVF8P1D744",
+        "529900VAFW6HOI37GR75",
+        "5493007WP47WYMBX4X89",
+        "54930091EFUL0YF7T548"
+      ]
+    },
+    {
+      "normalized_name": "GIM",
+      "count": 21,
+      "jurisdictions": ["JP"],
+      "leis": [
+        "353800018AEFKOPQSY27",
+        "353800039CELOPSTWZ05",
+        "353800045AFHIKPWXZ11",
+        "353800117AVJDIGK4U32",
+        "353800148DELNQRTUY16",
+        "35380015789AFIJNOT81",
+        "3538001589BCKOSXYZ65",
+        "3538002456ADIPRTVY05",
+        "3538002678ACDEGHSW88",
+        "353800269EFJLMOQRW36",
+        "353800278EJLOPQSUX34",
+        "353800389CFJKLSVWX67"
+      ]
+    },
+    {
+      "normalized_name": "GLOBAL BALANCED",
+      "count": 20,
+      "jurisdictions": ["CH", "GB", "GG", "GR", "HK", "LU", "SG"],
+      "leis": [
+        "2138004ORD3KJY8EJA85",
+        "213800NAL6U97ILKLY57",
+        "213800NHGG4SJ3N2NA03",
+        "213800QKW24UPXD16L03",
+        "222100MH3IX8SPM5SY75",
+        "254900JUXM7PHZJK2444",
+        "254900XVYX15K90Q7J93",
+        "506700DURC5W9Y06U867",
+        "529900FI76030TYEAU58",
+        "5493008DFNVBFH5WTV85",
+        "549300B7JXBFVUB7V212",
+        "549300KY2AVGOOYC5R90"
+      ]
+    },
+    {
+      "normalized_name": "I ETF",
+      "count": 20,
+      "jurisdictions": ["JP"],
+      "leis": [
+        "3538002Y6WYMAXEV5G68",
+        "3538003GRDKESC75OO28",
+        "35380040D5BC5CU34306",
+        "3538004ZIFL96P87N089",
+        "3538009W6RXDDKB43Y23",
+        "353800ARPDIDMVGF2M85",
+        "353800H8RRA8LL4HL963",
+        "353800I1TUUN925R3P51",
+        "353800JC117835Q80D32",
+        "353800M4C831C02OMQ22",
+        "353800M4V0UXKYAGJP07",
+        "353800N2M1XUKL22UU54"
+      ]
+    },
+    {
+      "normalized_name": "I 10 ETF MSCI",
+      "count": 20,
+      "jurisdictions": ["JP"],
+      "leis": [
+        "5299000E2K6RYUGXST32",
+        "5299005KO8N9N86TPB26",
+        "52990068DAD1MLWVT853",
+        "5299009DPDR21E90YK94",
+        "5299009S2KKJ56GD7392",
+        "529900CGABTJDAIZI965",
+        "529900CRQQ8R15RZWX90",
+        "529900CZO0XM6GOX5X31",
+        "529900F24MEGJBE4VU93",
+        "529900G2ZKGWZGTCSV65",
+        "529900JOK68JM0U5MJ15",
+        "529900NTQUV4YT8YC030"
+      ]
+    },
+    {
+      "normalized_name": "INTERNATIONAL EQUITY",
+      "count": 19,
+      "jurisdictions": ["HK", "IE", "LU", "US", "US-DE", "US-PA"],
+      "leis": [
+        "1M74GDLH06HJWJRYBR07",
+        "213800FULJBZ3QONF269",
+        "213800L85NXDQTEVH322",
+        "254900LD6H2KBQVZSE78",
+        "3488R58IAXE6NSDJFI52",
+        "549300718PYWGXM4ZL83",
+        "549300BLW65KTME42R36",
+        "549300E5CPUV7NCRNG27",
+        "549300HQDSHRST0MSK31",
+        "549300O1DA1JNC6UVF17",
+        "549300OHXU0I3Q02SK75",
+        "549300QWRG406SQLU004"
+      ]
+    },
+    {
+      "normalized_name": "GLOBAL",
+      "count": 19,
+      "jurisdictions": ["CH", "GR", "IE", "LI", "LU", "RO", "US-ME"],
+      "leis": [
+        "213800HDDECQ9EN14E69",
+        "213800OZS11O2TAXNR35",
+        "222100F8KPS8C8XFMK49",
+        "2549009HS3RKT9LOIY65",
+        "254900CZXOAAPGY67U11",
+        "254900U56ILB16HA2G17",
+        "39120026PVFJ9E4TIV53",
+        "5299000MSTDKGPO2XE11",
+        "5299007SLOULNMEALE13",
+        "5299008QPGDOA3OQ0J46",
+        "529900EC7NGFJ9JV9W07",
+        "529900G9IOELJX0LYF34"
+      ]
+    },
+    {
+      "normalized_name": "DYNAMIC",
+      "count": 19,
+      "jurisdictions": ["BE", "LU", "MT"],
+      "leis": [
+        "213800OD9VZTPOV66K97",
+        "213800SY3HQ7XJZUZ878",
+        "22210013G81FEI594751",
+        "222100OML913DS6CCD52",
+        "222100ZSV1GK5KNBN832",
+        "5299000MC0LQLP3FY984",
+        "5299001TH1B7PY0XZV24",
+        "5299004C6KGWA49RZD95",
+        "529900XC137K8SFZ0G19",
+        "549300A0OC4DJOXECH35",
+        "549300AZ897RVVOGIL41",
+        "549300C151JFAUDEGY55"
+      ]
+    }
+  ],
+  "near_duplicate_examples": [
+    {
+      "a": "213800OG8OBVB9IDFC27",
+      "b": "549300ZW2TZLPQ5JVV50",
+      "juris": "BE",
+      "score": 1.0,
+      "name_a": "EQUITIES EMERGING MARKETS",
+      "name_b": "Emerging Markets Equities"
+    },
+    {
+      "a": "5493000MM5Z0E5RUA476",
+      "b": "549300ZW2TZLPQ5JVV50",
+      "juris": "BE",
+      "score": 1.0,
+      "name_a": "EQUITIES EMERGING MARKETS",
+      "name_b": "Emerging Markets Equities"
+    },
+    {
+      "a": "21380048T5UJCDPPEC35",
+      "b": "549300B92IJ01HFW9N52",
+      "juris": "LU",
+      "score": 1.0,
+      "name_a": "EUROPE EMERGING EQUITY",
+      "name_b": "EMERGING EUROPE EQUITY FUND"
+    },
+    {
+      "a": "254900NWHME7ZH6O7X38",
+      "b": "5299008A31BDNDLQ6047",
+      "juris": "LU",
+      "score": 1.0,
+      "name_a": "Emerging Markets Equity Ex China Fund",
+      "name_b": "Equity Emerging Markets Ex-China"
+    },
+    {
+      "a": "54930037VPOIQ6TGL474",
+      "b": "549300OAGUVK0DSC8R48",
+      "juris": "IE",
+      "score": 0.996,
+      "name_a": "BlackRock Liability Solutions Funds III £ Tailored Fund XXXIII",
+      "name_b": "BlackRock Liability Solutions Funds III £ Tailored Fund XXXII"
+    },
+    {
+      "a": "5493006YXGLYXCXC1235",
+      "b": "549300K64G12P931O963",
+      "juris": "IE",
+      "score": 0.9958,
+      "name_a": "BlackRock Liability Solutions Funds III £ Tailored Fund XXII",
+      "name_b": "BlackRock Liability Solutions Funds III £ Tailored Fund XXIII"
+    },
+    {
+      "a": "222100ND71URRH3Q3D80",
+      "b": "391200ZVQ0OQYLCJUK28",
+      "juris": "LU",
+      "score": 0.9954,
+      "name_a": "CHEYNE EUROPEAN STRATEGIC VALUE CREDIT RAIF - Cheyne European Strategic Value Credit Fund II",
+      "name_b": "Cheyne European Strategic Value Credit RAIF - Cheyne European Strategic Value Credit Fund III"
+    },
+    {
+      "a": "391200G0EYOJFSJF7571",
+      "b": "391200UODT7LBM3WHT84",
+      "juris": "DE",
+      "score": 0.9951,
+      "name_a": "IMMAC Irland Sozialimmobilien II Renditefonds GmbH & Co. geschlossene Investmentkommanditgesellschaft",
+      "name_b": "IMMAC Irland Sozialimmobilien III Renditefonds GmbH & Co. geschlossene Investmentkommanditgesellschaft"
+    },
+    {
+      "a": "259400RJSRHNMS4AOG59",
+      "b": "259400Z0717C2SHF9L73",
+      "juris": "PL",
+      "score": 0.9951,
+      "name_a": "LC ASSET III NIESTANDARYZOWANY FUNDUSZ INWESTYCYJNY ZAMKNIĘTY WIERZYTELNOŚCI",
+      "name_b": "LC ASSET II NIESTANDARYZOWANY FUNDUSZ INWESTYCYJNY ZAMKNIĘTY WIERZYTELNOŚCI"
+    },
+    {
+      "a": "5493002XG2QU21BBCU87",
+      "b": "549300DFGOTK0DOUI770",
+      "juris": "IE",
+      "score": 0.995,
+      "name_a": "Liability Solutions Funds III € Tailored Fund LXVIII",
+      "name_b": "Liability Solutions Funds III £ Tailored Fund LXVII"
+    },
+    {
+      "a": "549300PNTY8TR61E3016",
+      "b": "549300QQA127W2QAHS77",
+      "juris": "IE",
+      "score": 0.995,
+      "name_a": "Liability Solutions Funds III £ Tailored Fund LXXIII",
+      "name_b": "Liability Solutions Funds III £ Tailored Fund LXXII"
+    },
+    {
+      "a": "259400G1ISUAOTDAWN19",
+      "b": "259400P0DW9ETC8DY964",
+      "juris": "PL",
+      "score": 0.995,
+      "name_a": "HOIST II NIESTANDARYZOWANY FUNDUSZ INWESTYCYJNY ZAMKNIĘTY WIERZYTELNOŚCI",
+      "name_b": "HOIST III NIESTANDARYZOWANY FUNDUSZ INWESTYCYJNY ZAMKNIĘTY WIERZYTELNOŚCI"
+    },
+    {
+      "a": "549300E60Y0VCYV9G456",
+      "b": "549300GCYGR6U6IF0D15",
+      "juris": "IE",
+      "score": 0.9948,
+      "name_a": "Liability Solutions Funds III £ Tailored Fund LXII",
+      "name_b": "Liability Solutions Funds III £ Tailored Fund LXIII"
+    },
+    {
+      "a": "529900LCORJ4E7O23635",
+      "b": "529900TH8RMPMBJA1B59",
+      "juris": "PL",
+      "score": 0.9948,
+      "name_a": "TEC1 SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ MOGILNO III SPÓŁKA KOMANDYTOWA",
+      "name_b": "TEC1 SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ MOGILNO II SPÓŁKA KOMANDYTOWA"
+    },
+    {
+      "a": "747800908E3KH7PE8J57",
+      "b": "747800R04F4P4193YM85",
+      "juris": "HR",
+      "score": 0.9947,
+      "name_a": "Eurizon HR Target 2027 II fond, otvoreni investicijski fond s javnom ponudom",
+      "name_b": "Eurizon HR Target 2027 III fond, otvoreni investicijski fond s javnom ponudom"
+    },
+    {
+      "a": "213800H9QO15HEZNPT29",
+      "b": "213800NOWO3YWMYVP572",
+      "juris": "BR",
+      "score": 0.9945,
+      "name_a": "HSBC FUNDO DE INVESTIMENTO EM COTAS DE FUNDOS DE INVESTIMENTO RENDA FIXA PREVIDENCIÁRIO III",
+      "name_b": "HSBC FUNDO DE INVESTIMENTO EM COTAS DE FUNDOS DE INVESTIMENTO RENDA FIXA PREVIDENCIÁRIO II"
+    },
+    {
+      "a": "52990025MEPKI75D2V12",
+      "b": "5299003OMY3WCHKY6262",
+      "juris": "LU",
+      "score": 0.9943,
+      "name_a": "Berenberg Alternative Assets Fund II S.A., SICAV-RAIF - Berenberg Green Energy Junior Debt Fund II",
+      "name_b": "BERENBERG ALTERNATIVE ASSETS FUND II S.A., SICAV-RAIF - Berenberg Green Energy Junior Debt Fund III"
+    },
+    {
+      "a": "549300O8KRK1NI129K58",
+      "b": "549300R7VMFESX217H56",
+      "juris": "IE",
+      "score": 0.9942,
+      "name_a": "Liability Solutions Funds III £ Tailored Fund LIII",
+      "name_b": "Liability Solutions Funds III £ Tailored Fund LII"
+    },
+    {
+      "a": "5299003XB6QZF20GUI02",
+      "b": "529900H40FXU7RNKBN81",
+      "juris": "LU",
+      "score": 0.994,
+      "name_a": "HanseMerkur Grundvermögen S.C.Sp., SICAV-RAIF - HMG Finanzierungsfonds II",
+      "name_b": "HanseMerkur Grundvermögen S.C.Sp., SICAV-RAIF - HMG Finanzierungsfonds III"
+    },
+    {
+      "a": "315700AHNK7UZVC57A87",
+      "b": "315700TBL8FDVSBLS560",
+      "juris": "CZ",
+      "score": 0.9939,
+      "name_a": "Private Equity Fund II, uzavřený podílový fond, Raiffeisen investiční společnost a.s.",
+      "name_b": "Private Equity Fund III, uzavřený podílový fond, Raiffeisen investiční společnost a.s."
+    },
+    {
+      "a": "95980020140005213054",
+      "b": "95980020140005213151",
+      "juris": "ES",
+      "score": 0.9938,
+      "name_a": "AYT GENOVA HIPOTECARIO VIII, FONDO DE TITULIZACION HIPOTECARIA",
+      "name_b": "AYT GENOVA HIPOTECARIO VII, FONDO DE TITULIZACION HIPOTECARIA"
+    },
+    {
+      "a": "391200DCW1SZ1KQY2B61",
+      "b": "391200S1NY3KXWD04970",
+      "juris": "DE",
+      "score": 0.9936,
+      "name_a": "LEA Mittelstandspartner II-A GmbH & Co. geschlossene Investmentkommanditgesellschaft",
+      "name_b": "LEA Mittelstandspartner III-A GmbH & Co. geschlossene Investmentkommanditgesellschaft"
+    },
+    {
+      "a": "233000OOUJ44L48FA402",
+      "b": "984500046DAJF55ACF64",
+      "juris": "HU",
+      "score": 0.9934,
+      "name_a": "New Palace II. Ingatlanfejlesztő Ingatlanbefektetési Alap",
+      "name_b": "New Palace III. Ingatlanfejlesztő Ingatlanbefektetési Alap"
+    },
+    {
+      "a": "529900137XV44NLBF474",
+      "b": "529900XX8HOUZ7Z9C052",
+      "juris": "LU",
+      "score": 0.9932,
+      "name_a": "Pension Alternative Markets SCS SICAV FIS - Pension Alternative Markets VIII",
+      "name_b": "Pension Alternative Markets SCS SICAV-FIS - Pension Alternative Markets VII"
+    },
+    {
+      "a": "2138008ZL25E94KO8H37",
+      "b": "213800KOUCISOB2EVU93",
+      "juris": "BR",
+      "score": 0.9931,
+      "name_a": "HSBC FUNDO DE INVESTIMENTO MULTIMERCADO PREVIDENCIÁRIO FUTURE COMPOSTO III",
+      "name_b": "HSBC FUNDO DE INVESTIMENTO MULTIMERCADO PREVIDENCIÁRIO FUTURE COMPOSTO II"
+    },
+    {
+      "a": "391200BIQ841QHJUAR95",
+      "b": "391200EWQWRY0OY3TP15",
+      "juris": "DE",
+      "score": 0.993,
+      "name_a": "PNE WIND Park Kührstedt-Alfstedt GmbH & Co. KG",
+      "name_b": "PNE WIND Park Kührstedt-Alfstedt A GmbH & Co. KG"
+    },
+    {
+      "a": "254900080XFU75GM6O97",
+      "b": "254900XQKEZQQLTSD323",
+      "juris": "SG",
+      "score": 0.993,
+      "name_a": "BSREP III India Ballet II Pte. Ltd.",
+      "name_b": "BSREP III India Ballet III Pte. Ltd."
+    },
+    {
+      "a": "2549008SX2HFOG8MY011",
+      "b": "254900AQX3QBYM7EQ645",
+      "juris": "IE",
+      "score": 0.9928,
+      "name_a": "SMART GLOBAL DEFENCE CALLABLE AFTER 5 YEARS ZERO COUPON FINECO AM FUND II",
+      "name_b": "SMART GLOBAL DEFENCE CALLABLE AFTER 5 YEARS ZERO COUPON FINECO AM FUND III"
+    },
+    {
+      "a": "52990051PZ1GZDP3VC18",
+      "b": "529900HPYPISD22UNT54",
+      "juris": "DE",
+      "score": 0.9926,
+      "name_a": "German Opportunities III GmbH & Co. Geschlossene Investmentkommanditgesellschaft KG",
+      "name_b": "German Opportunities II GmbH & Co. Geschlossene Investmentkommanditgesellschaft KG"
+    },
+    {
+      "a": "529900AWLEKTCXLF9D72",
+      "b": "529900YPQZ0YBWSAEU21",
+      "juris": "AT",
+      "score": 0.9926,
+      "name_a": "Generali Zukunftsvorsorgefonds 5-2013/III LC",
+      "name_b": "Generali Zukunftsvorsorgefonds 5-2013/II LC"
+    },
+    {
+      "a": "259400B2UGJU5FDXQ976",
+      "b": "259400R3XXQE2AE7NM70",
+      "juris": "PL",
+      "score": 0.9926,
+      "name_a": "MLP PRUSZKÓW III SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+      "name_b": "MLP PRUSZKÓW II SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ"
+    },
+    {
+      "a": "5493008F4Y83SE1HBJ30",
+      "b": "549300TM14SHOFOOTD67",
+      "juris": "US-MA",
+      "score": 0.9926,
+      "name_a": "Wellington Trust Company, NA CIF Defined Benefit - Asset Allocation Solution III Portfolio",
+      "name_b": "Wellington Trust Company, NA CIF Defined Benefit - Asset Allocation Solution II Portfolio"
+    },
+    {
+      "a": "5299003MJUGROWQH1368",
+      "b": "529900UHVVCUE2ZPUF83",
+      "juris": "LU",
+      "score": 0.9926,
+      "name_a": "BVT LUX Invest S.C.S. SICAV-RAIF - BVT RESIDENTIAL USA II",
+      "name_b": "BVT LUX Invest S.C.S. SICAV-RAIF - BVT RESIDENTIAL USA III"
+    },
+    {
+      "a": "52990001DJ0LDLCTBW22",
+      "b": "5299001EZDJZ14FLK684",
+      "juris": "AT",
+      "score": 0.9922,
+      "name_a": "Generali-Zukunftsvorsorgefonds 15-2013/III",
+      "name_b": "Generali-Zukunftsvorsorgefonds 15-2013/II"
+    },
+    {
+      "a": "391200O6AMXDTT64B251",
+      "b": "391200XEEAZWYL6PI360",
+      "juris": "KY",
+      "score": 0.9922,
+      "name_a": "NZAM Global Investment Trust - NZAM S&P 500 Carbon Efficient Ⅶ",
+      "name_b": "NZAM Global Investment Trust - NZAM S&P 500 Carbon Efficient Ⅷ"
+    },
+    {
+      "a": "5299002MGKMKW5P94Y81",
+      "b": "529900CP17FTJS3HUL10",
+      "juris": "LI",
+      "score": 0.9921,
+      "name_a": "Signina Capital Funds AGmvK in Liquidation - SC Water Infrastructure III",
+      "name_b": "Signina Capital Funds AGmvK in Liquidation - SC Water Infrastructure II"
+    },
+    {
+      "a": "9598003EGB8JEQA9FJ82",
+      "b": "959800V2Q1BKSANHW270",
+      "juris": "ES",
+      "score": 0.9921,
+      "name_a": "ALTAMAR BUYOUT GLOBAL III, FCR DE REGIMEN COMUN (EN LIQUIDACION)",
+      "name_b": "ALTAMAR BUYOUT GLOBAL II, FCR DE REGIMEN COMUN (EN LIQUIDACION)"
+    },
+    {
+      "a": "52990017HTK3B6DIHW48",
+      "b": "875500W232YUN09U7U24",
+      "juris": "HU",
+      "score": 0.9919,
+      "name_a": "Gladiátor VII. Ingatlanfejlesztő Befektetési Alap",
+      "name_b": "Gladiátor VIII. Ingatlanfejlesztő Befektetési Alap"
+    },
+    {
+      "a": "19L88TW7NPMPF1B9ST92",
+      "b": "549300TZSMKEDU4SUV86",
+      "juris": "US-CT",
+      "score": 0.9919,
+      "name_a": "Voya Retirement Insurance and Annuity Company Separate Account for Quality Fund II",
+      "name_b": "Voya Retirement Insurance and Annuity Company Separate Account for Quality Fund III"
+    },
+    {
+      "a": "25490045OYA6UPDFTG81",
+      "b": "2549009LT20K1BCWUZ12",
+      "juris": "IE",
+      "score": 0.9918,
+      "name_a": "SMART GLOBAL DEFENCE CALLABLE AFTER 7 YEARS PLUS FINECO AM FUND II",
+      "name_b": "Smart Global Defence Callable After 7 Years Plus Fineco AM Fund III"
+    },
+    {
+      "a": "8755003ZYWGTE9M7CK11",
+      "b": "8755006QY5A6MKPQKV15",
+      "juris": "HU",
+      "score": 0.9918,
+      "name_a": "LIVING XIII. Ingatlanfejlesztő Befektetési Alap",
+      "name_b": "LIVING XII. Ingatlanfejlesztő Befektetési Alap"
+    },
+    {
+      "a": "5299006XLRZEJ7R56V82",
+      "b": "529900NKK5NEJQWJT934",
+      "juris": "LU",
+      "score": 0.9918,
+      "name_a": "NAEV Alternative Investments SCS SICAV-RAIF - NAEV Private Debt",
+      "name_b": "NAEV Alternative Investments SCS SICAV-RAIF - NAEV Private Debt S"
+    },
+    {
+      "a": "5493008UCOEFOZT9TJ77",
+      "b": "549300SB1BESVRXF7C83",
+      "juris": "US",
+      "score": 0.9917,
+      "name_a": "DAVIDSON KEMPNER LONG-TERM DISTRESSED OPPORTUNITIES FUND III LP",
+      "name_b": "DAVIDSON KEMPNER LONG-TERM DISTRESSED OPPORTUNITIES FUND II LP"
+    },
+    {
+      "a": "254900GE4EABB9GQSV90",
+      "b": "254900VRYDOV1C57MA79",
+      "juris": "IE",
+      "score": 0.9916,
+      "name_a": "SMART GLOBAL DEFENCE CALLABLE AFTER 3 YEARS PLUS FINECO AM FUND III",
+      "name_b": "SMART GLOBAL DEFENCE CALLABLE AFTER 3 YEARS PLUS FINECO AM FUND II"
+    },
+    {
+      "a": "549300L8ZDRJQLME2254",
+      "b": "636700TMQNE5KV936G74",
+      "juris": "IS",
+      "score": 0.9916,
+      "name_a": "Landsbréf – Veðskuldabréfasjóður II hs.",
+      "name_b": "Landsbréf - Veðskuldabréfasjóður III hs."
+    },
+    {
+      "a": "254900LSY82THKM50G59",
+      "b": "254900N1Y7W5FK2R5R75",
+      "juris": "US-DE",
+      "score": 0.9915,
+      "name_a": "GCM Grosvenor Customized Infrastructure Strategies III, L.P.",
+      "name_b": "GCM Grosvenor Customized Infrastructure Strategies II, L.P."
+    },
+    {
+      "a": "213800WSGS2OIEQOOR06",
+      "b": "213800YW37JQ6NPL2L25",
+      "juris": "KY",
+      "score": 0.9914,
+      "name_a": "SINOIF GLOBAL PIONEER SEGREGATED PORTFOLIO COMPANY - SINOIF GLOBAL FX PIONEER I SEGREGATED PORTFOLIO",
+      "name_b": "SINOIF GLOBAL PIONEER SEGREGATED PORTFOLIO COMPANY - SINOIF GLOBAL FX PIONEER II SEGREGATED PORTFOLIO"
+    },
+    {
+      "a": "87550039XOJ73SRHPA63",
+      "b": "875500NS0URJSW1JE037",
+      "juris": "HU",
+      "score": 0.9914,
+      "name_a": "LIVING VIII. Ingatlanfejlesztő Befektetési Alap",
+      "name_b": "LIVING VII. Ingatlanfejlesztő Befektetési Alap"
+    },
+    {
+      "a": "254900HF5JJF1R2YDD56",
+      "b": "254900UGSD1MTFXINW11",
+      "juris": "IE",
+      "score": 0.9913,
+      "name_a": "SMART GLOBAL DEFENCE CALLABLE AFTER 3 YEARS FINECO AM FUND VIII",
+      "name_b": "SMART GLOBAL DEFENCE CALLABLE AFTER 3 YEARS FINECO AM FUND VII"
+    },
+    {
+      "a": "52990011NWZXU3EMWM14",
+      "b": "529900JAXMUZV4UB8F33",
+      "juris": "LU",
+      "score": 0.9913,
+      "name_a": "LIQID SCS SICAV-RAIF - LIQID Venture III",
+      "name_b": "LIQID SCS SICAV-RAIF – LIQID Venture II"
+    }
+  ],
+  "elapsed_seconds": 122.3
+}
