@@ -1,10 +1,18 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
+import { BoxError } from './errors.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -514,14 +522,30 @@ async function readPins(output: string): Promise<BoxPins> {
         ''
       )
     ) as BoxPins;
-    if (!parsed || parsed.version !== 1 || !parsed.scopes) {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      isArraySafe(parsed) ||
+      !hasOwnSafe(parsed, 'version') ||
+      parsed.version !== 1 ||
+      !hasOwnSafe(parsed, 'scopes') ||
+      !parsed.scopes ||
+      typeof parsed.scopes !== 'object' ||
+      isArraySafe(parsed.scopes)
+    ) {
       return { version: 1, scopes: {}, skipped: [] };
     }
-    const emptyDigests = checkedEmptyDigests(parsed.emptyDigests);
+    const scopes = checkedPinnedScopes(parsed.scopes);
+    const emptyDigests = checkedEmptyDigests(
+      hasOwnSafe(parsed, 'emptyDigests') ? parsed.emptyDigests : undefined
+    );
+    const rawSkipped = hasOwnSafe(parsed, 'skipped')
+      ? parsed.skipped
+      : undefined;
     return {
       version: 1,
-      scopes: parsed.scopes,
-      skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [],
+      scopes,
+      skipped: isArraySafe(rawSkipped) ? rawSkipped : [],
       ...(Object.keys(emptyDigests).length > 0 ? { emptyDigests } : {}),
     };
   } catch {
@@ -529,12 +553,60 @@ async function readPins(output: string): Promise<BoxPins> {
   }
 }
 
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasOwnSafe(value: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
+function checkedPinnedScopes(
+  value: BoxPins['scopes']
+): Partial<Record<BoxScopeName, BoxPin>> {
+  const scopes: Partial<Record<BoxScopeName, BoxPin>> = {};
+  for (const name of SCOPE_NAMES) {
+    if (!hasOwnSafe(value, name)) continue;
+    const raw = value[name] as unknown;
+    if (!raw || typeof raw !== 'object' || isArraySafe(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    if (
+      !hasOwnSafe(record, 'sha256') ||
+      !hasOwnSafe(record, 'stateRoot') ||
+      !hasOwnSafe(record, 'builtAt') ||
+      !hasOwnSafe(record, 'sourceDigest') ||
+      typeof record.sha256 !== 'string' ||
+      typeof record.stateRoot !== 'string' ||
+      typeof record.builtAt !== 'string' ||
+      typeof record.sourceDigest !== 'string'
+    ) {
+      continue;
+    }
+    scopes[name] = {
+      sha256: record.sha256,
+      stateRoot: record.stateRoot,
+      builtAt: record.builtAt,
+      sourceDigest: record.sourceDigest,
+    };
+  }
+  return scopes;
+}
+
 function checkedEmptyDigests(
   value: BoxPins['emptyDigests']
 ): Partial<Record<BoxScopeName, string>> {
-  if (!value || typeof value !== 'object') return {};
+  if (!value || typeof value !== 'object' || isArraySafe(value)) return {};
   const digests: Partial<Record<BoxScopeName, string>> = {};
   for (const name of SCOPE_NAMES) {
+    if (!hasOwnSafe(value, name)) continue;
     const digest = value[name];
     if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
       digests[name] = digest;
@@ -637,21 +709,70 @@ async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   }
 }
 
+async function assertOutputDirNotSymlink(output: string): Promise<void> {
+  try {
+    const info = await lstat(output);
+    if (info.isSymbolicLink()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Refusing to write auto-rebuild.json into a symbolic link directory.'
+      );
+    }
+    if (!info.isDirectory()) {
+      throw new BoxError('BOX_CONFIG', 'Box output path is not a directory.');
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    if (!isEnoent(error)) throw error;
+  }
+}
+
+async function assertAutoRebuildTargetSafe(target: string): Promise<void> {
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Refusing to write auto-rebuild.json through a symbolic link.'
+      );
+    }
+    if (!info.isFile()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'auto-rebuild.json path is not a regular file.'
+      );
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    if (!isEnoent(error)) throw error;
+  }
+}
+
 async function writeAutoRebuild(
   output: string,
   record: StoredAutoRebuild
 ): Promise<void> {
+  await assertOutputDirNotSymlink(output);
   await mkdir(output, { recursive: true, mode: 0o700 });
+  await assertOutputDirNotSymlink(output);
+  const target = autoRebuildPath(output);
+  await assertAutoRebuildTargetSafe(target);
   const body: StoredAutoRebuild = record.reason
     ? record
     : { version: 1, at: record.at, ok: record.ok };
-  await writeFile(
-    autoRebuildPath(output),
-    `${JSON.stringify(body, null, 2)}\n`,
-    {
-      mode: 0o600,
-    }
+  const payload = `${JSON.stringify(body, null, 2)}\n`;
+  const temp = path.join(
+    output,
+    `.auto-rebuild.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
   );
+  await writeFile(temp, payload, { mode: 0o600, flag: 'wx' });
+  try {
+    await assertAutoRebuildTargetSafe(target);
+    await rename(temp, target);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
@@ -662,7 +783,16 @@ function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
 }
 
 function rebuildReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'rebuild failed';
+  let message = 'rebuild failed';
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      message = error.message;
+    }
+  } catch {
+    message = 'rebuild failed';
+  }
   const flat = message.replace(/\s+/g, ' ').trim() || 'rebuild failed';
-  return flat.length > 180 ? `${flat.slice(0, 177)}...` : flat;
+  if (flat.length <= 180) return flat;
+  const end = (flat.codePointAt(176) ?? 0) > 0xffff ? 176 : 177;
+  return `${flat.slice(0, end)}...`;
 }
