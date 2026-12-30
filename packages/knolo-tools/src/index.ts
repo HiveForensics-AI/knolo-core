@@ -1350,12 +1350,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       64 * 1024,
       'maxExcerptBytes'
     ),
-    maxQueryBytes: positiveInteger(
-      config.maxQueryBytes,
-      DEFAULT_MAX_QUERY_BYTES,
-      16 * 1024,
-      'maxQueryBytes'
-    ),
+    maxQueryBytes: queryByteLimit(config.maxQueryBytes),
     maxAuditRecords: positiveInteger(
       config.maxAuditRecords,
       DEFAULT_MAX_AUDIT_RECORDS,
@@ -1434,6 +1429,15 @@ async function loadMount(
     );
   }
   return { config, image, policy, byteSha256, size, mtimeNs };
+}
+
+function queryByteLimit(value: number | undefined): number {
+  return positiveInteger(
+    value,
+    DEFAULT_MAX_QUERY_BYTES,
+    16 * 1024,
+    'maxQueryBytes'
+  );
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {
@@ -1721,10 +1725,31 @@ function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
   return (receipt.match === 'none') === (receipt.hitCount === 0);
 }
 
-function parseKnoloSearch(query: string): {
+export type KnoloSearchPreview = {
   mode: 'all' | 'any';
   terms: KnowledgeTextQueryTermV1[];
-} {
+  dropped: Array<
+    KnowledgeTextQueryTermV1 & { reason: 'short' | 'stopword' | 'duplicate' }
+  >;
+};
+
+/** Initial parser decisions only. Does not read a mount or issue a receipt. */
+export function previewKnoloSearch(
+  query: string,
+  options: Pick<KnoloPluginConfig, 'maxQueryBytes'> = {}
+): KnoloSearchPreview {
+  const normalized = normalizeQuery(
+    query,
+    queryByteLimit(options.maxQueryBytes)
+  );
+  const dropped: KnoloSearchPreview['dropped'] = [];
+  return { ...parseKnoloSearch(normalized, dropped), dropped };
+}
+
+function parseKnoloSearch(
+  query: string,
+  dropped?: KnoloSearchPreview['dropped']
+): Pick<KnoloSearchPreview, 'mode' | 'terms'> {
   const tokens = tokenizeSearch(query.toLowerCase());
   let mode: 'all' | 'any' = 'all';
   const terms: KnowledgeTextQueryTermV1[] = [];
@@ -1739,10 +1764,17 @@ function parseKnoloSearch(query: string): {
       (token.text.length < MIN_SEARCH_TERM_LENGTH ||
         SEARCH_STOPWORDS.has(token.text))
     ) {
+      dropped?.push({
+        ...token,
+        reason: SEARCH_STOPWORDS.has(token.text) ? 'stopword' : 'short',
+      });
       continue;
     }
     const key = `${token.phrase ? '1' : '0'}\0${token.text}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      dropped?.push({ ...token, reason: 'duplicate' });
+      continue;
+    }
     seen.add(key);
     terms.push(token);
   }

@@ -10,6 +10,29 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+### Preview search terms
+
+Use `previewKnoloSearch` locally to explain a surprising query before calling
+`search`. Pass the same `maxQueryBytes` as the service if configured.
+
+```js
+import { previewKnoloSearch } from '@knolo/tools';
+
+const preview = previewKnoloSearch('費用 OR "費用"');
+// mode is 'any'. Only the quoted phrase survives.
+// dropped contains { text: '費用', phrase: false, reason: 'short' }.
+```
+
+Terms are normalized. The parser reports skipped tokens in order as
+`stopword` (takes precedence over length), `short` or `duplicate`. Bare
+`OR` selects a mode. Punctuation stripped during tokenization is omitted.
+An empty terms array can help a UI suggest quoting a short identifier.
+Treat both arrays as sensitive user input. The preview reads no image,
+writes no receipt and predicts no hits. Search can still fall back from
+`all` to `partial`.
+
+### Authorized reads and receipts
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends

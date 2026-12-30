@@ -11,7 +11,75 @@ import {
   digestDomain,
 } from '@knolo/core';
 
-import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
+import {
+  KnoloOpenClawService,
+  KnoloPluginError,
+  previewKnoloSearch,
+} from '../dist/index.js';
+
+test('preview explains normalized terms without conflating quotes or OR with dropped words', () => {
+  assert.deepEqual(
+    previewKnoloSearch('  the ＦＥＥ? 費用 OR fee "費用" "fee" "fee"  '),
+    {
+      mode: 'any',
+      terms: [
+        { text: 'fee', phrase: false },
+        { text: '費用', phrase: true },
+        { text: 'fee', phrase: true },
+      ],
+      dropped: [
+        { text: 'the', phrase: false, reason: 'stopword' },
+        { text: '費用', phrase: false, reason: 'short' },
+        { text: 'fee', phrase: false, reason: 'duplicate' },
+        { text: 'fee', phrase: true, reason: 'duplicate' },
+      ],
+    }
+  );
+  assert.deepEqual(previewKnoloSearch('a the').terms, []);
+  assert.deepEqual(previewKnoloSearch('"OR"').terms, [
+    { text: 'or', phrase: true },
+  ]);
+});
+
+test('preview enforces the same quoting and normalized UTF-8 byte limits as search', () => {
+  for (const query of [' ', '"open', String.raw`"bad\q"`]) {
+    assert.throws(() => previewKnoloSearch(query), { code: 'QUERY_INVALID' });
+  }
+  assert.throws(() => previewKnoloSearch('費用', { maxQueryBytes: 5 }), {
+    code: 'QUERY_INVALID',
+  });
+  assert.doesNotThrow(() =>
+    previewKnoloSearch('  費用 ', { maxQueryBytes: 6 })
+  );
+  assert.throws(
+    () => previewKnoloSearch('word', { maxQueryBytes: 0 }),
+    KnoloPluginError
+  );
+});
+
+test('preview agrees with receipt terms even when search falls back to partial', async () => {
+  const { root, service } = await fixture();
+  try {
+    for (const [query, mode] of [
+      ['the enterprise enterprise 費用?', 'all'],
+      ['"annual enterprise" OR payroll', 'any'],
+      ['enterprise zebra', 'partial'],
+      ['not payroll! node.js', 'partial'],
+      ['the a', 'all'],
+    ]) {
+      const preview = previewKnoloSearch(query);
+      const { receipt } = await searchAndRead(root, service, query);
+      assert.equal(preview.mode, mode === 'partial' ? 'all' : mode);
+      assert.deepEqual(receipt.queryResult.plan.textQuery, {
+        mode,
+        terms: preview.terms,
+        rank: 'relevance',
+      });
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 const encoder = new TextEncoder();
 const principal = 'openclaw:support-agent';
