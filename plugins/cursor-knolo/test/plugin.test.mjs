@@ -50,9 +50,20 @@ test('the Cursor plugin pins the published stdio server', () => {
   assert.equal(encoded.includes('port'), false);
 
   const skillLink = path.join(pluginRoot, 'skills/knolo');
-  assert.equal(lstatSync(skillLink).isSymbolicLink(), true);
-  assert.equal(readlinkSync(skillLink), '../../knolo/skills/knolo');
-  const skill = readFileSync(path.join(skillLink, 'SKILL.md'), 'utf8');
+  const expectedTarget = '../../knolo/skills/knolo';
+  const skillStat = lstatSync(skillLink);
+  let resolvedSkillDir = skillLink;
+  if (skillStat.isSymbolicLink()) {
+    assert.equal(readlinkSync(skillLink), expectedTarget);
+  } else {
+    // Windows checkouts with core.symlinks=false materialize git mode 120000
+    // entries as plain files containing the exact POSIX link target.
+    assert.equal(process.platform, 'win32');
+    assert.equal(skillStat.isFile(), true);
+    assert.equal(readFileSync(skillLink, 'utf8'), expectedTarget);
+    resolvedSkillDir = path.resolve(path.dirname(skillLink), expectedTarget);
+  }
+  const skill = readFileSync(path.join(resolvedSkillDir, 'SKILL.md'), 'utf8');
   const source = readFileSync(
     path.join(repoRoot, 'plugins/knolo/skills/knolo/SKILL.md'),
     'utf8'
