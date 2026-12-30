@@ -173,7 +173,7 @@ test('published schemas accept runtime objects and reject the paired invalid obj
     graph: compiled.sidecar,
     cases: [{ id: 'cancel', proposition: result.proposition, plan }],
   });
-  const distribution = buildDistributionFiles({ image: image.bytes, graphBytes: compiled.bytes, graph: compiled.sidecar });
+  const distribution = buildDistributionFiles({ image: image.bytes, graphBytes: new TextEncoder().encode(compiled.bytes), graph: compiled.sidecar });
   assert.equal(distribution.ok, true);
   const domain = {
     format: 'ceg-domain-1',
@@ -209,7 +209,7 @@ test('published schemas accept runtime objects and reject the paired invalid obj
     image: image.bytes,
     graph: compiled.sidecar,
     manifest: { ...distribution.manifest, maturity: 'review-required' },
-    graphBytes: compiled.bytes,
+    graphBytes: new TextEncoder().encode(compiled.bytes),
   }).ok;
   const pairs = [
     ['ceg-source-v1.schema.json', parsed.source, validateCegSource(parsed.source).ok, { format: 'nope' }, validateCegSource({ format: 'nope' }).ok],

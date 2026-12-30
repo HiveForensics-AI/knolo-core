@@ -16,7 +16,8 @@ import {
   type CegSourceV1,
 } from './model.js';
 
-export const PROPOSAL_STATES = ['PROPOSED', 'ACCEPTED', 'REJECTED', 'NEEDS_REVIEW'] as const;
+export const PROPOSAL_STATES = Object.freeze(['PROPOSED', 'ACCEPTED', 'REJECTED', 'NEEDS_REVIEW'] as const);
+const INTERNAL_PROPOSAL_STATES: ReadonlySet<string> = new Set(PROPOSAL_STATES);
 export type ProposalState = (typeof PROPOSAL_STATES)[number];
 
 export type CegObservation = {
@@ -304,6 +305,9 @@ export function applyProducerDecisions(runInput: unknown, decisionsInput: unknow
 }
 
 export function explainCegProposal(runInput: unknown, proposalId: string): { ok: true; explanation: Record<string, unknown> } | { ok: false; diagnostics: CegDiagnostic[] } {
+  if (typeof proposalId !== 'string' || proposalId.length === 0) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'proposalId', 'Proposal id must be a non-empty string.')] };
+  }
   const run = interpretRun(runInput);
   if (!run) return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', '', 'Producer run must be ceg-producer-run-1.')] };
   const proposal = run.proposals.find((item) => item.id === proposalId);
@@ -542,7 +546,7 @@ function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: 
     }
     const itemId = ownProp(item, 'id');
     const itemState = ownProp(item, 'state');
-    if (typeof itemId !== 'string' || typeof itemState !== 'string' || !(PROPOSAL_STATES as readonly string[]).includes(itemState)) {
+    if (typeof itemId !== 'string' || typeof itemState !== 'string' || !INTERNAL_PROPOSAL_STATES.has(itemState)) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
       continue;
     }

@@ -37,14 +37,7 @@ export function recall(
   if (!isPlainObject(opts)) {
     throw new TypeError('Recall options must be a plain object.');
   }
-  const memories = isCortex(cortexOrMemories)
-    ? cortexOrMemories.memories
-    : cortexOrMemories;
-  if (!Array.isArray(memories)) {
-    throw new TypeError(
-      'Recall source must be a cortex or an array of memories.'
-    );
-  }
+  const rawMemories = resolveMemories(cortexOrMemories);
   const rawKind = ownField(opts, 'kind') as RecallOptionsV1['kind'];
   const rawLabels = ownField(opts, 'labels') as RecallOptionsV1['labels'];
   const rawNamespace = ownField(
@@ -82,6 +75,13 @@ export function recall(
 
   if (!hasQuery && !hasFilters) return [];
 
+  const memories: MemoryEngramV1[] = [];
+  rawMemories.forEach((entry) => {
+    if (isPlainObject(entry)) {
+      memories.push({ ...(entry as unknown as MemoryEngramV1) });
+    }
+  });
+
   const hits = memories
     .filter((memory) =>
       passesFilters(memory, {
@@ -108,8 +108,10 @@ export function recall(
     );
 
   const topK =
-    Number.isInteger(rawTopK) && (rawTopK as number) > 0
-      ? (rawTopK as number)
+    typeof rawTopK === 'number' &&
+    Number.isSafeInteger(rawTopK) &&
+    rawTopK > 0
+      ? rawTopK
       : 10;
   const visibleHits = hasQuery ? hits.filter((hit) => hit.score > 0) : hits;
   return visibleHits.slice(0, topK);
@@ -152,8 +154,12 @@ function passesFilters(
   ) {
     return false;
   }
-  if (filters.since !== undefined && memory.ts < filters.since) return false;
-  if (filters.until !== undefined && memory.ts > filters.until) return false;
+  if (filters.since !== undefined && !(memory.ts >= filters.since)) {
+    return false;
+  }
+  if (filters.until !== undefined && !(memory.ts <= filters.until)) {
+    return false;
+  }
   if (
     filters.minImportance !== undefined &&
     valueOrDefault(memory.importance, 0.5) < filters.minImportance
@@ -179,7 +185,9 @@ function scoreMemory(
 ): MemoryRecallHitV1 {
   const lexicalScore = scoreTokenOverlap(
     queryTerms,
-    tokenize(memory.text).map((token) => token.term)
+    tokenize(typeof memory.text === 'string' ? memory.text : '').map(
+      (token) => token.term
+    )
   );
   const kindScore = scoreKind(memory, queryTerms, filters.kindFilters);
   const labelScore = scoreLabelSignal(memory, queryTerms, filters.labelFilters);
@@ -232,9 +240,10 @@ function scoreLabelSignal(
   queryTerms: string[],
   labelFilters: string[]
 ): number {
+  const normalizedLabels = validateMemoryLabels(memory.labels);
   if (labelFilters.length > 0) {
     const matched = labelFilters.filter((filter) =>
-      memory.labels.some(
+      normalizedLabels.some(
         (label) => label === filter || label.startsWith(`${filter}.`)
       )
     );
@@ -242,7 +251,7 @@ function scoreLabelSignal(
   }
   return scoreTokenOverlap(
     queryTerms,
-    tokenize(memory.labels.join(' ')).map((token) => token.term)
+    tokenize(normalizedLabels.join(' ')).map((token) => token.term)
   );
 }
 
@@ -293,15 +302,17 @@ function readStringFilterList(value: unknown, field: string): string[] {
       `Recall ${field} filter must be a string or an array of strings.`
     );
   }
+  const length = value.length;
   const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (
-      !Object.prototype.hasOwnProperty.call(value, i) ||
-      typeof value[i] !== 'string'
-    ) {
+  for (let i = 0; i < length; i += 1) {
+    if (!OBJ_HAS_OWN_PROPERTY.call(value, i)) {
       throw new Error(`Recall ${field} filter must contain only strings.`);
     }
-    out.push(value[i]);
+    const item = value[i];
+    if (typeof item !== 'string') {
+      throw new Error(`Recall ${field} filter must contain only strings.`);
+    }
+    out.push(item);
   }
   return out;
 }
@@ -329,7 +340,9 @@ function normalizeSourceFilters(value?: string | readonly string[]): string[] {
 }
 
 function normalizeKind(kind: string): string {
-  return normalize(kind).replace(/\s+/g, ' ').trim();
+  return normalize(typeof kind === 'string' ? kind : '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function normalizeSource(source?: string): string {
@@ -356,17 +369,101 @@ function matchesSource(value: string | undefined, filters: string[]): boolean {
 }
 
 function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  const a = typeof left === 'string' ? left : '';
+  const b = typeof right === 'string' ? right : '';
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN_PROPERTY = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const WEAK_PROBE: object = {};
+
+const BUILTIN_BRAND_CALLS: ReadonlyArray<
+  readonly [Function, readonly unknown[]]
+> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+  ]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (OBJ_HAS_OWN_PROPERTY.call(value, Symbol.toStringTag)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownField(obj: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+  return OBJ_HAS_OWN_PROPERTY.call(obj, key) ? obj[key] : undefined;
 }
 
 function normalizeOptionalFiniteNumber(
@@ -388,12 +485,19 @@ function valueOrDefault(value: number | undefined, fallback: number): number {
   return Number.isFinite(value) ? (value as number) : fallback;
 }
 
-function isCortex(
+function resolveMemories(
   input: CortexV1 | readonly MemoryEngramV1[]
-): input is CortexV1 {
-  return (
-    isPlainObject(input) &&
-    Object.prototype.hasOwnProperty.call(input, 'memories') &&
-    Array.isArray(input.memories)
+): readonly MemoryEngramV1[] {
+  if (Array.isArray(input)) {
+    return input;
+  }
+  if (isPlainObject(input)) {
+    const candidate = ownField(input, 'memories');
+    if (Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  throw new TypeError(
+    'Recall source must be a cortex or an array of memories.'
   );
 }

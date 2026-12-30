@@ -29,7 +29,7 @@
         }
       ],
       "decision": "answer",
-      "planHash": "sha256-a37a075b3b1fb36ed90154c679bdb78b47de9065fcebe302223206ecbfc617b2",
+      "planHash": "sha256-7842a3288179025a05b42c905fb01a6e9c73b7acb35d399da5d6205f8dc9a60f",
       "receiptVerified": true,
       "metrics": {
         "recallAtK": 0.5,
@@ -50,7 +50,7 @@
         }
       ],
       "decision": "answer",
-      "planHash": "sha256-32f75441d37cffd6fd68d9bc6a76d67913163d121df50ab479d9218bc9ef64d5",
+      "planHash": "sha256-bd17ad7774aa6b4470e7c8c80975095fe6a51c901b0157b3d8f075fc14ebc363",
       "receiptVerified": true,
       "metrics": {
         "recallAtK": 0.5,
@@ -71,7 +71,7 @@
         }
       ],
       "decision": "answer",
-      "planHash": "sha256-ff9b5b0daef232196dc01a57850d3f7d3bd8c953c5cece450f87c64d81875623",
+      "planHash": "sha256-588909bba13efd5cab020d72400944d414f17f9cfda268f8acd6dba52c743460",
       "receiptVerified": true,
       "metrics": {
         "recallAtK": 1,
@@ -92,7 +92,7 @@
         }
       ],
       "decision": "answer",
-      "planHash": "sha256-934edee9ecea91cdf3927e5654f0f9195548e906e1d806e4fe9cb213162dde3b",
+      "planHash": "sha256-5f60786d4b050eeeec72890d53cdcdd515123149578a0fdf4b44548e829b9027",
       "receiptVerified": true,
       "metrics": {
         "recallAtK": 0.5,
@@ -107,7 +107,7 @@
       "query": "alpha",
       "hits": [],
       "decision": "abstain",
-      "planHash": "sha256-2d5f95949ddcbbe4bc76c14b16019e4dd2a58234ac78df8d99986cc859a38cbd",
+      "planHash": "sha256-42f2cd481be85d6e5a1e1b63714049369bf6bd536e04f1ec605151113da1a34b",
       "receiptVerified": true,
       "metrics": {
         "recallAtK": 1,
