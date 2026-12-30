@@ -6,7 +6,7 @@
  * A packed Cortex trace is an integrity check. It does not mean a claim is proven.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -53,18 +53,105 @@ It does not mean a claim is proven. SATISFIED means evidence requirements were m
 
 const USAGE = `${PACKAGE_USAGE}\n\n${VERIFY_USAGE}`;
 
-export async function runResearchCli(argv) {
+function snapshotResearchArgv(argv) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(argv);
+  } catch {
+    throw new Error('Research arguments must be an array of strings.');
+  }
+  if (!isArr) {
+    throw new Error('Research arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('Research arguments must be an array of strings.');
+  }
   if (
-    argv.length === 0 ||
-    argv[0] === 'help' ||
-    argv[0] === '--help' ||
-    argv[0] === '-h'
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Research arguments must be an array of strings.');
+  }
+  if (len > 0) {
+    let hasFirst = false;
+    let hasLast = false;
+    try {
+      hasFirst = Object.hasOwn(argv, 0);
+      hasLast = Object.hasOwn(argv, len - 1);
+    } catch {
+      throw new Error('Research arguments must be strings.');
+    }
+    if (!hasFirst || !hasLast) {
+      throw new Error('Research arguments must be strings.');
+    }
+  }
+  const snapshot = [];
+  for (let i = 0; i < len; i += 1) {
+    let curLen;
+    let present = false;
+    let value;
+    let afterLen;
+    try {
+      curLen = argv.length;
+      if (!Object.is(curLen, len)) {
+        throw new Error('Research arguments must not mutate during parsing.');
+      }
+      present = Object.hasOwn(argv, i);
+      if (!present) {
+        throw new Error('Research arguments must be strings.');
+      }
+      value = argv[i];
+      afterLen = argv.length;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith('Research arguments')
+      ) {
+        throw error;
+      }
+      throw new Error('Research arguments must be strings.');
+    }
+    if (!Object.is(afterLen, len)) {
+      throw new Error('Research arguments must not mutate during parsing.');
+    }
+    if (typeof value !== 'string') {
+      throw new Error('Research arguments must be strings.');
+    }
+    if (value.includes('\0')) {
+      throw new Error('Research arguments must not contain NUL bytes.');
+    }
+    snapshot.push(value);
+  }
+  let endLen;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new Error('Research arguments must not mutate during parsing.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error('Research arguments must not mutate during parsing.');
+  }
+  return snapshot;
+}
+
+export async function runResearchCli(argv) {
+  const safeArgv = snapshotResearchArgv(argv);
+  if (
+    safeArgv.length === 0 ||
+    safeArgv[0] === 'help' ||
+    safeArgv[0] === '--help' ||
+    safeArgv[0] === '-h'
   ) {
     console.log(USAGE);
     return;
   }
-  if (argv[0] === 'package') {
-    const flags = parseFlags(argv.slice(1));
+  if (safeArgv[0] === 'package') {
+    const flags = parseFlags(safeArgv.slice(1));
     if (flags.help) {
       console.log(PACKAGE_USAGE);
       return;
@@ -72,8 +159,8 @@ export async function runResearchCli(argv) {
     await packageResearch(flags);
     return;
   }
-  if (argv[0] === 'verify') {
-    const flags = parseVerifyFlags(argv.slice(1));
+  if (safeArgv[0] === 'verify') {
+    const flags = parseVerifyFlags(safeArgv.slice(1));
     if (flags.help) {
       console.log(VERIFY_USAGE);
       return;
@@ -81,7 +168,7 @@ export async function runResearchCli(argv) {
     await verifyResearch(flags);
     return;
   }
-  throw new Error(`Unknown research command "${argv[0]}".\n${USAGE}`);
+  throw new Error(`Unknown research command "${safeArgv[0]}".\n${USAGE}`);
 }
 
 async function packageResearch(flags) {
@@ -112,7 +199,7 @@ async function packageResearch(flags) {
     );
   }
   const resolvedOut = path.resolve(process.cwd(), outPath);
-  if (existsSync(resolvedOut))
+  if (lstatSync(resolvedOut, { throwIfNoEntry: false }))
     throw new Error(`Refusing to overwrite ${outPath}`);
 
   const names = new Set();
@@ -241,7 +328,9 @@ async function packageResearch(flags) {
 
 async function verifyResearch(flags) {
   if (!flags.image) {
-    throw new Error(`RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`);
+    throw new Error(
+      `RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`
+    );
   }
   const bytes = readBounded(flags.image, KAR_CLI_MAX_IMAGE_BYTES);
   const apis = await loadApis();
@@ -261,17 +350,26 @@ async function verifyResearch(flags) {
   const compositions = byRole(image, 'composition');
   const graphs = byRole(image, 'kar-graph');
   if (packs.length !== 1) {
-    throw new Error('RESEARCH_PACK_INVALID: the image needs one research-pack object.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: the image needs one research-pack object.'
+    );
   }
-  const agent = packs[0].meta.agent;
+  const agent = Object.hasOwn(packs[0].meta, 'agent')
+    ? packs[0].meta.agent
+    : undefined;
   if (typeof agent !== 'string' || !AGENT.test(agent)) {
     throw new Error('RESEARCH_PACK_INVALID: the research pack has no caller.');
   }
   if (traces.length > 1 || compositions.length > 1 || graphs.length > 1) {
     throw new Error('RESEARCH_PACK_INVALID: a research role is repeated.');
   }
-  if (Boolean(traces.length) !== Boolean(compositions.length) || (graphs.length && !traces.length)) {
-    throw new Error('RESEARCH_PACK_INVALID: the citation, trace, and graph do not belong together.');
+  if (
+    Boolean(traces.length) !== Boolean(compositions.length) ||
+    (graphs.length && !traces.length)
+  ) {
+    throw new Error(
+      'RESEARCH_PACK_INVALID: the citation, trace, and graph do not belong together.'
+    );
   }
 
   let members = [];
@@ -286,16 +384,28 @@ async function verifyResearch(flags) {
     } catch (error) {
       throw coded(error, 'COMPOSITION_INVALID');
     }
-    if (compositions[0].meta.compositionRoot !== parsed.compositionRoot) {
-      throw new Error('COMPOSITION_ROOT_MISMATCH: Stored compositionRoot does not match the record.');
+    const storedCompositionRoot = Object.hasOwn(
+      compositions[0].meta,
+      'compositionRoot'
+    )
+      ? compositions[0].meta.compositionRoot
+      : undefined;
+    if (storedCompositionRoot !== parsed.compositionRoot) {
+      throw new Error(
+        'COMPOSITION_ROOT_MISMATCH: Stored compositionRoot does not match the record.'
+      );
     }
     if (flags.cited.length > parsed.members.length) {
-      throw new Error('RESEARCH_PACK_INVALID: more --cited files than composition members.');
+      throw new Error(
+        'RESEARCH_PACK_INVALID: more --cited files than composition members.'
+      );
     }
-    const material = {};
+    const material = Object.create(null);
     for (let index = 0; index < flags.cited.length; index += 1) {
       const member = parsed.members[index];
-      const citedBytes = new Uint8Array(readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES));
+      const citedBytes = new Uint8Array(
+        readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES)
+      );
       material[member.alias] = { bytes: citedBytes };
       supplied.set(member.alias, citedBytes);
     }
@@ -318,13 +428,25 @@ async function verifyResearch(flags) {
       };
     });
     const cite = members.find((member) => member.alias === 'cite');
-    if (cite && compositions[0].meta.citedStateRoot !== cite.stateRoot) {
-      throw new Error('COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.');
+    const storedCitedRoot = Object.hasOwn(
+      compositions[0].meta,
+      'citedStateRoot'
+    )
+      ? compositions[0].meta.citedStateRoot
+      : undefined;
+    if (cite && storedCitedRoot !== cite.stateRoot) {
+      throw new Error(
+        'COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.'
+      );
     }
   } else if (flags.requireMaterial && flags.cited.length > 0) {
-    throw new Error('RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.'
+    );
   } else if (flags.cited.length > 0) {
-    throw new Error('RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.');
+    throw new Error(
+      'RESEARCH_PACK_INVALID: --cited was passed and the image has no composition record.'
+    );
   }
 
   let traceRoot = null;
@@ -334,10 +456,15 @@ async function verifyResearch(flags) {
   if (traces.length === 1) {
     const trace = parseJson(traces[0].bytes, 'CORTEX_TRACE_INVALID');
     traceStatuses = Array.isArray(trace.karEvaluations)
-      ? trace.karEvaluations.map((item) => item && item.status).filter((status) => typeof status === 'string')
+      ? trace.karEvaluations
+          .map((item) => item && item.status)
+          .filter((status) => typeof status === 'string')
       : [];
     if (citeBytes) {
-      const graph = graphs.length === 1 ? parseJson(graphs[0].bytes, 'KAR_SIDECAR_INVALID') : undefined;
+      const graph =
+        graphs.length === 1
+          ? parseJson(graphs[0].bytes, 'KAR_SIDECAR_INVALID')
+          : undefined;
       if (graph !== undefined) {
         const kar = await loadKar();
         try {
@@ -352,14 +479,23 @@ async function verifyResearch(flags) {
         result: trace,
         ...(graph === undefined ? {} : { graph }),
       });
-      if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`);
-      if (traces[0].meta.traceRoot !== verified.traceRoot) {
-        throw new Error('CORTEX_ROOT_MISMATCH: Stored traceRoot does not match the trace.');
+      if (!verified.ok)
+        throw new Error(`${verified.code}: ${verified.message}`);
+      const storedTraceRoot = Object.hasOwn(traces[0].meta, 'traceRoot')
+        ? traces[0].meta.traceRoot
+        : undefined;
+      if (storedTraceRoot !== verified.traceRoot) {
+        throw new Error(
+          'CORTEX_ROOT_MISMATCH: Stored traceRoot does not match the trace.'
+        );
       }
       traceRoot = verified.traceRoot;
       traceChecked = true;
     } else {
-      traceRoot = typeof traces[0].meta.traceRoot === 'string' ? traces[0].meta.traceRoot : null;
+      const storedTraceRoot = Object.hasOwn(traces[0].meta, 'traceRoot')
+        ? traces[0].meta.traceRoot
+        : undefined;
+      traceRoot = typeof storedTraceRoot === 'string' ? storedTraceRoot : null;
     }
   }
 
@@ -405,7 +541,10 @@ async function verifyResearch(flags) {
   }
   const citedLines = members.length
     ? members
-        .map((member) => `${member.alias} ${member.status} ${member.sha256} ${member.stateRoot}`)
+        .map(
+          (member) =>
+            `${member.alias} ${member.status} ${member.sha256} ${member.stateRoot}`
+        )
         .join('\n                 ')
     : 'none';
   const traceLine = !traces.length
@@ -413,7 +552,11 @@ async function verifyResearch(flags) {
     : traceChecked
       ? `${traceRoot}${traceStatuses.length ? ` ${traceStatuses.join(',')}` : ''}`
       : `${traceRoot ?? 'stored'} not re-checked`;
-  const graphLine = !graphs.length ? 'none' : graphChecked ? 'checked' : 'present, cited bytes were not supplied';
+  const graphLine = !graphs.length
+    ? 'none'
+    : graphChecked
+      ? 'checked'
+      : 'present, cited bytes were not supplied';
   const digestNote =
     compositions.length === 1 && !citedBytesSupplied
       ? '\nCited bytes were not supplied.\n'
@@ -424,7 +567,13 @@ async function verifyResearch(flags) {
 }
 
 function byRole(image, role) {
-  return image.objects.filter((object) => object.meta && object.meta.role === role);
+  return image.objects.filter(
+    (object) =>
+      object.meta &&
+      typeof object.meta === 'object' &&
+      Object.hasOwn(object.meta, 'role') &&
+      object.meta.role === role
+  );
 }
 
 function parseJson(bytes, code) {
@@ -439,22 +588,21 @@ function coded(error, fallback) {
   if (error && typeof error.code === 'string' && error.code.length > 0) {
     return new Error(`${error.code}: ${error.message}`);
   }
-  if (error instanceof Error && /^[A-Z0-9_]+:/.test(error.message)) return error;
+  if (error instanceof Error && /^[A-Z0-9_]+:/.test(error.message))
+    return error;
   const message = error instanceof Error ? error.message : String(error);
   return new Error(`${fallback}: ${message}`);
 }
 
 function writeNewFile(resolved, display, bytes) {
+  if (lstatSync(resolved, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${display}`);
+  }
   try {
     writeFileSync(resolved, bytes, { flag: 'wx' });
   } catch (error) {
     if (error && error.code === 'EEXIST') {
       throw new Error(`Refusing to overwrite ${display}`);
-    }
-    try {
-      unlinkSync(resolved);
-    } catch {
-      // The original write error is the one to surface.
     }
     throw error;
   }
@@ -505,7 +653,10 @@ function required(value, flag) {
 async function loadKar() {
   const dist = path.resolve(__dirname, '../../core/dist');
   return importFirst(
-    [path.join(dist, 'experimental/kar/index.js'), '@knolo/core/experimental/kar'],
+    [
+      path.join(dist, 'experimental/kar/index.js'),
+      '@knolo/core/experimental/kar',
+    ],
     (loaded) => loaded.createKarSession && loaded.validateKarSidecar
   );
 }
@@ -532,12 +683,20 @@ async function importFirst(candidates, check) {
     return await loadCoreModule(candidates, check);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not load @knolo/core. Build packages/core first. (${detail})`);
+    throw new Error(
+      `Could not load @knolo/core. Build packages/core first. (${detail})`
+    );
   }
 }
 
 function parseVerifyFlags(argv) {
-  const flags = { cited: [], help: false, json: false, requireMaterial: false, image: '' };
+  const flags = Object.assign(Object.create(null), {
+    cited: [],
+    help: false,
+    json: false,
+    requireMaterial: false,
+    image: '',
+  });
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') {
@@ -554,17 +713,18 @@ function parseVerifyFlags(argv) {
     }
     if (arg === '--cited') {
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --cited');
       }
       flags.cited.push(value);
       index += 1;
       continue;
     }
-    if (arg.startsWith('--')) {
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       throw new Error(`Unknown option ${arg}.\n${VERIFY_USAGE}`);
     }
-    if (flags.image) throw new Error(`Unexpected argument "${arg}".\n${VERIFY_USAGE}`);
+    if (flags.image)
+      throw new Error(`Unexpected argument "${arg}".\n${VERIFY_USAGE}`);
     flags.image = arg;
   }
   return flags;
@@ -590,7 +750,11 @@ function parseJsonObjectUtf8(bytes, label) {
 }
 
 function parseFlags(argv) {
-  const flags = { sources: [], help: false, json: false };
+  const flags = Object.assign(Object.create(null), {
+    sources: [],
+    help: false,
+    json: false,
+  });
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') {
@@ -608,17 +772,17 @@ function parseFlags(argv) {
       throw new Error(`Unknown option --${key}.\n${USAGE}`);
     }
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith('--')) {
+    if (value === undefined || !value.trim() || value.startsWith('--')) {
       throw new Error(`Missing value for --${key}`);
     }
     index += 1;
     if (key === 'source') flags.sources.push(value);
-    else if (key === 'question') flags.question = value;
-    else if (key === 'agent') flags.agent = value;
-    else if (key === 'out') flags.out = value;
-    else if (key === 'cite') flags.cite = value;
-    else if (key === 'trace') flags.trace = value;
-    else if (key === 'graph') flags.graph = value;
+    else {
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate option --${key}.\n${USAGE}`);
+      }
+      flags[key] = value;
+    }
   }
   return flags;
 }
