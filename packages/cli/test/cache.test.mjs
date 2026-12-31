@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   mkdir,
   mkdtemp,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
@@ -1056,4 +1058,53 @@ test('import refuses a bundle above the aggregate size limit before copying', as
   await assert.rejects(stat(path.join(dirs.receiverHome, '.knolo')), {
     code: 'ENOENT',
   });
+});
+
+test('cache check drains the complete JSON report before exiting 1 with many missing pins', async (t) => {
+  const dirs = await layout(t);
+  const packCount = 2000;
+  const packs = Array.from({ length: packCount }, (_, index) => {
+    const name = `fixtures-owner/missing-${String(index).padStart(4, '0')}`;
+    const digest = sha256(name);
+    return {
+      name,
+      version: '1.0.0',
+      license: 'MIT',
+      sha256: digest,
+      image: { stateRoot: `sha256-${digest}` },
+    };
+  });
+  await seedProject(dirs.receiver, packs);
+  const child = spawn(process.execPath, [cli, 'cache', 'check', '--json'], {
+    cwd: dirs.receiver,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: dirs.receiverHome,
+      USERPROFILE: dirs.receiverHome,
+      TMPDIR: dirs.root,
+      TEMP: dirs.root,
+      TMP: dirs.root,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 15000,
+  });
+  const closed = once(child, 'close');
+  const stderr = [];
+  child.stderr.on('data', (chunk) => stderr.push(chunk));
+  const stdout = [];
+  // Model a slow downstream reader so the report exceeds the pipe buffer.
+  for await (const chunk of child.stdout) {
+    stdout.push(chunk);
+    await delay(25);
+  }
+  const [code, signal] = await closed;
+  assert.equal(signal, null);
+  assert.equal(code, 1, Buffer.concat(stderr).toString('utf8'));
+  const report = JSON.parse(Buffer.concat(stdout).toString('utf8'));
+  assert.equal(report.ready, false);
+  assert.equal(report.counts.missing, packCount);
+  assert.deepEqual(
+    report.entries.map(({ pack, status }) => ({ pack, status })),
+    packs.map(({ name }) => ({ pack: name, status: 'missing' }))
+  );
 });

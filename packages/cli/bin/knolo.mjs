@@ -2194,7 +2194,7 @@ async function main() {
         const core = await loadCore();
         const { runCacheCli } = await import('./cache.mjs');
         const result = await runCacheCli(commandArgs, { core });
-        if (result?.exitCode) process.exit(result.exitCode);
+        if (result?.exitCode) process.exitCode = result.exitCode;
         return;
       }
       if (command === 'setup') {
