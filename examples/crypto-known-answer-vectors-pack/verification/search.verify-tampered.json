@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "note": "Sample output of a tampered-receipt check: the pack digest in the bundle was changed before verification.",
+  "error": "knolo: Receipt bundle pack byte digest mismatch.",
+  "exitCode": 1
+}
