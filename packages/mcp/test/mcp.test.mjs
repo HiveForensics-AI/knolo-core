@@ -1103,6 +1103,84 @@ test('a rebuilt image that matches its new pin is served on the next call', asyn
   }
 });
 
+test('knolo_verify checks the search hit state root after a mount is repinned', async () => {
+  const { config, root, imagePath } = await fixture();
+  const { client, configPath } = await serveFile(config, root);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.notEqual(search.isError, true, textOf(search));
+    const [{ imageId, stateRoot, objectId }] = search.structuredContent.hits;
+    const rebuilt = imageWith(['Quarterly hardware rebates are available.']);
+    assert.notEqual(rebuilt.stateRoot, stateRoot);
+    await writeFile(imagePath, rebuilt.bytes);
+    await stampFile(imagePath, 5_000);
+    config.mounts[0].sha256 = hash(rebuilt.bytes);
+    config.mounts[0].stateRoot = rebuilt.stateRoot;
+    await writeFile(configPath, `${JSON.stringify(config)}\n`);
+
+    const stale = await call(client, 'knolo_verify', { imageId, stateRoot });
+    const get = await call(client, 'knolo_get', {
+      imageId,
+      stateRoot,
+      objectId,
+    });
+    assert.match(textOf(get), /^STATE_ROOT_MISMATCH: /);
+    const current = await call(client, 'knolo_verify', {
+      imageId,
+      stateRoot: rebuilt.stateRoot,
+    });
+    assert.notEqual(current.isError, true, textOf(current));
+    const [verified] = current.structuredContent.results;
+    assert.equal(verified.valid, true);
+    assert.equal(verified.stateRoot, rebuilt.stateRoot);
+    const byId = await call(client, 'knolo_verify', { imageId });
+    assert.deepEqual(byId.structuredContent, current.structuredContent);
+
+    assert.equal(stale.isError, true, textOf(stale));
+    assert.match(textOf(stale), /^STATE_ROOT_MISMATCH: /);
+    assert.equal(stale.structuredContent, undefined);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('knolo_verify requires an explicit imageId to check a state root', async () => {
+  const { config, root, image } = await fixture();
+  config.mounts.push({ ...config.mounts[0], id: 'support-alias' });
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const verify = tools.find((tool) => tool.name === 'knolo_verify');
+    assert.ok(verify.inputSchema.properties.stateRoot);
+    const { stateRoot } = image;
+    for (const args of [{ stateRoot }, { imageId: null, stateRoot }]) {
+      const invalid = await call(client, 'knolo_verify', args);
+      assert.equal(invalid.isError, true);
+      assert.match(textOf(invalid), /^QUERY_INVALID: .*imageId/);
+      assert.equal(invalid.structuredContent, undefined);
+    }
+
+    const all = await call(client, 'knolo_verify');
+    assert.deepEqual(
+      all.structuredContent.results.map((row) => row.imageId),
+      ['support-policy', 'support-alias']
+    );
+    const nulled = await call(client, 'knolo_verify', { stateRoot: null });
+    assert.deepEqual(nulled.structuredContent, all.structuredContent);
+    const selected = await call(client, 'knolo_verify', {
+      imageId: 'support-alias',
+      stateRoot,
+    });
+    assert.deepEqual(selected.structuredContent.results, [
+      all.structuredContent.results[1],
+    ]);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a changed image is not served until its pin matches', async () => {
   const { config, root, imagePath } = await fixture();
   const { client, configPath } = await serveFile(config, root);
@@ -1133,6 +1211,18 @@ test('a changed image is not served until its pin matches', async () => {
     assert.equal(verified.isError, true);
     assert.match(textOf(verified), /does not match its SHA-256 pin/);
     assert.equal(verified.structuredContent, undefined);
+
+    const { imageId, stateRoot } = first.structuredContent.hits[0];
+    const stale = await call(client, 'knolo_verify', {
+      imageId,
+      stateRoot: flipDigest(stateRoot),
+    });
+    assert.equal(stale.isError, true);
+    assert.match(
+      textOf(stale),
+      /^IMAGE_INVALID: .*does not match its SHA-256 pin/
+    );
+    assert.equal(stale.structuredContent, undefined);
 
     const rebuilt = imageWith([
       'Quarterly hardware rebates are posted on Fridays.',
@@ -3006,11 +3096,16 @@ test('mixed-audience mounts restrict status, default verify, and default search 
     assert.equal(explicitDenied.isError, true);
     assert.match(textOf(explicitDenied), /^ACCESS_DENIED: /);
 
-    const explicitVerifyDenied = await call(client, 'knolo_verify', {
-      imageId: 'private-memory',
-    });
-    assert.equal(explicitVerifyDenied.isError, true);
-    assert.match(textOf(explicitVerifyDenied), /^ACCESS_DENIED: /);
+    for (const args of [
+      { imageId: 'private-memory' },
+      { imageId: 'private-memory', stateRoot: shared.image.stateRoot },
+      { imageId: 'private-memory', stateRoot: restricted.image.stateRoot },
+    ]) {
+      const denied = await call(client, 'knolo_verify', args);
+      assert.equal(denied.isError, true);
+      assert.match(textOf(denied), /^ACCESS_DENIED: /);
+      assert.equal(denied.structuredContent, undefined);
+    }
   } finally {
     await client.close();
     await rm(shared.root, { recursive: true, force: true });
