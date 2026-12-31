@@ -1,0 +1,12 @@
+{
+  "imageId": "support-policy",
+  "byteSha256": "37fca55c331c6aeaf7b5036a07f1a3571b7c85d1a0bf5abc1cd09915b669b1e8",
+  "stateRoot": "sha256-b3b2aecdb4d6ac2fe9287d4a6a0ce2f36545cab0f588386f9bbdc284074c1cec",
+  "returned": [
+    {
+      "objectId": "sha256-5f7292b33ab6b0649b686cc61f9e206fac57ef55377192d985564c52c46a57fb",
+      "start": 0,
+      "end": 55
+    }
+  ]
+}
