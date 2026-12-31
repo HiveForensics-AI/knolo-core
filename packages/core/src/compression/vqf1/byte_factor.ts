@@ -15,15 +15,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function ownField<T extends object, K extends keyof T>(
-  value: T,
-  key: K
-): T[K] | undefined {
-  return Object.prototype.hasOwnProperty.call(value, key)
-    ? value[key]
-    : undefined;
-}
-
 /** Returns the lowest exact byte offset, including zero for an empty target. */
 export function findLowestByteOffset(
   source: Uint8Array,
@@ -82,26 +73,26 @@ export class VqfByteStore {
     if (!isPlainObject(options)) {
       throw new RangeError('Invalid VQF byte factoring options.');
     }
-    const ownMaxEntries = ownField(options, 'maxEntries');
-    const ownMaxBytes = ownField(options, 'maxBytes');
+    const rawMaxEntries = options.maxEntries;
+    const rawMaxBytes = options.maxBytes;
     if (
-      (typeof ownMaxEntries === 'number' && Object.is(ownMaxEntries, -0)) ||
-      (typeof ownMaxBytes === 'number' && Object.is(ownMaxBytes, -0))
+      (typeof rawMaxEntries === 'number' && Object.is(rawMaxEntries, -0)) ||
+      (typeof rawMaxBytes === 'number' && Object.is(rawMaxBytes, -0))
     ) {
       throw new RangeError('Invalid VQF byte factoring limits.');
     }
-    const ownCandidateHash = ownField(options, 'candidateHash');
+    const rawCandidateHash = options.candidateHash;
     if (
-      ownCandidateHash !== undefined &&
-      typeof ownCandidateHash !== 'function'
+      rawCandidateHash !== undefined &&
+      typeof rawCandidateHash !== 'function'
     ) {
       throw new TypeError('Invalid VQF candidateHash option.');
     }
     const limits = tableLimits({
-      ...(ownMaxEntries !== undefined ? { maxEntries: ownMaxEntries } : {}),
-      ...(ownMaxBytes !== undefined ? { maxBytes: ownMaxBytes } : {}),
+      ...(rawMaxEntries !== undefined ? { maxEntries: rawMaxEntries } : {}),
+      ...(rawMaxBytes !== undefined ? { maxBytes: rawMaxBytes } : {}),
     });
-    const customHash = ownCandidateHash as
+    const customHash = rawCandidateHash as
       ((bytes: Uint8Array) => string) | undefined;
     const hash = customHash ?? sha256Hex;
     const candidates = new Map<string, Uint8Array[]>();

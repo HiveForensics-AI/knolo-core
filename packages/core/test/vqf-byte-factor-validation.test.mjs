@@ -36,18 +36,24 @@ test('VqfByteStore.build validates iterable, options, own limits/candidateHash, 
     TypeError
   );
 
-  // Prototype-inherited limits and candidateHash must be ignored.
+  // An option from a class or a shared base object must never be skipped.
+  for (const name of ['maxEntries', 'maxBytes']) {
+    assert.throws(
+      () => VqfByteStore.build([a, b, a], Object.create({ [name]: 0 })),
+      RangeError
+    );
+  }
   let inheritedHashCalled = false;
-  const inheritedOpts = Object.create({
-    maxEntries: 0,
-    maxBytes: 0,
-    candidateHash: () => {
-      inheritedHashCalled = true;
-      return 'x';
-    },
-  });
-  const store = VqfByteStore.build([a, b, a], inheritedOpts);
-  assert.equal(inheritedHashCalled, false);
+  const store = VqfByteStore.build(
+    [a, b, a],
+    Object.create({
+      candidateHash: () => {
+        inheritedHashCalled = true;
+        return 'x';
+      },
+    })
+  );
+  assert.equal(inheritedHashCalled, true);
   assert.equal(store.count, 2);
   assert.deepEqual(store.blobAt(0), a);
   assert.deepEqual(store.blobAt(1), b);
