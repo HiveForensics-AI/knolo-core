@@ -46,6 +46,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 A later build removes a config that would have no mounts. `knolo-box mcp` stops before starting the server when `knolo-mcp.json` is missing or has no mounts.
 
+Use `knolo-box mcp --shared --config box.json` to launch the generated `knolo-mcp-shared.json` over stdio. Box builds this config from `skills` and `files` only. If the shared config is missing, unreadable or empty, the launcher stops without falling back to the primary config. Build at least one shared scope first. The flag selects a local config file, so review its mounts and source content before sharing access.
+
 - `audit/` beside the images, capped at 10,000 records and 256 MiB
 
 Box orders source paths by UTF-8 bytes when computing the source digest. The same order breaks ties between sessions with equal timestamps at the 2,000-session limit. Changing the host locale leaves these choices unchanged. If a previous version used a different order, `knolo-box verify --strict` may report stale sources after upgrading. Run `knolo-box build` once with the same config to refresh the pins.

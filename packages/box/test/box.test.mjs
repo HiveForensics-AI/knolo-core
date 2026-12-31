@@ -1327,6 +1327,51 @@ test('cortex verify accepts a valve trace and fails closed on a changed gap or b
   assert.equal(changed.ok, false);
 });
 
+test('mcp --shared launches only the generated shared config and never falls back', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const output = path.join(home, 'box output');
+  const configPath = path.join(home, 'box.json');
+  const files = path.join(home, 'files');
+  await mkdir(files);
+  await writeFile(path.join(files, 'guide.md'), 'Public orchard guide.\n');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      output,
+      grokHome: home,
+      scopes: {
+        files: { roots: [files] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    })
+  );
+  const args = [binPath, 'mcp', '--config', configPath];
+  const built = await run([binPath, 'build', '--config', configPath]);
+  assert.equal(built.code, 0, built.stderr);
+  const primary = path.join(output, 'knolo-mcp.json');
+  const shared = path.join(output, 'knolo-mcp-shared.json');
+  const original = await readFile(primary);
+  await rm(primary);
+  const launched = await run([...args, '--shared']);
+  assert.equal(launched.code, 0, launched.stderr);
+  assert.equal(launched.stdout, '');
+  assert.equal((await run(args)).code, 1);
+  await writeFile(primary, original);
+  await rm(shared);
+  for (const contents of [undefined, '{', '{"mounts":[]}']) {
+    if (contents !== undefined) await writeFile(shared, contents);
+    const refused = await run([...args, '--shared']);
+    assert.equal(refused.code, 1);
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /knolo-mcp-shared\.json.*knolo-box build/);
+  }
+  const ordinary = await run(args);
+  assert.equal(ordinary.code, 0, ordinary.stderr);
+});
+
 test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async () => {
   // POSIX execute bits are not meaningful on Windows.
   if (process.platform !== 'win32') {
