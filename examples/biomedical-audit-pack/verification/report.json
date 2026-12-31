@@ -1,0 +1,65 @@
+{
+  "syntheticStudyAudit": {
+    "donorCount": 24,
+    "runCount": 48,
+    "overlappingDonors": [
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D06",
+      "D07",
+      "D08",
+      "D09",
+      "D10",
+      "D11",
+      "D12",
+      "D13",
+      "D14",
+      "D15",
+      "D16",
+      "D17",
+      "D18",
+      "D19",
+      "D20",
+      "D21",
+      "D22",
+      "D23",
+      "D24"
+    ],
+    "mixedBatches": [],
+    "perfectBatchConfounding": true,
+    "decision": "ABSTAIN"
+  },
+  "compositionRoot": "sha256-91eac2ecfed67937919ac9517436ef37c5d2f2ea41526424228bf4ce96d743cd",
+  "attestation": "cited",
+  "originalImagesUnchanged": true,
+  "changedMembersRejected": 2,
+  "verified": [
+    {
+      "alias": "ms-qc",
+      "question": "analytical release gate",
+      "stateRoot": "sha256-f4fd79d97d60810648f414abb7b627cb4746f7f00a7b89980ffa799293552827",
+      "sha256": "9d8fdaafa819853acce2967f1415e0701eb52131afcada80dcef5664163dbdcf",
+      "bundleSha256": "sha256-4c8b3922e87013730ef4274b29356ec6beebf8588c9d08c6b307e2c4e998256a",
+      "wrongPackRejected": true
+    },
+    {
+      "alias": "validation",
+      "question": "donor isolation gate",
+      "stateRoot": "sha256-d9d2207fd2faa6da0115f2278e5f1949f1302dacf6ed4c94269c1f0bf3790568",
+      "sha256": "9556b5f397c270666322c07ae0805835b800b3becee940b6b5a2299f161397c2",
+      "bundleSha256": "sha256-6d576d250eba31c81d8356202d383c6bdc893f7ba2e2fce0d2a36edebf17685f",
+      "wrongPackRejected": true
+    },
+    {
+      "alias": "decision",
+      "question": "conditional release rule",
+      "stateRoot": "sha256-6d9172cdeb664ebbfa1a977ff51b16f076d045d4c07ac98591f3b24921912142",
+      "sha256": "ae760361e04f132cebdbf61e3f193244fe316b3925afa3bf73ae7312a57c6f45",
+      "bundleSha256": "sha256-fb0a065405805acfb332a7b4c5282a8cc88a852e44a53728466adab155c8b670",
+      "wrongPackRejected": true
+    }
+  ]
+}
