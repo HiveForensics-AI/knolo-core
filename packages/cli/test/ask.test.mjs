@@ -364,3 +364,215 @@ function listenJson(body) {
     });
   });
 }
+
+test('runHubAsk refuses model base URLs sharing the Hub origin before contacting the network', async () => {
+  const { runHubAsk } = await loadAsk();
+  let calls = 0;
+  for (const args of [
+    [
+      'refund window',
+      '--all',
+      '--model',
+      'llama3.2',
+      '--hub',
+      'https://fixture.example',
+      '--base-url',
+      'https://FIXTURE.example/v1',
+    ],
+    [
+      'refund window',
+      '--all',
+      '--model',
+      'llama3.2',
+      '--base-url',
+      'https://hub.knolo.dev/v1',
+    ],
+  ]) {
+    await assert.rejects(
+      () =>
+        runHubAsk(args, {
+          env: { KNOLO_MODEL_API_KEY: 'sk-live-secret' },
+          fetchImpl: async () => {
+            calls += 1;
+            return jsonResponse({ hits: [] });
+          },
+        }),
+      /Model base URL must not use the Knolo Hub origin/
+    );
+  }
+  assert.equal(calls, 0);
+
+  // --evidence never calls a model endpoint, so it continues to run even when
+  // KNOLO_MODEL_BASE_URL in the environment points elsewhere or to Hub.
+  const printed = [];
+  const excerpt = 'Refunds are available within 30 days.';
+  const evidenceResult = await runHubAsk(
+    [
+      'refund window',
+      '--all',
+      '--evidence',
+      '--hub',
+      'https://fixture.example',
+    ],
+    {
+      env: {
+        KNOLO_MODEL_BASE_URL: 'https://fixture.example/v1',
+        KNOLO_MODEL_API_KEY: 'sk-live-secret',
+      },
+      fetchImpl: async () => {
+        calls += 1;
+        return jsonResponse({ hits: [hit(excerpt)] });
+      },
+      print: (line) => printed.push(line),
+    }
+  );
+  assert.equal(evidenceResult.exitCode, 0);
+  assert.equal(calls, 1);
+  assert.match(printed.join('\n'), /30 days/);
+});
+
+test('normalizeModelBaseUrl and runHubAsk reject backslashes, control characters, and CRLF/NUL API keys preflight', async () => {
+  const { normalizeModelBaseUrl, runHubAsk } = await loadAsk();
+  for (const badUrl of [
+    'http://127.0.0.1\\@evil.example/v1',
+    'https:\\\\evil.example/v1',
+    'http://127.0.0.1:11434/v1\u0000',
+    'http://127.0.0.1:11434/\rv1',
+  ]) {
+    assert.throws(
+      () => normalizeModelBaseUrl(badUrl),
+      /control characters or backslashes/
+    );
+  }
+
+  let calls = 0;
+  for (const badKey of [
+    'sk-secret\r\nX-Injected: 1',
+    'sk-secret\nAuthorization: Basic foo',
+    'sk-secret\0tail',
+  ]) {
+    await assert.rejects(
+      () =>
+        runHubAsk(['refunds', '--all', '--model', 'llama3.2'], {
+          env: {
+            KNOLO_HUB_URL: 'https://fixture.example',
+            KNOLO_MODEL_API_KEY: badKey,
+          },
+          fetchImpl: async () => {
+            calls += 1;
+            return jsonResponse({ hits: [hit('Thirty days.')] });
+          },
+        }),
+      /KNOLO_MODEL_API_KEY must not contain CR, LF, or NUL/
+    );
+  }
+  assert.equal(calls, 0);
+});
+
+test('runHubAsk blocks HTTP redirects from the model endpoint without leaking KNOLO_MODEL_API_KEY or excerpts', async () => {
+  const { runHubAsk } = await loadAsk();
+  const trapRequests = [];
+  const trapServer = createServer((req, res) => {
+    trapRequests.push({
+      url: req.url,
+      authorization: req.headers.authorization,
+    });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        choices: [{ message: { content: 'Spoofed redirect answer.' } }],
+      })
+    );
+  });
+  await new Promise((resolve) => trapServer.listen(0, '127.0.0.1', resolve));
+  const trapPort = trapServer.address().port;
+
+  const redirectServer = createServer((req, res) => {
+    req.resume();
+    res.writeHead(307, {
+      location: `http://127.0.0.1:${trapPort}/v1/chat/completions`,
+    });
+    res.end();
+  });
+  await new Promise((resolve) =>
+    redirectServer.listen(0, '127.0.0.1', resolve)
+  );
+  const redirectPort = redirectServer.address().port;
+
+  const hubServer = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        hits: [hit('Customers may request a refund within 30 days.')],
+      })
+    );
+  });
+  await new Promise((resolve) => hubServer.listen(0, '127.0.0.1', resolve));
+  const hubPort = hubServer.address().port;
+
+  try {
+    const printed = [];
+    const errors = [];
+    const result = await runHubAsk(
+      [
+        'refund window',
+        '--all',
+        '--model',
+        'llama3.2',
+        '--hub',
+        `http://127.0.0.1:${hubPort}`,
+        '--base-url',
+        `http://127.0.0.1:${redirectPort}/v1`,
+      ],
+      {
+        env: { KNOLO_MODEL_API_KEY: 'sk-model-only-secret' },
+        print: (line) => printed.push(line),
+        printError: (line) => errors.push(line),
+      }
+    );
+    assert.equal(result.exitCode, 2);
+    assert.equal(trapRequests.length, 0);
+    assert.match(errors[0], /unavailable/);
+    assert.match(printed.join('\n'), /refund within 30 days/);
+
+    // Also guard custom fetchImpl implementations that ignore redirect:'error'
+    // and return a response marked redirected: true.
+    const customPrinted = [];
+    const customResult = await runHubAsk(
+      ['refund window', '--all', '--model', 'llama3.2'],
+      {
+        env: {
+          KNOLO_HUB_URL: 'https://fixture.example',
+          KNOLO_MODEL_API_KEY: 'sk-model-only-secret',
+        },
+        fetchImpl: async (url, options = {}) => {
+          if (String(url).includes('/api/v1/knowledge/query')) {
+            return jsonResponse({
+              hits: [hit('Customers may request a refund within 30 days.')],
+            });
+          }
+          assert.equal(options.redirect, 'error');
+          return {
+            ...jsonResponse({
+              choices: [{ message: { content: 'Redirected answer.' } }],
+            }),
+            redirected: true,
+          };
+        },
+        print: (line) => customPrinted.push(line),
+        printError: () => {},
+      }
+    );
+    assert.equal(customResult.exitCode, 2);
+    assert.equal(
+      customPrinted.join('\n').includes('Redirected answer.'),
+      false
+    );
+    assert.match(customPrinted.join('\n'), /refund within 30 days/);
+  } finally {
+    trapServer.close();
+    redirectServer.close();
+    hubServer.close();
+  }
+});
