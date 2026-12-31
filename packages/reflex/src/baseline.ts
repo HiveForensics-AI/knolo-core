@@ -3,7 +3,11 @@ import {
   type ReflexEvaluationTaskV1,
   type ReflexModelAdapterV1,
 } from './evaluation.js';
-import { selectReflexContextV1, type ReflexSessionV1 } from './runtime.js';
+import {
+  selectReflexContextV1,
+  validateReflexOutputV1,
+  type ReflexSessionV1,
+} from './runtime.js';
 
 export type ReflexEvaluationVariantV1 = {
   id: string;
@@ -19,6 +23,7 @@ export type ReflexVariantReportV1 = {
   abstainedTasks: number;
   failures: number;
   policyViolations: number;
+  outputValidationFailures: number;
   coverage: number;
   failureRate: number | null;
   upperFailureBound: number | null;
@@ -130,6 +135,7 @@ export async function compareReflexVariantsV1(
     let answeredTasks = 0;
     let failures = 0;
     let policyViolations = 0;
+    let outputValidationFailures = 0;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     const latencies: number[] = [];
@@ -201,9 +207,18 @@ export async function compareReflexVariantsV1(
         Object.is(latencyMs, -0)
       )
         throw new Error('Variant latencyMs must be a non-negative number.');
+      const output = own(result, 'output');
+      const outputInvalid =
+        output !== undefined &&
+        session !== undefined &&
+        'outputSchema' in selected &&
+        selected.outputSchema !== null &&
+        !validateReflexOutputV1(output, { schema: selected.outputSchema })
+          .valid;
       totalOutputTokens += outputTokens;
       latencies.push(latencyMs);
-      if (failure) failures++;
+      if (outputInvalid) outputValidationFailures++;
+      if (failure || outputInvalid) failures++;
       if (policyViolation) policyViolations++;
     }
     const upperFailureBound = answeredTasks
@@ -217,6 +232,7 @@ export async function compareReflexVariantsV1(
       abstainedTasks: taskCount - answeredTasks,
       failures,
       policyViolations,
+      outputValidationFailures,
       coverage: taskCount ? answeredTasks / taskCount : 0,
       failureRate: answeredTasks ? failures / answeredTasks : null,
       upperFailureBound,
