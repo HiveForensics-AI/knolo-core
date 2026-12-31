@@ -4,7 +4,7 @@ import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
-import { exportBox, type BoxExportReport } from './export.js';
+import { exportBox, verifyBoxExport, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
@@ -17,11 +17,29 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]\nknolo-box verify --export <dir>  Check a public export against its saved report offline.'
     );
     return command ? 0 : 1;
   }
   try {
+    if (argv.some((arg) => arg === '--export' || arg.startsWith('--export='))) {
+      if (
+        command !== 'verify' ||
+        argv.length !== 3 ||
+        argv[1] !== '--export' ||
+        !argv[2].trim() ||
+        argv[2].startsWith('--')
+      ) {
+        throw new BoxError(
+          'BOX_EXPORT',
+          'Use knolo-box verify --export <dir> without other options.'
+        );
+      }
+      const report = await verifyBoxExport(argv[2]);
+      if (report.reason) console.error(`knolo-box: ${report.reason}`);
+      console.log(JSON.stringify(report, null, 2));
+      return report.ok ? 0 : 1;
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
