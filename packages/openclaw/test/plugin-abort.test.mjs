@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { KnoloOpenClawService } from '@knolo/tools';
 import { createKnowledgeImageV5 } from '@knolo/core';
 
 registerHooks({
@@ -136,103 +137,78 @@ test('knolo_search aborted while initializing the service does not evict existin
   }
 });
 
-test('knolo_search aborted while queued behind an audit write does not evict the prior receipt or leave an orphaned receipt', async () => {
-  const { root, auditDir, searchTool } = await createPluginFixture();
-  try {
-    // Warm up the service cache and establish one valid receipt.
-    const first = await searchTool.execute('call-1', {
-      query: 'enterprise refunds',
+test(
+  'abort after a search joins the queue preserves its predecessor receipt',
+  { timeout: 10000 },
+  async (t) => {
+    const { root, auditDir, searchTool } = await createPluginFixture();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const queued = Promise.withResolvers();
+    const proto = KnoloOpenClawService.prototype;
+    const enqueue = proto.enqueueAudit;
+    let owner;
+    // Keep the real serialization and retention logic. Gate the first work item
+    // inside the queue and observe the second enqueue on the same service.
+    t.mock.method(proto, 'enqueueAudit', function (work) {
+      if (!owner) {
+        owner = this;
+        return enqueue.call(this, async () => {
+          entered.resolve();
+          await release.promise;
+          return work();
+        });
+      }
+      assert.equal(this, owner);
+      const pending = enqueue.call(this, work);
+      queued.resolve();
+      return pending;
     });
-    const firstReceiptId = first.details.receipts[0].receiptId;
-    const firstFile = `${firstReceiptId}.json`;
-
-    // Start two concurrent searches on the same warmed service; abort the second
-    // immediately while it waits behind the first search's serialized audit tail.
     const controller = new AbortController();
-    const abortReason = new Error('client-cancelled-while-queued');
-
-    const second = searchTool.execute('call-2', {
-      query: 'enterprise refunds',
-    });
-    const third = searchTool.execute(
-      'call-3',
-      { query: 'enterprise refunds' },
-      controller.signal
-    );
-    const thirdRejection = assert.rejects(
-      third,
-      (error) => error === abortReason
-    );
-    controller.abort(abortReason);
-
-    const secondResult = await second;
-    const secondFile = `${secondResult.details.receipts[0].receiptId}.json`;
-    assert.notEqual(secondFile, firstFile);
-
-    await thirdRejection;
-
-    const files = (await readdir(auditDir)).filter((name) =>
-      name.endsWith('.json')
-    );
-    assert.deepEqual(files, [secondFile]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
+    const reason = new Error('cancelled while queued');
+    const args = { query: 'enterprise refunds' };
+    try {
+      const first = searchTool.execute('writer', args);
+      await entered.promise;
+      const second = searchTool.execute('waiting', args, controller.signal);
+      const rejected = assert.rejects(second, (e) => e === reason);
+      await queued.promise;
+      controller.abort(reason);
+      release.resolve();
+      const [result] = await Promise.all([first, rejected]);
+      assert.deepEqual(await readdir(auditDir), [
+        result.details.receipts[0].receiptId + '.json',
+      ]);
+    } finally {
+      release.resolve();
+      await rm(root, { recursive: true, force: true });
+    }
   }
-});
+);
 
-test('knolo_search aborted inside search before audit eviction preserves the existing receipt and surfaces the abort reason', async () => {
-  const { root, auditDir, config, searchSpec } = await createPluginFixture();
+test('abort after audit work starts but before eviction preserves a full audit directory', async (t) => {
+  const { root, auditDir, searchTool } = await createPluginFixture();
+  const controller = new AbortController();
+  const reason = new Error('cancelled during audit');
+  const args = { query: 'enterprise refunds' };
   try {
-    const controller = new AbortController();
-    const abortReason = new Error('client-cancelled-before-eviction');
-    let invocationChecks = 0;
-
-    // Warm up the service and create one committed receipt.
-    const warmupTool = searchSpec.factory({
-      api: { pluginConfig: config },
-      toolContext: {
-        memoryAudience: { agentId: 'support-agent', sessionId: 'session-1' },
-        assertInvocationCurrent() {},
-        assertMemoryAudienceCurrent() {},
-      },
+    const first = await searchTool.execute('warm', args);
+    const proto = KnoloOpenClawService.prototype;
+    const write = proto.writeReceiptUnlocked;
+    t.mock.method(proto, 'writeReceiptUnlocked', function (...params) {
+      // The real writer performs its entry check synchronously before awaiting
+      // mkdir. Cancel at this boundary, before retention can remove a file.
+      const pending = write.apply(this, params);
+      controller.abort(reason);
+      return pending;
     });
-    const first = await warmupTool.execute('call-warm', {
-      query: 'enterprise refunds',
-    });
-    const firstFile = `${first.details.receipts[0].receiptId}.json`;
-
-    // On the next search, abort right after serviceFor(config) finishes so the
-    // cancellation triggers inside service.search's assertCurrent callback
-    // before makeAuditSpace can unlink the existing receipt.
-    const abortingTool = searchSpec.factory({
-      api: { pluginConfig: config },
-      toolContext: {
-        memoryAudience: { agentId: 'support-agent', sessionId: 'session-1' },
-        assertInvocationCurrent() {
-          invocationChecks += 1;
-          // 1: executeWithCurrentToolContext entry, 2: before serviceFor,
-          // 3: after serviceFor (still active), 4+: inside service.search / audit write
-          if (invocationChecks === 3) {
-            controller.abort(abortReason);
-          }
-        },
-        assertMemoryAudienceCurrent() {},
-      },
-    });
-
     await assert.rejects(
-      abortingTool.execute(
-        'call-abort-in-search',
-        { query: 'enterprise refunds' },
-        controller.signal
-      ),
-      (error) => error === abortReason
+      searchTool.execute('cancel', args, controller.signal),
+      (e) => e === reason
     );
-
-    const files = (await readdir(auditDir)).filter((name) =>
-      name.endsWith('.json')
-    );
-    assert.deepEqual(files, [firstFile]);
+    assert.deepEqual(await readdir(auditDir), [
+      first.details.receipts[0].receiptId + '.json',
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
