@@ -1,21 +1,22 @@
-{"sha256":"8958efd5868955841834063949028a98e69a02233b6fca66ea5c42a4641ffb8a","stateRoot":"sha256-d951771e1dd9c33585fbc43c5dadc1c441b2efe21d9c4ba5c926cf005c16dcc8"}
+{"sha256":"76c6afd75adb4ed6caa61280c5b7770c9743ad6f0fdf5d329ea9ee399df34735","stateRoot":"sha256-8274919415cc84132feffd36062563d154e024dca1d26f54fdb7ae42a75843f3"}
 knolo-mcp: serving stdio
-machinedstackcase0 sha256-1d09dd87a04dee23a59d1d47454d14f7a3c4be5311dd19d9531cc172cef623f1 retrieved
-machinedstackcase1 sha256-addab8fed4f8421922ee1860e3d36df9c847d3f46890ba8e53b8e7ec664af79e retrieved
-machinedstackcase2 sha256-d00099312f2e50d7fb57c39335712ecf7445c4b6cc9573f035b20a186884a090 retrieved
-machinedstackcase3 sha256-12cb1ba39f78ed4795da85974fefad01ec726777803a08ff0a0cb033374ff4d6 retrieved
-machinedstackcase4 sha256-38885d03d10a2118a84b389e6ea70f6ca9ddf51460aa922e6aa2dea4f879aa43 retrieved
-machinedstackcase5 sha256-84b70d455574f4d94c2ef87256a5ef35695f84c4bde4a86067a16ef05998f3af retrieved
-machinedstackcase6 sha256-515297ffda054bce3a93444f4b0fac024157a252283265ea382e63555206414b retrieved
-{"ok":true,"action":"export","out":"/tmp/knolo-demo-PSqtRY/proof.json","redactedCaller":false}
+machinedstackcase0 sha256-1b425d3d0188e9abea3ba48f49e5d3a959d44c410f45e43a7a7b3e28b1712137 retrieved
+machinedstackcase1 sha256-51fa9b33297ffc90b5ad73e2e756102b73e2bb9fe4a4498b86ac1cfa8072d783 retrieved
+machinedstackcase2 sha256-26946558b101aa66e3d6f44122bb8880fe32a03c3f7e94255b0e19bada5be222 retrieved
+machinedstackcase3 sha256-db2d0c374c8ace5e704036ecc186cdeeda4464ac2fb62eb537544d839564199c retrieved
+machinedstackcase4 sha256-2d4e8426fa692c4f7b5717f2941e52cbe44222d3586030cf68629c3fdcb7d2f5 retrieved
+machinedstackcase5 sha256-a8d7da28838f3dfc5ebd95744dc55290e7f37dda1a1346fe7884a23425b49387 retrieved
+machinedstackcase6 sha256-f5fc4c932c2aec96ff86a2f000b14c377a126b1b6eeaafcf7108570bbee576e1 retrieved
+Retrieved gaps in micrometres [60,-40,20,19,null,5,null]
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-P9byoc/proof.json","redactedCaller":false}
 
 {
   "ok": true,
   "version": "knolo-receipt-bundle-v1",
   "type": "openclaw-knolo-query-v1",
-  "receiptId": "qr_6341be1db2e64fb6bf93d8d8",
-  "byteSha256": "8958efd5868955841834063949028a98e69a02233b6fca66ea5c42a4641ffb8a",
-  "stateRoot": "sha256-d951771e1dd9c33585fbc43c5dadc1c441b2efe21d9c4ba5c926cf005c16dcc8",
+  "receiptId": "qr_251b489b7a2e4d4b869a9a0a",
+  "byteSha256": "76c6afd75adb4ed6caa61280c5b7770c9743ad6f0fdf5d329ea9ee399df34735",
+  "stateRoot": "sha256-8274919415cc84132feffd36062563d154e024dca1d26f54fdb7ae42a75843f3",
   "principal": "box:reader",
   "redactedCaller": false,
   "integrity": "record-and-replay",
@@ -23,10 +24,10 @@ machinedstackcase6 sha256-515297ffda054bce3a93444f4b0fac024157a252283265ea382e63
 }
 {
   "version": "knolo-verified-answer-v1",
-  "bundleSha256": "sha256-e7263b89fa5ccaf473c0ef3e80146011478d16b3358ff286f3d63f08678866ee",
+  "bundleSha256": "sha256-c70314fb90a0cf3cf7332cecabe937f7b4f4f5873cd35aa8edbc7f1232ff5013",
   "pack": {
-    "byteSha256": "8958efd5868955841834063949028a98e69a02233b6fca66ea5c42a4641ffb8a",
-    "stateRoot": "sha256-d951771e1dd9c33585fbc43c5dadc1c441b2efe21d9c4ba5c926cf005c16dcc8"
+    "byteSha256": "76c6afd75adb4ed6caa61280c5b7770c9743ad6f0fdf5d329ea9ee399df34735",
+    "stateRoot": "sha256-8274919415cc84132feffd36062563d154e024dca1d26f54fdb7ae42a75843f3"
   }
 }
 Rejected altered image

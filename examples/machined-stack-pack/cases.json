@@ -3,7 +3,7 @@
     "record": {
       "id": "machinedstackcase0",
       "revision": "r1",
-      "scenario": "Positive guaranteed gap",
+      "scenario": "Assembly drawing 0",
       "slot": {
         "nominal": "10110",
         "lower": "-10",
@@ -24,16 +24,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 20,
-      "expectedGapUm": 60
+      "minimumUm": 20
     },
-    "expected": "match"
+    "expected": "match",
+    "expectedGapUm": 60
   },
   "machinedstackcase1": {
     "record": {
       "id": "machinedstackcase1",
       "revision": "r1",
-      "scenario": "Each part in spec yet joint can bind",
+      "scenario": "Assembly drawing 1",
       "slot": {
         "nominal": "10010",
         "lower": "-10",
@@ -54,16 +54,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 0,
-      "expectedGapUm": -40
+      "minimumUm": 0
     },
-    "expected": "reject"
+    "expected": "reject",
+    "expectedGapUm": -40
   },
   "machinedstackcase2": {
     "record": {
       "id": "machinedstackcase2",
       "revision": "r1",
-      "scenario": "Exactly at minimum clearance",
+      "scenario": "Assembly drawing 2",
       "slot": {
         "nominal": "10070",
         "lower": "-10",
@@ -84,16 +84,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 20,
-      "expectedGapUm": 20
+      "minimumUm": 20
     },
-    "expected": "match"
+    "expected": "match",
+    "expectedGapUm": 20
   },
   "machinedstackcase3": {
     "record": {
       "id": "machinedstackcase3",
       "revision": "r1",
-      "scenario": "One micrometre short",
+      "scenario": "Assembly drawing 3",
       "slot": {
         "nominal": "10069",
         "lower": "-10",
@@ -114,16 +114,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 20,
-      "expectedGapUm": 19
+      "minimumUm": 20
     },
-    "expected": "reject"
+    "expected": "reject",
+    "expectedGapUm": 19
   },
   "machinedstackcase4": {
     "record": {
       "id": "machinedstackcase4",
       "revision": "r1",
-      "scenario": "Unknown upper deviation",
+      "scenario": "Assembly drawing 4",
       "slot": {
         "nominal": "10070",
         "lower": "-10",
@@ -144,16 +144,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 20,
-      "expectedGapUm": null
+      "minimumUm": 20
     },
-    "expected": "hold"
+    "expected": "hold",
+    "expectedGapUm": null
   },
   "machinedstackcase5": {
     "record": {
       "id": "machinedstackcase5",
       "revision": "r1",
-      "scenario": "Third spacer contributes",
+      "scenario": "Assembly drawing 5",
       "slot": {
         "nominal": "10070",
         "lower": "-10",
@@ -180,16 +180,16 @@
           "unit": "um"
         }
       ],
-      "minimumUm": 10,
-      "expectedGapUm": 5
+      "minimumUm": 10
     },
-    "expected": "reject"
+    "expected": "reject",
+    "expectedGapUm": 5
   },
   "machinedstackcase6": {
     "record": {
       "id": "machinedstackcase6",
       "revision": "r1",
-      "scenario": "Submicron input outside fixture resolution",
+      "scenario": "Assembly drawing 6",
       "slot": {
         "nominal": "10070",
         "lower": "-10",
@@ -210,9 +210,9 @@
           "unit": "mm"
         }
       ],
-      "minimumUm": 0,
-      "expectedGapUm": null
+      "minimumUm": 0
     },
-    "expected": "hold"
+    "expected": "hold",
+    "expectedGapUm": null
   }
 }

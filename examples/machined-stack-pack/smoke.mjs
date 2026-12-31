@@ -79,6 +79,7 @@ try {
   });
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const cases = read(join(here, 'cases.json'));
+  const retrieved = [];
   let receipt;
   for (const [key, { record, expected }] of Object.entries(cases)) {
     const result = await request('tools/call', {
@@ -98,10 +99,34 @@ try {
     const row = JSON.parse(content.match(/^Record: (.+)$/m)[1]);
     assert.equal(row.id, key);
     assert.equal(row.revision, 'r1');
+    assert.ok(!content.includes('expectedGapUm'));
     assert.deepEqual(row, record);
+    retrieved.push(row);
     console.log(key, objectId, 'retrieved');
     if (expected === 'reject') receipt ??= result.receipts[0].receiptId;
   }
+  // Feed only retrieved inputs to the independent decimal calculator.
+  const gaps = JSON.parse(
+    execFileSync(
+      'python3',
+      [
+        '-B',
+        '-c',
+        'import json,sys; from test_decisions import clearance; print(json.dumps([clearance(r) for r in json.load(sys.stdin)]))',
+      ],
+      {
+        cwd: here,
+        input: JSON.stringify(retrieved),
+        encoding: 'utf8',
+        timeout: 10000,
+      }
+    )
+  );
+  assert.deepEqual(
+    gaps,
+    retrieved.map((row) => cases[row.id].expectedGapUm)
+  );
+  console.log('Retrieved gaps in micrometres', JSON.stringify(gaps));
   const cli = process.env.CLI_BIN || bin('cli');
   assert.match(receipt, /^qr_/);
   console.log(

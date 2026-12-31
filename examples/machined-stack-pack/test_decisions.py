@@ -37,7 +37,8 @@ class ClearanceTests(unittest.TestCase):
             Path(__file__).with_name("cases.json").read_text()
         ).values():
             row = case["record"]
-            self.assertEqual(clearance(row), row["expectedGapUm"])
+            self.assertNotIn("expectedGapUm", row)
+            self.assertEqual(clearance(row), case["expectedGapUm"])
 
 
 class DecisionTests(unittest.TestCase):

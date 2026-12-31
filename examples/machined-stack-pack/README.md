@@ -6,6 +6,8 @@ Subtract the sum of maximum insert dimensions from the minimum slot dimension. S
 
 A minimum slot of 10000 µm and two in-spec inserts at 4030 and 6010 µm give a worst-case gap of −40 µm. This fails a zero-clearance threshold even though each part may be within tolerance. The evaluator uses decimal conversion followed by integer arithmetic and checks the hand-calculated gaps separately. Submicron inputs stay unresolved.
 
+The searchable image contains neutral drawing labels and input dimensions. Hand-calculated gaps stay in cases.json outside the image. The smoke sends only retrieved rows to Python and compares the returned gaps against those answers.
+
 ### Reproduce from the repository root
 
 ```sh
@@ -25,8 +27,8 @@ Synthetic examples only. A receipt checks query integrity. It cannot establish t
 
 The [fixture](cases.json) keeps the expected outcomes separate from the searchable records. Match means the stated condition holds under the exercise rules, reject means it fails, and hold means evidence is insufficient. The exported query identifies case 1. See the [actual output](verification/output.txt), [mount guide](../../docs/guides/pack-share-mount.md) and [receipt guide](../../docs/guides/receipt-bundle.md).
 
-- sha256 `8958efd5868955841834063949028a98e69a02233b6fca66ea5c42a4641ffb8a`
-- stateRoot `sha256-d951771e1dd9c33585fbc43c5dadc1c441b2efe21d9c4ba5c926cf005c16dcc8`
+- sha256 `76c6afd75adb4ed6caa61280c5b7770c9743ad6f0fdf5d329ea9ee399df34735`
+- stateRoot `sha256-8274919415cc84132feffd36062563d154e024dca1d26f54fdb7ae42a75843f3`
 
 ```sh
 cd examples/machined-stack-pack/verification
