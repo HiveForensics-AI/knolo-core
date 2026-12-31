@@ -425,15 +425,13 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
 
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
+  const layout = pythonLayout(lines);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
-  let index = 0;
-  while (index < lines.length) {
+  let decorated: number | null = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (layout[index]?.kind !== 'statement') continue;
     const line = lines[index] ?? '';
-    if (line.trim() === '') {
-      index += 1;
-      continue;
-    }
     const indent = leadingSpaces(line);
     while (
       classIndents.length > 0 &&
@@ -441,29 +439,19 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const found = classMatched ?? matched;
-    if (!found) {
-      index += 1;
+    if (line.trim().startsWith('@')) {
+      decorated ??= index;
       continue;
     }
-    let start = index;
-    while (start > 0) {
-      const previous = lines[start - 1] ?? '';
-      if (
-        leadingSpaces(previous) === indent &&
-        previous.trim().startsWith('@')
-      ) {
-        start -= 1;
-        continue;
-      }
-      break;
-    }
-    const headerEnd = pythonHeaderEnd(lines, index);
-    const end = pythonBlockEnd(lines, headerEnd, indent);
+    const start = decorated ?? index;
+    decorated = null;
+    const found = PYTHON_DEFINITION.exec(line);
+    if (!found) continue;
+    const isClass = found[1] === 'class';
+    const headerEnd = pythonHeaderEnd(layout, index);
+    const end = pythonBlockEnd(lines, layout, index, indent);
     const name = sanitizeName(found[2] ?? 'anon');
-    const kind: CodeKind = classMatched
+    const kind: CodeKind = isClass
       ? 'class'
       : classIndents.length > 0
         ? 'method'
@@ -483,71 +471,105 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       text: body,
       signature,
     });
-    if (classMatched) classIndents.push(indent);
-    index = headerEnd + 1;
+    if (isClass) classIndents.push(indent);
   }
   return chunks;
 }
 
-function pythonHeaderEnd(lines: string[], header: number): number {
+const PYTHON_DEFINITION =
+  /^[ \t]*(?:async\s+)?(def|class)\s+([\p{L}_][\p{L}\p{N}_]*)/u;
+
+type PythonLine = {
+  /** `inside` continues the statement above: an open string, bracket or `\\`. */
+  kind: 'statement' | 'inside' | 'comment' | 'blank';
+  /** The line holds the colon that ends a `def` or `class` header. */
+  colon: boolean;
+};
+
+/**
+ * Says what each line is, so that text in a docstring is not read as code and
+ * a statement may span lines. If a triple-quoted string is never closed, as in a
+ * half-finished edit, strings are read line by line instead, so that the
+ * definitions after it are still found.
+ */
+function pythonLayout(lines: string[], blockStrings = true): PythonLine[] {
+  const layout: PythonLine[] = [];
   let depth = 0;
-  let quote: string | null = null;
-  for (let cursor = header; cursor < lines.length; cursor += 1) {
-    const line = lines[cursor] ?? '';
+  let quote = '';
+  let joined = false;
+  let colonSeen = false;
+  for (const line of lines) {
+    // A definition cannot start inside a bracket, so an unclosed one ended here.
+    if (quote === '' && depth > 0 && PYTHON_DEFINITION.test(line)) depth = 0;
+    const trimmed = line.trim();
+    const inside = quote !== '' || depth > 0 || joined;
+    const kind = inside
+      ? 'inside'
+      : trimmed === ''
+        ? 'blank'
+        : trimmed.startsWith('#')
+          ? 'comment'
+          : 'statement';
+    if (kind === 'statement') colonSeen = false;
+    let colon = false;
+    joined = false;
     for (let pos = 0; pos < line.length; pos += 1) {
       const ch = line[pos] ?? '';
-      if (quote !== null) {
-        if (ch === '\\') {
-          pos += 1;
-          continue;
+      if (ch === '\\') {
+        joined = pos === line.length - 1;
+        pos += 1;
+      } else if (quote !== '') {
+        if (line.startsWith(quote, pos)) {
+          pos += quote.length - 1;
+          quote = '';
         }
-        if (quote.length === 3) {
-          if (line.slice(pos, pos + 3) === quote) {
-            quote = null;
-            pos += 2;
-          }
-        } else if (ch === quote) {
-          quote = null;
-        }
-        continue;
-      }
-      if (ch === '#') break;
-      if (ch === "'" || ch === '"') {
-        const triple = line.slice(pos, pos + 3);
-        if (triple === "'''" || triple === '"""') {
-          quote = triple;
-          pos += 2;
-        } else {
-          quote = ch;
-        }
-        continue;
-      }
-      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-      else if (ch === ')' || ch === ']' || ch === '}')
+      } else if (ch === '#') {
+        break;
+      } else if (ch === "'" || ch === '"') {
+        const triple = blockStrings && line.startsWith(ch.repeat(3), pos);
+        quote = triple ? ch.repeat(3) : ch;
+        pos += quote.length - 1;
+      } else if (ch === '(' || ch === '[' || ch === '{') {
+        depth += 1;
+      } else if (ch === ')' || ch === ']' || ch === '}') {
         depth = Math.max(0, depth - 1);
-      else if (ch === ':' && depth === 0) return cursor;
+      } else if (ch === ':' && depth === 0 && !colonSeen) {
+        colon = true;
+        colonSeen = true;
+      }
     }
-    if (quote !== null && quote.length === 1) quote = null;
+    // Only a triple-quoted string, or a line ending in `\\`, runs on.
+    if (quote.length === 1 && !joined) quote = '';
+    layout.push({ kind, colon });
   }
-  return header;
+  if (quote.length === 3) return pythonLayout(lines, false);
+  return layout;
+}
+
+function pythonHeaderEnd(layout: PythonLine[], header: number): number {
+  let cursor = header;
+  while (!layout[cursor]?.colon) {
+    cursor += 1;
+    if (layout[cursor]?.kind !== 'inside') return header;
+  }
+  return cursor;
 }
 
 function pythonBlockEnd(
   lines: string[],
+  layout: PythonLine[],
   header: number,
   indent: number
 ): number {
-  let cursor = header + 1;
   let last = header + 1;
-  while (cursor < lines.length) {
-    const line = lines[cursor] ?? '';
-    if (line.trim() === '') {
-      cursor += 1;
-      continue;
-    }
-    if (leadingSpaces(line) <= indent) break;
-    cursor += 1;
-    last = cursor;
+  for (let cursor = header + 1; cursor < lines.length; cursor += 1) {
+    const kind = layout[cursor]?.kind;
+    if (kind === 'blank') continue;
+    const deeper = leadingSpaces(lines[cursor] ?? '') > indent;
+    if (kind === 'statement' && !deeper) break;
+    // A comment further left does not end the block, and is not its last line.
+    if (kind === 'comment' && !deeper) continue;
+    last = cursor + 1;
   }
   return last;
 }

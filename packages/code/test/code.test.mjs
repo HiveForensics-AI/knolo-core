@@ -369,6 +369,102 @@ test('python multi-line def and class headers keep full signatures and bodies', 
   assert.equal(structure.text.includes('helper-body-marker'), false);
 });
 
+async function scanPythonLines(lines) {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'sample.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  return chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .sort((left, right) => left.start - right.start)
+    .map(({ kind, name, start, end }) => [kind, name, start, end]);
+}
+
+test('python text in a docstring is not read as code', async () => {
+  const found = await scanPythonLines([
+    'def first():',
+    '    """Return a',
+    '    class that decides what to do',
+    '',
+    'def not_code():',
+    'text at the left margin',
+    '    """',
+    '    return 1',
+    '',
+    'def second():',
+    '    return {"a": 2}',
+    '',
+  ]);
+  assert.deepEqual(found, [
+    ['function', 'first', 1, 8],
+    ['function', 'second', 10, 11],
+  ]);
+});
+
+test('python blocks continue past comments, brackets and strings at the margin', async () => {
+  const found = await scanPythonLines([
+    'class Report:',
+    '# a comment at the margin',
+    '    def query(self):',
+    '        rows = run("""',
+    'SELECT 1',
+    '""", [',
+    '1,',
+    '])',
+    '# another one',
+    '        return rows',
+    '',
+    '# about the next function',
+    'def after(): return (',
+    '1)',
+    '',
+  ]);
+  assert.deepEqual(found, [
+    ['class', 'Report', 1, 10],
+    ['method', 'query', 3, 10],
+    ['function', 'after', 13, 14],
+  ]);
+});
+
+test('python definitions start at the first line of a multi-line decorator', async () => {
+  const found = await scanPythonLines([
+    '@route(',
+    '    "/quotes",',
+    ')',
+    '# why it is cached',
+    '@cached',
+    'def quotes():',
+    '    return []',
+    '',
+  ]);
+  assert.deepEqual(found, [['function', 'quotes', 1, 7]]);
+});
+
+test('python definitions after an unclosed bracket or string are still found', async () => {
+  for (const broken of ['value = call(', 'value = """half finished']) {
+    const found = await scanPythonLines([
+      'def before():',
+      '    return 1',
+      '',
+      broken,
+      '',
+      'def after(',
+      '    item,',
+      '):',
+      '    return item',
+      '',
+    ]);
+    assert.deepEqual(
+      found,
+      [
+        ['function', 'before', 1, 2],
+        ['function', 'after', 6, 9],
+      ],
+      broken
+    );
+  }
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
