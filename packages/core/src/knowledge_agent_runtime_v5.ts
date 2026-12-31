@@ -163,19 +163,21 @@ export async function executeKnowledgeAgentRunV1(
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new Error('V5 agent execution requires an executeStep function.');
   const optRecord = options as unknown as Record<string, unknown>;
-  const executeStep = ownValue(optRecord, 'executeStep');
+  // Read each option once, also when a class or a shared base object supplies it.
+  // Skipping an inherited agent would silently drop its tool policy.
+  const executeStep = optRecord.executeStep;
   if (typeof executeStep !== 'function')
     throw new Error('V5 agent execution requires an executeStep function.');
-  const rawNow = ownValue(optRecord, 'now');
+  const rawNow = optRecord.now;
   if (rawNow !== undefined && typeof rawNow !== 'function')
     throw new Error('V5 agent execution clock must be a function.');
-  const rawExecuteTool = ownValue(optRecord, 'executeTool');
+  const rawExecuteTool = optRecord.executeTool;
   if (rawExecuteTool !== undefined && typeof rawExecuteTool !== 'function')
     throw new Error('V5 agent execution executeTool must be a function.');
-  const rawPersist = ownValue(optRecord, 'persist');
+  const rawPersist = optRecord.persist;
   if (rawPersist !== undefined && typeof rawPersist !== 'function')
     throw new Error('V5 agent execution persist must be a function.');
-  const rawAgent = ownValue(optRecord, 'agent');
+  const rawAgent = optRecord.agent;
   if (
     rawAgent !== undefined &&
     (!rawAgent || typeof rawAgent !== 'object' || Array.isArray(rawAgent))
@@ -197,7 +199,7 @@ export async function executeKnowledgeAgentRunV1(
     throw new Error(
       'V5 agent input does not match the durable run input root.'
     );
-  const rawMaxSteps = ownValue(optRecord, 'maxSteps');
+  const rawMaxSteps = optRecord.maxSteps;
   const maxSteps = rawMaxSteps !== undefined ? rawMaxSteps : 64;
   if (
     typeof maxSteps !== 'number' ||
@@ -206,16 +208,18 @@ export async function executeKnowledgeAgentRunV1(
     maxSteps > 1000
   )
     throw new Error('V5 agent execution maxSteps must be between 1 and 1000.');
-  const now = (rawNow as (() => number) | undefined) ?? (() => Date.now());
-  const executeTool = rawExecuteTool as
+  // Bind the functions, so that a method of an options class can use `this`.
+  const now =
+    (rawNow?.bind(options) as (() => number) | undefined) ?? (() => Date.now());
+  const executeTool = rawExecuteTool?.bind(options) as
     ((call: ToolCallV1) => ToolResultV1 | Promise<ToolResultV1>) | undefined;
-  const persist = rawPersist as
+  const persist = rawPersist?.bind(options) as
     ((run: KnowledgeRunV1) => void | Promise<void>) | undefined;
   const agentSnapshot =
     rawAgent !== undefined
       ? snapshotAgent(rawAgent as unknown as Record<string, unknown>)
       : undefined;
-  const runStep = executeStep as (
+  const runStep = executeStep.bind(options) as (
     context: KnowledgeAgentStepContextV1
   ) => KnowledgeAgentStepV1 | Promise<KnowledgeAgentStepV1>;
   let run = initialRun;
@@ -399,6 +403,11 @@ function snapshotOwnRecord(value: unknown): Record<string, unknown> | null {
 }
 function snapshotAgent(raw: Record<string, unknown>): AgentDefinitionV1 {
   const out = snapshotOwnRecord(raw) ?? {};
+  // The snapshot has own fields only, and an agent without a policy may use any
+  // tool. Keep the fields that an agent class can supply with a getter.
+  for (const key of ['id', 'toolPolicy']) {
+    if (!hasOwn(out, key) && raw[key] !== undefined) out[key] = raw[key];
+  }
   const policy = ownValue(out, 'toolPolicy');
   if (policy !== undefined) {
     if (!policy || typeof policy !== 'object' || Array.isArray(policy))
