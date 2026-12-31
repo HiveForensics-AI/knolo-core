@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.7",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "env": {
+        "START_MCP_TIMEOUT_MS": "30000",
+        "RUN_MCP_TIMEOUT_MS": "60000"
+      }
+    }
+  }
+}
