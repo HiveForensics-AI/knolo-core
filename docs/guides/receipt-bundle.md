@@ -95,6 +95,21 @@ Evidence verify does not replay `knolo_kar_evaluate`, `knolo_kar_verify`,
 matching digest means the record and the pins agree. It does not mean the
 outcome is true.
 
+When you also have the original graph file, pass its exact bytes to Core.
+
+```js
+const report = verifyKnoloReceiptBundleV1(bundle, imageBytes, graphBytes);
+console.log(report.verifiedGraphSha256);
+```
+
+Core compares the bytes with the evidence receipt's `graphSha256`. Even
+reformatting JSON can change that digest. Supplying graph bytes fails for a
+query receipt, a missing graph pin or a mismatch. Omit the third argument
+to check only the bundle and image. In that case the report omits
+`verifiedGraphSha256`. For a redacted receipt the comparison is against the
+supplied pin only, since the original record digest is absent. This check
+does not parse the graph or replay the tool.
+
 ## V4 receipts
 
 `receipt-v1` is the V4 pack receipt. `knolo explain` and `verifyReceipt` check
