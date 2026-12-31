@@ -1,0 +1,34 @@
+{"sha256":"84495b6df0b17286634ccf5e158534dc82f1562592d118cdc9825029755e4808","stateRoot":"sha256-59ebf4d2b250edff6722920ce468cc04eed32798fc7e67d6bd90375fa4309dd2"}
+knolo-mcp: serving stdio
+androidsupportwindowcase0 sha256-fe61125c33ace0c947c7a1cd21fb990faf67f24408f3809aeedd0a19c4c6b89f retrieved
+androidsupportwindowcase1 sha256-7d3bcabf976830a210f70e73a161ab688db14c47405a680e19bafd55181e3ebc retrieved
+androidsupportwindowcase2 sha256-6f9fb227a9e01b8c6ae29c5d6401918e342decc35ae9876edb3dae207e020dd2 retrieved
+androidsupportwindowcase3 sha256-e773a6fbebd73e2e14617928527258c15242c19d9afa77d688303aa6296f322d retrieved
+androidsupportwindowcase4 sha256-8367a12b59cff4c6c60b17ceb9a36bbfef63694458e46b1d9d9fdc05965cdcf1 retrieved
+androidsupportwindowcase5 sha256-7560f517cab5b4281b70bf4f6052df2617e3adddd9d21ed435bf679fc6c10a5d retrieved
+androidsupportwindowcase6 sha256-21ae201eeb4e07a0ace2f07a978ac15878ac4ee3bfc0d8ba22560deb2ee3534b retrieved
+androidsupportwindowcase7 sha256-5c3ca5808bdb9338b76c306705beb4745814734cedcd5bc8bffbda33e2e32d13 retrieved
+androidsupportwindowcase8 sha256-3c3b880a9657674fd7e22c66ef8c6f32037dee705ce7ecceb4c0109af9d55dc1 retrieved
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-AdqkFw/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_74149988850d424b963d06ec",
+  "byteSha256": "84495b6df0b17286634ccf5e158534dc82f1562592d118cdc9825029755e4808",
+  "stateRoot": "sha256-59ebf4d2b250edff6722920ce468cc04eed32798fc7e67d6bd90375fa4309dd2",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-45347cd6fa5efca1ac4d7d1101309b6e32e67d2d289eed02f5d29a24285b1d86",
+  "pack": {
+    "byteSha256": "84495b6df0b17286634ccf5e158534dc82f1562592d118cdc9825029755e4808",
+    "stateRoot": "sha256-59ebf4d2b250edff6722920ce468cc04eed32798fc7e67d6bd90375fa4309dd2"
+  }
+}
+Rejected altered image
