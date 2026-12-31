@@ -195,7 +195,8 @@ export function evaluateKnowledgeQueryPolicyV5(
   const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   const queryResultSnapshot = snapshotPlainTree(
     queryResult,
-    'Malformed V5 query result.'
+    'Malformed V5 query result.',
+    true
   ) as KnowledgeQueryResultV1;
   verifyKnowledgeQueryResultV5(image, queryResultSnapshot);
   const policyRoot = knowledgePolicyRootV5(policySnapshot);
@@ -284,9 +285,12 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+// A query result may hold undefined values, which verifyKnowledgeQueryResultV5
+// treats as missing fields. omitUndefined leaves them out here as well.
 function snapshotPlainTree(
   value: unknown,
   errorMessage: string,
+  omitUndefined = false,
   seen = new WeakSet<object>()
 ): unknown {
   if (
@@ -316,7 +320,7 @@ function snapshotPlainTree(
           throw new Error(errorMessage);
         const item = value[i];
         if (value.length !== len) throw new Error(errorMessage);
-        out.push(snapshotPlainTree(item, errorMessage, seen));
+        out.push(snapshotPlainTree(item, errorMessage, omitUndefined, seen));
         if (value.length !== len) throw new Error(errorMessage);
       }
       if (value.length !== len) throw new Error(errorMessage);
@@ -332,12 +336,13 @@ function snapshotPlainTree(
     for (const key of Object.keys(value)) {
       const entry = value[key];
       if (entry === undefined) {
+        if (omitUndefined) continue;
         throw new Error(errorMessage);
       }
       Object.defineProperty(out, key, {
         configurable: true,
         enumerable: true,
-        value: snapshotPlainTree(entry, errorMessage, seen),
+        value: snapshotPlainTree(entry, errorMessage, omitUndefined, seen),
         writable: true,
       });
     }

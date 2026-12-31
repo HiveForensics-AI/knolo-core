@@ -176,3 +176,35 @@ test('verifyKnowledgeAuthorizationResultV5 uses canonical CBOR comparison, rejec
       err instanceof Error && !/Malformed V5 query result/i.test(err.message)
   );
 });
+
+test('an undefined field in a query result counts as missing, as in verifyKnowledgeQueryResultV5', () => {
+  const { policy, image, queryResult, authResult } = makeFixture();
+  const withUndefined = {
+    ...queryResult,
+    hits: queryResult.hits.map((hit) => ({
+      ...hit,
+      joinedObjectIds: undefined,
+    })),
+  };
+  assert.deepEqual(
+    evaluateKnowledgeQueryPolicyV5(image, withUndefined, policy, 'alice'),
+    authResult
+  );
+  assert.doesNotThrow(() =>
+    verifyKnowledgeAuthorizationResultV5(
+      image,
+      withUndefined,
+      policy,
+      authResult
+    )
+  );
+  // Any other extra field still fails.
+  const withExtra = {
+    ...queryResult,
+    hits: queryResult.hits.map((hit) => ({ ...hit, extra: 1 })),
+  };
+  assert.throws(
+    () => evaluateKnowledgeQueryPolicyV5(image, withExtra, policy, 'alice'),
+    /V5 query result root mismatch/
+  );
+});
