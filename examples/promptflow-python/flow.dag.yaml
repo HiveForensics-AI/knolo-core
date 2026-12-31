@@ -1,0 +1,15 @@
+inputs:
+  query:
+    type: string
+outputs:
+  evidence:
+    type: list
+    reference: ${lookup.output}
+nodes:
+  - name: lookup
+    type: python
+    source:
+      type: code
+      path: lookup.py
+    inputs:
+      query: ${inputs.query}
