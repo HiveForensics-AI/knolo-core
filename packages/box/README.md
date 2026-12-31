@@ -36,6 +36,22 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
+### Verify a public export offline
+
+After copying an export, run this in the receiving environment.
+
+```bash
+knolo-box verify --export ./received
+```
+
+Box reads `export-report.json` and checks each listed `skills.v5` or `files.v5` in that directory. It ignores the publisher's saved paths. It reruns V5 publish checks with the reported license and compares the scope, SHA-256, state root, byte count and chunk count. It prints JSON with `ok` and per-image results in `images`. A failed check names the problem on stderr and exits 1.
+
+Use this command on its own, without `--config` or `--strict`. It needs no local build, pins or source tree and writes nothing. The report must describe a successful public export with no overrides or findings. The directory and files cannot be symlinks. The read limits are 1 MiB for the report and 512 MiB per image.
+
+A match establishes consistency with the supplied report. To establish who published the images, confirm the digests separately with the publisher over a trusted channel.
+
+### Build output
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text

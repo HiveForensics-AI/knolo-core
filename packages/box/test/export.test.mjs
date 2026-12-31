@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
+  cp,
   mkdtemp,
   mkdir,
   readdir,
@@ -38,7 +39,7 @@ function quietEnv() {
   return env;
 }
 
-async function builtBox({ skill = CLEAN, memory } = {}) {
+async function builtBox({ skill = CLEAN, memory, files } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
   const skills = path.join(home, 'skills', 'refund-notes');
   await mkdir(skills, { recursive: true });
@@ -48,6 +49,11 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
     await mkdir(path.join(memoryRoot, 'topics'), { recursive: true });
     await writeFile(path.join(memoryRoot, 'topics', 'note.md'), memory);
   }
+  const filesRoot = path.join(home, 'files');
+  if (files) {
+    await mkdir(filesRoot);
+    await writeFile(path.join(filesRoot, 'guide.md'), files);
+  }
   const output = path.join(home, 'box');
   const config = {
     output,
@@ -55,7 +61,7 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
     agents: ['publisher', 'box'],
     agentId: 'publisher',
     scopes: {
-      files: { roots: [] },
+      files: { roots: files ? [filesRoot] : [] },
       skills: { roots: [path.join(home, 'skills')] },
       memory: { roots: memory ? [memoryRoot] : [] },
       transcripts: { roots: [] },
@@ -65,6 +71,26 @@ async function builtBox({ skill = CLEAN, memory } = {}) {
   const configPath = path.join(home, 'box.config.json');
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
   return { home, output, configPath };
+}
+
+async function publicExport(t, files) {
+  const { home, configPath, output } = await builtBox({ files });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'export');
+  const exported = await runExport(home, [
+    'export',
+    '--config',
+    configPath,
+    '--out',
+    out,
+    '--license',
+    'Apache-2.0',
+  ]);
+  assert.equal(exported.code, 0, exported.stderr);
+  const reportPath = path.join(out, 'export-report.json');
+  const report = JSON.parse(await readFile(reportPath, 'utf8'));
+  const verify = () => runExport(home, ['verify', '--export', out]);
+  return { home, configPath, output, out, report, reportPath, verify };
 }
 
 async function runExport(home, args) {
@@ -240,6 +266,171 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     assert.equal(saved.ok, true);
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify --export checks the delivered skills image against its report independently of local pins', async (t) => {
+  const { home, configPath, output, out } = await publicExport(t);
+  const receiver = path.join(home, 'receiver');
+  const delivered = path.join(receiver, 'public pack');
+  await cp(out, delivered, { recursive: true });
+  const reportPath = path.join(delivered, 'export-report.json');
+  const report = await readFile(reportPath, 'utf8');
+  const [image] = JSON.parse(report).images;
+  assert.equal(image.path, path.join(out, 'skills.v5'));
+  const args = ['verify', '--export', delivered];
+  const intact = await runExport(receiver, args);
+
+  await cp(output, path.join(receiver, '.knolo', 'box'), { recursive: true });
+  await writeFile(
+    path.join(home, 'skills', 'refund-notes', 'SKILL.md'),
+    CLEAN.replace('30 days', '60 days')
+  );
+  await buildBox(JSON.parse(await readFile(configPath, 'utf8')));
+  const replacement = await readFile(path.join(output, 'skills.v5'));
+  assert.notEqual(
+    createHash('sha256').update(replacement).digest('hex'),
+    image.sha256
+  );
+  const copy = path.join(delivered, 'skills.v5');
+  await writeFile(copy, replacement);
+  const changed = await runExport(receiver, args);
+  assert.deepEqual(
+    [intact.code, changed.code],
+    [0, 1],
+    `intact without pins: ${intact.stdout}\nchanged with local pins: ${changed.stdout}`
+  );
+  assert.equal(JSON.parse(intact.stdout).ok, true);
+  assert.equal(JSON.parse(changed.stdout).ok, false);
+  assert.match(changed.stderr, /skills/);
+  assert.deepEqual(await readFile(copy), replacement);
+  assert.equal(await readFile(reportPath, 'utf8'), report);
+});
+
+test('verify --export reports each public image and rejects a renamed scope or missing copy', async (t) => {
+  const { out, report, reportPath, verify } = await publicExport(
+    t,
+    'Public handbook.\n'
+  );
+  const intact = await verify();
+  assert.equal(intact.code, 0, intact.stderr);
+  assert.deepEqual(JSON.parse(intact.stdout).images, [
+    { scope: 'skills', ok: true },
+    { scope: 'files', ok: true },
+  ]);
+  const [skills, files] = report.images;
+  await writeFile(files.path, await readFile(skills.path));
+  report.images[1] = { ...skills, scope: 'files', path: files.path };
+  await writeFile(reportPath, JSON.stringify(report));
+  const mislabeled = await verify();
+  assert.equal(mislabeled.code, 1);
+  assert.match(mislabeled.stderr, /files\.v5.*scope/);
+  assert.equal(JSON.parse(mislabeled.stdout).images[0].ok, true);
+
+  await rm(files.path);
+  report.images[1].path = skills.path;
+  await writeFile(reportPath, JSON.stringify(report));
+  const missing = await verify();
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /missing.*files\.v5/i);
+  assert.deepEqual((await readdir(out)).sort(), [
+    'export-report.json',
+    'skills.v5',
+  ]);
+});
+
+test('verify --export rechecks V5 bytes, publication rules and each reported field', async (t) => {
+  const { report, reportPath, verify } = await publicExport(t);
+  const [image] = report.images;
+  for (const [field, value] of Object.entries({
+    sha256: '0'.repeat(64),
+    stateRoot: `sha256-${'f'.repeat(64)}`,
+    bytes: image.bytes + 1,
+    chunks: image.chunks + 1,
+  })) {
+    const images = [{ ...image, [field]: value }];
+    await writeFile(reportPath, JSON.stringify({ ...report, images }));
+    const result = await verify();
+    assert.equal(result.code, 1, field);
+    assert.ok(result.stderr.includes(field), result.stderr);
+  }
+  await writeFile(reportPath, JSON.stringify({ ...report, license: '!!!' }));
+  const invalidLicense = await verify();
+  assert.equal(invalidLicense.code, 1);
+  assert.match(invalidLicense.stderr, /license/);
+
+  const damaged = await readFile(image.path);
+  damaged[0] ^= 0xff;
+  image.sha256 = createHash('sha256').update(damaged).digest('hex');
+  await writeFile(image.path, damaged);
+  await writeFile(reportPath, JSON.stringify(report));
+  const invalidImage = await verify();
+  assert.equal(invalidImage.code, 1);
+  assert.match(invalidImage.stderr, /skills\.v5.*V5/);
+});
+
+test('verify --export refuses malformed, blocked, overridden or ambiguous reports', async (t) => {
+  const { report, reportPath, verify } = await publicExport(t);
+  const [image] = report.images;
+  for (const patch of [
+    { ok: false },
+    { license: null },
+    { findings: [{}] },
+    { overrides: ['allow-findings'] },
+    { images: [] },
+    { images: [null] },
+    { images: [image, image] },
+    { images: [{ ...image, scope: '../box/skills' }] },
+  ]) {
+    await writeFile(reportPath, JSON.stringify({ ...report, ...patch }));
+    const result = await verify();
+    assert.equal(result.code, 1, JSON.stringify(patch));
+    assert.deepEqual(JSON.parse(result.stdout).images, []);
+    assert.match(result.stderr, /export-report\.json/);
+  }
+  for (const data of [
+    '{',
+    Buffer.from([0xff]),
+    Buffer.alloc(1024 * 1024 + 1),
+  ]) {
+    await writeFile(reportPath, data);
+    assert.equal((await verify()).code, 1);
+  }
+  await rm(reportPath);
+  assert.match((await verify()).stderr, /missing.*export-report\.json/i);
+});
+
+test('verify --export refuses directory links and non-regular artifacts', async (t) => {
+  const { home, out, report, reportPath, verify } = await publicExport(t);
+  const link = path.join(home, 'linked-export');
+  await linkDirectory(out, link);
+  const linked = await runExport(home, ['verify', '--export', link]);
+  assert.equal(linked.code, 1);
+  assert.match(linked.stderr, /directory/);
+  for (const file of [report.images[0].path, reportPath]) {
+    await rm(file);
+    await mkdir(file);
+    const result = await verify();
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /regular file/);
+    assert.ok(result.stderr.includes(path.basename(file)));
+  }
+});
+
+test('verify --export requires one directory and rejects local verification flags', async (t) => {
+  const { home, configPath, out } = await publicExport(t);
+  for (const args of [
+    ['--export'],
+    ['--export', '  '],
+    [`--export=${out}`],
+    ['--export', out, '--export', out],
+    ['--export', out, '--strict'],
+    ['--config', configPath, '--export', out],
+    ['--export', out, '--scope', 'skills'],
+  ]) {
+    const result = await runExport(home, ['verify', ...args]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /verify --export <dir>/);
   }
 });
 
