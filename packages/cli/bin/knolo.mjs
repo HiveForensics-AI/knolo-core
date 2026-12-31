@@ -1729,7 +1729,19 @@ async function cmdSemanticInspect(core, args) {
   if (!flags.sidecar)
     throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  let sidecarText;
+  try {
+    sidecarText = readFileSync(sidecarPath, 'utf8');
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      throw createError(
+        `SEMANTIC_SIDECAR: ${flags.sidecar} is not a readable sidecar file (${code}).`
+      );
+    }
+    throw error;
+  }
+  const sidecar = core.parseSidecar(sidecarText);
   console.log(
     JSON.stringify(
       {
