@@ -20,6 +20,14 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+`readEvidenceReceipt(receiptId, caller)` returns a stored `er_` receipt to the
+original `agentId` while that agent still has mount access and the mount
+principal can query chunks. The host supplies the caller. The service checks
+the record digest, reopens the image and policy, and checks the recorded byte
+and state-root pins. A valid receipt can describe a failed operation. This
+check does not replay the tool, verify graph bytes or authenticate the writer.
+`verifyReceipt` continues to replay `qr_` query receipts only.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`

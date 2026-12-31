@@ -50,7 +50,7 @@ async function fixture() {
   const policyPath = path.join(root, 'policy.json');
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
-  const service = await KnoloOpenClawService.create({
+  const config = {
     mounts: [
       {
         id: 'support',
@@ -63,8 +63,9 @@ async function fixture() {
       },
     ],
     auditDir: path.join(root, 'audit'),
-  });
-  return { root, service };
+  };
+  const service = await KnoloOpenClawService.create(config);
+  return { root, service, config };
 }
 
 function redigest(receipt) {
@@ -102,6 +103,200 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+function writeEvidence(service, overrides = {}) {
+  const { id, byteSha256, stateRoot } = service.readAuthorizedMount(
+    'support',
+    caller
+  );
+  return service.writeEvidenceReceipt({
+    imageId: id,
+    byteSha256,
+    stateRoot,
+    caller,
+    tool: 'knolo_kar_verify',
+    graphSha256: null,
+    outcome: { ok: false, code: 'MISMATCH' },
+    ...overrides,
+  });
+}
+
+test('readEvidenceReceipt returns a stored outcome by ID and rejects edits', async () => {
+  const { root, service } = await fixture();
+  try {
+    const receipt = await writeEvidence(service);
+    const { receiptId } = receipt;
+    const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
+    assert.deepEqual(JSON.parse(await readFile(receiptPath, 'utf8')), receipt);
+    await assert.rejects(service.verifyReceipt(receiptId), {
+      code: 'QUERY_INVALID',
+    });
+    assert.deepEqual(
+      await service.readEvidenceReceipt(receiptId, caller),
+      receipt
+    );
+
+    await writeFile(
+      receiptPath,
+      JSON.stringify({ ...receipt, outcome: { ok: true } })
+    );
+    await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+      code: 'IMAGE_INVALID',
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readEvidenceReceipt requires the original agent, mount access and query permission', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await writeEvidence(service);
+  const mount = config.mounts[0];
+  mount.agents.push('other');
+  await service.reload(config);
+  for (const denied of [
+    undefined,
+    { agentId: 'other' },
+    { agentId: 'outsider' },
+  ]) {
+    await assert.rejects(service.readEvidenceReceipt(receiptId, denied), {
+      code: 'ACCESS_DENIED',
+    });
+  }
+  mount.agents = ['other'];
+  await service.reload(config);
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'ACCESS_DENIED',
+  });
+  mount.agents = [caller.agentId];
+  mount.principal = 'openclaw:unlisted';
+  await service.reload(config);
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'ACCESS_DENIED',
+  });
+});
+
+test('readEvidenceReceipt checks the ID and stored envelope before returning a record', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const receipt = await writeEvidence(service, {
+    graphSha256: 'a'.repeat(64),
+    outcome: { ok: true, roots: { result: 'sha256-' + 'b'.repeat(64) } },
+  });
+  const { receiptId } = receipt;
+  const file = path.join(config.auditDir, `${receiptId}.json`);
+  for (const id of [
+    `../${receiptId}`,
+    receiptId.replace('er_', 'qr_'),
+    [receiptId],
+  ]) {
+    await assert.rejects(service.readEvidenceReceipt(id, caller), {
+      code: 'QUERY_INVALID',
+    });
+  }
+  const otherId = 'er_ffffffffffffffffffffffff';
+  await assert.rejects(service.readEvidenceReceipt(otherId, caller), {
+    code: 'NOT_FOUND',
+  });
+  await writeFile(
+    path.join(config.auditDir, `${otherId}.json`),
+    JSON.stringify(receipt)
+  );
+  await assert.rejects(service.readEvidenceReceipt(otherId, caller), {
+    code: 'IMAGE_INVALID',
+  });
+  for (const change of [
+    { version: 'unknown' },
+    { caller: null },
+    { tool: 'unknown' },
+    { graphSha256: 'invalid' },
+    { outcome: { ok: 'true' } },
+    { outcome: { roots: { result: 1 } } },
+  ]) {
+    await writeFile(file, JSON.stringify({ ...receipt, ...change }));
+    await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+      code: 'IMAGE_INVALID',
+      message: /envelope/,
+    });
+  }
+  await writeFile(file, `\uFEFF${JSON.stringify(receipt)}\r\n`);
+  const reopened = await KnoloOpenClawService.create(config);
+  assert.deepEqual(
+    await reopened.readEvidenceReceipt(receiptId, caller),
+    receipt
+  );
+});
+
+test('readEvidenceReceipt rejects oversized records and invalid UTF-8', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await writeEvidence(service, {
+    outcome: { status: 'result-\uFFFD' },
+  });
+  const file = path.join(config.auditDir, `${receiptId}.json`);
+  const bytes = await readFile(file);
+  await service.reload({ ...config, maxAuditBytes: bytes.length - 1 });
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'IMAGE_INVALID',
+  });
+  await service.reload({ ...config, maxAuditBytes: bytes.length });
+  await service.readEvidenceReceipt(receiptId, caller);
+  const offset = bytes.indexOf('\uFFFD');
+  assert.ok(offset >= 0);
+  await writeFile(
+    file,
+    Buffer.concat([
+      bytes.subarray(0, offset),
+      Buffer.from([0xff]),
+      bytes.subarray(offset + 3),
+    ])
+  );
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'IMAGE_INVALID',
+  });
+});
+
+test('readEvidenceReceipt rechecks the image and policy files and both recorded pins', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await writeEvidence(service);
+  const wrongBytes = await writeEvidence(service, {
+    byteSha256: '0'.repeat(64),
+  });
+  await assert.rejects(
+    service.readEvidenceReceipt(wrongBytes.receiptId, caller),
+    {
+      code: 'IMAGE_INVALID',
+      message: /byte digest/,
+    }
+  );
+  const mount = config.mounts[0];
+  await writeFile(
+    mount.policyPath,
+    JSON.stringify({ ...policy, default: 'allow' })
+  );
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'IMAGE_INVALID',
+  });
+  await writeFile(mount.policyPath, JSON.stringify(policy));
+  const replacement = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('Updated refunds.'), meta: {} },
+    ],
+  });
+  await writeFile(mount.path, replacement.bytes);
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'IMAGE_INVALID',
+  });
+  mount.sha256 = createHash('sha256').update(replacement.bytes).digest('hex');
+  mount.stateRoot = replacement.stateRoot;
+  await service.reload(config);
+  await assert.rejects(service.readEvidenceReceipt(receiptId, caller), {
+    code: 'STATE_ROOT_MISMATCH',
+  });
 });
 
 test('verifyReceipt rejects query text that names a different search', async () => {
