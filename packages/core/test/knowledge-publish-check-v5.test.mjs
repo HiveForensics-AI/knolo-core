@@ -440,6 +440,34 @@ test('publish preserves grouped SPDX expressions without changing the image pin'
   }
 });
 
+test('publish accepts the SPDX or-later suffix only once after a license ID', () => {
+  const built = image();
+  for (const license of [
+    'GPL-2.0+',
+    `${'x'.repeat(63)}+`,
+    '(GPL-2.0+ WITH Classpath-exception-2.0 OR MIT) AND LicenseRef-Local',
+  ]) {
+    const report = check(built, { license });
+    assert.equal(report.ok, true, license);
+    assert.equal(report.license, license);
+  }
+  for (const license of [
+    'MIT+Apache-2.0',
+    'GPL-2.0++',
+    'GPL-2.0 +',
+    'LicenseRef-Local+',
+    'GPL-2.0 WITH Classpath-exception-2.0+',
+    `MIT OR ${'x'.repeat(64)}+`,
+  ]) {
+    const report = check(built, { license, allowFindings: true });
+    assert.equal(report.ok, false, license);
+    assert.deepEqual(
+      report.findings.map(({ code }) => code),
+      ['license']
+    );
+  }
+});
+
 test('malformed SPDX groups still block publish with allowFindings', () => {
   const built = image();
   for (const license of [
