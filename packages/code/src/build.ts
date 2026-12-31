@@ -41,9 +41,39 @@ export type LoadedCodeImage = {
   chunksByHeading: Map<number, string>;
 };
 
-// Atomic renames protect individual files. Keep both renames from each
-// build together when the same server handles concurrent build requests.
-const publications = new Map<string, Promise<void>>();
+// A snapshot reads two files. A publication replaces them one at a time.
+// Readers can overlap each other, but neither operation can cross a writer.
+type FileQueue = { writer?: Promise<void>; readers: Set<Promise<void>> };
+const queues = new Map<string, FileQueue>();
+
+async function withImageFiles<T>(
+  key: string,
+  mode: 'read' | 'write',
+  run: () => Promise<T>
+): Promise<T> {
+  const queue: FileQueue = queues.get(key) ?? { readers: new Set() };
+  queues.set(key, queue);
+  // Register before awaiting so later readers also wait for a queued writer.
+  const ready =
+    mode === 'write'
+      ? Promise.all([queue.writer, ...queue.readers])
+      : queue.writer;
+  const result = Promise.resolve(ready).then(run);
+  // Only the caller observes its failure. The next request can still run.
+  const done = result.then(
+    () => {},
+    () => {}
+  );
+  if (mode === 'write') queue.writer = done;
+  else queue.readers.add(done);
+  try {
+    return await result;
+  } finally {
+    if (queue.writer === done) delete queue.writer;
+    queue.readers.delete(done);
+    if (!queue.writer && !queue.readers.size) queues.delete(key);
+  }
+}
 
 export async function buildCodeImage(root: string): Promise<CodePin> {
   const resolved = path.resolve(root);
@@ -67,23 +97,14 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
   const directory = path.join(resolved, '.knolo');
   const workspace = await realpath(resolved);
   await mkdir(directory, { recursive: true });
-  const previous = publications.get(workspace) ?? Promise.resolve();
-  const publish = previous.then(async () => {
+  await withImageFiles(workspace, 'write', async () => {
     await writeAtomic(path.join(directory, PACK_NAME), bytes);
     await writeAtomic(
       path.join(directory, PIN_NAME),
       Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
     );
   });
-  // The caller sees its own failure, but the next build can still publish.
-  const tail = publish.catch(() => {});
-  publications.set(workspace, tail);
-  try {
-    await publish;
-    return pin;
-  } finally {
-    if (publications.get(workspace) === tail) publications.delete(workspace);
-  }
+  return pin;
 }
 
 export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
@@ -92,10 +113,13 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   let packBytes: Buffer;
   let pinBytes: Buffer;
   try {
-    [packBytes, pinBytes] = await Promise.all([
-      readFile(path.join(directory, PACK_NAME)),
-      readFile(path.join(directory, PIN_NAME)),
-    ]);
+    const workspace = await realpath(resolved);
+    [packBytes, pinBytes] = await withImageFiles(workspace, 'read', () =>
+      Promise.all([
+        readFile(path.join(directory, PACK_NAME)),
+        readFile(path.join(directory, PIN_NAME)),
+      ])
+    );
   } catch (error) {
     if (isNotFound(error)) {
       throw new CodeImageError(

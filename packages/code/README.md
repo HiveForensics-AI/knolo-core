@@ -34,6 +34,11 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
 
+Within one MCP server, reads and builds of the same workspace coordinate
+access to the image and pin. Other workspaces can run in parallel. If a
+build fails while replacing the files, rebuild before querying again.
+Separate processes do not share this coordination.
+
 Add this to the workspace `.gitignore`:
 
 ```gitignore

@@ -136,6 +136,52 @@ test('concurrent builds recover from a failed pin without leaking temporary file
   await publishPair(t, true);
 });
 
+test('a concurrent load cannot read between the image and pin renames', async (t) => {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { rename, readFile: read } = fs;
+  const dir = await mkdirTemp();
+  const other = await mkdirTemp();
+  const output = path.join(dir, '.knolo');
+  const source = path.join(dir, 'sample.ts');
+  await writeFile(source, 'export const revision = 1;');
+  await writeFile(path.join(other, 'peer.ts'), 'export const peer = true;');
+  const peer = await code.buildCodeImage(other);
+  await code.buildCodeImage(dir);
+  await writeFile(source, 'export const revision = 2;');
+
+  let paused = false;
+  let status;
+  const earlyReads = [];
+  t.mock.method(fs, 'readFile', (file, ...args) => {
+    if (paused && path.dirname(file) === output) earlyReads.push(file);
+    return read(file, ...args);
+  });
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (to !== path.join(output, code.PIN_NAME)) return rename(from, to);
+    paused = true;
+    status = code.codeImageStatus(dir);
+    // A separate workspace must make progress while this pin is pending.
+    assert.deepEqual((await code.loadCodeImage(other)).pin, peer);
+    await rename(from, to);
+    paused = false;
+  });
+  try {
+    syncBuiltinESMExports();
+    const pin = await code.buildCodeImage(dir);
+    const observed = await status;
+    assert.deepEqual(earlyReads, []);
+    assert.equal(observed.ok, true);
+    assert.equal(observed.fileSha256, pin.fileSha256);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await Promise.all(
+      [dir, other].map((d) => fs.rm(d, { recursive: true, force: true }))
+    );
+  }
+});
+
 test('sample structure is under 30 percent of the route file', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
