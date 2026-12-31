@@ -537,10 +537,50 @@ export function createKnowledgeImageV5(
   return mountKnowledgeImageV5(bytes);
 }
 
+export type KnowledgeImagePinV5 = {
+  sha256: string;
+  stateRoot: string;
+  bytes?: number;
+};
+
+export function mountPinnedKnowledgeImageV5(
+  input: ArrayBufferLike | Uint8Array,
+  pin: KnowledgeImagePinV5
+): KnowledgeImageV5 {
+  if (
+    !pin ||
+    typeof pin !== 'object' ||
+    Array.isArray(pin) ||
+    !Object.prototype.hasOwnProperty.call(pin, 'sha256') ||
+    !Object.prototype.hasOwnProperty.call(pin, 'stateRoot')
+  ) {
+    throw new Error('V5 image pin requires sha256 and stateRoot.');
+  }
+  const { sha256, stateRoot } = pin;
+  const length = Object.prototype.hasOwnProperty.call(pin, 'bytes')
+    ? pin.bytes
+    : undefined;
+  const bytes = asBytes(input);
+  if (length !== undefined && length !== bytes.byteLength) {
+    throw new Error('V5 image pin byte length mismatch.');
+  }
+  if (sha256Hex(bytes) !== sha256) {
+    throw new Error('V5 image pin SHA-256 mismatch.');
+  }
+  const mounted = mountSnapshot(bytes);
+  if (mounted.stateRoot !== stateRoot) {
+    throw new Error('V5 image pin state root mismatch.');
+  }
+  return mounted;
+}
+
 export function mountKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageV5 {
-  const bytes = asBytes(input);
+  return mountSnapshot(asBytes(input));
+}
+
+function mountSnapshot(bytes: Uint8Array): KnowledgeImageV5 {
   const parsed = parseKnowledgeImage(bytes);
   return { bytes: bytes.slice(), ...parsed };
 }

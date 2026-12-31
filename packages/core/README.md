@@ -95,6 +95,26 @@ console.log(
 );
 ```
 
+Use `mountPinnedKnowledgeImageV5` when a trusted source supplies a pin, such
+as a previously reviewed Box export report. Compression can change the file
+bytes while preserving the V5 state root.
+
+```ts
+import { mountPinnedKnowledgeImageV5 } from '@knolo/core';
+
+const mounted = mountPinnedKnowledgeImageV5(
+  imageBytes,
+  trustedReport.images[0]
+);
+```
+
+The pin requires `sha256` (64 lowercase hex digits for the exact file) and
+`stateRoot` (with the `sha256-` prefix). When present, `bytes` must match the
+file length. Core checks the length and digest, verifies the V5 structure and
+checks the root on the same snapshot. A mismatch throws before the caller
+receives an image. A pin supplied alongside an untrusted file only establishes
+consistency between them.
+
 `checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions
 such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
 parentheses: removing them can change the license terms. The check validates
