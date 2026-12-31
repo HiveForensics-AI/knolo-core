@@ -108,8 +108,28 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   }
 
   if (outPath) {
-    mkdirSync(path.dirname(outPath), { recursive: true });
-    writeFileSync(outPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    try {
+      mkdirSync(path.dirname(outPath), { recursive: true });
+      writeFileSync(outPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    } catch (error) {
+      const code = error && error.code;
+      if (code === 'EISDIR') {
+        throw new Error(
+          `FRESHNESS_OUTPUT: --out ${outPath} is a directory, not a file.`
+        );
+      }
+      if (code === 'EACCES' || code === 'EPERM') {
+        throw new Error(
+          `FRESHNESS_OUTPUT: --out ${outPath} is not writable (${code}).`
+        );
+      }
+      if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EEXIST') {
+        throw new Error(
+          `FRESHNESS_OUTPUT: --out ${outPath} parent directory is missing or not a directory.`
+        );
+      }
+      throw error;
+    }
   }
 
   if (flags.json) {
