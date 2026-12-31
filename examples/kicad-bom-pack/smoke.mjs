@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { decide } from './decision.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import {
@@ -79,7 +80,26 @@ try {
   });
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const { reference, cases } = read(join(here, 'cases.json'));
-  let receipt;
+  // Check that ordinary wording retrieves the intended counterexample.
+  const query = 'reversed input output pads';
+  const evidence = await request('tools/call', {
+    name: 'knolo_search',
+    arguments: { query, limit: 5 },
+  });
+  const hit = evidence.hits.find(
+    (h) =>
+      h.excerpt.includes('Record: ') &&
+      h.excerpt.includes('"id": "kicadbomrecord1"')
+  );
+  assert.ok(hit, 'expected counterexample for ' + query);
+  assert.equal(hit.stateRoot, stateRoot);
+  const receipt = hit.receiptId;
+  assert.ok(
+    evidence.receipts.some(
+      (r) => r.receiptId === receipt && r.stateRoot === stateRoot
+    )
+  );
+  console.log(query, hit.objectId, receipt);
   for (const [key, expected] of Object.entries(cases)) {
     const result = await request('tools/call', {
       name: 'knolo_search',
@@ -102,17 +122,10 @@ try {
     const row = JSON.parse(content.match(/^Record: (.+)$/m)[1]);
     assert.equal(row.id, key);
     assert.equal(row.revision, 'r1');
-    const complete = Object.keys(reference).every(
-      (k) => typeof row[k] === typeof reference[k]
-    );
-    const verdict = !complete
-      ? 'hold'
-      : Object.keys(reference).every((k) => row[k] === reference[k])
-        ? 'match'
-        : 'reject';
+    if (key === 'kicadbomrecord1') assert.equal(objectId, hit.objectId);
+    const verdict = decide(row, reference);
     assert.equal(verdict, expected);
     console.log(key, objectId, verdict);
-    if (verdict === 'reject') receipt ??= result.receipts[0].receiptId;
   }
   const cli = process.env.CLI_BIN || bin('cli');
   assert.match(receipt, /^qr_/);

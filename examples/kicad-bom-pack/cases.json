@@ -11,6 +11,9 @@
     "kicadbomrecord1": "reject",
     "kicadbomrecord2": "reject",
     "kicadbomrecord3": "reject",
-    "kicadbomrecord4": "hold"
+    "kicadbomrecord4": "hold",
+    "kicadbomrecord5": "match",
+    "kicadbomrecord6": "reject",
+    "kicadbomrecord7": "hold"
   }
 }
