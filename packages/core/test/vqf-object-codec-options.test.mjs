@@ -29,7 +29,7 @@ function makeObjectPayload() {
   ]);
 }
 
-test('VQF object codec validates options/limits/sourceSpans, ignores inherited fields, and rejects -0 limits', () => {
+test('VQF object codec validates options/limits/sourceSpans, applies inherited fields, and rejects -0 limits', () => {
   const payload = makeObjectPayload();
   const encoded = encodeVqfObjectPayload(payload);
   const encodedSpans = encodeVqfObjectPayload(payload, { sourceSpans: true });
@@ -81,25 +81,37 @@ test('VQF object codec validates options/limits/sourceSpans, ignores inherited f
     );
   }
 
-  // Prototype-inherited sourceSpans and limits must be ignored.
-  const inheritedOpts = Object.create({
-    sourceSpans: true,
-    limits: { maxObjects: 0 },
-  });
-  const encodedInherited = encodeVqfObjectPayload(payload, inheritedOpts);
-  assert.equal(encodedInherited.bytes[1], 0);
-  assert.deepEqual(encodedInherited.bytes, encoded.bytes);
-
-  const inheritedLimits = Object.create({
-    maxObjects: 0,
-    maxEntries: 0,
-    maxLogicalBytes: 0,
-  });
+  // An option from a class or a shared base object must never be skipped.
   assert.deepEqual(
-    decodeVqfObjectPayload(encoded.bytes, { limits: inheritedLimits })
-      .logicalPayload,
-    payload
+    encodeVqfObjectPayload(payload, Object.create({ sourceSpans: true })).bytes,
+    encodedSpans.bytes
   );
+  const inheritedOptions = Object.create({ limits: { maxObjects: 0 } });
+  assert.throws(
+    () => encodeVqfObjectPayload(payload, inheritedOptions),
+    RangeError
+  );
+  assert.throws(
+    () => decodeVqfObjectPayload(encoded.bytes, inheritedOptions),
+    RangeError
+  );
+  for (const name of [
+    'maxObjects',
+    'maxEntries',
+    'maxBytes',
+    'maxLogicalBytes',
+    'maxPhysicalBytes',
+  ]) {
+    const limits = Object.create({ [name]: 0 });
+    assert.throws(
+      () => encodeVqfObjectPayload(payload, { limits }),
+      RangeError
+    );
+    assert.throws(
+      () => decodeVqfObjectPayload(encoded.bytes, { limits }),
+      RangeError
+    );
+  }
 
   // Explicit own limit still enforces the cap.
   assert.throws(
