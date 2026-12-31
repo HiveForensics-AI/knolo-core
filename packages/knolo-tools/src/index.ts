@@ -1698,18 +1698,34 @@ function searchMatch(
 // implies. Dropped words, stopwords and OR may be absent from the plan.
 function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
   const query: unknown = receipt.query;
-  if (typeof query !== 'string' || !query.trim()) return false;
-  const terms = receipt.queryResult.plan.textQuery?.terms;
-  if (terms === undefined) return true;
-  const raw = foldQueryText(query);
-  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
-  return terms.every(
-    (term) => raw.includes(term.text) || unescaped.includes(term.text)
+  if (typeof query !== 'string') return false;
+  const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+  if (!normalized) return false;
+  const textQuery = receipt.queryResult.plan.textQuery;
+  if (!textQuery) return true;
+  const terms = textQuery.terms;
+  let parsed: ReturnType<typeof parseKnoloSearch>;
+  try {
+    parsed = parseKnoloSearch(normalized);
+  } catch {
+    return false;
+  }
+  if (terms.length === 0) {
+    return parsed.terms.length === 0;
+  }
+  if (
+    (textQuery.mode === 'any' && parsed.mode !== 'any') ||
+    (textQuery.mode === 'partial' && parsed.mode !== 'all')
+  ) {
+    return false;
+  }
+  return terms.every((term) =>
+    parsed.terms.some((candidate) =>
+      term.phrase
+        ? candidate.phrase && candidate.text === term.text
+        : candidate.text === term.text
+    )
   );
-}
-
-function foldQueryText(text: string): string {
-  return text.toLowerCase().replace(/\s+/gu, ' ');
 }
 
 function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
