@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -24,8 +24,9 @@ const policy = {
   ],
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
+const excerptOptions = { caller, includeExcerpts: true };
 
-async function fixture() {
+async function fixture(maxExcerptBytes) {
   const image = createKnowledgeImageV5({
     policy,
     objects: [
@@ -43,6 +44,7 @@ async function fixture() {
         ),
         meta: {},
       },
+      { kind: 'chunk', bytes: encoder.encode('Café €5 vouchers.'), meta: {} },
     ],
   });
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-receipt-'));
@@ -50,7 +52,8 @@ async function fixture() {
   const policyPath = path.join(root, 'policy.json');
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
-  const service = await KnoloOpenClawService.create({
+  const config = {
+    maxExcerptBytes,
     mounts: [
       {
         id: 'support',
@@ -63,8 +66,9 @@ async function fixture() {
       },
     ],
     auditDir: path.join(root, 'audit'),
-  });
-  return { root, service };
+  };
+  const service = await KnoloOpenClawService.create(config);
+  return { root, service, config };
 }
 
 function redigest(receipt) {
@@ -80,7 +84,7 @@ async function searchAndRead(root, service, query) {
   const receiptId = result.receipts[0].receiptId;
   const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-  return { receiptId, receiptPath, receipt };
+  return { receiptId, receiptPath, receipt, hits: result.hits };
 }
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
@@ -101,6 +105,165 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyReceipt can return the recorded query excerpts after a restart with a larger limit', async () => {
+  const { root, service, config } = await fixture(10);
+  try {
+    const { hits, receipts } = await service.search(
+      { query: 'annual OR payroll' },
+      caller
+    );
+    const { receiptId } = receipts[0];
+    const expected = hits.map(({ objectId, start, end, excerpt }) => ({
+      objectId,
+      start,
+      end,
+      excerpt,
+    }));
+    assert.deepEqual(expected.map((hit) => hit.excerpt).sort(), [
+      'Annual ent',
+      'Payroll ex',
+    ]);
+
+    const restarted = await KnoloOpenClawService.create({
+      ...config,
+      maxExcerptBytes: 64,
+    });
+    assert.equal(await restarted.verifyReceipt(receiptId), undefined);
+    assert.deepEqual(
+      await restarted.verifyReceipt(receiptId, excerptOptions),
+      expected
+    );
+    assert.deepEqual(await readdir(config.auditDir), [`${receiptId}.json`]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('receipt excerpts keep the recorded UTF-8 boundary when the search cap splits €', async (t) => {
+  const { root, service, config } = await fixture(7);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId, receipt, hits } = await searchAndRead(
+    root,
+    service,
+    'café'
+  );
+  const span = { objectId: hits[0].objectId, start: 0, end: 6 };
+  assert.equal(hits[0].excerpt, 'Café ');
+  assert.deepEqual(receipt.returned, [span]);
+
+  const restarted = await KnoloOpenClawService.create({
+    ...config,
+    maxExcerptBytes: 64,
+  });
+  assert.deepEqual(await restarted.verifyReceipt(receiptId, excerptOptions), [
+    { ...span, excerpt: 'Café ' },
+  ]);
+});
+
+test('receipt excerpts reject an edited audit range before returning text', async (t) => {
+  const { root, service } = await fixture(10);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId, receiptPath, receipt } = await searchAndRead(
+    root,
+    service,
+    'annual OR payroll'
+  );
+  const original = await service.verifyReceipt(receiptId, excerptOptions);
+  assert.equal(original.length, 2);
+  receipt.returned[1].end -= 1;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+    code: 'IMAGE_INVALID',
+    message: /receipt digest mismatch/,
+  });
+});
+
+test('receipt excerpts require the original agent and current mount access', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await searchAndRead(root, service, 'refunds');
+  const [mount] = config.mounts;
+  const other = { agentId: 'other-agent' };
+  await service.reload({
+    ...config,
+    mounts: [{ ...mount, agents: [caller.agentId, other.agentId] }],
+  });
+  for (const reader of [undefined, other]) {
+    await assert.rejects(
+      service.verifyReceipt(receiptId, {
+        caller: reader,
+        includeExcerpts: true,
+      }),
+      { code: 'ACCESS_DENIED' }
+    );
+  }
+  await service.reload({
+    ...config,
+    mounts: [{ ...mount, agents: [other.agentId] }],
+  });
+  await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+    code: 'ACCESS_DENIED',
+  });
+  assert.equal(await service.verifyReceipt(receiptId), undefined);
+});
+
+test('receipt excerpts check query permission even for an empty result', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await searchAndRead(root, service, 'zebra');
+  assert.deepEqual(await service.verifyReceipt(receiptId, excerptOptions), []);
+  await service.reload({
+    ...config,
+    mounts: [{ ...config.mounts[0], principal: 'openclaw:other' }],
+  });
+  await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+    code: 'ACCESS_DENIED',
+  });
+});
+
+test('receipt excerpts reject changed image bytes and a repinned mount', async (t) => {
+  const { root, service, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await searchAndRead(root, service, 'refunds');
+  const [mount] = config.mounts;
+  const replacement = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('Updated refunds.'), meta: {} },
+    ],
+  });
+  await writeFile(mount.path, replacement.bytes);
+  await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+    code: 'IMAGE_INVALID',
+  });
+  await service.reload({
+    ...config,
+    mounts: [
+      {
+        ...mount,
+        sha256: createHash('sha256').update(replacement.bytes).digest('hex'),
+        stateRoot: replacement.stateRoot,
+      },
+    ],
+  });
+  await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+    code: 'STATE_ROOT_MISMATCH',
+  });
+});
+
+test('receipt excerpts never silently shorten the recorded result', async (t) => {
+  const { root, service, config } = await fixture(10);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { receiptId } = await searchAndRead(root, service, 'annual OR payroll');
+  for (const limit of [{ maxExcerptBytes: 9 }, { maxHits: 1 }]) {
+    await service.reload({ ...config, ...limit });
+    assert.equal(await service.verifyReceipt(receiptId), undefined);
+    await assert.rejects(service.verifyReceipt(receiptId, excerptOptions), {
+      code: 'QUERY_INVALID',
+    });
   }
 });
 
