@@ -45,8 +45,11 @@ claim is true or proven.
 4. Or wire it into `pre-commit` by copying `.pre-commit-config.example.yaml`
    to `.pre-commit-config.yaml` and running `pre-commit install`. When
    `--staged` is passed, only configured artifacts present in
-   `git diff --cached` are checked; if either a receipt bundle or its paired
-   image is staged, that bundle is re-verified against its image.
+   `git diff --cached` are checked, and verification runs against the exact
+   staged git index blobs (exported to a temporary directory and cleaned up
+   afterward, refusing symlinks, unmerged stages, and untracked paired packs)
+   rather than working-tree files. If either a receipt bundle or its paired
+   image is staged, that bundle is re-verified against the indexed image.
 
 ## Run offline smoke test
 

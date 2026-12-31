@@ -12,7 +12,16 @@
 //     [--cli /path/to/knolo.mjs] [--json]
 
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -57,7 +66,7 @@ Checks declared V4 packs, V5 images, and portable receipt bundles before commit.
 Verification checks integrity against declared evidence, not truth.`);
 }
 
-function resolveContainedPath(rootDir, rawPath, label) {
+function resolveNormalizedRelativePath(rootDir, rawPath, label) {
   if (typeof rawPath !== 'string' || rawPath.trim() === '' || rawPath.includes('\0')) {
     throw new Error(`${label} must be a non-empty relative path.`);
   }
@@ -70,8 +79,21 @@ function resolveContainedPath(rootDir, rawPath, label) {
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`${label} escapes the repository root: ${rawPath}`);
   }
+  return {
+    normalizedRoot,
+    resolved,
+    relative: rel.split(path.sep).join('/'),
+  };
+}
+
+function resolveContainedPath(rootDir, rawPath, label) {
+  const { normalizedRoot, resolved, relative } = resolveNormalizedRelativePath(
+    rootDir,
+    rawPath,
+    label
+  );
   // Walk each existing prefix so symlinked parent directories cannot escape root.
-  const segments = rel.split(path.sep);
+  const segments = relative.split('/');
   let current = normalizedRoot;
   for (const segment of segments) {
     current = path.join(current, segment);
@@ -84,7 +106,79 @@ function resolveContainedPath(rootDir, rawPath, label) {
   if (!targetStat.isFile()) {
     throw new Error(`${label} must be a regular file: ${rawPath}`);
   }
-  return { absolute: resolved, relative: rel.split(path.sep).join('/') };
+  return { absolute: resolved, relative };
+}
+
+function exportStagedBlob(rootDir, stagedContext, rawPath, label) {
+  const { relative } = resolveNormalizedRelativePath(rootDir, rawPath, label);
+  const indexProc = spawnSync(
+    'git',
+    ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', relative],
+    { cwd: rootDir, encoding: 'utf8', shell: false }
+  );
+  if (indexProc.error) throw indexProc.error;
+  if (indexProc.status !== 0) {
+    throw new Error(
+      `git ls-files --stage failed for ${label}: ${(indexProc.stderr || indexProc.stdout || 'unknown error').trim()}`
+    );
+  }
+  const records = (indexProc.stdout || '').split('\0').filter((entry) => entry.length > 0);
+  if (records.length === 0) {
+    throw new Error(`${label} is not present in the git index: ${rawPath}`);
+  }
+  if (records.length > 1) {
+    throw new Error(`${label} is unmerged or ambiguous in the git index: ${rawPath}`);
+  }
+  const tabIndex = records[0].indexOf('\t');
+  if (tabIndex === -1) {
+    throw new Error(`Unexpected git ls-files output for ${label}: ${rawPath}`);
+  }
+  const meta = records[0].slice(0, tabIndex).trim().split(/\s+/);
+  const recordedPath = records[0].slice(tabIndex + 1).replaceAll('\\', '/');
+  if (meta.length !== 3 || recordedPath !== relative) {
+    throw new Error(`Unexpected git index entry for ${label}: ${rawPath}`);
+  }
+  const [mode, oid, stage] = meta;
+  if (stage !== '0') {
+    throw new Error(`${label} is unmerged in the git index: ${rawPath}`);
+  }
+  if (mode === '120000') {
+    throw new Error(`${label} must not be a symlink in the git index: ${rawPath}`);
+  }
+  if (mode !== '100644' && mode !== '100755') {
+    throw new Error(`${label} must be a regular file in the git index (mode ${mode}): ${rawPath}`);
+  }
+  if (!/^[0-9a-f]{40,64}$/i.test(oid)) {
+    throw new Error(`Invalid git object id for ${label}: ${rawPath}`);
+  }
+
+  const slotDir = path.join(stagedContext.dir, String(stagedContext.next));
+  stagedContext.next += 1;
+  mkdirSync(slotDir, { mode: 0o700 });
+  const dest = path.join(slotDir, path.basename(relative));
+  const fd = openSync(dest, 'wx', 0o600);
+  let catProc;
+  try {
+    catProc = spawnSync('git', ['cat-file', 'blob', oid], {
+      cwd: rootDir,
+      stdio: ['ignore', fd, 'pipe'],
+      shell: false,
+    });
+  } finally {
+    closeSync(fd);
+  }
+  if (catProc.error) throw catProc.error;
+  if (catProc.status !== 0) {
+    const stderrText = catProc.stderr ? catProc.stderr.toString('utf8').trim() : 'unknown error';
+    throw new Error(`git cat-file failed for ${label}: ${stderrText}`);
+  }
+  return { absolute: dest, relative };
+}
+
+function resolveArtifactFile(rootDir, rawPath, label, stagedContext) {
+  return stagedContext
+    ? exportStagedBlob(rootDir, stagedContext, rawPath, label)
+    : resolveContainedPath(rootDir, rawPath, label);
 }
 
 function readConfig(rootDir, configArg) {
@@ -230,9 +324,9 @@ function clip(text) {
     .slice(0, 300);
 }
 
-function verifyPack(rootDir, cliPath, entry) {
+function verifyPack(rootDir, cliPath, entry, stagedContext) {
   try {
-    const file = resolveContainedPath(rootDir, entry, `pack ${entry}`);
+    const file = resolveArtifactFile(rootDir, entry, `pack ${entry}`, stagedContext);
     const res = runKnolo(cliPath, ['verify', file.absolute], rootDir);
     if (res.error) throw res.error;
     if ((res.status ?? 1) !== 0) {
@@ -269,9 +363,9 @@ function verifyPack(rootDir, cliPath, entry) {
   }
 }
 
-function verifyImage(rootDir, cliPath, entry) {
+function verifyImage(rootDir, cliPath, entry, stagedContext) {
   try {
-    const file = resolveContainedPath(rootDir, entry, `image ${entry}`);
+    const file = resolveArtifactFile(rootDir, entry, `image ${entry}`, stagedContext);
     const res = runKnolo(cliPath, ['v5', 'health', file.absolute], rootDir);
     if (res.error) throw res.error;
     if ((res.status ?? 1) !== 0) {
@@ -308,18 +402,20 @@ function verifyImage(rootDir, cliPath, entry) {
   }
 }
 
-function verifyReceiptBundle(rootDir, cliPath, pair) {
+function verifyReceiptBundle(rootDir, cliPath, pair, stagedContext) {
   const label = `${pair.bundle} = ${pair.pack}`;
   try {
-    const bundle = resolveContainedPath(
+    const bundle = resolveArtifactFile(
       rootDir,
       pair.bundle,
-      `receiptBundle ${pair.bundle}`
+      `receiptBundle ${pair.bundle}`,
+      stagedContext
     );
-    const pack = resolveContainedPath(
+    const pack = resolveArtifactFile(
       rootDir,
       pair.pack,
-      `receiptBundle pack ${pair.pack}`
+      `receiptBundle pack ${pair.pack}`,
+      stagedContext
     );
     const res = runKnolo(
       cliPath,
@@ -386,10 +482,29 @@ function main() {
     : config.receiptBundles;
 
   const results = [];
-  for (const entry of packs) results.push(verifyPack(rootDir, cliPath, entry));
-  for (const entry of images) results.push(verifyImage(rootDir, cliPath, entry));
-  for (const pair of receiptBundles) {
-    results.push(verifyReceiptBundle(rootDir, cliPath, pair));
+  const hasArtifacts =
+    packs.length > 0 || images.length > 0 || receiptBundles.length > 0;
+  const stagedContext =
+    opts.staged && hasArtifacts
+      ? {
+          dir: mkdtempSync(path.join(os.tmpdir(), 'knolo-precommit-staged-')),
+          next: 0,
+        }
+      : null;
+  try {
+    for (const entry of packs) {
+      results.push(verifyPack(rootDir, cliPath, entry, stagedContext));
+    }
+    for (const entry of images) {
+      results.push(verifyImage(rootDir, cliPath, entry, stagedContext));
+    }
+    for (const pair of receiptBundles) {
+      results.push(verifyReceiptBundle(rootDir, cliPath, pair, stagedContext));
+    }
+  } finally {
+    if (stagedContext) {
+      rmSync(stagedContext.dir, { recursive: true, force: true });
+    }
   }
 
   const ok = results.every((row) => row.status === 'pass');

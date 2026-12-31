@@ -119,7 +119,8 @@ try {
   assert.equal(JSON.parse(skipRun.stdout).checked, 0);
 
   // 3. Staging only the paired image triggers both v5 health and receipt verify.
-  git(work, ['add', 'artifacts/demo.v5']);
+  // Also stage the receipt bundle in the index so index-only verification passes.
+  git(work, ['add', 'artifacts/demo.v5', 'artifacts/query.receipt.json']);
   const stagedImgRun = runCheck(['--root', work, '--staged', '--json'], work);
   assert.equal(
     stagedImgRun.status,
@@ -129,6 +130,112 @@ try {
   const stagedImgJson = JSON.parse(stagedImgRun.stdout);
   assert.equal(stagedImgJson.ok, true);
   assert.equal(stagedImgJson.checked, 2);
+
+  // 3b. Partial staging: invalid index blob + valid working tree must FAIL.
+  flipLastByte(v4Src, path.join(work, 'artifacts/pack.knolo'));
+  git(work, ['add', 'artifacts/pack.knolo']);
+  copyFileSync(v4Src, path.join(work, 'artifacts/pack.knolo'));
+  const invalidIndexValidWorktree = runCheck(
+    ['--root', work, '--staged', '--json'],
+    work
+  );
+  assert.equal(
+    invalidIndexValidWorktree.status,
+    1,
+    'invalid staged pack must fail even when working-tree copy is valid'
+  );
+  const invPackRow = JSON.parse(invalidIndexValidWorktree.stdout).results.find(
+    (row) => row.artifact === 'artifacts/pack.knolo'
+  );
+  assert.equal(invPackRow?.status, 'fail');
+
+  // 3c. Partial staging converse: valid index blob + invalid working tree must PASS.
+  copyFileSync(v4Src, path.join(work, 'artifacts/pack.knolo'));
+  git(work, ['add', 'artifacts/pack.knolo']);
+  flipLastByte(v4Src, path.join(work, 'artifacts/pack.knolo'));
+  const validIndexInvalidWorktree = runCheck(
+    ['--root', work, '--staged', '--json'],
+    work
+  );
+  assert.equal(
+    validIndexInvalidWorktree.status,
+    0,
+    `valid staged pack must pass even when working-tree copy is tampered: ${validIndexInvalidWorktree.stderr || validIndexInvalidWorktree.stdout}`
+  );
+  const valPackRow = JSON.parse(validIndexInvalidWorktree.stdout).results.find(
+    (row) => row.artifact === 'artifacts/pack.knolo'
+  );
+  assert.equal(valPackRow?.status, 'pass');
+  copyFileSync(v4Src, path.join(work, 'artifacts/pack.knolo'));
+
+  // 3d. Partial staging for paired V5 image and receipt bundle.
+  flipLastByte(v5Src, path.join(work, 'artifacts/demo.v5'));
+  git(work, ['add', 'artifacts/demo.v5']);
+  copyFileSync(v5Src, path.join(work, 'artifacts/demo.v5'));
+  const invalidStagedImage = runCheck(
+    ['--root', work, '--staged', '--json'],
+    work
+  );
+  assert.equal(
+    invalidStagedImage.status,
+    1,
+    'invalid staged V5 image must fail even when working-tree copy is valid'
+  );
+  assert.equal(
+    JSON.parse(invalidStagedImage.stdout).results.find(
+      (row) => row.check === 'v5 health'
+    )?.status,
+    'fail'
+  );
+  copyFileSync(v5Src, path.join(work, 'artifacts/demo.v5'));
+  git(work, ['add', 'artifacts/demo.v5']);
+  flipLastByte(v5Src, path.join(work, 'artifacts/demo.v5'));
+  const validStagedImageInvalidWorktree = runCheck(
+    ['--root', work, '--staged', '--json'],
+    work
+  );
+  assert.equal(
+    validStagedImageInvalidWorktree.status,
+    0,
+    `valid staged V5 image & bundle must pass even when worktree image is tampered: ${validStagedImageInvalidWorktree.stderr || validStagedImageInvalidWorktree.stdout}`
+  );
+  copyFileSync(v5Src, path.join(work, 'artifacts/demo.v5'));
+
+  // 3e. Staging a bundle whose paired pack is NOT in the git index fails closed.
+  const untrackedPairWork = path.join(tmpRoot, 'repo-untracked-pair');
+  mkdirSync(path.join(untrackedPairWork, 'artifacts'), { recursive: true });
+  copyFileSync(v5Src, path.join(untrackedPairWork, 'artifacts/demo.v5'));
+  copyFileSync(
+    bundleSrc,
+    path.join(untrackedPairWork, 'artifacts/query.receipt.json')
+  );
+  writeFileSync(
+    path.join(untrackedPairWork, 'knolo-precommit.json'),
+    JSON.stringify({
+      receiptBundles: [
+        {
+          bundle: 'artifacts/query.receipt.json',
+          pack: 'artifacts/demo.v5',
+        },
+      ],
+    }),
+    'utf8'
+  );
+  git(untrackedPairWork, ['init']);
+  git(untrackedPairWork, ['add', 'artifacts/query.receipt.json']);
+  const untrackedPackRun = runCheck(
+    ['--root', untrackedPairWork, '--staged', '--json'],
+    untrackedPairWork
+  );
+  assert.equal(
+    untrackedPackRun.status,
+    1,
+    'staged bundle referencing an untracked pack must fail closed'
+  );
+  assert.match(
+    JSON.parse(untrackedPackRun.stdout).results[0].detail,
+    /not present in the git index/
+  );
 
   // 4. Tampered V4 pack fails closed.
   flipLastByte(v4Src, path.join(work, 'artifacts/pack-bad.knolo'));
@@ -253,9 +360,16 @@ try {
     JSON.stringify(
       {
         ok: true,
-        checksPassed: 9,
+        checksPassed: 14,
         verifiedCleanFixtures: passJson.checked,
         stagedImageTriggeredPair: stagedImgJson.checked,
+        partialStagingVerified: [
+          'invalid-index-valid-worktree-pack',
+          'valid-index-invalid-worktree-pack',
+          'invalid-index-valid-worktree-image',
+          'valid-index-invalid-worktree-image',
+          'untracked-paired-pack-fails-closed',
+        ],
         negativeControlsRejected: [
           'tampered-v4-pack',
           'tampered-v5-image',
