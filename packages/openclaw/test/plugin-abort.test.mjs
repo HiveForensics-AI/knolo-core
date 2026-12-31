@@ -1,24 +1,23 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
+import { register } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { KnoloOpenClawService } from '@knolo/tools';
 import { createKnowledgeImageV5 } from '@knolo/core';
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === 'openclaw/plugin-sdk/tool-plugin') {
-      return {
-        shortCircuit: true,
-        url: 'data:text/javascript,export function defineToolPlugin(def) { return def; }',
-      };
-    }
-    return nextResolve(specifier, context);
-  },
-});
+// Install the SDK stand-in before importing the plugin, including on Node 20.
+register('./tool-plugin-loader.mjs', import.meta.url);
+
+function gate() {
+  let resolve;
+  const promise = new Promise((open) => {
+    resolve = open;
+  });
+  return { promise, resolve };
+}
 
 const { default: plugin } = await import('../dist/plugin.js');
 
@@ -142,9 +141,9 @@ test(
   { timeout: 10000 },
   async (t) => {
     const { root, auditDir, searchTool } = await createPluginFixture();
-    const entered = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const queued = Promise.withResolvers();
+    const entered = gate();
+    const release = gate();
+    const queued = gate();
     const proto = KnoloOpenClawService.prototype;
     const enqueue = proto.enqueueAudit;
     let owner;
