@@ -29,7 +29,7 @@ import {
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
-  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
+  'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id. When a receipt summary shows limitReached=true, that image returned as many hits as the limit allows. More matches may exist.';
 export const KNOLO_KITE_EVALUATE_DESCRIPTION =
   'Evaluate a KITE contract against a pinned Knowledge Image. A verdict describes that contract. It does not describe real-world truth. SATISFIED is a KAR word and is not a KITE verdict. BOUND_EXCEEDED means the search did not finish and is not a certificate.';
 export const KNOLO_KITE_VERIFY_DESCRIPTION =
@@ -190,6 +190,8 @@ export type KnoloSearchResult = {
     planRoot: string;
     resultRoot: string;
     match: KnoloSearchMatch;
+    /** This image filled the effective hit limit. There may be no further matches. */
+    limitReached?: true;
   }>;
 };
 
@@ -511,6 +513,7 @@ export class KnoloOpenClawService {
         planRoot: queryResult.planRoot,
         resultRoot: queryResult.resultRoot,
         match,
+        ...(hitCount === limit ? { limitReached: true as const } : {}),
       });
       for (const returnedHit of returned) {
         const hit = authorization.allowedHits.find(
