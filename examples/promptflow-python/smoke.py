@@ -38,11 +38,18 @@ class FlowTests(unittest.TestCase):
     def test_flow_excerpts_and_receipt(self):
         hits = self.flow(query="available")["evidence"]
         self.assertNotIn(str(self.root), json.dumps(hits))
+        # Pin each support fixture excerpt to its source, regardless of ranking.
         self.assertCountEqual(
-            [hit["excerpt"] for hit in hits],
+            [(hit["objectId"], hit["excerpt"]) for hit in hits],
             [
-                "Monthly plans are available within 14 days.",
-                "Annual enterprise refunds are available within 30 days.",
+                (
+                    "sha256-270b518998ed9ab6843dc9c4f66ffcd0aa848d0a8339a9fb09f5458ffff69263",
+                    "Monthly plans are available within 14 days.",
+                ),
+                (
+                    "sha256-5f7292b33ab6b0649b686cc61f9e206fac57ef55377192d985564c52c46a57fb",
+                    "Annual enterprise refunds are available within 30 days.",
+                ),
             ],
         )
         path = self.root / "audit" / (hits[0]["receiptId"] + ".json")
