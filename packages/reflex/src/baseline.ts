@@ -138,7 +138,7 @@ export async function compareReflexVariantsV1(
     if (variants.length !== variantLen) {
       throw new Error('Variants array mutated during traversal.');
     }
-    if (!isText(variantId) || !isObj(model)) {
+    if (!isText(variantId) || !isModel(model)) {
       throw new Error('Evaluation variants require IDs and model identities.');
     }
     const modelId = model.modelId;
@@ -409,6 +409,10 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' &&
   !Array.isArray(v) &&
   !isExoticBuiltIn(v);
+// A model may be any object with these members: a class instance, or a module
+// loaded with `import * as model`, which is not a plain object.
+const isModel = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
 const isSession = (v: unknown): v is ReflexSessionV1 => {
   if (!isObj(v)) return false;
   const reader = own(v, 'reader');

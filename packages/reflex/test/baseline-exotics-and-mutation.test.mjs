@@ -126,3 +126,35 @@ test('compareReflexVariantsV1 rejects forged Map prototypes in session and detec
     /valid array/i
   );
 });
+
+test('compareReflexVariantsV1 accepts a model that is a module or a class instance', async () => {
+  const source =
+    "export const modelId = 'm1', revision = 'r1';" +
+    'export const run = async () => ({ failure: false });';
+  const asModule = await import(
+    `data:text/javascript,${encodeURIComponent(source)}`
+  );
+  class CachingModel extends Map {
+    modelId = 'm1';
+    revision = 'r1';
+    async run() {
+      return { failure: false };
+    }
+  }
+  class NamedModel {
+    modelId = 'm1';
+    revision = 'r1';
+    get [Symbol.toStringTag]() {
+      return 'NamedModel';
+    }
+    async run() {
+      return { failure: false };
+    }
+  }
+  for (const model of [asModule, new CachingModel(), new NamedModel()]) {
+    const report = await compareReflexVariantsV1(baseTasks, [
+      { id: 'v1', model },
+    ]);
+    assert.equal(report.variants.length, 1);
+  }
+});
