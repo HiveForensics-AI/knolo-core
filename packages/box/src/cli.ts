@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadBoxConfig } from './config.js';
+import { loadBoxConfig, SCOPE_NAMES } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
 import { exportBox, type BoxExportReport } from './export.js';
@@ -17,11 +17,23 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]' +
+        '\n  build only: --require-scope <name> (repeatable)'
     );
     return command ? 0 : 1;
   }
   try {
+    if (
+      command !== 'build' &&
+      argv.some(
+        (arg) => arg === '--require-scope' || arg.startsWith('--require-scope=')
+      )
+    ) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        '--require-scope is only valid with knolo-box build.'
+      );
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
@@ -70,7 +82,7 @@ export async function main(
     }
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
     if (command === 'build') {
-      await buildBox(config);
+      await buildBox(config, undefined, requiredScopes(argv));
       console.log(JSON.stringify(await boxStatus(config), null, 2));
       return 0;
     }
@@ -176,18 +188,41 @@ function flag(argv: readonly string[], name: string): string | undefined {
   return values[0];
 }
 
-function flags(argv: readonly string[], name: string): string[] {
+function flags(
+  argv: readonly string[],
+  name: string,
+  valueLabel = 'a path'
+): string[] {
   const values: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     if (argv[index] !== name) continue;
     const value = argv[index + 1];
     if (!value || value.startsWith('--')) {
-      throw new BoxError('BOX_CONFIG', `${name} needs a path.`);
+      throw new BoxError('BOX_CONFIG', `${name} needs ${valueLabel}.`);
     }
     values.push(value);
     index += 1;
   }
   return values;
+}
+
+function requiredScopes(argv: readonly string[]) {
+  if (argv.some((arg) => arg.startsWith('--require-scope='))) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Use --require-scope <name> with a space.'
+    );
+  }
+  return flags(argv, '--require-scope', 'a scope name').map((value) => {
+    const scope = SCOPE_NAMES.find((name) => name === value);
+    if (!scope) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Unknown scope "${value}" for --require-scope. Choose one of: ${SCOPE_NAMES.join(', ')}.`
+      );
+    }
+    return scope;
+  });
 }
 
 function msFlag(argv: readonly string[], name: string): number | undefined {
