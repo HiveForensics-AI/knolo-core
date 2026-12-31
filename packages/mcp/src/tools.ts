@@ -174,19 +174,32 @@ export function registerKnoloTools(
     'knolo_verify',
     {
       description:
-        'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. A matching pin stays valid when sources are stale. builtAt and stale are set only when the mount records source roots.',
+        'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. Pass imageId and stateRoot from a search hit to require that exact root. A matching pin stays valid when sources are stale. builtAt and stale are set only when the mount records source roots.',
       inputSchema: z.object({
         imageId: z.string().min(1).nullish(),
+        stateRoot: z.string().min(1).nullish(),
       }),
       annotations: readOnly,
     },
-    async ({ imageId }) => {
+    async ({ imageId, stateRoot }) => {
       try {
+        if (stateRoot && !imageId) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'Provide imageId when verifying a stateRoot.'
+          );
+        }
         await refresh?.();
         const results = await service.verify(
           imageId ?? undefined,
           callerFrom(server, agentId, sessionId)
         );
+        if (stateRoot && results[0].stateRoot !== stateRoot) {
+          throw new KnoloPluginError(
+            'STATE_ROOT_MISMATCH',
+            'The verified image does not match the requested state root.'
+          );
+        }
         return success({ results });
       } catch (error) {
         return failure(error);

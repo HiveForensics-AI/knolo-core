@@ -20,6 +20,18 @@ Optional mount fields `builtAt`, `sourceDigest`, and `sourceRoots`, plus
 Without those fields the status object stays `imageId`, `stateRoot`, `source`,
 and `status`. A stale source does not make a matching pin invalid.
 
+To verify the image behind a search hit, pass its `imageId` and `stateRoot`
+to `knolo_verify`. If the mount has since been pinned to a different root,
+verification returns `STATE_ROOT_MISMATCH` after the usual access and pin
+checks. A `stateRoot` without an `imageId` returns `QUERY_INVALID`. Omit
+`stateRoot` or pass `null` to verify the current pin for the selected image
+or, without an `imageId`, all caller-visible images.
+
+Check `inputSchema.properties.stateRoot` for `knolo_verify` in `tools/list`.
+Older servers may silently ignore `stateRoot`. If the field is absent, verify
+by `imageId` and accept the result only if the returned `stateRoot` matches
+that of the search hit.
+
 Caller identity is `agentId` in the config file, default `mcp`. That id must
 be listed in at least one mount's `agents` array. The CLI exits with
 `IMAGE_INVALID` before MCP stdio starts when no mount allows it. Tool
