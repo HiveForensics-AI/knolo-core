@@ -32,7 +32,7 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-async function mixedAudienceFixture() {
+async function mixedAudienceFixture({ maxHits } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-visibility-'));
   const auditDir = path.join(root, 'audit');
   await mkdir(auditDir, { recursive: true });
@@ -73,6 +73,7 @@ async function mixedAudienceFixture() {
 
   const service = await KnoloOpenClawService.create({
     auditDir,
+    maxHits,
     mounts: [
       {
         id: 'shared-skills',
@@ -97,6 +98,28 @@ async function mixedAudienceFixture() {
 
   return { root, service, sharedImage, privateImage };
 }
+
+test('limitReached applies the configured default per image', async () => {
+  const { root, service } = await mixedAudienceFixture({ maxHits: 1 });
+  try {
+    const result = await service.search(
+      { query: 'shared' },
+      { agentId: 'owner' }
+    );
+    assert.deepEqual(
+      result.receipts.map(({ imageId, limitReached }) => [
+        imageId,
+        limitReached,
+      ]),
+      [
+        ['shared-skills', true],
+        ['private-memory', undefined],
+      ]
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('omitted imageIds scopes status, verify, and search to caller-visible mounts', async () => {
   const { root, service, sharedImage, privateImage } =

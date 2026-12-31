@@ -83,6 +83,37 @@ async function searchAndRead(root, service, query) {
   return { receiptId, receiptPath, receipt };
 }
 
+test('search signals a full result window without changing receipt replay', async () => {
+  const { root, service } = await fixture();
+  try {
+    const query = 'annual OR payroll';
+    for (const [limit, count, reached] of [
+      [1, 1, true], // A second match exists.
+      [2, 2, true], // Exact fit. The signal cannot promise another match.
+      [3, 2, false],
+    ]) {
+      const result = await service.search({ query, limit }, caller);
+      assert.equal(result.hits.length, count);
+      const [summary] = result.receipts;
+      if (reached) assert.equal(summary.limitReached, true);
+      else assert.equal(Object.hasOwn(summary, 'limitReached'), false);
+
+      const record = JSON.parse(
+        await readFile(
+          path.join(root, 'audit', `${summary.receiptId}.json`),
+          'utf8'
+        )
+      );
+      assert.equal(Object.hasOwn(record, 'limitReached'), false);
+      assert.equal(record.hitCount, count);
+      assert.equal(record.queryResult.plan.limit, limit);
+      await service.verifyReceipt(summary.receiptId);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
   try {
