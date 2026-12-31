@@ -1,0 +1,218 @@
+{
+  "machinedstackcase0": {
+    "record": {
+      "id": "machinedstackcase0",
+      "revision": "r1",
+      "scenario": "Assembly drawing 0",
+      "slot": {
+        "nominal": "10110",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20
+    },
+    "expected": "match",
+    "expectedGapUm": 60
+  },
+  "machinedstackcase1": {
+    "record": {
+      "id": "machinedstackcase1",
+      "revision": "r1",
+      "scenario": "Assembly drawing 1",
+      "slot": {
+        "nominal": "10010",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 0
+    },
+    "expected": "reject",
+    "expectedGapUm": -40
+  },
+  "machinedstackcase2": {
+    "record": {
+      "id": "machinedstackcase2",
+      "revision": "r1",
+      "scenario": "Assembly drawing 2",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20
+    },
+    "expected": "match",
+    "expectedGapUm": 20
+  },
+  "machinedstackcase3": {
+    "record": {
+      "id": "machinedstackcase3",
+      "revision": "r1",
+      "scenario": "Assembly drawing 3",
+      "slot": {
+        "nominal": "10069",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20
+    },
+    "expected": "reject",
+    "expectedGapUm": 19
+  },
+  "machinedstackcase4": {
+    "record": {
+      "id": "machinedstackcase4",
+      "revision": "r1",
+      "scenario": "Assembly drawing 4",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": null,
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20
+    },
+    "expected": "hold",
+    "expectedGapUm": null
+  },
+  "machinedstackcase5": {
+    "record": {
+      "id": "machinedstackcase5",
+      "revision": "r1",
+      "scenario": "Assembly drawing 5",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        },
+        {
+          "nominal": "10",
+          "lower": "-2",
+          "upper": "5",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 10
+    },
+    "expected": "reject",
+    "expectedGapUm": 5
+  },
+  "machinedstackcase6": {
+    "record": {
+      "id": "machinedstackcase6",
+      "revision": "r1",
+      "scenario": "Assembly drawing 6",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5.9905",
+          "lower": "0",
+          "upper": "0",
+          "unit": "mm"
+        }
+      ],
+      "minimumUm": 0
+    },
+    "expected": "hold",
+    "expectedGapUm": null
+  }
+}
