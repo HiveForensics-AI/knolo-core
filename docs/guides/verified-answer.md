@@ -48,3 +48,36 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.14` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## Cite several receipts in a report
+
+In a checkout with the bibliography command, give the CLI the receipt bundles
+for one image. The command checks each distinct bundle against that image
+locally and emits a [CSL JSON bibliography](https://pandoc.org/MANUAL.html#specifying-bibliographic-data).
+You can use the same local file or cached reference as for `receipt cite`.
+
+```sh
+node packages/cli/bin/knolo.mjs receipt bibliography refund.receipt.json delivery.receipt.json \
+  --pack ./skills.v5 --out refs.json
+```
+
+Each entry describes a receipt as a dataset. The citation key is `knolo-`
+followed by the full SHA-256 hex of the bundle file, including any UTF-8 byte
+order mark. Identical copies appear once, in first-seen order. Reformatting
+the JSON changes the key. The note records the image pin, whether a query
+was replayed and whether the caller was redacted. Evidence tools are never
+rerun. The bibliography omits filenames, pack names, queries, principals,
+callers and excerpts. The stable hashes can still link two reports.
+
+With Pandoc installed, cite the first receipt in a short report and check
+the rendered reference. Keep the JSON alongside the report because some
+citation styles omit notes.
+
+```sh
+key=$(node -p 'require("./refs.json")[0].id')
+printf 'Retrieval record [@%s].\n' "$key" | pandoc --citeproc --bibliography=refs.json -t plain
+```
+
+A failed check prints no entries and creates no bibliography. An existing
+output file is left alone. Keep the original bundles and image for future
+verification. A bibliography entry cannot verify a report's conclusions.

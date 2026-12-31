@@ -29,6 +29,7 @@ export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'bibliography') return bibliography(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -38,10 +39,12 @@ function usage() {
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt bibliography <bundle.json>... --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+bibliography checks every bundle against one image before emitting a CSL JSON array.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -430,8 +433,66 @@ async function citeBundle(args, options) {
   return answer;
 }
 
+async function bibliography(args, options) {
+  const { positional, flags } = parseFlags(args, ['--pack', '--out']);
+  if (!positional.length || !flags.pack) throw new Error(usage());
+  if (/^https?:\/\//i.test(flags.pack)) {
+    throw new Error('Receipt bibliography does not contact a registry.');
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const resolved = await resolvePack(flags.pack, cwd, homeDir, 'bibliography');
+  const entries = new Map();
+  let image;
+  for (const file of positional) {
+    try {
+      const { value, bytes } = await readJsonFile(
+        path.resolve(cwd, file),
+        'Receipt bundle'
+      );
+      const hash = digest(bytes);
+      if (entries.has(hash)) continue;
+      checkReference(value, resolved);
+      image ??= await readResolvedImage(resolved, 'bibliography', core);
+      const report = core.verifyKnoloReceiptBundleV1(value, image);
+      const query = report.type === QUERY_VERSION;
+      // Cite the artifact itself. Untrusted free text (including pack references)
+      // can contain private data or markup interpreted by a bibliography reader.
+      entries.set(hash, {
+        id: `knolo-${hash}`,
+        type: 'dataset',
+        title: `Knolo ${query ? 'query' : 'evidence'} receipt ${hash.slice(0, 12)}`,
+        note: [
+          query ? 'Query replayed.' : 'Evidence tool was not replayed.',
+          ...(report.redactedCaller
+            ? ['Caller and record digest redacted.']
+            : []),
+          `Bundle SHA-256 ${hash}.`,
+          `Image SHA-256 ${report.byteSha256}.`,
+          `State root ${report.stateRoot}.`,
+        ].join(' '),
+      });
+    } catch (error) {
+      throw new Error(`${file}: ${messageOf(error)} Nothing was written.`, {
+        cause: error,
+      });
+    }
+  }
+  const result = [...entries.values()];
+  const text = JSON.stringify(result, null, 2);
+  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), text + '\n');
+  (options.print ?? console.log)(text);
+  return result;
+}
+
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   const resolved = await resolvePack(spec, cwd, homeDir, action);
+  checkReference(bundle, resolved);
+  return readResolvedImage(resolved, action, core);
+}
+
+function checkReference(bundle, resolved) {
   if (
     bundle?.pack?.reference &&
     resolved.reference &&
@@ -439,6 +500,9 @@ async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   ) {
     throw new Error('Receipt bundle pack reference does not match --pack.');
   }
+}
+
+async function readResolvedImage(resolved, action, core) {
   let bytes;
   try {
     bytes = await readImage(resolved.filePath);
@@ -608,6 +672,10 @@ async function readImage(filePath) {
 }
 
 async function readJson(filePath, label) {
+  return (await readJsonFile(filePath, label)).value;
+}
+
+async function readJsonFile(filePath, label) {
   let bytes;
   try {
     const metadata = await stat(filePath);
@@ -615,7 +683,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -623,10 +693,15 @@ async function readJson(filePath, label) {
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  if (bytes.length > MAX_JSON_BYTES) {
+    throw new Error(
+      `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+    );
+  }
   const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
-    return JSON.parse(text.replace(/^\uFEFF/, ''));
+    return { value: JSON.parse(text.replace(/^\uFEFF/, '')), bytes };
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
@@ -638,7 +713,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -709,11 +786,16 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, allowed) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (allowed && arg.startsWith('--')) {
+      if (!allowed.includes(arg)) throw new Error(`Unknown option ${arg}.`);
+      if (Object.hasOwn(flags, arg.slice(2)))
+        throw new Error(`Duplicate option ${arg}.`);
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
