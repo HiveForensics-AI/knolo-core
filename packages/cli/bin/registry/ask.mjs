@@ -27,6 +27,11 @@ export function normalizeModelBaseUrl(value) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error('Model base URL must be an HTTP(S) URL.');
   }
+  if (/[\u0000-\u001f\u007f\\]/.test(value)) {
+    throw new Error(
+      'Model base URL must not contain control characters or backslashes.'
+    );
+  }
   let url;
   try {
     url = new URL(value.trim());
@@ -238,6 +243,27 @@ export async function runHubAsk(
   }
 
   const registry = resolveRegistryUrl({ value: flags.hub, env });
+  let endpoint;
+  let apiKey = '';
+  if (!flags.evidence) {
+    const baseUrl = modelBase(flags, env);
+    if (new URL(baseUrl).origin === new URL(registry).origin) {
+      throw new Error('Model base URL must not use the Knolo Hub origin.');
+    }
+    endpoint = chatCompletionsUrl(baseUrl);
+    apiKey =
+      env &&
+      typeof env === 'object' &&
+      Object.hasOwn(env, 'KNOLO_MODEL_API_KEY') &&
+      typeof env.KNOLO_MODEL_API_KEY === 'string'
+        ? env.KNOLO_MODEL_API_KEY.trim()
+        : '';
+    if (/[\r\n\0]/.test(apiKey)) {
+      throw new Error(
+        'KNOLO_MODEL_API_KEY must not contain CR, LF, or NUL characters.'
+      );
+    }
+  }
   const url = registryApiUrl(registry, ['knowledge', 'query']);
   const token = await hubToken(registry, { env, homeDir });
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -269,9 +295,6 @@ export async function runHubAsk(
     return { exitCode: 0, registry, hits, skills, calls: 1 };
   }
 
-  const baseUrl = modelBase(flags, env);
-  const endpoint = chatCompletionsUrl(baseUrl);
-  const apiKey = typeof env.KNOLO_MODEL_API_KEY === 'string' ? env.KNOLO_MODEL_API_KEY.trim() : '';
   const modelHeaders = { 'content-type': 'application/json' };
   if (apiKey) modelHeaders.authorization = `Bearer ${apiKey}`;
   const promptParts = [`Question: ${question}`, ''];
@@ -294,6 +317,7 @@ export async function runHubAsk(
   try {
     modelResponse = await fetchImpl(endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: modelHeaders,
       body: JSON.stringify({
         model,
@@ -317,7 +341,8 @@ export async function runHubAsk(
     modelBody = undefined;
   }
 
-  const answer = modelResponse?.ok ? answerText(modelBody) : '';
+  const answer =
+    modelResponse?.ok && !modelResponse?.redirected ? answerText(modelBody) : '';
   if (!answer) {
     const status = typeof modelResponse?.status === 'number' ? modelResponse.status : 'error';
     printError(`Model endpoint returned HTTP ${status}. Excerpts follow.`);
