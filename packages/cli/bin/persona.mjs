@@ -423,9 +423,18 @@ export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   const consentFile = JSON.parse(
     (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
   );
-  const profile = JSON.parse(
-    (await readFile(path.join(dir, 'persona.json'))).toString('utf8')
-  );
+  let profileText;
+  try {
+    profileText = (await readFile(path.join(dir, 'persona.json'))).toString('utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(
+        `PERSONA_PACK: ${path.join(dir, 'persona.json')} is missing.`
+      );
+    }
+    throw error;
+  }
+  const profile = JSON.parse(profileText);
   if (!profile || typeof profile.name !== 'string' || !NAME.test(profile.name)) {
     throw new Error(
       'PERSONA_NAME: use lowercase letters, digits, and single hyphens.'
@@ -1122,7 +1131,15 @@ async function readModelAnswer(modelResponse) {
 }
 
 async function listPackFiles(dir) {
-  const info = await lstat(dir);
+  let info;
+  try {
+    info = await lstat(dir);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`PERSONA_PACK: persona directory ${dir} is missing.`);
+    }
+    throw error;
+  }
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error('PERSONA_PACK: expected a persona directory.');
   }
@@ -1198,7 +1215,15 @@ function resolveDir(dirArg) {
 async function readUserFile(file, maxBytes) {
   if (!file) throw new Error('PERSONA_PACK: missing file.');
   const resolved = path.resolve(process.cwd(), file);
-  const stat = await lstat(resolved);
+  let stat;
+  try {
+    stat = await lstat(resolved);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`PERSONA_PACK: ${file} is missing.`);
+    }
+    throw error;
+  }
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('PERSONA_PACK: expected a file.');
   if (stat.size > maxBytes) throw new Error('PERSONA_PACK: file is larger than the limit.');
   return readFile(resolved);
