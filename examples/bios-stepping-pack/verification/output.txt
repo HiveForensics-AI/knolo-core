@@ -1,0 +1,34 @@
+{"sha256":"04f318d0a7104474fbca709696a0bcd49e9fddc91661fc24c6c6f30e95bd1e9a","stateRoot":"sha256-b6809d7f4326e67a63434ba48ea8bd40da6d4898db820c94e15f760cb3184a25"}
+knolo-mcp: serving stdio
+biossteppingcase0 sha256-5c5e10c8f5bf6f6c73f56b3c33de47ef4afff5eafb61d1da8efb33076b0e86dc retrieved
+biossteppingcase1 sha256-44bb716631bf77f3bdff7fa1fae750741aa1c98d56f102f5ee5a2adbd41a24fc retrieved
+biossteppingcase2 sha256-fbb50f474aeec28f4b23767e861a572a32b5dfb28462675820edbfff06b63484 retrieved
+biossteppingcase3 sha256-a94b3fd5a376ceb7d0f688d4b08eed8bb43c98a602d2d3314a0739edd43a54b9 retrieved
+biossteppingcase4 sha256-f77e74d13027d157b0d5a13e1a7d2c6b317a548ec93c8558625060fa66308038 retrieved
+biossteppingcase5 sha256-f739ff0ba88a8573edf8c8c6232a64bf24c73f9804e6f891288f6868d30ed18e retrieved
+biossteppingcase6 sha256-e820741fccaf41f1a1c2257123624505d572ad53251f6b3406faa2a4e90db08e retrieved
+biossteppingcase7 sha256-2724d0e39c6587cd35708de647233600cd1060bbf7a5c33820fec6fb6032b4a5 retrieved
+biossteppingcase8 sha256-7c5ad7c9a1e9594af084653533b4f5b3980fbacbf3d8192acfbaf6d690403324 retrieved
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-GS8Cbu/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_a855f33bd5c1443c99577edd",
+  "byteSha256": "04f318d0a7104474fbca709696a0bcd49e9fddc91661fc24c6c6f30e95bd1e9a",
+  "stateRoot": "sha256-b6809d7f4326e67a63434ba48ea8bd40da6d4898db820c94e15f760cb3184a25",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-0875d78db8698dfae37e45437304c77dea09c20dd8618b8502afaa4b6cdb7d78",
+  "pack": {
+    "byteSha256": "04f318d0a7104474fbca709696a0bcd49e9fddc91661fc24c6c6f30e95bd1e9a",
+    "stateRoot": "sha256-b6809d7f4326e67a63434ba48ea8bd40da6d4898db820c94e15f760cb3184a25"
+  }
+}
+Rejected altered image
