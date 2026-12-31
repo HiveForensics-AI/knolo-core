@@ -362,22 +362,20 @@ function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
 // Scanned paths cannot contain '#'. An anchor therefore cannot be a block
 // id, which either has no '#' or carries a full range, kind and name.
 function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
-  const anchor = /^([^#]+)#L([1-9]\d*)$/u.exec(id);
+  const anchor = /^([^#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/u.exec(id);
   if (!anchor) return undefined;
   const line = Number(anchor[2]);
-  if (!Number.isSafeInteger(line)) return undefined;
+  const last = Number(anchor[3] ?? anchor[2]);
+  if (!Number.isSafeInteger(line) || !Number.isSafeInteger(last) || last < line)
+    return undefined;
+  const prefix = '[chunk/' + anchor[1] + '#';
   const matches: CodeToolChunk[] = [];
   let start = 1;
   let end = Infinity;
   for (let blockId = 0; blockId < pack.blocks.length; blockId++) {
+    if (!pack.headings?.[blockId]?.startsWith(prefix)) continue;
     const chunk = chunkFromBlock(pack, blockId);
-    if (
-      chunk.kind === 'structure' ||
-      chunk.path !== anchor[1] ||
-      line < chunk.start ||
-      line > chunk.end
-    )
-      continue;
+    if (line < chunk.start || last > chunk.end) continue;
     matches.push(chunk);
     start = Math.max(start, chunk.start);
     end = Math.min(end, chunk.end);
@@ -385,7 +383,7 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
   if (!matches.length)
     throw new CodeImageError(
       'CODE_NOT_FOUND',
-      'No code chunk covers that line.'
+      'No code chunk covers the requested lines.'
     );
 
   // The innermost declaration has to be inside every other match.
@@ -401,7 +399,7 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
   if (inner.length !== 1 || sharedEdge)
     throw new CodeImageError(
       'CODE_QUERY',
-      'Multiple chunks share that line. Expand an exact chunk id instead.'
+      'Multiple chunks cover the requested lines. Expand an exact chunk id instead.'
     );
   return inner[0];
 }

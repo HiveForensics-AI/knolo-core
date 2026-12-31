@@ -47,20 +47,22 @@ npx knolo-code build --root .
 npx knolo-code structure --root . routes.ts
 npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'routes.ts#L12'
+npx knolo-code expand --root . 'routes.ts#L12-L14'
 ```
 
-If a review points to a line, pass the exact image path and a one-based line
-number as `chunkId` to `code_image_expand`, for example `routes.ts#L12`.
+Pass a review location such as `routes.ts#L12` or `routes.ts#L12-L14` as
+`chunkId` to `code_image_expand`. Use the exact image path and one-based
+line numbers. A range includes both the first and the last line.
 Use forward slashes. This reads the pinned image even if the file has changed.
 Rebuild first if the line refers to a newer revision.
 
-The tool returns the unique innermost declaration covering that line, including
-its usual id and block receipt. Byte offsets still start at the beginning of
-the chunk. The optional byte range includes `start` and excludes `end`. Both
-offsets must be nonnegative integers on UTF-8 boundaries.
+The tool returns the unique innermost declaration covering every requested
+line, including its usual id and block receipt. Byte offsets still start at
+the beginning of the chunk. The optional byte range includes `start` and
+excludes `end`. Both offsets must be nonnegative integers on UTF-8 boundaries.
 
-A line outside all declarations returns `CODE_NOT_FOUND`. If two
-declarations share a line and neither is strictly inside the other, use the
+If no declaration covers the entire selection, the tool returns `CODE_NOT_FOUND`.
+If two declarations share a line and neither is strictly inside the other, use the
 exact chunk id from a query to resolve `CODE_QUERY`. The same applies when a
 single-line JavaScript or TypeScript declaration shares a boundary line with
 another declaration. The image records lines and omits column positions.

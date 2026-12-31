@@ -542,11 +542,17 @@ test('line anchors expand the innermost pinned chunk with its original receipt',
   }
   const outer = await expand(file + '#L2');
   assert.equal(outer.receipt.id, 'chunk/two words/读.ts#L2-L6/class/Parser');
+  // A review can include the method or span its enclosing class.
+  assert.deepEqual(await expand(file + '#L3-L5'), direct);
+  assert.deepEqual(await expand(file + '#L4-L4'), direct);
+  assert.deepEqual(await expand(file + '#L2-L4'), outer);
+  assert.deepEqual(await expand(file + '#L4-L6'), outer);
   const offset = bytes(direct.chunks[0].text.split('雪')[0]);
   const range = { start: offset, end: offset + 3 };
   const sliced = await expand(file + '#L4', range);
   assert.equal(sliced.chunks[0].text, '雪');
   assert.deepEqual(sliced, await expand(id, range));
+  assert.deepEqual(sliced, await expand(file + '#L3-L5', range));
   const split = await expand(file + '#L4', { end: offset + 1 });
   assert.equal(split.error, 'CODE_RANGE');
 
@@ -591,6 +597,7 @@ test('line anchors expand the innermost pinned chunk with its original receipt',
   const stale = await expand(file + '#L4');
   assert.equal(stale.error, 'CODE_PIN_MISMATCH');
   assert.equal(stale.chunks, undefined);
+  assert.equal((await expand(file + '#L3-L5')).error, 'CODE_PIN_MISMATCH');
 });
 
 test('line anchors do not guess a file, a structure or a same-line sibling', async () => {
@@ -623,6 +630,10 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
     'api.ts#L3',
     'api.ts#L0',
     'api.ts#L1.5',
+    'api.ts#L7-L4',
+    'api.ts#L4-L0',
+    'api.ts#L4-L9007199254740992',
+    'api.ts#L4-L7',
     'api.ts#L9007199254740992',
     'missing/api.ts#L2',
     'API.ts#L2',
@@ -639,6 +650,8 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
     assert.equal(ambiguous.chunks, undefined);
   }
   assert.equal((await expand('api.ts#L9')).chunks[0].name, 'long');
+  assert.equal((await expand('api.ts#L4-L6')).chunks[0].name, 'a');
+  assert.equal((await expand('api.ts#L6-L7')).chunks[0].name, 'b');
   assert.equal((await expand('api.ts#L15')).chunks[0].name, 'single');
   assert.equal((await expand('chunk/api.ts#L8-L8/function/short')).ok, true);
   assert.equal((await expand('structure/api.ts')).ok, true);
@@ -658,16 +671,18 @@ test('line anchors work with the CLI and on existing Python images', async () =>
     chunkId: 'box.py#L2',
   });
   assert.equal(method.receipt.id, 'chunk/box.py#L2-L2/method/read');
-  const child = spawnSync(
-    process.execPath,
-    [cliPath, 'expand', '--root', dir, 'mod.py#L2'],
-    { encoding: 'utf8' }
-  );
-  assert.equal(child.status, 0, child.stdout || child.stderr);
-  assert.equal(
-    JSON.parse(child.stdout).receipt.id,
-    'chunk/mod.py#L1-L2/function/answer'
-  );
+  for (const ref of ['mod.py#L2', 'mod.py#L1-L2']) {
+    const child = spawnSync(
+      process.execPath,
+      [cliPath, 'expand', '--root', dir, ref],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, child.stdout || child.stderr);
+    assert.equal(
+      JSON.parse(child.stdout).receipt.id,
+      'chunk/mod.py#L1-L2/function/answer'
+    );
+  }
 });
 
 test('mcp lists the code tools and answers one query', async () => {
@@ -704,13 +719,15 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
-  const expanded = await client.callTool({
-    name: 'code_image_expand',
-    arguments: { root: dir, chunkId: 'routes.ts#L12' },
-  });
   const hit = body.chunks.find((chunk) => chunk.name === 'addRouteHandler');
-  assert.equal(expanded.isError, undefined);
-  assert.equal(JSON.parse(expanded.content[0].text).receipt.id, hit.id);
+  for (const chunkId of ['routes.ts#L12', 'routes.ts#L12-L14']) {
+    const expanded = await client.callTool({
+      name: 'code_image_expand',
+      arguments: { root: dir, chunkId },
+    });
+    assert.equal(expanded.isError, undefined);
+    assert.equal(JSON.parse(expanded.content[0].text).receipt.id, hit.id);
+  }
   await client.close();
 });
 

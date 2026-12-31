@@ -87,7 +87,7 @@ export function createCodeMcpServer(): McpServer {
     'code_image_expand',
     {
       description:
-        'Expand a chunk id or a 1-based line in the pinned image (e.g. src/api.ts#L42). A line selects the unique innermost declaration. Byte offsets are relative to the chunk.',
+        'Expand a chunk id or a 1-based line or inclusive range in the pinned image (src/api.ts#L42 or src/api.ts#L42-L45). Selects the unique innermost declaration covering all requested lines. Byte offsets are relative to the chunk.',
       inputSchema: z.object({
         chunkId: z.string().min(1),
         root: z.string().min(1).optional(),
