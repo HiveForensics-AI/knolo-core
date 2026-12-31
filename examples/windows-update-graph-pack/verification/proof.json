@@ -1,0 +1,125 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "f88b105d3cbf1d893c0aaf8e2fca34a907a3413ffeb862fd5e74d18a89aac302",
+    "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": null,
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_7a2cb90ba1d349cdae8ffd0f",
+    "createdAt": "2026-12-31T18:27:24.844Z",
+    "imageId": "skills",
+    "byteSha256": "f88b105d3cbf1d893c0aaf8e2fca34a907a3413ffeb862fd5e74d18a89aac302",
+    "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63",
+    "caller": {
+      "agentId": "demo",
+      "sessionId": "pack-check"
+    },
+    "query": "windowsupdategraphcase1",
+    "match": "all",
+    "hitCount": 3,
+    "durationMs": 17,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "windowsupdategraphcase1",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-d70375f41317a97e527a057cc201a34b4e24a28aad6c16660208343d229dc603",
+      "hits": [
+        {
+          "objectId": "sha256-7980613e52190ef50a9970ed0982c2db29ea8e3c5a77eb6b8c4f2e25a54ad6ce",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-bc9ad4025101b9c622b2e2f50b8e3a684bad847fad34cee161625d25ac48914a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9b87e7264a9fc8783e1ae4adc5b658d1387a88f7cf0d7c58f34ab930b8bfc46a",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-7ea3ee7dc1e12b0615cfd4c5984750a123ae90d3e0e3243f89b9f6b347225fab"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-d70375f41317a97e527a057cc201a34b4e24a28aad6c16660208343d229dc603",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-7980613e52190ef50a9970ed0982c2db29ea8e3c5a77eb6b8c4f2e25a54ad6ce",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-bc9ad4025101b9c622b2e2f50b8e3a684bad847fad34cee161625d25ac48914a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9b87e7264a9fc8783e1ae4adc5b658d1387a88f7cf0d7c58f34ab930b8bfc46a",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-fab8747aba03e61c9fcfe34397e0ebe047bb52f7c963826cbd1f7f716edda085"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-7980613e52190ef50a9970ed0982c2db29ea8e3c5a77eb6b8c4f2e25a54ad6ce",
+        "start": 0,
+        "end": 737
+      },
+      {
+        "objectId": "sha256-bc9ad4025101b9c622b2e2f50b8e3a684bad847fad34cee161625d25ac48914a",
+        "start": 0,
+        "end": 755
+      },
+      {
+        "objectId": "sha256-9b87e7264a9fc8783e1ae4adc5b658d1387a88f7cf0d7c58f34ab930b8bfc46a",
+        "start": 0,
+        "end": 183
+      }
+    ],
+    "recordDigest": "sha256-c15805adc6de48362ee4346bcea33e9bcfdb80e6f0829a38418341918dd3c36a"
+  }
+}
