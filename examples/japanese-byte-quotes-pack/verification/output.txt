@@ -1,0 +1,35 @@
+{"sha256":"08e3851f04c4c85e9234b42981e393a55103444452424c10aff425184e95722c","stateRoot":"sha256-22090d2d5295803ae7667165901ceeffc1e5fb8d5d3a2d034a6b21fb8e884579"}
+knolo-mcp: serving stdio
+japanesebytequotescase0 sha256-ca1d2c1c9065f7969e312c37eb76ecdcdd949c66d1f1a65a582134c072286949 retrieved
+japanesebytequotescase1 sha256-2988c3a1e8a983ac5f4648ffb10b578c3194547b8c0eae420cfcd6c71fc3bc4b retrieved
+japanesebytequotescase2 sha256-b1f66d64457f4b96b514add80c42a4ac24ba4c9f824698533d222c3494a4bd0d retrieved
+japanesebytequotescase3 sha256-6141e31e52191b1cac7c8af62633705594325d132cf2fb6faf4d73fc14266642 retrieved
+japanesebytequotescase4 sha256-594f74522cc4cf56ed07370d898da787f89ab14f2fa2ce81f3809f70b3391f6e retrieved
+japanesebytequotescase5 sha256-6f388b1324939fd733e0c86c6e91b6d52c6a85b2b45e19aacffb5c60ad925f8f retrieved
+japanesebytequotescase6 sha256-c4695756a9f29de06b98b4010b4da9dbd6bd6d8deeeb43446f4fbd9478136008 retrieved
+japanesebytequotescase7 sha256-bc2477a9301e0f80fa2dc54352b90c29f4288c1ce6479d387f9da80550c3c479 retrieved
+japanesebytequotescase8 sha256-fbc1d4b23b9296fe52228a098cc785ace2ab718a2872a740889a1fabdc7127ff retrieved
+japanesebytequotescase9 sha256-775720a9d20a03f7244e9ba731d06411f4f5d8b81fa2309fc7ed36076d532e10 retrieved
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-IEN7WN/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_c04d025563864d05a597ab68",
+  "byteSha256": "08e3851f04c4c85e9234b42981e393a55103444452424c10aff425184e95722c",
+  "stateRoot": "sha256-22090d2d5295803ae7667165901ceeffc1e5fb8d5d3a2d034a6b21fb8e884579",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-0a3e478aaf615e9e91915ddc34ff0af7b6732ed06160ddad969e4a849dbdc8b1",
+  "pack": {
+    "byteSha256": "08e3851f04c4c85e9234b42981e393a55103444452424c10aff425184e95722c",
+    "stateRoot": "sha256-22090d2d5295803ae7667165901ceeffc1e5fb8d5d3a2d034a6b21fb8e884579"
+  }
+}
+Rejected altered image
