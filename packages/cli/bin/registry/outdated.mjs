@@ -3,7 +3,7 @@ import {
   registryApiUrl,
   resolveRegistryUrl,
 } from './config.mjs';
-import { optionalHubHeaders } from './commands.mjs';
+import { getHubPackManifest, optionalHubHeaders } from './commands.mjs';
 import { getJson } from './http.mjs';
 import { LOCKFILE_NAME, lockfilePath, readLockfile } from './lockfile.mjs';
 import { parsePackName } from './specs.mjs';
@@ -35,6 +35,7 @@ export async function runHubOutdated(
     env
   );
   const headers = await optionalHubHeaders(registry, { env, homeDir });
+  const request = { fetchImpl, headers };
   const names = Object.keys(packs).sort();
   const rows = [];
   for (const name of names) {
@@ -44,13 +45,16 @@ export async function runHubOutdated(
       pinned.publisher,
       pinned.slug,
     ]);
-    const body = await getJson(url, { fetchImpl, headers });
+    const body = await getJson(url, request);
     const latest = latestFromBody(name, body);
+    const pinYanked =
+      pinned.version !== latest.version &&
+      (await getHubPackManifest(registry, pinned, request)).yanked;
     rows.push({
       name,
       pinned: { version: pinned.version, sha256: pinned.sha256 },
       latest: { version: latest.version, sha256: latest.sha256 },
-      status: classifyPin(pinned, latest),
+      status: pinYanked ? 'pin-yanked' : classifyPin(pinned, latest),
     });
   }
 
@@ -91,6 +95,7 @@ function pinFromEntry(name, entry) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
   return {
+    name,
     publisher: parsed.publisher,
     slug: parsed.slug,
     version: entry.version,

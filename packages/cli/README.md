@@ -201,9 +201,17 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
-`knolo outdated` compares those pins with the registry and reports a newer
-version. It uses the registry recorded in the lockfile. It does not download
-bytes or change the lockfile.
+`knolo outdated` compares each pin with the latest release on the registry
+recorded in the lockfile. When the version strings match, one request is
+enough. When they differ, the CLI also checks the exact locked version's
+manifest. It never downloads pack bytes or changes the lockfile.
+
+If the versions differ and the registry withdrew the locked release, the
+table and `--json` report `pin-yanked`, even when an upgrade is available.
+This status takes precedence if both releases were withdrawn. Otherwise a
+withdrawn latest release is `yanked`, including when it is the locked version.
+The command exits 0 when all pins are current and 1 for any difference or
+failed check. A failed lookup produces no partial report.
 
 ```bash
 knolo outdated
