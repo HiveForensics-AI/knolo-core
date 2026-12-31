@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import {
+  lstat,
   mkdir,
   readFile,
   readdir,
@@ -9,6 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import * as path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import {
   canonicalCbor,
   digestDomain,
@@ -678,6 +681,45 @@ export class KnoloOpenClawService {
     }));
   }
 
+  async readEvidenceReceipt(
+    receiptId: string,
+    caller: KnoloCaller
+  ): Promise<KnoloEvidenceReceiptV1> {
+    const agentId = caller?.agentId;
+    assertCaller({ agentId });
+    if (
+      typeof receiptId !== 'string' ||
+      !/^er_[a-f0-9]{24}$/u.test(receiptId)
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Invalid evidence receipt ID.'
+      );
+    }
+    const { auditDir, maxAuditBytes, maxImageBytes } = this.#config;
+    const mounts = this.#mounts;
+    const receipt = await readEvidenceRecord(
+      auditDir,
+      receiptId,
+      maxAuditBytes
+    );
+    if (receipt.caller.agentId !== agentId) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        'Evidence receipt access denied.'
+      );
+    }
+    const configured = this.requireMount(receipt.imageId, { agentId }, mounts);
+    const mount = await loadReceiptMount(configured, maxImageBytes, receipt);
+    if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        `Knolo policy denies query access to image ${mount.config.id}.`
+      );
+    }
+    return receipt;
+  }
+
   async verifyReceipt(receiptId: string): Promise<void> {
     if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
@@ -714,22 +756,11 @@ export class KnoloOpenClawService {
         'The receipt image is not mounted.'
       );
     }
-    const mount = await loadMount(
-      configuredMount.config,
-      this.#config.maxImageBytes
+    const mount = await loadReceiptMount(
+      configuredMount,
+      this.#config.maxImageBytes,
+      receipt
     );
-    if (mount.image.stateRoot !== receipt.stateRoot) {
-      throw new KnoloPluginError(
-        'STATE_ROOT_MISMATCH',
-        'The receipt image is not mounted at its recorded root.'
-      );
-    }
-    if (mount.byteSha256 !== receipt.byteSha256) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'The receipt byte digest does not match the mounted image.'
-      );
-    }
     const { recordDigest, ...body } = receipt;
     if (recordDigest !== receiptDigest(body)) {
       throw new KnoloPluginError(
@@ -867,9 +898,13 @@ export class KnoloOpenClawService {
     return imageIds.map((id) => this.requireMount(id, caller));
   }
 
-  private requireMount(imageId: string, caller: KnoloCaller): MountSnapshot {
+  private requireMount(
+    imageId: string,
+    caller: KnoloCaller,
+    mounts = this.#mounts
+  ): MountSnapshot {
     assertCaller(caller);
-    const mount = this.#mounts.get(imageId);
+    const mount = mounts.get(imageId);
     if (!mount) {
       throw new KnoloPluginError(
         'IMAGE_UNAVAILABLE',
@@ -1434,6 +1469,27 @@ async function loadMount(
     );
   }
   return { config, image, policy, byteSha256, size, mtimeNs };
+}
+
+async function loadReceiptMount(
+  configured: MountSnapshot,
+  maxImageBytes: number,
+  receipt: KnoloQueryReceiptV1 | KnoloEvidenceReceiptV1
+): Promise<MountSnapshot> {
+  const mount = await loadMount(configured.config, maxImageBytes);
+  if (mount.image.stateRoot !== receipt.stateRoot) {
+    throw new KnoloPluginError(
+      'STATE_ROOT_MISMATCH',
+      'The receipt image is not mounted at its recorded root.'
+    );
+  }
+  if (mount.byteSha256 !== receipt.byteSha256) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'The receipt byte digest does not match the mounted image.'
+    );
+  }
+  return mount;
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {
@@ -2008,6 +2064,118 @@ function receiptDigest(
   return digestDomain(
     'openclaw-query-receipt',
     canonicalCbor(receipt as never)
+  );
+}
+
+async function readEvidenceRecord(
+  auditDir: string,
+  receiptId: string,
+  maxBytes: number
+): Promise<KnoloEvidenceReceiptV1> {
+  const file = path.join(auditDir, `${receiptId}.json`);
+  let receipt: unknown;
+  try {
+    const metadata = await lstat(file);
+    if (!metadata.isFile() || metadata.size > maxBytes) {
+      throw new Error('Invalid evidence receipt file.');
+    }
+    // The inclusive end allows one extra byte to detect growth after lstat.
+    const bytes = await buffer(createReadStream(file, { end: metadata.size }));
+    if (bytes.length !== metadata.size)
+      throw new Error('Receipt size changed.');
+    receipt = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new KnoloPluginError(
+        'NOT_FOUND',
+        'Evidence receipt was not found.'
+      );
+    }
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Invalid evidence receipt file.'
+    );
+  }
+  if (!isEvidenceReceipt(receipt, receiptId)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Invalid evidence receipt envelope.'
+    );
+  }
+  const { recordDigest, ...body } = receipt;
+  if (recordDigest !== evidenceReceiptDigest(body)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Evidence receipt digest mismatch.'
+    );
+  }
+  return receipt;
+}
+
+function isEvidenceObject(
+  value: unknown,
+  fields?: string[]
+): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every(
+      (key) => key !== '__proto__' && (!fields || fields.includes(key))
+    )
+  );
+}
+
+function isEvidenceReceipt(
+  value: unknown,
+  receiptId: string
+): value is KnoloEvidenceReceiptV1 {
+  if (
+    !isEvidenceObject(value, [
+      'version',
+      'receiptId',
+      'recordDigest',
+      'createdAt',
+      'imageId',
+      'byteSha256',
+      'stateRoot',
+      'caller',
+      'tool',
+      'graphSha256',
+      'outcome',
+    ])
+  ) {
+    return false;
+  }
+  const { caller, outcome, graphSha256 } = value;
+  return (
+    value.version === KNOLO_MCP_EVIDENCE_RECEIPT_VERSION &&
+    value.receiptId === receiptId &&
+    typeof value.recordDigest === 'string' &&
+    typeof value.createdAt === 'string' &&
+    Number.isFinite(Date.parse(value.createdAt)) &&
+    isSafeIdentifier(value.imageId) &&
+    typeof value.byteSha256 === 'string' &&
+    SHA256_PATTERN.test(value.byteSha256) &&
+    typeof value.stateRoot === 'string' &&
+    ROOT_PATTERN.test(value.stateRoot) &&
+    EVIDENCE_TOOLS.has(value.tool as KnoloEvidenceTool) &&
+    (graphSha256 === null ||
+      (typeof graphSha256 === 'string' && SHA256_PATTERN.test(graphSha256))) &&
+    isEvidenceObject(caller, ['agentId', 'sessionId', 'runId']) &&
+    typeof caller.agentId === 'string' &&
+    caller.agentId.trim().length > 0 &&
+    (caller.sessionId === undefined || typeof caller.sessionId === 'string') &&
+    (caller.runId === undefined || typeof caller.runId === 'string') &&
+    isEvidenceObject(outcome, ['ok', 'status', 'code', 'roots']) &&
+    (outcome.ok === undefined || typeof outcome.ok === 'boolean') &&
+    (outcome.status === undefined || typeof outcome.status === 'string') &&
+    (outcome.code === undefined || typeof outcome.code === 'string') &&
+    (outcome.roots === undefined ||
+      (isEvidenceObject(outcome.roots) &&
+        Object.values(outcome.roots).every((root) => typeof root === 'string')))
   );
 }
 
