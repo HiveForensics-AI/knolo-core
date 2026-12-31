@@ -314,9 +314,10 @@ An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.
 
-Receipt retention deletes receipts. Before each receipt is written, the
-server removes the oldest receipt files in `auditDir`, by modification time,
-until the new one fits under both `maxAuditRecords` and `maxAuditBytes`.
+After installing a new receipt and before returning a result, the server
+removes the oldest receipt files in `auditDir` by modification time until
+the new one fits under both `maxAuditRecords` and `maxAuditBytes`.
+A failed write or rename leaves the previous receipts in place.
 Query receipts (`qr_`) and KAR, Cortex, and KITE evidence receipts (`er_`)
 share that one budget. A removed receipt can no longer be verified and
 returns `NOT_FOUND`. Copy receipts out of `auditDir` before they age out if

@@ -107,8 +107,12 @@ function rawBytes(bundle) {
 }
 
 for (const kind of ['query', 'evidence']) {
-  for (const failure of ['snapshot rejection', 'rename failure']) {
-    test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {
+  for (const failure of [
+    'snapshot rejection',
+    'rename failure',
+    'retention rejection',
+  ]) {
+    test(`${kind} receipt preserves the last audit record and removes its staging file after ${failure}`, async (t) => {
       const root = await mkdtemp(
         path.join(os.tmpdir(), 'knolo-audit-staging-')
       );
@@ -121,6 +125,7 @@ for (const kind of ['query', 'evidence']) {
       await writeFile(policyPath, JSON.stringify(policy));
       const service = await KnoloOpenClawService.create({
         auditDir,
+        maxAuditRecords: 1,
         mounts: [
           {
             id: 'skills',
@@ -145,8 +150,12 @@ for (const kind of ['query', 'evidence']) {
         const staging = readdirSync(auditDir).find((file) =>
           file.endsWith('.tmp')
         );
+        if (failure === 'retention rejection' && sawStaging && !staging) {
+          throw new Error('synthetic snapshot change before eviction');
+        }
         if (staging) {
           sawStaging = true;
+          if (failure === 'retention rejection') return;
           if (failure === 'snapshot rejection') {
             throw new Error('synthetic snapshot change after staging');
           }
@@ -184,9 +193,10 @@ for (const kind of ['query', 'evidence']) {
         await readFile(path.join(auditDir, originalFiles[0])),
         originalBytes
       );
-      const recovered = await service.search({ query: 'billing' }, caller);
-      assert.equal((await readdir(auditDir)).length, 2 + (blocker ? 1 : 0));
       await service.verifyReceipt(first.receipts[0].receiptId);
+      const recovered = await service.search({ query: 'billing' }, caller);
+      assert.equal((await readdir(auditDir)).length, 1 + (blocker ? 1 : 0));
+      assert.equal((await readdir(auditDir)).includes(originalFiles[0]), false);
       await service.verifyReceipt(recovered.receipts[0].receiptId);
     });
   }
