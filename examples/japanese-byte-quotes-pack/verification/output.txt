@@ -1,0 +1,41 @@
+{"sha256":"1d24e18440ea35ab7ecf8e7623ce27b14b42e57e079efaad030aa714ac227309","stateRoot":"sha256-340521150ccdf604e69a873780890687cd29084d55a85b1e983397e22a7d6a9c"}
+knolo-mcp: serving stdio
+japanesebytequotescase0 sha256-ca1d2c1c9065f7969e312c37eb76ecdcdd949c66d1f1a65a582134c072286949 retrieved
+japanesebytequotescase1 sha256-2988c3a1e8a983ac5f4648ffb10b578c3194547b8c0eae420cfcd6c71fc3bc4b retrieved
+japanesebytequotescase2 sha256-b1f66d64457f4b96b514add80c42a4ac24ba4c9f824698533d222c3494a4bd0d retrieved
+japanesebytequotescase3 sha256-6141e31e52191b1cac7c8af62633705594325d132cf2fb6faf4d73fc14266642 retrieved
+japanesebytequotescase4 sha256-594f74522cc4cf56ed07370d898da787f89ab14f2fa2ce81f3809f70b3391f6e retrieved
+japanesebytequotescase5 sha256-6f388b1324939fd733e0c86c6e91b6d52c6a85b2b45e19aacffb5c60ad925f8f retrieved
+japanesebytequotescase6 sha256-c4695756a9f29de06b98b4010b4da9dbd6bd6d8deeeb43446f4fbd9478136008 retrieved
+japanesebytequotescase7 sha256-bc2477a9301e0f80fa2dc54352b90c29f4288c1ce6479d387f9da80550c3c479 retrieved
+japanesebytequotescase8 sha256-fbc1d4b23b9296fe52228a098cc785ace2ab718a2872a740889a1fabdc7127ff retrieved
+japanesebytequotescase9 sha256-775720a9d20a03f7244e9ba731d06411f4f5d8b81fa2309fc7ed36076d532e10 retrieved
+japanesebytequotescase10 sha256-acd62af6384d289a72e8235e383dba9db70425913d39d6c8e718a36935a73fd4 retrieved
+japanesebytequotescase11 sha256-631534d308165560b09f91991147edb0076b33ba57e1e9225fb054f2bb03a1d6 retrieved
+japanesebytequotescase12 sha256-93a60be6fe4fc174b71360b02e0802d271b851d266ee2663a6ef98b5791d461f retrieved
+japanesebytequotescase13 sha256-f705b52fb24dd68cede109ba71bca66690cbbe94ae4276cf45b13cee4f569445 retrieved
+japanesebytequotescase14 sha256-18ba952a9b043e284a5ef0a6003a022ddb60f44910c08b9bf2275d3107b0ba36 retrieved
+japanesebytequotescase15 sha256-4458acf0c5bad9eaa1702960789dfe4f219fb71bea7dc988063c28c8f4b78532 retrieved
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-iRGtm2/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_1452f35c9c1448e6811037c5",
+  "byteSha256": "1d24e18440ea35ab7ecf8e7623ce27b14b42e57e079efaad030aa714ac227309",
+  "stateRoot": "sha256-340521150ccdf604e69a873780890687cd29084d55a85b1e983397e22a7d6a9c",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-68c474b025537d8fa9d3622e262e8090a2006ad24c683b4ef4a76fd3bbe5ba78",
+  "pack": {
+    "byteSha256": "1d24e18440ea35ab7ecf8e7623ce27b14b42e57e079efaad030aa714ac227309",
+    "stateRoot": "sha256-340521150ccdf604e69a873780890687cd29084d55a85b1e983397e22a7d6a9c"
+  }
+}
+Rejected altered image

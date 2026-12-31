@@ -1,0 +1,329 @@
+{
+  "japanesebytequotescase0": {
+    "record": {
+      "id": "japanesebytequotescase0",
+      "revision": "r1",
+      "scenario": "Circled digit in CP932",
+      "hex": "8740",
+      "sha256": "51bde3e3e71b155613d44a586975ed5b732feba79e906f2826728083efb99509",
+      "decoder": "cp932",
+      "utf8Hex": "e291a0",
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": [
+        0,
+        3
+      ],
+      "claim": "①"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase1": {
+    "record": {
+      "id": "japanesebytequotescase1",
+      "revision": "r1",
+      "scenario": "Extension rejected by strict Shift JIS",
+      "hex": "8740",
+      "sha256": "51bde3e3e71b155613d44a586975ed5b732feba79e906f2826728083efb99509",
+      "decoder": "shift_jis",
+      "utf8Hex": null,
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": null,
+      "claim": "①"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase2": {
+    "record": {
+      "id": "japanesebytequotescase2",
+      "revision": "r1",
+      "scenario": "Wave dash under Shift JIS",
+      "hex": "8160",
+      "sha256": "92283ac811678eeb047fef61907875e99de56d53c5072588fa740a79f80e6764",
+      "decoder": "shift_jis",
+      "utf8Hex": "e3809c",
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": [
+        0,
+        3
+      ],
+      "claim": "〜"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase3": {
+    "record": {
+      "id": "japanesebytequotescase3",
+      "revision": "r1",
+      "scenario": "Same bytes under CP932",
+      "hex": "8160",
+      "sha256": "92283ac811678eeb047fef61907875e99de56d53c5072588fa740a79f80e6764",
+      "decoder": "cp932",
+      "utf8Hex": "efbd9e",
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": [
+        0,
+        3
+      ],
+      "claim": "〜"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase4": {
+    "record": {
+      "id": "japanesebytequotescase4",
+      "revision": "r1",
+      "scenario": "Unknown decoder, two possible readings",
+      "hex": "8160",
+      "sha256": "92283ac811678eeb047fef61907875e99de56d53c5072588fa740a79f80e6764",
+      "decoder": null,
+      "utf8Hex": null,
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": null,
+      "claim": "～"
+    },
+    "expected": "hold"
+  },
+  "japanesebytequotescase5": {
+    "record": {
+      "id": "japanesebytequotescase5",
+      "revision": "r1",
+      "scenario": "Incomplete lead byte",
+      "hex": "82",
+      "sha256": "a5ab782c805e8bfbe34cb65742a0471cf5a53a97f0a1160ab6cccbb64c9131ce",
+      "decoder": "cp932",
+      "utf8Hex": null,
+      "sourceRange": [
+        0,
+        1
+      ],
+      "utf8Range": null,
+      "claim": "あ"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase6": {
+    "record": {
+      "id": "japanesebytequotescase6",
+      "revision": "r1",
+      "scenario": "Composed kana",
+      "hex": "e382ac",
+      "sha256": "0ce4a3ddbd00020fc8aeccb80c17289b8a2e96f0666dfca564b48e29237056fa",
+      "decoder": "utf-8",
+      "utf8Hex": "e382ac",
+      "sourceRange": [
+        0,
+        3
+      ],
+      "utf8Range": [
+        0,
+        3
+      ],
+      "claim": "ガ"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase7": {
+    "record": {
+      "id": "japanesebytequotescase7",
+      "revision": "r1",
+      "scenario": "Decomposed kana",
+      "hex": "e382abe38299",
+      "sha256": "743c4068101e37cd25196d1f19fc75b7ae55dd2b7e4c837ce0b2364b17a64fbf",
+      "decoder": "utf-8",
+      "utf8Hex": "e382abe38299",
+      "sourceRange": [
+        0,
+        6
+      ],
+      "utf8Range": [
+        0,
+        6
+      ],
+      "claim": "ガ"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase8": {
+    "record": {
+      "id": "japanesebytequotescase8",
+      "revision": "r1",
+      "scenario": "Halfwidth kana",
+      "hex": "b6de",
+      "sha256": "705e5b859e16b4d4e70fe0389ac8d1aa55e19132c738b4afb9429b500029b0a0",
+      "decoder": "cp932",
+      "utf8Hex": "efbdb6efbe9e",
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": [
+        0,
+        6
+      ],
+      "claim": "ガ"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase9": {
+    "record": {
+      "id": "japanesebytequotescase9",
+      "revision": "r1",
+      "scenario": "Fullwidth kana",
+      "hex": "834b",
+      "sha256": "d250c777b253352649f9915b887e9ef5cdf4c9b987a6a93838c347272fd7c8b7",
+      "decoder": "cp932",
+      "utf8Hex": "e382ac",
+      "sourceRange": [
+        0,
+        2
+      ],
+      "utf8Range": [
+        0,
+        3
+      ],
+      "claim": "ガ"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase10": {
+    "record": {
+      "id": "japanesebytequotescase10",
+      "revision": "r1",
+      "scenario": "Second cat in repeated text",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase11": {
+    "record": {
+      "id": "japanesebytequotescase11",
+      "revision": "r1",
+      "scenario": "Start inside a CP932 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        7,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase12": {
+    "record": {
+      "id": "japanesebytequotescase12",
+      "revision": "r1",
+      "scenario": "End inside a CP932 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        7
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase13": {
+    "record": {
+      "id": "japanesebytequotescase13",
+      "revision": "r1",
+      "scenario": "Same glyph at wrong occurrence",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        3,
+        6
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase14": {
+    "record": {
+      "id": "japanesebytequotescase14",
+      "revision": "r1",
+      "scenario": "Wrong source digest",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase15": {
+    "record": {
+      "id": "japanesebytequotescase15",
+      "revision": "r1",
+      "scenario": "End inside a UTF8 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        11
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  }
+}
