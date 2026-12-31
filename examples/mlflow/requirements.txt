@@ -1,0 +1,5 @@
+# The skinny client needs SQLAlchemy and Alembic for a local SQLite store.
+mlflow-skinny==3.19.0
+SQLAlchemy==2.1.10
+alembic==1.20.1
+mcp==1.30.0

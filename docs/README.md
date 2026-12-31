@@ -112,6 +112,8 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [MLflow](integrations/mlflow.md) — replay a search from a saved Python
+  trace and attach source and release checks to its retrieval span.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.7` over stdio.
   A search returns a query receipt and an object id. Verification checks
