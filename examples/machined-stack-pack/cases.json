@@ -1,0 +1,218 @@
+{
+  "machinedstackcase0": {
+    "record": {
+      "id": "machinedstackcase0",
+      "revision": "r1",
+      "scenario": "Positive guaranteed gap",
+      "slot": {
+        "nominal": "10110",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20,
+      "expectedGapUm": 60
+    },
+    "expected": "match"
+  },
+  "machinedstackcase1": {
+    "record": {
+      "id": "machinedstackcase1",
+      "revision": "r1",
+      "scenario": "Each part in spec yet joint can bind",
+      "slot": {
+        "nominal": "10010",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 0,
+      "expectedGapUm": -40
+    },
+    "expected": "reject"
+  },
+  "machinedstackcase2": {
+    "record": {
+      "id": "machinedstackcase2",
+      "revision": "r1",
+      "scenario": "Exactly at minimum clearance",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20,
+      "expectedGapUm": 20
+    },
+    "expected": "match"
+  },
+  "machinedstackcase3": {
+    "record": {
+      "id": "machinedstackcase3",
+      "revision": "r1",
+      "scenario": "One micrometre short",
+      "slot": {
+        "nominal": "10069",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20,
+      "expectedGapUm": 19
+    },
+    "expected": "reject"
+  },
+  "machinedstackcase4": {
+    "record": {
+      "id": "machinedstackcase4",
+      "revision": "r1",
+      "scenario": "Unknown upper deviation",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": null,
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 20,
+      "expectedGapUm": null
+    },
+    "expected": "hold"
+  },
+  "machinedstackcase5": {
+    "record": {
+      "id": "machinedstackcase5",
+      "revision": "r1",
+      "scenario": "Third spacer contributes",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5990",
+          "lower": "-15",
+          "upper": "20",
+          "unit": "um"
+        },
+        {
+          "nominal": "10",
+          "lower": "-2",
+          "upper": "5",
+          "unit": "um"
+        }
+      ],
+      "minimumUm": 10,
+      "expectedGapUm": 5
+    },
+    "expected": "reject"
+  },
+  "machinedstackcase6": {
+    "record": {
+      "id": "machinedstackcase6",
+      "revision": "r1",
+      "scenario": "Submicron input outside fixture resolution",
+      "slot": {
+        "nominal": "10070",
+        "lower": "-10",
+        "upper": "25",
+        "unit": "um"
+      },
+      "parts": [
+        {
+          "nominal": "4.000",
+          "lower": "-0.010",
+          "upper": "0.030",
+          "unit": "mm"
+        },
+        {
+          "nominal": "5.9905",
+          "lower": "0",
+          "upper": "0",
+          "unit": "mm"
+        }
+      ],
+      "minimumUm": 0,
+      "expectedGapUm": null
+    },
+    "expected": "hold"
+  }
+}
