@@ -259,7 +259,11 @@ function parseFlags(args) {
       }
       flags[key] = value;
       flags.seen.set(key, arg);
-    } else throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
+    } else if (arg.startsWith('--')) {
+      throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
+    } else {
+      throw new Error(`Unexpected kite argument "${arg}".\n${USAGE}`);
+    }
   }
   return flags;
 }
