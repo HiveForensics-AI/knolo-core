@@ -1,0 +1,11 @@
+# Copy to your repository root as `.pre-commit-config.yaml` and adjust paths.
+# Pin `rev` to a full commit SHA after installing `@knolo/cli@6.2.14`.
+repos:
+  - repo: local
+    hooks:
+      - id: knolo-verify-artifacts
+        name: Verify committed Knolo packs, V5 images, and receipt bundles
+        entry: node examples/pre-commit-verify/check-knolo-artifacts.mjs --config knolo-precommit.json --staged
+        language: system
+        pass_filenames: false
+        files: (\.knolo$|\.v5$|\.receipt\.json$|^knolo-precommit\.json$)

@@ -1,0 +1,12 @@
+# Standard pre-commit hook definition for verifying committed Knolo artifacts
+# locally before a commit reaches CI.
+#
+# Requires Node.js >= 20 and `@knolo/cli` 6.2.11+ on PATH (or pass `--cli`).
+- id: knolo-verify-artifacts
+  name: Verify committed Knolo packs, V5 images, and receipt bundles
+  entry: node examples/pre-commit-verify/check-knolo-artifacts.mjs --staged
+  language: system
+  pass_filenames: false
+  always_run: false
+  types_or: [json, binary, file]
+  files: (\.knolo$|\.v5$|\.receipt\.json$|^knolo-precommit\.json$)
