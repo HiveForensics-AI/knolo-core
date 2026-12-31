@@ -20,6 +20,12 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+Query and evidence receipts share the same retention budget. The service
+plans removal of the oldest receipts before staging the new file and deletes
+them only after the rename succeeds. A failed write or rename leaves earlier
+receipts available. During replacement the directory can briefly contain one
+extra receipt. Retention completes before the service returns a result.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
