@@ -1,20 +1,24 @@
-{"sha256":"35688cdcb724e756b46c1736b579e50b1af112d0f87dc882ae2f028e1cae61ae","stateRoot":"sha256-74b359a190e64d55c61cfddc505fa30f428b0f4ad982d4a7163bb811b24ac8a7"}
+{"sha256":"7bbba1c637a7adb25b1946846b4bf0e14276d9e0e361f8227c692cc3597bf867","stateRoot":"sha256-1ce1b01fae604504df5f0c77eccedb554245be5df3a764aea35fa5731b479fa0"}
 knolo-mcp: serving stdio
-spicerevisionrecord0 sha256-0361ff6984e3702932edfe7d58c6a92f007acd1620a8f819bbd3511c36d9b546 match
-spicerevisionrecord1 sha256-f9cf21b751b7535c54c359c23089065312a93bf5d7b005c9afa2f85d59015ebe reject
-spicerevisionrecord2 sha256-626b1d59c3668d2073501f063a99dfbeffda7b5228f253d47f28fab0c130441c reject
-spicerevisionrecord3 sha256-a29c001948cba96c9506cb77fffcac34df4a9bfe851c49fcd9e59f08a3eb2291 reject
-spicerevisionrecord4 sha256-aca4e7b11458d770d70d1dd31a28c2242401cb8318b0cb926640a9f7522d6e10 reject
-spicerevisionrecord5 sha256-33c5f63d3f4505856a7195ba796b3cdf0a3701ebaf53000d4a4de0ad59b54bf8 hold
-{"ok":true,"action":"export","out":"/tmp/knolo-demo-RRRlsF/proof.json","redactedCaller":false}
+stale model revision sha256-36b7f73ff42bbbebc19276ce7d12446af31c43e2c0529f82e4c8ed85537c9a33 qr_a87a1abb4ac2418baf0baed9
+spicerevisionrecord0 sha256-e594fd35c022ba5710480f1717b943bba21766a850fc671c0cae00c3833e3dc5 match
+spicerevisionrecord1 sha256-36b7f73ff42bbbebc19276ce7d12446af31c43e2c0529f82e4c8ed85537c9a33 reject
+spicerevisionrecord2 sha256-521e544f7238667dd7b4b6fd035c3387a795404cc09bab5ee0ae56515a721dd3 reject
+spicerevisionrecord3 sha256-0f895f56927ce40d2d2f5a6ee598aaf5e8325808a0c53a30ce1fdc7d39c2e1cf reject
+spicerevisionrecord4 sha256-5bc574432273c82ff0557d76033f90e21581ec26f14e65f31f1942985d299de9 reject
+spicerevisionrecord5 sha256-2a17ce13176434f395237ae864a3ce29b7295ce4fef817e0a89bbd1d73bce58d hold
+spicerevisionrecord6 sha256-c1bbd3720aef475333820dc1e74e4ec40b99645bf9caec35ce0858edf7590ba6 match
+spicerevisionrecord7 sha256-d4317111110146186f8f57259fdc1008cb4b1cfd1ee99fec987d541d1b2c34c5 reject
+spicerevisionrecord8 sha256-0e40fbae31d20516b1a628661e5d2217a7f3aec8215b25005de11eac6c573a4a reject
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-X558It/proof.json","redactedCaller":false}
 
 {
   "ok": true,
   "version": "knolo-receipt-bundle-v1",
   "type": "openclaw-knolo-query-v1",
-  "receiptId": "qr_9faf565f1f4040dcb44e0e80",
-  "byteSha256": "35688cdcb724e756b46c1736b579e50b1af112d0f87dc882ae2f028e1cae61ae",
-  "stateRoot": "sha256-74b359a190e64d55c61cfddc505fa30f428b0f4ad982d4a7163bb811b24ac8a7",
+  "receiptId": "qr_a87a1abb4ac2418baf0baed9",
+  "byteSha256": "7bbba1c637a7adb25b1946846b4bf0e14276d9e0e361f8227c692cc3597bf867",
+  "stateRoot": "sha256-1ce1b01fae604504df5f0c77eccedb554245be5df3a764aea35fa5731b479fa0",
   "principal": "box:reader",
   "redactedCaller": false,
   "integrity": "record-and-replay",
@@ -22,10 +26,10 @@ spicerevisionrecord5 sha256-33c5f63d3f4505856a7195ba796b3cdf0a3701ebaf53000d4a4d
 }
 {
   "version": "knolo-verified-answer-v1",
-  "bundleSha256": "sha256-d291b3819effc5515ea380920ffd65e966927705370c15d05a80586a75be0c75",
+  "bundleSha256": "sha256-6625dc94d6ea61ef632ba0a5afe5785370e9c1ef3483df401c9572462e0b36aa",
   "pack": {
-    "byteSha256": "35688cdcb724e756b46c1736b579e50b1af112d0f87dc882ae2f028e1cae61ae",
-    "stateRoot": "sha256-74b359a190e64d55c61cfddc505fa30f428b0f4ad982d4a7163bb811b24ac8a7"
+    "byteSha256": "7bbba1c637a7adb25b1946846b4bf0e14276d9e0e361f8227c692cc3597bf867",
+    "stateRoot": "sha256-1ce1b01fae604504df5f0c77eccedb554245be5df3a764aea35fa5731b479fa0"
   }
 }
 Rejected altered image

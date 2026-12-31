@@ -3,9 +3,9 @@ name: spicerevisionrecord1
 description: SPICE transient comparison synthetic record 1.
 ---
 
-# SPICE transient comparison | spicerevisionrecord1
+# SPICE transient comparison | spicerevisionrecord1 | stale model revision
 
-Compare only runs with identical model revision, temperature and analysis grid. An AC result cannot stand in for a transient run. Hold for missing fields. Synthetic training data only.
+Compare transient samples from zero at the same temperature and model revision. Require a positive integer nanosecond step dividing the reference step and coverage through the reference stop. No interpolation. Missing data yields hold. Synthetic training data only.
 
 Baseline: {"model": "FJ7-r3", "tempC": 25, "analysis": "TRAN", "stepNs": 2, "stopNs": 500}
 

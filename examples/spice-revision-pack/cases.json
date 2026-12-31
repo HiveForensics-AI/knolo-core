@@ -12,6 +12,9 @@
     "spicerevisionrecord2": "reject",
     "spicerevisionrecord3": "reject",
     "spicerevisionrecord4": "reject",
-    "spicerevisionrecord5": "hold"
+    "spicerevisionrecord5": "hold",
+    "spicerevisionrecord6": "match",
+    "spicerevisionrecord7": "reject",
+    "spicerevisionrecord8": "reject"
   }
 }
