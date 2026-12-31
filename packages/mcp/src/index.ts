@@ -70,7 +70,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
-  const refresh = await createImageRefresh({
+  const refreshImages = await createImageRefresh({
     configPath,
     agentId: config.agentId,
     loadConfig: () => loadKnoloMcpConfigFile(configPath),
@@ -84,11 +84,15 @@ export async function openKnoloMcp(configPath: string): Promise<{
     ),
   });
   const rebuild = createRebuildRunner();
+  const refresh = async (): Promise<void> => {
+    await rebuild.waitForCurrent();
+    await refreshImages();
+  };
   const beforeRead = async (): Promise<void> => {
     try {
       const current = await loadKnoloMcpConfigFile(configPath);
       if (current.autoRebuild) {
-        await rebuild(current.autoRebuild);
+        await rebuild.run(current.autoRebuild);
       }
     } catch {
       // A hook that cannot be read leaves the loaded image in place.
