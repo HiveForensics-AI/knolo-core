@@ -347,7 +347,9 @@ with your local rebuild command. `command` is a nonempty executable name or
 path, and `args` is a nonempty array of strings. Arguments are passed
 directly to the executable, without a shell. `timeoutMs` is optional. The
 default is 60000 and the maximum is 600000. The hook is omitted by default.
-`knolo_get` and `knolo_verify` refresh installed files without running it.
+`knolo_get` and `knolo_verify` never start a rebuild. When a hook is already
+running on the same file-backed server, both calls wait for it to finish
+before refreshing installed files and checking their pins.
 The in-memory `createKnoloMcp()` API does not run this hook.
 
 The server runs the command, then refreshes the installed image and config

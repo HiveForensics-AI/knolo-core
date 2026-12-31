@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import {
@@ -2578,6 +2579,70 @@ test('concurrent calls share one running rebuild hook', async () => {
     assert.notEqual(later.isError, true, textOf(later));
     assert.equal(await readFile(marker, 'utf8'), 'ran\nran\n');
   } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('get and verify wait for a running rebuild without starting another', async () => {
+  const { config, root, image, imagePath } = await fixture();
+  const script = path.join(root, 'replace.mjs');
+  const marker = path.join(root, 'started');
+  const release = path.join(root, 'release');
+  const replacement = imageWith(['Updated orchard guide.']);
+  await writeFile(path.join(root, 'next.v5'), replacement.bytes);
+  await writeFile(
+    script,
+    `
+    import { appendFile, copyFile, readFile, writeFile } from 'node:fs/promises';
+    import { existsSync } from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
+    const [image, marker, release] = process.argv.slice(2);
+    const configPath = new URL('./knolo-mcp.json', import.meta.url);
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    await copyFile(new URL('./next.v5', import.meta.url), image);
+    await appendFile(marker, 'x');
+    while (!existsSync(release)) await setTimeout(10);
+    config.mounts[0].sha256 = '${hash(replacement.bytes)}';
+    config.mounts[0].stateRoot = '${replacement.stateRoot}';
+    await writeFile(configPath, JSON.stringify(config));
+  `
+  );
+  config.autoRebuild = {
+    command: process.execPath,
+    args: [script, imagePath, marker, release],
+    timeoutMs: 10000,
+  };
+  const { client } = await serveFile(config, root);
+  const status = call(client, 'knolo_status');
+  try {
+    await waitFor(() => [existsSync(marker)], Boolean);
+    const reads = Promise.all([
+      call(client, 'knolo_get', {
+        imageId: 'support-policy',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+      }),
+      call(client, 'knolo_verify'),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await writeFile(release, 'ready');
+    const [got, verified] = await reads;
+    assert.equal(got.isError, true);
+    assert.match(textOf(got), /^STATE_ROOT_MISMATCH:/);
+    assert.notEqual(verified.isError, true, textOf(verified));
+    assert.equal(
+      verified.structuredContent.results[0].stateRoot,
+      replacement.stateRoot
+    );
+    assert.equal(
+      (await status).structuredContent.mounts[0].stateRoot,
+      replacement.stateRoot
+    );
+    assert.equal(await readFile(marker, 'utf8'), 'x');
+  } finally {
+    await writeFile(release, 'ready');
+    await status;
     await client.close();
     await rm(root, { recursive: true, force: true });
   }
