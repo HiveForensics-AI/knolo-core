@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compare search limits · Knolo</title>
+    <script type="importmap">
+      { "imports": { "@knolo/core": "./core/index.js" } }
+    </script>
+    <script type="module" src="./page.mjs"></script>
+    <style>
+      body {
+        margin: 0 auto;
+        padding: 5vh 5vw;
+        max-width: 44rem;
+        background: #f7f8f3;
+        color: #1d3836;
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+      }
+      h1 {
+        font:
+          500 clamp(2rem, 5vw, 3.2rem)/1.08 Georgia,
+          serif;
+        margin: 0.4em 0;
+      }
+      header {
+        font: bold 0.85rem monospace;
+        letter-spacing: 0.12em;
+        color: #226956;
+      }
+      button {
+        font: inherit;
+        background: white;
+        color: inherit;
+        border: 1px solid #6d8780;
+        border-radius: 0.55rem;
+        padding: 0.5em 0.9em;
+        margin: 0.25em 0.25em 0.25em 0;
+        cursor: pointer;
+      }
+      button:hover:enabled {
+        background: #e3efe8;
+      }
+      button:focus-visible {
+        outline: 3px solid #25735d;
+        outline-offset: 3px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      section {
+        margin: 1.5em 0;
+        padding: 1.25em;
+        background: white;
+        border-radius: 1rem;
+        border: 1px solid #dae1d9;
+      }
+      .pair {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .pair div {
+        flex: 1 1 9rem;
+        padding: 1em;
+        background: #eff3ed;
+        border-radius: 0.5em;
+      }
+      .pair div:last-child {
+        background: #e0f3e8;
+      }
+      strong {
+        font-size: 1.65rem;
+        display: block;
+        font-variant-numeric: tabular-nums;
+      }
+      #share:enabled {
+        background: #195e4d;
+        color: white;
+        border-color: #195e4d;
+      }
+      #share:enabled:hover {
+        background: #114839;
+      }
+    </style>
+  </head>
+  <body>
+    <header>KNOLO / WEBMCP</header>
+    <main>
+      <h1>Did a wider search find more?</h1>
+      <p>
+        Replay two query receipts against one image. Try the public examples or
+        select two JSON bundles and one .v5 image together. Your files stay in
+        this tab.
+      </p>
+      <button id="more">Try a missing hit</button>
+      <button id="exact">Try an exact fit</button>
+      <button id="choose">Choose three files</button>
+      <input id="files" type="file" accept=".v5,.json" multiple hidden />
+      <p id="status" role="status">
+        Choose an example or a set of files to begin.
+      </p>
+      <section id="result" aria-label="Verified comparison" hidden>
+        <div class="pair">
+          <div>Narrow search<strong id="narrow"></strong></div>
+          <div>Wider search<strong id="wide"></strong></div>
+        </div>
+        <p id="finding"></p>
+        <p>
+          Replay checks the recorded searches. It cannot establish the truth or
+          completeness of an answer.
+        </p>
+        <button id="share" disabled>Share counts via WebMCP</button>
+        <button id="reset">Clear</button>
+        <p id="access" role="status"></p>
+      </section>
+    </main>
+  </body>
+</html>
