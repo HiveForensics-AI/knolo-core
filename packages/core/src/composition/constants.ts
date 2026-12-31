@@ -38,14 +38,23 @@ export const ROLES = Object.freeze([
   'nested',
 ] as const);
 
-export const ROLE_FOR_KIND = Object.freeze({
-  'v5-image': 'dependency',
-  'v4-pack': 'dependency',
-  'kar-sidecar': 'evidence',
-  'domain-pack': 'vocabulary',
-  excerpt: 'excerpt',
-  composition: 'nested',
-} as const);
+export const ROLE_FOR_KIND: Readonly<{
+  readonly 'v5-image': 'dependency';
+  readonly 'v4-pack': 'dependency';
+  readonly 'kar-sidecar': 'evidence';
+  readonly 'domain-pack': 'vocabulary';
+  readonly excerpt: 'excerpt';
+  readonly composition: 'nested';
+}> = Object.freeze(
+  Object.assign(Object.create(null), {
+    'v5-image': 'dependency',
+    'v4-pack': 'dependency',
+    'kar-sidecar': 'evidence',
+    'domain-pack': 'vocabulary',
+    excerpt: 'excerpt',
+    composition: 'nested',
+  } as const)
+);
 
 export const STATEMENTS = Object.freeze(['mount', 'used', 'cited'] as const);
 export const INCLUSIONS = Object.freeze(['included', 'digest-bound'] as const);

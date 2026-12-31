@@ -24,12 +24,32 @@ function isCleanIdentifier(value) {
 }
 
 export function validatePackManifest(value, options = {}) {
-  if (!isPlainRecord(value)) {
+  if (!isPlainRecord(value) || Object.hasOwn(value, '__proto__')) {
     throw new Error('Registry returned an invalid pack manifest.');
   }
-  const opts = options && typeof options === 'object' ? options : {};
+  if (options !== undefined && options !== null && !isPlainRecord(options)) {
+    throw new Error(
+      'Registry manifest validation options must be a plain object.'
+    );
+  }
+  const opts = options ?? {};
+  if (Object.hasOwn(opts, '__proto__')) {
+    throw new Error(
+      'Registry manifest validation options must not contain __proto__.'
+    );
+  }
   const expectedName = own(opts, 'expectedName');
   const requestedVersion = own(opts, 'requestedVersion');
+  if (expectedName !== undefined && typeof expectedName !== 'string') {
+    throw new Error(
+      'Registry manifest expectedName must be a string when present.'
+    );
+  }
+  if (requestedVersion !== undefined && typeof requestedVersion !== 'string') {
+    throw new Error(
+      'Registry manifest requestedVersion must be a string when present.'
+    );
+  }
 
   const name = own(value, 'name');
   if (typeof name !== 'string' || !name) {
@@ -38,7 +58,7 @@ export function validatePackManifest(value, options = {}) {
   if (!isCleanIdentifier(name)) {
     throw new Error('Registry manifest name is invalid.');
   }
-  if (expectedName && name !== expectedName) {
+  if (expectedName !== undefined && name !== expectedName) {
     throw new Error(
       `Registry manifest name mismatch: expected ${expectedName}, got ${name}.`
     );
@@ -52,7 +72,7 @@ export function validatePackManifest(value, options = {}) {
     throw new Error('Registry manifest version is invalid.');
   }
   if (
-    requestedVersion &&
+    requestedVersion !== undefined &&
     requestedVersion !== 'latest' &&
     version !== requestedVersion
   ) {
@@ -90,7 +110,9 @@ export function validatePackManifest(value, options = {}) {
 
   const stateRoot = own(value, 'stateRoot');
   if (stateRoot !== undefined && typeof stateRoot !== 'string') {
-    throw new Error('Registry manifest stateRoot must be a string when present.');
+    throw new Error(
+      'Registry manifest stateRoot must be a string when present.'
+    );
   }
 
   const format = own(value, 'format');
@@ -98,7 +120,9 @@ export function validatePackManifest(value, options = {}) {
     throw new Error('Registry manifest format must be V4 or V5 when present.');
   }
   if (format === 'V5' && (!stateRoot || typeof stateRoot !== 'string')) {
-    throw new Error('Registry manifest stateRoot is required for V5 manifests.');
+    throw new Error(
+      'Registry manifest stateRoot is required for V5 manifests.'
+    );
   }
   if (stateRoot !== undefined && !STATE_ROOT_PATTERN.test(stateRoot)) {
     throw new Error(
@@ -109,6 +133,9 @@ export function validatePackManifest(value, options = {}) {
   const license = own(value, 'license');
   if (license !== undefined && typeof license !== 'string') {
     throw new Error('Registry manifest license must be a string when present.');
+  }
+  if (license !== undefined && CONTROL_CHAR_PATTERN.test(license)) {
+    throw new Error('Registry manifest license contains control characters.');
   }
 
   const yanked = own(value, 'yanked');

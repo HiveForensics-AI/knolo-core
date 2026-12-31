@@ -62,8 +62,301 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   'byteLength'
 )?.get;
 
+const MAX_AGENT_SNAPSHOT_DEPTH = 32;
+
+const BRAND_REFLECT_APPLY = Reflect.apply;
+const BRAND_GET_PROTO = Object.getPrototypeOf;
+const BRAND_OBJ_TO_STRING = Object.prototype.toString;
+const BRAND_ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (v: unknown) => boolean }
+).isError;
+const BRAND_STRUCTURED_CLONE =
+  typeof structuredClone === 'function' ? structuredClone : undefined;
+const BRAND_WEAK_PROBE = {};
+const BRAND_NOOP = (): void => {};
+
+type NodeUtilTypesSubset = {
+  isNativeError?: (v: unknown) => boolean;
+  isArgumentsObject?: (v: unknown) => boolean;
+  isModuleNamespaceObject?: (v: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
+          binding?: (id: string) => NodeUtilTypesSubset | undefined;
+        };
+      }
+    ).process;
+    const builtin = proc?.getBuiltinModule?.('node:util/types');
+    if (builtin) return builtin;
+    const binding = proc?.binding?.('util');
+    if (binding) return binding;
+  } catch {
+    // Browser / React Native / non-Node host
+  }
+  return undefined;
+})();
+
+const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_AB_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const BRAND_SAB_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BRAND_URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+
+const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
+  [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
+  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [BRAND_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
+  BRAND_ERROR_IS_ERROR ??
+  (NODE_UTIL_TYPES?.isNativeError
+    ? (v: unknown) => Boolean(NODE_UTIL_TYPES.isNativeError?.(v))
+    : undefined);
+
+function hasErrorIntrinsicBrand(value: object): boolean {
+  if (value instanceof Error) return true;
+  if (BRAND_IS_NATIVE_ERROR) return BRAND_IS_NATIVE_ERROR(value);
+  if (
+    BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) === '[object Error]'
+  ) {
+    return true;
+  }
+  if (BRAND_STRUCTURED_CLONE) {
+    const descs = Object.getOwnPropertyDescriptors(value);
+    let hasAccessor = false;
+    for (const k of Reflect.ownKeys(descs)) {
+      const d = (descs as Record<PropertyKey, PropertyDescriptor>)[k];
+      if (d && (typeof d.get === 'function' || typeof d.set === 'function')) {
+        hasAccessor = true;
+        break;
+      }
+    }
+    if (!hasAccessor) {
+      try {
+        if (BRAND_STRUCTURED_CLONE(value) instanceof Error) return true;
+      } catch {
+        // Uncloneable own property; fall through
+      }
+    }
+  }
+  return false;
+}
+
+function hasExoticOrBuiltinBrand(value: object): boolean {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    (typeof WeakRef === 'function' && value === WeakRef.prototype) ||
+    (typeof FinalizationRegistry === 'function' &&
+      value === FinalizationRegistry.prototype) ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype
+  ) {
+    return true;
+  }
+  if (hasErrorIntrinsicBrand(value)) return true;
+  if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+  for (const [fn, args] of BRAND_SLOT_METHODS) {
+    try {
+      BRAND_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  for (const getter of [
+    BRAND_REGEXP_SOURCE,
+    BRAND_AB_LEN,
+    BRAND_SAB_LEN,
+    BRAND_URL_HREF,
+  ]) {
+    if (!getter) continue;
+    try {
+      BRAND_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  const rawTag = BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []);
+  if (rawTag !== '[object Object]') return true;
+  return false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = BRAND_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    Reflect.ownKeys(value);
+    return !hasExoticOrBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    Reflect.ownKeys(value);
+    if (hasExoticOrBuiltinBrand(value)) return false;
+    const proto = BRAND_GET_PROTO(value);
+    return proto === null || proto === Object.prototype || isPlainObject(proto);
+  } catch {
+    return false;
+  }
+}
+
+function formatValueForError(value: unknown): string {
+  if (typeof value === 'symbol') {
+    return Symbol.prototype.toString.call(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+function snapshotAgentValue(
+  value: unknown,
+  depth: number,
+  ancestors: Set<object> = new Set<object>()
+): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('agent registry numbers must be finite.');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint' || typeof value === 'symbol') {
+    throw new Error(
+      'agent registry must contain only JSON-serializable values.'
+    );
+  }
+  if (typeof value === 'function') {
+    return value;
+  }
+  if (depth > MAX_AGENT_SNAPSHOT_DEPTH) {
+    throw new Error('agent registry exceeds maximum nesting depth.');
+  }
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error('agent registry must contain only plain objects.');
+  }
+  if (isArr) {
+    const arr = value as unknown[];
+    if (ancestors.has(arr)) {
+      throw new Error(
+        'agent registry exceeds maximum nesting depth or circular reference.'
+      );
+    }
+    const length = arr.length;
+    ancestors.add(arr);
+    try {
+      const copy: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        if (arr.length !== length) {
+          throw new Error('agent registry array changed during normalization.');
+        }
+        if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+          throw new Error('agent registry must not contain sparse arrays.');
+        }
+        const item = arr[i];
+        if (arr.length !== length) {
+          throw new Error('agent registry array changed during normalization.');
+        }
+        copy.push(snapshotAgentValue(item, depth + 1, ancestors));
+      }
+      if (arr.length !== length) {
+        throw new Error('agent registry array changed during normalization.');
+      }
+      return copy;
+    } finally {
+      ancestors.delete(arr);
+    }
+  }
+  if (!isPlainObject(value)) {
+    throw new Error('agent registry must contain only plain objects.');
+  }
+  if (ancestors.has(value)) {
+    throw new Error(
+      'agent registry exceeds maximum nesting depth or circular reference.'
+    );
+  }
+  ancestors.add(value);
+  try {
+    const copy = Object.create(null) as Record<string, unknown>;
+    for (const key of Object.keys(value)) {
+      const item = value[key];
+      if (typeof item === 'function') {
+        continue;
+      }
+      Object.defineProperty(copy, key, {
+        value: snapshotAgentValue(item, depth + 1, ancestors),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 function ownOption(record: Record<string, unknown>, key: string): unknown {
@@ -98,11 +391,15 @@ function toFloat32ArrayView(value: unknown, index: number): Float32Array {
     const byteLength = TYPED_ARRAY_BYTE_LENGTH
       ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
       : (value as Float32Array).byteLength;
-    return new Float32Array(
+    new DataView(buffer);
+    const view = new Float32Array(
       buffer,
       byteOffset,
       byteLength / Float32Array.BYTES_PER_ELEMENT
     );
+    const copy = new Float32Array(view.length);
+    copy.set(view);
+    return copy;
   } catch {
     throw new Error(
       `semantic.embeddings[${index}] must be a non-detached Float32Array.`
@@ -120,7 +417,7 @@ export async function buildPack(
   const format = ownOption(opts, 'format');
   if (format !== undefined && format !== 3 && format !== 4) {
     throw new Error(
-      `Unsupported pack format: ${String(format)}. Expected 3 or 4.`
+      `Unsupported pack format: ${formatValueForError(format)}. Expected 3 or 4.`
     );
   }
   const graphOpt = ownOption(opts, 'graph');
@@ -310,11 +607,12 @@ function normalizeAgents(
   input?: BuildPackOptions['agents']
 ): AgentRegistry | undefined {
   if (input === undefined) return undefined;
-  const registry = Array.isArray(input)
+  const rawRegistry = Array.isArray(input)
     ? { version: 1 as const, agents: input }
     : input;
-  validateAgentRegistry(registry);
-  return registry;
+  const snapshot = snapshotAgentValue(rawRegistry, 1) as AgentRegistry;
+  validateAgentRegistry(snapshot);
+  return snapshot;
 }
 
 function buildSemanticSection(
@@ -341,7 +639,7 @@ function buildSemanticSection(
     : undefined;
   if (quantizationType !== undefined && quantizationType !== 'int8_l2norm') {
     throw new Error(
-      `Unsupported semantic quantization type: ${String(quantizationType)}`
+      `Unsupported semantic quantization type: ${formatValueForError(quantizationType)}`
     );
   }
   const perVectorScale = quantizationOpt
@@ -353,11 +651,22 @@ function buildSemanticSection(
 
   const normalizedEmbeddings: Float32Array[] = [];
   let dims = 0;
-  for (let i = 0; i < embeddings.length; i++) {
+  for (let i = 0; i < blockCount; i++) {
+    if (embeddings.length !== blockCount) {
+      throw new Error(
+        `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+      );
+    }
     if (!Object.prototype.hasOwnProperty.call(embeddings, i)) {
       throw new Error(`semantic.embeddings[${i}] must be a Float32Array.`);
     }
-    const embedding = toFloat32ArrayView(embeddings[i], i);
+    const rawEmbedding = embeddings[i];
+    if (embeddings.length !== blockCount) {
+      throw new Error(
+        `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+      );
+    }
+    const embedding = toFloat32ArrayView(rawEmbedding, i);
     if (i === 0) {
       dims = embedding.length;
       if (!dims) {
@@ -378,6 +687,14 @@ function buildSemanticSection(
       }
     }
     normalizedEmbeddings.push(embedding);
+  }
+  if (
+    embeddings.length !== blockCount ||
+    normalizedEmbeddings.length !== blockCount
+  ) {
+    throw new Error(
+      `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
+    );
   }
   if (!dims) {
     throw new Error(
@@ -429,20 +746,33 @@ function buildSemanticSection(
 }
 
 function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
-  if (!Array.isArray(docs)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(docs);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
     throw new Error(
       'buildPack expects an array of docs: [{ text, id?, heading?, namespace? }, ...]'
     );
   }
 
+  const docCount = docs.length;
   const validated: BuildInputDoc[] = [];
-  for (let i = 0; i < docs.length; i++) {
+  for (let i = 0; i < docCount; i++) {
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     if (!Object.prototype.hasOwnProperty.call(docs, i)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
       );
     }
     const doc = docs[i];
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     if (!isPlainRecord(doc)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
@@ -476,7 +806,13 @@ function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
     if (id !== undefined) snapshot.id = id;
     if (heading !== undefined) snapshot.heading = heading;
     if (namespace !== undefined) snapshot.namespace = namespace;
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     validated.push(snapshot);
+  }
+  if (docs.length !== docCount) {
+    throw new Error('buildPack docs array changed during normalization.');
   }
   return validated;
 }

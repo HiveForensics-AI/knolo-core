@@ -7,12 +7,13 @@
  */
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   KAR_CLI_MAX_IMAGE_BYTES,
   KAR_CLI_MAX_TEXT_BYTES,
   readBounded,
 } from './kar-limits.mjs';
+import { loadCoreModule } from './load-core.mjs';
 
 const USAGE = `Usage: knolo kite <evaluate|verify> [options]
 
@@ -169,25 +170,26 @@ function hasKite(loaded) {
 }
 
 async function loadKite() {
-  const candidate = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    '../../core/dist/kite/index.js'
-  );
   try {
-    const loaded = await import(pathToFileURL(candidate).href);
-    if (hasKite(loaded)) return loaded;
-  } catch {
-    // An installed package does not have the checkout dist path.
+    return await loadCoreModule(
+      [
+        path.resolve(
+          path.dirname(fileURLToPath(import.meta.url)),
+          '../../core/dist/kite/index.js'
+        ),
+        '@knolo/core/kite',
+      ],
+      hasKite
+    );
+  } catch (error) {
+    const detail =
+      error instanceof Error
+        ? error.message
+        : 'module did not export the KITE API';
+    throw new Error(
+      `Could not load @knolo/core/kite. Build packages/core first. (${detail})`
+    );
   }
-  try {
-    const loaded = await import('@knolo/core/kite');
-    if (hasKite(loaded)) return loaded;
-  } catch {
-    // The package fallback is absent until core is installed.
-  }
-  throw new Error(
-    'Could not load @knolo/core/kite. Build packages/core first.'
-  );
 }
 
 function required(value, name) {

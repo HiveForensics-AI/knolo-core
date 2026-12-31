@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -275,4 +276,34 @@ test('acquire rejects lease tokens containing path separators or NUL bytes befor
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test('a lease record with invalid UTF-8 fails closed instead of decoding to U+FFFD', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const lease = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'owner',
+      token: 'tok',
+      ttlMs: 10,
+      now: () => 0,
+      publication: 'hardlink',
+    });
+    held.push(lease);
+    const [recordName] = records(directory);
+    const recordPath = join(directory, recordName);
+    const raw = readFileSync(recordPath);
+    // Corrupt only the ownerId value: a lenient decode would yield a valid
+    // JSON record with U+FFFD in it, a fatal decode must throw.
+    const marker = Buffer.from('"ownerId":"');
+    const at = raw.indexOf(marker) + marker.length;
+    assert.notEqual(at, marker.length - 1);
+    const corrupted = Buffer.from(raw);
+    corrupted.set([0xff, 0xfe, 0xfd, 0xfc, 0xfb], at);
+    writeFileSync(recordPath, corrupted);
+    assert.throws(
+      () => recoverStaleWriterLeaseV5(leasePath, () => 11),
+      /UTF-8|encoded data/i
+    );
+  });
 });
