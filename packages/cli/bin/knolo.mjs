@@ -1760,13 +1760,36 @@ async function cmdSemanticValidate(core, args) {
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
   const modelId = flags.model;
   if (!modelId) throw createError('semantic:validate requires --model <id>.');
-  const packBytes = Uint8Array.from(readFileSync(packPath));
+  let packBytes;
+  try {
+    packBytes = Uint8Array.from(readFileSync(packPath));
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      throw createError(
+        `SEMANTIC_PACK: ${flags.pack} is not a readable pack file (${code}).`
+      );
+    }
+    throw error;
+  }
   if (core.isKnowledgeImageV5?.(packBytes))
     throw createError(
       'semantic:validate targets V4 packs. Query V5 images with bounded EQL through knolo query.'
     );
   const pack = await mountPackFromBytes(core, packBytes);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  let sidecarText;
+  try {
+    sidecarText = readFileSync(sidecarPath, 'utf8');
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      throw createError(
+        `SEMANTIC_SIDECAR: ${flags.sidecar} is not a readable sidecar file (${code}).`
+      );
+    }
+    throw error;
+  }
+  const sidecar = core.parseSidecar(sidecarText);
   core.validateSidecarForPack({ sidecar, pack, modelId });
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
