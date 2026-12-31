@@ -26,3 +26,8 @@ Passed with workspace and npm @knolo/mcp 0.2.7 on Linux. Both sessions
 succeeded around an intentional SHA-256 mismatch (expect IMAGE_INVALID).
 All three server processes exited. Set MCP_BIN to an absolute path to a
 trusted knolo-mcp.mjs to repeat with a separate installation.
+
+TestPeer supplements the stdio test with an in-memory MCP SDK server.
+It blocks an active search until cancellation and checks both client and
+server observation. It also tests an isError response, a missing required
+method and filtering an unrelated method.
