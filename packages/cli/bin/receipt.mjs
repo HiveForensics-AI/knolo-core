@@ -35,12 +35,14 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --all [--run-id <id>]... [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
+Repeat --run-id <id> with --all to match any specified caller.runId exactly, before --redact.
+Missing or unmatched run IDs are skipped. The manifest lists skipped filenames. Run IDs do not authenticate callers.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -51,7 +53,7 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 }
 
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'export');
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
@@ -181,6 +183,10 @@ async function exportAllReceipts(flags, options) {
       throw new Error(
         `Receipt id does not match ${entry.name}. Nothing was written.`
       );
+    }
+    if (flags.runIds.size && !flags.runIds.has(record.caller?.runId)) {
+      skipped.push({ file: entry.name, reason: 'other-run' });
+      continue;
     }
     const bundle = await buildAndValidateBundle(record, {
       config,
@@ -348,7 +354,7 @@ async function assertDirectoryTarget(outDir) {
 }
 
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'verify');
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -373,7 +379,7 @@ async function verifyBundle(args, options) {
 }
 
 async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'cite');
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -709,9 +715,9 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, action) {
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = { redact: false, all: false, runIds: new Set() };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
@@ -729,6 +735,7 @@ function parseFlags(args) {
       arg === '--out' ||
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
+      arg === '--run-id' ||
       arg === '--principal' ||
       arg === '--pack'
     ) {
@@ -739,11 +746,18 @@ function parseFlags(args) {
       if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
-      else flags[arg.slice(2)] = value;
+      else if (arg === '--run-id') {
+        if (!value.trim())
+          throw new Error('--run-id requires a nonblank value.');
+        flags.runIds.add(value);
+      } else flags[arg.slice(2)] = value;
       continue;
     }
     if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
     positional.push(arg);
+  }
+  if (flags.runIds.size && (action !== 'export' || !flags.all)) {
+    throw new Error('--run-id is only valid with receipt export --all.');
   }
   return { positional, flags };
 }

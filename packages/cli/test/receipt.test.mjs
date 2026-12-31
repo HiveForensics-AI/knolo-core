@@ -722,6 +722,9 @@ test('receipt help says a receipt is an integrity check', () => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /receipt export --all \[--run-id <id>\]/);
+  assert.match(result.stdout, /Repeat --run-id .*caller\.runId exactly/);
+  assert.match(result.stdout, /Run IDs do not authenticate callers/);
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
@@ -888,7 +891,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  caller = { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` }
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -906,7 +910,7 @@ function queryReceiptWithId(
     imageId: 'skills',
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
-    caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
+    caller,
     query: expression,
     match: 'all',
     hitCount: authorization.allowedHits.length,
@@ -1080,6 +1084,234 @@ test('batch export (--all) exports query receipts, skips mixed record types, hon
   }
 });
 
+test('batch export (--all) selects exact caller runs before redaction', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing refund policy note');
+    const receipts = [
+      ['run-A', 'billing'],
+      ['run-a', 'refund'],
+      ['run-B', 'policy'],
+      ['run-A', 'note'],
+    ].map(([runId, term], index) =>
+      queryReceiptWithId(
+        image,
+        `qr_${String(index + 1).padStart(24, '0')}`,
+        `FROM chunk SEARCH "${term}" LIMIT 5`,
+        { agentId: 'mcp', runId }
+      )
+    );
+    await mkdir(path.join(cwd, 'audit'));
+    for (const receipt of receipts) {
+      await writeFile(
+        path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+        JSON.stringify(receipt)
+      );
+    }
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo-mcp.json'),
+      JSON.stringify({
+        auditDir: 'audit',
+        mounts: [
+          { id: 'skills', path: 'skills.v5', policyPath: 'policy.json' },
+        ],
+      })
+    );
+    const batch = ['export', '--all', '--config', 'knolo-mcp.json', '--redact'];
+    const run = (out, ...args) =>
+      runReceiptCli([...batch, '--out', out, ...args], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      });
+    assert.equal((await run('all')).exportedCount, 4);
+    const runB = ['--run-id', 'run-B'];
+    await run('handoff', ...runB, '--run-id', 'run-A', ...runB);
+
+    const out = path.join(cwd, 'handoff');
+    const raw = await readFile(path.join(out, 'manifest.json'), 'utf8');
+    assert.doesNotMatch(raw, /"run-[AaB]"/);
+    const manifest = JSON.parse(raw);
+    assert.equal(manifest.exportedCount, 3);
+    assert.equal(manifest.skippedCount, 1);
+    assert.deepEqual(manifest.skipped, [
+      { file: `${receipts[1].receiptId}.json`, reason: 'other-run' },
+    ]);
+    const expected = [receipts[0], receipts[2], receipts[3]].map(
+      (r) => r.receiptId
+    );
+    assert.deepEqual(
+      manifest.entries.map((e) => e.receiptId),
+      expected
+    );
+    assert.deepEqual((await readdir(out)).sort(), [
+      'manifest.json',
+      ...expected.map((id) => `${id}.receipt.json`),
+    ]);
+    for (const entry of manifest.entries) {
+      const bytes = await readFile(path.join(out, entry.file));
+      assert.equal(entry.bundleSha256, `sha256-${sha256(bytes)}`);
+      const bundle = JSON.parse(bytes.toString('utf8'));
+      assert.equal(bundle.receipt.receiptId, entry.receiptId);
+      assert.equal(bundle.receipt.caller, undefined);
+      const report = core.verifyKnoloReceiptBundleV1(bundle, image.bytes);
+      assert.equal(report.ok, true);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch run selection skips missing IDs and needs no policy for an empty match', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const untagged = queryReceiptWithId(
+      imageWith(),
+      'qr_000000000000000000000001',
+      undefined,
+      { agentId: 'mcp', sessionId: 'run-1' }
+    );
+    await writeFile(
+      path.join(cwd, 'audit', `${untagged.receiptId}.json`),
+      JSON.stringify(untagged)
+    );
+    const empty = await run([
+      'export',
+      '--run-id',
+      ' run-1 ',
+      '--all',
+      '--audit-dir',
+      'audit',
+      '--out',
+      'empty',
+    ]);
+    assert.equal(empty.exportedCount, 0);
+    assert.deepEqual(empty.entries, []);
+    assert.deepEqual(empty.skipped, [
+      { file: `${untagged.receiptId}.json`, reason: 'other-run' },
+      { file: `${exportArgs[1]}.json`, reason: 'other-run' },
+    ]);
+    assert.deepEqual(await readdir(path.join(cwd, 'empty')), ['manifest.json']);
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'export',
+        '--run-id',
+        'run-1',
+        '--all',
+        ...exportArgs.slice(2),
+        '--out',
+        'selected',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const summary = JSON.parse(result.stdout);
+    assert.equal(summary.exportedCount, 1);
+    assert.equal(summary.skippedCount, 1);
+    assert.doesNotMatch(result.stdout, /"run-1"/);
+    const file = path.join(cwd, 'selected', `${exportArgs[1]}.receipt.json`);
+    const bundle = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(bundle.receipt.caller.runId, 'run-1');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a misnamed receipt from an unselected run aborts the whole batch', async () => {
+  const { cwd, home, exportArgs } = await outputFixture();
+  try {
+    const audit = path.join(cwd, 'audit');
+    const other = queryReceiptWithId(
+      imageWith(),
+      'qr_222222222222222222222222'
+    );
+    const wrongName = 'qr_111111111111111111111111.json';
+    const wrongPath = path.join(audit, wrongName);
+    await writeFile(wrongPath, JSON.stringify(other));
+    const out = path.join(cwd, 'handoff');
+    const args = [
+      cliPath,
+      'receipt',
+      'export',
+      '--all',
+      ...exportArgs.slice(2),
+      '--run-id',
+      'run-1',
+      '--redact',
+      '--out',
+      out,
+    ];
+    const run = () =>
+      spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+    const failed = run();
+    assert.notEqual(failed.status, 0);
+    assert.equal(failed.stdout, '');
+    assert.ok(
+      failed.stderr.includes(`Receipt id does not match ${wrongName}`),
+      failed.stderr
+    );
+    await assert.rejects(access(out), { code: 'ENOENT' });
+
+    const correctName = `${other.receiptId}.json`;
+    await fsPromises.rename(wrongPath, path.join(audit, correctName));
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(
+      await readFile(path.join(out, 'manifest.json'), 'utf8')
+    );
+    assert.equal(manifest.redactedCaller, true);
+    assert.equal(manifest.auditDir, audit);
+    assert.deepEqual(manifest.skipped, [
+      { file: correctName, reason: 'other-run' },
+    ]);
+    assert.deepEqual((await readdir(out)).sort(), [
+      'manifest.json',
+      `${exportArgs[1]}.receipt.json`,
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('receipt rejects blank, missing and non-batch --run-id arguments', async () => {
+  for (const values of [
+    [],
+    [''],
+    ['  '],
+    ['--out', 'out'],
+    ['A', '--run-id', ' '],
+  ]) {
+    await assert.rejects(
+      runReceiptCli(['export', '--all', '--run-id', ...values]),
+      /--run-id requires/
+    );
+  }
+  for (const args of [
+    ['export', 'qr_000000000000000000000001'],
+    ['verify', 'bundle.json', '--pack', 'skills.v5'],
+    ['cite', 'bundle.json', '--pack', 'skills.v5', '--all'],
+  ]) {
+    await assert.rejects(
+      runReceiptCli([...args, '--run-id', 'run-A']),
+      /--run-id is only valid with receipt export --all/
+    );
+  }
+  await assert.rejects(
+    runReceiptCli([]),
+    /receipt export --all \[--run-id <id>\]/
+  );
+});
+
 test('batch export (--all) fails closed and writes nothing when any qualifying query receipt fails', async () => {
   const { cwd, home } = await layout();
   try {
@@ -1140,6 +1372,23 @@ test('batch export (--all) fails closed and writes nothing when any qualifying q
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /Nothing was written/);
     await assert.rejects(access(path.join(cwd, 'should-not-exist')));
+
+    const batch = ['export', '--all', '--config', 'knolo-mcp.json'];
+    const select = (...args) =>
+      runReceiptCli([...batch, '--out', 'runs', ...args], {
+        core,
+        cwd,
+        print: () => {},
+      });
+    const validRun = ['--run-id', validQ.caller.runId];
+    await assert.rejects(
+      select(...validRun, '--run-id', tamperedQ.caller.runId),
+      /record digest mismatch/
+    );
+    await assert.rejects(access(path.join(cwd, 'runs')));
+    const selected = await select(...validRun);
+    assert.equal(selected.exportedCount, 1);
+    assert.equal(selected.entries[0].receiptId, validQ.receiptId);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
@@ -1157,32 +1406,30 @@ test('batch export (--all) rejects corrupted query receipt JSON and writes nothi
       path.join(auditDir, `${validQ.receiptId}.json`),
       `${JSON.stringify(validQ)}\n`
     );
-    await writeFile(
-      path.join(auditDir, 'qr_00000000000000000000000d.json'),
-      '{ not valid json'
-    );
+    const broken = path.join(auditDir, 'qr_00000000000000000000000d.json');
+    await writeFile(broken, '{ not valid json');
     await writeFile(
       path.join(cwd, 'policy.json'),
       `${JSON.stringify(policy)}\n`
     );
 
-    await assert.rejects(
-      () =>
-        runReceiptCli(
-          [
-            'export',
-            '--all',
-            '--audit-dir',
-            'audit',
-            '--policy',
-            'policy.json',
-            '--out',
-            'out-dir',
-          ],
-          { core, cwd, homeDir: home, print: () => {} }
-        ),
-      /Nothing was written/
-    );
+    const run = (...args) =>
+      runReceiptCli(
+        [
+          'export',
+          '--all',
+          '--audit-dir',
+          'audit',
+          '--policy',
+          'policy.json',
+          '--out',
+          'out-dir',
+          ...args,
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      );
+    await assert.rejects(run(), /Nothing was written/);
+    await assert.rejects(run('--run-id', 'other'), /invalid JSON/);
     await assert.rejects(access(path.join(cwd, 'out-dir')));
   } finally {
     await rm(cwd, { recursive: true, force: true });
