@@ -16,6 +16,22 @@ import {
   readBounded,
 } from './kar-limits.mjs';
 
+/**
+ * Reads a user-supplied research file and names it when it is missing,
+ * instead of surfacing the raw ENOENT from the bounded reader.
+ */
+function readUserBounded(file, maxBytes) {
+  try {
+    return readBounded(file, maxBytes);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`RESEARCH_PACK_INVALID: ${file} is missing.`);
+    }
+    throw error;
+  }
+}
+
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ACTOR = 'knolo-research';
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -125,7 +141,7 @@ async function packageResearch(flags) {
       );
     }
     names.add(source);
-    const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
+    const bytes = readUserBounded(file, KAR_CLI_MAX_TEXT_BYTES);
     sources.push({
       source,
       bytes,
@@ -136,12 +152,12 @@ async function packageResearch(flags) {
   const apis = await loadApis();
   let trace = null;
   if (tracePath) {
-    const citeBytes = readBounded(cite, KAR_CLI_MAX_IMAGE_BYTES);
+    const citeBytes = readUserBounded(cite, KAR_CLI_MAX_IMAGE_BYTES);
     const cited = apis.core.mountKnowledgeImageV5(citeBytes);
-    const traceBytes = readBounded(tracePath, KAR_CLI_MAX_TEXT_BYTES);
+    const traceBytes = readUserBounded(tracePath, KAR_CLI_MAX_TEXT_BYTES);
     const parsed = parseJsonObjectUtf8(traceBytes, '--trace');
     const graphBytes = flags.graph
-      ? readBounded(flags.graph, KAR_CLI_MAX_TEXT_BYTES)
+      ? readUserBounded(flags.graph, KAR_CLI_MAX_TEXT_BYTES)
       : undefined;
     const graph =
       graphBytes === undefined
@@ -243,7 +259,7 @@ async function verifyResearch(flags) {
   if (!flags.image) {
     throw new Error(`RESEARCH_PACK_INVALID: pass the research image.\n${VERIFY_USAGE}`);
   }
-  const bytes = readBounded(flags.image, KAR_CLI_MAX_IMAGE_BYTES);
+  const bytes = readUserBounded(flags.image, KAR_CLI_MAX_IMAGE_BYTES);
   const apis = await loadApis();
   let verification;
   try {
@@ -295,7 +311,7 @@ async function verifyResearch(flags) {
     const material = {};
     for (let index = 0; index < flags.cited.length; index += 1) {
       const member = parsed.members[index];
-      const citedBytes = new Uint8Array(readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES));
+      const citedBytes = new Uint8Array(readUserBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES));
       material[member.alias] = { bytes: citedBytes };
       supplied.set(member.alias, citedBytes);
     }
