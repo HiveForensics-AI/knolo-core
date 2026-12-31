@@ -35,12 +35,13 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact] [--redact-manifest]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
+--redact-manifest omits the audit directory and groups skipped files by reason. Use --redact separately for callers.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -51,7 +52,7 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 }
 
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, 'export');
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
@@ -202,9 +203,15 @@ async function exportAllReceipts(flags, options) {
     });
   }
 
+  const skippedByReason = {};
+  if (flags.redactManifest) {
+    for (const { reason } of skipped) {
+      skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1;
+    }
+  }
   const manifest = {
     version: EXPORT_MANIFEST_VERSION,
-    auditDir,
+    ...(flags.redactManifest ? {} : { auditDir }),
     redactedCaller: flags.redact,
     exportedCount: prepared.length,
     skippedCount: skipped.length,
@@ -219,7 +226,7 @@ async function exportAllReceipts(flags, options) {
       principal: item.bundle.principal,
       redactedCaller: flags.redact,
     })),
-    skipped,
+    ...(flags.redactManifest ? { skippedByReason } : { skipped }),
   };
   const manifestPath = path.join(outDir, 'manifest.json');
   const manifestSerialized = `${JSON.stringify(manifest, null, 2)}\n`;
@@ -709,13 +716,17 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, action) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
       flags.redact = true;
+      continue;
+    }
+    if (arg === '--redact-manifest') {
+      flags.redactManifest = true;
       continue;
     }
     if (arg === '--all') {
@@ -744,6 +755,9 @@ function parseFlags(args) {
     }
     if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
     positional.push(arg);
+  }
+  if (flags.redactManifest && (action !== 'export' || !flags.all)) {
+    throw new Error('--redact-manifest requires receipt export --all.');
   }
   return { positional, flags };
 }
