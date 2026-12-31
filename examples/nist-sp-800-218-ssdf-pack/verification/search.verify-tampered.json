@@ -1,0 +1,4 @@
+{
+  "expectedFailure": "receipt bundle pack byte digest mismatch",
+  "alteredField": "pack.byteSha256"
+}
