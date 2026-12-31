@@ -1,0 +1,41 @@
+{
+  "format": "composition-bundle-1",
+  "version": 1,
+  "compositionRoot": "sha256-91eac2ecfed67937919ac9517436ef37c5d2f2ea41526424228bf4ce96d743cd",
+  "host": {
+    "path": "host.knolo",
+    "sha256": "sha256-ae760361e04f132cebdbf61e3f193244fe316b3925afa3bf73ae7312a57c6f45"
+  },
+  "members": [
+    {
+      "alias": "ms-qc",
+      "kind": "v5-image",
+      "path": "members/ms-qc.knolo",
+      "sha256": "sha256-9d8fdaafa819853acce2967f1415e0701eb52131afcada80dcef5664163dbdcf"
+    },
+    {
+      "alias": "validation",
+      "kind": "v5-image",
+      "path": "members/validation.knolo",
+      "sha256": "sha256-9556b5f397c270666322c07ae0805835b800b3becee940b6b5a2299f161397c2"
+    }
+  ],
+  "files": [
+    {
+      "path": "composition.json",
+      "sha256": "sha256-c575f6d3a3d5e9defd4cb008b1216949d9fb23c4095c43319eabe1777416ccef"
+    },
+    {
+      "path": "host.knolo",
+      "sha256": "sha256-ae760361e04f132cebdbf61e3f193244fe316b3925afa3bf73ae7312a57c6f45"
+    },
+    {
+      "path": "members/ms-qc.knolo",
+      "sha256": "sha256-9d8fdaafa819853acce2967f1415e0701eb52131afcada80dcef5664163dbdcf"
+    },
+    {
+      "path": "members/validation.knolo",
+      "sha256": "sha256-9556b5f397c270666322c07ae0805835b800b3becee940b6b5a2299f161397c2"
+    }
+  ]
+}

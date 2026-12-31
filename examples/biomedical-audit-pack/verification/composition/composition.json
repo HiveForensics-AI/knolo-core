@@ -1,0 +1,37 @@
+{
+  "format": "composition-record-1",
+  "version": 1,
+  "compositionRoot": "sha256-91eac2ecfed67937919ac9517436ef37c5d2f2ea41526424228bf4ce96d743cd",
+  "host": {
+    "kind": "v5-image",
+    "stateRoot": "sha256-6d9172cdeb664ebbfa1a977ff51b16f076d045d4c07ac98591f3b24921912142",
+    "objectRoot": "sha256-3b8d7027b6d32af57c9562ad0f0a7b32f310eca57bed399b350b8df9f1871011",
+    "commitDigest": "sha256-05ef19c03943881d193435836aafde817aa0d3ef3592694eed6be7081ba3d058"
+  },
+  "availability": "material",
+  "policy": {
+    "default": "allow",
+    "allow": [],
+    "deny": []
+  },
+  "members": [
+    {
+      "alias": "ms-qc",
+      "kind": "v5-image",
+      "role": "dependency",
+      "stateRoot": "sha256-f4fd79d97d60810648f414abb7b627cb4746f7f00a7b89980ffa799293552827",
+      "objectRoot": "sha256-690b6f5f8882750b7f2dfddc7d548b16fd7889670b7953dbf2bb8545bb4ef24b",
+      "commitDigest": "sha256-0ad74a98881b03526d8bc78b1532cac5b2387da8293198e4d5921aa24d255066",
+      "sha256": "sha256-9d8fdaafa819853acce2967f1415e0701eb52131afcada80dcef5664163dbdcf"
+    },
+    {
+      "alias": "validation",
+      "kind": "v5-image",
+      "role": "dependency",
+      "stateRoot": "sha256-d9d2207fd2faa6da0115f2278e5f1949f1302dacf6ed4c94269c1f0bf3790568",
+      "objectRoot": "sha256-fbb599500c09853bd4cc103b87dc0459249b268ecc0f73cf28a49f4933bef9ed",
+      "commitDigest": "sha256-143f8432956c714207ccd25d02235acff3de8073e26dad951590ebc68764c53c",
+      "sha256": "sha256-9556b5f397c270666322c07ae0805835b800b3becee940b6b5a2299f161397c2"
+    }
+  ]
+}
