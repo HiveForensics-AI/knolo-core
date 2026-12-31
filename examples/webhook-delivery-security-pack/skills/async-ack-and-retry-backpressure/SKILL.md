@@ -18,8 +18,9 @@ exhaustion and out-of-memory crashes.
 
 1. Inbound handlers should do only four things synchronously before returning
    `200` or `202`: enforce body size limit, verify signature and replay window,
-   atomically persist the event ID and payload to a durable queue/table, and
-   enqueue asynchronous processing.
+   persist the event ID and payload together in one durable write, and signal a
+   worker. The worker also polls for unfinished rows, so a lost signal only
+   delays an event.
 2. Outbound dispatchers must set explicit connect, TLS, and total request
    timeouts (for example 3s connect, 10s total) and cap response body reads to
    a small fixed diagnostic slice (for example 4 KiB) before destroying the

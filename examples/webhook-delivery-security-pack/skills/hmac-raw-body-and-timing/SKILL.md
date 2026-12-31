@@ -31,6 +31,8 @@ export function verifyHmacSha256Hex(rawBody, signatureHex, secrets) {
   if (!/^[0-9a-f]{64}$/i.test(signatureHex)) return false;
   const candidate = Buffer.from(signatureHex, 'hex');
   for (const secret of secrets) {
+    // An empty secret is a valid key that anyone can sign with.
+    if (!secret) throw new Error('Webhook secret is empty');
     const expected = createHmac('sha256', secret).update(rawBody).digest();
     if (
       candidate.length === expected.length &&
@@ -54,4 +56,5 @@ export function verifyHmacSha256Hex(rawBody, signatureHex, secrets) {
 - [ ] Webhook route receives unparsed `Buffer` bytes, never `JSON.stringify(req.body)`.
 - [ ] Digest comparison uses `timingSafeEqual` on decoded fixed-length byte buffers.
 - [ ] Key rotation accepts both active and retiring secrets for a bounded overlap window.
+- [ ] A missing or empty secret stops the check instead of becoming the key.
 - [ ] Signature header parsing rejects malformed hex/base64 and unknown versions fail-closed.

@@ -29,10 +29,18 @@ export function isWithinReplayWindow(timestampSeconds, nowSeconds, maxPast = 300
 2. Deduplicate by `(provider, eventId)` using an atomic database `UNIQUE`
    constraint (`INSERT ... ON CONFLICT DO NOTHING`) rather than a check-then-act
    `SELECT` followed by `INSERT`, which races under concurrent redeliveries.
-3. Retain processed event IDs for longer than the maximum provider retry
-   window (commonly 72 hours to 7 days), or pair short-term event-ID retention
-   with strict timestamp tolerance so expired events cannot bypass eviction.
-4. Guard stateful updates against out-of-order delivery by comparing monotonic
+   Answer a duplicate with `2xx`, or the sender keeps retrying it.
+3. Never commit the event ID on its own. If the process dies between that commit
+   and the work, the retry looks like a duplicate and the event is lost. Commit
+   the ID in the same transaction as the state change, or make the row the job
+   itself: store the payload with a `pending` status, and let a worker finish it
+   and pick up rows that were left behind. For an effect outside the database,
+   such as a payout, pass the event ID as the idempotency key of that call.
+4. Retain event IDs for longer than the provider's whole retry window (commonly
+   72 hours to 7 days). A strict timestamp tolerance does not replace this: many
+   senders sign each retry with a new timestamp, so an old event arrives with a
+   fresh one.
+5. Guard stateful updates against out-of-order delivery by comparing monotonic
    event versions or `updatedAt` timestamps (`WHERE version < $incomingVersion`)
    so a delayed older webhook cannot overwrite a newer state.
 
@@ -40,5 +48,7 @@ export function isWithinReplayWindow(timestampSeconds, nowSeconds, maxPast = 300
 
 - [ ] Timestamp is part of the HMAC input, not an unsigned header.
 - [ ] Both stale past timestamps and far-future timestamps fail closed.
-- [ ] Deduplication uses a single atomic unique-key insert before running side effects.
+- [ ] Deduplication uses one atomic unique-key insert, committed together with the work or as the pending job.
+- [ ] A crash after the insert leaves something a worker will finish.
+- [ ] Event IDs outlive the provider's retry window.
 - [ ] State transitions check monotonic sequence/version to resist out-of-order retries.

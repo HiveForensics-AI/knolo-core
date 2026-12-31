@@ -1,17 +1,18 @@
 // Verify the pinned Webhook Delivery Security Pack end-to-end:
 // 1. Check SHA-256, stateRoot, and V5 integrity against verification/pins.json.
-// 2. Mount verification/skills.v5 over @knolo/mcp stdio, call knolo_search,
+// 2. Run the JavaScript in the packed notes against good and hostile inputs.
+// 3. Mount verification/skills.v5 over @knolo/mcp stdio, call knolo_search,
 //    export a caller-redacted knolo-receipt-bundle-v1 via `knolo receipt export`,
 //    verify it with `knolo receipt verify`, cite it with `knolo receipt cite`,
 //    and confirm a tampered bundle fails verification.
-// 3. Re-verify the committed verification/search.receipt.json (unless --write-fixtures).
+// 4. Re-verify the committed verification/search.receipt.json (unless --write-fixtures).
 //
 // Usage:
 //   node examples/webhook-delivery-security-pack/verify.mjs
 //   node examples/webhook-delivery-security-pack/verify.mjs --write-fixtures
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -171,8 +172,166 @@ for (const term of requiredQueries) {
   );
 }
 
+// Collects the JavaScript blocks from the image itself, so that what an agent
+// retrieves is what runs here.
+async function loadPackedCode(directory) {
+  const decoder = new TextDecoder();
+  const blocks = image.objects.flatMap((object) =>
+    Array.from(
+      decoder.decode(object.bytes).matchAll(/^```js\n([\s\S]*?)^```$/gm),
+      ([, code]) => code
+    )
+  );
+  // One module can't import the same name twice, so list the imports once.
+  const importLine = /^import .*;\n/gm;
+  const imports = new Map();
+  for (const line of blocks.flatMap((code) => code.match(importLine) ?? [])) {
+    const [, names, from] = line.match(/^import (.+) from (.+);\n$/);
+    const known = imports.get(from) ?? new Set();
+    for (const name of names.replace(/[{}]/g, '').split(',')) {
+      known.add(names.startsWith('{') ? name.trim() : `default as ${names}`);
+    }
+    imports.set(from, known);
+  }
+  const header = Array.from(
+    imports,
+    ([from, names]) => `import { ${[...names].join(', ')} } from ${from};\n`
+  );
+  const file = path.join(directory, 'packed-code.mjs');
+  const body = blocks.map((code) => code.replace(importLine, ''));
+  writeFileSync(file, [...header, ...body].join('\n'));
+  return import(pathToFileURL(file).href);
+}
+
+async function checkPackedCode(directory) {
+  const code = await loadPackedCode(directory);
+  let checks = 0;
+  const same = (actual, expected, label) => {
+    assert.deepEqual(actual, expected, label);
+    checks += 1;
+  };
+
+  const body = Buffer.from('{"id": "evt_1"}');
+  const sign = (key) => createHmac('sha256', key).update(body).digest('hex');
+  const verify = code.verifyHmacSha256Hex;
+  same(verify(body, sign('new'), ['new', 'old']), true, 'current secret');
+  same(verify(body, sign('old'), ['new', 'old']), true, 'previous secret');
+  same(verify(body, sign('other'), ['new', 'old']), false, 'wrong secret');
+  same(
+    verify(Buffer.from('{"id":"evt_1"}'), sign('new'), ['new']),
+    false,
+    'body'
+  );
+  for (const bad of [
+    undefined,
+    '',
+    'zz',
+    sign('new').slice(2),
+    `${sign('new')}00`,
+  ]) {
+    same(verify(body, bad, ['new']), false, `signature ${bad}`);
+  }
+  assert.throws(() => verify(body, sign(''), ['']), /empty/);
+
+  const inWindow = (age) =>
+    code.isWithinReplayWindow(1_000_000 - age, 1_000_000);
+  same(
+    [300, 301, -60, -61, NaN].map(inWindow),
+    [true, false, true, false, false],
+    'window'
+  );
+  same(
+    code.retryDelayMs(3, 1000, 60_000, () => 0.5),
+    4000,
+    'backoff'
+  );
+  same(
+    code.retryDelayMs(5000, 1000, 60_000, () => 0.5),
+    30_000,
+    'backoff cap'
+  );
+
+  const internal = [
+    '0.0.0.0',
+    '10.1.2.3',
+    '100.100.100.200',
+    '127.0.0.1',
+    '168.63.129.16',
+    '169.254.169.254',
+    '172.31.255.255',
+    '192.0.0.8',
+    '192.168.1.1',
+    '198.18.0.1',
+    '224.0.0.1',
+    '255.255.255.255',
+    '::',
+    '::1',
+    '::7f00:1',
+    '::ffff:127.0.0.1',
+    '::ffff:a9fe:a9fe',
+    '64:ff9b::a9fe:a9fe',
+    '64:ff9b:1::a9fe:a9fe',
+    '2001::1',
+    '2001:db8::1',
+    '2002:7f00:1::',
+    'fd00:ec2::254',
+    'fe80::1',
+    'fe80::1%eth0',
+    'fec0::1',
+    'ff02::1',
+    'localhost',
+    '',
+  ];
+  for (const address of internal) {
+    same(code.isPublicAddress(address), false, address);
+  }
+  const reachable = [
+    '1.1.1.1',
+    '172.32.0.1',
+    '100.128.0.1',
+    '2606:4700::1111',
+    '2a00:1450::1',
+  ];
+  for (const address of reachable) {
+    same(code.isPublicAddress(address), true, address);
+  }
+
+  const refused = [
+    'http://example.com/',
+    'https://user:pass@example.com/',
+    'https://example.com:8443/',
+    'https://127.0.0.1/',
+    'https://0x7f000001/',
+    'https://2130706433/',
+    'https://0177.0.0.1/',
+    'https://[::1]/',
+    'https://[::ffff:127.0.0.1]/',
+    'https://[64:ff9b::a9fe:a9fe]/',
+    'https://169.254.169.254/latest/meta-data/',
+  ];
+  for (const target of refused) {
+    assert.throws(
+      () => code.openWebhook(target),
+      /not (allowed|public)/,
+      target
+    );
+    checks += 1;
+  }
+  // A name is only known to be internal once the socket looks it up.
+  const outcome = await new Promise((resolve) => {
+    const request = code.openWebhook('https://localhost/');
+    request.on('error', (error) => resolve(error.message));
+    request.on('response', () => resolve('connected'));
+    request.end();
+  });
+  same(outcome, 'Webhook host is not public', 'localhost');
+  return checks;
+}
+
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'knolo-webhook-pack-verify-'));
 try {
+  const codeChecks = await checkPackedCode(tmp);
+
   const auditDir = path.join(tmp, 'audit');
   mkdirSync(auditDir, { recursive: true });
   const mcpConfigPath = path.join(tmp, 'knolo-mcp.json');
@@ -312,6 +471,7 @@ try {
         verifyOk: verifyReport.ok,
         tamperedRejected: tampered.status !== 0,
         skillsVerified: requiredQueries.length,
+        codeChecks,
       },
       null,
       2

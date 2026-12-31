@@ -1,46 +1,32 @@
 # Webhook Delivery Security Pack
 
-An original Apache-2.0 Knowledge Image for AI coding and security agents
-building or auditing inbound webhook receivers and outbound webhook dispatchers.
-It covers the five highest-impact production failure modes: raw-body HMAC
-verification and constant-time comparison with key rotation, timestamp replay
-windows and atomic idempotency, outbound SSRF and DNS rebinding defense, fast
-async acknowledgment with bounded retry backpressure, and streaming payload
-limits with tenant/environment binding.
+Someone asks your coding agent to let customers register a webhook URL. A common
+answer is to check the address in a custom DNS `lookup`. Node.js never calls that
+function when the URL already holds an IP address, so `https://127.0.0.1/` goes
+straight to an internal service.
 
-All skills were authored from scratch under Apache-2.0 with zero private data,
-zero secrets, and zero hosted dependencies.
+This Knowledge Pack gives an agent five short notes on receiving and sending
+webhooks, with code it can use. `verify.mjs` takes the code out of the packed
+image and runs it against good and hostile inputs, so what the agent retrieves is
+what was tested.
 
-## Pin
+| Note                                                                                     | What it covers                                                                |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`hmac-raw-body-and-timing`](skills/hmac-raw-body-and-timing/SKILL.md)                   | Verify the signature over the raw bytes, and change secrets without an outage |
+| [`replay-window-and-idempotency`](skills/replay-window-and-idempotency/SKILL.md)         | Refuse old requests, and handle duplicates without losing an event in a crash |
+| [`outbound-ssrf-and-dns-rebinding`](skills/outbound-ssrf-and-dns-rebinding/SKILL.md)     | Keep customer URLs away from internal services, also when written as IPv6     |
+| [`async-ack-and-retry-backpressure`](skills/async-ack-and-retry-backpressure/SKILL.md)   | Answer quickly, and retry without flooding the receiver                       |
+| [`payload-limits-and-tenant-binding`](skills/payload-limits-and-tenant-binding/SKILL.md) | Limit the body, and tie each secret to one customer and environment           |
 
-| Field   | Value                                                                     |
-| ------- | ------------------------------------------------------------------------- |
-| Scope   | `skills`                                                                  |
-| SHA-256 | `93f9f66bfae7d4a82abb2d37873a2577ba4046075677dfce0beb00337d98a155`        |
-| State   | `sha256-596e5a148ef0704af9519f6981f4c65840cd8ccf90641a9103d153aaf4c04f2d` |
-| Bytes   | 32,696                                                                    |
-| Chunks  | 25                                                                        |
-| License | Apache-2.0                                                                |
+The code is for Node.js 20 or later. It is a starting point: timeouts, storage and
+network rules depend on your system.
 
-The committed image is `verification/skills.v5`, pinned in
-`verification/pins.json` alongside `verification/policy.json` and
-`verification/export-report.json`.
+## Check it
 
-## Contents
-
-| Skill                              | What it covers                                                                       |
-| ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `hmac-raw-body-and-timing`         | Raw-byte HMAC-SHA256 verification, `timingSafeEqual` length checks, secret rotation  |
-| `replay-window-and-idempotency`    | Signed timestamps, replay tolerance, atomic unique-key dedupe, out-of-order guards   |
-| `outbound-ssrf-and-dns-rebinding`  | Private/CGNAT/metadata/IPv4-mapped IPv6 denies, connect-time IP pinning, redirects   |
-| `async-ack-and-retry-backpressure` | Fast 2xx ack before heavy work, jittered backoff, `Retry-After`, bounded body reads  |
-| `payload-limits-and-tenant-binding`| Streaming byte caps (`413`), post-HMAC JSON parse, tenant/mode binding, header hygiene |
-
-## Rebuild and verify locally
-
-From the repository root, after building workspace packages:
+From the repository root:
 
 ```bash
+npm ci
 npm run build --workspace @knolo/core
 npm run build --workspace @knolo/box
 npm run build --workspace @knolo/mcp
@@ -48,18 +34,22 @@ node examples/webhook-delivery-security-pack/build.mjs
 node examples/webhook-delivery-security-pack/verify.mjs
 ```
 
-- `build.mjs` runs `knolo-box init`, `build`, `status`, `knolo verify`, and
-  `knolo-box export --license Apache-2.0`, then performs a second clean build
-  in an isolated temporary directory and asserts identical `sha256` and
-  `stateRoot`.
-- `verify.mjs` checks the committed pin and all 5 skill topics, mounts
-  `verification/skills.v5` over `@knolo/mcp` stdio (`knolo_search`), exports a
-  caller-redacted `knolo-receipt-bundle-v1` with `knolo receipt export`,
-  verifies it with `knolo receipt verify`, cites it with `knolo receipt cite`,
-  confirms a tampered bundle fails with a query result root mismatch, and
-  re-verifies the committed `verification/search.receipt.json`.
+- `build.mjs` builds the image twice in separate folders and stops if they differ.
+- `verify.mjs` checks the pin, runs the code in the notes, searches the image over
+  `@knolo/mcp`, and verifies and cites the new receipt and the saved one. It also
+  checks that a receipt with a changed query is refused.
 
-## Direct CLI verification output
+## Pin
+
+| Field      | Value                                                                     |
+| ---------- | ------------------------------------------------------------------------- |
+| Image      | [`verification/skills.v5`](verification/skills.v5), 37,694 bytes          |
+| SHA-256    | `bb8bbe3235cae8ce42854d12b5a6c7da3f06f9417618dd5c50e25aa127dee361`        |
+| State root | `sha256-26d457b5ff143a39e22d4784b140b70ccec41d0827e01ee373fee430a8ef0e42` |
+| Scope      | `skills`                                                                  |
+| License    | Apache-2.0                                                                |
+
+## The saved receipt
 
 ```bash
 node packages/cli/bin/knolo.mjs receipt verify \
@@ -72,9 +62,9 @@ node packages/cli/bin/knolo.mjs receipt verify \
   "ok": true,
   "version": "knolo-receipt-bundle-v1",
   "type": "openclaw-knolo-query-v1",
-  "receiptId": "qr_3dcc03a4fc034195a16b71a9",
-  "byteSha256": "93f9f66bfae7d4a82abb2d37873a2577ba4046075677dfce0beb00337d98a155",
-  "stateRoot": "sha256-596e5a148ef0704af9519f6981f4c65840cd8ccf90641a9103d153aaf4c04f2d",
+  "receiptId": "qr_bcf54c0c643542debee12f0e",
+  "byteSha256": "bb8bbe3235cae8ce42854d12b5a6c7da3f06f9417618dd5c50e25aa127dee361",
+  "stateRoot": "sha256-26d457b5ff143a39e22d4784b140b70ccec41d0827e01ee373fee430a8ef0e42",
   "principal": "box:reader",
   "redactedCaller": true,
   "integrity": "record-and-replay",
@@ -82,21 +72,17 @@ node packages/cli/bin/knolo.mjs receipt verify \
 }
 ```
 
-```bash
-node packages/cli/bin/knolo.mjs receipt cite \
-  examples/webhook-delivery-security-pack/verification/search.receipt.json \
-  --pack examples/webhook-delivery-security-pack/verification/skills.v5
-```
+`receipt cite` with the same arguments gives:
 
 ```json
 {
   "version": "knolo-verified-answer-v1",
-  "bundleSha256": "sha256-ed8144debe5359def4fa731e2b8d5bac8960014dd54b1bc20996b206a12f4d2e",
+  "bundleSha256": "sha256-adbe12bc6ee9e7ffa6e7cf5605a119827a6c81cd80a435c6c90f9d83c3b48fb4",
   "pack": {
-    "byteSha256": "93f9f66bfae7d4a82abb2d37873a2577ba4046075677dfce0beb00337d98a155",
-    "stateRoot": "sha256-596e5a148ef0704af9519f6981f4c65840cd8ccf90641a9103d153aaf4c04f2d"
+    "byteSha256": "bb8bbe3235cae8ce42854d12b5a6c7da3f06f9417618dd5c50e25aa127dee361",
+    "stateRoot": "sha256-26d457b5ff143a39e22d4784b140b70ccec41d0827e01ee373fee430a8ef0e42"
   }
 }
 ```
 
-A receipt is an integrity check. It does not mean a claim is proven.
+A receipt shows which note was read. It doesn't show that the advice is right.
