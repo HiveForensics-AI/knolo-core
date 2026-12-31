@@ -15,6 +15,12 @@ against a pinned Knolo V5 Knowledge Image via `@knolo/mcp@0.2.5`.
 
 ## Run the offline smoke test
 
+Use a local fixture where the query `enterprise refunds` returns one
+passage containing `Annual enterprise refunds`. For example, use a single
+synthetic note with the text “Annual enterprise refunds require review
+within 30 days.” The smoke changes the duration when present and otherwise
+changes the required word “Annual” to “Monthly”.
+
 ```bash
 npm ci --prefix examples/inngest-agent-kit
 KNOLO_MCP_CONFIG=/absolute/path/to/knolo-mcp.json \

@@ -102,7 +102,13 @@ async function checkQuotes(
     const source = await callTool(getTool, passage);
     assert.equal(source.start, passage.start);
     assert.equal(source.end, passage.end);
-    const editedQuote = quote.replace('30 days', '14 days');
+    const editedQuote = quote.includes('30 days')
+      ? quote.replace('30 days', '14 days')
+      : quote.replace(
+          'Annual enterprise refunds',
+          'Monthly enterprise refunds'
+        );
+    assert.notEqual(editedQuote, quote, 'expected a real edit');
     const originalMatches = source.content === quote;
     const editedMatches = source.content === editedQuote;
     assert.equal(originalMatches, true, 'expected an exact quote');
