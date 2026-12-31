@@ -62,6 +62,9 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
   };
 
   const outPath = flags.out ? path.resolve(cwd, flags.out) : undefined;
+  if (outPath && existsSync(outPath) && (await lstat(outPath)).isSymbolicLink()) {
+    throw new Error(`Refusing to follow symbolic link at --out: ${flags.out}`);
+  }
   let receipt;
   if (positional.length === 1) {
     const targetPath = path.resolve(cwd, positional[0]);
@@ -73,7 +76,7 @@ async function runFreshnessCheck(args, { core, cwd, print, now }) {
       throw new Error(`Refusing to follow symbolic link: ${positional[0]}`);
     }
     if (stats.isFile()) {
-      if (outPath === targetPath) {
+      if (sameResolvedPath(targetPath, outPath)) {
         throw new Error(
           `Refusing to overwrite the input file with --out: ${positional[0]}`
         );
@@ -173,10 +176,19 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   return { exitCode: 0, verification };
 }
 
+function sameResolvedPath(a, b) {
+  if (!a || !b) return false;
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === 'win32'
+    ? ra.toLowerCase() === rb.toLowerCase()
+    : ra === rb;
+}
+
 function excludeOutputReceipt(files, outPath, core) {
   if (!outPath) return files;
   return files.filter((filePath) => {
-    if (path.resolve(filePath) !== outPath) return true;
+    if (!sameResolvedPath(filePath, outPath)) return true;
     try {
       const prior = JSON.parse(readFileSync(outPath, 'utf8'));
       core.verifyKnowledgeFreshnessReceiptV1(prior);
