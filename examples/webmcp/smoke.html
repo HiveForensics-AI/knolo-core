@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Knolo WebMCP smoke test</title>
+    <script type="importmap">
+      { "imports": { "@knolo/core": "./core/index.js" } }
+    </script>
+  </head>
+  <body>
+    <p id="out" role="status">Loading the public example…</p>
+    <script type="module">
+      import { compareWindows, shareCounts } from './compare.mjs';
+      const out = document.getElementById('out');
+      const context = document.modelContext;
+      const controller = new AbortController();
+      async function findTool() {
+        return (await context.getTools()).find(
+          (t) => t.name === 'knolo_search_windows'
+        );
+      }
+      try {
+        const [pair] = await (await fetch('./pairs.json')).json();
+        const image = new Uint8Array(
+          await (await fetch('./demo.v5')).arrayBuffer()
+        );
+        const counts = compareWindows(...pair, image);
+        if (
+          !context?.getTools ||
+          !context.executeTool ||
+          !context.registerTool
+        ) {
+          out.textContent =
+            'SKIP — replay succeeded, native WebMCP testing is unavailable.';
+        } else {
+          await shareCounts(context, counts, controller.signal);
+          const tool = await findTool();
+          if (!tool) throw new Error('Tool missing after registration.');
+          const result = await context.executeTool(tool, {});
+          const actual =
+            typeof result === 'string' ? JSON.parse(result) : result;
+          if (
+            Object.keys(actual).length !== 4 ||
+            Object.keys(counts).some((k) => actual[k] !== counts[k])
+          ) {
+            throw new Error('Wrong result shape or values.');
+          }
+          controller.abort();
+          if (await findTool())
+            throw new Error('Tool is still available after abort.');
+          out.textContent =
+            'PASS — replay, registration, four counts, revocation.';
+        }
+      } catch (error) {
+        out.textContent = 'FAIL — ' + error.message;
+      } finally {
+        controller.abort();
+      }
+    </script>
+  </body>
+</html>
