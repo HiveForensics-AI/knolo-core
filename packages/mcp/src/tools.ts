@@ -2,6 +2,7 @@ import {
   KNOLO_SEARCH_DESCRIPTION,
   KnoloPluginError,
   type KnoloOpenClawService,
+  type KnoloSearchResult,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -17,6 +18,29 @@ const readOnly = {
   idempotentHint: true,
   openWorldHint: false,
 } as const;
+
+const searchReceipt = z.object({
+  imageId: z.string(),
+  receiptId: z.string(),
+  stateRoot: z.string(),
+  planRoot: z.string(),
+  resultRoot: z.string(),
+  match: z.enum(['all', 'any', 'partial', 'none']),
+});
+
+const searchHit = searchReceipt.extend({
+  objectId: z.string(),
+  kind: z.string(),
+  excerpt: z.string(),
+  start: z.int().nonnegative().describe('Inclusive UTF-8 byte offset.'),
+  end: z.int().nonnegative().describe('Exclusive UTF-8 byte offset.'),
+});
+
+const searchOutput = z.object({
+  version: z.literal(1),
+  hits: z.array(searchHit),
+  receipts: z.array(searchReceipt).describe('Includes images with no hits.'),
+}) satisfies z.ZodType<KnoloSearchResult>;
 
 function ownOption(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -111,6 +135,7 @@ export function registerKnoloTools(
         imageIds: z.array(z.string().min(1)).nullish(),
         limit: z.number().int().min(1).nullish(),
       }),
+      outputSchema: searchOutput,
       annotations: readOnly,
     },
     async ({ query, imageIds, limit }) => {

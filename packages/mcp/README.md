@@ -42,8 +42,13 @@ text, then object id. The stopword list is in the
 different matcher: every space-separated term is a substring, in object id
 order.
 
-Every search writes an `openclaw-knolo-query-v1` receipt before it returns
-hits. The receipt records `match`, `hitCount`, `durationMs`, and the plan.
+The `knolo_search` output schema in `tools/list` describes two arrays. `hits`
+contains matching excerpts. `receipts` contains one reference per searched
+image, even when that image has no hits (`match: "none"`). Link a hit to its
+receipt by `receiptId`, not by array position.
+
+The server writes an `openclaw-knolo-query-v1` receipt per image before
+returning hits. It records `match`, `hitCount`, `durationMs`, and the plan.
 `hitCount` is the number of allowed hits. `durationMs` times the query and
 the policy check, not the audit write. Verify checks `hitCount` against the
 stored result and does not replay the clock. Older receipts without those
