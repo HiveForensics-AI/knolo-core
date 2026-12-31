@@ -746,6 +746,11 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
       if (recovered) process.stdout.write(recovered);
       return recovered;
     }
+    if (error?.code === 'ENOENT') {
+      throw createError(
+        `ICP_DFX: the dfx CLI is not installed or not on PATH (tried "${dfxBin}"; set DFX_BIN to its absolute path).`
+      );
+    }
     const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
     const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : '';
     const detail = stderr || stdout || error?.message || 'dfx command failed';
