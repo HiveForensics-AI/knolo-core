@@ -1,0 +1,388 @@
+{
+  "windowsupdategraphcase0": {
+    "record": {
+      "id": "windowsupdategraphcase0",
+      "revision": "r1",
+      "scenario": "Prerequisites first",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "match"
+  },
+  "windowsupdategraphcase1": {
+    "record": {
+      "id": "windowsupdategraphcase1",
+      "revision": "r1",
+      "scenario": "Wrong dependency order",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-B",
+        "KB-FIC-A",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  },
+  "windowsupdategraphcase2": {
+    "record": {
+      "id": "windowsupdategraphcase2",
+      "revision": "r1",
+      "scenario": "Replacement satisfies dependency",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-D",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "match"
+  },
+  "windowsupdategraphcase3": {
+    "record": {
+      "id": "windowsupdategraphcase3",
+      "revision": "r1",
+      "scenario": "Already installed prerequisite",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [
+        "KB-FIC-A"
+      ],
+      "plan": [
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "match"
+  },
+  "windowsupdategraphcase4": {
+    "record": {
+      "id": "windowsupdategraphcase4",
+      "revision": "r1",
+      "scenario": "Wrong build family",
+      "build": "Oak8",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  },
+  "windowsupdategraphcase5": {
+    "record": {
+      "id": "windowsupdategraphcase5",
+      "revision": "r1",
+      "scenario": "Support ended",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-14",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  },
+  "windowsupdategraphcase6": {
+    "record": {
+      "id": "windowsupdategraphcase6",
+      "revision": "r1",
+      "scenario": "Dependency cycle",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [
+          "KB-FIC-C"
+        ],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  },
+  "windowsupdategraphcase7": {
+    "record": {
+      "id": "windowsupdategraphcase7",
+      "revision": "r1",
+      "scenario": "Known missing prerequisite",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  },
+  "windowsupdategraphcase8": {
+    "record": {
+      "id": "windowsupdategraphcase8",
+      "revision": "r1",
+      "scenario": "Inventory missing",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": null,
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "hold"
+  },
+  "windowsupdategraphcase9": {
+    "record": {
+      "id": "windowsupdategraphcase9",
+      "revision": "r1",
+      "scenario": "Missing catalog edge target",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B",
+        "KB-FIC-C"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-X"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "hold"
+  },
+  "windowsupdategraphcase10": {
+    "record": {
+      "id": "windowsupdategraphcase10",
+      "revision": "r1",
+      "scenario": "Plan omits target",
+      "build": "Oak7",
+      "asOf": "2027-01-15",
+      "end": "2027-01-31",
+      "installed": [],
+      "plan": [
+        "KB-FIC-A",
+        "KB-FIC-B"
+      ],
+      "target": "KB-FIC-C",
+      "catalog": {
+        "KB-FIC-A": [],
+        "KB-FIC-B": [
+          "KB-FIC-A"
+        ],
+        "KB-FIC-C": [
+          "KB-FIC-B"
+        ],
+        "KB-FIC-D": [
+          "KB-FIC-A"
+        ]
+      },
+      "supersedes": {
+        "KB-FIC-D": [
+          "KB-FIC-B"
+        ]
+      }
+    },
+    "expected": "reject"
+  }
+}

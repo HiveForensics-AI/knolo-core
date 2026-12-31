@@ -1,0 +1,36 @@
+{"sha256":"f88b105d3cbf1d893c0aaf8e2fca34a907a3413ffeb862fd5e74d18a89aac302","stateRoot":"sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63"}
+knolo-mcp: serving stdio
+windowsupdategraphcase0 sha256-34a10c4e31e66489852daae4a81f6a5d184cfa1251023b2b49bb3c1dbb2321db retrieved
+windowsupdategraphcase1 sha256-bc9ad4025101b9c622b2e2f50b8e3a684bad847fad34cee161625d25ac48914a retrieved
+windowsupdategraphcase2 sha256-8d3536521036371c8a74946fd6c7e502c5ac4e208d16c939f37c04fad4a13a59 retrieved
+windowsupdategraphcase3 sha256-4b6104daf11ffd7ff5ff480f764571da44d5abb9d1ead9345a2aa44c4a7decae retrieved
+windowsupdategraphcase4 sha256-41f88911f7036f80ea2b96f19a7cce7dcbed1a129c3553c8eba55086868ac8f0 retrieved
+windowsupdategraphcase5 sha256-f9eec1cabb944513ec4362f8919551dd70c0ee466f4bea8947c2399c5c28a88f retrieved
+windowsupdategraphcase6 sha256-b53d77f5af49ec733fa168e02ae33fa7efe4311f15081fddc1d9e34399f049d5 retrieved
+windowsupdategraphcase7 sha256-4c4324eb4d184c2638278744c7c1e2365137adfecee674fcce5172bb46f6af60 retrieved
+windowsupdategraphcase8 sha256-f23b2d7cd12f1c720d1a03ea3f2f37ba8e7c7b856dbe8c3de9b0ec6515c696fd retrieved
+windowsupdategraphcase9 sha256-f8a1ec795d8bdcc0a71c6983e3437dff7444be125472a91ec35b78d17a9af20f retrieved
+windowsupdategraphcase10 sha256-7980613e52190ef50a9970ed0982c2db29ea8e3c5a77eb6b8c4f2e25a54ad6ce retrieved
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-UiFSaM/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_7a2cb90ba1d349cdae8ffd0f",
+  "byteSha256": "f88b105d3cbf1d893c0aaf8e2fca34a907a3413ffeb862fd5e74d18a89aac302",
+  "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-7fec683fb7a0b496fb7703d0413e65362b317e77f75fdb5c729f808078d6285f",
+  "pack": {
+    "byteSha256": "f88b105d3cbf1d893c0aaf8e2fca34a907a3413ffeb862fd5e74d18a89aac302",
+    "stateRoot": "sha256-3269cdcc14f961f336e3e6ec1997a687257e32e7a8b400a4461bbacf33ca8c63"
+  }
+}
+Rejected altered image
