@@ -389,8 +389,10 @@ def _is_date(value: str) -> bool:
         index in (4, 7) or ("0" <= char <= "9") for index, char in enumerate(value)
     ):
         return False
+    # TypeScript accepts the year 0000 and Python has none. 0400 has the same days.
+    year = int(value[0:4]) or 400
     try:
-        date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+        date(year, int(value[5:7]), int(value[8:10]))
     except ValueError:
         return False
     return True
@@ -770,6 +772,10 @@ def floor_micros(floor: str) -> int | None:
             return None
     else:
         fraction = ""
+    # int() refuses very long strings, and leading zeros are allowed.
+    whole = whole.lstrip("0") or "0"
+    if len(whole) > len(str(_MAX_SAFE)):
+        return None
     whole_number = int(whole)
     if whole_number > _MAX_SAFE:
         return None

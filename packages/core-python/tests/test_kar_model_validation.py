@@ -115,3 +115,17 @@ def test_dates_and_binding_authority_enforce_ascii_digits_and_safe_int_bounds() 
     assert prepare_graph(parse_json(json.dumps(_sample_graph({"authority": -9007199254740991})))) is not None
     assert prepare_graph(parse_json(json.dumps(_sample_graph({"authority": 9007199254740992})))) is None
     assert prepare_graph(parse_json(json.dumps(_sample_graph({"authority": -9007199254740992})))) is None
+
+
+def test_dates_and_floors_match_typescript_at_the_edges() -> None:
+    # TypeScript accepts the year 0000, which is a leap year.
+    for good_date in ("0000-01-01", "0000-02-29", "0001-01-01", "9999-12-31"):
+        assert validate_plan(parse_json(json.dumps(_sample_plan({"asOf": good_date})))) is not None
+    for bad_date in ("0000-02-30", "0000-00-00", "0001-02-29"):
+        assert validate_plan(parse_json(json.dumps(_sample_plan({"asOf": bad_date})))) is None
+
+    # int() raises on more than 4300 digits.
+    assert floor_micros("0" * 5000 + "1") == 1_000_000
+    assert floor_micros("9" * 5000) is None
+    assert floor_micros("9007199254740991") == 9007199254740991 * 1_000_000
+    assert floor_micros("9007199254740992") is None
