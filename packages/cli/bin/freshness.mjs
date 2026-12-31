@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const SUPPORTED_EXTENSIONS = new Set(['.md', '.txt', '.json']);
 const SKIP_DIRS = new Set([
@@ -16,12 +17,13 @@ const DISCLAIMER =
 
 export function freshnessHelpText() {
   return `Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]
-       knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]
+       knolo freshness verify <receipt.json> [--pack <image.v5>] [--baseline <prior.json> [--fail-on-new-errors]] [--json]
 
 Audits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.
 Pass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.
 Exits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.
 verify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.
+--baseline compares verified findings under the same scope and policy. --fail-on-new-errors exits 1 for added errors.
 ${DISCLAIMER}`;
 }
 
@@ -128,25 +130,10 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   const { positional, flags } = parseVerifyArgs(args);
   if (positional.length !== 1) {
     throw new Error(
-      'Usage: knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]'
+      'Usage: knolo freshness verify <receipt.json> [--pack <image.v5>] [--baseline <prior.json> [--fail-on-new-errors]] [--json]'
     );
   }
-  const receiptPath = path.resolve(cwd, positional[0]);
-  if (!existsSync(receiptPath)) {
-    throw new Error(`Receipt file not found: ${positional[0]}`);
-  }
-  if ((await lstat(receiptPath)).isSymbolicLink()) {
-    throw new Error(`Refusing to follow symbolic link: ${positional[0]}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(receiptPath, 'utf8'));
-  } catch (error) {
-    throw new Error(
-      `Receipt JSON is invalid: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
-
+  const parsed = await readReceipt(cwd, positional[0]);
   let imageBytes;
   if (flags.pack) {
     const packPath = path.resolve(cwd, flags.pack);
@@ -159,18 +146,107 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
     imageBytes = Uint8Array.from(readFileSync(packPath));
   }
 
-  const verification = core.verifyKnowledgeFreshnessReceiptV1(
-    parsed,
-    imageBytes
-  );
+  const verified = core.verifyKnowledgeFreshnessReceiptV1(parsed, imageBytes);
+  let verification = verified;
+  if (flags.baseline) {
+    const prior = await readReceipt(cwd, flags.baseline);
+    core.verifyKnowledgeFreshnessReceiptV1(prior);
+    verification = { ...verified, baseline: compareFindings(prior, parsed) };
+  }
   if (flags.json) {
     print(JSON.stringify(verification, null, 2));
   } else {
     print(
       `verified ${verification.version} (${verification.scope}, asOf=${verification.asOf}, receiptOk=${verification.receiptOk}, replayedImage=${verification.replayedImage}) ${verification.receiptDigest}`
     );
+    if (verification.baseline) print(renderComparison(verification.baseline));
   }
-  return { exitCode: 0, verification };
+  const failed = flags.failOnNewErrors && verification.baseline.newErrors > 0;
+  return { exitCode: failed ? 1 : 0, verification };
+}
+
+async function readReceipt(cwd, file) {
+  const receiptPath = path.resolve(cwd, file);
+  if (!existsSync(receiptPath)) {
+    throw new Error(`Receipt file not found: ${file}`);
+  }
+  if ((await lstat(receiptPath)).isSymbolicLink()) {
+    throw new Error(`Refusing to follow symbolic link: ${file}`);
+  }
+  try {
+    return JSON.parse(readFileSync(receiptPath, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Receipt JSON is invalid: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+function compareFindings(prior, current) {
+  if (prior.scope !== current.scope)
+    throw new Error('Freshness comparison requires the same scope.');
+  if (!isDeepStrictEqual(prior.policy, current.policy))
+    throw new Error('Freshness comparison requires the same policy.');
+
+  // Findings are a multiset. A day passing changes the detail and countdown
+  // without creating a new issue. A warning becoming an error does count.
+  const groups = new Map();
+  function count(receipt, side) {
+    for (const finding of receipt.findings) {
+      const { code, severity, subjectId, path, claimId } = finding;
+      const key = JSON.stringify([subjectId, path, claimId, code, severity]);
+      if (!groups.has(key))
+        groups.set(key, {
+          code,
+          severity,
+          subjectId,
+          path,
+          claimId,
+          before: 0,
+          after: 0,
+        });
+      groups.get(key)[side]++;
+    }
+  }
+  count(prior, 'before');
+  count(current, 'after');
+
+  const changes = [];
+  let unchanged = 0;
+  let newErrors = 0;
+  let newWarnings = 0;
+  for (const row of groups.values()) {
+    unchanged += Math.min(row.before, row.after);
+    const delta = row.after - row.before;
+    if (delta === 0) continue;
+    changes.push(row);
+    if (delta > 0) {
+      if (row.severity === 'error') newErrors += delta;
+      else newWarnings += delta;
+    }
+  }
+  return {
+    asOf: prior.asOf,
+    receiptDigest: prior.receiptDigest,
+    newErrors,
+    newWarnings,
+    unchanged,
+    changes,
+  };
+}
+
+function renderComparison(baseline) {
+  const lines = [
+    `baseline asOf=${baseline.asOf} ${baseline.receiptDigest}`,
+    `newErrors=${baseline.newErrors} newWarnings=${baseline.newWarnings} unchanged=${baseline.unchanged}`,
+  ];
+  for (const row of baseline.changes) {
+    const delta = row.after - row.before;
+    lines.push(
+      `${delta > 0 ? '+' : ''}${delta} ${row.severity} ${row.code} ${JSON.stringify(row.subjectId)}`
+    );
+  }
+  return lines.join('\n');
 }
 
 function excludeOutputReceipt(files, outPath, core) {
@@ -462,6 +538,12 @@ function parseVerifyArgs(args) {
     const arg = args[i];
     if (arg === '--json') {
       flags.json = true;
+    } else if (arg === '--baseline') {
+      if (flags.baseline !== undefined)
+        throw new Error('Duplicate flag for freshness verify: --baseline');
+      flags.baseline = readFlagValue(args, ++i, '--baseline');
+    } else if (arg === '--fail-on-new-errors') {
+      flags.failOnNewErrors = true;
     } else if (arg === '--pack') {
       if (flags.pack !== undefined) {
         throw new Error('Duplicate flag for freshness verify: --pack');
@@ -476,6 +558,8 @@ function parseVerifyArgs(args) {
       positional.push(arg);
     }
   }
+  if (flags.failOnNewErrors && !flags.baseline)
+    throw new Error('--fail-on-new-errors requires --baseline.');
   return { positional, flags };
 }
 
