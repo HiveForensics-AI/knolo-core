@@ -73,15 +73,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function ownField<T extends object, K extends keyof T>(
-  value: T,
-  key: K
-): T[K] | undefined {
-  return Object.prototype.hasOwnProperty.call(value, key)
-    ? value[key]
-    : undefined;
-}
-
 function rejectNegativeZero(value: unknown, name: string): void {
   if (typeof value === 'number' && Object.is(value, -0)) {
     throw new RangeError(`Invalid VQF event codec ${name} limit.`);
@@ -94,7 +85,7 @@ function extractLimitsOption(options: {
   if (!isPlainObject(options)) {
     throw new RangeError('Invalid VQF event codec options.');
   }
-  const limits = ownField(options, 'limits');
+  const limits = options.limits;
   if (limits === undefined) return {};
   if (!isPlainObject(limits)) {
     throw new RangeError('Invalid VQF event codec limits.');
@@ -106,22 +97,20 @@ function codecLimits(options: VqfEventCodecLimits = {}): EventLimits {
   if (!isPlainObject(options)) {
     throw new RangeError('Invalid VQF event codec limits.');
   }
-  const ownMaxEntries = ownField(options, 'maxEntries');
-  const ownMaxBytes = ownField(options, 'maxBytes');
-  rejectNegativeZero(ownMaxEntries, 'maxEntries');
-  rejectNegativeZero(ownMaxBytes, 'maxBytes');
+  const rawMaxEntries = options.maxEntries;
+  const rawMaxBytes = options.maxBytes;
+  rejectNegativeZero(rawMaxEntries, 'maxEntries');
+  rejectNegativeZero(rawMaxBytes, 'maxBytes');
   const table = tableLimits({
-    ...(ownMaxEntries !== undefined ? { maxEntries: ownMaxEntries } : {}),
-    ...(ownMaxBytes !== undefined ? { maxBytes: ownMaxBytes } : {}),
+    ...(rawMaxEntries !== undefined ? { maxEntries: rawMaxEntries } : {}),
+    ...(rawMaxBytes !== undefined ? { maxBytes: rawMaxBytes } : {}),
   });
-  const maxLogicalBytes =
-    ownField(options, 'maxLogicalBytes') ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes =
-    ownField(options, 'maxPhysicalBytes') ?? 512 * 1024 * 1024;
-  const maxEvents = ownField(options, 'maxEvents') ?? table.maxEntries;
-  const maxParents = ownField(options, 'maxParents') ?? table.maxEntries;
-  const maxDigests = ownField(options, 'maxDigests') ?? table.maxEntries;
-  const maxStrings = ownField(options, 'maxStrings') ?? table.maxEntries;
+  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
+  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
+  const maxEvents = options.maxEvents ?? table.maxEntries;
+  const maxParents = options.maxParents ?? table.maxEntries;
+  const maxDigests = options.maxDigests ?? table.maxEntries;
+  const maxStrings = options.maxStrings ?? table.maxEntries;
   rejectNegativeZero(maxLogicalBytes, 'maxLogicalBytes');
   rejectNegativeZero(maxPhysicalBytes, 'maxPhysicalBytes');
   checkBufferLimit(maxLogicalBytes);

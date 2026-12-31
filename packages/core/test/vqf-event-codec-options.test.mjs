@@ -22,7 +22,7 @@ function makeEventPayload() {
   return canonicalCbor([{ id, ...identity }]);
 }
 
-test('VQF event codec validates options/limits objects, ignores inherited limits, and rejects -0 limits', () => {
+test('VQF event codec validates options/limits objects, applies inherited limits, and rejects -0 limits', () => {
   const payload = makeEventPayload();
   const encoded = encodeVqfEventPayload(payload);
 
@@ -63,27 +63,30 @@ test('VQF event codec validates options/limits objects, ignores inherited limits
     );
   }
 
-  // Prototype-inherited limits must be ignored so normal round-trip still succeeds.
+  // A limit from a class or a shared base object must never be skipped.
   const inheritedOptions = Object.create({ limits: { maxEvents: 0 } });
-  const encodedWithInheritedOpts = encodeVqfEventPayload(
-    payload,
-    inheritedOptions
+  assert.throws(
+    () => encodeVqfEventPayload(payload, inheritedOptions),
+    RangeError
   );
-  assert.deepEqual(encodedWithInheritedOpts.bytes, encoded.bytes);
-
-  const inheritedLimits = Object.create({
-    maxEvents: 0,
-    maxEntries: 0,
-    maxLogicalBytes: 0,
-  });
-  const encodedWithInheritedLimits = encodeVqfEventPayload(payload, {
-    limits: inheritedLimits,
-  });
-  assert.deepEqual(encodedWithInheritedLimits.bytes, encoded.bytes);
-  const decoded = decodeVqfEventPayload(encoded.bytes, {
-    limits: inheritedLimits,
-  });
-  assert.deepEqual(decoded.logicalPayload, payload);
+  assert.throws(
+    () => decodeVqfEventPayload(encoded.bytes, inheritedOptions),
+    RangeError
+  );
+  for (const name of [
+    'maxEvents',
+    'maxEntries',
+    'maxBytes',
+    'maxLogicalBytes',
+    'maxPhysicalBytes',
+  ]) {
+    const limits = Object.create({ [name]: 0 });
+    assert.throws(() => encodeVqfEventPayload(payload, { limits }), RangeError);
+    assert.throws(
+      () => decodeVqfEventPayload(encoded.bytes, { limits }),
+      RangeError
+    );
+  }
 
   // Explicit own limit 0 still enforces the cap.
   assert.throws(
