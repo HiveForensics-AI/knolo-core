@@ -37,6 +37,14 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+When a search returns as many allowed hits for an image as its effective
+limit, that image's summary in `result.receipts` includes `limitReached: true`.
+For example, two results at a limit of two may be an exact fit or the start
+of a longer list. If the answer depends on finding conflicting evidence,
+raise the limit within the configured maximum or narrow the query. The flag
+is omitted below the limit. It describes the returned hits only and leaves
+the stored receipt and its replay unchanged.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
