@@ -12,6 +12,30 @@ import {
 } from '@knolo/exchange';
 import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
+/**
+ * Loads an exchange config and names the file when it cannot be read:
+ * a missing file, a directory, or a non-JSON file used to surface raw
+ * fs or JSON parse errors instead.
+ */
+function loadNamedExchangeConfig(load, file) {
+  try {
+    return load(file);
+  } catch (error) {
+    const code = error && error.code;
+    if (code === 'ENOENT') {
+      throw new Error(`EXCHANGE_CONFIG: ${file} is missing.`);
+    }
+    if (code === 'EISDIR') {
+      throw new Error(`EXCHANGE_CONFIG: ${file} is a directory, not a file.`);
+    }
+    if (error instanceof SyntaxError) {
+      throw new Error(`EXCHANGE_CONFIG: ${file} is not JSON.`);
+    }
+    throw error;
+  }
+}
+
+
 // The options each command reads, besides the global --config and --now, and
 // the positional arguments it takes. Anything else used to be ignored.
 const COMMAND_OPTIONS = Object.assign(Object.create(null), {
@@ -66,7 +90,7 @@ export async function runExchangeCli(argv) {
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
-    const relayConfig = loadRelayConfig(flags.config);
+    const relayConfig = loadNamedExchangeConfig(loadRelayConfig, flags.config);
     const server = await startExchangeRelay(relayConfig);
     console.log(server.url);
     await waitForShutdownSignal();
@@ -77,7 +101,7 @@ export async function runExchangeCli(argv) {
     throw new Error(
       'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>'
     );
-  const config = flags.config ? loadExchangeConfig(flags.config) : undefined;
+  const config = flags.config ? loadNamedExchangeConfig(loadExchangeConfig, flags.config) : undefined;
   if (command === 'serve') {
     const truncateAfter = readTruncateHook();
     const server = await startExchangeServer(config, {
