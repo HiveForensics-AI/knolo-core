@@ -13,6 +13,7 @@ import {
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
+import { checkBoxSource } from './receipt-source.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
@@ -28,7 +29,8 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
-  if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'verify' || action === 'check-source')
+    return verifyBundle(args.slice(1), options, action);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -37,11 +39,13 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt check-source <bundle.json> --pack <image | publisher/slug@version> --object <id> --source <file>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+check-source also compares a returned Box files chunk with one local file.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,14 +351,16 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
-async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+async function verifyBundle(args, options, action) {
+  const checkSource = action === 'check-source';
+  const { positional, flags } = parseFlags(args, checkSource);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
   if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt verify does not contact a registry.');
+    throw new Error(`Receipt ${action} does not contact a registry.`);
   }
+  if (checkSource && (!flags.source || !flags.object)) throw new Error(usage());
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
@@ -362,12 +368,24 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+  const bytes = await readBundleImage(bundle, flags.pack, action, {
     cwd,
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const verified = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  let report = verified;
+  if (checkSource) {
+    if (verified.type !== QUERY_VERSION)
+      throw new Error('check-source requires a query receipt.');
+    report = await checkBoxSource({
+      core,
+      bytes,
+      bundle,
+      objectId: flags.object,
+      filePath: path.resolve(cwd, flags.source),
+    });
+  }
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -709,11 +727,17 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, checkSource = false) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (checkSource && arg.startsWith('--')) {
+      if (!['--pack', '--object', '--source'].includes(arg))
+        throw new Error(`Unknown option ${arg} for check-source.`);
+      if (Object.hasOwn(flags, arg.slice(2)))
+        throw new Error(`Pass ${arg} only once.`);
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
@@ -730,7 +754,8 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (checkSource && (arg === '--object' || arg === '--source'))
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))

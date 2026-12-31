@@ -71,6 +71,44 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Check the cited lines in a working copy
+
+A receipt from Monday can still verify after a Tuesday edit changes the
+refund period. Keep Monday's image for replay. To compare one returned
+passage with today's file, set `OBJECT_ID` to the hit's `objectId` from
+`knolo_search`. Run the command from a checkout with the new CLI.
+
+```bash
+node packages/cli/bin/knolo.mjs receipt check-source refund.receipt.json \
+  --pack ./monday/files.v5 --object "$OBJECT_ID" --source ./today/refund.md
+```
+
+The command verifies the query bundle (including a caller-redacted one)
+and checks that the principal may read the selected object. It compares the
+**whole stored chunk**, even if the search excerpt ended early. It only
+accepts Box `files` chunks with matching `source` and `locator: lines N-M`
+headers. Choose one local UTF-8 file up to 256 KiB. The command never
+opens the path inside the citation or searches a directory.
+
+| JSON `status` | Exit | Meaning                                                                     |
+| ------------- | ---- | --------------------------------------------------------------------------- |
+| `at-locator`  | 0    | The recorded range still contains the passage, even if another copy exists. |
+| `moved`       | 2    | The range changed and there is one matching span.                           |
+| `ambiguous`   | 2    | The range changed and there are several matching spans.                     |
+| `absent`      | 2    | No complete line span matches.                                              |
+
+`recordedLines` and `matchedLines` use one-based, inclusive endpoints.
+A moved span excludes any surrounding blank lines. Ambiguous and absent
+results have `matchedLines: null`. Errors such as an unreadable file or
+failed replay exit 1 without a report.
+
+Like Box, the check normalizes CRLF and CR to LF and trims the outside of
+the passage. Interior whitespace matters. The JSON includes the object ID
+and state root and omits paths and text. A match says only that the chosen
+file contains the passage at those lines. It establishes neither file
+identity nor the accuracy of the text. No receipt, image or source is
+rewritten.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

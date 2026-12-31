@@ -75,13 +75,13 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
+function queryReceipt(image, receiptPolicy = policy) {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
-    policy,
+    receiptPolicy,
     'box:reader',
     'query'
   );
@@ -727,6 +727,182 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
   assert.match(result.stdout, /does not cover an answer sentence/);
+  assert.match(result.stdout, /check-source .*--object .*--source/);
+});
+
+async function sourceFixture(
+  t,
+  {
+    scope = 'files',
+    locator = 'lines 3-6',
+    body = '# Billing\n\n  14 days 退款',
+    headerLocator = locator,
+    read = true,
+    evidence = false,
+    redact = false,
+  } = {}
+) {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const rules = read ? policy : { ...policy, rules: [policy.rules[0]] };
+  const source = 'notes/original.md';
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    policy: rules,
+    objects: [
+      {
+        kind: 'chunk',
+        meta: { path: source, locator, scope },
+        bytes: Buffer.from(
+          `source: ${source}\nlocator: ${headerLocator}\n\n${body}`
+        ),
+      },
+    ],
+  });
+  const receipt = evidence
+    ? evidenceReceipt(image)
+    : queryReceipt(image, rules);
+  const objectId = image.objects[0].id;
+  await mkdir(path.join(cwd, 'audit'));
+  await writeFile(
+    path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+    JSON.stringify(receipt)
+  );
+  await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(rules));
+  await writeFile(path.join(cwd, 'files.v5'), image.bytes);
+  const run = (args) =>
+    runReceiptCli(args, { cwd, core, homeDir: home, print: () => {} });
+  await run([
+    'export',
+    receipt.receiptId,
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+    '--principal',
+    'box:reader',
+    '--out',
+    'bundle.json',
+    ...(redact ? ['--redact'] : []),
+  ]);
+  const input = ['bundle.json', '--pack', 'files.v5'];
+  const args = [
+    'check-source',
+    ...input,
+    '--object',
+    objectId,
+    '--source',
+    'local copy.md',
+  ];
+  const write = (content) =>
+    writeFile(path.join(cwd, 'local copy.md'), content);
+  return { cwd, run, write, input, args, objectId, body, image };
+}
+
+test('check-source keeps receipt replay independent of local Box line drift', async (t) => {
+  const { cwd, write, input, args, objectId, body, image, run } =
+    await sourceFixture(t, { redact: true });
+  const original = `intro\nother text\n${body}\n`;
+  const saved = await readFile(path.join(cwd, 'bundle.json'));
+  // queryReceipt returns only seven bytes, entirely inside the source header.
+  // A change after that excerpt must still be detected with read permission.
+  for (const [status, file, matchedLines] of [
+    ['at-locator', original.replaceAll('\n', '\r\n'), { start: 3, end: 6 }],
+    ['at-locator', `new\nintro\n\n${body}`, { start: 3, end: 6 }],
+    ['moved', 'new\r' + original, { start: 4, end: 6 }],
+    ['ambiguous', body + '\n\n' + body, null],
+    ['absent', original.replace('14 days', '7 days'), null],
+    ['absent', original.replace('  14', '14'), null],
+    ['absent', 'prefix ' + body + ' suffix', null],
+  ]) {
+    await write(file);
+    const result = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.equal(
+      result.status,
+      status === 'at-locator' ? 0 : 2,
+      result.stderr || result.stdout
+    );
+    assert.equal(result.stderr, '');
+    assert.deepEqual(JSON.parse(result.stdout), {
+      objectId,
+      stateRoot: image.stateRoot,
+      status,
+      recordedLines: { start: 3, end: 6 },
+      matchedLines,
+    });
+    assert.equal((await run(['verify', ...input])).ok, true);
+  }
+  assert.deepEqual(await readFile(path.join(cwd, 'bundle.json')), saved);
+});
+
+test('check-source counts overlapping whole-line matches and prefers a still valid range', async (t) => {
+  const { args, run, write } = await sourceFixture(t, {
+    locator: 'lines 4-5',
+    body: 'billing\nbilling',
+  });
+  await write('billing\nbilling\nbilling');
+  assert.equal((await run(args)).status, 'ambiguous');
+  await write('billing\nbilling\nbilling\n  billing\nbilling\t');
+  assert.equal((await run(args)).status, 'at-locator');
+  await write('billing\n  billing\nbilling\t');
+  assert.deepEqual((await run(args)).matchedLines, { start: 2, end: 3 });
+});
+
+test('check-source verifies the receipt and permissions before touching the chosen file', async (t) => {
+  for (const [options, reason] of [
+    [{ read: false }, /cannot read this object/],
+    [{ evidence: true }, /requires a query receipt/],
+    [{ scope: 'memory' }, /Box files chunk/],
+    [{ locator: 'turn 2' }, /Box files chunk/],
+    [{ locator: 'lines 6-3' }, /Box files chunk/],
+    [{ locator: 'lines 2-3' }, /Box files chunk/],
+    [{ headerLocator: 'lines 1-4' }, /Box files chunk/],
+  ]) {
+    const { run, args } = await sourceFixture(t, options);
+    await assert.rejects(run(args), reason);
+  }
+  const { cwd, run, args, objectId } = await sourceFixture(t);
+  await assert.rejects(
+    run(args.map((arg) => (arg === objectId ? 'other' : arg))),
+    /returned by this query/
+  );
+  const bundleFile = path.join(cwd, 'bundle.json');
+  const bundle = JSON.parse(await readFile(bundleFile, 'utf8'));
+  bundle.receipt.query = 'different';
+  await writeFile(bundleFile, JSON.stringify(bundle));
+  const failed = spawnSync(process.execPath, [cliPath, 'receipt', ...args], {
+    cwd,
+    encoding: 'utf8',
+  });
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout, '');
+  assert.match(failed.stderr, /record digest mismatch/);
+});
+
+test('check-source reads one explicit, bounded UTF-8 file and rejects stray options', async (t) => {
+  const { args, input, run, write } = await sourceFixture(t, {
+    locator: 'lines 1-1',
+    body: 'billing',
+  });
+  await assert.rejects(run([...args, '--out', 'unused']), /Unknown option/);
+  await assert.rejects(run([...args, '--source', 'second']), /only once/);
+  await assert.rejects(run(args.slice(0, -2)), /Usage:/);
+  await assert.rejects(
+    run(['verify', ...input, '--source', 'other']),
+    /Unknown option/
+  );
+  await write(Buffer.from([0xff]));
+  await assert.rejects(run(args), /valid UTF-8/);
+  await write(Buffer.alloc(256 * 1024 + 1));
+  await assert.rejects(run(args), /256 KiB/);
+  await write('billing'.padEnd(256 * 1024));
+  assert.equal((await run(args)).status, 'at-locator');
+  await write('prebilling\nbilling extra');
+  assert.equal((await run(args)).status, 'absent');
 });
 
 async function exportQuery(cwd, home, { packRef = true } = {}) {
