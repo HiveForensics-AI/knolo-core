@@ -215,6 +215,7 @@ export type KnoloVerification = {
   imageId: string;
   byteSha256: string;
   stateRoot: string;
+  policyRoot?: string;
   commitDigest: string;
   valid: true;
   builtAt?: string;
@@ -640,6 +641,7 @@ export class KnoloOpenClawService {
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
         stateRoot: checked.image.stateRoot,
+        policyRoot: checked.image.commit.policyRoot,
         commitDigest: checked.image.commitDigest,
         valid: true,
         ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
