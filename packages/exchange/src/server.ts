@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import {
+  KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
   createKnowledgeExchangeReceiptV1,
   decodeKnowledgeExchangeDecisionV1,
   decodeKnowledgeExchangeOfferV1,
@@ -243,7 +244,11 @@ async function sendBlob(
       'V5 exchange decision is required.',
       'unauthenticated'
     );
-  if (!/^[A-Za-z0-9_-]+$/.test(header) || header.length % 4 === 1) {
+  if (
+    header.length > Math.ceil((KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 * 4) / 3) ||
+    !/^[A-Za-z0-9_-]+$/.test(header) ||
+    header.length % 4 === 1
+  ) {
     throw new HttpFailure(
       400,
       'V5 exchange decision header is malformed.',

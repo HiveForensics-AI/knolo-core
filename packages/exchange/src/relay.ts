@@ -51,22 +51,26 @@ export function loadRelayConfig(configPath: string): RelayConfig {
   }
   const record = raw as Record<string, unknown>;
   const base = path.dirname(absolute);
-  const tls = asRecord(record.tls, 'tls');
-  const senders = asStringArray(record.senders, 'senders');
+  const tls = asRecord(ownField(record, 'tls'), 'tls');
+  const senders = asStringArray(ownField(record, 'senders'), 'senders');
   if (senders.length === 0 || senders.some((sender) => !KEY_ID.test(sender))) {
     throw new Error('V5 exchange relay senders must list offer key ids.');
   }
-  const listen = parseListen(asString(record.listen, 'listen'));
+  const listen = parseListen(asString(ownField(record, 'listen'), 'listen'));
   return {
     configPath: absolute,
     listen,
     tls: {
-      certPath: path.resolve(base, asString(tls.cert, 'tls.cert')),
-      keyPath: path.resolve(base, asString(tls.key, 'tls.key')),
+      certPath: path.resolve(base, asString(ownField(tls, 'cert'), 'tls.cert')),
+      keyPath: path.resolve(base, asString(ownField(tls, 'key'), 'tls.key')),
     },
-    storePath: path.resolve(base, asString(record.store, 'store')),
-    maxBytes: asNonNegative(record.maxBytes, 'maxBytes', 1),
-    retentionMs: asNonNegative(record.retentionMs, 'retentionMs', 0),
+    storePath: path.resolve(base, asString(ownField(record, 'store'), 'store')),
+    maxBytes: asNonNegative(ownField(record, 'maxBytes'), 'maxBytes', 1),
+    retentionMs: asNonNegative(
+      ownField(record, 'retentionMs'),
+      'retentionMs',
+      0
+    ),
     senders,
   };
 }
@@ -327,6 +331,10 @@ async function storeDecision(
   sendJson(response, 200, { decisionId: decision.decisionId });
 }
 
+const MAX_DECISION_HEADER_CHARS = Math.ceil(
+  (KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 * 4) / 3
+);
+
 async function sendBlob(
   config: RelayConfig,
   now: number,
@@ -342,10 +350,29 @@ async function sendBlob(
       'unauthenticated'
     );
   }
+  if (
+    header.length > MAX_DECISION_HEADER_CHARS ||
+    !/^[A-Za-z0-9_-]+$/.test(header) ||
+    header.length % 4 === 1
+  ) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision is malformed.',
+      'malformed'
+    );
+  }
+  const decisionBytes = Buffer.from(header, 'base64url');
+  if (decisionBytes.toString('base64url') !== header) {
+    throw new RelayFailure(
+      400,
+      'V5 exchange decision is malformed.',
+      'malformed'
+    );
+  }
   let decision;
   try {
     decision = decodeKnowledgeExchangeDecisionV1(
-      new Uint8Array(Buffer.from(header, 'base64url'))
+      new Uint8Array(decisionBytes)
     );
   } catch (error) {
     throw new RelayFailure(
@@ -515,23 +542,54 @@ function readBody(
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    request.on('data', (chunk: Buffer) => {
-      size += chunk.length;
+    let settled = false;
+    const finish = (error?: Error, body?: Uint8Array) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(body ?? new Uint8Array());
+    };
+    request.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      size += buf.length;
       if (size > limit) {
-        reject(
+        request.pause();
+        finish(
           new RelayFailure(
             413,
             'V5 exchange body exceeds the size limit.',
             'oversized'
           )
         );
-        request.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
-    request.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    request.on('error', reject);
+    request.on('end', () =>
+      finish(undefined, new Uint8Array(Buffer.concat(chunks)))
+    );
+    request.on('aborted', () =>
+      finish(
+        new RelayFailure(
+          400,
+          'V5 exchange request stream was aborted.',
+          'malformed'
+        )
+      )
+    );
+    request.on('close', () => {
+      if (!request.complete) {
+        finish(
+          new RelayFailure(
+            400,
+            'V5 exchange request stream closed unexpectedly.',
+            'malformed'
+          )
+        );
+      }
+    });
+    request.on('error', (error: Error) => finish(error));
   });
 }
 
@@ -539,17 +597,28 @@ function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+    throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
   if (header === undefined) return { start: 0, end: size - 1 };
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(value ?? '');
+  if (Array.isArray(header)) {
+    if (header.length !== 1) {
+      throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    header = header[0];
+  }
+  if (typeof header !== 'string') {
+    throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header);
   if (!match) {
     throw new RelayFailure(416, 'V5 exchange range is malformed.', 'range');
   }
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : size - 1;
   if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
     start < 0 ||
     end < start ||
     end >= size
@@ -641,6 +710,12 @@ function parseListen(value: string): { host: string; port: number } {
   return { host: match[1], port };
 }
 
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`V5 exchange relay ${label} must be an object.`);
@@ -649,7 +724,7 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
 }
 
 function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value) {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
     throw new Error(`V5 exchange relay ${label} must be a string.`);
   }
   return value;
