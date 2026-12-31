@@ -627,6 +627,26 @@ test('an oversized first hit cannot hide a later overload or its receipt', async
   }
 });
 
+test('a crowded overload query matches the scanner spelling of a symbol', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function _read(x: string): number;',
+    '// ' + '測'.repeat(2950),
+    'export function _read(x: string | Uint8Array) { return x.length; }',
+  ].join('\n');
+  const caller =
+    'function log() { /* ' + '_read '.repeat(20) + '\\'.repeat(4000) + ' */ }';
+  await writeFile(path.join(dir, 'src.ts'), caller + '\n' + api);
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({ root: dir, query: '_read' });
+  assert.equal(result.truncated, true);
+  assert.equal(result.chunks.find((c) => c.name === 'read').text, api);
+  assert.equal(result.chunks.find((c) => c.name === 'log').text, '');
+  assert.equal(result.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  assert.equal('symbol' in result, false);
+});
+
 test('a type-only overload query keeps a callable implementation visible', async () => {
   const dir = await mkdirTemp();
   const signatures = Array.from(
@@ -674,8 +694,9 @@ test('a type-only overload query keeps a callable implementation visible', async
     query: 'PulseEmitter',
   });
   assert.equal(crowded.ok, true);
-  assert.equal(crowded.chunks[0].name, 'overloadHelp');
-  assert.equal(crowded.chunks[0].text, '');
+  const firstFunction = crowded.chunks.find((c) => c.kind === 'function');
+  assert.equal(firstFunction.name, 'overloadHelp');
+  assert.equal(firstFunction.text, '');
   const hit = crowded.chunks.find((c) => c.id === get('function').id);
   assert.equal(hit.text, implementation);
   assert.equal(crowded.receipt.verified, true);

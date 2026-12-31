@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import { sanitizeName, type CodeKind } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -171,15 +171,11 @@ export async function codeImageQuery(
     const chunks = queried.hits.map((hit) =>
       chunkFromBlock(loaded.pack, hit.blockId)
     );
-    const result = finish(
-      'code_image_query',
-      chunks,
-      {
-        packDigest: loaded.pin.packDigest,
-        receipt: queried.receipt,
-      },
-      input.query.trim()
-    );
+    const result = finish('code_image_query', chunks, {
+      packDigest: loaded.pin.packDigest,
+      receipt: queried.receipt,
+      symbol: input.query.trim(),
+    });
     cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
@@ -288,11 +284,14 @@ export function failure(error: unknown): CodeToolFailure {
 function finish(
   tool: string,
   chunks: CodeToolChunk[],
-  extra: {
+  {
+    symbol,
+    ...extra
+  }: {
     packDigest: string;
     receipt: BlockReceipt | Record<string, unknown>;
-  },
-  symbol?: string
+    symbol?: string;
+  }
 ): CodeToolResult {
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
@@ -318,7 +317,12 @@ function finish(
     if (fits()) {
       const callable = (c: CodeToolChunk) =>
         c.kind === 'function' || c.kind === 'method';
-      const exact = (c: CodeToolChunk) => c.name === symbol && callable(c);
+      // Image headings store _read as read. Normalize a single identifier
+      // the same way, without turning a phrase into a synthetic name.
+      const name = /^#?[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(symbol)
+        ? sanitizeName(symbol)
+        : symbol;
+      const exact = (c: CodeToolChunk) => c.name === name && callable(c);
       const order = chunks
         .map((_, i) => i)
         .sort((a, b) => Number(exact(chunks[b])) - Number(exact(chunks[a])));

@@ -670,7 +670,7 @@ function scriptKind(filePath: string): ts.ScriptKind {
   return ts.ScriptKind.JS;
 }
 
-function sanitizeName(name: string): string {
+export function sanitizeName(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9_$]/gu, '_').replace(/^_+/u, '');
   const token = cleaned.slice(0, 64);
   if (!token) return 'anon';
