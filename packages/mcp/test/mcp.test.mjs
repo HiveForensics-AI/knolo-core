@@ -48,11 +48,12 @@ http.get = rejectNetwork;
 https.request = rejectNetwork;
 https.get = rejectNetwork;
 
-const [{ Client }, { InMemoryTransport }, mcp] = await Promise.all([
-  import('@modelcontextprotocol/client'),
-  import('@modelcontextprotocol/server'),
-  import('../dist/index.js'),
-]);
+const [{ Client, fromJsonSchema }, { InMemoryTransport }, mcp] =
+  await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+    import('../dist/index.js'),
+  ]);
 
 const { createKnoloMcp, openKnoloMcp } = mcp;
 const binPath = fileURLToPath(new URL('../bin/knolo-mcp.mjs', import.meta.url));
@@ -275,6 +276,64 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
     ]);
   } finally {
     await client.close();
+  }
+});
+
+test('knolo_search advertises hit and receipt schemas for partial and empty mounts', async () => {
+  const { config, root } = await fixture();
+  const shipping = imageWith(['Standard shipping takes three days.']);
+  config.mounts.unshift(
+    await writeImageMount(root, 'shipping', shipping, allowPolicy())
+  );
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const search = tools.find((tool) => tool.name === 'knolo_search');
+    const found = await call(client, 'knolo_search', {
+      query: 'refunds xylophone',
+    });
+    const empty = await call(client, 'knolo_search', { query: 'xylophone' });
+    assert.notEqual(found.isError, true, textOf(found));
+    assert.notEqual(empty.isError, true, textOf(empty));
+    const { hits, receipts } = found.structuredContent;
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].imageId, 'support-policy');
+    assert.equal(hits[0].match, 'partial');
+    assert.equal(receipts.length, 2);
+    const support = receipts.find((row) => row.imageId === 'support-policy');
+    const noHits = receipts.find((row) => row.imageId === 'shipping');
+    assert.equal(support.match, 'partial');
+    assert.equal(noHits.match, 'none');
+    assert.equal(hits[0].receiptId, support.receiptId);
+    assert.notEqual(noHits.receiptId, support.receiptId);
+    assert.deepEqual(empty.structuredContent.hits, []);
+    assert.deepEqual(
+      empty.structuredContent.receipts.map((row) => row.match),
+      ['none', 'none']
+    );
+
+    assert.ok(
+      search.outputSchema,
+      'tools/list must describe knolo_search results'
+    );
+    const validator = fromJsonSchema(search.outputSchema)['~standard'];
+    for (const result of [found, empty]) {
+      assert.deepEqual(JSON.parse(textOf(result)), result.structuredContent);
+      const checked = await validator.validate(result.structuredContent);
+      assert.deepEqual(checked.value, result.structuredContent);
+    }
+    const unpinned = structuredClone(found.structuredContent);
+    delete unpinned.hits[0].stateRoot;
+    assert.ok((await validator.validate(unpinned)).issues?.length);
+    const invalidOffset = structuredClone(found.structuredContent);
+    invalidOffset.hits[0].start = -1;
+    assert.ok((await validator.validate(invalidOffset)).issues?.length);
+    const malformed = structuredClone(empty.structuredContent);
+    malformed.receipts[0].receiptId = 42;
+    assert.ok((await validator.validate(malformed)).issues?.length);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
