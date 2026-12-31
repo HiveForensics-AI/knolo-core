@@ -34,22 +34,28 @@ servers. A stand-in for the provider checks that neither generation method
 is called. No model key is needed. The script reads the bundled Glama
 image, builds the draft in a temporary directory and checks each search
 against the audit record for its edition. It also exercises a partial match,
-two matching lines, a clipped line, an empty search and an unavailable
-audit directory.
+two matching lines, an unterminated final line, an empty search and an
+unavailable audit directory.
 
 ## Use your own two editions
 
-Import [`install`](quote_line.py) from this example. Pass two absolute paths
+From `examples/chatlas`, import [`install`](quote_line.py). Pass two absolute paths
 to static, single-mount [Knolo MCP configs](../../packages/mcp/README.md).
 Pin each image with `sha256` and `stateRoot`, use separate audit directories
 and allow at least two hits so a second hit can be detected. The caller
-owns the lifetime of a fresh, tool-free `Chat`.
+owns the lifetime of a fresh, tool-free `Chat`. To try the tool without a
+model, replace the two paths below and run the snippet as written.
 
 ```python
 from pathlib import Path
+from unittest.mock import create_autospec
+
+from chatlas import Chat, Provider
+from chatlas.types import Model
 from quote_line import install
 
-with chat:
+provider = create_autospec(Provider, instance=True)
+with Chat(provider=provider, model=Model(name="offline")) as chat:
     install(
         chat,
         published=Path("/handbook/published/knolo-mcp.json"),
@@ -76,8 +82,9 @@ reads the narrower range back with `knolo_get` and checks the text.
 Use one rule per line, terminated with LF or CRLF. Each input phrase accepts
 up to 128 ASCII letters, digits and single spaces between words. The tool
 requires a single full-match hit and exactly one complete line in the
-returned prefix containing both phrases as whole words. A missing final
-newline may mean the excerpt was cut short. The tool leaves that line out.
+returned prefix containing both phrases as whole words. For example,
+`14 days` cannot match part of `114 days`. A missing final newline may
+mean the excerpt was cut short. The tool leaves that line out.
 
 `declined` means the returned evidence did not select a unique line.
 `invalid` means the edition or phrase failed input checks. On `error`,

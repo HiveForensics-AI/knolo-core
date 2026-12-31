@@ -8,7 +8,7 @@ from unittest.mock import create_autospec
 
 from chatlas import Chat, Provider
 from chatlas.types import Model
-from quote_line import install
+from quote_line import _contains, install
 
 HERE = Path(__file__).resolve().parent
 GLAMA = HERE.parent / "glama"
@@ -36,6 +36,10 @@ def config(folder, image, pins):
 
 
 def run(chat, root):
+    assert not _contains("Cafe\u0301te\u0301ria refunds", "cafe")
+    assert not _contains("Re\u0301activation fees", "activation fees")
+    assert _contains("Cafe\u0301 or Cafe", "cafe")
+
     draft = root / "draft.v5"
     pins = subprocess.check_output(["node", HERE / "draft.mjs", POLICY, draft])
     configs = {

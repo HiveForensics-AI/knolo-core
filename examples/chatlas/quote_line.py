@@ -3,6 +3,7 @@
 import json
 import re
 import shutil
+import unicodedata
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,19 @@ from chatlas import Chat, ContentToolResult, Tool
 SERVER = Path(__file__).resolve().parents[2] / "packages/mcp/bin/knolo-mcp.mjs"
 TOOLS = ("knolo_verify", "knolo_search", "knolo_get")
 LINK = ("imageId", "stateRoot", "planRoot", "resultRoot", "receiptId", "match")
+
+
+def _contains(line, phrase):
+    # Python's \b treats Unicode marks as separators. Check even overlapping matches.
+    for match in re.finditer(rf"(?=\b(?ai:{phrase})\b)", line):
+        start = match.start()
+        end = start + len(phrase)
+        if start and unicodedata.category(line[start - 1]).startswith("M"):
+            continue
+        if end < len(line) and unicodedata.category(line[end]).startswith("M"):
+            continue
+        return True
+    return False
 
 
 def _lines(hit, phrases):
@@ -28,7 +42,7 @@ def _lines(hit, phrases):
         body = raw.removesuffix(b"\r")
         line = body.decode("utf-8")
         if line.splitlines() == [line] and all(
-            re.search(rf"\b(?ai:{phrase})\b", line) for phrase in phrases
+            _contains(line, phrase) for phrase in phrases
         ):
             yield start, start + len(body), line
         start += len(raw) + 1
