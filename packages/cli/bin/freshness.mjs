@@ -205,6 +205,13 @@ async function collectConfigSources(cwd) {
     throw new Error(`${CONFIG_FILE} must define a non-empty sources array.`);
   }
   const files = [];
+  const seen = new Set();
+  const addFile = (filePath) => {
+    const key = path.resolve(filePath);
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(key);
+  };
   for (const source of config.sources) {
     if (!source || typeof source.path !== 'string') {
       throw new Error(`Invalid source entry in ${CONFIG_FILE}.`);
@@ -219,10 +226,12 @@ async function collectConfigSources(cwd) {
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
       if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
-        files.push(resolved);
+        addFile(resolved);
       }
     } else if (stats.isDirectory()) {
-      files.push(...(await walkSourceDir(resolved)));
+      for (const file of await walkSourceDir(resolved)) {
+        addFile(file);
+      }
     }
   }
   return files;

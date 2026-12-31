@@ -418,3 +418,92 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
 });
+
+test('configured source scans deduplicate overlapping directory and file sources without duplicating entries or findings', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-dedupe-');
+  const docsDir = path.join(cwd, 'docs');
+  const nestedDir = path.join(docsDir, 'policies');
+  mkdirSync(nestedDir, { recursive: true });
+
+  writeFileSync(
+    path.join(docsDir, 'pricing.md'),
+    [
+      '---',
+      'review_by: 2027-06-01',
+      'owner: pricing-ops',
+      'source: docs/pricing.md',
+      '---',
+      '# Pricing',
+      'Standard plan is $20/mo.',
+    ].join('\n')
+  );
+  writeFileSync(
+    path.join(nestedDir, 'refunds.md'),
+    [
+      '---',
+      'review_by: 2026-01-01',
+      'owner: support-ops',
+      'source: docs/policies/refunds.md',
+      '---',
+      '# Refunds',
+      'Refunds within 14 days.',
+    ].join('\n')
+  );
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [
+        { name: 'all-docs', path: './docs' },
+        { name: 'policies-dir', path: './docs/policies' },
+        { name: 'refunds-file', path: './docs/policies/refunds.md' },
+        { name: 'pricing-dup', path: 'docs/../docs/pricing.md' },
+      ],
+      output: { path: './out.knolo' },
+    })
+  );
+
+  const outFile = path.join(docsDir, 'freshness-receipt.json');
+  const first = runCli(
+    [
+      'freshness',
+      '--as-of',
+      '2026-12-28',
+      '--out',
+      './docs/freshness-receipt.json',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(first.status, 1);
+  const receipt = JSON.parse(first.stdout);
+  assert.equal(receipt.summary.checked, 2);
+  assert.equal(receipt.summary.fresh, 1);
+  assert.equal(receipt.summary.expired, 1);
+  assert.equal(receipt.summary.errors, 1);
+  assert.deepEqual(
+    receipt.entries.map((e) => e.subjectId),
+    ['docs/policies/refunds.md', 'docs/pricing.md']
+  );
+  assert.equal(receipt.findings.length, 1);
+
+  const verified = runCli(['freshness', 'verify', outFile, '--json'], cwd);
+  assert.equal(verified.status, 0);
+
+  // Repeat run with prior receipt inside overlapping folder produces identical digest
+  const second = runCli(
+    [
+      'freshness',
+      '--as-of',
+      '2026-12-28',
+      '--out',
+      './docs/freshness-receipt.json',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(second.status, 1);
+  const repeatReceipt = JSON.parse(second.stdout);
+  assert.equal(repeatReceipt.summary.checked, 2);
+  assert.equal(repeatReceipt.receiptDigest, receipt.receiptDigest);
+});
