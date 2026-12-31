@@ -1,0 +1,344 @@
+{
+  "androidsupportwindowcase0": {
+    "record": {
+      "id": "androidsupportwindowcase0",
+      "revision": "r1",
+      "scenario": "Leap-day launch, inclusive final day",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Cloud",
+      "launch": "2024-02-29",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "match"
+  },
+  "androidsupportwindowcase1": {
+    "record": {
+      "id": "androidsupportwindowcase1",
+      "revision": "r1",
+      "scenario": "One day past launch anniversary",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Cloud",
+      "launch": "2024-02-27",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "reject"
+  },
+  "androidsupportwindowcase2": {
+    "record": {
+      "id": "androidsupportwindowcase2",
+      "revision": "r1",
+      "scenario": "Same launch, longer security window",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Cloud",
+      "launch": "2024-02-27",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "security",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "match"
+  },
+  "androidsupportwindowcase3": {
+    "record": {
+      "id": "androidsupportwindowcase3",
+      "revision": "r1",
+      "scenario": "Different carrier, shorter term",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Wave",
+      "launch": "2024-02-29",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "reject"
+  },
+  "androidsupportwindowcase4": {
+    "record": {
+      "id": "androidsupportwindowcase4",
+      "revision": "r1",
+      "scenario": "Purchase-based regional guarantee",
+      "model": "Fable-8",
+      "region": "South",
+      "carrier": "Cloud",
+      "launch": "2022-01-02",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "match"
+  },
+  "androidsupportwindowcase5": {
+    "record": {
+      "id": "androidsupportwindowcase5",
+      "revision": "r1",
+      "scenario": "Recent purchase does not reset launch term",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Cloud",
+      "launch": "2022-01-02",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "reject"
+  },
+  "androidsupportwindowcase6": {
+    "record": {
+      "id": "androidsupportwindowcase6",
+      "revision": "r1",
+      "scenario": "Unlisted carrier",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Fog",
+      "launch": "2024-02-29",
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "hold"
+  },
+  "androidsupportwindowcase7": {
+    "record": {
+      "id": "androidsupportwindowcase7",
+      "revision": "r1",
+      "scenario": "Missing launch date",
+      "model": "Fable-8",
+      "region": "North",
+      "carrier": "Cloud",
+      "launch": null,
+      "purchase": "2025-04-05",
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "hold"
+  },
+  "androidsupportwindowcase8": {
+    "record": {
+      "id": "androidsupportwindowcase8",
+      "revision": "r1",
+      "scenario": "Missing purchase date for South",
+      "model": "Fable-8",
+      "region": "South",
+      "carrier": "Cloud",
+      "launch": "2024-02-29",
+      "purchase": null,
+      "asOf": "2027-02-28",
+      "track": "os",
+      "policies": [
+        {
+          "region": "North",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 5,
+          "start": "launch"
+        },
+        {
+          "region": "North",
+          "carrier": "Wave",
+          "os": 2,
+          "security": 3,
+          "start": "launch"
+        },
+        {
+          "region": "South",
+          "carrier": "Cloud",
+          "os": 3,
+          "security": 3,
+          "start": "purchase"
+        }
+      ]
+    },
+    "expected": "hold"
+  }
+}
