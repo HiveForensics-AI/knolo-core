@@ -418,3 +418,37 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
 });
+
+test('a failing freshness gate finishes writing a large piped JSON receipt', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-pipe-');
+  const claims = Array.from({ length: 1024 }, (_, i) => ({
+    id: `branch-${i}`,
+  }));
+  writeFileSync(
+    path.join(cwd, 'hours.json'),
+    JSON.stringify({
+      owner: 'ops',
+      source: 'hours.json',
+      review_by: '2026-12-01',
+      claims,
+    })
+  );
+
+  const result = runCli(
+    [
+      'freshness',
+      'hours.json',
+      '--as-of',
+      '2026-12-20',
+      '--json',
+      '--out',
+      'receipt.json',
+    ],
+    cwd
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const written = readFileSync(path.join(cwd, 'receipt.json'), 'utf8');
+  assert.equal(JSON.parse(written).summary.expired, claims.length);
+  assert.equal(result.stdout.length, written.length);
+  assert.equal(result.stdout, written);
+});

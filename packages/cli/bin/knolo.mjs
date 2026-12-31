@@ -2212,7 +2212,8 @@ async function main() {
         const core = await loadCore();
         const { runFreshnessCli } = await import('./freshness.mjs');
         const result = await runFreshnessCli(commandArgs, { core });
-        if (result?.exitCode) process.exit(result.exitCode);
+        // Let a piped receipt drain even when the freshness gate fails.
+        if (result?.exitCode) process.exitCode = result.exitCode;
         return;
       }
       if (command === 'login') return await runHubLogin(commandArgs);
