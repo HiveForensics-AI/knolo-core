@@ -115,28 +115,49 @@ async def main() -> None:
         receipts = body.get("receipts")
         if not isinstance(hits, list) or len(hits) != 1:
             raise SystemExit(f"hits {hits!r}")
-        excerpt = hits[0].get("excerpt", "")
-        object_id = hits[0].get("objectId")
+        hit = hits[0]
+        excerpt = hit.get("excerpt", "")
+        object_id = hit.get("objectId")
         if "Annual enterprise refunds" not in str(excerpt):
             raise SystemExit(f"excerpt {excerpt!r}")
         if not isinstance(object_id, str) or not object_id:
             raise SystemExit(f"objectId {object_id!r}")
-        if not isinstance(receipts, list) or not receipts:
-            raise SystemExit("missing receipt")
-        receipt_id = receipts[0].get("receiptId")
+        # Even an image with no hits gets a receipt, in mount order.
+        image_id = hit.get("imageId")
+        receipt_id = hit.get("receiptId")
+        if not isinstance(image_id, str) or not image_id:
+            raise SystemExit("missing imageId")
         if not isinstance(receipt_id, str) or not receipt_id:
             raise SystemExit("missing receiptId")
+        if not isinstance(receipts, list) or not any(
+            row.get("imageId") == image_id and row.get("receiptId") == receipt_id
+            for row in receipts
+        ):
+            raise SystemExit("missing receipt for refunds hit")
         config = json.loads(config_path.read_text(encoding="utf-8"))
         receipt_path = Path(config["auditDir"]) / f"{receipt_id}.json"
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         if receipt.get("version") != "openclaw-knolo-query-v1":
             raise SystemExit(f"receipt version {receipt.get('version')!r}")
-        verified = tool_body(await tool.call_tool("knolo_verify"))
+        span = {key: hit[key] for key in ("objectId", "start", "end")}
+        if (
+            receipt.get("imageId") != image_id
+            or receipt.get("receiptId") != receipt_id
+            or receipt.get("stateRoot") != hit["stateRoot"]
+            or span not in receipt.get("returned", [])
+        ):
+            raise SystemExit("audit receipt does not cover refunds hit")
+        verified = tool_body(await tool.call_tool("knolo_verify", imageId=image_id))
         results = verified.get("results")
-        if not isinstance(results, list) or not results:
-            raise SystemExit(f"verify {verified!r}")
-        if results[0].get("valid") is not True:
-            raise SystemExit(f"verify {results[0]!r}")
+        if not isinstance(results, list) or len(results) != 1:
+            raise SystemExit("expected one image verification")
+        (result,) = results
+        if (
+            result.get("imageId") != image_id
+            or result.get("stateRoot") != hit["stateRoot"]
+            or result.get("valid") is not True
+        ):
+            raise SystemExit("could not verify refunds image")
         await assert_audit_unavailable(config_path)
         assert_bad_pin_exits(config_path)
         json.dump(

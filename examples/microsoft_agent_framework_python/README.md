@@ -29,6 +29,14 @@ npx -y @knolo/mcp@0.2.7 --config "$KNOLO_MCP_CONFIG"
 
 The smoke lists `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`, then searches for `enterprise refunds`. It expects the refunds excerpt, an object id, and a receipt file in `auditDir`. It then runs `knolo_verify`. It also points the server at an unwritable audit directory and checks that `knolo_search` returns `AUDIT_UNAVAILABLE`. A config whose image SHA-256 does not match the file makes `knolo-mcp` exit with `IMAGE_INVALID` before it prints `serving stdio`.
 
+Each searched image gets a receipt, even when it has no hits. The smoke follows the refunds hit's `receiptId` to the audit record, checks that it lists the object and calls `knolo_verify` for that hit's `imageId`.
+
+With the same dependencies and local build, run the regression from the repository root. It tries both mount orders, checks that the Windows guide has zero hits and follows the printed receipt back to the support policy.
+
+```bash
+python examples/microsoft_agent_framework_python/test_smoke.py
+```
+
 ## Run the agent
 
 Pass the host's chat client to `build_agent`. This repository does not call a model.
