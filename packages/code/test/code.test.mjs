@@ -647,6 +647,87 @@ test('a crowded overload query matches the scanner spelling of a symbol', async 
   assert.equal('symbol' in result, false);
 });
 
+test('overload queries distinguish declarations with the same image name', async () => {
+  const dir = await mkdirTemp();
+  const gap = '測'.repeat(2700);
+  // Both implementations mention both names. Only one fits in the response.
+  const overload = (name, other) =>
+    [
+      `export function ${name}(x: string): number;`,
+      '// ' + gap,
+      `export function ${name}(x: string) { return x ? ${other}("") : 0; }`,
+    ].join('\n');
+  const plain = overload('read', '_read');
+  const prefixed = overload('_read', 'read');
+  await writeFile(path.join(dir, 'src.ts'), plain + '\n' + prefixed);
+  await code.buildCodeImage(dir);
+  for (const [query, expected] of [
+    ['read', plain],
+    ['_read', prefixed],
+  ]) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query,
+      type: 'function',
+    });
+    assert.equal(result.truncated, true);
+    assert.deepEqual(
+      result.chunks.map((c) => c.name),
+      ['read', 'read']
+    );
+    assert.deepEqual(
+      result.chunks.map((c) => c.text).filter(Boolean),
+      [expected],
+      query
+    );
+    assert.equal(result.receipt.verified, true);
+    assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  }
+});
+
+test('ambiguous headings use the pinned declaration, even after a file edit', async () => {
+  const dir = await mkdirTemp();
+  const a = '甲'.repeat(2700);
+  const b = '乙'.repeat(2700);
+  const cases = [
+    [
+      'methods.ts',
+      '#read',
+      `class C { read() { return "${a}"; }\n#read() { return "${b}"; } }`,
+    ],
+    [
+      'exports.ts',
+      '_read',
+      `export const read = () => "${a}",\n_read = () => "${b}";`,
+    ],
+    [
+      'defs.py',
+      '_read',
+      `def read():\n    return "${a}"\n@trace\ndef _read():\n    return "${b}"`,
+    ],
+  ];
+  for (const [file, , source] of cases)
+    await writeFile(path.join(dir, file), source);
+  await code.buildCodeImage(dir);
+  for (const [file, query] of cases) {
+    await writeFile(path.join(dir, file), '');
+    const type = file === 'methods.ts' ? 'method' : 'function';
+    const result = await code.codeImageQuery({
+      root: dir,
+      path: file,
+      type,
+      query,
+    });
+    assert.equal(result.truncated, true, file);
+    assert.equal(result.chunks.length, 2, file);
+    assert.ok(
+      result.chunks.some((c) => c.text.includes(b)),
+      file
+    );
+    assert.equal(result.receipt.verified, true);
+  }
+});
+
 test('a type-only overload query keeps a callable implementation visible', async () => {
   const dir = await mkdirTemp();
   const signatures = Array.from(

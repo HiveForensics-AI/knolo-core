@@ -87,5 +87,8 @@ npx knolo-code query --root . --path parser.ts --type function Uint8Array
 
 Rebuild existing images to get the new chunk IDs. Adjacent overloads and
 their implementation share one chunk up to 12 KiB of JSON-encoded source.
-Larger groups stay separate. If a query exceeds 16 KiB, look for
+Larger groups stay separate. If a query exceeds 16 KiB, the tool prioritizes
+a matching declaration that fits among the retrieved hits. For example,
+`_read` and `read` share a display name, so the tool checks their pinned
+declarations. The hit order and receipt stay the same. Look for
 `truncated: true` and expand a hit with empty text by its ID.

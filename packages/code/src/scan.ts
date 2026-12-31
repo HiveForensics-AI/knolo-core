@@ -318,6 +318,40 @@ function literalName(name: ts.PropertyName | undefined): string | undefined {
   if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
 }
 
+// A heading can collapse read, _read and #read to the same display name.
+// Inspect only ambiguous declarations, using the pinned source, never the live file.
+export function declaredCallableName(
+  chunk: Pick<CodeChunk, 'path' | 'kind' | 'text'>
+): string | undefined {
+  const { path: file, kind, text } = chunk;
+  if (file.endsWith('.py')) {
+    return /^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\b/mu.exec(text)?.[1];
+  }
+  const source = ts.createSourceFile(
+    file,
+    kind === 'method' ? `class C { ${text}\n}` : text,
+    ts.ScriptTarget.Latest,
+    false,
+    scriptKind(file)
+  );
+  const first = source.statements[0];
+  if (!first) return;
+  if (ts.isFunctionDeclaration(first)) return first.name?.text ?? 'default';
+  if (ts.isClassDeclaration(first)) {
+    const member = first.members[0];
+    if (member && ts.isConstructorDeclaration(member)) return 'constructor';
+    const name = member?.name;
+    return name && ts.isPrivateIdentifier(name) ? name.text : literalName(name);
+  }
+  if (ts.isVariableStatement(first)) {
+    const binding = first.declarationList.declarations[0]?.name;
+    if (binding && ts.isIdentifier(binding)) return binding.text;
+  }
+  // Each binding in a multi-declaration export is stored without the prefix.
+  const token = first.getFirstToken(source);
+  return token && ts.isIdentifier(token) ? token.text : undefined;
+}
+
 function overloadKey(name: ts.PropertyName | undefined): string {
   const key = literalName(name);
   return key === undefined ? 'syntax:' + name?.getText() : 'key:' + key;

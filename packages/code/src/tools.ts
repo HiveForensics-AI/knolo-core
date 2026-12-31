@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import { sanitizeName, type CodeKind } from './scan.js';
+import { declaredCallableName, sanitizeName, type CodeKind } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -322,10 +322,23 @@ function finish(
       const name = /^#?[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(symbol)
         ? sanitizeName(symbol)
         : symbol;
-      const exact = (c: CodeToolChunk) => c.name === name && callable(c);
+      const priority = chunks.map((c) =>
+        Number(c.name === name && callable(c))
+      );
+      if (priority.filter(Boolean).length > 1) {
+        for (const [i, c] of chunks.entries()) {
+          if (
+            priority[i] &&
+            Buffer.byteLength(c.text) <= MAX_RESPONSE_BYTES &&
+            declaredCallableName(c) === symbol
+          ) {
+            priority[i]++;
+          }
+        }
+      }
       const order = chunks
         .map((_, i) => i)
-        .sort((a, b) => Number(exact(chunks[b])) - Number(exact(chunks[a])));
+        .sort((a, b) => priority[b] - priority[a]);
       const include = (i: number) => {
         const chunk = chunks[i];
         if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) return false;
