@@ -1080,6 +1080,82 @@ test('batch export (--all) exports query receipts, skips mixed record types, hon
   }
 });
 
+test('batch export can omit local audit metadata from the shared manifest', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing note');
+    const query = queryReceiptWithId(image, 'qr_000000000000000000000001');
+    const audit = path.join(cwd, 'local-audit');
+    await mkdir(path.join(audit, 'local-folder'), { recursive: true });
+    await writeFile(
+      path.join(audit, `${query.receiptId}.json`),
+      JSON.stringify(query)
+    );
+    await writeFile(path.join(audit, 'local-note.txt'), 'sample');
+    await writeFile(path.join(audit, 'local-extra.txt'), 'sample');
+    await writeFile(
+      path.join(audit, 'local-report.json'),
+      JSON.stringify({ version: 'local-version' })
+    );
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    const batch = (out, ...flags) =>
+      runReceiptCli(
+        [
+          'export',
+          '--all',
+          '--audit-dir',
+          audit,
+          '--policy',
+          'policy.json',
+          '--out',
+          out,
+          ...flags,
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      );
+    const original = await batch('original', '--redact');
+    assert.equal(original.auditDir, audit);
+    assert.equal(original.skipped.length, 4);
+    const shared = await batch('share', '--redact', '--redact-manifest');
+    assert.deepEqual(shared.entries, original.entries);
+    assert.equal(shared.skippedCount, 4);
+    assert.deepEqual(shared.skippedByReason, {
+      directory: 1,
+      'non-json': 2,
+      'non-query-receipt': 1,
+    });
+    const raw = await readFile(
+      path.join(cwd, 'share', 'manifest.json'),
+      'utf8'
+    );
+    assert.deepEqual(JSON.parse(raw), shared);
+    assert.doesNotMatch(raw, /local-|auditDir|"skipped"/);
+    const [entry] = shared.entries;
+    const bytes = await readFile(path.join(cwd, 'share', entry.file));
+    assert.equal(entry.bundleSha256, `sha256-${sha256(bytes)}`);
+    assert.equal(
+      core.verifyKnoloReceiptBundleV1(JSON.parse(bytes), image.bytes)
+        .redactedCaller,
+      true
+    );
+    const kept = await batch('keep-caller', '--redact-manifest');
+    assert.equal(kept.redactedCaller, false);
+    for (const args of [
+      ['export', query.receiptId],
+      ['verify', '--all'],
+      ['cite'],
+    ]) {
+      await assert.rejects(
+        runReceiptCli([...args, '--redact-manifest'], { core }),
+        /--redact-manifest requires receipt export --all/
+      );
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('batch export (--all) fails closed and writes nothing when any qualifying query receipt fails', async () => {
   const { cwd, home } = await layout();
   try {

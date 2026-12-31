@@ -59,6 +59,17 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+For a directory you intend to share, add `--redact-manifest` to the command
+above. The index omits the absolute `auditDir` and replaces the `skipped`
+list with counts in `skippedByReason`. This keeps unrelated filenames,
+directory names and record versions out of the index. Exported entries,
+bundle hashes and the overall counts stay available. The terminal summary
+still names the local output directory and manifest path.
+
+`--redact-manifest` only affects the index. Use `--redact` as well to omit
+callers from bundles. Review the query text, principal, image IDs and policy
+before sharing them.
+
 ## Verify
 
 ```bash
