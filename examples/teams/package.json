@@ -1,0 +1,11 @@
+{
+  "name": "knolo-teams-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test smoke.test.mjs"
+  },
+  "dependencies": {
+    "@microsoft/teams.api": "2.3.1"
+  }
+}
