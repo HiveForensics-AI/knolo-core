@@ -1,0 +1,17 @@
+{
+  "reference": {
+    "model": "FJ7-r3",
+    "tempC": 25,
+    "analysis": "TRAN",
+    "stepNs": 2,
+    "stopNs": 500
+  },
+  "cases": {
+    "spicerevisionrecord0": "match",
+    "spicerevisionrecord1": "reject",
+    "spicerevisionrecord2": "reject",
+    "spicerevisionrecord3": "reject",
+    "spicerevisionrecord4": "reject",
+    "spicerevisionrecord5": "hold"
+  }
+}
