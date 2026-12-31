@@ -185,13 +185,26 @@ function createAuthorizedTool({
       const result = await executeWithCurrentToolContext(
         toolContext,
         async () => {
-          signal?.throwIfAborted();
+          const assertCurrent = () => {
+            signal?.throwIfAborted();
+            assertToolContextCurrent(toolContext);
+          };
+          assertCurrent();
           const service = await serviceFor(config);
-          const result = await operation(service, parameters, caller, () =>
-            assertToolContextCurrent(toolContext)
-          );
-          signal?.throwIfAborted();
-          return result;
+          assertCurrent();
+          try {
+            const result = await operation(
+              service,
+              parameters,
+              caller,
+              assertCurrent
+            );
+            assertCurrent();
+            return result;
+          } catch (error) {
+            signal?.throwIfAborted();
+            throw error;
+          }
         }
       );
       return {
