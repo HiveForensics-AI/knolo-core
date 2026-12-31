@@ -145,30 +145,33 @@ test(
     const release = gate();
     const queued = gate();
     const proto = KnoloOpenClawService.prototype;
-    const enqueue = proto.enqueueAudit;
-    let owner;
-    // Keep the real serialization and retention logic. Gate the first work item
-    // inside the queue and observe the second enqueue on the same service.
-    t.mock.method(proto, 'enqueueAudit', function (work) {
-      if (!owner) {
-        owner = this;
-        return enqueue.call(this, async () => {
-          entered.resolve();
-          await release.promise;
-          return work();
-        });
-      }
-      assert.equal(this, owner);
-      const pending = enqueue.call(this, work);
-      queued.resolve();
-      return pending;
-    });
+    const write = proto.writeReceiptUnlocked;
+    // Hold the first writer inside the real queue. Both the pinned tools
+    // package and the workspace build serialize writeReceiptUnlocked.
+    t.mock.method(
+      proto,
+      'writeReceiptUnlocked',
+      async function (...params) {
+        entered.resolve(this);
+        await release.promise;
+        return write.apply(this, params);
+      },
+      { times: 1 }
+    );
     const controller = new AbortController();
     const reason = new Error('cancelled while queued');
     const args = { query: 'enterprise refunds' };
     try {
       const first = searchTool.execute('writer', args);
-      await entered.promise;
+      const owner = await entered.promise;
+      const submit = proto.writeReceipt;
+      // writeReceipt joins the audit tail synchronously before returning.
+      // Observe the same instance without depending on a queue helper name.
+      t.mock.method(owner, 'writeReceipt', function (...params) {
+        const pending = submit.apply(this, params);
+        queued.resolve();
+        return pending;
+      });
       const second = searchTool.execute('waiting', args, controller.signal);
       const rejected = assert.rejects(second, (e) => e === reason);
       await queued.promise;
