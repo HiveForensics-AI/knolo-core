@@ -78,11 +78,33 @@ export async function publishExchangeOffer(
     via?: string;
   }
 ): Promise<{ offerId: string }> {
+  if (!isPlainInput(input)) {
+    throw new Error('V5 exchange publish input must be an object.');
+  }
+  const imagePath = requireNonEmptyString(
+    ownProp(input, 'imagePath'),
+    'imagePath'
+  );
+  const to = requireNonEmptyString(ownProp(input, 'to'), 'to');
+  const now = requireNonNegativeSafeInt(ownProp(input, 'now'), 'now');
+  const rawTtl = ownProp(input, 'ttlMs');
+  const ttl =
+    rawTtl === undefined ? 300_000 : requirePositiveSafeInt(rawTtl, 'ttlMs');
+  if (now > Number.MAX_SAFE_INTEGER - ttl) {
+    throw new Error('V5 exchange expiresAt exceeds safe integer range.');
+  }
+  const rawNamespace = ownProp(input, 'namespace');
+  if (rawNamespace !== undefined && typeof rawNamespace !== 'string') {
+    throw new Error('Malformed V5 exchange namespace.');
+  }
+  const rawVia = ownProp(input, 'via');
+  if (rawVia !== undefined && typeof rawVia !== 'string') {
+    throw new Error('V5 exchange relay url must be https.');
+  }
   const identity = await loadExchangeIdentity(config);
-  const peer = peerByName(config, input.to);
-  const imageBytes = new Uint8Array(await readFile(input.imagePath));
+  const peer = peerByName(config, to);
+  const imageBytes = new Uint8Array(await readFile(imagePath));
   const described = describeKnowledgeExchangeArtifactV1(imageBytes);
-  const ttl = input.ttlMs ?? 300_000;
   const offer = await signKnowledgeExchangeOfferWithEd25519(
     createKnowledgeExchangeOfferV1({
       sender: config.identity.principal,
@@ -91,25 +113,22 @@ export async function publishExchangeOffer(
       sha256: described.sha256,
       stateRoot: described.stateRoot,
       sizeBytes: described.sizeBytes,
-      ...(input.namespace === undefined ? {} : { namespace: input.namespace }),
+      ...(rawNamespace === undefined ? {} : { namespace: rawNamespace }),
       algorithm: 'Ed25519',
       keyId: config.identity.keyId,
       ...(identity.keyring.keyringRoot === undefined
         ? {}
         : { keyringRoot: identity.keyring.keyringRoot }),
       nonce: randomNonce(),
-      issuedAt: input.now,
-      expiresAt: input.now + ttl,
+      issuedAt: now,
+      expiresAt: now + ttl,
     }),
     identity.privateKey,
     globalThis.crypto
   );
   const wire = encodeKnowledgeExchangeOfferV1(offer);
-  if (input.via !== undefined) {
-    const via = requireHttpsBase(
-      input.via,
-      'V5 exchange relay url must be https.'
-    );
+  if (rawVia !== undefined) {
+    const via = requireHttpsBase(rawVia, 'V5 exchange relay url must be https.');
     const put = await httpsJson(`${via}/v1/blobs/${offer.sha256}`, {
       method: 'PUT',
       body: imageBytes,
@@ -154,23 +173,39 @@ export async function pullExchangeOffer(
     ttlMs?: number;
   }
 ): Promise<ExchangePullResult> {
+  if (!isPlainInput(input)) {
+    throw new Error('V5 exchange pull input must be an object.');
+  }
+  const offerId = requireOfferId(ownProp(input, 'offerId'));
+  const from = requireNonEmptyString(ownProp(input, 'from'), 'from');
+  const now = requireNonNegativeSafeInt(ownProp(input, 'now'), 'now');
+  const rawHomeDir = ownProp(input, 'homeDir');
+  const homeDir =
+    rawHomeDir === undefined
+      ? knoloHome()
+      : requireNonEmptyString(rawHomeDir, 'homeDir');
+  const rawTtl = ownProp(input, 'ttlMs');
+  const ttlMs =
+    rawTtl === undefined ? 300_000 : requirePositiveSafeInt(rawTtl, 'ttlMs');
+  if (now > Number.MAX_SAFE_INTEGER - ttlMs) {
+    throw new Error('V5 exchange expiresAt exceeds safe integer range.');
+  }
   const identity = await loadExchangeIdentity(config);
-  const homeDir = input.homeDir ?? knoloHome();
-  const peerUrl = resolvePeerUrl(config, input.from);
-  await assertOfferUnused(homeDir, input.offerId);
+  const peerUrl = resolvePeerUrl(config, from);
+  await assertOfferUnused(homeDir, offerId);
   try {
     const fetched = await httpsJson(
-      `${peerUrl}/v1/offers/${encodeURIComponent(input.offerId)}`,
+      `${peerUrl}/v1/offers/${encodeURIComponent(offerId)}`,
       { method: 'GET', caPath: config.tls.caPath }
     );
     if (fetched.status !== 200) throw httpFailure(fetched.status, fetched.body);
     const offer = decodeKnowledgeExchangeOfferV1(fetched.body);
-    if (offer.offerId !== input.offerId)
+    if (offer.offerId !== offerId)
       throw new Error('V5 exchange offer ID mismatch.');
     await verifyKnowledgeExchangeOfferWithEd25519(
       offer,
       identity.keyring,
-      input.now,
+      now,
       globalThis.crypto,
       config.identity.principal
     );
@@ -181,8 +216,8 @@ export async function pullExchangeOffer(
       identity,
       offer,
       peerUrl,
-      input.now,
-      input.ttlMs ?? 300_000
+      now,
+      ttlMs
     );
     const cached = await readMatchingCache(homeDir, offer);
     const imageBytes =
@@ -192,7 +227,7 @@ export async function pullExchangeOffer(
       imageBytes,
       identity.keyring,
       new KnowledgeSyncReplayCacheV1(),
-      input.now,
+      now,
       globalThis.crypto,
       config.identity.principal
     ).catch(async (error: unknown) => {
@@ -206,12 +241,12 @@ export async function pullExchangeOffer(
       imageBytes,
       image.stateRoot,
       homeDir,
-      input.now
+      now
     );
     await rm(partialPath(homeDir, offer.offerId), { force: true });
     return committed;
   } catch (error) {
-    await abandonOfferClaim(homeDir, input.offerId);
+    await abandonOfferClaim(homeDir, offerId);
     throw error;
   }
 }
@@ -288,6 +323,7 @@ export async function inspectExchangeReceipt(
   config?: ExchangeConfig,
   now = Date.now()
 ): Promise<KnowledgeExchangeReceiptV1> {
+  requireNonNegativeSafeInt(now, 'now');
   const receipt = decodeKnowledgeExchangeReceiptV1(
     new Uint8Array(await readFile(receiptPath(homeDir, receiptId)))
   );
@@ -431,6 +467,11 @@ async function downloadBlob(
               );
             }
           );
+          return;
+        }
+        if (response.statusCode !== 200 && response.statusCode !== 206) {
+          response.destroy();
+          fail(new Error('V5 exchange transfer interrupted.'));
           return;
         }
         const offset = response.statusCode === 206 ? existing : 0;
@@ -632,14 +673,78 @@ async function readOfferIndex(
   homeDir: string
 ): Promise<Record<string, string>> {
   try {
-    return JSON.parse(await readFile(indexPath(homeDir), 'utf8')) as Record<
-      string,
-      string
-    >;
+    const parsed = JSON.parse(
+      await readFile(indexPath(homeDir), 'utf8')
+    ) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('V5 exchange offer index is malformed.');
+    }
+    const out = Object.create(null) as Record<string, string>;
+    for (const [key, value] of Object.entries(
+      parsed as Record<string, unknown>
+    )) {
+      if (typeof value !== 'string') {
+        throw new Error('V5 exchange offer index is malformed.');
+      }
+      out[key] = value;
+    }
+    return out;
   } catch (error) {
-    if (isNotFound(error)) return {};
+    if (isNotFound(error)) return Object.create(null) as Record<string, string>;
     throw error;
   }
+}
+
+const OFFER_ID_PATTERN = /^sha256-[0-9a-f]{64}$/;
+
+function isPlainInput(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function requireNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+    throw new Error(`V5 exchange ${label} must be a non-empty string.`);
+  }
+  return value;
+}
+
+function requireOfferId(value: unknown): string {
+  if (typeof value !== 'string' || !OFFER_ID_PATTERN.test(value)) {
+    throw new Error('Malformed V5 exchange offer id.');
+  }
+  return value;
+}
+
+function requireNonNegativeSafeInt(value: unknown, label: string): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0
+  ) {
+    throw new Error(
+      `V5 exchange ${label} must be a non-negative safe integer.`
+    );
+  }
+  return value;
+}
+
+function requirePositiveSafeInt(value: unknown, label: string): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 1
+  ) {
+    throw new Error(`V5 exchange ${label} must be a positive safe integer.`);
+  }
+  return value;
 }
 
 function indexPath(homeDir: string): string {

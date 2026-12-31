@@ -140,6 +140,7 @@ export function createKnowledgeExchangeOfferV1(
   input: KnowledgeExchangeOfferDraftV1
 ): KnowledgeExchangeOfferV1 {
   if (!isPlainObject(input)) throw malformed('offer', NOT_PLAIN);
+  assertAllowedOwnKeys(input, OFFER_DRAFT_KEY_SET, 'offer');
   const namespace = ownField(input, 'namespace');
   const keyId = ownField(input, 'keyId');
   const keyringRoot = ownField(input, 'keyringRoot');
@@ -190,6 +191,7 @@ export function createKnowledgeExchangeDecisionV1(input: {
   expiresAt: number;
 }): KnowledgeExchangeDecisionV1 {
   if (!isPlainObject(input)) throw malformed('decision', NOT_PLAIN);
+  assertAllowedOwnKeys(input, DECISION_DRAFT_KEY_SET, 'decision');
   const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
   const keyId = ownField(input, 'keyId');
   const keyringRoot = ownField(input, 'keyringRoot');
@@ -243,6 +245,7 @@ export function createKnowledgeExchangeReceiptV1(input: {
   expiresAt: number;
 }): KnowledgeExchangeReceiptV1 {
   if (!isPlainObject(input)) throw malformed('receipt', NOT_PLAIN);
+  assertAllowedOwnKeys(input, RECEIPT_DRAFT_KEY_SET, 'receipt');
   const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
   const verification = ownField(input, 'verification');
   const decision = ownField(input, 'decision');
@@ -619,6 +622,21 @@ const OFFER_KEYS = [
   'stateRoot',
   'version',
 ];
+const OFFER_DRAFT_KEYS = [
+  'algorithm',
+  'artifactKind',
+  'expiresAt',
+  'issuedAt',
+  'keyId',
+  'keyringRoot',
+  'namespace',
+  'nonce',
+  'recipient',
+  'sender',
+  'sha256',
+  'sizeBytes',
+  'stateRoot',
+];
 const DECISION_KEYS = [
   'algorithm',
   'decision',
@@ -635,6 +653,16 @@ const DECISION_KEYS = [
   'sender',
   'signature',
   'version',
+];
+const DECISION_DRAFT_KEYS = [
+  'algorithm',
+  'decision',
+  'expiresAt',
+  'issuedAt',
+  'keyId',
+  'keyringRoot',
+  'nonce',
+  'offer',
 ];
 const RECEIPT_KEYS = [
   'algorithm',
@@ -658,6 +686,25 @@ const RECEIPT_KEYS = [
   'verification',
   'version',
 ];
+const RECEIPT_DRAFT_KEYS = [
+  'algorithm',
+  'decision',
+  'expiresAt',
+  'issuedAt',
+  'keyId',
+  'keyringRoot',
+  'nonce',
+  'offer',
+  'policy',
+  'role',
+  'verification',
+];
+const OFFER_KEY_SET = new Set(OFFER_KEYS);
+const OFFER_DRAFT_KEY_SET = new Set(OFFER_DRAFT_KEYS);
+const DECISION_KEY_SET = new Set(DECISION_KEYS);
+const DECISION_DRAFT_KEY_SET = new Set(DECISION_DRAFT_KEYS);
+const RECEIPT_KEY_SET = new Set(RECEIPT_KEYS);
+const RECEIPT_DRAFT_KEY_SET = new Set(RECEIPT_DRAFT_KEYS);
 
 function offerToCbor(offer: KnowledgeExchangeOfferV1): CborValue {
   return {
@@ -825,6 +872,18 @@ function hasOwn(value: object, key: string): boolean {
 
 function ownField(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function assertAllowedOwnKeys(
+  raw: object,
+  allowed: ReadonlySet<string>,
+  label: string
+): void {
+  for (const key of Reflect.ownKeys(raw)) {
+    if (typeof key !== 'string' || !allowed.has(key)) {
+      throw malformed(label, 'Unexpected extra fields are not allowed.');
+    }
+  }
 }
 
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -1170,6 +1229,7 @@ function snapshotOffer(
   requireSignatureType: boolean
 ): KnowledgeExchangeOfferV1 {
   if (!isPlainObject(raw)) throw malformed('offer', NOT_PLAIN);
+  assertAllowedOwnKeys(raw, OFFER_KEY_SET, 'offer');
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const artifactKind = ownField(raw, 'artifactKind');
@@ -1280,6 +1340,7 @@ function snapshotDecision(
   requireSignatureType: boolean
 ): KnowledgeExchangeDecisionV1 {
   if (!isPlainObject(raw)) throw malformed('decision', NOT_PLAIN);
+  assertAllowedOwnKeys(raw, DECISION_KEY_SET, 'decision');
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const decision = ownField(raw, 'decision');
@@ -1382,6 +1443,7 @@ function snapshotReceipt(
   requireSignatureType: boolean
 ): KnowledgeExchangeReceiptV1 {
   if (!isPlainObject(raw)) throw malformed('receipt', NOT_PLAIN);
+  assertAllowedOwnKeys(raw, RECEIPT_KEY_SET, 'receipt');
   const version = ownField(raw, 'version');
   const kind = ownField(raw, 'kind');
   const role = ownField(raw, 'role');
