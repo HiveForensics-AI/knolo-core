@@ -42,10 +42,8 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),

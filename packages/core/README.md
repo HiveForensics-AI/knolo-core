@@ -4,7 +4,7 @@ Agents use `@knolo/core` to pack, mount, and verify knowledge they share.
 The image is a portable file. The pin is its digest. A receipt is an
 integrity check. It does not mean a claim is proven.
 
-**Package `6.2.6`.** The Version 4 contract remains the pack surface: v4
+**Package `6.2.8`.** The Version 4 contract remains the pack surface: v4
 packs, analyzer profiles, deterministic retrieval plans, verifiable receipts,
 evidence spans, and TrustBench conformance. `6.2.1` adds optional `textQuery`
 plans. A plan with `textQuery` matches whole words. An EQL `SEARCH` plan
@@ -13,7 +13,7 @@ order. `6.2.2` adds the direct exchange and capsule helpers used by
 `@knolo/exchange`. `6.2.3` adds the optional `@knolo/core/kite` entry. The
 root entry does not load it. `6.2.4` publishes `checkKnowledgePublishV5` and
 `verifyKnoloReceiptBundleV1`. `6.2.5` caps V5 CBOR array and map nesting at
-32 in the TypeScript reader. `6.2.6` stamps the lease recovery, CBOR bigint bounds, KITE date and certificate checks, merge view keys, analyzer profile checks, and the file URL mount. npm `latest` is `6.2.6`.
+32 in the TypeScript reader. `6.2.6` stamps the lease recovery, CBOR bigint bounds, KITE date and certificate checks, merge view keys, analyzer profile checks, and the file URL mount. `6.2.7` stamps the `data:` mount block and the encoded NUL file URL reject. `6.2.8` stamps the product fixes that landed after 21 December. npm `latest` is `6.2.8`.
 
 `@knolo/core` is the **deterministic retrieval engine and pack runtime** behind Knolo.
 
@@ -94,6 +94,11 @@ console.log(
   mounted.objects.length
 );
 ```
+
+`checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions
+such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
+parentheses: removing them can change the license terms. The check validates
+expression structure, not membership in the SPDX license list.
 
 Single-writer transactions with detached snapshot readers are available through
 `KnowledgeImageStoreV5`:
@@ -205,7 +210,10 @@ framing, peer discovery, and deployment remain host-owned. The
 `exchangeKnowledgeSyncImageOverTransportV5` variant additionally verifies a
 complete transferred image before replay admission, and
 `DurableKnowledgeSyncReplayStoreV5` persists replay state atomically through
-the Node entry point.
+the Node entry point. A full store refuses new requests until old ones expire;
+open it with a larger `maxEntries` to raise its capacity. A smaller value than
+the stored one is refused. Its file can have up to 16 MiB, which is about
+160,000 requests.
 
 For host-owned deployment orchestration, `executeKnowledgeSyncHostDeploymentV5`
 combines explicit peer discovery, bounded retries, resumable transfer
@@ -410,6 +418,14 @@ const snapshot = await live.serialize();
 ```
 
 `LivePack.serializePatchPack()` exports the mutations made since the overlay was created. Each upsert is a complete document replacement and each remove is a tombstone; replay rejects a patch whose base fingerprint does not match.
+
+After `applyPatchPack()`, exporting the live patch preserves each original
+actor, timestamp and tombstone, including removals of documents absent from
+this base. You can forward that patch to another client and merge it with
+older edits without undoing a newer deletion. Local edits append after the
+imported timestamps. If an imported timestamp is already `Number.MAX_VALUE`,
+you can still read and forward the patch. Start a new overlay from a full
+snapshot before making further edits.
 
 For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
 
