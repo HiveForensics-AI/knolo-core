@@ -1,0 +1,14 @@
+{
+  "name": "inngest-agent-kit-knolo-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node --experimental-strip-types smoke.ts"
+  },
+  "dependencies": {
+    "@inngest/agent-kit": "0.13.2",
+    "@modelcontextprotocol/sdk": "^1.11.2",
+    "inngest": "^3.43.1",
+    "zod": "^4.0.0"
+  }
+}
