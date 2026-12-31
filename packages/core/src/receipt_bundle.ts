@@ -107,7 +107,36 @@ export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
+  return verifyParsedBundle(parseBundle(bundle), image);
+}
+
+export function redactKnoloReceiptBundleV1(
+  bundle: unknown,
+  image: ArrayBufferLike | Uint8Array
+): KnoloReceiptBundleV1 {
   const parsed = parseBundle(bundle);
+  if (parsed.redactedCaller) {
+    throw new Error('Receipt bundle caller is already redacted.');
+  }
+  verifyParsedBundle(parsed, image);
+  const { type, pack, principal, policy, receipt } = parsed;
+  delete receipt.caller;
+  delete receipt.recordDigest;
+  return {
+    version: KNOLO_RECEIPT_BUNDLE_VERSION,
+    type,
+    pack,
+    principal,
+    policy,
+    redacted: { caller: true },
+    receipt,
+  };
+}
+
+function verifyParsedBundle(
+  parsed: ParsedBundle,
+  image: ArrayBufferLike | Uint8Array
+): KnoloReceiptBundleReportV1 {
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
   if (

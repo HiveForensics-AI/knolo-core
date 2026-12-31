@@ -82,6 +82,22 @@ A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
 digest instead of inventing a new one.
 
+If you already have a portable bundle and the V5 image, you can make a
+caller-redacted copy without the original audit directory or a CLI export:
+
+```js
+import { redactKnoloReceiptBundleV1 } from '@knolo/core';
+
+const copy = redactKnoloReceiptBundleV1(bundle, imageBytes);
+const json = JSON.stringify(copy);
+```
+
+The helper verifies the original query or evidence bundle **before** removing
+`caller` and `recordDigest`. It throws if verification fails or the caller was
+already redacted. The copy is independent of the original. Review the query,
+principal, policy and other retained fields before sharing. A citation for the
+original file does not identify the new bytes.
+
 ## Evidence receipts
 
 `knolo-mcp-evidence-receipt-v1` uses the same envelope. Verify checks
