@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -417,4 +418,57 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
   assert.equal(byId['inherit-parent'].source, 'catalog/base.csv');
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
+});
+
+test('freshness refuses symlink --out targets and matches --out case-insensitively on win32', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-out-guards-');
+  const docsDir = path.join(cwd, 'docs');
+  mkdirSync(docsDir, { recursive: true });
+  writeFileSync(
+    path.join(docsDir, 'source.json'),
+    `${JSON.stringify({
+      owner: 'docs',
+      source: 'catalog',
+      review_by: '2027-03-01',
+    })}\n`
+  );
+
+  const first = runCli(
+    ['freshness', './docs', '--out', './docs/result.json', '--as-of', '2026-12-27', '--json'],
+    cwd
+  );
+  assert.equal(first.status, 0, first.stderr);
+
+  if (process.platform === 'win32') {
+    const second = runCli(
+      ['freshness', './docs', '--out', './docs/Result.json', '--as-of', '2026-12-27', '--json'],
+      cwd
+    );
+    assert.equal(second.status, 0, second.stderr);
+    const parsed = JSON.parse(second.stdout);
+    assert.equal(parsed.entries.length, 1);
+
+    const overwriteSource = runCli(
+      ['freshness', './docs', '--out', './docs/Source.json', '--as-of', '2026-12-27', '--json'],
+      cwd
+    );
+    assert.notEqual(overwriteSource.status, 0);
+  }
+
+  const outsideTarget = path.join(cwd, 'outside.json');
+  writeFileSync(outsideTarget, 'keep-me\n');
+  const linkPath = path.join(docsDir, 'link.json');
+  try {
+    symlinkSync(outsideTarget, linkPath);
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || err.code === 'EACCES')) return;
+    throw err;
+  }
+  const symlinkRun = runCli(
+    ['freshness', './docs', '--out', './docs/link.json', '--as-of', '2026-12-27', '--json'],
+    cwd
+  );
+  assert.notEqual(symlinkRun.status, 0);
+  assert.match(symlinkRun.stderr, /symbolic link at --out/);
+  assert.equal(readFileSync(outsideTarget, 'utf8'), 'keep-me\n');
 });
