@@ -199,5 +199,131 @@
       "claim": "ガ"
     },
     "expected": "match"
+  },
+  "japanesebytequotescase10": {
+    "record": {
+      "id": "japanesebytequotescase10",
+      "revision": "r1",
+      "scenario": "Second cat in repeated text",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "match"
+  },
+  "japanesebytequotescase11": {
+    "record": {
+      "id": "japanesebytequotescase11",
+      "revision": "r1",
+      "scenario": "Start inside a CP932 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        7,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase12": {
+    "record": {
+      "id": "japanesebytequotescase12",
+      "revision": "r1",
+      "scenario": "End inside a CP932 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        7
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase13": {
+    "record": {
+      "id": "japanesebytequotescase13",
+      "revision": "r1",
+      "scenario": "Same glyph at wrong occurrence",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        3,
+        6
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase14": {
+    "record": {
+      "id": "japanesebytequotescase14",
+      "revision": "r1",
+      "scenario": "Wrong source digest",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        12
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
+  },
+  "japanesebytequotescase15": {
+    "record": {
+      "id": "japanesebytequotescase15",
+      "revision": "r1",
+      "scenario": "End inside a UTF8 character",
+      "hex": "914f944c82c6944c8ce3",
+      "sha256": "6acf3febfd5c191b1cde874460c64a072c4967636ef431cbfc39a53ef0da9bee",
+      "decoder": "cp932",
+      "utf8Hex": "e5898de78cabe381a8e78cabe5be8c",
+      "sourceRange": [
+        6,
+        8
+      ],
+      "utf8Range": [
+        9,
+        11
+      ],
+      "claim": "猫"
+    },
+    "expected": "reject"
   }
 }

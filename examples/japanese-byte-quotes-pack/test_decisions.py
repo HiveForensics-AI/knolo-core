@@ -22,20 +22,52 @@ def decide(row):
     encoded = text.encode("utf-8")
     if encoded.hex() != row["utf8Hex"]:
         return "reject"
+
+    def valid(span, size):
+        return (
+            isinstance(span, list)
+            and len(span) == 2
+            and all(type(x) is int for x in span)
+            and 0 <= span[0] < span[1] <= size
+        )
+
+    if not valid(row.get("sourceRange"), len(raw)) or not valid(
+        row.get("utf8Range"), len(encoded)
+    ):
+        return "reject"
     start, end = row["sourceRange"]
     a, b = row["utf8Range"]
-    if not (0 <= start < end <= len(raw) and 0 <= a < b <= len(encoded)):
+    try:
+        prefix = raw[:start].decode(row["decoder"])
+        quote = raw[start:end].decode(row["decoder"])
+        target = encoded[a:b].decode("utf-8")
+    except UnicodeDecodeError:
         return "reject"
-    quote = raw[start:end].decode(row["decoder"])
-    if (
-        raw[:start].decode(row["decoder"]).encode() != encoded[:a]
-        or quote.encode() != encoded[a:b]
-    ):
+    if prefix.encode() != encoded[:a] or quote != target:
         return "reject"
     return "match" if quote == row["claim"] else "reject"
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_invalid_offsets(self):
+        row = json.loads(
+            Path(__file__).with_name("cases.json").read_text(encoding="utf-8")
+        )["japanesebytequotescase10"]["record"]
+        for field in ("sourceRange", "utf8Range"):
+            for span in [
+                None,
+                [],
+                [0],
+                [False, 2],
+                [-1, 2],
+                [1, 1],
+                [2, 1],
+                [0, 999],
+                [1, 2, 3],
+            ]:
+                with self.subTest(field=field, span=span):
+                    self.assertEqual(decide({**row, field: span}), "reject")
+
     def test_normalization_is_not_exact(self):
         for form, x, y in [("NFC", "ガ", "ガ"), ("NFKC", "ｶﾞ", "ガ")]:
             self.assertNotEqual(x, y)

@@ -80,12 +80,14 @@ try {
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const cases = read(join(here, 'cases.json'));
   let receipt;
-  for (const [key, { record, expected }] of Object.entries(cases)) {
+  for (const [key, { record }] of Object.entries(cases)) {
     const result = await request('tools/call', {
       name: 'knolo_search',
       arguments: { query: key, limit: 3 },
     });
-    const records = result.hits.filter((h) => h.excerpt.includes('Record: '));
+    const records = result.hits.filter((h) =>
+      h.excerpt.includes('Record: {"id":' + JSON.stringify(key) + ',')
+    );
     assert.equal(records.length, 1);
     const { objectId, imageId } = records[0];
     assert.equal(result.receipts[0].stateRoot, stateRoot);
@@ -100,7 +102,8 @@ try {
     assert.equal(row.revision, 'r1');
     assert.deepEqual(row, record);
     console.log(key, objectId, 'retrieved');
-    if (expected === 'reject') receipt ??= result.receipts[0].receiptId;
+    if (key === 'japanesebytequotescase13')
+      receipt = result.receipts[0].receiptId;
   }
   const cli = process.env.CLI_BIN || bin('cli');
   assert.match(receipt, /^qr_/);
