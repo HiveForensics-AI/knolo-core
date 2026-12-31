@@ -23,6 +23,32 @@ import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
 import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
 
+/**
+ * Reads a user-supplied compose input and names it when the file is missing,
+ * instead of surfacing the raw ENOENT from the bounded reader.
+ */
+function readUserJson(file) {
+  try {
+    return readBoundedJson(file);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`KAR_INPUT_NOT_FOUND: ${file} is missing.`);
+    }
+    throw error;
+  }
+}
+
+function readUserBytes(file, maxBytes) {
+  try {
+    return readBounded(file, maxBytes);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error(`KAR_INPUT_NOT_FOUND: ${file} is missing.`);
+    }
+    throw error;
+  }
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const COMPOSE_USAGE = `Usage:
@@ -152,7 +178,7 @@ async function composeCreate(flags) {
   if (pathOccupied(path.join(out, 'bundle.json'))) throw new Error(`Refusing to overwrite ${path.join(out, 'bundle.json')}`);
   const availability = flags.availability ?? 'material';
   if (availability !== 'material' && availability !== 'digest') throw new Error('--availability must be material or digest.');
-  const membersFile = readBoundedJson(required(flags, 'members'));
+  const membersFile = readUserJson(required(flags, 'members'));
   if (!membersFile || membersFile.format !== 'composition-members-1' || membersFile.version !== 1 || !Array.isArray(membersFile.members)) {
     throw new Error('members file must be composition-members-1.');
   }
@@ -170,7 +196,7 @@ async function composeCreate(flags) {
       ...(host.input ? { host: host.input } : {}),
       members: prepared.map((item) => item.input),
       availability,
-      ...(flags.policy ? { policy: readBoundedJson(flags.policy) } : {}),
+      ...(flags.policy ? { policy: readUserJson(flags.policy) } : {}),
       ...(domainPackRoot ? { domainPackRoot } : {}),
       karBinder: api.karCompositionBinder,
     });
@@ -232,7 +258,7 @@ async function composeVerify(flags) {
 async function verifyDirectory(flags, directory) {
   const api = await loadComposition();
   const dir = resolve(directory);
-  const record = readBoundedJson(path.join(dir, 'composition.json'));
+  const record = readUserJson(path.join(dir, 'composition.json'));
   const bundle = existsSync(path.join(dir, 'bundle.json')) ? readBoundedJson(path.join(dir, 'bundle.json')) : null;
   const overrides = new Map();
   for (const pair of flags.member ?? []) {
@@ -240,7 +266,7 @@ async function verifyDirectory(flags, directory) {
     if (split <= 0) throw new Error('--member must be alias=path.');
     overrides.set(pair.slice(0, split), pair.slice(split + 1));
   }
-  const hostBytes = flags.host ? readBounded(flags.host, KAR_CLI_MAX_IMAGE_BYTES) : bundle?.host ? readBundleFile(dir, bundle, bundle.host.path) : undefined;
+  const hostBytes = flags.host ? readUserBytes(flags.host, KAR_CLI_MAX_IMAGE_BYTES) : bundle?.host ? readBundleFile(dir, bundle, bundle.host.path) : undefined;
   const members = {};
   const parsed = api.parseCompositionRecord(record);
   for (const member of parsed.members) {
@@ -268,7 +294,7 @@ async function composeExcerpt(flags) {
   const api = await loadComposition();
   const out = resolve(required(flags, 'out'));
   if (pathOccupied(out)) throw new Error(`Refusing to overwrite ${out}`);
-  const image = readBounded(required(flags, 'image'), KAR_CLI_MAX_IMAGE_BYTES);
+  const image = readUserBytes(required(flags, 'image'), KAR_CLI_MAX_IMAGE_BYTES);
   const objectIds = flags.object ?? [];
   if (objectIds.length === 0) throw new Error('excerpt requires at least one --object.');
   let created;
@@ -286,7 +312,7 @@ async function composeQuery(flags) {
   const api = await loadComposition();
   const directory = required(flags, 'composition');
   const dir = resolve(directory);
-  const record = readBoundedJson(path.join(dir, 'composition.json'));
+  const record = readUserJson(path.join(dir, 'composition.json'));
   const bundle = existsSync(path.join(dir, 'bundle.json')) ? readBoundedJson(path.join(dir, 'bundle.json')) : null;
   const parsed = api.parseCompositionRecord(record);
   const hostBytes = bundle?.host ? readBundleFile(dir, bundle, bundle.host.path) : undefined;
