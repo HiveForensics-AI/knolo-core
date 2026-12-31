@@ -1,0 +1,362 @@
+{
+  "biossteppingcase0": {
+    "record": {
+      "id": "biossteppingcase0",
+      "revision": "r1",
+      "scenario": "Exactly the minimum release",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.10",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "match"
+  },
+  "biossteppingcase1": {
+    "record": {
+      "id": "biossteppingcase1",
+      "revision": "r1",
+      "scenario": "Earlier despite lexical ordering",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.9",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "reject"
+  },
+  "biossteppingcase2": {
+    "record": {
+      "id": "biossteppingcase2",
+      "revision": "r1",
+      "scenario": "Same CPU, earlier stepping",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S1",
+      "installed": "1.9",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "match"
+  },
+  "biossteppingcase3": {
+    "record": {
+      "id": "biossteppingcase3",
+      "revision": "r1",
+      "scenario": "Board A requires later release",
+      "board": "Birch",
+      "revisionCode": "A",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.10",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "reject"
+  },
+  "biossteppingcase4": {
+    "record": {
+      "id": "biossteppingcase4",
+      "revision": "r1",
+      "scenario": "Withdrawn despite rank",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.11",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "reject"
+  },
+  "biossteppingcase5": {
+    "record": {
+      "id": "biossteppingcase5",
+      "revision": "r1",
+      "scenario": "Unlisted stepping",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S3",
+      "installed": "1.10",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "hold"
+  },
+  "biossteppingcase6": {
+    "record": {
+      "id": "biossteppingcase6",
+      "revision": "r1",
+      "scenario": "Unknown preview release",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.12-beta",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "hold"
+  },
+  "biossteppingcase7": {
+    "record": {
+      "id": "biossteppingcase7",
+      "revision": "r1",
+      "scenario": "No revision evidence",
+      "board": "Birch",
+      "revisionCode": null,
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.10",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "hold"
+  },
+  "biossteppingcase8": {
+    "record": {
+      "id": "biossteppingcase8",
+      "revision": "r1",
+      "scenario": "Later listed release",
+      "board": "Birch",
+      "revisionCode": "B",
+      "cpu": "Otter",
+      "stepping": "S2",
+      "installed": "1.12",
+      "order": [
+        "1.8",
+        "1.9",
+        "1.10",
+        "1.11",
+        "1.12"
+      ],
+      "withdrawn": [
+        "1.11"
+      ],
+      "support": [
+        [
+          "A",
+          "S2",
+          "1.12"
+        ],
+        [
+          "B",
+          "S1",
+          "1.9"
+        ],
+        [
+          "B",
+          "S2",
+          "1.10"
+        ]
+      ]
+    },
+    "expected": "match"
+  }
+}
