@@ -402,7 +402,7 @@ function validateReference(
     throw new Error(
       `Evidence Gate source digest mismatch for object ${reference.objectId}.`
     );
-  validateSpan(object.bytes, reference.start, reference.end);
+  evidenceSpanTextV1(object, reference.start, reference.end);
 }
 
 function validateSpan(bytes: Uint8Array, start: number, end: number): void {
@@ -525,7 +525,9 @@ function applicable(
   }
   if (policy.minAuthority !== undefined) {
     const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
-    if (
+    if (typeof authority === 'bigint') {
+      if (authority < policy.minAuthority) return false;
+    } else if (
       typeof authority !== 'number' ||
       !Number.isFinite(authority) ||
       authority < policy.minAuthority

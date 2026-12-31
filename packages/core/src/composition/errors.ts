@@ -69,9 +69,13 @@ export class CompositionError extends Error {
         `Unknown CompositionError code: ${describeInvalidCode(code)}.`
       );
     }
-    if (typeof message !== 'string' || !message.trim()) {
+    if (
+      typeof message !== 'string' ||
+      !message.trim() ||
+      message.includes('\0')
+    ) {
       throw new TypeError(
-        'CompositionError message must be a non-empty string.'
+        'CompositionError message must be a non-empty string without NUL bytes.'
       );
     }
     if (

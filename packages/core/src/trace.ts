@@ -56,12 +56,102 @@ const ISO_TIMESTAMP_RE =
 
 const MAX_TRACE_PAYLOAD_DEPTH = 32;
 
+const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
+const EXOTIC_TO_STRING = Object.prototype.toString;
+const EXOTIC_REFLECT_APPLY = Reflect.apply;
+const EXOTIC_NOOP = (): void => {};
+const EXOTIC_WEAK_PROBE: object = {};
+const EXOTIC_ERROR_IS_ERROR = (
+  Error as { isError?: (value: unknown) => boolean }
+).isError;
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (EXOTIC_ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  try {
+    if (EXOTIC_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (
+      EXOTIC_REFLECT_APPLY(EXOTIC_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      EXOTIC_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      EXOTIC_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (
+        EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined
+      ) {
+        return true;
+      }
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
   } catch {
     return false;
   }
@@ -107,7 +197,9 @@ function snapshotNestedValue(
     return value;
   }
   if (seen.has(value)) {
-    throw new Error(`Trace event ${label} must not contain circular references.`);
+    throw new Error(
+      `Trace event ${label} must not contain circular references.`
+    );
   }
   let isArr: boolean;
   try {
@@ -131,11 +223,15 @@ function snapshotNestedValue(
       const out: unknown[] = [];
       for (let i = 0; i < len; i += 1) {
         if (!Object.prototype.hasOwnProperty.call(arr, i)) {
-          throw new Error(`Trace event ${label} must not contain sparse arrays.`);
+          throw new Error(
+            `Trace event ${label} must not contain sparse arrays.`
+          );
         }
         const item = arr[i];
         if (arr.length !== len) {
-          throw new Error(`Trace event ${label} array mutated during snapshot.`);
+          throw new Error(
+            `Trace event ${label} array mutated during snapshot.`
+          );
         }
         out.push(snapshotNestedValue(item, label, seen, depth + 1));
       }
@@ -275,7 +371,10 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
     }
     case 'route.decided': {
       const selectedAgentId = readNonEmptyString(e, 'selectedAgentId');
-      const decision = snapshotPlainPayload(ownField(e, 'decision'), 'decision');
+      const decision = snapshotPlainPayload(
+        ownField(e, 'decision'),
+        'decision'
+      );
       return {
         type: 'route.decided',
         ts,

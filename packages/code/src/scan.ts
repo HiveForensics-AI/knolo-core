@@ -423,6 +423,48 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
+// Only accept literal module-level lists and tuples of quoted identifiers.
+// Keep the source for expansion, but omit comments from the outline.
+function pythonExports(
+  filePath: string,
+  lines: string[],
+  index: number
+): CodeChunk | undefined {
+  const match = /^__all__[ \t]*=[ \t]*(\[|\()/u.exec(lines[index] ?? '');
+  if (!match) return;
+  const open = match[1];
+  const close = open === '[' ? ']' : ')';
+  const parts: string[] = [];
+  for (let i = index; i < lines.length; i += 1) {
+    const line = (lines[i] ?? '').slice(i === index ? match[0].length : 0);
+    const part = line.split('#', 1)[0]?.trim() ?? '';
+    const done = part.endsWith(close);
+    const value = done ? part.slice(0, -1) : part;
+    if (/[^ \t\w,'"]/u.test(value)) return;
+    parts.push(value);
+    if (!done) continue;
+    const names = parts
+      .join(' ')
+      .split(',')
+      .map((name) => name.trim());
+    if (open === '(' && names.length === 1) return;
+    if (names.at(-1) === '') names.pop();
+    const literal = /^(['"])[A-Za-z_]\w*\1$/u;
+    if (!names.length || !names.every((name) => literal.test(name))) return;
+    const comma = open === '(' && names.length === 1 ? ',' : '';
+    return {
+      id: chunkId(filePath, index + 1, i + 1, 'export', 'exports'),
+      path: filePath,
+      start: index + 1,
+      end: i + 1,
+      kind: 'export',
+      name: 'exports',
+      text: lines.slice(index, i + 1).join('\n').trim(),
+      signature: `__all__ = ${open}${names.join(', ')}${comma}${close}`,
+    };
+  }
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
   const layout = pythonLayout(lines);
@@ -438,6 +480,14 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       indent <= (classIndents[classIndents.length - 1] ?? -1)
     ) {
       classIndents.pop();
+    }
+    if (line.startsWith('__all__')) {
+      const exports = pythonExports(filePath, lines, index);
+      if (exports) {
+        chunks.push(exports);
+        decorated = null;
+        continue;
+      }
     }
     if (line.trim().startsWith('@')) {
       decorated ??= index;

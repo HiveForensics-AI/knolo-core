@@ -77,7 +77,9 @@ export function recall(
 
   const memories: MemoryEngramV1[] = [];
   rawMemories.forEach((entry) => {
-    memories.push(entry && typeof entry === 'object' ? { ...entry } : entry);
+    if (isPlainObject(entry)) {
+      memories.push({ ...(entry as unknown as MemoryEngramV1) });
+    }
   });
 
   const hits = memories
@@ -106,8 +108,10 @@ export function recall(
     );
 
   const topK =
-    Number.isInteger(rawTopK) && (rawTopK as number) > 0
-      ? (rawTopK as number)
+    typeof rawTopK === 'number' &&
+    Number.isSafeInteger(rawTopK) &&
+    rawTopK > 0
+      ? rawTopK
       : 10;
   const visibleHits = hasQuery ? hits.filter((hit) => hit.score > 0) : hits;
   return visibleHits.slice(0, topK);
@@ -181,7 +185,9 @@ function scoreMemory(
 ): MemoryRecallHitV1 {
   const lexicalScore = scoreTokenOverlap(
     queryTerms,
-    tokenize(memory.text).map((token) => token.term)
+    tokenize(typeof memory.text === 'string' ? memory.text : '').map(
+      (token) => token.term
+    )
   );
   const kindScore = scoreKind(memory, queryTerms, filters.kindFilters);
   const labelScore = scoreLabelSignal(memory, queryTerms, filters.labelFilters);
@@ -334,7 +340,9 @@ function normalizeSourceFilters(value?: string | readonly string[]): string[] {
 }
 
 function normalizeKind(kind: string): string {
-  return normalize(kind).replace(/\s+/g, ' ').trim();
+  return normalize(typeof kind === 'string' ? kind : '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function normalizeSource(source?: string): string {
@@ -361,7 +369,9 @@ function matchesSource(value: string | undefined, filters: string[]): boolean {
 }
 
 function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  const a = typeof left === 'string' ? left : '';
+  const b = typeof right === 'string' ? right : '';
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;

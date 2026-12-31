@@ -14,7 +14,7 @@ name and the first words of the description both say Knolo.
 | Field | Value |
 | --- | --- |
 | Name | Knolo |
-| Package | `@knolo/mcp@0.2.6` |
+| Package | `@knolo/mcp@0.2.7` |
 | Registry name | `io.github.HiveForensics-AI/knolo` |
 | Description | Knolo: pinned Knowledge Images with read-only search, KAR evaluation, and Cortex checks. |
 | Transport | stdio. The server does not listen on a port and has no remote URL. |
@@ -28,7 +28,7 @@ name and the first words of the description both say Knolo.
 Install command for listings that show one:
 
 ```sh
-npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.json
 ```
 
 Client block for listings that show one:
@@ -38,7 +38,7 @@ Client block for listings that show one:
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -97,6 +97,6 @@ an optional avatar URL:
 | Directory | Listing URL | Version |
 | --- | --- | --- |
 | Smithery | Not listed | |
-| Glama | Not listed | |
+| Glama | https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core | |
 | PulseMCP | Not listed | |
 | mcp.so | Not listed | |

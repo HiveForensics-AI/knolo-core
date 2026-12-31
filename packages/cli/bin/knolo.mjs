@@ -72,6 +72,7 @@ const SUBCOMMANDS = new Set([
   'ask',
   'info',
   'outdated',
+  'freshness',
   'login',
   'whoami',
   'logout',
@@ -232,6 +233,7 @@ Commands:
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
   outdated                Compare lockfile pins with the registry
+  freshness               Audit claim/file review_by, owner, and source freshness
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
   logout                  Remove the stored Hub token
@@ -285,7 +287,9 @@ ${describeRegistryListPages('packs')}
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
     outdated:
-      'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
+      'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the latest releases. This contacts the registry for each pack and makes a second request for the locked manifest when versions differ. A withdrawn pin is reported as pin-yanked and a withdrawn latest release as yanked. It does not download bytes, change knolo.lock.json, or install an update.',
+    freshness:
+      'Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]\n       knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]\n\nAudits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.\nPass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.\nExits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.\nverify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.\nA freshness receipt checks declared metadata against --as-of. It does not verify claim truth.',
     login:
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]\n\nStores the raw token locally. Hub write calls send Authorization: Bearer kno_….\nMint tokens at https://hub.knolo.dev/dashboard/tokens; login does not call POST /api/v1/tokens.',
     whoami: 'Usage: knolo whoami',
@@ -2202,6 +2206,13 @@ async function main() {
       if (command === 'outdated') {
         const result = await runHubOutdated(commandArgs);
         if (result.exitCode) process.exit(result.exitCode);
+        return;
+      }
+      if (command === 'freshness') {
+        const core = await loadCore();
+        const { runFreshnessCli } = await import('./freshness.mjs');
+        const result = await runFreshnessCli(commandArgs, { core });
+        if (result?.exitCode) process.exit(result.exitCode);
         return;
       }
       if (command === 'login') return await runHubLogin(commandArgs);

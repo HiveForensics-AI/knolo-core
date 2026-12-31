@@ -292,7 +292,7 @@ export function checkKnowledgePublishV5(
 }
 
 function isSpdxExpression(license: string): boolean {
-  const identifier = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/u;
+  const identifier = /^[A-Za-z0-9][A-Za-z0-9.-]*$/u;
   let depth = 0;
   let expect: 'license' | 'exception' | 'operator' = 'license';
   let canAddException = false;
@@ -312,7 +312,15 @@ function isSpdxExpression(license: string): boolean {
       if (expect !== 'operator' || !canAddException) return false;
       expect = 'exception';
     } else {
-      if (expect === 'operator' || !identifier.test(token)) return false;
+      if (expect === 'operator' || token.length > 64) return false;
+      const orLater = token.endsWith('+');
+      if (
+        orLater &&
+        (expect !== 'license' || token.startsWith('LicenseRef-'))
+      ) {
+        return false;
+      }
+      if (!identifier.test(orLater ? token.slice(0, -1) : token)) return false;
       canAddException = expect === 'license';
       expect = 'operator';
     }

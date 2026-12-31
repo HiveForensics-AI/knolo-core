@@ -90,11 +90,66 @@ test('safeJoin rejects traversal, control chars, NUL bytes, backslashes, and Win
     'C:evil.knolo',
     'c:members/evil.knolo',
     'members/D:evil.knolo',
+    'CON',
+    'con.knolo',
+    'members/CON .txt',
+    'members/NUL.knolo',
+    'members/aux.json',
+    'members/prn',
+    'COM1',
+    'members/LPT1.md',
+    'members/com0.txt',
+    'members/lpt9.json',
+    'members/beta.knolo:ads',
+    'members/beta.knolo:$DATA',
+    'members/bad<name>.knolo',
+    'members/bad"name.knolo',
+    'members/bad|name.knolo',
+    'members/bad?name.knolo',
+    'members/bad*name.knolo',
+    'members/beta.knolo.',
+    'members./beta.knolo',
+    'members/beta.knolo ',
+    'members /beta.knolo',
     null,
     undefined,
     123,
   ]) {
     assert.throws(() => safeJoin(root, bad), /Unsafe path/, String(bad));
+  }
+
+  // Legitimate names sharing prefixes with DOS devices remain valid.
+  for (const ok of [
+    'members/config.knolo',
+    'members/console.json',
+    'members/null.knolo',
+    'members/auxiliary.md',
+    'members/com.json',
+    'members/lpt.json',
+    'members/com10.knolo',
+    'members/v1.0.beta.knolo',
+  ]) {
+    assert.equal(safeJoin(root, ok), path.resolve(root, ok), ok);
+  }
+});
+
+test('readBundleFile fails closed on Windows-unsafe bundle member paths before disk access', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-winpath-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const validSha = sha256(Buffer.from('placeholder'));
+
+  for (const unsafe of [
+    'members/NUL.knolo',
+    'members/CON',
+    'members/beta.knolo:$DATA',
+    'members/beta.knolo.',
+    'members/beta.knolo ',
+  ]) {
+    const bundle = {
+      format: 'composition-bundle-1',
+      files: [{ path: unsafe, sha256: validSha }],
+    };
+    assert.throws(() => readBundleFile(dir, bundle, unsafe), /Unsafe path/, unsafe);
   }
 });
 

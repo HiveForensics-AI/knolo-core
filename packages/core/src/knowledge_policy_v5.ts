@@ -1,3 +1,4 @@
+import { withPolicyReason } from './policy_problem.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -49,6 +50,12 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -86,6 +93,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     hasIntrinsicSlot(SET_SIZE, value) ||
     hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
     hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, {}) ||
     hasIntrinsicSlot(STRING_VALUE_OF, value) ||
     hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
     hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
@@ -164,7 +173,7 @@ export function evaluateKnowledgeQueryPolicyV5(
   const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
   if (!principal || typeof principal !== 'string') throw new Error('V5 authorization principal must be non-empty.');
   if (action !== 'query' && action !== 'read') throw new Error('Unsupported V5 authorization action.');
-  const policySnapshot = snapshotPolicy(policy);
+  const policySnapshot = withPolicyReason(policy, () => snapshotPolicy(policy));
   verifyKnowledgeQueryResultV5(image, queryResult);
   const policyRoot = knowledgePolicyRootV5(policySnapshot);
   if (policyRoot !== image.commit.policyRoot) throw new Error('V5 policy root does not match the committed image.');

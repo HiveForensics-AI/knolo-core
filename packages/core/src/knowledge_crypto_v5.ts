@@ -34,6 +34,7 @@ import type { KnowledgeImageV5, KnowledgePolicyV1 } from './knowledge_image_v5.j
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
 import {
+  assertRunAuthorityEnvelopeFields,
   runAuthorityPayloadV1,
   verifyKnowledgeRunAuthorityV5Async,
   type KnowledgeRunAuthorityEnvelopeV1,
@@ -99,6 +100,52 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
     : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    isArrayBuffer(value) ||
+    isSharedArrayBuffer(value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value)
+  );
+}
 
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -110,17 +157,7 @@ function ownField(value: object, key: string | number): unknown {
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (
-    ArrayBuffer.isView(value) ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof ArrayBuffer ||
-    value instanceof String ||
-    value instanceof Number ||
-    value instanceof Boolean
-  ) {
+  if (isExoticBuiltinObject(value)) {
     return false;
   }
   return true;
@@ -468,6 +505,7 @@ export async function signKnowledgeRunAuthorityWithEd25519(envelope: KnowledgeRu
   const subtle = resolveSubtle(cryptoLike, 'signing');
   const snapped = snapshotOwnFields<KnowledgeRunAuthorityEnvelopeV1>(envelope, 'V5 run authority envelope');
   if (snapped.algorithm !== 'Ed25519') throw new Error('V5 run authority algorithm must be Ed25519 for this adapter.');
+  assertRunAuthorityEnvelopeFields(snapped);
   const payload = runAuthorityPayloadV1(snapped);
   const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
   return { ...snapped, signature: new Uint8Array(signature) };
@@ -585,6 +623,9 @@ function isValidExchangeKeyTimestamp(value: unknown): value is number | undefine
 function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { expectedKeyringRoot: Digest | undefined; resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
+  // No reason here: the server of @knolo/exchange sends the error to the peer
+  // and picks the HTTP status from its words. A name from the record could change
+  // the status, and the peer could find out which keys this keyring has.
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
     if (algorithm !== 'Ed25519' || !keyId || !snapped.keys) return undefined;
     const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
@@ -603,6 +644,39 @@ function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number
   return { expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };
 }
 
+/** There is no key to check the signature with. The words after it say why. */
+function noKeyError(label: string, reason: string): Error {
+  return new Error(`${label} signature verification failed. ${reason}`);
+}
+
+/** A name from a signed record, when it can be shown in one line of text. */
+function shownName(name: string, other: string): string {
+  return /^[\w@.:/+-]{1,100}$/.test(name) ? name : other;
+}
+
+/** The keys of a signer. With a keyId there is exactly one. */
+function signerKeys(
+  keyring: SnappedAuthorityKeyring,
+  principal: string,
+  algorithm: string,
+  keyId: string | undefined,
+  label: string,
+): SnappedAuthorityKey[] {
+  const signer = shownName(principal, 'this signer');
+  if (algorithm !== 'Ed25519') throw noKeyError(label, `The algorithm of ${signer} must be "Ed25519".`);
+  if (!keyring.keys) throw noKeyError(label, 'The keyring must be an object with a keys array without holes.');
+  const found = keyring.keys.filter((key) => key.principal === principal && (keyId === undefined || key.keyId === keyId));
+  const which = keyId === undefined ? signer : `${signer} with keyId ${shownName(keyId, 'of the signed record')}`;
+  if (found.length === 0) throw noKeyError(label, `The keyring has no key of ${which}.`);
+  if (keyId !== undefined && found.length > 1) throw noKeyError(label, `The keyring has more than one key of ${which}.`);
+  return found;
+}
+
+function publicKeyBytes(key: SnappedAuthorityKey, signer: string, label: string): Uint8Array {
+  if (!key.publicKey) throw noKeyError(label, `The publicKey of ${signer} in the keyring must be a Uint8Array with 32 bytes.`);
+  return new Uint8Array(key.publicKey);
+}
+
 function assertValidAuthorityKeyTimestamps(
   key: { revokedAt?: unknown; notBefore?: unknown; notAfter?: unknown },
   label: string,
@@ -617,35 +691,36 @@ function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: numbe
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519' || !snapped.keys) return undefined;
+    const principalKeys = signerKeys(snapped, principal, algorithm, keyId, label);
+    const signer = shownName(principal, 'this signer');
     if (keyId !== undefined) {
-      const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
-      if (matches.length !== 1) return undefined;
-      const key = matches[0];
-      if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
+      const key = principalKeys[0];
+      const publicKey = publicKeyBytes(key, signer, label);
       assertValidAuthorityKeyTimestamps(key, label);
       const revokedAt = key.revokedAt as number | undefined;
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
-      if (revokedAt !== undefined && now >= revokedAt) return undefined;
-      if ((notBefore !== undefined && now < notBefore) || (notAfter !== undefined && now >= notAfter)) return undefined;
-      return new Uint8Array(key.publicKey);
+      if (revokedAt !== undefined && now >= revokedAt) throw noKeyError(label, `The key of ${signer} was revoked at ${revokedAt}, and now is ${now}.`);
+      if (notBefore !== undefined && now < notBefore) throw noKeyError(label, `The key of ${signer} is valid from ${notBefore}, and now is ${now}.`);
+      if (notAfter !== undefined && now >= notAfter) throw noKeyError(label, `The key of ${signer} expired at ${notAfter}, and now is ${now}.`);
+      return publicKey;
     }
-    const principalKeys = snapped.keys.filter((key) => key.principal === principal);
     const seenKeyIds = new Set<string>();
     const active: Uint8Array[] = [];
     for (const key of principalKeys) {
-      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) return undefined;
+      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) throw noKeyError(label, `Every key of ${signer} in the keyring needs its own keyId.`);
       seenKeyIds.add(key.keyId);
       assertValidAuthorityKeyTimestamps(key, label);
-      if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
+      const publicKey = publicKeyBytes(key, signer, label);
       const revokedAt = key.revokedAt as number | undefined;
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
       const isActive = (revokedAt === undefined || now < revokedAt) && (notBefore === undefined || notBefore <= now) && (notAfter === undefined || now < notAfter);
-      if (isActive) active.push(new Uint8Array(key.publicKey));
+      if (isActive) active.push(publicKey);
     }
-    return active.length === 1 ? active[0] : undefined;
+    if (active.length === 0) throw noKeyError(label, `No key of ${signer} in the keyring is valid at ${now}.`);
+    if (active.length > 1) throw noKeyError(label, `The keyring has ${active.length} valid keys of ${signer}, so the signed record needs a keyId.`);
+    return active[0];
   };
   const verifySignature = makeEd25519VerifySignature(subtle);
   return { subtle, expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };

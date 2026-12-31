@@ -27,13 +27,13 @@ export type CortexWriteResult<T extends object> = T & {
   cortex: CortexV1;
 };
 
-function hasOwn(value: object, key: string | number): boolean {
+function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function ownField(value: object, key: string | number): unknown {
+function ownField(value: object, key: PropertyKey): unknown {
   return hasOwn(value, key)
-    ? (value as Record<string | number, unknown>)[key]
+    ? (value as Record<PropertyKey, unknown>)[key]
     : undefined;
 }
 
@@ -65,6 +65,17 @@ const ERROR_STACK = Object.getOwnPropertyDescriptor(
   Error.prototype,
   'stack'
 )?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const SENTINEL_TARGET = {};
 
 function hasIntrinsicSlot(
   fn: Function | undefined,
@@ -98,12 +109,79 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
     hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
     hasIntrinsicSlot(PROMISE_THEN, value) ||
-    hasIntrinsicSlot(ERROR_STACK, value)
+    hasIntrinsicSlot(ERROR_STACK, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, SENTINEL_TARGET) ||
+    ERROR_IS_ERROR?.(value) === true ||
+    hasOwn(value, Symbol.toStringTag)
   ) {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  try {
+    return OBJECT_TO_STRING.call(value) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
+function snapshotMemoryLog(rawLog: unknown, label: string): MemoryLogV1 {
+  if (!isPlainRecord(rawLog) || ownField(rawLog, 'version') !== 1) {
+    throw new Error(`${label} must be a valid MemoryLogV1.`);
+  }
+  const rawOps = ownField(rawLog, 'ops');
+  if (!Array.isArray(rawOps)) {
+    throw new Error(`${label} must be a valid MemoryLogV1.`);
+  }
+  const len = rawOps.length;
+  const ops: MemoryOpV1[] = [];
+  for (let i = 0; i < len; i += 1) {
+    if (rawOps.length !== len) {
+      throw new Error(`${label} ops array mutated during traversal.`);
+    }
+    if (!hasOwn(rawOps, i)) {
+      throw new Error('Cortex log ops must not be sparse.');
+    }
+    const op = rawOps[i] as MemoryOpV1;
+    if (rawOps.length !== len) {
+      throw new Error(`${label} ops array mutated during traversal.`);
+    }
+    ops.push(op);
+  }
+  if (rawOps.length !== len) {
+    throw new Error(`${label} ops array mutated during traversal.`);
+  }
+  return { version: 1, ops };
+}
+
+type CortexSnapshot = {
+  actor: string;
+  now: () => number;
+  log: MemoryLogV1;
+};
+
+function snapshotCortex(cortex: CortexV1): CortexSnapshot {
+  if (!isPlainRecord(cortex)) {
+    throw new Error('Cortex must be a plain object.');
+  }
+  const version = ownField(cortex, 'version');
+  const rawActor = ownField(cortex, 'actor');
+  const rawNow = ownField(cortex, 'now');
+  const rawLog = ownField(cortex, 'log');
+  if (version !== 1) {
+    throw new Error('Cortex version must be 1.');
+  }
+  if (typeof rawNow !== 'function') {
+    throw new Error('Cortex now must be a function.');
+  }
+  return {
+    actor: normalizeMemoryActor(rawActor as string),
+    now: rawNow as () => number,
+    log: snapshotMemoryLog(rawLog, 'Cortex log'),
+  };
 }
 
 export function createCortex(opts: {
@@ -120,27 +198,10 @@ export function createCortex(opts: {
   if (rawNow !== undefined && typeof rawNow !== 'function') {
     throw new Error('Cortex now option must be a function.');
   }
-  let log: MemoryLogV1;
-  if (rawLog !== undefined) {
-    if (
-      !isPlainRecord(rawLog) ||
-      ownField(rawLog, 'version') !== 1 ||
-      !Array.isArray(ownField(rawLog, 'ops'))
-    ) {
-      throw new Error('Cortex log option must be a valid MemoryLogV1.');
-    }
-    const rawOps = ownField(rawLog, 'ops') as MemoryOpV1[];
-    const ops: MemoryOpV1[] = [];
-    for (let i = 0; i < rawOps.length; i += 1) {
-      if (!hasOwn(rawOps, i)) {
-        throw new Error('Cortex log ops must not be sparse.');
-      }
-      ops.push(rawOps[i]);
-    }
-    log = { version: 1, ops };
-  } else {
-    log = createMemoryLog();
-  }
+  const log =
+    rawLog !== undefined
+      ? snapshotMemoryLog(rawLog, 'Cortex log option')
+      : createMemoryLog();
   return {
     version: 1,
     actor: normalizeMemoryActor((rawActor as string | undefined) ?? 'cortex'),
@@ -154,9 +215,10 @@ export function remember(
   cortex: CortexV1,
   input: MemoryInputV1
 ): CortexWriteResult<{ memory: MemoryEngramV1; op: MemoryOpV1 }> {
+  const state = snapshotCortex(cortex);
   const memory = normalizeMemoryInput(input, {
-    actor: cortex.actor,
-    ts: cortex.now(),
+    actor: state.actor,
+    ts: state.now(),
   });
   const op: MemoryOpV1 = {
     op: 'remember',
@@ -164,7 +226,7 @@ export function remember(
     actor: memory.actor,
     memory,
   };
-  return applyWrite(cortex, op, { memory });
+  return applyWrite(state, op, { memory });
 }
 
 export function forget(
@@ -172,6 +234,10 @@ export function forget(
   id: string,
   provenance: { ts?: number; actor?: string } = {}
 ): CortexWriteResult<{ memoryId: string; op: MemoryOpV1 }> {
+  const state = snapshotCortex(cortex);
+  if (typeof id !== 'string') {
+    throw new Error('Memory id must be a string.');
+  }
   if (!isPlainRecord(provenance)) {
     throw new Error('Cortex provenance must be a plain object.');
   }
@@ -180,10 +246,10 @@ export function forget(
   const op: MemoryOpV1 = {
     op: 'forget',
     id,
-    ts: normalizeMemoryTimestamp(rawTs ?? cortex.now()),
-    actor: normalizeMemoryActor(rawActor ?? cortex.actor),
+    ts: normalizeMemoryTimestamp(rawTs ?? state.now()),
+    actor: normalizeMemoryActor(rawActor ?? state.actor),
   };
-  return applyWrite(cortex, op, { memoryId: id });
+  return applyWrite(state, op, { memoryId: id });
 }
 
 export function labelMemory(
@@ -192,6 +258,10 @@ export function labelMemory(
   labels: string | readonly string[],
   provenance: { ts?: number; actor?: string } = {}
 ): CortexWriteResult<{ memory?: MemoryEngramV1; op: MemoryOpV1 }> {
+  const state = snapshotCortex(cortex);
+  if (typeof id !== 'string') {
+    throw new Error('Memory id must be a string.');
+  }
   if (!isPlainRecord(provenance)) {
     throw new Error('Cortex provenance must be a plain object.');
   }
@@ -202,10 +272,10 @@ export function labelMemory(
     op: 'label',
     id,
     labels: normalizedLabels,
-    ts: normalizeMemoryTimestamp(rawTs ?? cortex.now()),
-    actor: normalizeMemoryActor(rawActor ?? cortex.actor),
+    ts: normalizeMemoryTimestamp(rawTs ?? state.now()),
+    actor: normalizeMemoryActor(rawActor ?? state.actor),
   };
-  const written = applyWrite(cortex, op, {});
+  const written = applyWrite(state, op, {});
   return {
     ...written,
     memory: written.cortex.memories.find((memory) => memory.id === id),
@@ -219,6 +289,10 @@ export function linkMemories(
   relation: string,
   provenance: { ts?: number; actor?: string; confidence?: number } = {}
 ): CortexWriteResult<{ link: MemoryLinkV1; op: MemoryOpV1 }> {
+  const state = snapshotCortex(cortex);
+  if (typeof from !== 'string' || typeof to !== 'string') {
+    throw new Error('Memory link endpoints must be strings.');
+  }
   if (!isPlainRecord(provenance)) {
     throw new Error('Cortex provenance must be a plain object.');
   }
@@ -236,8 +310,8 @@ export function linkMemories(
     throw new Error('Memory link confidence must be a finite number between 0 and 1.');
   }
   const normalizedRelation = normalizeMemoryKind(relation);
-  const ts = normalizeMemoryTimestamp(rawTs ?? cortex.now());
-  const actor = normalizeMemoryActor(rawActor ?? cortex.actor);
+  const ts = normalizeMemoryTimestamp(rawTs ?? state.now());
+  const actor = normalizeMemoryActor(rawActor ?? state.actor);
   const link: MemoryLinkV1 = {
     version: 1,
     id: createMemoryId({
@@ -262,11 +336,11 @@ export function linkMemories(
     ts,
     actor,
   };
-  return applyWrite(cortex, op, { link });
+  return applyWrite(state, op, { link });
 }
 
 function applyWrite<T extends object>(
-  cortex: CortexV1,
+  cortex: CortexSnapshot,
   op: MemoryOpV1,
   extra: T
 ): CortexWriteResult<T & { op: MemoryOpV1 }> {

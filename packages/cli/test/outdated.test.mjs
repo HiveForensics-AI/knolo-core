@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { classifyPin } from '../bin/registry/outdated.mjs';
+import { classifyPin, runHubOutdated } from '../bin/registry/outdated.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -61,24 +61,35 @@ function jsonResponse(body, status = 200) {
   };
 }
 
-async function runOutdated(args, { cwd, packs, fetchImpl, homeDir, env }) {
-  const { runHubOutdated } = await import(
-    pathToFileURL(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        '../bin/registry/outdated.mjs'
-      )
-    ).href
-  );
+function packRegistry(pinned, info, overrides = {}, status = 200) {
+  const infoUrl = `https://hub.example.test/api/v1/packs/${info.name}`;
+  return async (url, init) => {
+    assert.equal(init.method, 'GET');
+    if (String(url) === infoUrl) return jsonResponse(info);
+    assert.equal(String(url), `${infoUrl}/${pinned.version}`);
+    return jsonResponse(
+      {
+        name: info.name,
+        ...pinned,
+        url: `https://blob.example.test/${pinned.sha256}.knolo`,
+        sizeBytes: 128,
+        ...overrides,
+      },
+      status
+    );
+  };
+}
+
+async function runOutdated(args, { cwd, packs, fetchImpl }) {
   const before = writeLock(cwd, packs);
   const printed = [];
   const urls = [];
   const result = await runHubOutdated(args, {
     cwd,
-    homeDir,
-    env,
+    homeDir: cwd,
+    env: {},
     fetchImpl: async (url, init) => {
-      urls.push({ url: String(url), init });
+      urls.push(String(url));
       return fetchImpl(url, init);
     },
     print: (value) => printed.push(value),
@@ -102,20 +113,20 @@ test('a current pin prints nothing and leaves the lockfile unchanged', async () 
   assert.equal(result.exitCode, 0);
   assert.deepEqual(printed, []);
   assert.equal(after, before);
-  assert.deepEqual(
-    urls.map((call) => call.url),
-    ['https://hub.example.test/api/v1/packs/acme/refund-policy']
-  );
+  assert.deepEqual(urls, [
+    'https://hub.example.test/api/v1/packs/acme/refund-policy',
+  ]);
 });
 
 test('a higher version reports newer without requesting a download', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-newer-'));
+  const pinned = { version: '1.0.0', sha256: PIN };
   const { result, printed, urls, before, after } = await runOutdated(
     ['--json'],
     {
       cwd,
-      packs: { 'acme/refund-policy': { version: '1.0.0', sha256: PIN } },
-      fetchImpl: async () => jsonResponse(infoBody('1.2.0', LATEST)),
+      packs: { 'acme/refund-policy': pinned },
+      fetchImpl: packRegistry(pinned, infoBody('1.2.0', LATEST)),
     }
   );
   assert.equal(result.exitCode, 1);
@@ -126,37 +137,36 @@ test('a higher version reports newer without requesting a download', async () =>
   assert.equal(JSON.stringify(body).includes('blob.example.test'), false);
   assert.equal(after, before);
   assert.equal(
-    urls.some((call) => call.url.includes('download')),
+    urls.some((url) => url.includes('download')),
     false
   );
 });
 
 test('a large patch upgrade reports a nonzero exit without changing the lock', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-large-'));
+  const pinned = { version: '1.0.9007199254740992', sha256: PIN };
   const { result, printed, urls, before, after } = await runOutdated(
     ['--json'],
     {
       cwd,
-      packs: {
-        'acme/refund-policy': { version: '1.0.9007199254740992', sha256: PIN },
-      },
-      fetchImpl: async () =>
-        jsonResponse(infoBody('1.0.9007199254740993', LATEST)),
+      packs: { 'acme/refund-policy': pinned },
+      fetchImpl: packRegistry(pinned, infoBody('1.0.9007199254740993', LATEST)),
     }
   );
   assert.equal(result.exitCode, 1);
   assert.equal(JSON.parse(printed[0]).packs[0].status, 'newer');
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 2);
   assert.equal(after, before);
 });
 
 test('the same version with a different digest is a pin mismatch', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-mismatch-'));
-  const { result, printed } = await runOutdated([], {
+  const { result, printed, urls } = await runOutdated([], {
     cwd,
     packs: { 'acme/refund-policy': { version: '1.2.0', sha256: PIN } },
     fetchImpl: async () => jsonResponse(infoBody('1.2.0', OTHER)),
   });
+  assert.equal(urls.length, 1);
   assert.equal(result.exitCode, 1);
   assert.match(printed[0], /pin-mismatch/);
   assert.equal(printed[0].includes('blob.example.test'), false);
@@ -169,7 +179,7 @@ test('equivalent dotted versions still require matching digests', async (t) => {
   const { result, printed, before, after } = await runOutdated(['--json'], {
     cwd,
     packs: { 'acme/refund-policy': pinned },
-    fetchImpl: async () => jsonResponse(infoBody('1.2.0', OTHER)),
+    fetchImpl: packRegistry(pinned, infoBody('1.2.0', OTHER)),
   });
   assert.equal(result.exitCode, 1);
   const [row] = JSON.parse(printed[0]).packs;
@@ -182,15 +192,99 @@ test('equivalent dotted versions still require matching digests', async (t) => {
 
 test('a yanked latest version is not reported as newer', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-yanked-'));
-  const { result, printed } = await runOutdated([], {
+  const info = infoBody('1.2.0', LATEST, { yanked: true });
+  for (const pinned of [
+    { version: '1.0.0', sha256: PIN },
+    { version: '1.2.0', sha256: LATEST },
+  ]) {
+    const { result, printed, urls } = await runOutdated([], {
+      cwd,
+      packs: { [info.name]: pinned },
+      fetchImpl: packRegistry(pinned, info),
+    });
+    assert.equal(urls.length, pinned.version === info.latest.version ? 1 : 2);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.report.packs[0].status, 'yanked');
+    assert.equal(printed[0].includes('newer'), false);
+  }
+});
+
+for (const [version, sha256, activeStatus] of [
+  ['1.2.0', LATEST, 'newer'],
+  ['1.00.0', PIN, 'current'],
+]) {
+  test(`a yanked pin is distinct from an active pin with latest ${version}`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-pin-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const pinned = { version: '1.0.0', sha256: PIN };
+    const info = infoBody(version, sha256, { yanked: false });
+    const infoUrl = `https://hub.example.test/api/v1/packs/${info.name}`;
+    for (const [manifest, httpStatus, status] of [
+      [{ yanked: false }, 200, activeStatus],
+      [{ yanked: true }, 200, 'pin-yanked'],
+      [{ code: 'yanked' }, 410, 'pin-yanked'],
+    ]) {
+      const { result, printed, urls, before, after } = await runOutdated(
+        ['--json'],
+        {
+          cwd,
+          packs: { [info.name]: pinned },
+          fetchImpl: packRegistry(pinned, info, manifest, httpStatus),
+        }
+      );
+      assert.equal(after, before);
+      assert.deepEqual(urls, [infoUrl, `${infoUrl}/${pinned.version}`]);
+      assert.deepEqual(JSON.parse(printed[0]).packs, [
+        { name: info.name, pinned, latest: { version, sha256 }, status },
+      ]);
+      assert.equal(result.exitCode, status === 'current' ? 0 : 1);
+    }
+  });
+}
+
+test('the table shows a withdrawn pin even when it is ahead of latest', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-ahead-yank-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pinned = { version: '2.0.0', sha256: PIN };
+  const info = infoBody('1.0.0', LATEST);
+  const { printed, result } = await runOutdated([], {
     cwd,
-    packs: { 'acme/refund-policy': { version: '1.0.0', sha256: PIN } },
-    fetchImpl: async () =>
-      jsonResponse(infoBody('1.2.0', LATEST, { yanked: true })),
+    packs: { [info.name]: pinned },
+    fetchImpl: packRegistry(pinned, info, { yanked: true }),
   });
   assert.equal(result.exitCode, 1);
-  assert.equal(result.report.packs[0].status, 'yanked');
-  assert.equal(printed[0].includes('newer'), false);
+  assert.match(
+    printed[0],
+    /acme\/refund-policy\s+2\.0\.0\s+1\.0\.0\s+pin-yanked$/
+  );
+});
+
+test('a missing or mismatched manifest cannot establish a yanked pin', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-bad-pin-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pinned = { version: '1.0.0', sha256: PIN };
+  const info = infoBody('1.2.0', LATEST);
+  const before = writeLock(cwd, { [info.name]: pinned });
+  const printed = [];
+  for (const [manifest, status, message] of [
+    [{ code: 'not_found' }, 404, /pack version not found/],
+    [{ name: 'acme/other', yanked: true }, 410, /name mismatch/],
+    [{ version: '1.1.0', yanked: true }, 200, /version mismatch/],
+    [{ yanked: 'true' }, 200, /yanked must be a boolean/],
+  ]) {
+    await assert.rejects(
+      runHubOutdated(['--json'], {
+        cwd,
+        homeDir: cwd,
+        env: {},
+        fetchImpl: packRegistry(pinned, info, manifest, status),
+        print: (value) => printed.push(value),
+      }),
+      message
+    );
+  }
+  assert.deepEqual(printed, []);
+  assert.equal(readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8'), before);
 });
 
 test('a registry error prints no report and leaves the lockfile unchanged', async () => {
@@ -199,22 +293,21 @@ test('a registry error prints no report and leaves the lockfile unchanged', asyn
     'acme/refund-policy': { version: '1.0.0', sha256: PIN },
     'acme/other-notes': { version: '1.0.0', sha256: PIN },
   });
-  const { runHubOutdated } = await import(
-    pathToFileURL(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        '../bin/registry/outdated.mjs'
-      )
-    ).href
-  );
   const printed = [];
   let calls = 0;
   await assert.rejects(() =>
     runHubOutdated([], {
       cwd,
+      homeDir: cwd,
+      env: {},
       fetchImpl: async () => {
         calls += 1;
-        if (calls === 1) return jsonResponse(infoBody('2.0.0', LATEST));
+        if (calls === 1) {
+          return jsonResponse({
+            ...infoBody('1.0.0', LATEST),
+            name: 'acme/other-notes',
+          });
+        }
         return jsonResponse({ error: 'unavailable' }, 500);
       },
       print: (value) => printed.push(value),
@@ -226,14 +319,6 @@ test('a registry error prints no report and leaves the lockfile unchanged', asyn
 
 test('a missing lockfile and a foreign registry throw before a report', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-missing-'));
-  const { runHubOutdated } = await import(
-    pathToFileURL(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        '../bin/registry/outdated.mjs'
-      )
-    ).href
-  );
   const printed = [];
   await assert.rejects(
     () => runHubOutdated([], { cwd, print: (value) => printed.push(value) }),
@@ -259,19 +344,21 @@ test('a missing lockfile and a foreign registry throw before a report', async ()
 
 test('a non-numeric version is uncomparable and an older registry version is ahead', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-version-'));
+  const beta = { version: '1.0.0-beta', sha256: PIN };
   const odd = await runOutdated(['--json'], {
     cwd,
-    packs: { 'acme/refund-policy': { version: '1.0.0-beta', sha256: PIN } },
-    fetchImpl: async () => jsonResponse(infoBody('1.2.0', LATEST)),
+    packs: { 'acme/refund-policy': beta },
+    fetchImpl: packRegistry(beta, infoBody('1.2.0', LATEST)),
   });
   assert.equal(odd.result.report.packs[0].status, 'uncomparable');
   assert.equal(odd.result.exitCode, 1);
 
   const aheadDir = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-ahead-'));
+  const pinned = { version: '2.0.0', sha256: PIN };
   const ahead = await runOutdated([], {
     cwd: aheadDir,
-    packs: { 'acme/refund-policy': { version: '2.0.0', sha256: PIN } },
-    fetchImpl: async () => jsonResponse(infoBody('1.0.0', LATEST)),
+    packs: { 'acme/refund-policy': pinned },
+    fetchImpl: packRegistry(pinned, infoBody('1.0.0', LATEST)),
   });
   assert.equal(ahead.result.report.packs[0].status, 'ahead');
   assert.match(ahead.printed[0], /ahead/);
@@ -298,6 +385,7 @@ test('help and a missing lockfile use the command exit path', () => {
   });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /contacts the registry/);
+  assert.match(help.stdout, /pin-yanked/);
   assert.match(help.stdout, /does not download bytes/);
 
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-cli-missing-'));
