@@ -13,10 +13,6 @@ export type OllamaProviderOptions = {
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly modelId: string;
   readonly endpoint: string;
@@ -37,12 +33,12 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
         throw new Error('Ollama options must be an object.');
       }
-      rawModelId = hasOwn(opts, 'modelId') ? opts.modelId : undefined;
-      rawEndpoint = hasOwn(opts, 'endpoint') ? opts.endpoint : undefined;
-      rawTimeoutMs = hasOwn(opts, 'timeoutMs') ? opts.timeoutMs : undefined;
-      rawBatchSize = hasOwn(opts, 'batchSize') ? opts.batchSize : undefined;
-      rawDimensions = hasOwn(opts, 'dimensions') ? opts.dimensions : undefined;
-      rawApi = hasOwn(opts, 'api') ? opts.api : undefined;
+      rawModelId = opts.modelId;
+      rawEndpoint = opts.endpoint;
+      rawTimeoutMs = opts.timeoutMs;
+      rawBatchSize = opts.batchSize;
+      rawDimensions = opts.dimensions;
+      rawApi = opts.api;
     } catch {
       throw new Error('Ollama options must be an object.');
     }

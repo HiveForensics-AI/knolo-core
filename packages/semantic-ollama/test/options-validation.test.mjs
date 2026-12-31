@@ -53,22 +53,37 @@ test('OllamaEmbeddingProvider rejects invalid options, blank modelId, bad endpoi
   }
 });
 
-test('OllamaEmbeddingProvider ignores inherited prototype options and accepts valid boundary values', () => {
-  const inherited = Object.create({
-    modelId: 'evil-model',
-    endpoint: 'https://evil.example',
-    timeoutMs: 1,
-    batchSize: 1,
-    dimensions: 1,
-    api: 'embeddings',
-  });
-  const provider = new OllamaEmbeddingProvider(inherited);
-  assert.equal(provider.modelId, 'qwen3-embedding:4b');
-  assert.equal(provider.endpoint, 'http://localhost:11434');
-  assert.equal(provider.timeoutMs, 30_000);
-  assert.equal(provider.batchSize, 32);
-  assert.equal(provider.dimensions, undefined);
-  assert.equal(provider.api, 'auto');
+test('OllamaEmbeddingProvider uses and checks inherited options and accepts valid boundary values', () => {
+  class RemoteOllama {
+    batchSize = 4;
+    get modelId() {
+      return 'team-model';
+    }
+    get endpoint() {
+      return 'https://ollama.example/';
+    }
+    get timeoutMs() {
+      return 5_000;
+    }
+    get dimensions() {
+      return 8;
+    }
+    get api() {
+      return 'embed';
+    }
+  }
+  const provider = new OllamaEmbeddingProvider(new RemoteOllama());
+  assert.equal(provider.modelId, 'team-model');
+  assert.equal(provider.endpoint, 'https://ollama.example');
+  assert.equal(provider.timeoutMs, 5_000);
+  assert.equal(provider.batchSize, 4);
+  assert.equal(provider.dimensions, 8);
+  assert.equal(provider.api, 'embed');
+  assert.throws(
+    () =>
+      new OllamaEmbeddingProvider(Object.create({ endpoint: 'file:///tmp/x' })),
+    /endpoint/
+  );
 
   const boundary = new OllamaEmbeddingProvider({
     endpoint: 'https://ollama.example///',
