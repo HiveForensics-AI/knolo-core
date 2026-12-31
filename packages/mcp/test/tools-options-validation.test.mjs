@@ -19,6 +19,28 @@ function fakeService() {
   };
 }
 
+test('an older service cannot silently skip a requested object review', async () => {
+  let get;
+  registerKnoloTools(
+    {
+      registerTool(name, _meta, handler) {
+        if (name === 'knolo_get') get = handler;
+      },
+    },
+    {
+      service: fakeService(),
+      agentId: 'reader',
+      maxHits: 1,
+      graphs: new Map(),
+    }
+  );
+  const args = { imageId: 'support', objectId: 'a', stateRoot: 'b' };
+  assert.deepEqual((await get(args)).structuredContent, {});
+  const result = await get({ ...args, reviewAsOf: '2028-02-29' });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /updated @knolo\/tools/);
+});
+
 test('registerKnoloTools rejects unsafe integer maxHits and validates own options fields fail-fast', () => {
   const validOptions = {
     service: fakeService(),

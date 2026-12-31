@@ -50,6 +50,7 @@ export {
   checkKnowledgeImageFreshnessV5,
   extractFreshnessMetadataFromText,
   parseIsoCalendarDate,
+  summarizeKnowledgeObjectFreshnessV5,
   verifyKnowledgeFreshnessReceiptV1,
 } from './knowledge_freshness_v5.js';
 export type {

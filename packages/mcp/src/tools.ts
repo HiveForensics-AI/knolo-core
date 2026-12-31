@@ -140,17 +140,18 @@ export function registerKnoloTools(
     'knolo_get',
     {
       description:
-        'Read an authorized Knolo evidence object at the state root returned by search.',
+        'Read an authorized Knolo evidence object at the state root returned by search. Optional reviewAsOf (YYYY-MM-DD) summarizes review dates for that entire object, even on a partial read.',
       inputSchema: z.object({
         imageId: z.string().min(1),
         objectId: z.string().min(1),
         stateRoot: z.string().min(1),
         start: z.number().int().min(0).nullish(),
         end: z.number().int().min(0).nullish(),
+        reviewAsOf: z.string().nullish(),
       }),
       annotations: readOnly,
     },
-    async ({ imageId, objectId, stateRoot, start, end }) => {
+    async ({ imageId, objectId, stateRoot, start, end, reviewAsOf }) => {
       try {
         await refresh?.();
         const result = await service.get(
@@ -160,9 +161,16 @@ export function registerKnoloTools(
             stateRoot,
             ...(start === undefined || start === null ? {} : { start }),
             ...(end === undefined || end === null ? {} : { end }),
+            ...(reviewAsOf == null ? {} : { reviewAsOf }),
           },
           callerFrom(server, agentId, sessionId)
         );
+        if (reviewAsOf != null && result.review === undefined) {
+          throw new KnoloPluginError(
+            'IMAGE_UNAVAILABLE',
+            'Object review requires an updated @knolo/tools.'
+          );
+        }
         return success(result);
       } catch (error) {
         return failure(error);

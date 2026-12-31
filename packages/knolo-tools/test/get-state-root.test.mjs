@@ -66,6 +66,44 @@ async function createServiceFixture(mountPolicy = policy) {
   return { root, image, service };
 }
 
+test('get checks reviewAsOf only for an authorized, pinned read', async (t) => {
+  const { root, image, service } = await createServiceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const caller = { agentId: 'mcp' };
+  const request = {
+    imageId: 'support',
+    objectId: image.objects[0].id,
+    stateRoot: image.stateRoot,
+  };
+  const plain = await service.get(request, caller);
+  assert.equal(Object.hasOwn(plain, 'review'), false);
+  const { review, ...result } = await service.get(
+    { ...request, reviewAsOf: '2028-02-29' },
+    caller
+  );
+  assert.deepEqual(result, plain);
+  assert.equal(review.summary.missingReviewBy, 1);
+  for (const reviewAsOf of [
+    '',
+    '2026-02-29',
+    '2028-02-29T00:00:00Z',
+    20280229,
+  ]) {
+    await assert.rejects(service.get({ ...request, reviewAsOf }, caller), {
+      code: 'QUERY_INVALID',
+      message: /reviewAsOf/,
+    });
+  }
+  const invalid = { ...request, reviewAsOf: 'not a date' };
+  await assert.rejects(service.get(invalid, { agentId: 'other' }), {
+    code: 'ACCESS_DENIED',
+  });
+  await assert.rejects(
+    service.get({ ...invalid, stateRoot: 'sha256-' + '0'.repeat(64) }, caller),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+});
+
 test('get rejects malformed stateRoot with QUERY_INVALID before checking mount equality', async () => {
   const { root, image, service } = await createServiceFixture();
   try {

@@ -326,6 +326,39 @@ returns `AUDIT_UNAVAILABLE` and no result.
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or
 `KNOLO_MCP_CONFIG`. Logs go to stderr. Stdout is JSON-RPC only.
 
+### Check a citation's review date
+
+A timetable can be overdue for review even if the pinned file has never
+changed. Pass `reviewAsOf` to `knolo_get` to check the object you plan to
+cite. Use an explicit UTC calendar date and the identifiers returned by
+`knolo_search`.
+
+```js
+const result = await client.callTool({
+  name: 'knolo_get',
+  arguments: {
+    imageId: hit.imageId,
+    objectId: hit.objectId,
+    stateRoot: hit.stateRoot,
+    reviewAsOf: '2028-03-01',
+  },
+});
+if (result.isError) throw new Error(result.content[0].text);
+const counts = result.structuredContent.review.summary;
+```
+
+The check covers the entire authorized object, even when you request a
+short excerpt. It uses the same metadata rules as `knolo freshness`. A
+`review_by` of `2028-02-29` counts as `expiring` on that day and `expired`
+on March 1. The warning window includes the next 14 days. Inspect
+`missingReviewBy` and `invalidReviewBy` separately. One JSON object can
+contain several claims with different dates.
+
+Only `chunk`, `source`, and `claims` objects have counts. Other kinds
+return `summary: null`. The review reports declared metadata. It cannot
+establish whether a claim is true. Omit the date or pass `null` for a
+normal read without the extra work or the `review` field.
+
 ### Optional rebuild hook
 
 A server started from a config file can run a local command before each

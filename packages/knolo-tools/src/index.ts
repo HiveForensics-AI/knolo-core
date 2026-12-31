@@ -19,6 +19,7 @@ import {
   verifyKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
   type KnowledgeAuthorizationResultV1,
+  type KnowledgeFreshnessSummaryV1,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
   type KnowledgeQueryPlanV1,
@@ -199,6 +200,7 @@ export type KnoloGetRequest = {
   stateRoot: string;
   start?: number;
   end?: number;
+  reviewAsOf?: string;
 };
 
 export type KnoloGetResult = {
@@ -209,6 +211,11 @@ export type KnoloGetResult = {
   start: number;
   end: number;
   stateRoot: string;
+  review?: {
+    asOf: string;
+    expiringWithinDays: number;
+    summary: KnowledgeFreshnessSummaryV1 | null;
+  };
 };
 
 export type KnoloVerification = {
@@ -611,6 +618,30 @@ export class KnoloOpenClawService {
       request.end,
       this.#config.maxExcerptBytes
     );
+    // Only the object already authorized for read. An excerpt may start
+    // after the header or end halfway through a JSON claim.
+    const asOf = request.reviewAsOf;
+    let review: KnoloGetResult['review'];
+    if (asOf !== undefined) {
+      // Older core releases still support ordinary reads.
+      const core = await import('@knolo/core');
+      if (typeof core.summarizeKnowledgeObjectFreshnessV5 !== 'function') {
+        throw new KnoloPluginError(
+          'IMAGE_UNAVAILABLE',
+          'Object review requires an updated @knolo/core.'
+        );
+      }
+      if (
+        typeof asOf !== 'string' ||
+        core.parseIsoCalendarDate(asOf) === null
+      ) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'reviewAsOf must be a valid YYYY-MM-DD calendar date.'
+        );
+      }
+      review = core.summarizeKnowledgeObjectFreshnessV5(object, asOf);
+    }
     return {
       imageId: mount.config.id,
       objectId: object.id,
@@ -619,6 +650,7 @@ export class KnoloOpenClawService {
       start: excerpt.start,
       end: excerpt.end,
       stateRoot: mount.image.stateRoot,
+      ...(review === undefined ? {} : { review }),
     };
   }
 

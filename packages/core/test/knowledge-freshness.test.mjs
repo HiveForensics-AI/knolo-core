@@ -9,10 +9,73 @@ import {
   digestDomain,
   extractFreshnessMetadataFromText,
   parseIsoCalendarDate,
+  summarizeKnowledgeObjectFreshnessV5,
   verifyKnowledgeFreshnessReceiptV1,
 } from '../dist/index.js';
 
 const encoder = new TextEncoder();
+
+test('an object review matches a one-object image audit, without emitting a receipt', () => {
+  const cases = [
+    {
+      kind: 'chunk',
+      bytes: encoder.encode('A winter schedule.'),
+      meta: { review_by: '2028-02-29', owner: 'desk', source: 'winter' },
+    },
+    {
+      kind: 'source',
+      bytes: encoder.encode('---\r\nreview_by: 2028-02-30\r\n---\r\nBody'),
+      meta: {},
+    },
+    {
+      kind: 'claims',
+      bytes: encoder.encode(
+        JSON.stringify({
+          owner: 'desk',
+          source: 'calendar',
+          review_by: '2028-02-29',
+          claims: [
+            { id: 'weekday' },
+            { id: 'weekend', review_by: '2028-03-15' },
+            { id: 'holiday', review_by: '2028-02-28' },
+          ],
+        })
+      ),
+      meta: {},
+    },
+  ];
+  for (const input of cases) {
+    const image = createKnowledgeImageV5({ objects: [input] });
+    for (const asOf of ['2028-02-15', '2028-02-29', '2028-03-01']) {
+      const full = checkKnowledgeImageFreshnessV5(image.bytes, { asOf });
+      assert.deepEqual(
+        summarizeKnowledgeObjectFreshnessV5(image.objects[0], asOf),
+        { asOf, expiringWithinDays: 14, summary: full.summary }
+      );
+    }
+  }
+});
+
+test('an object review distinguishes unsupported kinds from missing dates', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('Undated'), meta: {} },
+      { kind: 'metadata', bytes: encoder.encode('{}'), meta: {} },
+    ],
+  });
+  for (const object of image.objects) {
+    const { summary } = summarizeKnowledgeObjectFreshnessV5(
+      object,
+      '2028-02-29'
+    );
+    if (object.kind === 'metadata') assert.equal(summary, null);
+    else assert.equal(summary.missingReviewBy, 1);
+    assert.throws(
+      () => summarizeKnowledgeObjectFreshnessV5(object, '2027-02-29'),
+      /valid YYYY-MM-DD/
+    );
+  }
+});
 
 test('parseIsoCalendarDate validates real calendar dates including leap years', () => {
   assert.equal(typeof parseIsoCalendarDate('2026-12-20'), 'number');
