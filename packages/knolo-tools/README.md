@@ -20,6 +20,26 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+`await service.verifyReceipt(receiptId)` still verifies a local `qr_` receipt
+and returns `undefined`. To recover its excerpts after a restart, pass the
+original agent's host-supplied `caller`:
+
+```ts
+const excerpts = await service.verifyReceipt(receiptId, {
+  caller,
+  includeExcerpts: true,
+});
+```
+
+`caller.agentId` must match the receipt and still have query access to the
+mount. After checking the pins and policy, the service returns
+`{ objectId, start, end, excerpt }` in receipt order, or `[]` for no hits.
+Larger limits never expand recorded UTF-8 byte ranges `[start, end)`. If
+current `maxHits` or `maxExcerptBytes` would truncate the result, retrieval
+rejects with `QUERY_INVALID`.
+No new receipt is written. Keep the audit directory trusted: verification
+checks consistency, not the identity of the writer.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`

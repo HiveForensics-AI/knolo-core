@@ -230,6 +230,13 @@ export type KnoloStatus = {
   stale?: boolean;
 };
 
+export type KnoloQueryExcerpt = Pick<
+  KnoloSearchHit,
+  'objectId' | 'start' | 'end' | 'excerpt'
+>;
+
+type ReceiptExcerptOptions = { caller: KnoloCaller; includeExcerpts: true };
+
 export type KnoloQueryReceiptV1 = {
   version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION;
   receiptId: string;
@@ -678,11 +685,25 @@ export class KnoloOpenClawService {
     }));
   }
 
-  async verifyReceipt(receiptId: string): Promise<void> {
+  async verifyReceipt(
+    receiptId: string,
+    options: ReceiptExcerptOptions
+  ): Promise<KnoloQueryExcerpt[]>;
+  async verifyReceipt(receiptId: string): Promise<void>;
+  async verifyReceipt(
+    receiptId: string,
+    options?: ReceiptExcerptOptions
+  ): Promise<void | KnoloQueryExcerpt[]> {
     if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
-    const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
+    const caller =
+      options?.includeExcerpts === true
+        ? { agentId: options.caller?.agentId }
+        : undefined;
+    if (caller) assertCaller(caller);
+    const config = this.#config;
+    const receiptPath = path.join(config.auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
@@ -707,7 +728,15 @@ export class KnoloOpenClawService {
         'Knolo receipt envelope is invalid.'
       );
     }
-    const configuredMount = this.#mounts.get(receipt.imageId);
+    if (caller && receipt.caller?.agentId !== caller.agentId) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        'Only the original agent can request receipt excerpts.'
+      );
+    }
+    const configuredMount = caller
+      ? this.requireMount(receipt.imageId, caller)
+      : this.#mounts.get(receipt.imageId);
     if (!configuredMount) {
       throw new KnoloPluginError(
         'IMAGE_UNAVAILABLE',
@@ -735,6 +764,16 @@ export class KnoloOpenClawService {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt digest mismatch.'
+      );
+    }
+    if (
+      caller &&
+      (config !== this.#config ||
+        !authorizeChunkQuery(mount.policy, mount.config.principal))
+    ) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        'Receipt excerpts require query access on an unchanged mount.'
       );
     }
     verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
@@ -792,6 +831,13 @@ export class KnoloOpenClawService {
         'Knolo receipt returned entries are invalid.'
       );
     }
+    if (caller && receipt.returned.length > config.maxHits) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Recorded excerpts exceed the current maxHits limit.'
+      );
+    }
+    const excerpts: KnoloQueryExcerpt[] | undefined = caller ? [] : undefined;
     for (const entry of receipt.returned) {
       if (
         !entry ||
@@ -829,13 +875,26 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      readExcerpt(
+      if (caller && entry.end - entry.start > config.maxExcerptBytes) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'A recorded excerpt exceeds the current maxExcerptBytes limit.'
+        );
+      }
+      const excerpt = readExcerpt(
         object.bytes,
         entry.start,
         entry.end,
         this.#config.maxExcerptBytes
       );
+      excerpts?.push({
+        objectId: entry.objectId,
+        start: excerpt.start,
+        end: excerpt.end,
+        excerpt: excerpt.text,
+      });
     }
+    return excerpts;
   }
 
   private selectMounts(
