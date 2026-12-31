@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
+import { BoxError } from './errors.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -82,10 +83,11 @@ export function boxPolicy(): KnowledgePolicyV1 {
 
 export async function buildBox(
   config: BoxConfig,
-  now?: Date
+  now?: Date,
+  requiredScopes?: readonly BoxScopeName[]
 ): Promise<BoxPins> {
   return withBuildLock(config.output, () =>
-    buildBoxUnlocked(config, now ?? new Date())
+    buildBoxUnlocked(config, now ?? new Date(), requiredScopes)
   );
 }
 
@@ -93,9 +95,20 @@ export async function buildBox(
 // and rebuild in the same transaction without acquiring the lock twice.
 async function buildBoxUnlocked(
   config: BoxConfig,
-  now: Date
+  now: Date,
+  requiredScopes?: readonly BoxScopeName[]
 ): Promise<BoxPins> {
   const corpora = await collectCorpora(config);
+  const missing = new Set(requiredScopes);
+  for (const corpus of corpora) {
+    if (corpus.chunks.length > 0) missing.delete(corpus.scope);
+  }
+  if (missing.size > 0) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `No indexable text for required scopes: ${[...missing].join(', ')}. Check the configured roots. No build artifacts were written.`
+    );
+  }
   const previous = await readPins(config.output);
   await mkdir(config.output, { recursive: true, mode: 0o700 });
   const auditDir = path.join(config.output, 'audit');

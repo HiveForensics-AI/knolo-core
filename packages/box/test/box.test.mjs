@@ -964,6 +964,164 @@ test('a symlink into a denied directory is not indexed', async () => {
   }
 });
 
+async function publicBuildFixture(t) {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const output = path.join(home, 'out');
+  const guide = path.join(home, 'docs', 'guide.md');
+  const skill = path.join(home, 'skills', 'release', 'SKILL.md');
+  await mkdir(path.dirname(guide));
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      grokHome: home,
+      output,
+      scopes: {
+        files: { roots: ['docs'] },
+        skills: { roots: ['skills'] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    })
+  );
+  const out = [];
+  const errors = [];
+  t.mock.method(console, 'log', (line) => out.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
+  async function cli(...args) {
+    const code = await main(args, {}, home);
+    return {
+      code,
+      stdout: out.splice(0).join('\n'),
+      stderr: errors.splice(0).join('\n'),
+    };
+  }
+  const build = (...args) => cli('build', '--config', configPath, ...args);
+  return { build, cli, home, output, guide, skill };
+}
+
+test('build --require-scope keeps the previous build when a required scope empties', async (t) => {
+  const { build, output, guide, skill } = await publicBuildFixture(t);
+  await mkdir(path.dirname(skill), { recursive: true });
+  await writeFile(guide, 'Public release guide.\n');
+  await writeFile(skill, 'Public release checklist.\n');
+  const first = await build('--require-scope', 'skills');
+  assert.equal(first.code, 0, first.stderr);
+  const scopes = JSON.parse(first.stdout).map(({ id }) => id);
+  assert.deepEqual(scopes.sort(), ['files', 'skills']);
+  const artifacts = [
+    'pins.json',
+    'files.v5',
+    'skills.v5',
+    'policy.json',
+    'knolo-mcp.json',
+    'knolo-mcp-shared.json',
+  ];
+  const snapshot = () =>
+    Promise.all(artifacts.map((name) => readFile(path.join(output, name))));
+  const before = await snapshot();
+
+  await rm(skill);
+  await writeFile(guide, 'Updated public release guide.\n');
+  const blocked = await build('--require-scope', 'skills');
+  assert.equal(blocked.code, 1, blocked.stdout || blocked.stderr);
+  assert.match(blocked.stderr, /required scopes: skills\./);
+  assert.equal(blocked.stdout, '');
+  assert.deepEqual(await snapshot(), before);
+
+  await writeFile(skill, 'Restored public release checklist.\n');
+  const retry = await build(
+    '--require-scope',
+    'skills',
+    '--require-scope',
+    'files'
+  );
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.match(await indexedText(output), /Updated public release guide/);
+});
+
+test('build --require-scope reports all empty scopes once and stays opt-in', async (t) => {
+  const { build, output, guide } = await publicBuildFixture(t);
+  const blocked = await build(
+    '--require-scope',
+    'files',
+    '--require-scope',
+    'skills',
+    '--require-scope',
+    'files'
+  );
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stderr, /required scopes: files, skills\./);
+  assert.equal(blocked.stdout, '');
+  assert.deepEqual(await readdir(output), []);
+
+  await writeFile(guide, 'Public guide.\n');
+  const ordinary = await build();
+  assert.equal(ordinary.code, 0, ordinary.stderr);
+  assert.deepEqual(
+    JSON.parse(ordinary.stdout).map(({ id }) => id),
+    ['files']
+  );
+});
+
+test('build --require-scope rejects missing and invalid scope names before building', async (t) => {
+  const { build, output, guide } = await publicBuildFixture(t);
+  await writeFile(guide, 'Public guide.\n');
+  const missing = /--require-scope needs a scope name/;
+  for (const [args, message] of [
+    [['--require-scope'], missing],
+    [['--require-scope', ''], missing],
+    [['--require-scope', '--require-scope', 'files'], missing],
+    [['--require-scope', 'filez'], /Unknown scope "filez" for --require-scope/],
+    [['--require-scope=skills'], /Use --require-scope <name> with a space/],
+  ]) {
+    const result = await build(...args);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /BOX_CONFIG/);
+    assert.match(result.stderr, message);
+    assert.equal(result.stdout, '');
+    await assert.rejects(access(output), { code: 'ENOENT' });
+  }
+});
+
+test('build --require-scope is rejected by other commands before config access', async (t) => {
+  const { cli, home } = await publicBuildFixture(t);
+  const help = await cli('--help');
+  assert.equal(help.code, 0);
+  assert.match(help.stderr, /build only: --require-scope <name>/);
+  const config = path.join(home, 'new.json');
+  for (const command of [
+    'init',
+    'status',
+    'verify',
+    'ensure-fresh',
+    'export',
+    'watch',
+    'mcp',
+  ]) {
+    const args = [command, '--config', config];
+    if (command === 'init') args.push('--tolerant');
+    for (const flag of [
+      ['--require-scope', 'files'],
+      ['--require-scope=files'],
+    ]) {
+      const result = await cli(...args, ...flag);
+      assert.equal(result.code, 1, command);
+      assert.match(
+        result.stderr,
+        /BOX_CONFIG: --require-scope is only valid with knolo-box build/,
+        command
+      );
+      assert.equal(result.stdout, '', command);
+      await assert.rejects(access(config), { code: 'ENOENT' });
+    }
+  }
+  const normal = await cli('init', '--config', config, '--tolerant');
+  assert.equal(normal.code, 0, normal.stderr);
+  await access(config);
+});
+
 test('a later build removes a shared config with no mounts', async () => {
   const home = await tempHome();
   try {
