@@ -1,0 +1,16 @@
+{
+  "reference": {
+    "footprint": "Demo_Q3",
+    "pad1": "IN",
+    "pad2": "GND",
+    "pad3": "OUT",
+    "ratingV": 12
+  },
+  "cases": {
+    "kicadbomrecord0": "match",
+    "kicadbomrecord1": "reject",
+    "kicadbomrecord2": "reject",
+    "kicadbomrecord3": "reject",
+    "kicadbomrecord4": "hold"
+  }
+}

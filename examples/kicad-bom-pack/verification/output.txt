@@ -1,0 +1,30 @@
+{"sha256":"57f5a332eb10577b179b1aba20ba6e6db16e9606ca600fd90e6156166d21d672","stateRoot":"sha256-4095994b268489479beca2f872fc9aa49085e544ea3989e1ac9ddb6be8a14615"}
+knolo-mcp: serving stdio
+kicadbomrecord0 sha256-c7cce4cd8fc5ed4c0c0129d703394001ac17855254e9b22925c58f83f686e2ff match
+kicadbomrecord1 sha256-50607ef932e9ae7d72aae9e394378fff9fc41cda3d9afdc68109fb86ee250ccb reject
+kicadbomrecord2 sha256-6a28f29c7d25fd2376029a5a82d44908a5e47f821185e5a1f53dba371c9907b0 reject
+kicadbomrecord3 sha256-faa4bb5cca4bb77b5d8b3d463ae880db86a12fe20ce708e1d116aaa6a08c5d92 reject
+kicadbomrecord4 sha256-59c3f6df5e19b45729edd75c6746126b22d3aa7c873d3671a1ec85f5e80f1848 hold
+{"ok":true,"action":"export","out":"/tmp/knolo-demo-Se1j9v/proof.json","redactedCaller":false}
+
+{
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_be039736ec254470a655f1f6",
+  "byteSha256": "57f5a332eb10577b179b1aba20ba6e6db16e9606ca600fd90e6156166d21d672",
+  "stateRoot": "sha256-4095994b268489479beca2f872fc9aa49085e544ea3989e1ac9ddb6be8a14615",
+  "principal": "box:reader",
+  "redactedCaller": false,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-7a18d0b3460fe9aaa41ab6b02463df7f4027935aecb7e6ef70d0bbc3729658b0",
+  "pack": {
+    "byteSha256": "57f5a332eb10577b179b1aba20ba6e6db16e9606ca600fd90e6156166d21d672",
+    "stateRoot": "sha256-4095994b268489479beca2f872fc9aa49085e544ea3989e1ac9ddb6be8a14615"
+  }
+}
+Rejected altered image
