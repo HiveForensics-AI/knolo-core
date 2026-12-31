@@ -289,7 +289,7 @@ ${describeRegistryListPages('packs')}
     outdated:
       'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
     freshness:
-      'Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]\n       knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]\n\nAudits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.\nPass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.\nExits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.\nverify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.\nA freshness receipt checks declared metadata against --as-of. It does not verify claim truth.',
+      'Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]\n       knolo freshness verify <receipt.json> [--pack <image.v5>] [--baseline <prior.json> [--fail-on-new-errors]] [--json]\n\nAudits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.\nPass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.\nExits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.\nverify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.\n--baseline compares verified findings under the same scope and policy. --fail-on-new-errors exits 1 for added errors.\nA freshness receipt checks declared metadata against --as-of. It does not verify claim truth.',
     login:
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]\n\nStores the raw token locally. Hub write calls send Authorization: Bearer kno_….\nMint tokens at https://hub.knolo.dev/dashboard/tokens; login does not call POST /api/v1/tokens.',
     whoami: 'Usage: knolo whoami',
@@ -2212,7 +2212,7 @@ async function main() {
         const core = await loadCore();
         const { runFreshnessCli } = await import('./freshness.mjs');
         const result = await runFreshnessCli(commandArgs, { core });
-        if (result?.exitCode) process.exit(result.exitCode);
+        if (result?.exitCode) process.exitCode = result.exitCode;
         return;
       }
       if (command === 'login') return await runHubLogin(commandArgs);

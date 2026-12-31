@@ -56,6 +56,21 @@ Verify the receipt digest offline, and optionally replay the check against the V
 knolo freshness verify dist/freshness.receipt.json --pack dist/knowledge.v5 --json
 ```
 
+### Checking for newly introduced errors
+
+A team may already have expired claims. To see what changed, keep two receipts from the same audit scope and policy, outside the source tree. Run the audit with the same `--as-of` date on both revisions to isolate edits. Using different dates also captures the effect of time passing.
+
+```bash
+knolo freshness verify receipts/current.json --baseline receipts/previous.json
+knolo freshness verify receipts/current.json --baseline receipts/previous.json --fail-on-new-errors --json
+```
+
+Both receipts must pass verification. With `--pack`, only the current receipt is replayed against the supplied image. For a release check, use a trusted baseline and audit the same set of sources on both sides.
+
+The comparison counts each combination of subject ID, path, claim ID, finding code and severity. It retains duplicate counts and ignores changes to the countdown and wording. An expiring warning becoming an expired error adds an error. A different record with a new error still counts even if the total number of errors stays flat. Renames, changed V5 object IDs and deleted sources can remove a finding without fixing the underlying issue.
+
+Text output shows signed changes in counts. JSON adds a `baseline` object with the prior date and digest, `newErrors`, `newWarnings`, the number of `unchanged` findings, and `changes` with counts before and after. `ok` still reports successful verification and `receiptOk` reports the current audit outcome. By default, a successful comparison exits 0. With `--fail-on-new-errors`, it exits 1 if any error was added. New warnings alone leave the exit code at 0. Invalid or incompatible receipts always fail.
+
 ## Programmatic API (`@knolo/core`)
 
 - `extractFreshnessMetadataFromText(text)`

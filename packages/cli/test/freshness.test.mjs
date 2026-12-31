@@ -418,3 +418,185 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
 });
+
+test('freshness verify compares findings by subject, counts duplicates and gates only new errors', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-baseline-');
+  const fresh = { source: 'manual', review_by: '2027-05-01' };
+  const expiring = { source: 'manual', owner: 'docs', review_by: '2027-01-01' };
+  const audit = (name, asOf, claims) => {
+    writeFileSync(path.join(cwd, 'claims.json'), JSON.stringify(claims));
+    const result = runCli(
+      ['freshness', 'claims.json', '--as-of', asOf, '--out', name, '--json'],
+      cwd
+    );
+    assert.equal(result.status, 1, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const overdue = { ...fresh, claim_id: 'old' };
+  const duplicate = { ...fresh, claim_id: '重複' };
+  const soon = { ...expiring, claim_id: 'soon' };
+  const before = audit('before.json', '2026-12-20', [overdue, duplicate, soon]);
+  const after = audit('after.json', '2026-12-21', [
+    soon,
+    duplicate,
+    duplicate,
+    { ...expiring, claim_id: 'next' },
+  ]);
+  assert.equal(before.summary.errors, after.summary.errors);
+  const compare = [
+    'freshness',
+    'verify',
+    'after.json',
+    '--baseline',
+    'before.json',
+  ];
+  const plain = runCli(compare, cwd);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /\+1 error missing-owner .*重複/);
+  assert.match(plain.stdout, /-1 error missing-owner .*old/);
+  const gate = runCli([...compare, '--json', '--fail-on-new-errors'], cwd);
+  assert.equal(gate.status, 1, gate.stderr);
+  const report = JSON.parse(gate.stdout);
+  assert.equal(report.ok, true);
+  assert.equal(report.receiptOk, false);
+  assert.equal(report.receiptDigest, after.receiptDigest);
+  assert.equal(report.baseline.receiptDigest, before.receiptDigest);
+  assert.equal(report.baseline.asOf, before.asOf);
+  assert.equal(report.baseline.newErrors, 1);
+  assert.equal(report.baseline.newWarnings, 1);
+  assert.equal(report.baseline.unchanged, 2);
+  const changes = report.baseline.changes;
+  assert.equal(changes.length, 3);
+  assert.deepEqual(
+    changes.find((c) => c.claimId === '重複'),
+    {
+      code: 'missing-owner',
+      severity: 'error',
+      subjectId: 'claims.json#重複',
+      path: 'claims.json',
+      claimId: '重複',
+      before: 1,
+      after: 2,
+    }
+  );
+  assert.equal(
+    changes.some((c) => c.claimId === 'soon'),
+    false
+  );
+  const next = audit('next.json', '2026-12-22', [
+    duplicate,
+    soon,
+    { ...expiring, claim_id: 'another' },
+  ]);
+  assert.equal(next.ok, false);
+  const warnings = runCli(
+    [
+      'freshness',
+      'verify',
+      'next.json',
+      '--baseline',
+      'after.json',
+      '--json',
+      '--fail-on-new-errors',
+    ],
+    cwd
+  );
+  assert.equal(warnings.status, 0, warnings.stderr);
+  assert.equal(JSON.parse(warnings.stdout).baseline.newWarnings, 1);
+});
+
+test('freshness verify requires a verified baseline with the same scope and policy', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-compare-');
+  const asOf = '2026-12-21';
+  const current = core.checkKnowledgeFreshnessEntriesV1([], { asOf });
+  const different = core.checkKnowledgeFreshnessEntriesV1([], {
+    asOf,
+    requireReviewBy: true,
+  });
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Hello'), meta: {} },
+    ],
+  });
+  const packed = core.checkKnowledgeImageFreshnessV5(image.bytes, { asOf });
+  writeFileSync(path.join(cwd, 'test.v5'), image.bytes);
+  for (const [file, value] of Object.entries({
+    current,
+    different,
+    packed,
+    broken: { ...current, ok: !current.ok },
+  })) {
+    writeFileSync(path.join(cwd, file), JSON.stringify(value));
+  }
+  const check = (...args) => runCli(['freshness', 'verify', ...args], cwd);
+  for (const [args, message] of [
+    [['current', '--baseline', 'broken'], /digest mismatch/],
+    [['broken', '--baseline', 'current'], /digest mismatch/],
+    [['current', '--baseline', 'packed'], /same scope/],
+    [['current', '--baseline', 'different'], /same policy/],
+    [['current', '--baseline'], /Missing value/],
+    [
+      ['current', '--baseline', 'current', '--baseline', 'current'],
+      /Duplicate/,
+    ],
+    [['current', '--fail-on-new-errors'], /requires --baseline/],
+  ]) {
+    const result = check(...args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  }
+  const replay = check(
+    'packed',
+    '--pack',
+    'test.v5',
+    '--baseline',
+    'packed',
+    '--json'
+  );
+  assert.equal(replay.status, 0, replay.stderr);
+  const report = JSON.parse(replay.stdout);
+  assert.equal(report.replayedImage, true);
+  assert.deepEqual(report.baseline.changes, []);
+  assert.equal(report.baseline.unchanged, packed.findings.length);
+  assert.equal(
+    'baseline' in JSON.parse(check('current', '--json').stdout),
+    false
+  );
+});
+
+test('freshness verify drains a large piped comparison when warnings expire', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-expiry-');
+  const entries = Array.from({ length: 260 }, (_, i) => ({
+    id: 'review-' + i,
+    path: 'manual.md',
+    source: 'owner guide',
+    owner: 'helpdesk',
+    reviewBy: '2027-01-01',
+  }));
+  for (const asOf of ['2026-12-31', '2027-01-02']) {
+    const receipt = core.checkKnowledgeFreshnessEntriesV1(entries, { asOf });
+    writeFileSync(path.join(cwd, asOf), JSON.stringify(receipt));
+  }
+  const gate = runCli(
+    [
+      'freshness',
+      'verify',
+      '2027-01-02',
+      '--baseline',
+      '2026-12-31',
+      '--fail-on-new-errors',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(gate.status, 1, gate.stderr);
+  const { baseline } = JSON.parse(gate.stdout);
+  assert.equal(baseline.newErrors, entries.length);
+  assert.equal(baseline.newWarnings, 0);
+  assert.equal(baseline.changes.length, entries.length * 2);
+  for (const row of baseline.changes) {
+    assert.equal(row.code, row.after ? 'expired' : 'expiring-soon');
+  }
+});
