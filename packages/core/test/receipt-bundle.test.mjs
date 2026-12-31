@@ -347,6 +347,46 @@ test('evidence verify checks the digest and pins and does not replay the tool', 
   assert.equal(redactedReport.toolReplayed, false);
 });
 
+test('evidence verification optionally checks the exact graph bytes', () => {
+  const image = imageWith('billing note');
+  const graph = new TextEncoder().encode('{"nodes":[]}\n');
+  const bundle = evidenceBundle(image);
+  const { recordDigest, ...body } = bundle.receipt;
+  body.tool = 'knolo_kar_verify';
+  body.graphSha256 = sha256(graph);
+  bundle.receipt = { ...body, recordDigest: evidenceDigest(body) };
+  assert.notEqual(bundle.receipt.recordDigest, recordDigest);
+  const verify = (bytes) =>
+    verifyKnoloReceiptBundleV1(bundle, image.bytes, bytes);
+  assert.throws(() => verify(graph.subarray(0, -1)), /graph digest mismatch/);
+  assert.equal(Object.hasOwn(verify(), 'verifiedGraphSha256'), false);
+  const padded = new Uint8Array(graph.length + 2);
+  padded.set(graph, 1);
+  const report = verify(padded.subarray(1, -1));
+  assert.equal(report.verifiedGraphSha256, body.graphSha256);
+  assert.equal(report.toolReplayed, false);
+  const redacted = verifyKnoloReceiptBundleV1(
+    redact(bundle),
+    image.bytes,
+    graph.buffer
+  );
+  assert.equal(redacted.verifiedGraphSha256, body.graphSha256);
+  assert.throws(() => verify('not bytes'), /graph must be/);
+  const detached = graph.slice();
+  structuredClone(detached, { transfer: [detached.buffer] });
+  assert.throws(() => verify(detached), /graph buffer is detached/);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(evidenceBundle(image), image.bytes, graph),
+    /has no graph digest/
+  );
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(queryBundle(image), image.bytes, graph),
+    /graph bytes require an evidence receipt/
+  );
+  bundle.receipt.graphSha256 = sha256(graph.subarray(0, -1));
+  assert.throws(() => verify(graph.subarray(0, -1)), /record digest mismatch/);
+});
+
 test('receipt schemas accept the bundles and reject a tampered version', async () => {
   const image = imageWith('billing note');
   const query = queryBundle(image);

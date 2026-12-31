@@ -96,6 +96,7 @@ export type KnoloReceiptBundleReportV1 = {
   decision?: KnowledgeAuthorizationResultV1['decision'];
   tool?: string;
   toolReplayed?: false;
+  verifiedGraphSha256?: string;
 };
 
 /**
@@ -105,7 +106,8 @@ export type KnoloReceiptBundleReportV1 = {
  */
 export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
-  image: ArrayBufferLike | Uint8Array
+  image: ArrayBufferLike | Uint8Array,
+  graphBytes?: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
   const bytes = asBytes(image);
@@ -128,9 +130,25 @@ export function verifyKnoloReceiptBundleV1(
     throw new Error('Receipt bundle policy root mismatch.');
   }
   if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+    if (graphBytes !== undefined) {
+      throw new Error(
+        'Receipt bundle graph bytes require an evidence receipt.'
+      );
+    }
     return verifyQuery(parsed, mounted);
   }
-  return verifyEvidence(parsed, mounted);
+  const report = verifyEvidence(parsed, mounted);
+  if (graphBytes !== undefined) {
+    if (parsed.receipt.graphSha256 === null) {
+      throw new Error('Evidence receipt has no graph digest.');
+    }
+    const digest = sha256Hex(asBytes(graphBytes, 'graph'));
+    if (digest !== parsed.receipt.graphSha256) {
+      throw new Error('Evidence receipt graph digest mismatch.');
+    }
+    report.verifiedGraphSha256 = digest;
+  }
+  return report;
 }
 
 type ParsedBundle = {
@@ -859,41 +877,41 @@ function isUint8Array(value: unknown): value is Uint8Array {
   }
 }
 
-function assertAttachedBuffer(buf: ArrayBuffer): void {
+function assertAttachedBuffer(buf: ArrayBuffer, label: string): void {
   try {
     arrayBufferSlice.call(buf, 0, 0);
   } catch {
-    throw new Error('Receipt bundle image buffer is detached.');
+    throw new Error(`Receipt bundle ${label} buffer is detached.`);
   }
 }
 
-function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
+function asBytes(
+  input: ArrayBufferLike | Uint8Array,
+  label = 'image'
+): Uint8Array {
+  const invalid = `Receipt bundle ${label} must be a non-detached Uint8Array or ArrayBuffer.`;
   if (isUint8Array(input)) {
     if (
       !typedArrayBufferGetter ||
       !typedArrayByteOffsetGetter ||
       !typedArrayByteLengthGetter
     ) {
-      throw new Error(
-        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
-      );
+      throw new Error(invalid);
     }
     const buffer = typedArrayBufferGetter.call(input) as ArrayBufferLike;
     const byteOffset = typedArrayByteOffsetGetter.call(input) as number;
     const byteLength = typedArrayByteLengthGetter.call(input) as number;
     if (isArrayBuffer(buffer)) {
-      assertAttachedBuffer(buffer);
+      assertAttachedBuffer(buffer, label);
     } else if (!isSharedArrayBuffer(buffer)) {
-      throw new Error(
-        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
-      );
+      throw new Error(invalid);
     }
     const copy = new Uint8Array(byteLength);
     uint8ArraySet.call(copy, new Uint8Array(buffer, byteOffset, byteLength));
     return copy;
   }
   if (isArrayBuffer(input)) {
-    assertAttachedBuffer(input);
+    assertAttachedBuffer(input, label);
     const byteLength = arrayBufferByteLengthGetter!.call(input) as number;
     const copy = new Uint8Array(byteLength);
     uint8ArraySet.call(copy, new Uint8Array(input));
@@ -905,9 +923,7 @@ function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
     uint8ArraySet.call(copy, new Uint8Array(input));
     return copy;
   }
-  throw new Error(
-    'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
-  );
+  throw new Error(invalid);
 }
 
 function messageOf(error: unknown): string {
