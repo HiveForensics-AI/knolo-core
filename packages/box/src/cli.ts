@@ -17,7 +17,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--shared] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
@@ -127,8 +127,12 @@ export async function main(
       return 0;
     }
     if (command === 'mcp') {
-      const configPath = path.join(config.output, 'knolo-mcp.json');
-      await assertMcpConfig(configPath);
+      const shared = argv.includes('--shared');
+      const configPath = path.join(
+        config.output,
+        shared ? 'knolo-mcp-shared.json' : 'knolo-mcp.json'
+      );
+      await assertMcpConfig(configPath, shared);
       return await launchMcp(configPath);
     }
     throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
@@ -144,27 +148,27 @@ export async function main(
   }
 }
 
-async function assertMcpConfig(configPath: string): Promise<void> {
+async function assertMcpConfig(
+  configPath: string,
+  shared: boolean
+): Promise<void> {
+  const message = shared
+    ? 'No shared mounts in knolo-mcp-shared.json. Add skills or files and run knolo-box build.'
+    : 'No images were built. Add a scope with text, then run knolo-box build.';
   let parsed: unknown;
   try {
     parsed = JSON.parse(
       (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
     );
   } catch {
-    throw new BoxError(
-      'BOX_CONFIG',
-      'No images were built. Add a scope with text, then run knolo-box build.'
-    );
+    throw new BoxError('BOX_CONFIG', message);
   }
   const mounts =
     parsed && typeof parsed === 'object'
       ? (parsed as { mounts?: unknown }).mounts
       : undefined;
   if (!Array.isArray(mounts) || mounts.length === 0) {
-    throw new BoxError(
-      'BOX_CONFIG',
-      'No images were built. Add a scope with text, then run knolo-box build.'
-    );
+    throw new BoxError('BOX_CONFIG', message);
   }
 }
 
