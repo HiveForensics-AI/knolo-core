@@ -5,17 +5,36 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from agents.exceptions import UserError
 from agency_swarm import Agent
 from agency_swarm.tools.mcp_manager import default_mcp_manager
 from agents import RunContextWrapper, set_tracing_disabled
 from agents.mcp import MCPServerStdio
 
 
-async def session(args, root):
+async def expect_rejection(opening):
+    """Only the pinned SDK's initialization failure qualifies."""
+    try:
+        await opening
+    except UserError as error:
+        if (
+            str(error)
+            != "Server not initialized. Make sure you call `connect()` first."
+        ):
+            raise
+        return
+    raise AssertionError("unexpectedly initialized with wrong pin")
+
+
+async def session(args, root, *, bad_pin=False):
     set_tracing_disabled(True)
     server = MCPServerStdio(name="Knolo", params={"command": "node", "args": args})
     try:
-        agent = await asyncio.to_thread(Agent, name="Reviewer", mcp_servers=[server])
+        opening = asyncio.to_thread(Agent, name="Reviewer", mcp_servers=[server])
+        if bad_pin:
+            await expect_rejection(opening)
+            return
+        agent = await opening
         functions = {tool.name: tool for tool in agent.tools}
         assert not agent.mcp_servers
 
@@ -76,11 +95,9 @@ def main():
                 "--config",
                 str(path),
             ]
-            try:
-                asyncio.run(session(args, root))
-            except Exception:
-                if path == config:
-                    raise
+            bad_pin = path != config
+            asyncio.run(session(args, root, bad_pin=bad_pin))
+            if bad_pin:
                 rejected = subprocess.run(
                     ["node", SERVER, "--config", path],
                     input="",
@@ -89,12 +106,11 @@ def main():
                     timeout=10,
                 )
                 assert (
-                    rejected.returncode
+                    rejected.returncode == 1
+                    and "IMAGE_INVALID" in rejected.stderr
                     and "does not match its SHA-256 pin" in rejected.stderr
                 ), rejected.stderr
                 print("Wrong pin rejected")
-            else:
-                assert path == config, "accepted wrong pin"
             pid_file = Path(str(path) + ".pid")
             pid = int(pid_file.read_text())
             pid_file.unlink()

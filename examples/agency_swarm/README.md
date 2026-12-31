@@ -15,6 +15,7 @@ cd examples/agency_swarm
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m unittest test_rejection
 python smoke.py
 ```
 
@@ -29,3 +30,5 @@ Passed with workspace and npm @knolo/mcp 0.2.7 on Linux. Both sessions
 succeeded around an intentional SHA-256 mismatch (expect IMAGE_INVALID).
 All three server processes exited. Set MCP_BIN to an absolute path to a
 trusted knolo-mcp.mjs to repeat with a separate installation.
+
+The wrong-pin probe checks only the expected SDK initialization error and confirms IMAGE_INVALID separately through the server CLI. Other errors and unexpected registration fail the smoke.
