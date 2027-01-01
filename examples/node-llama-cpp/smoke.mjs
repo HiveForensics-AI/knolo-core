@@ -1,5 +1,6 @@
 // No weights, native module, API key or running service needed.
 import assert from 'node:assert/strict';
+import { renameSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,6 +21,7 @@ async function desk(t, options) {
   });
   const service = await fixture(root, options);
   return {
+    root,
     service,
     caller,
     imageId: 'desk',
@@ -112,10 +114,20 @@ test('a query grant is insufficient without read permission', async (t) => {
   });
 });
 
-test('a rotated receipt blocks the handoff', async (t) => {
-  await assert.rejects(prepareInput(await desk(t, { maxAuditRecords: 1 })), {
-    code: 'NOT_FOUND',
-  });
+test('a missing audit directory blocks the handoff after retrieval', async (t) => {
+  const env = await desk(t, { maxAuditRecords: 1 });
+  let moved = false;
+  // Rotation can leave archived receipts readable. Move only this test's
+  // audit directory after the reads but before the final receipt checks.
+  env.encode = (text) => {
+    if (!moved) {
+      renameSync(join(env.root, 'audit'), join(env.root, 'offline'));
+      moved = true;
+    }
+    return encode(text);
+  };
+  await assert.rejects(prepareInput(env), { code: 'NOT_FOUND' });
+  assert.equal(moved, true);
 });
 
 test('the local host receives the actual framed tokens, including control tokens', () => {
