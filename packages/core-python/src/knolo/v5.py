@@ -31,6 +31,10 @@ _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
+_MAX_CBOR_UINT64 = (1 << 64) - 1
+_MIN_CBOR_INT64 = -(1 << 64)
+_HEX_LOWER = frozenset("0123456789abcdef")
+_MISSING = object()
 
 
 def mount_knowledge_image_v5(
@@ -67,12 +71,23 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
-    if query.lstrip().upper().startswith("FROM "):
+    if not isinstance(query, str):
+        raise ValueError("query_knowledge_image_v5(...): query must be a string")
+    stripped = query.lstrip()
+    if len(stripped) > 4 and stripped[:4].upper() == "FROM" and stripped[4].isspace():
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
-    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
+    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)):
         raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+    try:
+        min_score_value = float(min_score)
+    except OverflowError as exc:
+        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0") from exc
+    if not math.isfinite(min_score_value) or min_score_value < 0:
+        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+    if kind is not None and not isinstance(kind, str):
+        raise ValueError("query_knowledge_image_v5(...): kind must be a string or None")
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     terms = tokenize(query)
     if not terms:
@@ -138,6 +153,8 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
         join_kind_token = tokens[cursor][1]
         cursor += 1
         join_kind = None if join_kind_token == "*" else _normalize_query_text(join_kind_token)
+        if join_kind == "":
+            raise ValueError("V5 EQL JOIN object kind cannot be empty")
         if not _is_word(tokens, cursor, "ON"):
             raise ValueError("V5 EQL JOIN requires ON")
         cursor += 1
@@ -190,7 +207,13 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     limit = 100
     if _is_word(tokens, cursor, "LIMIT"):
         cursor += 1
-        if cursor >= len(tokens) or tokens[cursor][0] != "word" or not tokens[cursor][1].isdigit():
+        if (
+            cursor >= len(tokens)
+            or tokens[cursor][0] != "word"
+            or not _is_ascii_digits(tokens[cursor][1])
+            or len(tokens[cursor][1]) > 32
+            or len(tokens[cursor][1].lstrip("0")) > 16
+        ):
             raise ValueError("V5 EQL LIMIT requires a positive integer")
         limit = int(tokens[cursor][1])
         cursor += 1
@@ -292,7 +315,7 @@ def _lex_query(expression: str) -> list[tuple[str, str]]:
         while cursor < len(expression) and not expression[cursor].isspace() and expression[cursor] != "=":
             cursor += 1
         value = expression[start:cursor]
-        if not value or not all(char.isalnum() or char in "_.*-" for char in value):
+        if not value or not all(char.isascii() and (char.isalnum() or char in "_.*-") for char in value):
             raise ValueError(f"Invalid V5 EQL token: {value}")
         tokens.append(("word", value))
     return tokens
@@ -316,7 +339,8 @@ def _parse_literal(token: tuple[str, str]) -> Any:
         return False
     if value == "null":
         return None
-    if value.isdigit() or (value.startswith("-") and value[1:].isdigit()):
+    digits = value[1:] if value.startswith("-") else value
+    if _is_ascii_digits(digits) and len(digits) <= 32 and len(digits.lstrip("0")) <= 16:
         number = int(value)
         if -(2**53) < number < 2**53:
             return number
@@ -328,9 +352,7 @@ def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     expected = item["value"]
     if not _is_scalar(actual):
         return False
-    if isinstance(actual, str) and isinstance(expected, str):
-        return _normalize_query_text(actual) == expected
-    return actual == expected
+    return _same_scalar(actual, expected)
 
 
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
@@ -371,21 +393,26 @@ def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return obj.meta.get(field[5:], _MISSING)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    if left == right:
+    if left is None and right is None:
         return 0
-    if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
-        return -1 if left < right else 1
+    if isinstance(left, bool) and isinstance(right, bool):
+        return 0 if left is right else (1 if left else -1)
+    if (
+        isinstance(left, int)
+        and not isinstance(left, bool)
+        and isinstance(right, int)
+        and not isinstance(right, bool)
+    ):
+        return 0 if left == right else (-1 if left < right else 1)
     if isinstance(left, str) and isinstance(right, str):
         return _compare_utf8(_normalize_query_text(left), _normalize_query_text(right))
-    if isinstance(left, bool) and isinstance(right, bool):
-        return 1 if left else -1
     return _compare_utf8(_scalar_key(left), _scalar_key(right))
 
 
@@ -394,9 +421,15 @@ def _is_scalar(value: Any) -> bool:
 
 
 def _same_scalar(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is right
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left is right
+    if isinstance(left, int) and isinstance(right, int):
+        return left == right
     if isinstance(left, str) and isinstance(right, str):
         return _normalize_query_text(left) == _normalize_query_text(right)
-    return left == right
+    return False
 
 
 def _scalar_key(value: Any) -> str:
@@ -413,8 +446,18 @@ def _normalize_query_text(value: str) -> str:
     return " ".join(value.lower().split())
 
 
+def _is_ascii_digits(value: str) -> bool:
+    return bool(value) and value.isascii() and value.isdigit()
+
+
 def _supported_field(field: str) -> bool:
-    return field.lower() in ("id", "kind") or (field.lower().startswith("meta.") and all(char.isalnum() or char in "_-" for char in field[5:]))
+    lower = field.lower()
+    if lower in ("id", "kind"):
+        return True
+    if not lower.startswith("meta."):
+        return False
+    suffix = field[5:]
+    return bool(suffix) and all(char.isascii() and (char.isalnum() or char in "_-") for char in suffix)
 
 
 def _normalize_field(field: str) -> str:
@@ -945,7 +988,7 @@ class _CborReader:
         return self.data[start : self.offset]
 
 
-def _cbor_encode(value: Any) -> bytes:
+def _cbor_encode(value: Any, _depth: int = 1) -> bytes:
     if value is None:
         return b"\xf6"
     if value is False:
@@ -953,21 +996,46 @@ def _cbor_encode(value: Any) -> bytes:
     if value is True:
         return b"\xf5"
     if isinstance(value, str):
-        raw = value.encode("utf-8")
+        try:
+            raw = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise InvalidKnowledgeImageError("V5 CBOR text is not valid UTF-8") from exc
         return _cbor_length(3, len(raw)) + raw
     if isinstance(value, bytes):
         return _cbor_length(2, len(value)) + value
     if isinstance(value, int) and not isinstance(value, bool):
+        if value < _MIN_CBOR_INT64 or value > _MAX_CBOR_UINT64:
+            raise InvalidKnowledgeImageError("V5 CBOR integer out of 64-bit range")
         return _cbor_length(0 if value >= 0 else 1, value if value >= 0 else -1 - value)
     if isinstance(value, list):
-        return _cbor_length(4, len(value)) + b"".join(_cbor_encode(item) for item in value)
+        if _depth > _MAX_CBOR_DEPTH:
+            raise InvalidKnowledgeImageError("V5 CBOR nesting exceeds the limit")
+        return _cbor_length(4, len(value)) + b"".join(
+            _cbor_encode(item, _depth + 1) for item in value
+        )
     if isinstance(value, dict):
-        entries = sorted(value.items(), key=lambda item: item[0].encode("utf-8"))
-        return _cbor_length(5, len(entries)) + b"".join(_cbor_encode(key) + _cbor_encode(item) for key, item in entries)
+        if _depth > _MAX_CBOR_DEPTH:
+            raise InvalidKnowledgeImageError("V5 CBOR nesting exceeds the limit")
+        encoded_entries: list[tuple[bytes, str, Any]] = []
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise InvalidKnowledgeImageError("V5 CBOR map keys must be text")
+            try:
+                key_bytes = key.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise InvalidKnowledgeImageError("V5 CBOR map key is not valid UTF-8") from exc
+            encoded_entries.append((key_bytes, key, item))
+        encoded_entries.sort(key=lambda entry: entry[0])
+        return _cbor_length(5, len(encoded_entries)) + b"".join(
+            _cbor_length(3, len(key_bytes)) + key_bytes + _cbor_encode(item, _depth + 1)
+            for key_bytes, _, item in encoded_entries
+        )
     raise InvalidKnowledgeImageError("unsupported value in V5 canonical CBOR")
 
 
 def _cbor_length(major: int, length: int) -> bytes:
+    if isinstance(length, bool) or not isinstance(length, int) or length < 0 or length > _MAX_CBOR_UINT64:
+        raise InvalidKnowledgeImageError("V5 CBOR length out of 64-bit range")
     if length < 24:
         return bytes([(major << 5) | length])
     if length <= 0xFF:
@@ -992,10 +1060,10 @@ def _digest_domain(domain: str, payload: bytes) -> str:
 def _digest_bytes(value: str) -> bytes:
     if not isinstance(value, str) or not value.startswith(_SHA256_PREFIX) or len(value) != len(_SHA256_PREFIX) + 64:
         raise InvalidKnowledgeImageError("invalid V5 digest")
-    try:
-        return bytes.fromhex(value[len(_SHA256_PREFIX) :])
-    except ValueError as exc:
-        raise InvalidKnowledgeImageError("invalid V5 digest") from exc
+    hex_part = value[len(_SHA256_PREFIX) :]
+    if not all(ch in _HEX_LOWER for ch in hex_part):
+        raise InvalidKnowledgeImageError("invalid V5 digest")
+    return bytes.fromhex(hex_part)
 
 
 def _bytes_to_digest(value: bytes) -> str:
