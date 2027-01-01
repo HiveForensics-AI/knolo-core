@@ -271,7 +271,10 @@ test('unfinished Python export lists preserve later functions', async () => {
   const lines = ['__all__ = [', '    "lost",', 'def saved():', '    pass'];
   await writeFile(path.join(dir, 'partial.py'), lines.join('\n'));
   const chunks = await code.scanWorkspace(dir);
-  assert.equal(chunks.some((chunk) => chunk.kind === 'export'), false);
+  assert.equal(
+    chunks.some((chunk) => chunk.kind === 'export'),
+    false
+  );
   assert.equal(chunks.find((chunk) => chunk.name === 'saved').start, 3);
 });
 
