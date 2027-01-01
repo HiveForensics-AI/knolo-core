@@ -12,11 +12,12 @@ const DATA_ID = 'knolo-eval-comparison-data';
 
 export function evalUsage() {
   return `Usage: knolo eval run --questions <file> --pack <image.v5> --out <file> [--policy <policy.json>] [--label <text>]
-       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>]
+       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>] [--match exact]
 
 Runs a fixed knolo-eval-questions-v1 set against a local pack, or compares two result files.
 Baseline results can be imported from a matching JSON file. Default runs stay local and do not call a model.
 Scoring is deterministic: correct, wrong, correct abstention, missed answer, unsupported answer, missing, or ungraded.
+Use --match exact for whole answers after trimming outer whitespace. The default allows excerpts.
 A mismatched question set fails. Missing results are missing, not correct.
 HTML output is self-contained and escaped. Measurements apply only to the supplied question set.`;
 }
@@ -138,7 +139,12 @@ async function compareEval(args, options) {
     'after',
     'out',
     'judgments',
+    'match',
   ]);
+  if (flags.match !== undefined && flags.match !== 'exact')
+    throw new Error(
+      '--match accepts only exact. Omit it for extractive matching.'
+    );
   if (!flags.questions || !flags.before || !flags.after || !flags.out) {
     throw new Error(evalUsage());
   }
@@ -158,7 +164,13 @@ async function compareEval(args, options) {
   const judgments = flags.judgments
     ? JSON.parse(await readFile(path.resolve(cwd, flags.judgments), 'utf8'))
     : {};
-  const comparison = buildComparison(questions, before, after, judgments);
+  const comparison = buildComparison(
+    questions,
+    before,
+    after,
+    judgments,
+    flags.match
+  );
   const outDir = path.resolve(cwd, flags.out);
   await mkdir(outDir, { recursive: true });
   const jsonPath = path.join(outDir, 'comparison.json');
@@ -187,7 +199,7 @@ async function compareEval(args, options) {
   return comparison;
 }
 
-export function scoreQuestion(question, result, judgment) {
+export function scoreQuestion(question, result, judgment, match) {
   if (!result) {
     return { grade: 'missing', citationHit: false };
   }
@@ -213,13 +225,13 @@ export function scoreQuestion(question, result, judgment) {
   if (result.abstained || !String(result.answer ?? '').trim()) {
     return { grade: 'missed-answer', citationHit };
   }
-  if (answerMatches(question, result.answer)) {
+  if (answerMatches(question, result.answer, match)) {
     return { grade: 'correct', citationHit };
   }
   return { grade: 'wrong', citationHit };
 }
 
-function buildComparison(questions, before, after, judgments) {
+function buildComparison(questions, before, after, judgments, match) {
   const beforeMap = indexResults(before);
   const afterMap = indexResults(after);
   const rows = [];
@@ -227,12 +239,14 @@ function buildComparison(questions, before, after, judgments) {
     const beforeScore = scoreQuestion(
       question,
       beforeMap.get(question.id),
-      judgments[question.id]?.before ?? judgments[question.id]
+      judgments[question.id]?.before ?? judgments[question.id],
+      match
     );
     const afterScore = scoreQuestion(
       question,
       afterMap.get(question.id),
-      judgments[question.id]?.after ?? judgments[question.id]
+      judgments[question.id]?.after ?? judgments[question.id],
+      match
     );
     rows.push({
       id: question.id,
@@ -245,7 +259,11 @@ function buildComparison(questions, before, after, judgments) {
   return {
     version: COMPARISON_VERSION,
     questionSetSha256: digestQuestions(questions),
-    note: 'Measurements apply only to the supplied question set.',
+    note:
+      'Measurements apply only to the supplied question set.' +
+      (match === 'exact'
+        ? ' Using --match exact (trim outer whitespace only).'
+        : ''),
     before: summarizeSide(before, rows, 'before'),
     after: summarizeSide(after, rows, 'after'),
     questions: rows,
@@ -306,18 +324,21 @@ function classifyChange(before, after) {
   return 'unchanged';
 }
 
-function answerMatches(question, answer) {
-  const normalized = normalizeAnswer(answer);
+function answerMatches(question, answer, match) {
   const candidates = [
     question.expectedAnswer,
     ...(Array.isArray(question.acceptedAnswers)
       ? question.acceptedAnswers
       : []),
-  ]
-    .filter((value) => typeof value === 'string' && value.trim())
-    .map(normalizeAnswer);
-  if (candidates.some((candidate) => candidate === normalized)) return true;
-  return candidates.some(
+  ].filter((value) => typeof value === 'string' && value.trim());
+  if (match === 'exact') {
+    const text = String(answer).trim();
+    return candidates.some((value) => value.trim() === text);
+  }
+  const normalized = normalizeAnswer(answer);
+  const variants = candidates.map(normalizeAnswer);
+  if (variants.some((candidate) => candidate === normalized)) return true;
+  return variants.some(
     (candidate) => candidate.length > 0 && normalized.includes(candidate)
   );
 }

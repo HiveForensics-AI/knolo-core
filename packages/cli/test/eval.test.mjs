@@ -95,6 +95,44 @@ test('eval scoring covers correct, wrong, abstention, ungraded, and missing', ()
   assert.equal(scoreQuestion(question, null).grade, 'missing');
 });
 
+test('exact matches whole labels and accepted spellings after trimming', () => {
+  for (const [expectedAnswer, answer] of [
+    ['POSSIBLE', 'IMPOSSIBLE'],
+    ['1', '10'],
+    ['-5', '5'],
+    ['1/5', '1.5'],
+    ['A', 'a'],
+    ['X  Y', 'X Y'],
+    ['合格', '不合格'],
+    ['++', '--'],
+  ]) {
+    const q = { expectedAnswer, abstain: false };
+    const r = { answer, abstained: false };
+    assert.equal(scoreQuestion(q, r, undefined, 'exact').grade, 'wrong');
+    assert.equal(
+      scoreQuestion({ ...q, acceptedAnswers: [answer] }, r, undefined, 'exact')
+        .grade,
+      'correct'
+    );
+  }
+  const q = { expectedAnswer: '7', abstain: false, expectedSources: ['card'] };
+  const r = { answer: ' 7\n', abstained: false };
+  const exact = (result, judgment) =>
+    scoreQuestion(q, result, judgment, 'exact');
+  assert.deepEqual(exact(r), { grade: 'correct', citationHit: false });
+  assert.equal(exact({ ...r, answer: ' ' }).grade, 'missed-answer');
+  assert.equal(exact(r, 'wrong').grade, 'wrong');
+  assert.equal(exact({ ...r, ungraded: true }).grade, 'ungraded');
+  assert.equal(exact(undefined).grade, 'missing');
+  assert.equal(
+    scoreQuestion({ ...q, abstain: true }, r, undefined, 'exact').grade,
+    'unsupported-answer'
+  );
+  const passage = { ...r, answer: 'Keep for 7 years.' };
+  assert.equal(scoreQuestion(q, passage).grade, 'correct');
+  assert.equal(exact(passage).grade, 'wrong');
+});
+
 test('eval run and compare write a deterministic report and reject mismatched sets', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'knolo-eval-'));
   t.after(async () => {
@@ -192,6 +230,59 @@ test('eval run and compare write a deterministic report and reject mismatched se
   const html = await readFile(path.join(outDir, 'comparison.html'), 'utf8');
   assert.match(html, /Knolo evaluation comparison/);
   assert.doesNotMatch(html, /https?:\/\//);
+
+  // Both sides use the same matching rule. Reuse the real question digest.
+  const input = async (file, answer) => {
+    const name = path.join(dir, file);
+    await writeFile(
+      name,
+      JSON.stringify({
+        ...after,
+        results: [
+          { ...after.results[0], answer, abstained: false },
+          after.results[1],
+        ],
+      })
+    );
+    return name;
+  };
+  const args = [
+    'eval',
+    'compare',
+    '--questions',
+    questionsPath,
+    '--before',
+    await input('before-short.json', 'seventy-seven years'),
+    '--after',
+    await input('after-short.json', 'seven years'),
+    '--out',
+  ];
+  const compare = (out, ...options) =>
+    spawnSync(
+      process.execPath,
+      [cliPath, ...args, path.join(dir, out), ...options],
+      { encoding: 'utf8' }
+    );
+  const report = async (out) =>
+    JSON.parse(await readFile(path.join(dir, out, 'comparison.json'), 'utf8'));
+  const plain = compare('plain');
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal((await report('plain')).questions[0].change, 'unchanged');
+  const strict = compare('exact', '--match', 'exact');
+  assert.equal(strict.status, 0, strict.stderr);
+  const exact = await report('exact');
+  assert.equal(exact.questions[0].before.grade, 'wrong');
+  assert.equal(exact.questions[0].after.grade, 'correct');
+  assert.deepEqual(exact.changes.improved, ['retention']);
+  assert.match(exact.note, /--match exact/);
+  assert.match(
+    await readFile(path.join(dir, 'exact', 'comparison.html'), 'utf8'),
+    /--match exact/
+  );
+  const invalid = compare('invalid', '--match', 'approximate');
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr + invalid.stdout, /--match/);
+  await assert.rejects(report('invalid'), { code: 'ENOENT' });
 
   const otherQuestions = {
     ...questions,
