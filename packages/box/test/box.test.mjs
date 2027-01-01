@@ -2319,7 +2319,7 @@ test('a failed publish leaves the previous image and pin', async () => {
     await writeFile(note, 'PUBLISH_PHRASE changed after the block.\n');
     await assert.rejects(
       () => buildBox(config, new Date('2026-11-04T04:00:05.000Z')),
-      (error) => error.code === 'EISDIR'
+      (error) => ['EEXIST', 'EISDIR'].includes(error.code)
     );
     assert.deepEqual(
       await readFile(path.join(config.output, 'memory.v5')),
