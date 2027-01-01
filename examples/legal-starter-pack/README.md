@@ -11,6 +11,14 @@ This pack is a sample for orientation. It is not legal advice, not medical advic
 
 The same pin is recorded in `verification/pins.json`. After editing any skill, rebuild the image and update these two values from `pins.json`.
 
+## Install from Hub
+
+The published Hub pack is `hiveforensicsai/legal-starter@1.0.0`. The published sha256 is `6988862fd3346c9744d5a84029fcc173647704fffb1d03230d5cf6e68345fbef`.
+
+```bash
+knolo add hiveforensicsai/legal-starter@1.0.0
+```
+
 ## Rebuild and verify
 
 From repository root, with Node.js 20+ and npm workspace dependencies installed:

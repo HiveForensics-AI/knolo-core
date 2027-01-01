@@ -24,7 +24,7 @@ present only when the bundle already has `pack.reference`.
   "pack": {
     "byteSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "stateRoot": "sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "reference": "hiveforensicsai/refund-notes@1.0.0"
+    "reference": "hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0"
   }
 }
 ```
@@ -47,7 +47,7 @@ refuses to overwrite an existing file.
 ```bash
 node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json --pack ./skills.v5
 node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json \
-  --pack hiveforensicsai/refund-notes@1.0.0 \
+  --pack hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0 \
   --out verified-answer.json
 ```
 

@@ -27,7 +27,7 @@ authorization decision.
 ```bash
 knolo receipt export qr_0123456789abcdef01234567 \
   --config knolo-mcp.json \
-  --pack-ref hiveforensicsai/refund-notes@1.0.0 \
+  --pack-ref hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0 \
   --out refund.receipt.json
 ```
 
@@ -66,7 +66,7 @@ A reviewer-readable HTML report from that directory is described in
 
 ```bash
 knolo receipt verify refund.receipt.json --pack ./skills.v5
-knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0.0
+knolo receipt verify refund.receipt.json --pack hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0
 ```
 
 `--pack` is an image file, or `publisher/slug@version` resolved through
