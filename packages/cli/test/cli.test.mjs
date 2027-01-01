@@ -3032,6 +3032,28 @@ test('table rows skip fenced examples and ambiguous columns', () => {
     '| Elm | 14:00 |',
   ].join('\n');
   assert.deepEqual(tableRows(text, 'Elm'), { matches: [], truncated: false });
+
+  for (const [prefix, marker] of [
+    ['- ', '```'],
+    ['1. ', '~~~'],
+    ['10) ', '````'],
+  ]) {
+    const pad = ' '.repeat(prefix.length);
+    const list = [
+      prefix + marker + 'md',
+      ...example.split('\n').map((line) => pad + line),
+      pad + marker,
+      '',
+      header,
+      '| Elm | 15:34 |',
+    ].join('\n');
+    const result = tableRows(list, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+    assert.equal(result.truncated, false);
+  }
 });
 
 test('table rows flag a fourth match and never show a cut-off row', () => {
@@ -3051,6 +3073,23 @@ test('table rows flag a fourth match and never show a cut-off row', () => {
   ]) {
     assert.deepEqual(tableRows(text, 'Elm'), { matches: [], truncated: true });
   }
+
+  const longRow = '| Dock | ' + 'x'.repeat(512) + ' |\n';
+  const later = tableRows(header + longRow + row, 'Elm');
+  assert.equal(later.truncated, true);
+  assert.deepEqual(later.matches, [
+    {
+      line: 4,
+      cells: [
+        { header: 'Stop', value: 'Elm' },
+        { header: 'Time', value: '12:00' },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    tableRows(longRow + '| --- | --- |\n' + row, 'Elm').matches,
+    []
+  );
 });
 
 test('query requires a cell value for --table-row before opening a pack', () => {

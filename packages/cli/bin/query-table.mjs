@@ -34,20 +34,30 @@ export function tableRows(text, target) {
   let header = null;
   let previous = null;
   for (const [i, line] of lines.entries()) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
+      const close = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (
-        marker &&
-        marker[1].startsWith(fence) &&
-        !line.slice(marker[0].length).trim()
+        close &&
+        close[1].length <= fence.indent + 3 &&
+        close[2].startsWith(fence.marker)
       )
         fence = null;
       continue;
     }
-    if (marker) fence = marker[1];
 
-    if (line.length > lineLimit && /^ {0,3}\|/.test(line)) truncated = true;
-    const row = line.length <= lineLimit ? cells(line) : null;
+    // A list marker counts toward the indentation of the closing fence.
+    const prefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
+    const indent = prefix?.[0].length ?? 0;
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line.slice(indent));
+    if (open) fence = { marker: open[1], indent };
+
+    if (line.length > lineLimit && /^ {0,3}\|/.test(line)) {
+      truncated = true;
+      previous = null;
+      if (!line.trimEnd().endsWith('|')) header = null;
+      continue;
+    }
+    const row = cells(line);
     if (!row) {
       header = previous = null;
       continue;
