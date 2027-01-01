@@ -87,18 +87,19 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
+    const { declarations, objectMethods } =
       path.extname(file) === '.py'
-        ? scanPython(relative, text)
+        ? { declarations: scanPython(relative, text), objectMethods: [] }
         : scanTypeScript(relative, text);
-    if (extracted.length > MAX_CHUNKS_PER_FILE) {
+    if (declarations.length + objectMethods.length > MAX_CHUNKS_PER_FILE) {
       throw new CodeImageError(
         'CODE_TOO_MANY_CHUNKS',
         `${relative} has more than ${MAX_CHUNKS_PER_FILE} chunks.`
       );
     }
-    chunks.push(...extracted);
-    chunks.push(structureChunk(relative, text, extracted));
+    chunks.push(...declarations, ...objectMethods);
+    // The export signature already includes its object members.
+    chunks.push(structureChunk(relative, text, declarations));
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -182,7 +183,7 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
-function scanTypeScript(filePath: string, text: string): CodeChunk[] {
+function scanTypeScript(filePath: string, text: string) {
   const source = ts.createSourceFile(
     filePath,
     text,
@@ -192,6 +193,21 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   );
   const chunks: CodeChunk[] = [];
   const handledClasses = new Set<ts.Node>();
+  const objectMethods: CodeChunk[] = [];
+  const addObjectMethods = (value: ts.Expression | undefined) => {
+    if (!value || !ts.isObjectLiteralExpression(value)) return;
+    for (const member of value.properties) {
+      const callable =
+        isFunctionLike(member) ||
+        (ts.isPropertyAssignment(member) &&
+          exportKind(member.initializer) === 'function');
+      if (!callable) continue;
+      const name = nodeName(member.name, '');
+      if (name) {
+        objectMethods.push(nodeChunk(source, filePath, member, 'method', name));
+      }
+    }
+  };
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
@@ -256,6 +272,9 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       for (const declaration of declarations) {
         const name = nodeName(declaration.name, 'default');
         const initializer = unwrapExpression(declaration.initializer);
+        if (ts.isSourceFile(node.parent) && ts.isIdentifier(declaration.name)) {
+          addObjectMethods(initializer);
+        }
         if (initializer && ts.isClassExpression(initializer)) {
           handledClasses.add(initializer);
         }
@@ -274,6 +293,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isExportAssignment(node)) {
       const name = node.isExportEquals ? 'exports' : 'default';
       const expression = unwrapExpression(node.expression);
+      if (ts.isSourceFile(node.parent)) addObjectMethods(expression);
       if (expression && ts.isClassExpression(expression)) {
         handledClasses.add(expression);
       }
@@ -286,7 +306,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  return { declarations: chunks, objectMethods };
 }
 
 function isExpressionWrapper(
