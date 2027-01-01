@@ -464,6 +464,7 @@ examples/cortex-v1/  Cortex find / abstain / verify demo
 examples/eu-ai-act-engineering-readiness-pack/  EU AI Act engineering readiness pack
 examples/legal-starter-pack/  Fictional law-firm policy starter pack
 examples/clinic-starter-pack/  Fictional clinic front-desk starter pack
+examples/trust-demo-console/  Local loopback demo of receipt and answer verification
 examples/            Framework and product integration examples
 spec/                KIP contracts, including KAR-1
 conformance/kar/v1/  Public KAR vectors

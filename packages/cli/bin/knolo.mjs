@@ -74,6 +74,8 @@ const SUBCOMMANDS = new Set([
   'info',
   'outdated',
   'freshness',
+  'drift',
+  'eval',
   'login',
   'whoami',
   'logout',
@@ -235,6 +237,8 @@ Commands:
   info <publisher>/<slug> Show a Hub registry pack
   outdated                Compare lockfile pins with the registry
   freshness               Audit claim/file review_by, owner, and source freshness
+  drift                   Write a monthly source, claim, and pack drift report
+  eval                    Run or compare a fixed evaluation question set
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
   logout                  Remove the stored Hub token
@@ -292,6 +296,9 @@ ${describeRegistryListPages('packs')}
       'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the latest releases. This contacts the registry for each pack and makes a second request for the locked manifest when versions differ. A withdrawn pin is reported as pin-yanked and a withdrawn latest release as yanked. It does not download bytes, change knolo.lock.json, or install an update.',
     freshness:
       'Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]\n       knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]\n\nAudits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.\nPass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.\nExits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.\nverify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.\nA freshness receipt checks declared metadata against --as-of. It does not verify claim truth.',
+    drift:
+      'Usage: knolo drift [--month YYYY-MM] [--as-of YYYY-MM-DD] [--sources <dir>] [--previous <drift.json>] [--offline] [--receipts <export-dir>] [--pack <image.v5>] [--audit-dir <dir>] [--fail-on-drift] --out <dir>\n\nWrites drift.json and drift.html for changed sources, overdue claims, and newer pack versions. --offline marks registry checks as not checked. The report does not scan its own output as a source.',
+    eval: 'Usage: knolo eval run --questions <file> --pack <image.v5> --out <file> [--policy <policy.json>] [--label <text>]\n       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>]\n\nRuns a fixed question set against a local pack, or compares two result files. Measurements apply only to the supplied question set.',
     login:
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]\n\nStores the raw token locally. Hub write calls send Authorization: Bearer kno_….\nMint tokens at https://hub.knolo.dev/dashboard/tokens; login does not call POST /api/v1/tokens.',
     whoami: 'Usage: knolo whoami',
@@ -2225,6 +2232,18 @@ async function main() {
         const result = await runFreshnessCli(commandArgs, { core });
         if (result?.exitCode) process.exit(result.exitCode);
         return;
+      }
+      if (command === 'drift') {
+        const core = await loadCore();
+        const { runDriftCli } = await import('./drift.mjs');
+        const result = await runDriftCli(commandArgs, { core });
+        if (result?.exitCode) process.exit(result.exitCode);
+        return;
+      }
+      if (command === 'eval') {
+        const core = await loadCore();
+        const { runEvalCli } = await import('./eval.mjs');
+        return await runEvalCli(commandArgs, { core });
       }
       if (command === 'login') return await runHubLogin(commandArgs);
       if (command === 'whoami') return await runHubWhoami(commandArgs);

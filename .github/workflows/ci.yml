@@ -24,6 +24,8 @@ jobs:
         run: node examples/legal-starter-pack/verify.mjs
       - name: Verify clinic starter pack receipts
         run: node examples/clinic-starter-pack/verify.mjs
+      - name: Verify trust demo console
+        run: node --test examples/trust-demo-console/test.mjs
       - name: Check V5 formatting policy
         run: npm run format:check:all
       - name: Check cross-runtime golden vectors
