@@ -1083,6 +1083,150 @@
           "approval"
         ]
       }
+    },
+    {
+      "id": "reordered-rule-lists",
+      "world": {
+        "format": "knolo-kite-world-1",
+        "question": "Can contractor A access production?",
+        "asOf": null,
+        "stateRoot": "sha256-abababababababababababababababababababababababababababababababab",
+        "semanticRoot": null,
+        "obligations": [
+          {
+            "id": "approval",
+            "kind": "evidence",
+            "met": true,
+            "hitIds": [
+              "hit-approval"
+            ],
+            "sources": [
+              "approval.md"
+            ]
+          },
+          {
+            "id": "exception",
+            "kind": "qualification",
+            "met": true,
+            "hitIds": [
+              "hit-exception"
+            ],
+            "sources": [
+              "exception.md"
+            ]
+          },
+          {
+            "id": "policy",
+            "kind": "authority",
+            "met": false,
+            "hitIds": [],
+            "sources": []
+          },
+          {
+            "id": "embargo",
+            "kind": "authority",
+            "met": false,
+            "hitIds": [],
+            "sources": []
+          }
+        ],
+        "rules": {
+          "format": "knolo-kite-rules-1",
+          "proposition": "contractor access",
+          "support": [
+            "exception",
+            "approval"
+          ],
+          "oppose": [
+            "policy",
+            "embargo"
+          ],
+          "require": [
+            "exception",
+            "approval"
+          ],
+          "conflicts": [
+            {
+              "left": "exception",
+              "right": "policy"
+            },
+            {
+              "left": "exception",
+              "right": "embargo"
+            },
+            {
+              "left": "approval",
+              "right": "policy"
+            }
+          ],
+          "completeness": [
+            {
+              "id": "register",
+              "collection": "approvals",
+              "obligationId": "approval"
+            },
+            {
+              "id": "embargoes",
+              "collection": "notices",
+              "obligationId": "embargo"
+            }
+          ]
+        },
+        "completeness": {
+          "format": "knolo-kite-completeness-1",
+          "declarations": [
+            {
+              "id": "register",
+              "collection": "approvals",
+              "signed": true
+            },
+            {
+              "id": "embargoes",
+              "collection": "notices",
+              "signed": true
+            }
+          ]
+        },
+        "changes": [],
+        "bounds": {
+          "maxGraphNodes": 5000,
+          "maxVariants": 2048,
+          "maxCounterfactualChanges": 2,
+          "maxRetrievals": 64
+        }
+      },
+      "expected": {
+        "verdict": "WARRANTED_IN_SCOPE",
+        "baseWorld": "SUPPORTED_CLOSED",
+        "agrees": true,
+        "witness": null,
+        "worldsChecked": 1,
+        "variantsChecked": 1,
+        "counterfactualChanges": 0,
+        "invarianceRoot": "sha256-5771e7b8196a5fe64e9075ae0880160ae6b5f20d9eafc942396cf98cef5886e7",
+        "negativeCollections": [
+          "approvals",
+          "notices"
+        ],
+        "obligationIds": [
+          "approval",
+          "embargo",
+          "exception",
+          "policy"
+        ],
+        "sourcePartitions": [
+          "approval.md",
+          "exception.md"
+        ],
+        "met": [
+          "approval",
+          "exception"
+        ],
+        "unmet": [
+          "policy",
+          "embargo"
+        ]
+      }
     }
   ]
 }

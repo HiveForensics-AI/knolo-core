@@ -34,6 +34,7 @@ function world(met, extra = {}) {
       obligation('approval', 'evidence', met.includes('approval')),
       obligation('exception', 'qualification', met.includes('exception')),
       obligation('policy', 'authority', met.includes('policy')),
+      ...(extra.obligations ?? []),
     ],
     rules: {
       format: 'knolo-kite-rules-1',
@@ -45,6 +46,7 @@ function world(met, extra = {}) {
       completeness: [
         { id: 'register', collection: 'approvals', obligationId: 'approval' },
       ],
+      ...extra.rules,
     },
     completeness: extra.completeness ?? {
       format: 'knolo-kite-completeness-1',
@@ -100,6 +102,33 @@ const cases = [
     world(['policy', 'exception'], {
       asOf: '2026-11-10',
       semanticRoot: digest,
+    }),
+  ],
+  [
+    'reordered-rule-lists',
+    world(['exception', 'approval'], {
+      rules: {
+        support: ['exception', 'approval'],
+        oppose: ['policy', 'embargo'],
+        require: ['exception', 'approval'],
+        conflicts: [
+          { left: 'exception', right: 'policy' },
+          { left: 'exception', right: 'embargo' },
+          { left: 'approval', right: 'policy' },
+        ],
+        completeness: [
+          { id: 'register', collection: 'approvals', obligationId: 'approval' },
+          { id: 'embargoes', collection: 'notices', obligationId: 'embargo' },
+        ],
+      },
+      completeness: {
+        format: 'knolo-kite-completeness-1',
+        declarations: [
+          { id: 'register', collection: 'approvals', signed: true },
+          { id: 'embargoes', collection: 'notices', signed: true },
+        ],
+      },
+      obligations: [obligation('embargo', 'authority', false)],
     }),
   ],
 ].map(([id, input]) => {
