@@ -305,10 +305,24 @@ an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
-`knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
-is where the excerpt stopped. It can be less than the requested `end`, and
-it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
-that `end` to read the rest.
+`knolo_get` returns at most `maxExcerptBytes` from `start`. To request a
+smaller page without guessing the object's length, pass `maxBytes` as a
+positive integer. It limits the UTF-8 bytes of `content`, not the JSON reply.
+Omitting it or passing `null` keeps the server limit. The server still
+validates any explicit `end` before applying `maxBytes`.
+
+The returned `end` is the byte offset just after the last whole UTF-8
+character in the page. For example, `maxBytes: 6` returns `café` from
+`café€ab` and advances `end` by 5 bytes because the next character does not
+fit. A short page does not imply EOF. Resume at the returned `end` by
+passing it as `start` and keeping any original `end` bound. Stop when you
+reach that bound.
+
+If `maxBytes` cannot fit the first code point, `QUERY_INVALID` reports the
+minimum budget to retry at the same offset. Starting at EOF still returns
+the service's empty-range error, not a budget error. Older servers may ignore
+`maxBytes`; check the `knolo_get` input schema in `tools/list` before relying
+on it.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool

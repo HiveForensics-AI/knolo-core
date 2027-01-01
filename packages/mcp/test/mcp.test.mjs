@@ -317,6 +317,110 @@ test('search excerpts and subsequent pages preserve leading U+FEFF', async () =>
   }
 });
 
+test('knolo_get can cap a UTF-8 page below the server limit without knowing the object length', async () => {
+  const { config, root } = await fixture({
+    maxExcerptBytes: 12,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('public note café€ab'),
+        meta: { namespace: 'support' },
+      },
+    ],
+  });
+  const { client } = await connected(config);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'public' });
+    assert.notEqual(search.isError, true, textOf(search));
+    const [hit] = search.structuredContent.hits;
+    assert.equal(hit.excerpt, 'public note ');
+    const read = async (args) => {
+      const reply = await call(client, 'knolo_get', {
+        imageId: hit.imageId,
+        objectId: hit.objectId,
+        stateRoot: hit.stateRoot,
+        ...args,
+      });
+      assert.notEqual(reply.isError, true, textOf(reply));
+      const page = JSON.parse(textOf(reply));
+      assert.deepEqual(page, reply.structuredContent);
+      return page;
+    };
+
+    const rest = await read({ start: hit.end });
+    assert.equal(rest.content, 'café€ab');
+    const first = await read({ start: hit.end, maxBytes: 6 });
+    assert.deepEqual([first.start, first.end, first.content], [12, 17, 'café']);
+    const last = await read({ start: first.end, maxBytes: 6 });
+    assert.deepEqual([last.start, last.end, last.content], [17, 22, '€ab']);
+    assert.equal(first.content + last.content, rest.content);
+
+    const listed = await client.listTools();
+    const get = listed.tools.find((tool) => tool.name === 'knolo_get');
+    assert.match(get.inputSchema.properties.maxBytes.description, /UTF-8/);
+    const full = await read({});
+    assert.equal(full.content, hit.excerpt);
+    assert.equal(full.end, hit.end);
+    assert.deepEqual(await read({ maxBytes: null }), full);
+    assert.deepEqual(await read({ maxBytes: Number.MAX_SAFE_INTEGER }), full);
+    assert.deepEqual(await read({ start: 12, end: 17, maxBytes: 9 }), first);
+    assert.deepEqual(await read({ start: 12, end: 20, maxBytes: 6 }), first);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('knolo_get rejects maxBytes too small for one code point and preserves range errors', async () => {
+  const bytes = encoder.encode('a\u{20000}\uFEFFb');
+  const { config, image, root } = await fixture({
+    objects: [{ kind: 'chunk', bytes, meta: { namespace: 'support' } }],
+  });
+  const { client } = await connected(config);
+  try {
+    const get = (args) =>
+      call(client, 'knolo_get', {
+        imageId: config.mounts[0].id,
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        ...args,
+      });
+    for (const maxBytes of [0, -1, 1.5, '4']) {
+      const invalid = await get({ maxBytes });
+      assert.equal(invalid.isError, true);
+      assert.equal(invalid.structuredContent, undefined);
+    }
+    const short = await get({ start: 1, maxBytes: 3 });
+    assert.equal(short.isError, true);
+    assert.match(textOf(short), /^QUERY_INVALID: .*maxBytes.*at least 4/);
+    assert.equal(short.structuredContent, undefined);
+    const exact = await get({ start: 1, maxBytes: 4 });
+    assert.notEqual(exact.isError, true, textOf(exact));
+    assert.deepEqual(JSON.parse(textOf(exact)), exact.structuredContent);
+    assert.equal(exact.structuredContent.content, '\u{20000}');
+    assert.equal(exact.structuredContent.end, 5);
+
+    const next = await get({ start: exact.structuredContent.end, maxBytes: 3 });
+    assert.notEqual(next.isError, true, textOf(next));
+    const page = JSON.parse(textOf(next));
+    assert.deepEqual(page, next.structuredContent);
+    assert.deepEqual([page.start, page.end, page.content], [5, 8, '\uFEFF']);
+
+    const eof = await get({ start: bytes.length });
+    assert.equal(eof.isError, true);
+    assert.match(textOf(eof), /^QUERY_INVALID: .*empty/);
+    assert.deepEqual(await get({ start: bytes.length, maxBytes: 1 }), eof);
+    for (const end of [2, bytes.length + 1]) {
+      const original = await get({ end });
+      assert.equal(original.isError, true);
+      assert.deepEqual(await get({ end, maxBytes: 1 }), original);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('startup fails closed on pin and policy mismatches', async () => {
   const wrongHash = await fixture({
     sha256: 'a'.repeat(64),
