@@ -30,8 +30,10 @@ Scoring is deterministic:
 
 Normalized exact match and accepted variants are used first. An extractive
 passage also counts as correct when it contains the expected or accepted
-text. Missing results are missing, not correct. Ungraded answers are
-excluded from accuracy and counted separately.
+text. Missing results are reported as missing and count against accuracy.
+Accuracy is the number of correct answers and correct abstentions divided
+by all questions except those explicitly graded as ungraded. Ungraded
+answers are counted separately.
 
 `eval compare` fails when the question-set digest does not match. It writes
 `comparison.json` and a self-contained `comparison.html` with accuracy,
