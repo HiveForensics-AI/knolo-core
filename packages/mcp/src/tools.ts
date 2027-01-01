@@ -147,10 +147,18 @@ export function registerKnoloTools(
         stateRoot: z.string().min(1),
         start: z.number().int().min(0).nullish(),
         end: z.number().int().min(0).nullish(),
+        maxBytes: z
+          .number()
+          .int()
+          .min(1)
+          .nullish()
+          .describe(
+            'Limit this page of content to whole UTF-8 characters within this many bytes. Resume at the returned end. The server limit still applies.'
+          ),
       }),
       annotations: readOnly,
     },
-    async ({ imageId, objectId, stateRoot, start, end }) => {
+    async ({ imageId, objectId, stateRoot, start, end, maxBytes }) => {
       try {
         await refresh?.();
         const result = await service.get(
@@ -163,7 +171,31 @@ export function registerKnoloTools(
           },
           callerFrom(server, agentId, sessionId)
         );
-        return success(result);
+        if (
+          maxBytes === undefined ||
+          maxBytes === null ||
+          result.end - result.start <= maxBytes
+        ) {
+          return success(result);
+        }
+        const encoder = new TextEncoder();
+        const { read, written } = encoder.encodeInto(
+          result.content,
+          new Uint8Array(maxBytes)
+        );
+        if (written === 0) {
+          const [first] = result.content;
+          const minimum = encoder.encode(first).length;
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `maxBytes must be at least ${minimum} to fit the next UTF-8 code point.`
+          );
+        }
+        return success({
+          ...result,
+          content: result.content.slice(0, read),
+          end: result.start + written,
+        });
       } catch (error) {
         return failure(error);
       }
