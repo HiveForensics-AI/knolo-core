@@ -44,10 +44,118 @@ export type BuildPackOptions = {
   };
 };
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Float32Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownOption(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function toFloat32ArrayView(value: unknown, index: number): Float32Array {
+  let isFloat32 = false;
+  if (ArrayBuffer.isView(value)) {
+    if (TYPED_ARRAY_TAG) {
+      try {
+        isFloat32 = TYPED_ARRAY_TAG.call(value) === 'Float32Array';
+      } catch {
+        isFloat32 = false;
+      }
+    } else {
+      isFloat32 = value instanceof Float32Array;
+    }
+  }
+  if (!isFloat32) {
+    throw new Error(`semantic.embeddings[${index}] must be a Float32Array.`);
+  }
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Float32Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Float32Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Float32Array).byteLength;
+    return new Float32Array(
+      buffer,
+      byteOffset,
+      byteLength / Float32Array.BYTES_PER_ELEMENT
+    );
+  } catch {
+    throw new Error(
+      `semantic.embeddings[${index}] must be a non-detached Float32Array.`
+    );
+  }
+}
+
 export async function buildPack(
   docs: BuildInputDoc[],
   opts: BuildPackOptions = {}
 ): Promise<Uint8Array> {
+  if (!isPlainRecord(opts)) {
+    throw new Error('buildPack options must be an object.');
+  }
+  const format = ownOption(opts, 'format');
+  if (format !== undefined && format !== 3 && format !== 4) {
+    throw new Error(
+      `Unsupported pack format: ${String(format)}. Expected 3 or 4.`
+    );
+  }
+  const graphOpt = ownOption(opts, 'graph');
+  if (graphOpt !== undefined && !isPlainRecord(graphOpt)) {
+    throw new Error('buildPack graph options must be an object.');
+  }
+  const graphEnabledOpt = graphOpt ? ownOption(graphOpt, 'enabled') : undefined;
+  if (graphEnabledOpt !== undefined && typeof graphEnabledOpt !== 'boolean') {
+    throw new Error('buildPack graph.enabled must be a boolean.');
+  }
+  const maxEdgesPerDocOpt = graphOpt
+    ? ownOption(graphOpt, 'maxEdgesPerDoc')
+    : undefined;
+  if (
+    maxEdgesPerDocOpt !== undefined &&
+    (typeof maxEdgesPerDocOpt !== 'number' ||
+      !Number.isSafeInteger(maxEdgesPerDocOpt) ||
+      maxEdgesPerDocOpt < 1)
+  ) {
+    throw new Error(
+      'buildPack graph.maxEdgesPerDoc must be a positive safe integer.'
+    );
+  }
+  const semanticOpt = ownOption(opts, 'semantic');
+  let semanticEnabled = false;
+  if (semanticOpt !== undefined) {
+    if (!isPlainRecord(semanticOpt)) {
+      throw new Error('buildPack semantic options must be an object.');
+    }
+    const enabled = ownOption(semanticOpt, 'enabled');
+    if (typeof enabled !== 'boolean') {
+      throw new Error('buildPack semantic.enabled must be a boolean.');
+    }
+    semanticEnabled = enabled;
+  }
   const normalizedDocs = validateDocs(docs);
 
   // Preserve source text exactly. Tokenization is an indexing concern; the
@@ -65,15 +173,20 @@ export async function buildPack(
   const totalTokens = blockTokenLens.reduce((sum, len) => sum + len, 0);
   const avgBlockLen = blocks.length ? totalTokens / blocks.length : 1;
 
-  const agents = normalizeAgents(opts.agents);
-  const graphEnabled = opts.graph?.enabled ?? true;
+  const agents = normalizeAgents(
+    ownOption(opts, 'agents') as BuildPackOptions['agents']
+  );
+  const graphEnabled = (graphEnabledOpt as boolean | undefined) ?? true;
+  const maxEdgesPerDoc = maxEdgesPerDocOpt as number | undefined;
   const claimGraph = graphEnabled
     ? buildClaimGraph(normalizedDocs, {
-        maxEdgesPerDoc: opts.graph?.maxEdgesPerDoc,
+        maxEdgesPerDoc,
       })
     : null;
 
-  const analyzer = resolveAnalyzerProfile(opts.analyzer);
+  const analyzer = resolveAnalyzerProfile(
+    ownOption(opts, 'analyzer') as BuildPackOptions['analyzer']
+  );
   const meta = {
     version: 3,
     analyzer: {
@@ -114,10 +227,11 @@ export async function buildPack(
   const lexBytes = enc.encode(JSON.stringify(lexicon));
   const blocksBytes = enc.encode(JSON.stringify(blocksPayload));
 
-  const semanticEnabled = Boolean(opts.semantic?.enabled);
+  const semanticConfig = semanticOpt as
+    NonNullable<BuildPackOptions['semantic']> | undefined;
   const semanticSection =
-    semanticEnabled && opts.semantic
-      ? buildSemanticSection(blocks.length, opts.semantic)
+    semanticEnabled && semanticConfig
+      ? buildSemanticSection(blocks.length, semanticConfig)
       : undefined;
   const semBytes = semanticSection
     ? enc.encode(JSON.stringify(semanticSection.semJson))
@@ -188,14 +302,14 @@ export async function buildPack(
     out.set(graphBytes, offset);
   }
 
-  if (opts.format === 3) return out;
+  if (format === 3) return out;
   return serializePackV4(mountPackFromBuffer(out.buffer), normalizedDocs);
 }
 
 function normalizeAgents(
   input?: BuildPackOptions['agents']
 ): AgentRegistry | undefined {
-  if (!input) return undefined;
+  if (input === undefined) return undefined;
   const registry = Array.isArray(input)
     ? { version: 1 as const, agents: input }
     : input;
@@ -207,41 +321,75 @@ function buildSemanticSection(
   blockCount: number,
   semantic: NonNullable<BuildPackOptions['semantic']>
 ): { semJson: object; semBlob: Uint8Array } {
-  const { embeddings } = semantic;
+  const modelId = ownOption(semantic, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim()) {
+    throw new Error('semantic.modelId must be a non-empty string.');
+  }
+  const embeddings = ownOption(semantic, 'embeddings');
   if (!Array.isArray(embeddings) || embeddings.length !== blockCount) {
     throw new Error(
       `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
     );
   }
 
-  const quantizationType = semantic.quantization?.type ?? 'int8_l2norm';
-  if (quantizationType !== 'int8_l2norm') {
+  const quantizationOpt = ownOption(semantic, 'quantization');
+  if (quantizationOpt !== undefined && !isPlainRecord(quantizationOpt)) {
+    throw new Error('semantic.quantization must be an object.');
+  }
+  const quantizationType = quantizationOpt
+    ? ownOption(quantizationOpt, 'type')
+    : undefined;
+  if (quantizationType !== undefined && quantizationType !== 'int8_l2norm') {
     throw new Error(
-      `Unsupported semantic quantization type: ${quantizationType}`
+      `Unsupported semantic quantization type: ${String(quantizationType)}`
     );
   }
+  const perVectorScale = quantizationOpt
+    ? ownOption(quantizationOpt, 'perVectorScale')
+    : undefined;
+  if (perVectorScale !== undefined && perVectorScale !== true) {
+    throw new Error('semantic.quantization.perVectorScale must be true.');
+  }
 
-  const dims = embeddings[0]?.length ?? 0;
-  if (!dims)
-    throw new Error(
-      'semantic.embeddings must contain vectors with non-zero dimensions.'
-    );
-
-  const vecs = new Int8Array(embeddings.length * dims);
-  const scales = new Uint16Array(embeddings.length);
-
+  const normalizedEmbeddings: Float32Array[] = [];
+  let dims = 0;
   for (let i = 0; i < embeddings.length; i++) {
-    const embedding = embeddings[i];
-    if (!(embedding instanceof Float32Array)) {
+    if (!Object.prototype.hasOwnProperty.call(embeddings, i)) {
       throw new Error(`semantic.embeddings[${i}] must be a Float32Array.`);
     }
-    if (embedding.length !== dims) {
+    const embedding = toFloat32ArrayView(embeddings[i], i);
+    if (i === 0) {
+      dims = embedding.length;
+      if (!dims) {
+        throw new Error(
+          'semantic.embeddings must contain vectors with non-zero dimensions.'
+        );
+      }
+    } else if (embedding.length !== dims) {
       throw new Error(
         `semantic.embeddings[${i}] dims mismatch: expected ${dims}, got ${embedding.length}.`
       );
     }
+    for (let j = 0; j < embedding.length; j++) {
+      if (!Number.isFinite(embedding[j])) {
+        throw new Error(
+          `semantic.embeddings[${i}] must contain only finite numbers.`
+        );
+      }
+    }
+    normalizedEmbeddings.push(embedding);
+  }
+  if (!dims) {
+    throw new Error(
+      'semantic.embeddings must contain vectors with non-zero dimensions.'
+    );
+  }
 
-    const { q, scale } = quantizeEmbeddingInt8L2Norm(embedding);
+  const vecs = new Int8Array(normalizedEmbeddings.length * dims);
+  const scales = new Uint16Array(normalizedEmbeddings.length);
+
+  for (let i = 0; i < normalizedEmbeddings.length; i++) {
+    const { q, scale } = quantizeEmbeddingInt8L2Norm(normalizedEmbeddings[i]);
     vecs.set(q, i * dims);
     scales[i] = encodeScaleF16(scale);
   }
@@ -263,7 +411,7 @@ function buildSemanticSection(
 
   const semJson = {
     version: 1,
-    modelId: semantic.modelId,
+    modelId,
     dims,
     encoding: 'int8_l2norm',
     perVectorScale: true,
@@ -287,32 +435,48 @@ function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
     );
   }
 
-  return docs.map((doc, i) => {
-    if (!doc || typeof doc !== 'object') {
+  const validated: BuildInputDoc[] = [];
+  for (let i = 0; i < docs.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(docs, i)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
       );
     }
-    if (typeof doc.text !== 'string' || !doc.text.trim()) {
+    const doc = docs[i];
+    if (!isPlainRecord(doc)) {
+      throw new Error(
+        `Invalid doc at index ${i}: expected an object with a string "text" field.`
+      );
+    }
+    const text = ownOption(doc, 'text');
+    if (typeof text !== 'string' || !text.trim()) {
       throw new Error(
         `Invalid doc at index ${i}: "text" must be a non-empty string.`
       );
     }
-    if (doc.id !== undefined && typeof doc.id !== 'string') {
+    const id = ownOption(doc, 'id');
+    if (id !== undefined && typeof id !== 'string') {
       throw new Error(
         `Invalid doc at index ${i}: "id" must be a string when provided.`
       );
     }
-    if (doc.heading !== undefined && typeof doc.heading !== 'string') {
+    const heading = ownOption(doc, 'heading');
+    if (heading !== undefined && typeof heading !== 'string') {
       throw new Error(
         `Invalid doc at index ${i}: "heading" must be a string when provided.`
       );
     }
-    if (doc.namespace !== undefined && typeof doc.namespace !== 'string') {
+    const namespace = ownOption(doc, 'namespace');
+    if (namespace !== undefined && typeof namespace !== 'string') {
       throw new Error(
         `Invalid doc at index ${i}: "namespace" must be a string when provided.`
       );
     }
-    return doc;
-  });
+    const snapshot: BuildInputDoc = { text };
+    if (id !== undefined) snapshot.id = id;
+    if (heading !== undefined) snapshot.heading = heading;
+    if (namespace !== undefined) snapshot.namespace = namespace;
+    validated.push(snapshot);
+  }
+  return validated;
 }

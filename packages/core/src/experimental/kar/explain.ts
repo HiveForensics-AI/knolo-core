@@ -2,6 +2,7 @@ import { resolveAnchor } from './anchor.js';
 import { canonicalize } from './canonicalize.js';
 import { closeFrontiers } from './closure.js';
 import { coversPlan } from './cover.js';
+import { evaluateBound } from './evaluate.js';
 import { validatePlan } from './plan.js';
 import type { KarSession } from './session.js';
 import {
@@ -56,12 +57,51 @@ const FRONTIER_LABEL: Record<Frontier, string> = {
   F_A: 'AUTHORITY',
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+function isValidKarSession(value: unknown): value is KarSession {
+  if (!isPlainRecord(value)) return false;
+  const image = ownProp(value, 'image');
+  const roots = ownProp(value, 'roots');
+  return (
+    isPlainRecord(image) &&
+    typeof ownProp(image, 'knowledgeRoot') === 'string' &&
+    isPlainRecord(roots) &&
+    typeof ownProp(roots, 'semanticRoot') === 'string' &&
+    ownProp(value, 'objects') instanceof Map &&
+    ownProp(value, 'texts') instanceof Map &&
+    ownProp(value, 'nodeById') instanceof Map &&
+    isPlainRecord(ownProp(value, 'graph')) &&
+    isPlainRecord(ownProp(value, 'indexes')) &&
+    ownProp(value, 'projection') !== undefined
+  );
+}
+
+function cloneFrontiers(frontiers: Record<Frontier, string[]>): Record<Frontier, string[]> {
+  return {
+    F_S: [...frontiers.F_S],
+    F_O: [...frontiers.F_O],
+    F_Q: [...frontiers.F_Q],
+    F_T: [...frontiers.F_T],
+    F_A: [...frontiers.F_A],
+  };
+}
+
 /**
  * Deterministic explanation. No model.
  * Applicability and necessity are filled only when the session and plan
  * recompute the same certificate. Missing inputs stay null.
  */
 export function explainKarResult(session: KarSession, result: KarEvaluation | KarResult): KarExplanation {
+  if (!isValidKarSession(session)) {
+    throw new TypeError('explainKarResult requires a valid KAR session.');
+  }
   return buildExplanation(session, result);
 }
 
@@ -76,11 +116,22 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
     throw new Error('explainKarResult requires a KAR evaluation or certificate.');
   }
   const evaluation = isEvaluation(result) ? result : null;
-  const plan = evaluation?.plan ?? null;
-  const proposition = evaluation?.proposition ?? '';
+  const evaluationRecord = evaluation as unknown as Record<string, unknown> | null;
+  const rawPlan = evaluationRecord ? ownProp(evaluationRecord, 'plan') : undefined;
+  const plan = rawPlan ? validatePlan(rawPlan) : null;
+  const rawProposition = evaluationRecord ? ownProp(evaluationRecord, 'proposition') : undefined;
+  const proposition = typeof rawProposition === 'string' ? rawProposition : null;
+  const rawSelectedEvidence = evaluationRecord ? ownProp(evaluationRecord, 'selectedEvidence') : undefined;
+  const sessionMatches = Boolean(
+    session &&
+    session.image.knowledgeRoot === certificate.roots.knowledgeRoot &&
+    session.roots.semanticRoot === certificate.roots.semanticRoot
+  );
   const selected = new Set(certificate.evidenceIds);
   const choiceById = new Map(certificate.choices.map((choice) => [choice.evidenceId, choice]));
-  const admissions = session && plan ? admissionsFor(session, plan, proposition, certificate) : null;
+  const admissions = sessionMatches && session && plan && proposition !== null
+    ? admissionsFor(session, plan, proposition, certificate)
+    : null;
 
   const evidence: KarExplanationEvidence[] = [];
   const seen = new Set<string>();
@@ -128,9 +179,14 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
       anchorRoot: certificate.roots.anchorRoot,
     },
     grounding: groundingLine(plan),
-    frontiers: certificate.frontiers,
-    selectedEvidence: evaluation?.selectedEvidence ?? certificate.evidenceIds.map((id) => {
-      const object = session?.objects.get(id);
+    frontiers: cloneFrontiers(certificate.frontiers),
+    selectedEvidence: Array.isArray(rawSelectedEvidence)
+      ? (rawSelectedEvidence as KarSelectedEvidence[]).map((row) => ({
+          ...row,
+          frontiers: Array.isArray(row.frontiers) ? [...row.frontiers] : [],
+        }))
+      : certificate.evidenceIds.map((id) => {
+      const object = sessionMatches ? session?.objects.get(id) : undefined;
       const row: KarSelectedEvidence = {
         id,
         frontiers: choiceById.get(id)?.frontiers ?? [],
@@ -152,6 +208,15 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
 }
 
 export function renderKarExplanation(explanation: KarExplanation): string {
+  if (
+    !isPlainRecord(explanation) ||
+    typeof ownProp(explanation, 'status') !== 'string' ||
+    !isPlainRecord(ownProp(explanation, 'anchor')) ||
+    !isPlainRecord(ownProp(explanation, 'frontiers')) ||
+    !Array.isArray(ownProp(explanation, 'evidence'))
+  ) {
+    throw new TypeError('renderKarExplanation requires a valid KarExplanation object.');
+  }
   const lines: string[] = [];
   lines.push(`status ${explanation.status}`);
   if (explanation.grounding) lines.push(explanation.grounding);
@@ -183,6 +248,16 @@ export function renderKarExplanation(explanation: KarExplanation): string {
 
 /** Human rendering of an evaluation for the CLI. */
 export function renderKarEvaluation(evaluation: KarEvaluation): string {
+  if (
+    !isPlainRecord(evaluation) ||
+    typeof ownProp(evaluation, 'status') !== 'string' ||
+    !Array.isArray(ownProp(evaluation, 'selectedEvidence')) ||
+    !isPlainRecord(ownProp(evaluation, 'frontiers')) ||
+    !isPlainRecord(ownProp(evaluation, 'certificate')) ||
+    !isPlainRecord(ownProp(evaluation, 'image'))
+  ) {
+    throw new TypeError('renderKarEvaluation requires a valid KarEvaluation object.');
+  }
   const lines: string[] = [];
   lines.push('STATUS');
   lines.push(evaluation.status);
@@ -219,7 +294,23 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
 
 function admissionsFor(session: KarSession, plan: Plan, proposition: string, certificate: KarResult) {
   const validated = validatePlan(plan);
-  if (!validated || proposition.length === 0 && plan.anchor.mode !== 'supplied') return null;
+  if (!validated) return null;
+  const recomputed = evaluateBound({
+    prepared: {
+      image: session.projection,
+      knowledgeRoot: session.image.knowledgeRoot,
+      texts: session.texts as Map<string, string>,
+    },
+    graph: session.graph,
+    indexes: session.indexes,
+    imageInput: session.projection,
+    graphInput: session.graph,
+    query: proposition,
+    planInput: validated,
+    knowledgeRoot: session.image.knowledgeRoot,
+    semanticRoot: session.roots.semanticRoot,
+  });
+  if (canonicalize(recomputed) !== canonicalize(certificate)) return null;
   const nodeIds = new Set(session.nodeById.keys());
   const resolved = resolveAnchor(proposition, nodeIds, validated.anchor);
   if (resolved.rejected) return null;
@@ -306,5 +397,9 @@ function witnessOrder(left: Witness, right: Witness): number {
 }
 
 function isEvaluation(value: KarEvaluation | KarResult): value is KarEvaluation {
-  return 'certificate' in value && 'selectedEvidence' in value;
+  return (
+    isPlainRecord(value) &&
+    Object.prototype.hasOwnProperty.call(value, 'certificate') &&
+    Object.prototype.hasOwnProperty.call(value, 'selectedEvidence')
+  );
 }

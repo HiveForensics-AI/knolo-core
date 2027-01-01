@@ -14,72 +14,94 @@ import {
   type KarResultRefV1,
 } from './types.js';
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField<T = unknown>(obj: unknown, key: string): T | undefined {
+  if (!isPlainRecord(obj)) return undefined;
+  return Object.prototype.hasOwnProperty.call(obj, key) ? (obj[key] as T) : undefined;
+}
+
 export function validateCortexTrace(input: unknown): CortexTraceV1 {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainRecord(input)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Cortex trace must be an object.', 'trace');
   }
-  const trace = input as CortexTraceV1;
-  if (trace.format !== CORTEX_TRACE_FORMAT) {
+  const trace = input as unknown as CortexTraceV1;
+  if (ownField(trace, 'format') !== CORTEX_TRACE_FORMAT) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Unsupported cortex trace format.', 'format');
   }
-  if (typeof trace.question !== 'string' || trace.question.length === 0 || trace.question.length > CORTEX_LIMITS.maxQuestionChars) {
+  const question = ownField(trace, 'question');
+  if (typeof question !== 'string' || question.length === 0 || question.length > CORTEX_LIMITS.maxQuestionChars) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace question is missing or too long.', 'question');
   }
-  if (trace.questionDigest !== cortexQuestionDigest(trace.question)) {
+  const questionDigest = ownField(trace, 'questionDigest');
+  if (questionDigest !== cortexQuestionDigest(question)) {
     throw new CortexError('CORTEX_ROOT_MISMATCH', 'questionDigest does not match the question.', 'questionDigest');
   }
-  const image = readImage(trace.image);
-  const policy = readPolicy(trace.policy);
-  const rounds = readRounds(trace.rounds, policy);
-  const selected = readEvidence(trace.selectedEvidence, policy);
+  const image = readImage(ownField(trace, 'image') as CortexImageIdentity);
+  const policy = readPolicy(ownField(trace, 'policy') as CortexPolicyV1);
+  const rounds = readRounds(ownField(trace, 'rounds') as CortexRoundV1[], policy);
+  const selected = readEvidence(ownField(trace, 'selectedEvidence') as CortexEvidenceRefV1[], policy);
   const selectedByRound = new Set(rounds.flatMap((round) => round.selectedIds));
   for (const item of selected) {
     if (!selectedByRound.has(item.id)) {
       throw new CortexError('CORTEX_EVIDENCE_UNBOUND', `Evidence ${item.id} was not selected by a round.`, 'selectedEvidence');
     }
   }
-  const answer = readAnswer(trace.answer, selected, policy);
-  const karEvaluations = trace.karEvaluations === undefined ? undefined : readKarRefs(trace.karEvaluations);
-  if (trace.receipt?.createdAt !== undefined && !isCreatedAt(trace.receipt.createdAt)) {
+  const answer = readAnswer(ownField(trace, 'answer') as CortexAnswerV1, selected, policy);
+  const rawKarEvaluations = ownField(trace, 'karEvaluations');
+  const karEvaluations = rawKarEvaluations === undefined ? undefined : readKarRefs(rawKarEvaluations as KarResultRefV1[]);
+  const receipt = ownField<Record<string, unknown>>(trace, 'receipt');
+  const createdAt = ownField(receipt, 'createdAt');
+  if (createdAt !== undefined && !isCreatedAt(createdAt as string)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'createdAt must be a short string.', 'receipt.createdAt');
   }
   const answerRoot = cortexAnswerRoot(answer);
   const evidenceRoot = cortexEvidenceRoot(selected);
   const traceRoot = cortexTraceRoot({
-    questionDigest: trace.questionDigest,
+    questionDigest: questionDigest as string,
     image,
     policy,
     rounds,
     selectedIds: selected.map((item) => item.id),
     karEvaluations,
-    karPlan: trace.karPlan,
+    karPlan: ownField(trace, 'karPlan'),
     answerRoot,
     evidenceRoot,
   });
-  if (trace.receipt?.answerRoot !== answerRoot || trace.receipt?.evidenceRoot !== evidenceRoot || trace.receipt?.traceRoot !== traceRoot) {
+  if (
+    ownField(receipt, 'answerRoot') !== answerRoot ||
+    ownField(receipt, 'evidenceRoot') !== evidenceRoot ||
+    ownField(receipt, 'traceRoot') !== traceRoot
+  ) {
     throw new CortexError('CORTEX_ROOT_MISMATCH', 'Trace roots do not match the trace body.', 'receipt');
   }
   return trace;
 }
 
 function readImage(image: CortexImageIdentity): CortexImageIdentity {
-  if (!image || (image.kind !== 'v4-pack' && image.kind !== 'v5-image') || typeof image.stateRoot !== 'string' || !image.stateRoot.startsWith('sha256-')) {
+  const kind = ownField(image, 'kind');
+  const stateRoot = ownField(image, 'stateRoot');
+  if ((kind !== 'v4-pack' && kind !== 'v5-image') || typeof stateRoot !== 'string' || !stateRoot.startsWith('sha256-')) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace image identity is invalid.', 'image');
   }
-  const out: CortexImageIdentity = { kind: image.kind, stateRoot: image.stateRoot };
-  if (image.commitDigest !== undefined) {
-    if (typeof image.commitDigest !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'commitDigest is invalid.', 'image.commitDigest');
-    out.commitDigest = image.commitDigest;
+  const out: CortexImageIdentity = { kind, stateRoot };
+  const commitDigest = ownField(image, 'commitDigest');
+  if (commitDigest !== undefined) {
+    if (typeof commitDigest !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'commitDigest is invalid.', 'image.commitDigest');
+    out.commitDigest = commitDigest;
   }
-  if (image.knowledgeRoot !== undefined) {
-    if (typeof image.knowledgeRoot !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'knowledgeRoot is invalid.', 'image.knowledgeRoot');
-    out.knowledgeRoot = image.knowledgeRoot;
+  const knowledgeRoot = ownField(image, 'knowledgeRoot');
+  if (knowledgeRoot !== undefined) {
+    if (typeof knowledgeRoot !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'knowledgeRoot is invalid.', 'image.knowledgeRoot');
+    out.knowledgeRoot = knowledgeRoot;
   }
   return out;
 }
 
 function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
-  if (!policy || typeof policy !== 'object') throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy is missing.', 'policy');
+  if (!isPlainRecord(policy)) throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy is missing.', 'policy');
   const fields: Array<keyof CortexPolicyV1> = [
     'maxRounds',
     'maxCandidatesPerRound',
@@ -89,7 +111,7 @@ function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
     'allowAbstain',
   ];
   for (const field of fields) {
-    if (policy[field] === undefined) throw new CortexError('CORTEX_TRACE_INVALID', `Policy field ${field} is missing.`, `policy.${field}`);
+    if (ownField(policy, field) === undefined) throw new CortexError('CORTEX_TRACE_INVALID', `Policy field ${field} is missing.`, `policy.${field}`);
   }
   if (!Number.isInteger(policy.maxRounds) || policy.maxRounds < 1 || policy.maxRounds > CORTEX_LIMITS.maxRounds) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy maxRounds is outside the hard cap.', 'policy.maxRounds');

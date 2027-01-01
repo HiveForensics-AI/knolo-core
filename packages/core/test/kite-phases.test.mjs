@@ -486,3 +486,76 @@ test('variant budget on a session returns no certificate', async () => {
   });
   assert.equal(verified.ok, false);
 });
+
+test('a certificate must state agreement as a boolean', async () => {
+  const packed = image([
+    {
+      text: 'The contractor exception allows restricted access.',
+      source: 'exception.md',
+    },
+    { text: 'The contractor approval was granted.', source: 'approval.md' },
+  ]);
+  const inputs = {
+    image: packed.bytes,
+    graph: { semanticRoot: DIGEST },
+    contract: contract(obligations),
+    rules: rules(),
+    completeness: completeness(true),
+    changes: changes([
+      { id: 'retract-exception', kind: 'retract', obligationId: 'exception' },
+    ]),
+    asOf: '2026-11-10',
+  };
+  const fresh = await evaluateKiteSession(createKiteSession(inputs), {
+    asOf: inputs.asOf,
+  });
+  assert.equal(fresh.certificate.verdict, 'SUPPORTED_OPEN_WORLD');
+  assert.equal(fresh.certificate.agrees, false);
+  const verified = await verifyKiteCertificate({
+    ...inputs,
+    certificate: fresh.certificate,
+  });
+  assert.equal(verified.ok, true);
+  for (const agrees of ['true', 'false', 1, 0, null, {}, []]) {
+    const rejected = await verifyKiteCertificate({
+      ...inputs,
+      certificate: { ...fresh.certificate, agrees },
+    });
+    assert.equal(rejected.ok, false, JSON.stringify(agrees));
+    assert.equal(rejected.code, 'KITE_CERTIFICATE_MISMATCH');
+  }
+  assert.throws(
+    () =>
+      reviewKiteDelta({
+        certificate: { ...fresh.certificate, agrees: 'true' },
+        delta: {},
+        next: fresh,
+      }),
+    (error) =>
+      error instanceof KiteError &&
+      error.code === 'KITE_CERTIFICATE_MISMATCH' &&
+      error.path === 'certificate.agrees'
+  );
+});
+
+test('evaluateKiteSession rejects impossible calendar dates for asOf and accepts valid leap days', async () => {
+  const packed = image([
+    {
+      text: 'The security policy forbids contractor access.',
+      source: 'policy.md',
+    },
+  ]);
+  const session = createKiteSession({
+    image: packed.bytes,
+    contract: contract(obligations),
+    rules: rules(),
+  });
+  for (const badDate of ['2026-02-31', '2025-02-29', '2026-04-31', '2026-02-30']) {
+    await assert.rejects(
+      () => evaluateKiteSession(session, { asOf: badDate }),
+      (error) => error instanceof KiteError && error.code === 'KITE_RULES_INVALID'
+    );
+  }
+  const leap = await evaluateKiteSession(session, { asOf: '2024-02-29' });
+  assert.equal(leap.asOf, '2024-02-29');
+});

@@ -149,5 +149,19 @@ export function statusForHits(count: number): CortexAnswerStatus {
 }
 
 function boundReason(reason: string): string {
-  return reason.slice(0, CORTEX_LIMITS.maxReasonChars);
+  const limit = CORTEX_LIMITS.maxReasonChars;
+  if (reason.length <= limit) return reason;
+  // Back up one unit when the cut would split a surrogate pair.
+  const split =
+    isHighSurrogate(reason.charCodeAt(limit - 1)) &&
+    isLowSurrogate(reason.charCodeAt(limit));
+  return reason.slice(0, split ? limit - 1 : limit);
+}
+
+function isHighSurrogate(unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff;
+}
+
+function isLowSurrogate(unit: number): boolean {
+  return unit >= 0xdc00 && unit <= 0xdfff;
 }

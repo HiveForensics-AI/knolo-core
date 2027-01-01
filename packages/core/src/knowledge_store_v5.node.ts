@@ -1,5 +1,7 @@
 import {
   closeSync,
+  constants as fsConstants,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -49,36 +51,55 @@ export class DurableKnowledgeImageStoreV5 {
     initial?: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
     options: DurableKnowledgeImageStoreOptionsV5 = {}
   ): DurableKnowledgeImageStoreV5 {
+    if (
+      typeof filePath !== 'string' ||
+      !filePath.trim() ||
+      filePath.includes('\0')
+    ) {
+      throw new Error(
+        'V5 durable store filePath must be a non-empty string without NUL bytes.'
+      );
+    }
+    if (!isPlainObject(options)) {
+      throw new Error('V5 durable store options must be a plain object.');
+    }
+    const leaseOption = ownField(options, 'lease') as
+      | DurableKnowledgeWriterLeaseOptionsV1
+      | undefined;
+    const useLease = leaseOption !== undefined;
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
-    const lease = options.lease
-      ? DurableKnowledgeWriterLeaseV5.acquire(lockPath, options.lease)
+    const lease = useLease
+      ? DurableKnowledgeWriterLeaseV5.acquire(lockPath, leaseOption)
       : acquireLegacyLock(lockPath, filePath);
 
     try {
-      const bytes = readFileSync(filePath);
+      const bytes = readRegularFileSync(filePath);
       const store = new DurableKnowledgeImageStoreV5(
         filePath,
-        new Uint8Array(bytes),
-        options.lease ? lease : undefined
+        bytes,
+        useLease ? lease : undefined
       );
       return store;
     } catch (error) {
       try {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && initial) {
+        if (
+          (error as NodeJS.ErrnoException).code === 'ENOENT' &&
+          initial !== undefined
+        ) {
           const store = new DurableKnowledgeImageStoreV5(
             filePath,
             imageBytes(initial),
-            options.lease ? lease : undefined
+            useLease ? lease : undefined
           );
           store.persist(store.snapshot());
           return store;
         }
       } catch (initialError) {
-        releaseLock(lease, lockPath, Boolean(options.lease));
+        releaseLock(lease, lockPath, useLease);
         throw initialError;
       }
-      releaseLock(lease, lockPath, Boolean(options.lease));
+      releaseLock(lease, lockPath, useLease);
       throw error;
     }
   }
@@ -170,6 +191,15 @@ export class DurableKnowledgeImageStoreV5 {
 
   commit(transaction: KnowledgeTransactionV5): KnowledgeSnapshotV5 {
     this.assertOpen();
+    if (
+      !this.activeTransaction ||
+      this.activeTransaction.closed ||
+      !this.activeTransaction.ownsInner(transaction)
+    ) {
+      throw new Error(
+        'V5 durable store transaction does not belong to this store or is not active.'
+      );
+    }
     try {
       return transaction.commitWith((image) => this.persist(image));
     } finally {
@@ -192,10 +222,125 @@ export class DurableKnowledgeImageStoreV5 {
   }
 }
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: Record<string, unknown>, key: string): unknown {
+  return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyBinaryBytes(value: unknown): Uint8Array | null {
+  if (isUint8Array(value)) {
+    try {
+      if (isArrayBuffer(value.buffer)) {
+        arrayBufferSlice.call(value.buffer, 0, 0);
+      } else if (!isSharedArrayBuffer(value.buffer)) {
+        return null;
+      }
+      return Uint8Array.from(value);
+    } catch {
+      return null;
+    }
+  }
+  if (isArrayBuffer(value)) {
+    try {
+      arrayBufferSlice.call(value, 0, 0);
+      return Uint8Array.from(new Uint8Array(value));
+    } catch {
+      return null;
+    }
+  }
+  if (isSharedArrayBuffer(value)) {
+    return Uint8Array.from(new Uint8Array(value));
+  }
+  return null;
+}
+
+function readRegularFileSync(filePath: string): Uint8Array {
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const fd = openSync(filePath, flags);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`V5 durable store path is not a regular file: ${filePath}.`);
+    }
+    return new Uint8Array(readFileSync(fd));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function acquireLegacyLock(lockPath: string, filePath: string): undefined {
-  let lockFd: number;
+  let lockFd: number | undefined;
+  let created = false;
   try {
     lockFd = openSync(lockPath, 'wx');
+    created = true;
     try {
       writeFileSync(lockFd, `${process.pid}\n`, 'utf8');
     } finally {
@@ -205,7 +350,13 @@ function acquireLegacyLock(lockPath: string, filePath: string): undefined {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(`V5 store is already locked: ${filePath}.`);
     }
-    rmSync(lockPath, { force: true });
+    if (created) {
+      try {
+        rmSync(lockPath, { force: true });
+      } catch {
+        // Preserve original lock write error.
+      }
+    }
     throw error;
   }
 }
@@ -221,13 +372,14 @@ function releaseLock(
 
 function imageBytes(
   initial: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
-): ArrayBufferLike | Uint8Array {
-  if (initial instanceof Uint8Array || initial instanceof ArrayBuffer)
-    return initial;
-  if (typeof initial === 'object' && initial !== null && 'bytes' in initial) {
-    return (initial as KnowledgeImageV5).bytes;
+): Uint8Array {
+  const direct = copyBinaryBytes(initial);
+  if (direct) return direct;
+  if (isPlainObject(initial) && hasOwn(initial, 'bytes')) {
+    const nested = copyBinaryBytes(initial.bytes);
+    if (nested) return nested;
   }
-  return initial;
+  throw new Error('V5 durable store initial image must be a valid image or non-detached binary buffer.');
 }
 
 export class DurableKnowledgeTransactionV5 {
@@ -242,6 +394,11 @@ export class DurableKnowledgeTransactionV5 {
     private readonly store: DurableKnowledgeImageStoreV5,
     private readonly inner: KnowledgeTransactionV5
   ) {}
+
+  /** @internal */
+  ownsInner(transaction: KnowledgeTransactionV5): boolean {
+    return this.inner === transaction;
+  }
 
   addObject(object: Parameters<KnowledgeTransactionV5['addObject']>[0]): this {
     this.inner.addObject(object);

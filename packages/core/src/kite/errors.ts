@@ -21,7 +21,13 @@ export class KiteError extends Error {
     this.code = code;
     this.path = path;
     if (cause !== undefined) {
-      Object.defineProperty(this, 'cause', { value: cause });
+      // Same descriptor as the cause that the Error constructor defines.
+      Object.defineProperty(this, 'cause', {
+        value: cause,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
     }
   }
 }

@@ -409,18 +409,27 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // Fielded v4 chunks provide deterministic title/heading/code/path/table
   // signals. They can add grounded lexical candidates, but are constrained
   // immediately below like every other candidate-producing stage.
-  if (pack.chunks) {
+  if (pack.chunks && normTokens.length > 0) {
+    const queryTerms = new Set(normTokens);
     for (const chunk of pack.chunks) {
-      const fieldTokens = tokenize(chunk.fieldedText ?? chunk.text).map((token) => token.term);
-      const matched = normTokens.filter((token) => fieldTokens.includes(token));
-      if (matched.length === 0) continue;
+      const positionsByTerm = new Map<string, number[]>();
+      for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
+        if (!queryTerms.has(term)) continue;
+        const positions = positionsByTerm.get(term);
+        if (positions) positions.push(pos);
+        else positionsByTerm.set(term, [pos]);
+      }
+      if (positionsByTerm.size === 0) continue;
       const entry: Candidate = candidates.get(chunk.id) ?? { tf: new Map(), pos: new Map() };
-      entry.fieldScore = new Set(matched).size / Math.max(1, new Set(normTokens).size);
-      for (const token of new Set(matched)) {
-        const tid = pack.lexicon.get(token);
+      // Field-only terms still count toward coverage. Insert any missing
+      // postings in query order to preserve BM25 summation and receipt scores.
+      entry.fieldScore = positionsByTerm.size / queryTerms.size;
+      for (const term of queryTerms) {
+        const positions = positionsByTerm.get(term);
+        if (!positions) continue;
+        const tid = pack.lexicon.get(term);
         if (tid === undefined) continue;
-        const positions = fieldTokens.flatMap((value, position) => value === token ? [position] : []);
-        if (!entry.tf.has(tid)) entry.tf.set(tid, Math.max(1, positions.length));
+        if (!entry.tf.has(tid)) entry.tf.set(tid, positions.length);
         if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
       }
       candidates.set(chunk.id, entry);

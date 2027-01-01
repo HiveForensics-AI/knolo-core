@@ -5,7 +5,7 @@ Image and starts the existing read-only `knolo-mcp` server as one process.
 It is a builder and a launcher. It does not proxy JSON-RPC, and it does not
 call a model.
 
-npm `latest` is `@knolo/box@0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
+npm `latest` is `@knolo/box@0.1.3` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build
@@ -47,6 +47,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 A later build removes a config that would have no mounts. `knolo-box mcp` stops before starting the server when `knolo-mcp.json` is missing or has no mounts.
 
 - `audit/` beside the images, capped at 10,000 records and 256 MiB
+
+Box orders source paths by UTF-8 bytes when computing the source digest. The same order breaks ties between sessions with equal timestamps at the 2,000-session limit. Changing the host locale leaves these choices unchanged. If a previous version used a different order, `knolo-box verify --strict` may report stale sources after upgrading. Run `knolo-box build` once with the same config to refresh the pins.
 
 The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `knolo-box status` prints `stateRoot`, `builtAt`, `pinMatches`, `stale`, and `lastAutoRebuild`. `stale: true` means the source fingerprint differs from the pin, or indexed text is unreadable as a secret. A root that was already missing when the image was built does not, by itself, mark the scope stale. A root that contributed files and then disappears does. The pin can still match. `knolo_status` and `knolo_verify` include `builtAt` and `stale` only when the mount records `sourceRoots`. A config without those fields omits them. `knolo_verify` stays `valid: true` when the pin matches and the sources are stale.
 
@@ -129,6 +131,6 @@ Grok Build can install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin command is `npx -y @knolo/box@0.1.2 mcp`. npm `latest` is `0.1.2`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
+The plugin command is `npx -y @knolo/box@0.1.3 mcp`. npm `latest` is `0.1.3`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
 
 Repository code stays on [@knolo/code](../code/README.md). This package does not index `.ts`, `.js`, or `.py` trees.

@@ -15,6 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   createKnowledgeImageV5,
+  decodeKnowledgeExchangeOfferV1,
   describeKnowledgeExchangeArtifactV1,
 } from '../../core/dist/index.js';
 
@@ -781,4 +782,263 @@ async function waitForFiles(dir, suffix, count) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Timed out waiting for ${suffix} files in ${dir}.`);
+}
+
+test('exchange discover does not fall back to another registry when --registry has no value', async (t) => {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    response.setHeader('content-type', 'application/json');
+    response.end(
+      JSON.stringify({
+        publisher: {
+          handle: 'acme',
+          exchange: [
+            {
+              url: 'https://agents.example.com/exchange',
+              keyId: 'agent-a-1',
+              keyringRoot: `sha256-${'ab'.repeat(32)}`,
+            },
+          ],
+        },
+      })
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const fallback = `http://127.0.0.1:${server.address().port}`;
+
+  const result = await runExchangeCliRaw(['exchange', 'discover', 'acme', '--registry'], {
+    KNOLO_HUB_URL: fallback,
+  });
+
+  assert.notEqual(result.code, 0, result.stdout);
+  assert.match(result.stderr, /Missing value for --registry/);
+  assert.deepEqual(requests, []);
+});
+
+test('exchange value flags fail closed when the value is missing', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-flags-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cases = [
+    {
+      // A trailing --home used to be dropped, so the import went to the
+      // default home instead of the one the caller named.
+      args: ['exchange', 'import', 'offer-dir', '--config', 'x.json', '--home'],
+      flag: '--home',
+    },
+    {
+      // --to used to swallow --config, and x.json became a positional.
+      args: ['exchange', 'offer', 'image.knolo', '--to', '--config', 'x.json'],
+      flag: '--to',
+    },
+    {
+      // An empty --now used to become Number('') === 0.
+      args: ['exchange', 'inspect', 'r1', '--home', home, '--now', ''],
+      flag: '--now',
+    },
+    {
+      args: ['exchange', 'pull', 'offer-1', '--from', '--home', home],
+      flag: '--from',
+    },
+    { args: ['exchange', 'relay', '--config'], flag: '--config' },
+  ];
+  for (const { args, flag } of cases) {
+    const result = await runExchangeCliRaw(args, { KNOLO_HOME: home });
+    assert.notEqual(result.code, 0, `${args.join(' ')}\n${result.stdout}`);
+    assert.match(
+      result.stderr,
+      new RegExp(`Missing value for ${flag}\\b`),
+      args.join(' ')
+    );
+  }
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test('exchange rejects malformed --now and --ttl values fail-closed', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-num-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const outDir = path.join(home, 'handoff');
+  const exportBase = [
+    'exchange', 'export', 'image.knolo',
+    '--to', 'agent-b', '--out', outDir, '--config', path.join(home, 'missing.json'),
+  ];
+
+  for (const badNow of ['   ', '-1', '1.5', '1.0', '1e3', '0x10', 'abc', '9007199254740992']) {
+    const res = await runExchangeCliRaw(
+      ['exchange', 'inspect', 'r1', '--home', home, '--now', badNow],
+      { KNOLO_HOME: home }
+    );
+    assert.notEqual(res.code, 0, badNow);
+    assert.match(res.stderr, /V5 exchange --now must be a non-negative integer\./, badNow);
+  }
+
+  for (const badTtl of ['0', '-10', '   ', '1.5', '1.0', '1e3', '0x10', 'abc', 'Infinity', '9007199254740992']) {
+    const res = await runExchangeCliRaw([...exportBase, '--ttl', badTtl], { KNOLO_HOME: home });
+    assert.notEqual(res.code, 0, badTtl);
+    assert.match(res.stderr, /V5 exchange --ttl must be a positive integer\./, badTtl);
+  }
+
+  const overflow = await runExchangeCliRaw(
+    [...exportBase, '--now', '9007199254740991', '--ttl', '1'],
+    { KNOLO_HOME: home }
+  );
+  assert.notEqual(overflow.code, 0);
+  assert.match(overflow.stderr, /V5 exchange --now plus --ttl exceeds safe integer range\./);
+
+  const zeroNow = await runExchangeCliRaw(
+    ['exchange', 'inspect', 'r1', '--home', home, '--now', '0'],
+    { KNOLO_HOME: home }
+  );
+  assert.notEqual(zeroNow.code, 0);
+  assert.doesNotMatch(zeroNow.stderr, /--now must be/);
+
+  for (const [args, re] of [
+    [['exchange', 'relay', '--config', path.join(home, 'missing-relay.json'), '--now', 'abc'], /--now must be a non-negative integer./],
+    [['exchange', 'relay', '--config', path.join(home, 'missing-relay.json'), '--ttl', '-5'], /--ttl must be a positive integer./],
+  ]) {
+    const res = await runExchangeCliRaw(args, { KNOLO_HOME: home });
+    assert.notEqual(res.code, 0);
+    assert.match(res.stderr, re);
+  }
+
+  const tls = writeCert(home);
+  const keys = await writeKeys(home);
+  const cfgPath = path.join(home, 'sender.json');
+  const imgPath = path.join(home, 'img.knolo');
+  writeFileSync(imgPath, createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('ttl'), meta: {} }] }).bytes);
+  writeFileSync(cfgPath, JSON.stringify(exchangeConfig({
+    principal: 'agent-a', privateKey: keys['agent-a'], keyring: keys.keyring,
+    cert: tls.cert, key: tls.key, store: path.join(home, 'store-a'),
+    peerName: 'agent-b', peerUrl: 'https://127.0.0.1:9', senders: ['agent-b'],
+  })));
+  await runCli(['exchange', 'export', imgPath, '--to', 'agent-b', '--out', outDir, '--config', cfgPath, '--now', '1000', '--ttl', '60000'], home);
+  const offer = decodeKnowledgeExchangeOfferV1(new Uint8Array(readFileSync(path.join(outDir, 'offer.cbor'))));
+  assert.equal(offer.issuedAt, 1000);
+  assert.equal(offer.expiresAt, 61000);
+
+  const badTruncate = await runExchangeCliRaw(['exchange', 'serve', '--config', cfgPath], { KNOLO_HOME: home, KNOLO_EXCHANGE_TRUNCATE_AFTER: '1e3' });
+  assert.notEqual(badTruncate.code, 0);
+  assert.match(badTruncate.stderr, /V5 exchange truncate hook is invalid./);
+});
+
+test('exchange discover validates all entries before printing, rejects line/URL injection and non-JSON, and rejects single-dash flag swallowing and blank positionals', async (t) => {
+  const validEndpoint = {
+    url: 'https://agents.example.com/exchange',
+    keyId: 'agent-a-1',
+    keyringRoot: `sha256-${'ab'.repeat(32)}`,
+  };
+  const server = createServer((request, response) => {
+    if (request.url === '/api/v1/publishers/partial') {
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          publisher: {
+            exchange: [validEndpoint, { url: 'https://bad.example' }],
+          },
+        })
+      );
+      return;
+    }
+    if (request.url === '/api/v1/publishers/injected') {
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          publisher: {
+            exchange: [
+              {
+                url: 'javascript:evil\nkeyId: spoofed',
+                keyId: 'agent-a-1',
+                keyringRoot: 'not-a-digest',
+              },
+            ],
+          },
+        })
+      );
+      return;
+    }
+    if (request.url === '/api/v1/publishers/nonjson') {
+      response.setHeader('content-type', 'text/html');
+      response.end('<html>not json</html>');
+      return;
+    }
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const registry = `http://127.0.0.1:${server.address().port}`;
+
+  const partial = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'partial',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(partial.code, 0);
+  assert.equal(partial.stdout, '');
+  assert.match(partial.stderr, /V5 exchange advertisement entry is invalid\./);
+
+  const injected = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'injected',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(injected.code, 0);
+  assert.equal(injected.stdout, '');
+  assert.match(injected.stderr, /V5 exchange advertisement entry is invalid\./);
+
+  const nonjson = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'nonjson',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(nonjson.code, 0);
+  assert.match(nonjson.stderr, /V5 exchange discover returned invalid JSON\./);
+
+  const swallowed = await runExchangeCliRaw([
+    'exchange',
+    'offer',
+    'img.knolo',
+    '--to',
+    '-x',
+    '--config',
+    'c.json',
+  ]);
+  assert.notEqual(swallowed.code, 0);
+  assert.match(swallowed.stderr, /Missing value for --to\b/);
+
+  const blankPos = await runExchangeCliRaw([
+    'exchange',
+    'inspect',
+    '   ',
+    '--home',
+    tmpdir(),
+  ]);
+  assert.notEqual(blankPos.code, 0);
+  assert.match(blankPos.stderr, /Usage: knolo exchange inspect/);
+});
+
+function runExchangeCliRaw(args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cliPath, ...args], {
+      cwd: tmpdir(),
+      env: { ...process.env, ...env },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+  });
 }

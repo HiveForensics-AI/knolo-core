@@ -127,3 +127,30 @@ test('KnoLoRetriever exposes V5 query roots in adapted document metadata', async
   assert.match(docs[0].metadata.v5Query.planRoot, /^sha256-[0-9a-f]{64}$/);
   assert.match(docs[0].metadata.v5Query.resultRoot, /^sha256-[0-9a-f]{64}$/);
 });
+
+test('KnoLoRetriever rejects invalid topK on construction and mutation', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('V5 adapter evidence'),
+        meta: {},
+      },
+    ],
+  });
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, null, '2']) {
+    assert.throws(
+      () => new KnoLoRetriever({ image, topK: invalid }),
+      RangeError
+    );
+  }
+
+  const retriever = new KnoLoRetriever({ image, topK: 2 });
+  for (const invalid of [0, -5, 1.5, Number.NaN, '2']) {
+    retriever.topK = invalid;
+    await assert.rejects(
+      () => retriever.getRelevantDocuments('adapter'),
+      RangeError
+    );
+  }
+});

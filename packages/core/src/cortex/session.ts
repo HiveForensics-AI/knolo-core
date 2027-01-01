@@ -89,6 +89,14 @@ export async function createCortexSession(input: {
 
 function parseGraph(graph: unknown): unknown {
   if (typeof graph === 'string') return JSON.parse(graph) as unknown;
-  if (graph instanceof Uint8Array) return JSON.parse(new TextDecoder().decode(graph)) as unknown;
+  if (graph instanceof Uint8Array) return JSON.parse(decodeGraphBytes(graph)) as unknown;
   return graph;
+}
+
+function decodeGraphBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (error) {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR graph bytes are not valid UTF-8.', 'graph', error);
+  }
 }

@@ -370,3 +370,61 @@ test('buildVerifiedAnswer accepts reordered keys and explicit undefined referenc
   assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
   assert.equal('reference' in answer.pack, false);
 });
+
+test('buildVerifiedAnswer requires own pack and pin properties (ignores prototype inheritance)', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+
+  // Inherited bundle.pack must not be accepted when own pack is absent.
+  const inheritedBundle = Object.assign(Object.create({ pack: bundle.pack }), {
+    ...bundle,
+  });
+  delete inheritedBundle.pack;
+  const rawWithoutPack = rawBytes({ ...inheritedBundle });
+  assert.throws(
+    () => buildVerifiedAnswer(inheritedBundle, rawWithoutPack),
+    /must be an object with a pack/
+  );
+
+  // Inherited pack.byteSha256 / pack.stateRoot must not satisfy pin checks.
+  const inheritedPinPack = Object.create({
+    byteSha256: bundle.pack.byteSha256,
+    stateRoot: bundle.pack.stateRoot,
+  });
+  const bundleWithInheritedPins = { ...bundle, pack: inheritedPinPack };
+  const rawEmptyPack = rawBytes({ ...bundle, pack: {} });
+  assert.throws(
+    () => buildVerifiedAnswer(bundleWithInheritedPins, rawEmptyPack),
+    /pack pin is invalid/
+  );
+
+  // Inherited pack.reference must never be smuggled into answer.pack.reference.
+  const inheritedRefPack = Object.assign(
+    Object.create({ reference: 'evil/pkg@1.0.0' }),
+    {
+      byteSha256: bundle.pack.byteSha256,
+      stateRoot: bundle.pack.stateRoot,
+    }
+  );
+  const bundleWithInheritedRef = { ...bundle, pack: inheritedRefPack };
+  const rawClean = rawBytes({
+    ...bundle,
+    pack: {
+      byteSha256: bundle.pack.byteSha256,
+      stateRoot: bundle.pack.stateRoot,
+    },
+  });
+  const answer = buildVerifiedAnswer(bundleWithInheritedRef, rawClean);
+  assert.equal('reference' in answer.pack, false);
+  assert.equal(answer.bundleSha256, `sha256-${sha256(rawClean)}`);
+});
+
+test('buildVerifiedAnswer rejects oversized raw receipt bundle payloads', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const oversized = new Uint8Array(16 * 1024 * 1024 + 1);
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, oversized),
+    /exceeds 16777216 bytes/
+  );
+});

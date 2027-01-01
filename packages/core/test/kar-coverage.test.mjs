@@ -285,9 +285,155 @@ test('domain pack expansion uses one question and keeps the contracts v4 root', 
 });
 
 test('coverage conformance lock matches', () => {
-  const result = spawnSync(process.execPath, [path.join(repo, 'conformance', 'kar', 'coverage-v1', 'run.mjs')], {
-    cwd: repo,
-    encoding: 'utf8',
-  });
+  const result = spawnSync(
+    process.execPath,
+    [path.join(repo, 'conformance', 'kar', 'coverage-v1', 'run.mjs')],
+    {
+      cwd: repo,
+      encoding: 'utf8',
+    }
+  );
   assert.equal(result.status, 0, result.stderr || result.stdout);
+});
+
+test('minimum-cover does not drop candidates when requirement ids contain +, |, or =', () => {
+  const enc = new TextEncoder();
+  // Case 1: same-frontier '+' delimiter collision: ["a", "b"] vs ["a+b"]
+  const image1 = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: enc.encode('covers a and b'), meta: { path: 'e1.md' } },
+      { kind: 'chunk', bytes: enc.encode('covers a+b'), meta: { path: 'e2.md' } },
+    ],
+  });
+  const [o1, o2] = image1.objects;
+  const ceg1 = `format: ceg-source-1
+concepts:
+  root:
+    label: Root
+  leaf:
+    label: Leaf
+evidence:
+  e1:
+    objectId: ${o1.id}
+  e2:
+    objectId: ${o2.id}
+relations:
+  - from: root
+    type: supports
+    to: leaf
+bindings:
+  - concept: leaf
+    evidence: e1
+    requirements:
+      - a
+      - b
+  - concept: leaf
+    evidence: e2
+    requirements:
+      - a+b
+requirements:
+  - a
+  - b
+  - a+b
+`;
+  const compiled1 = compileCegSource({
+    source: authoring.parseCegSource(ceg1).source,
+    image: image1.bytes,
+  });
+  assert.equal(compiled1.ok, true);
+  const session1 = createKarSession({ image: image1.bytes, graph: compiled1.sidecar });
+  const res1 = evaluateKar(session1, {
+    proposition: 'Cover a, b, and a+b',
+    plan: {
+      version: 1,
+      anchor: { mode: 'supplied', witness: [{ nodeId: authoring.cegNodeId('root') }] },
+      frontierMap: { supports: 'F_S' },
+      depth: 1,
+      cardinalityBound: 2,
+      coverageMode: 'requirements',
+      requirements: { F_S: ['a', 'b', 'a+b'], F_O: [], F_Q: [], F_T: [], F_A: [] },
+      floors: { F_S: '1', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' },
+      profile: 'minimum-cover',
+      asOf: '2026-12-17',
+      minAuthority: null,
+      bounds,
+      lexical: null,
+    },
+  });
+  assert.equal(res1.status, 'SATISFIED');
+  assert.equal(res1.selectedEvidence.length, 2);
+
+  // Case 2: cross-frontier '|' and '=' delimiter collision:
+  // F_S:["x"] + F_O:["y"] vs F_S:["x|F_O=y"]
+  const image2 = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: enc.encode('covers x on F_S and y on F_O'), meta: { path: 'c1.md' } },
+      { kind: 'chunk', bytes: enc.encode('covers literal x|F_O=y on F_S'), meta: { path: 'c2.md' } },
+    ],
+  });
+  const [c1, c2] = image2.objects;
+  const ceg2 = `format: ceg-source-1
+concepts:
+  root:
+    label: Root
+  sup:
+    label: Support
+  opp:
+    label: Oppose
+evidence:
+  e1:
+    objectId: ${c1.id}
+  e2:
+    objectId: ${c2.id}
+relations:
+  - from: root
+    type: supports
+    to: sup
+  - from: root
+    type: opposes
+    to: opp
+bindings:
+  - concept: sup
+    evidence: e1
+    requirements:
+      - x
+  - concept: opp
+    evidence: e1
+    requirements:
+      - y
+  - concept: sup
+    evidence: e2
+    requirements:
+      - x|F_O=y
+requirements:
+  - x
+  - y
+  - x|F_O=y
+`;
+  const compiled2 = compileCegSource({
+    source: authoring.parseCegSource(ceg2).source,
+    image: image2.bytes,
+  });
+  assert.equal(compiled2.ok, true);
+  const session2 = createKarSession({ image: image2.bytes, graph: compiled2.sidecar });
+  const res2 = evaluateKar(session2, {
+    proposition: 'Cover cross-frontier literal delimiter requirement',
+    plan: {
+      version: 1,
+      anchor: { mode: 'supplied', witness: [{ nodeId: authoring.cegNodeId('root') }] },
+      frontierMap: { supports: 'F_S', opposes: 'F_O' },
+      depth: 1,
+      cardinalityBound: 2,
+      coverageMode: 'requirements',
+      requirements: { F_S: ['x', 'x|F_O=y'], F_O: ['y'], F_Q: [], F_T: [], F_A: [] },
+      floors: { F_S: '1', F_O: '1', F_Q: '0', F_T: '0', F_A: '0' },
+      profile: 'minimum-cover',
+      asOf: '2026-12-17',
+      minAuthority: null,
+      bounds,
+      lexical: null,
+    },
+  });
+  assert.equal(res2.status, 'SATISFIED');
+  assert.equal(res2.selectedEvidence.length, 2);
 });

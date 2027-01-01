@@ -179,3 +179,24 @@ test('V5 CBOR accepts nesting at the limit and rejects one level past it', () =>
   assert.throws(() => decodeCbor(nestedArrays(V5_MAX_CBOR_DEPTH + 1)), /V5 CBOR nesting exceeds the limit/);
   assert.throws(() => decodeCbor(nestedMaps(V5_MAX_CBOR_DEPTH + 1)), /V5 CBOR nesting exceeds the limit/);
 });
+
+test('canonicalCbor rejects bigints outside the 64-bit CBOR range instead of wrapping', () => {
+  assert.throws(() => canonicalCbor(1n << 64n), /V5 CBOR integer exceeds 64-bit range/);
+  assert.throws(() => canonicalCbor((1n << 64n) + (1n << 32n)), /V5 CBOR integer exceeds 64-bit range/);
+  assert.throws(() => canonicalCbor(-(1n << 64n) - 1n), /V5 CBOR integer exceeds 64-bit range/);
+  assert.throws(
+    () =>
+      createKnowledgeImageV5({
+        objects: [
+          {
+            kind: 'chunk',
+            bytes: new Uint8Array([1]),
+            meta: { amount: (1n << 64n) + (1n << 32n) },
+          },
+        ],
+      }),
+    /V5 CBOR integer exceeds 64-bit range/
+  );
+  assert.equal(decodeCanonicalCbor(canonicalCbor((1n << 64n) - 1n)), (1n << 64n) - 1n);
+  assert.equal(decodeCanonicalCbor(canonicalCbor(-(1n << 64n))), -(1n << 64n));
+});

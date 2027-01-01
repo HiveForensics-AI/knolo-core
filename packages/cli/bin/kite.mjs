@@ -39,6 +39,14 @@ export async function runKiteCli(argv) {
     throw new Error(`Unknown kite command "${command}".\n${USAGE}`);
   }
   const flags = parseFlags(argv.slice(1));
+  const allowed = SUBCOMMAND_FLAGS[command];
+  for (const [key, flagName] of flags.seen) {
+    if (!allowed.has(key)) {
+      throw new Error(
+        `Option "${flagName}" is not supported by kite ${command}.\n${USAGE}`
+      );
+    }
+  }
   if (flags.help) {
     console.log(USAGE);
     return;
@@ -113,11 +121,21 @@ function optionsFrom(flags) {
   return options;
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 function readJson(file) {
   const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
+  let text;
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch (error) {
+    text = FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(
+      `KITE_CONTRACT_INVALID: ${path.basename(file)} is not valid UTF-8.`
+    );
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
     throw new Error(
       `KITE_CONTRACT_INVALID: ${path.basename(file)} is not JSON.`
     );
@@ -130,12 +148,13 @@ function writeNew(file, body) {
   try {
     writeFileSync(resolved, body, { flag: 'wx' });
   } catch (error) {
-    if (error && error.code !== 'EEXIST') {
-      try {
-        unlinkSync(resolved);
-      } catch {
-        // The file was not created.
-      }
+    if (error && error.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${file}`);
+    }
+    try {
+      unlinkSync(resolved);
+    } catch {
+      // The file was not created.
     }
     throw error;
   }
@@ -176,24 +195,69 @@ function required(value, name) {
   return value;
 }
 
+const VALUE_FLAGS = new Map([
+  ['--image', 'image'],
+  ['--contract', 'contract'],
+  ['--rules', 'rules'],
+  ['--completeness', 'completeness'],
+  ['--changes', 'changes'],
+  ['--bounds', 'bounds'],
+  ['--graph', 'graph'],
+  ['--certificate', 'certificate'],
+  ['--as-of', 'asOf'],
+  ['--question', 'question'],
+  ['--out', 'out'],
+]);
+
+const SUBCOMMAND_FLAGS = {
+  evaluate: new Set([
+    'image',
+    'contract',
+    'rules',
+    'completeness',
+    'changes',
+    'bounds',
+    'graph',
+    'asOf',
+    'question',
+    'out',
+    'json',
+  ]),
+  verify: new Set([
+    'image',
+    'contract',
+    'rules',
+    'completeness',
+    'changes',
+    'bounds',
+    'graph',
+    'certificate',
+    'asOf',
+    'question',
+  ]),
+};
+
 function parseFlags(args) {
-  const flags = {};
+  const flags = { seen: new Map() };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
-    else if (arg === '--json') flags.json = true;
-    else if (arg === '--image') flags.image = args[++index];
-    else if (arg === '--contract') flags.contract = args[++index];
-    else if (arg === '--rules') flags.rules = args[++index];
-    else if (arg === '--completeness') flags.completeness = args[++index];
-    else if (arg === '--changes') flags.changes = args[++index];
-    else if (arg === '--bounds') flags.bounds = args[++index];
-    else if (arg === '--graph') flags.graph = args[++index];
-    else if (arg === '--certificate') flags.certificate = args[++index];
-    else if (arg === '--as-of') flags.asOf = args[++index];
-    else if (arg === '--question') flags.question = args[++index];
-    else if (arg === '--out') flags.out = args[++index];
-    else throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
+    else if (arg === '--json') {
+      flags.json = true;
+      flags.seen.set('json', '--json');
+    } else if (VALUE_FLAGS.has(arg)) {
+      // A missing value must not drop the flag or swallow the next one.
+      const value = args[++index];
+      if (!value || value.startsWith('--')) {
+        throw new Error(`Missing value for ${arg}.\n${USAGE}`);
+      }
+      const key = VALUE_FLAGS.get(arg);
+      if (flags.seen.has(key)) {
+        throw new Error(`Duplicate kite option "${arg}".\n${USAGE}`);
+      }
+      flags[key] = value;
+      flags.seen.set(key, arg);
+    } else throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
   }
   return flags;
 }

@@ -1,6 +1,6 @@
 {
   "name": "knolo",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Read-only search over a pinned local Knolo Knowledge Image.",
   "settings": [
     {
@@ -12,7 +12,7 @@
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.4"]
+      "args": ["-y", "@knolo/mcp@0.2.5"]
     }
   }
 }

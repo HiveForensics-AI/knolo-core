@@ -157,6 +157,19 @@ export function validateReflexExtractionRecordV1(
       !extractionValue.behaviorSignature.trim())
   )
     throw new Error('Extraction record behavior signature is invalid.');
+  const expectedClusterSignature =
+    typeof extractionValue.behaviorSignature === 'string'
+      ? extractionValue.behaviorSignature.trim()
+      : `record:${value.recordId as string}`;
+  const expectedClusterId = digestDomain(
+    'reflex-behavior-cluster',
+    canonicalCbor({
+      family: value.family as string,
+      signature: expectedClusterSignature,
+    } as never)
+  );
+  if (value.clusterId !== expectedClusterId)
+    throw new Error('Extraction record cluster ID mismatch.');
   if (
     typeof value.extractionRoot !== 'string' ||
     !DIGEST_PATTERN.test(value.extractionRoot) ||
@@ -425,7 +438,7 @@ export async function distillReflexBehaviorV1(
       ...(extracted.triggerAtomKeys
         ? { triggerAtomKeys: [...extracted.triggerAtomKeys].sort(compareBytes) }
         : {}),
-      ...(extracted.behaviorSignature
+      ...(extracted.behaviorSignature?.trim()
         ? { behaviorSignature: extracted.behaviorSignature.trim() }
         : {}),
     };

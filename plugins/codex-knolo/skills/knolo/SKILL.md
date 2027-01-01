@@ -7,7 +7,7 @@ description: Search a pinned local Knolo Knowledge Image with the read-only MCP 
 
 Use `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status` for questions about mounted knowledge. Cite the `imageId`, `objectId`, and `stateRoot`.
 
-The server is `@knolo/mcp@0.2.4` over stdio. `KNOLO_MCP_CONFIG` is the absolute path of `knolo-mcp.json`. A missing or invalid config fails closed. Tool arguments cannot set the caller, the image, or the policy.
+The server is `@knolo/mcp@0.2.5` over stdio. `KNOLO_MCP_CONFIG` is the absolute path of `knolo-mcp.json`. A missing or invalid config fails closed. Tool arguments cannot set the caller, the image, or the policy.
 
 ## Cite a verified receipt bundle
 

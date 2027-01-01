@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BoxError } from './errors.js';
@@ -7,8 +7,8 @@ import { BoxError } from './errors.js';
 export function mcpBinPath(
   start = path.dirname(fileURLToPath(import.meta.url))
 ): string {
-  let dir = start;
-  for (let depth = 0; depth < 8; depth += 1) {
+  let dir = path.resolve(start);
+  for (;;) {
     const candidate = path.join(
       dir,
       'node_modules',
@@ -17,7 +17,11 @@ export function mcpBinPath(
       'bin',
       'knolo-mcp.mjs'
     );
-    if (existsSync(candidate)) return candidate;
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Try parent directory.
+    }
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;

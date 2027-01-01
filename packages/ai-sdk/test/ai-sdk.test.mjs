@@ -994,3 +994,91 @@ test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-vis
     await rm(shared.root, { recursive: true, force: true });
   }
 });
+
+test('pinned KAR graphs fail closed on oversized files, directories, and invalid UTF-8', async () => {
+  const workspace = await graphFixture();
+  try {
+    const supportMount = workspace.config.mounts[0];
+    const validBytes = await readFile(supportMount.kar.graphPath);
+
+    // 1. Invalid UTF-8 byte inside a JSON string must fail closed at decode rather than becoming U+FFFD.
+    const badUtf8 = Buffer.concat([
+      Buffer.from('{"a":"'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]);
+    const badUtf8Path = path.join(workspace.root, 'bad-utf8.kar.json');
+    await writeFile(badUtf8Path, badUtf8);
+    await assert.rejects(
+      () =>
+        knoloTools({
+          ...workspace.config,
+          mounts: [
+            {
+              ...supportMount,
+              kar: { graphPath: badUtf8Path, graphSha256: hash(badUtf8) },
+            },
+          ],
+        }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /^IMAGE_INVALID: .*not valid JSON/);
+        return true;
+      }
+    );
+
+    // 2. Oversized KAR graph exceeding maxImageBytes must fail closed before JSON parsing.
+    const maxImageBytes = Math.max(
+      workspace.supportImage.bytes.byteLength + 128,
+      validBytes.byteLength + 16
+    );
+    const oversized = Buffer.concat([
+      validBytes,
+      Buffer.alloc(maxImageBytes - validBytes.byteLength + 32, 0x20),
+    ]);
+    const oversizedPath = path.join(workspace.root, 'oversized.kar.json');
+    await writeFile(oversizedPath, oversized);
+    await assert.rejects(
+      () =>
+        knoloTools({
+          ...workspace.config,
+          maxImageBytes,
+          mounts: [
+            {
+              ...supportMount,
+              kar: { graphPath: oversizedPath, graphSha256: hash(oversized) },
+            },
+          ],
+        }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /^IMAGE_INVALID: .*maxImageBytes/);
+        return true;
+      }
+    );
+
+    // 3. Non-regular file (directory) must fail closed with IMAGE_INVALID.
+    await assert.rejects(
+      () =>
+        knoloTools({
+          ...workspace.config,
+          mounts: [
+            {
+              ...supportMount,
+              kar: {
+                graphPath: workspace.root,
+                graphSha256: supportMount.kar.graphSha256,
+              },
+            },
+          ],
+        }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /^IMAGE_INVALID: /);
+        return true;
+      }
+    );
+  } finally {
+    await rm(workspace.root, { recursive: true, force: true });
+  }
+});

@@ -68,22 +68,22 @@ export function calibrateReflexCapabilityV1(
   observations: ReflexAblationObservationV1[],
   config: ReflexCalibrationConfigV1
 ): ReflexCalibrationResultV1 {
-  validateConfig(config);
-  if (!Array.isArray(observations) || observations.length === 0)
+  const cfg = snapshotConfig(config);
+  const rawObservations = snapshotDenseArray(observations);
+  if (!rawObservations || rawObservations.length === 0)
     throw new Error('Reflex calibration observations are required.');
-  const sorted = observations
-    .slice()
-    .sort((left, right) => compareBytes(left.id, right.id));
+  const candidateSet = new Set(cfg.candidateAtomIds);
   const ids = new Set<string>();
-  for (const observation of sorted) {
-    validateObservation(observation);
+  const snappedObservations: ReflexAblationObservationV1[] = [];
+  for (let i = 0; i < rawObservations.length; i += 1) {
+    const observation = snapshotObservation(rawObservations[i]);
     if (ids.has(observation.id))
       throw new Error(`Duplicate calibration observation: ${observation.id}`);
     ids.add(observation.id);
     if (
-      observation.modelId !== config.modelId ||
-      observation.modelRevision !== config.modelRevision ||
-      observation.family !== config.family
+      observation.modelId !== cfg.modelId ||
+      observation.modelRevision !== cfg.modelRevision ||
+      observation.family !== cfg.family
     )
       throw new Error(
         `Calibration observation scope mismatch: ${observation.id}`
@@ -92,34 +92,40 @@ export function calibrateReflexCapabilityV1(
       throw new Error(
         `Calibration requires calibration observations: ${observation.id}`
       );
-    const candidateSet = new Set(config.candidateAtomIds);
     if (observation.atomIds.some((atomId) => !candidateSet.has(atomId)))
       throw new Error(
         `Calibration observation has an unknown atom: ${observation.id}`
       );
+    snappedObservations.push(observation);
   }
+  const sorted = snappedObservations
+    .slice()
+    .sort((left, right) => compareBytes(left.id, right.id));
   if (new Set(sorted.map((observation) => observation.success)).size < 2)
     throw new Error(
       'Calibration requires both successful and failed observations.'
     );
-  const pairs = normalizePairs(config);
-  const features = buildFeatures(config.candidateAtomIds, pairs);
+  const pairs = normalizePairs(cfg);
+  const features = buildFeatures(cfg.candidateAtomIds, pairs);
   const minObservations =
-    config.minObservations ?? Math.max(8, features.length + 1);
+    cfg.minObservations ?? Math.max(8, features.length + 1);
   if (sorted.length < minObservations)
     throw new Error(
       `Calibration requires at least ${minObservations} observations; received ${sorted.length}.`
     );
   const matrix = sorted.map((observation) =>
-    featureVector(observation, config.candidateAtomIds, pairs)
+    featureVector(observation, cfg.candidateAtomIds, pairs)
   );
   const labels = sorted.map((observation) => (observation.success ? 1 : 0));
-  const fit = fitLogistic(matrix, labels, config);
+  const fit = fitLogistic(matrix, labels, cfg);
   const resultFeatures = features.map((feature, index) => ({
     ...feature,
     coefficient: fit.weights[index],
     standardError: fit.standardErrors[index],
   }));
+  const sortedCandidateAtomIds = cfg.candidateAtomIds
+    .slice()
+    .sort(compareBytes);
   const coefficientDigest = digestDomain(
     'reflex-calibration-coefficients',
     canonicalCbor(
@@ -136,24 +142,24 @@ export function calibrateReflexCapabilityV1(
     'reflex-calibration',
     canonicalCbor({
       version: 1,
-      modelId: config.modelId,
-      modelRevision: config.modelRevision,
-      family: config.family,
-      datasetSplitDigest: config.datasetSplitDigest,
+      modelId: cfg.modelId,
+      modelRevision: cfg.modelRevision,
+      family: cfg.family,
+      datasetSplitDigest: cfg.datasetSplitDigest,
       observationIds: sorted.map((observation) => observation.id),
-      candidateAtomIds: config.candidateAtomIds.slice().sort(compareBytes),
+      candidateAtomIds: sortedCandidateAtomIds,
       interactionAtomPairs: pairs,
-      l2: numberToken(config.l2 ?? 0.01),
+      l2: numberToken(cfg.l2 ?? 0.01),
       coefficientDigest,
     } as never)
   );
   return {
     schema: 'knolo.reflex.calibration/v1',
-    modelId: config.modelId,
-    modelRevision: config.modelRevision,
-    family: config.family,
-    datasetSplitDigest: config.datasetSplitDigest,
-    candidateAtomIds: config.candidateAtomIds.slice().sort(compareBytes),
+    modelId: cfg.modelId,
+    modelRevision: cfg.modelRevision,
+    family: cfg.family,
+    datasetSplitDigest: cfg.datasetSplitDigest,
+    candidateAtomIds: sortedCandidateAtomIds,
     observations: sorted.length,
     successes: labels.reduce<number>((sum, value) => sum + value, 0),
     iterations: fit.iterations,
@@ -164,70 +170,204 @@ export function calibrateReflexCapabilityV1(
   };
 }
 
-function validateConfig(config: ReflexCalibrationConfigV1): void {
-  for (const field of ['modelId', 'modelRevision', 'family']) {
-    if (
-      typeof config[field as keyof ReflexCalibrationConfigV1] !== 'string' ||
-      !(config[field as keyof ReflexCalibrationConfigV1] as string).trim()
-    )
-      throw new Error(`Calibration ${field} is required.`);
-  }
-  if (
-    !Array.isArray(config.candidateAtomIds) ||
-    !config.candidateAtomIds.length
-  )
-    throw new Error('Calibration candidateAtomIds are required.');
-  if (new Set(config.candidateAtomIds).size !== config.candidateAtomIds.length)
-    throw new Error('Calibration candidateAtomIds must be unique.');
-  if (!DIGEST_PATTERN.test(config.datasetSplitDigest))
-    throw new Error('Calibration datasetSplitDigest must be a digest.');
-  if (config.candidateAtomIds.length > 20)
-    throw new Error('Calibration candidateAtomIds are capped at 20.');
-  if (config.l2 !== undefined && (!Number.isFinite(config.l2) || config.l2 < 0))
-    throw new Error('Calibration l2 must be non-negative and finite.');
-  for (const [name, value] of [
-    ['maxIterations', config.maxIterations],
-    ['minObservations', config.minObservations],
-  ] as const) {
-    if (value !== undefined && (!Number.isInteger(value) || value <= 0))
-      throw new Error(`Calibration ${name} must be a positive integer.`);
-  }
-  if (
-    config.convergenceTolerance !== undefined &&
-    (!Number.isFinite(config.convergenceTolerance) ||
-      config.convergenceTolerance <= 0)
-  )
-    throw new Error('Calibration convergenceTolerance must be positive.');
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function validateObservation(observation: ReflexAblationObservationV1): void {
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownValue(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function snapshotDenseArray(value: unknown): unknown[] | null {
+  if (!Array.isArray(value)) return null;
+  const length = value.length;
+  const out = new Array<unknown>(length);
+  for (let i = 0; i < length; i += 1) {
+    if (!hasOwn(value, i)) return null;
+    out[i] = value[i];
+  }
+  if (value.length !== length) return null;
+  return out;
+}
+
+function snapshotConfig(config: unknown): ReflexCalibrationConfigV1 {
+  if (!isPlainRecord(config))
+    throw new Error('Calibration config must be an object.');
+  const modelId = ownValue(config, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim())
+    throw new Error('Calibration modelId is required.');
+  const modelRevision = ownValue(config, 'modelRevision');
+  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+    throw new Error('Calibration modelRevision is required.');
+  const family = ownValue(config, 'family');
+  if (typeof family !== 'string' || !family.trim())
+    throw new Error('Calibration family is required.');
+
+  const rawCandidates = snapshotDenseArray(
+    ownValue(config, 'candidateAtomIds')
+  );
   if (
-    !observation ||
-    observation.schema !== 'knolo.reflex.ablation-observation/v1'
+    !rawCandidates ||
+    rawCandidates.length === 0 ||
+    rawCandidates.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
+  )
+    throw new Error('Calibration candidateAtomIds are required.');
+  const candidateAtomIds = rawCandidates as string[];
+  if (new Set(candidateAtomIds).size !== candidateAtomIds.length)
+    throw new Error('Calibration candidateAtomIds must be unique.');
+
+  const datasetSplitDigest = ownValue(config, 'datasetSplitDigest');
+  if (
+    typeof datasetSplitDigest !== 'string' ||
+    !DIGEST_PATTERN.test(datasetSplitDigest)
+  )
+    throw new Error('Calibration datasetSplitDigest must be a digest.');
+  if (candidateAtomIds.length > 20)
+    throw new Error('Calibration candidateAtomIds are capped at 20.');
+
+  const rawPairsValue = ownValue(config, 'interactionAtomPairs');
+  let interactionAtomPairs: Array<[string, string]> | undefined;
+  if (rawPairsValue !== undefined) {
+    const rawPairs = snapshotDenseArray(rawPairsValue);
+    if (!rawPairs)
+      throw new Error(
+        'Calibration interactionAtomPairs must be atom ID pairs.'
+      );
+    interactionAtomPairs = rawPairs.map((rawPair) => {
+      const pair = snapshotDenseArray(rawPair);
+      if (
+        !pair ||
+        pair.length !== 2 ||
+        typeof pair[0] !== 'string' ||
+        typeof pair[1] !== 'string'
+      )
+        throw new Error(
+          'Calibration interactionAtomPairs must be atom ID pairs.'
+        );
+      return [pair[0], pair[1]] as [string, string];
+    });
+  }
+
+  const l2 = ownValue(config, 'l2');
+  if (
+    l2 !== undefined &&
+    (typeof l2 !== 'number' ||
+      !Number.isFinite(l2) ||
+      l2 < 0 ||
+      Object.is(l2, -0))
+  )
+    throw new Error('Calibration l2 must be non-negative and finite.');
+
+  const maxIterations = ownValue(config, 'maxIterations');
+  if (
+    maxIterations !== undefined &&
+    (typeof maxIterations !== 'number' ||
+      !Number.isSafeInteger(maxIterations) ||
+      maxIterations <= 0)
+  )
+    throw new Error(
+      'Calibration maxIterations must be a positive safe integer.'
+    );
+
+  const minObservations = ownValue(config, 'minObservations');
+  if (
+    minObservations !== undefined &&
+    (typeof minObservations !== 'number' ||
+      !Number.isSafeInteger(minObservations) ||
+      minObservations <= 0)
+  )
+    throw new Error(
+      'Calibration minObservations must be a positive safe integer.'
+    );
+
+  const convergenceTolerance = ownValue(config, 'convergenceTolerance');
+  if (
+    convergenceTolerance !== undefined &&
+    (typeof convergenceTolerance !== 'number' ||
+      !Number.isFinite(convergenceTolerance) ||
+      convergenceTolerance <= 0)
+  )
+    throw new Error('Calibration convergenceTolerance must be positive.');
+
+  return {
+    modelId,
+    modelRevision,
+    family,
+    candidateAtomIds,
+    datasetSplitDigest,
+    ...(interactionAtomPairs === undefined ? {} : { interactionAtomPairs }),
+    ...(l2 === undefined ? {} : { l2 }),
+    ...(maxIterations === undefined ? {} : { maxIterations }),
+    ...(minObservations === undefined ? {} : { minObservations }),
+    ...(convergenceTolerance === undefined ? {} : { convergenceTolerance }),
+  };
+}
+
+function snapshotObservation(
+  observation: unknown
+): ReflexAblationObservationV1 {
+  if (
+    !isPlainRecord(observation) ||
+    ownValue(observation, 'schema') !== 'knolo.reflex.ablation-observation/v1'
   )
     throw new Error('Invalid Reflex ablation observation schema.');
-  for (const field of ['id', 'modelId', 'modelRevision', 'family', 'queryId']) {
-    if (
-      typeof observation[field as keyof ReflexAblationObservationV1] !==
-        'string' ||
-      !(
-        observation[field as keyof ReflexAblationObservationV1] as string
-      ).trim()
-    )
-      throw new Error(`Ablation observation ${field} is required.`);
-  }
-  if (!MODEL_SPLITS.has(observation.datasetSplit))
-    throw new Error(`Invalid ablation observation split: ${observation.id}`);
+  const id = ownValue(observation, 'id');
+  if (typeof id !== 'string' || !id.trim())
+    throw new Error('Ablation observation id is required.');
+  const modelId = ownValue(observation, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim())
+    throw new Error('Ablation observation modelId is required.');
+  const modelRevision = ownValue(observation, 'modelRevision');
+  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+    throw new Error('Ablation observation modelRevision is required.');
+  const family = ownValue(observation, 'family');
+  if (typeof family !== 'string' || !family.trim())
+    throw new Error('Ablation observation family is required.');
+  const queryId = ownValue(observation, 'queryId');
+  if (typeof queryId !== 'string' || !queryId.trim())
+    throw new Error('Ablation observation queryId is required.');
+
+  const datasetSplit = ownValue(observation, 'datasetSplit');
+  if (typeof datasetSplit !== 'string' || !MODEL_SPLITS.has(datasetSplit))
+    throw new Error(`Invalid ablation observation split: ${id}`);
+
+  const rawAtoms = snapshotDenseArray(ownValue(observation, 'atomIds'));
   if (
-    !Array.isArray(observation.atomIds) ||
-    new Set(observation.atomIds).size !== observation.atomIds.length ||
-    observation.atomIds.some((atomId) => typeof atomId !== 'string')
+    !rawAtoms ||
+    new Set(rawAtoms).size !== rawAtoms.length ||
+    rawAtoms.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
   )
-    throw new Error(`Invalid ablation atom IDs: ${observation.id}`);
-  if (typeof observation.success !== 'boolean')
-    throw new Error(
-      `Ablation observation success is required: ${observation.id}`
-    );
+    throw new Error(`Invalid ablation atom IDs: ${id}`);
+  const atomIds = rawAtoms as string[];
+
+  const success = ownValue(observation, 'success');
+  if (typeof success !== 'boolean')
+    throw new Error(`Ablation observation success is required: ${id}`);
+
+  const snapped: ReflexAblationObservationV1 = {
+    schema: 'knolo.reflex.ablation-observation/v1',
+    id,
+    modelId,
+    modelRevision,
+    family,
+    queryId,
+    datasetSplit: datasetSplit as ReflexAblationObservationV1['datasetSplit'],
+    atomIds,
+    success,
+  };
+
+  for (const field of ['policyViolation', 'schemaValid'] as const) {
+    const flag = ownValue(observation, field);
+    if (flag !== undefined) {
+      if (typeof flag !== 'boolean')
+        throw new Error(`Invalid ablation flag ${field}: ${id}`);
+      snapped[field] = flag;
+    }
+  }
   for (const field of [
     'inputTokens',
     'outputTokens',
@@ -236,10 +376,19 @@ function validateObservation(observation: ReflexAblationObservationV1): void {
     'memoryBytes',
     'energyJoules',
   ] as const) {
-    const value = observation[field];
-    if (value !== undefined && (!Number.isFinite(value) || value < 0))
-      throw new Error(`Invalid ablation metric ${field}: ${observation.id}`);
+    const value = ownValue(observation, field);
+    if (value !== undefined) {
+      if (
+        typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        Object.is(value, -0)
+      )
+        throw new Error(`Invalid ablation metric ${field}: ${id}`);
+      snapped[field] = value;
+    }
   }
+  return snapped;
 }
 
 function normalizePairs(
@@ -251,9 +400,10 @@ function normalizePairs(
       throw new Error('Calibration interaction references an unknown atom.');
     return [left, right].sort(compareBytes) as [string, string];
   });
-  const unique = new Map(pairs.map((pair) => [pair.join('\0'), pair]));
-  return [...unique.values()].sort((left, right) =>
-    compareBytes(left.join('\0'), right.join('\0'))
+  const unique = new Map(pairs.map((pair) => [JSON.stringify(pair), pair]));
+  return [...unique.values()].sort(
+    (left, right) =>
+      compareBytes(left[0], right[0]) || compareBytes(left[1], right[1])
   );
 }
 
@@ -311,7 +461,8 @@ function fitLogistic(
   let hessian = identity(dimension);
   let converged = false;
   let iterations = 0;
-  for (iterations = 1; iterations <= maxIterations; iterations++) {
+  for (let iter = 1; iter <= maxIterations; iter++) {
+    iterations = iter;
     const gradient = new Array(dimension).fill(0) as number[];
     hessian = Array.from({ length: dimension }, () =>
       new Array(dimension).fill(0)

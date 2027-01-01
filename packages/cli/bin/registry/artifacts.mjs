@@ -25,24 +25,37 @@ export async function downloadBlobToTemp(url, {
     throw new Error(`Could not download artifact from ${blobUrl.origin}.`, { cause: error });
   }
 
-  if (!response.ok) {
-    const detail = await safeResponseText(response);
-    throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
-  }
-  if (response.url) {
-    const finalUrl = new URL(response.url);
-    if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
-  }
+  let contentLength;
+  try {
+    if (!response.ok) {
+      const detail = await safeResponseText(response);
+      throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
+    }
+    if (response.url) {
+      const finalUrl = new URL(response.url);
+      if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
+    }
 
-  const contentLength = readContentLength(response);
-  if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
-    throw new Error('Artifact exceeds Hub’s 250 MB limit.');
-  }
-  if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
-    throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
-  }
+    contentLength = readContentLength(response);
+    if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
+      throw new Error('Artifact exceeds Hub’s 250 MB limit.');
+    }
+    if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
+      throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
+    }
 
-  await mkdir(tempDir, { recursive: true });
+    await mkdir(tempDir, { recursive: true });
+  } catch (error) {
+    // Validation and directory failures happen before pipeline owns the body.
+    // Cancel it explicitly so an unconsumed response cannot retain a connection.
+    try {
+      // A custom body may never settle cancellation; still report the failure.
+      void Promise.resolve(response.body?.cancel?.()).catch(() => {});
+    } catch {
+      // Preserve the original validation or filesystem error.
+    }
+    throw error;
+  }
   const tempPath = path.join(tempDir, `.download-${randomUUID()}.tmp`);
   const hash = createHash('sha256');
   let sizeBytes = 0;
@@ -127,10 +140,48 @@ function readContentLength(response) {
 }
 
 async function safeResponseText(response) {
+  // A known HTTP failure must not wait indefinitely for optional diagnostics.
+  // Bound both the diagnostic prefix and the time spent waiting for it.
+  const maxBytes = 4096;
+  let text = '';
+  let reader;
+  let timer;
   try {
-    const text = await response.text();
-    return String(text || '').replace(/\s+/g, ' ').slice(0, 240);
+    reader = response.body?.getReader?.();
+    await Promise.race([
+      (async () => {
+        if (!reader) {
+          text = String((await response.text()) || '').slice(0, maxBytes);
+          return;
+        }
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        for (let reads = 0; bytes < maxBytes && reads < maxBytes; reads += 1) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const prefix = value.subarray(0, maxBytes - bytes);
+          bytes += prefix.byteLength;
+          text += decoder.decode(prefix, { stream: true });
+        }
+        text += decoder.decode();
+      })(),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 1000);
+      }),
+    ]);
+    return text.replace(/\s+/g, ' ').slice(0, 240);
   } catch {
     return '';
+  } finally {
+    clearTimeout(timer);
+    if (reader) {
+      try {
+        // Pending or failed cancellation cannot replace or delay HTTP status.
+        void Promise.resolve(reader.cancel()).catch(() => {});
+      } catch {}
+      try {
+        reader.releaseLock();
+      } catch {}
+    }
   }
 }

@@ -127,3 +127,42 @@ test('validates versioned intent dataset envelopes', () => {
     /taskType must be support-response or intent-classification/
   );
 });
+
+test('rejects split counts that disagree with the verified task splits', () => {
+  const plan = assignReflexBenchmarkSplitsV1(tasks);
+  for (const counts of [
+    { calibration: 5, development: 3, test: 2 },
+    { calibration: 6, development: 2, test: 2, holdout: 0 },
+    { calibration: 6, development: 0, test: 4 },
+  ]) {
+    assert.throws(
+      () => validateReflexBenchmarkSplitPlanV1({ ...plan, counts }),
+      /split counts do not match task splits/,
+      JSON.stringify(counts)
+    );
+  }
+  validateReflexBenchmarkSplitPlanV1(plan);
+});
+
+test('checks production split ratios against the real task splits', () => {
+  const production = Array.from({ length: 500 }, (_, index) => ({
+    id: `task-${String(index).padStart(3, '0')}`,
+    family: `family-${index % 5}`,
+    query: `query ${index}`,
+  }));
+  const plan = assignReflexBenchmarkSplitsV1(production);
+  assert.deepEqual(plan.counts, {
+    calibration: 300,
+    development: 100,
+    test: 100,
+  });
+  validateReflexBenchmarkDatasetV1(plan);
+  assert.throws(
+    () =>
+      validateReflexBenchmarkDatasetV1({
+        ...plan,
+        counts: { calibration: 310, development: 95, test: 95 },
+      }),
+    /split counts do not match/
+  );
+});

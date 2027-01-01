@@ -8,7 +8,13 @@ export function lockfilePath(cwd = process.cwd()) {
   return path.resolve(cwd, LOCKFILE_NAME);
 }
 
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function cachePath(homeDir, sha256) {
+  if (typeof sha256 !== 'string' || !SHA256_HEX_PATTERN.test(sha256)) {
+    throw new Error('Invalid sha256 digest for cache path.');
+  }
   return path.join(homeDir, '.knolo', 'cache', 'sha256', `${sha256}.knolo`);
 }
 
@@ -87,10 +93,15 @@ export async function stageLockfileUpdate({
   return { path: targetPath, tempPath, entry };
 }
 
-export async function readLockfile(filePath, { required = false } = {}) {
-  let text;
+export async function readLockfile(filePath, options = {}) {
+  const required = Boolean(
+    options && typeof options === 'object' && Object.hasOwn(options, 'required')
+      ? options.required
+      : false
+  );
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
       if (required) throw new Error(`${LOCKFILE_NAME} is missing.`);
@@ -98,19 +109,30 @@ export async function readLockfile(filePath, { required = false } = {}) {
     }
     throw error;
   }
+  let text;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${LOCKFILE_NAME} is not valid UTF-8.`);
+  }
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Invalid JSON in ${LOCKFILE_NAME}.`);
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${LOCKFILE_NAME} must be a JSON object.`);
   }
-  if (value.registry !== undefined && typeof value.registry !== 'string') {
+  if (
+    Object.hasOwn(value, 'registry') &&
+    value.registry !== undefined &&
+    typeof value.registry !== 'string'
+  ) {
     throw new Error(`${LOCKFILE_NAME}.registry must be a string.`);
   }
   if (
+    Object.hasOwn(value, 'packs') &&
     value.packs !== undefined &&
     (value.packs === null ||
       typeof value.packs !== 'object' ||

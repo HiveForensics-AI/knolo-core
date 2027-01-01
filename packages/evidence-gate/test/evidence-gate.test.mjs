@@ -237,56 +237,95 @@ test('temporal metadata bounds fail closed for non-string validFrom and validUnt
   }
 });
 
-test('authority thresholds accept integer authority stored in the image', () => {
-  const knowledgePolicy = {
-    version: 1,
-    default: 'deny',
-    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
-  };
-  const image = createKnowledgeImageV5({
-    policy: knowledgePolicy,
+test('minAuthority accepts bigint integer authority metadata from mounted V5 images', () => {
+  const { policy } = fixture();
+  const highImage = createKnowledgeImageV5({
+    policy,
     objects: [
       {
         kind: 'chunk',
-        bytes: encoder.encode('Refunds are available within 30 days.'),
+        bytes: encoder.encode('Refunds are available within 30 days (high).'),
         meta: { authority: 3 },
       },
       {
         kind: 'chunk',
-        bytes: encoder.encode('Refunds are available within 14 days.'),
+        bytes: encoder.encode('Refunds are available within 14 days (low).'),
         meta: { authority: 1 },
       },
     ],
   });
-  const policy = {
-    knowledge: knowledgePolicy,
-    minAuthority: 2,
-    onConflict: 'contested',
-    requireEvidenceFor: ['fact'],
-  };
-  const evaluate = (index) =>
-    evaluateEvidenceGateV1({
-      image,
-      policy,
-      principal: 'support-agent',
-      claims: [
-        {
-          id: 'refund-window',
-          text: 'Refunds are available.',
-          modality: 'fact',
-          evidence: [ref(image, index, 'supports')],
-        },
-      ],
-    });
-  const trusted = evaluate(0);
-  assert.equal(trusted.claims[0].decision, 'supported');
-  assert.equal(trusted.overall, 'supported');
-  const weak = evaluate(1);
-  assert.equal(weak.claims[0].decision, 'unknown');
-  assert.deepEqual(weak.claims[0].reasons, [
-    `evidence-not-applicable:${image.objects[1].id}`,
+  const highIdx = highImage.objects.findIndex((o) => o.meta.authority === 3n);
+  const lowIdx = highImage.objects.findIndex((o) => o.meta.authority === 1n);
+  assert.ok(highIdx >= 0 && lowIdx >= 0);
+  const supported = evaluateEvidenceGateV1({
+    image: highImage,
+    policy: {
+      knowledge: policy,
+      minAuthority: 2,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    principal: 'support-agent',
+    claims: [
+      {
+        id: 'refund-window-high',
+        text: 'Refunds are available.',
+        modality: 'fact',
+        evidence: [ref(highImage, highIdx, 'supports')],
+      },
+      {
+        id: 'refund-window-low',
+        text: 'Refunds are available.',
+        modality: 'fact',
+        evidence: [ref(highImage, lowIdx, 'supports')],
+      },
+    ],
+  });
+  assert.equal(supported.claims[0].decision, 'supported');
+  assert.equal(supported.claims[1].decision, 'unknown');
+  assert.deepEqual(supported.claims[1].reasons, [
+    `evidence-not-applicable:${highImage.objects[lowIdx].id}`,
     'no-applicable-evidence',
   ]);
+});
+
+test('minAuthority accepts the largest safe score and rejects the next integer', () => {
+  const { policy } = fixture();
+  const max = BigInt(Number.MAX_SAFE_INTEGER);
+  for (const [authority, expected] of [
+    [max, 'supported'],
+    [max + 1n, 'unknown'],
+  ]) {
+    const image = createKnowledgeImageV5({
+      policy,
+      objects: [
+        { kind: 'chunk', bytes: encoder.encode('Plan A'), meta: { authority } },
+      ],
+    });
+    const input = request(image, [
+      {
+        id: 'plan',
+        text: 'Plan A',
+        modality: 'fact',
+        evidence: [ref(image, 0, 'supports')],
+      },
+    ]);
+    input.policy.minAuthority = Number.MAX_SAFE_INTEGER;
+    const result = evaluateEvidenceGateV1(input);
+    assert.equal(result.claims[0].decision, expected);
+    verifyEvidenceGateV1(result, input);
+  }
+});
+
+test('minAuthority rejects invalid thresholds before evaluating claims', () => {
+  const { image } = fixture();
+  const input = request(image, [
+    { id: 'plan', text: 'Plan A', modality: 'fact', evidence: [] },
+  ]);
+  for (const min of [1.5, Number.MAX_SAFE_INTEGER + 1, -0]) {
+    input.policy.minAuthority = min;
+    assert.throws(() => evaluateEvidenceGateV1(input), /minAuthority/u);
+  }
 });
 
 test('zero-length evidence spans are rejected', () => {
@@ -412,4 +451,14 @@ test('unparseable or invalid calendar asOf dates are rejected fail-closed', () =
     policy: { ...request(image, claims).policy, asOf: '2024-02-29T12:00:00Z' },
   };
   assert.equal(evaluateEvidenceGateV1(leapReq).overall, 'supported');
+});
+
+test('evidenceSpanTextV1 rejects invalid UTF-8 bytes and mid-character UTF-8 slices', () => {
+  const utf8Obj = { bytes: new TextEncoder().encode('café') };
+  assert.throws(() => evidenceSpanTextV1(utf8Obj, 0, 4), /valid UTF-8/i);
+  assert.equal(evidenceSpanTextV1(utf8Obj, 0, 5), 'café');
+  assert.throws(
+    () => evidenceSpanTextV1({ bytes: Uint8Array.from([0x61, 0xff]) }, 0, 2),
+    /valid UTF-8/i
+  );
 });

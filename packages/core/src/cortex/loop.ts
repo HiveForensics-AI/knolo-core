@@ -26,14 +26,42 @@ import { CORTEX_MODES } from './types.js';
 
 const MODEL_MODES = new Set<CortexMode>(['evidence_answer', 'compare_sources', 'prove_or_abstain']);
 
+function assertInputObject(input: unknown, message: string): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new CortexError('CORTEX_POLICY_INVALID', message, 'input');
+  }
+  return input as Record<string, unknown>;
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+function validateQueryEmbedding(
+  queryEmbedding: unknown,
+  allowSemanticRerank: boolean,
+): Float32Array | undefined {
+  if (queryEmbedding === undefined) return undefined;
+  if (!(queryEmbedding instanceof Float32Array)) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'queryEmbedding must be a Float32Array.', 'queryEmbedding');
+  }
+  if (!allowSemanticRerank) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'queryEmbedding requires allowSemanticRerank.', 'queryEmbedding');
+  }
+  return queryEmbedding;
+}
+
 export async function askCortex(
   session: CortexSession,
   input: { question: string; mode?: CortexMode; createdAt?: string; queryEmbedding?: Float32Array },
 ): Promise<CortexTraceV1> {
-  const question = normalizeCortexQuestion(input.question);
-  const mode = input.mode ?? 'evidence_answer';
-  if (!CORTEX_MODES.includes(mode)) throw new CortexError('CORTEX_POLICY_INVALID', 'Unknown cortex mode.', 'mode');
-  if (input.createdAt !== undefined && (typeof input.createdAt !== 'string' || input.createdAt.length === 0 || input.createdAt.length > 64)) {
+  const record = assertInputObject(input, 'Cortex ask input must be an object.');
+  const question = normalizeCortexQuestion(ownField(record, 'question') as string);
+  const modeInput = ownField(record, 'mode');
+  const mode = (modeInput === undefined ? 'evidence_answer' : modeInput) as CortexMode;
+  if (typeof mode !== 'string' || !CORTEX_MODES.includes(mode)) throw new CortexError('CORTEX_POLICY_INVALID', 'Unknown cortex mode.', 'mode');
+  const createdAt = ownField(record, 'createdAt');
+  if (createdAt !== undefined && (typeof createdAt !== 'string' || createdAt.length === 0 || createdAt.length > 64)) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'createdAt must be a short string supplied by the caller.', 'createdAt');
   }
   if (mode === 'prove_or_abstain' && (!session.kar || session.plan === undefined)) {
@@ -42,9 +70,7 @@ export async function askCortex(
   if (MODEL_MODES.has(mode) && !session.model?.synthesizeAnswer && !session.policy.allowAbstain) {
     throw new CortexError('CORTEX_MODEL_REQUIRED', `${mode} requires a model adapter.`, 'model');
   }
-  if (input.queryEmbedding && !session.policy.allowSemanticRerank) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'queryEmbedding requires allowSemanticRerank.', 'queryEmbedding');
-  }
+  const queryEmbedding = validateQueryEmbedding(ownField(record, 'queryEmbedding'), session.policy.allowSemanticRerank);
 
   const subquestions = await planSubquestions(session, question, mode);
   const seen = new Set<string>();
@@ -58,7 +84,7 @@ export async function askCortex(
     const normalized = normalizeCortexQuery(query);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
-    const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, input.queryEmbedding);
+    const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
     const before = known.size;
     for (const hit of retrieved.hits) known.add(hit.id);
     const selection = await selectRound(session, question, rounds.length + 1, query, retrieved.hits, mode);
@@ -110,7 +136,7 @@ export async function askCortex(
     selectedEvidence,
     ...(kar ? { karEvaluations: [kar], karPlan: session.plan } : {}),
     answer,
-    ...(input.createdAt !== undefined ? { createdAt: input.createdAt } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
   });
 }
 
@@ -118,11 +144,22 @@ export async function runCortexRetrievalRound(
   session: CortexSession,
   input: { query: string; round?: number; queryEmbedding?: Float32Array },
 ): Promise<CortexRoundV1> {
-  const query = input.query.trim();
-  const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, input.queryEmbedding);
+  const record = assertInputObject(input, 'Retrieval round input must be an object.');
+  const rawQuery = ownField(record, 'query');
+  if (typeof rawQuery !== 'string') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a string.', 'query');
+  }
+  const roundInput = ownField(record, 'round');
+  const round = roundInput === undefined ? 1 : roundInput;
+  if (typeof round !== 'number' || !Number.isSafeInteger(round) || round < 1) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval round must be a positive integer.', 'round');
+  }
+  const queryEmbedding = validateQueryEmbedding(ownField(record, 'queryEmbedding'), session.policy.allowSemanticRerank);
+  const query = rawQuery.trim();
+  const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
   const selection = automaticSelection(retrieved.hits, session.policy);
   return {
-    round: input.round ?? 1,
+    round,
     query,
     normalizedQuery: retrieved.normalizedQuery,
     lexicalHitIds: retrieved.hits.map((hit) => hit.id),

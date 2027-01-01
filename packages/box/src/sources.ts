@@ -151,36 +151,43 @@ export async function collectCorpora(
 export function selectNewestSessions<
   T extends { updatedAt: string; path: string },
 >(sessions: readonly T[], limit = SESSION_COUNT_CAP): T[] {
+  // A tie at the cap decides which sessions enter the image. Compare UTF-8
+  // bytes so changing the host locale cannot change that selection.
   return sessions
-    .map((session) => ({ session, time: sessionTimestamp(session.updatedAt) }))
+    .map((session) => ({
+      session,
+      ...sessionTimestamp(session.updatedAt),
+      pathKey: Buffer.from(session.path),
+    }))
     .sort((left, right) => {
-      const leftValid = Number.isFinite(left.time);
-      const rightValid = Number.isFinite(right.time);
-      if (leftValid && rightValid) {
-        return (
-          right.time - left.time ||
-          left.session.path.localeCompare(right.session.path)
-        );
+      if (left.time !== right.time) {
+        if (left.time === null) return 1;
+        if (right.time === null) return -1;
+        return right.time - left.time;
       }
-      if (leftValid !== rightValid) return leftValid ? -1 : 1;
       return (
-        right.session.updatedAt.localeCompare(left.session.updatedAt) ||
-        left.session.path.localeCompare(right.session.path)
+        Buffer.compare(right.timeKey, left.timeKey) ||
+        Buffer.compare(left.pathKey, right.pathKey)
       );
     })
     .slice(0, limit)
     .map(({ session }) => session);
 }
 
-function sessionTimestamp(value: string): number {
+function sessionTimestamp(value: string) {
   // Require a zone: a local datetime must not depend on the builder's TZ.
-  if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(
+  const match =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})$/iu.exec(
       value
-    )
-  )
-    return Number.NaN;
-  return Date.parse(value);
+    );
+  const time = match ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time))
+    return { time: null, timeKey: Buffer.from(value) };
+  // Date.parse truncates at milliseconds, and .1234 and .123400 are equal.
+  const fraction = match?.[1]?.slice(3) ?? '';
+  let end = fraction.length;
+  while (fraction[end - 1] === '0') end -= 1;
+  return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
 async function collectFiles(
@@ -188,7 +195,12 @@ async function collectFiles(
   scope: 'files' | 'skills' | 'memory'
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
-  const files: Array<{ abs: string; source: string; root: string }> = [];
+  const files: Array<{
+    abs: string;
+    source: string;
+    root: string;
+    key: Buffer;
+  }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
   for (const root of config.scopes[scope].roots) {
@@ -216,19 +228,17 @@ async function collectFiles(
         });
         return;
       }
-      files.push({
-        abs,
-        source: displayPath(abs, config, realRoot),
-        root: realRoot,
-      });
+      const source = displayPath(abs, config, realRoot);
+      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
     });
   }
-  files.sort((left, right) => left.source.localeCompare(right.source));
+  // The digest depends on order. Sort by the exact bytes fed into the hash.
+  files.sort((left, right) => Buffer.compare(left.key, right.key));
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
     const text = await readFile(file.abs, 'utf8');
-    digest.update(file.source);
+    digest.update(file.key);
     digest.update('\0');
     digest.update(text);
     digest.update('\0');

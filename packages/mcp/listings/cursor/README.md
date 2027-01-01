@@ -11,7 +11,7 @@ Submission copy:
 - License: Apache-2.0
 - Repository: https://github.com/HiveForensics-AI/knolo-core
 - Plugin: `plugins/cursor-knolo`
-- Install: `npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`
+- Install: `npx -y @knolo/mcp@0.2.5 --config ${KNOLO_MCP_CONFIG}`
 - Config: `KNOLO_MCP_CONFIG` is the absolute path of `knolo-mcp.json`. A missing file fails closed.
 - The server does not listen on a port.
 

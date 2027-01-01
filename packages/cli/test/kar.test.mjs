@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -401,11 +401,65 @@ test('kar benchmark annotation stays blind and rejects model humans', () => {
   }
 });
 
+test('kar benchmark rejects prototype domains, malformed JSON, and invalid dates or authority', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-benchmark-guard-'));
+  const quote = 'Effective 2024-02-29, bad 2026-02-31/2026-02-29, ref 12026-04-019, authority 1eeee25.';
+  const pkt = { format: 'kar-annotation-packet-1', documentId: 'guide-example', domain: 'contracts', blocks: [{ evidenceId: 'dated', text: quote }] };
+  const write = (name, val) => { const f = path.join(dir, name); writeFileSync(f, JSON.stringify(val)); return f; };
+  const annotate = (p, d, out) => run(['kar', 'benchmark', 'annotate', '--packet', p, '--decisions', d, '--out', path.join(dir, out), '--role', 'human', '--reviewer-id', 'reviewer-a']);
+  try {
+    const emptyDec = write('empty.json', { items: [] });
+    const pktFile = write('packet.json', pkt);
+    const nullFile = write('null.json', null);
+    for (const domain of ['constructor', 'toString', 'valueOf', '__proto__']) {
+      const res = annotate(write(`pkt-${domain}.json`, { ...pkt, domain }), emptyDec, `out-${domain}.json`);
+      assert.notEqual(res.status, 0, domain);
+      assert.match(res.stderr, /domain is invalid/, domain);
+      assert.equal(existsSync(path.join(dir, `out-${domain}.json`)), false);
+    }
+    const falsyRes = annotate(write('pkt-falsy.json', { ...pkt, gold: false, proposals: null }), emptyDec, 'out-falsy.json');
+    assert.notEqual(falsyRes.status, 0);
+    assert.match(falsyRes.stderr, /producer or answer-key fields/);
+
+    assert.match(annotate(nullFile, emptyDec, 'out-np.json').stderr, /Packet format must be kar-annotation-packet-1/);
+    assert.match(annotate(pktFile, nullFile, 'out-nd.json').stderr, /Decisions file must be a JSON object with an items array/);
+    assert.match(run(['kar', 'benchmark', 'agreement', '--a', nullFile, '--b', nullFile]).stderr, /Annotation file format is not recognized/);
+    for (const [name, items] of [['null-item', [null]], ['num-req', [{ evidenceId: 'dated', requirements: 123 }]], ['str-req', [{ evidenceId: 'dated', requirements: 'ab' }]]]) {
+      const badPass = write(`pass-${name}.json`, { format: 'kar-annotation-pass-1', documentId: 'guide-example', items });
+      const ag = run(['kar', 'benchmark', 'agreement', '--a', badPass, '--b', badPass]);
+      assert.notEqual(ag.status, 0, name);
+      assert.match(ag.stderr, /Each annotation item must be a JSON object/, name);
+    }
+    const okPass = write('ok-pass.json', { format: 'kar-annotation-pass-1', documentId: 'guide-example', role: 'human', reviewerId: 'rev-a', human: true, items: [] });
+    const badAdj = run(['kar', 'benchmark', 'adjudicate', '--packet', pktFile, '--a', okPass, '--b', okPass, '--decisions', write('null-dec-item.json', { items: [null] }), '--out', path.join(dir, 'gold-bad.json'), '--role', 'human-adjudicator', '--reviewer-id', 'judge-1']);
+    assert.notEqual(badAdj.status, 0);
+    assert.match(badAdj.stderr, /Each decision must be a JSON object/);
+    assert.equal(existsSync(path.join(dir, 'gold-bad.json')), false);
+
+    const base = { evidenceId: 'dated', action: 'label', quote, relation: 'valid_after', from: 'agreement', fromKind: 'agreement', to: 'effective-date', toKind: 'effective-date', requirements: ['temporal-bound'] };
+    for (const [k, patch, re] of [
+      ['cal', { validFrom: '2026-02-31' }, /validFrom must be an ISO date/],
+      ['nonleap', { validFrom: '2026-02-29' }, /validFrom must be an ISO date/],
+      ['sub', { validFrom: '2026-04-01' }, /validFrom must be an ISO date/],
+      ['auth', { authority: 1e25 }, /Numeric authority must be an integer/],
+    ]) {
+      const res = annotate(pktFile, write(`dec-${k}.json`, { items: [{ ...base, ...patch }] }), `out-${k}.json`);
+      assert.notEqual(res.status, 0, k);
+      assert.match(res.stderr, re, k);
+      assert.equal(existsSync(path.join(dir, `out-${k}.json`)), false);
+    }
+    const leap = annotate(pktFile, write('dec-leap.json', { items: [{ ...base, validFrom: '2024-02-29' }] }), 'out-leap.json');
+    assert.equal(leap.status, 0, leap.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('version, demo, and conformance', () => {
   const version = run(['--version']);
   assert.equal(version.status, 0, version.stderr);
-  assert.match(version.stdout, /@knolo\/cli 6\.2\.11(?!-)/);
-  assert.match(version.stdout, /@knolo\/core 6\.2\.5(?!-)/);
+  assert.match(version.stdout, /@knolo\/cli 6\.2\.12(?!-)/);
+  assert.match(version.stdout, /@knolo\/core 6\.2\.6(?!-)/);
   const conformance = run(['kar', 'conformance']);
   assert.equal(conformance.status, 0, conformance.stderr || conformance.stdout);
   assert.match(conformance.stdout, /support SATISFIED/);
@@ -417,4 +471,124 @@ test('version, demo, and conformance', () => {
   assert.match(demo.stdout, /policy SATISFIED rule\+exception/);
   assert.match(demo.stdout, /operations UNSATISFIED_EVIDENCE_REQUIREMENTS missing-permit/);
   assert.match(demo.stdout, /VERIFIED/);
+});
+
+test('kar CLI rejects unknown options before missing-value checks', () => {
+  for (const [args, pattern] of [
+    [['kar', 'evaluate', '--bogus'], /Unknown kar option "--bogus"/],
+    [['kar', 'evaluate', '--bogus', 'value'], /Unknown kar option "--bogus"/],
+    [['kar', 'evaluate', '--__proto__', 'value'], /Unknown kar option "--__proto__"/],
+  ]) {
+    const res = run(args);
+    assert.notEqual(res.status, 0, `${args.join(' ')} should fail`);
+    assert.match(res.stderr, pattern);
+  }
+});
+
+test('kar benchmark enforces forbidden falsy flags, word-bound authority, adjudicate actions, human checks, and collision-free comparison', async () => {
+  const { comparePasses, runKarBenchmark } = await import('../bin/kar-benchmark.mjs');
+
+  assert.throws(() => runKarBenchmark('annotate', {}), /arguments must be an array/);
+  assert.throws(() => runKarBenchmark(['annotate'], null), /flags must be an object/);
+  assert.throws(() => runKarBenchmark(['annotate'], { proposals: '' }), /Refusing --proposals/);
+  assert.throws(() => runKarBenchmark(['annotate'], { gold: false }), /Refusing --gold/);
+
+  // Collision-free keys (\t and comma) and dense validation in comparePasses
+  const tabLeft = {
+    documentId: 'doc-1',
+    role: 'human',
+    reviewerId: 'alice',
+    human: true,
+    items: [{ evidenceId: 'a\tb', relation: 'c', fromKind: 'd', toKind: 'e', requirements: ['x,y'] }],
+  };
+  const tabRight = {
+    documentId: 'doc-1',
+    role: 'human',
+    reviewerId: 'gpt-4o',
+    human: true,
+    items: [{ evidenceId: 'a', relation: 'b\tc', fromKind: 'd', toKind: 'e', requirements: ['x', 'y'] }],
+  };
+  const cmp = comparePasses(tabLeft, tabRight);
+  assert.equal(cmp.relation.hit, 0);
+  assert.equal(cmp.requirements.hit, 0);
+  assert.equal(cmp.gates.stable, false);
+  assert.equal(cmp.humanA, true);
+  assert.equal(cmp.humanB, false);
+
+  const sparse = new Array(1);
+  assert.throws(() => comparePasses({ items: sparse }, { items: [] }), /Each annotation item must be a JSON object/);
+  assert.throws(() => comparePasses(null, { items: [] }), /Annotation passes must be objects/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-benchmark-harden-'));
+  const write = (name, val) => { const f = path.join(dir, name); writeFileSync(f, JSON.stringify(val)); return f; };
+  try {
+    const quote = 'Subauthority 5 applies. The customer shall pay the monthly fee.';
+    const pkt = write('packet.json', {
+      format: 'kar-annotation-packet-1',
+      documentId: 'doc-1',
+      domain: 'contracts',
+      blocks: [{ evidenceId: 'b1', text: quote }],
+    });
+    const baseItem = {
+      evidenceId: 'b1',
+      action: 'label',
+      quote,
+      relation: 'requires',
+      from: 'agreement',
+      fromKind: 'agreement',
+      to: 'pay-fee',
+      toKind: 'payment',
+      requirements: ['payment-duty'],
+    };
+    const subAuth = run([
+      'kar', 'benchmark', 'annotate',
+      '--packet', pkt,
+      '--decisions', write('subauth.json', { items: [{ ...baseItem, authority: 5 }] }),
+      '--out', path.join(dir, 'subauth-out.json'),
+      '--role', 'human',
+      '--reviewer-id', 'alice',
+    ]);
+    assert.notEqual(subAuth.status, 0);
+    assert.match(subAuth.stderr, /Numeric authority/);
+
+    const spoofPass = write('spoof.json', {
+      format: 'kar-annotation-pass-1',
+      documentId: 'doc-1',
+      role: 'model-assistant',
+      reviewerId: 'gpt-4o',
+      human: true,
+      items: [],
+    });
+    const adjOut = path.join(dir, 'adj.json');
+    const adjSkip = run([
+      'kar', 'benchmark', 'adjudicate',
+      '--packet', pkt,
+      '--a', spoofPass,
+      '--b', spoofPass,
+      '--decisions', write('adj-skip.json', { items: [{ evidenceId: 'b1', action: 'skip' }] }),
+      '--out', adjOut,
+      '--role', 'human-adjudicator',
+      '--reviewer-id', 'judge-a',
+    ]);
+    assert.equal(adjSkip.status, 0, adjSkip.stderr);
+    const gold = JSON.parse(readFileSync(adjOut, 'utf8'));
+    assert.equal(gold.items.length, 0);
+    assert.equal(gold.passA.human, false);
+    assert.equal(gold.passB.human, false);
+
+    const adjBad = run([
+      'kar', 'benchmark', 'adjudicate',
+      '--packet', pkt,
+      '--a', spoofPass,
+      '--b', spoofPass,
+      '--decisions', write('adj-bad.json', { items: [{ ...baseItem, action: 'bogus' }] }),
+      '--out', path.join(dir, 'adj-bad-out.json'),
+      '--role', 'human-adjudicator',
+      '--reviewer-id', 'judge-a',
+    ]);
+    assert.notEqual(adjBad.status, 0);
+    assert.match(adjBad.stderr, /Unknown annotation action/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

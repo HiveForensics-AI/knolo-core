@@ -86,6 +86,12 @@ test('V5 session evaluates, explains, and verifies the frozen certificate', () =
   const invalidResult = validateKarResult({ status: 'SATISFIED' });
   assert.equal(invalidResult.ok, false);
   assert.equal(invalidResult.errors[0].code, 'KAR_RESULT_INVALID');
+  // A self-referential envelope used to recurse forever.
+  const cyclic = {};
+  cyclic.certificate = cyclic;
+  const cyclicResult = validateKarResult(cyclic);
+  assert.equal(cyclicResult.ok, false);
+  assert.equal(cyclicResult.errors[0].code, 'KAR_RESULT_INVALID');
 });
 
 test('session creation rejects an unbound sidecar and a corrupt image', () => {

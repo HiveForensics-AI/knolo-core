@@ -8,7 +8,7 @@
  * builder can later swap this implementation for a more compact format.
  */
 
-import { tokenize } from "./tokenize.js";
+import { tokenize } from './tokenize.js';
 
 export type Block = { id: number; text: string; heading?: string };
 
@@ -32,6 +32,9 @@ export type IndexBuildResult = {
  * ahead of time.
  */
 export function buildIndex(blocks: Block[]): IndexBuildResult {
+  if (!Array.isArray(blocks)) {
+    throw new TypeError('Blocks must be an array.');
+  }
   // Map term to termId and interim map of termId -> blockId -> positions
   const term2id = new Map<string, number>();
   const termBlockPositions: Map<number, Map<number, number[]>> = new Map();
@@ -46,15 +49,49 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
   };
 
   // Build a local term frequency map per block, then populate the global map
-  for (const block of blocks) {
-    const toks = tokenize(block.text);
+  const seenBlockIds = new Set<number>();
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(blocks, index)) {
+      throw new TypeError('Blocks must be a dense array.');
+    }
+    const block = blocks[index];
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      throw new TypeError('Each block must be an object.');
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(block, 'id') ||
+      !Object.prototype.hasOwnProperty.call(block, 'text')
+    ) {
+      throw new TypeError('Each block must have own id and text properties.');
+    }
+    // Block IDs are stored as id + 1 in a Uint32Array with 0 as the
+    // delimiter, so id must leave room for the +1 without wrapping to 0.
+    const blockId: unknown = block.id;
+    if (
+      typeof blockId !== 'number' ||
+      !Number.isSafeInteger(blockId) ||
+      Object.is(blockId, -0) ||
+      blockId < 0 ||
+      blockId > 4_294_967_294
+    ) {
+      throw new RangeError('Block ID must be a non-negative safe integer.');
+    }
+    if (seenBlockIds.has(blockId)) {
+      throw new RangeError(`Duplicate block ID: ${blockId}.`);
+    }
+    seenBlockIds.add(blockId);
+    const text: unknown = block.text;
+    if (typeof text !== 'string') {
+      throw new TypeError('Block text must be a string.');
+    }
+    const toks = tokenize(text);
     const perTermPositions = new Map<number, number[]>();
     for (const tk of toks) {
-      const id = getTermId(tk.term);
-      let positions = perTermPositions.get(id);
+      const termId = getTermId(tk.term);
+      let positions = perTermPositions.get(termId);
       if (!positions) {
         positions = [];
-        perTermPositions.set(id, positions);
+        perTermPositions.set(termId, positions);
       }
       positions.push(tk.pos);
     }
@@ -65,20 +102,34 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
         blockMap = new Map();
         termBlockPositions.set(tid, blockMap);
       }
-      blockMap.set(block.id, positions);
+      blockMap.set(blockId, positions);
     }
   }
 
-  // Flatten postings into a single Uint32Array
-  const postings: number[] = [];
-  for (const [tid, blockMap] of termBlockPositions) {
-    postings.push(tid);
-    for (const [bid, positions] of blockMap) {
-      postings.push(bid + 1, ...positions.map((pos) => pos + 1), 0);
+  // Pre-compute exact postings length so we can fill Uint32Array directly
+  // without intermediate array growth or call-stack overflow from spreading
+  // large position lists into push().
+  let totalLength = 0;
+  for (const blockMap of termBlockPositions.values()) {
+    totalLength += 2; // termId + end-of-term delimiter
+    for (const positions of blockMap.values()) {
+      totalLength += positions.length + 2; // (blockId+1) + positions + end-of-block delimiter
     }
-    postings.push(0); // end of term
+  }
+  const postings = new Uint32Array(totalLength);
+  let offset = 0;
+  for (const [tid, blockMap] of termBlockPositions) {
+    postings[offset++] = tid;
+    for (const [bid, positions] of blockMap) {
+      postings[offset++] = bid + 1;
+      for (let i = 0; i < positions.length; i++) {
+        postings[offset++] = positions[i] + 1;
+      }
+      postings[offset++] = 0;
+    }
+    postings[offset++] = 0; // end of term
   }
   // Convert lexicon to array for serialization
   const lexicon = Array.from(term2id.entries());
-  return { lexicon, postings: new Uint32Array(postings) };
+  return { lexicon, postings };
 }

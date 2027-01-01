@@ -25,7 +25,70 @@ export const KAR_SATISFIED_STATEMENT =
 export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
 
-const planSchema = z.record(z.string(), z.unknown());
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
+// Zod's z.record() and z.object() silently strip own "__proto__" keys when
+// building their output object, hiding unexpected fields from KAR validation
+// and mutating KAR/Cortex tool payloads before verification.
+function guardProto<T extends z.ZodType>(label: string, schema: T) {
+  return z.preprocess((value, context) => {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      hasOwnProtoKey(value)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: `${label} must not contain an own __proto__ property.`,
+      });
+      return z.NEVER;
+    }
+    return value;
+  }, schema);
+}
+
+const jsonObject = (label: string) =>
+  guardProto(label, z.record(z.string(), z.unknown()));
+
+const planSchema = jsonObject('KAR plan');
+const dossierSchema = guardProto(
+  'KAR dossier',
+  z.object({
+    manifest: z.unknown(),
+    certificate: z.unknown(),
+    evaluation: z.unknown().nullish(),
+    evidenceMarkdown: z.string().nullish(),
+  })
+);
 
 function asToolError(error: unknown): unknown {
   if (error instanceof KarError) {
@@ -175,15 +238,8 @@ export function registerKarTools(
           mountId: z.string().min(1),
           proposition: z.string().min(1),
           plan: planSchema,
-          result: z.record(z.string(), z.unknown()).nullish(),
-          dossier: z
-            .object({
-              manifest: z.unknown(),
-              certificate: z.unknown(),
-              evaluation: z.unknown().nullish(),
-              evidenceMarkdown: z.string().nullish(),
-            })
-            .nullish(),
+          result: jsonObject('KAR result').nullish(),
+          dossier: dossierSchema.nullish(),
         })
         .superRefine((value, context) => {
           const selected =
@@ -266,7 +322,7 @@ export function registerKarTools(
       inputSchema: z.object({
         mountId: z.string().min(1),
         question: z.string().min(1).nullish(),
-        answer: z.record(z.string(), z.unknown()),
+        answer: jsonObject('Cortex answer'),
       }),
       annotations: readOnly,
     },

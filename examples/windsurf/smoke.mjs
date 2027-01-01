@@ -28,8 +28,8 @@ const server = example?.mcpServers?.knolo;
 assert.ok(server, 'mcp_config.json must define mcpServers.knolo');
 assert.equal(server.command, 'npx', 'Windsurf example must start npx');
 assert.ok(
-  Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.4'),
-  'Windsurf example must pin @knolo/mcp@0.2.4'
+  Array.isArray(server.args) && server.args.includes('@knolo/mcp@0.2.5'),
+  'Windsurf example must pin @knolo/mcp@0.2.5'
 );
 const configFlag = server.args.indexOf('--config');
 const exampleConfig = server.args[configFlag + 1];

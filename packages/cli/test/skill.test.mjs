@@ -1359,3 +1359,19 @@ test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal
     assert.equal(assertSkillPutUrl(allowed), allowed);
   }
 });
+
+test('runSkillCli rejects unknown options, cross-subcommand flags, and extra positional arguments', async () => {
+  const { runSkillCli } = await import('../bin/skill.mjs');
+  for (const [args, pattern] of [
+    [['init', 'my-skill', '--bogus'], /Unknown skill option "--bogus"/],
+    [['init', 'my-skill', '--__proto__', 'x'], /Unknown skill option "--__proto__"/],
+    [['init', 'my-skill', '--registry', 'https://hub.example'], /Unknown skill option "--registry" for init/],
+    [['init', 'my-skill', 'stray'], /Unexpected skill argument "stray"/],
+    [['check', '.', '--pack', 'x.knolo-skill'], /Unknown skill option "--pack" for check/],
+    [['list', '--out', 'dist'], /Unknown skill option "--out" for list/],
+    [['list', 'stray'], /Unexpected skill argument "stray"/],
+    [['info', 'acme/refund', 'stray'], /Unexpected skill argument "stray"/],
+  ]) {
+    await assert.rejects(() => runSkillCli(args), pattern);
+  }
+});

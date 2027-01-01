@@ -4,9 +4,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox } from '../dist/index.js';
+import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
+import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
+import { sliceText } from '../dist/chunk.js';
 
 const CLEAN =
   'The packguide refund note says annual enterprise refunds stay within 30 days.\n';
@@ -73,6 +74,109 @@ async function runExport(home, args) {
     console.error = error;
   }
 }
+
+async function assertMarkdownCitations(lines, ranges) {
+  const endings = { LF: '\n', CRLF: '\r\n', CR: '\r' };
+  const source = 'source: skills/refund-notes/SKILL.md';
+  const expected = ranges.map(([start, end]) => {
+    const locator = `lines ${start}-${end}`;
+    const body = lines.slice(start - 1, end).join('\n');
+    return { locator, text: `${source}\nlocator: ${locator}\n\n${body}` };
+  });
+  for (const [name, eol] of Object.entries(endings)) {
+    const { home, output } = await builtBox({ skill: lines.join(eol) });
+    try {
+      const image = mountKnowledgeImageV5(
+        await readFile(path.join(output, 'skills.v5'))
+      );
+      const chunks = image.objects
+        .map(({ meta, bytes }) => ({
+          locator: meta.locator,
+          text: Buffer.from(bytes).toString('utf8'),
+        }))
+        .sort((a, b) => a.locator.localeCompare(b.locator));
+      assert.deepEqual(chunks, expected, name);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+}
+
+test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
+  await assertMarkdownCitations(
+    ['# First', 'Alpha', '## Second', 'Beta'],
+    [
+      [1, 2],
+      [3, 4],
+    ]
+  );
+});
+
+test('Markdown citations keep shell comments with their fenced example', async () => {
+  await assertMarkdownCitations(
+    [
+      '## Build',
+      '```bash',
+      '# Step: upstream',
+      'npm ci',
+      '```',
+      '## Next',
+      'Done',
+    ],
+    [
+      [1, 5],
+      [6, 7],
+    ]
+  );
+});
+
+function markdownRanges(lines) {
+  return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
+    startLine,
+    endLine,
+  ]);
+}
+
+test('Markdown fences close only on a matching run with optional whitespace', () => {
+  for (const marker of ['`', '~']) {
+    const fence = marker.repeat(4);
+    const lines = [
+      `   ${fence}sh`,
+      '# comment',
+      marker.repeat(3),
+      '## shorter',
+      marker === '`' ? '~~~~' : '````',
+      '## different marker',
+      `${fence} text`,
+      '## trailing text',
+      `    ${fence}`,
+      '## too indented',
+      `  ${marker.repeat(5)} \t`,
+      '## Heading',
+    ];
+    assert.deepEqual(markdownRanges(lines), [
+      [1, 11],
+      [12, 12],
+    ]);
+  }
+});
+
+test('Markdown fence lookalikes do not swallow later headings', () => {
+  for (const line of ['    ```', '~~', '```bad`info', 'inline ```']) {
+    assert.deepEqual(markdownRanges([line, '## Heading']), [
+      [1, 1],
+      [2, 2],
+    ]);
+  }
+});
+
+test('Markdown unclosed fences still respect the 80-line window', () => {
+  const lines = ['~~~sh', ...Array(80).fill('# comment'), 'echo done'];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+  ]);
+});
 
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
   const { home, output, configPath } = await builtBox({
@@ -359,6 +463,113 @@ test('build, verify, and export accept UTF-8 BOM-prefixed box config and pins.js
     assert.equal(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('blocked multi-scope export omits path from every image entry because nothing is written', async () => {
+  const { home, configPath } = await builtBox({
+    memory: 'Private memory entry.\n',
+  });
+  const out = path.join(home, 'export-blocked');
+  try {
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+      '--scope',
+      'skills',
+      '--scope',
+      'memory',
+    ]);
+    assert.equal(result.code, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.images.length, 2);
+    for (const image of report.images) {
+      assert.equal(Object.hasOwn(image, 'path'), false);
+    }
+    await assert.rejects(readFile(path.join(out, 'skills.v5')));
+    await assert.rejects(readFile(path.join(out, 'memory.v5')));
+    await assert.rejects(readFile(path.join(out, 'export-report.json')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('rejects array scopes and malformed scope pin entries in pins.json with BOX_EXPORT', async () => {
+  const { home, output, configPath } = await builtBox();
+  const out = path.join(home, 'export-malformed-pins');
+  const pinsPath = path.join(output, 'pins.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  try {
+    await writeFile(pinsPath, JSON.stringify({ version: 1, scopes: [] }));
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out,
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /not a box pin file/.test(error.message)
+    );
+
+    for (const badEntry of [
+      null,
+      'corrupt',
+      [],
+      { sha256: 123, stateRoot: 'sha256-abc' },
+      { sha256: 'abc', stateRoot: '' },
+    ]) {
+      await writeFile(
+        pinsPath,
+        JSON.stringify({ version: 1, scopes: { skills: badEntry } })
+      );
+      await assert.rejects(
+        () =>
+          exportBox({
+            config,
+            out,
+            license: 'Apache-2.0',
+            scopes: ['skills'],
+          }),
+        (error) =>
+          error instanceof BoxError &&
+          error.code === 'BOX_EXPORT' &&
+          /pins\.json entry for scope skills is malformed/.test(error.message)
+      );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
+  const { home, configPath } = await builtBox();
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  try {
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out: '   ',
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /Missing --out/.test(error.message)
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

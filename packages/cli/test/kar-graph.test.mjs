@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -201,4 +201,101 @@ test('kar graph lint, kar graph review, and kar produce model read --image from 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function rebuildFixture(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-rebuild-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of [
+    'knowledge.knolo',
+    'knowledge.ceg.yaml',
+    'knowledge.kar.json',
+    'knowledge.kar.build.json',
+  ]) {
+    copyFileSync(path.join(manual, name), path.join(dir, name));
+  }
+  // One relation changes, so the semantic diff must show it.
+  writeFileSync(
+    path.join(dir, 'changed.ceg.yaml'),
+    readFileSync(path.join(dir, 'knowledge.ceg.yaml'), 'utf8').replace(
+      'permits',
+      'qualifies'
+    )
+  );
+  return dir;
+}
+
+test('rebuild in place diffs against the previous graph, not the new one', (t) => {
+  const dir = rebuildFixture(t);
+  const before = readFileSync(path.join(dir, 'knowledge.kar.json'), 'utf8');
+  const rebuilt = run(
+    [
+      'kar',
+      'graph',
+      'rebuild',
+      '--image',
+      'knowledge.knolo',
+      '--source',
+      'changed.ceg.yaml',
+      '--previous',
+      'knowledge.kar.json',
+      '--out',
+      'knowledge.kar.json',
+      '--json',
+    ],
+    dir
+  );
+  assert.equal(rebuilt.status, 0, rebuilt.stderr || rebuilt.stdout);
+  const report = JSON.parse(rebuilt.stdout);
+  assert.equal(report.diff.ok, true);
+  assert.notEqual(
+    report.diff.semanticRoot.before,
+    report.diff.semanticRoot.after
+  );
+  assert.equal(report.diff.semanticRoot.after, report.semanticRoot);
+  assert.equal(report.diff.relations.added.length, 1);
+  assert.equal(report.diff.relations.removed.length, 1);
+  assert.notEqual(
+    readFileSync(path.join(dir, 'knowledge.kar.json'), 'utf8'),
+    before
+  );
+});
+
+test('rebuild writes nothing when --previous is missing or unreadable', (t) => {
+  const dir = rebuildFixture(t);
+  const base = [
+    'kar',
+    'graph',
+    'rebuild',
+    '--image',
+    'knowledge.knolo',
+    '--source',
+    'changed.ceg.yaml',
+  ];
+
+  const missing = run([...base, '--out', 'new.kar.json'], dir);
+  assert.notEqual(missing.status, 0, missing.stdout);
+  assert.match(missing.stderr, /Missing --previous/);
+  assert.equal(existsSync(path.join(dir, 'new.kar.json')), false);
+  assert.equal(existsSync(path.join(dir, 'new.kar.build.json')), false);
+
+  const graph = readFileSync(path.join(dir, 'knowledge.kar.json'), 'utf8');
+  const build = readFileSync(
+    path.join(dir, 'knowledge.kar.build.json'),
+    'utf8'
+  );
+  const unreadable = run(
+    [...base, '--previous', 'typo.kar.json', '--out', 'knowledge.kar.json'],
+    dir
+  );
+  assert.notEqual(unreadable.status, 0, unreadable.stdout);
+  assert.match(unreadable.stderr, /typo\.kar\.json/);
+  assert.equal(
+    readFileSync(path.join(dir, 'knowledge.kar.json'), 'utf8'),
+    graph
+  );
+  assert.equal(
+    readFileSync(path.join(dir, 'knowledge.kar.build.json'), 'utf8'),
+    build
+  );
 });

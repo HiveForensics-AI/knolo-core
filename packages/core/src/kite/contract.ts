@@ -162,7 +162,7 @@ function normalizeQuestion(input: unknown): string {
       'question'
     );
   }
-  const question = input.trim().replace(/\s+/gu, ' ');
+  const question = collapseKiteQuestion(input);
   if (!question || question.length > 4000) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
@@ -171,6 +171,11 @@ function normalizeQuestion(input: unknown): string {
     );
   }
   return question;
+}
+
+/** The whitespace form a contract stores its question in. */
+export function collapseKiteQuestion(input: string): string {
+  return input.trim().replace(/\s+/gu, ' ');
 }
 
 function isKind(value: unknown): value is KiteConditionKind {

@@ -17,21 +17,69 @@ export type OllamaReflexAdapterOptions = {
   };
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function normalizeEndpoint(value: unknown): string {
+  const raw = value === undefined ? 'http://localhost:11434' : value;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname
+  ) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  return raw.replace(/\/+$/u, '');
+}
+
 export function createOllamaReflexAdapterV1(
   options: OllamaReflexAdapterOptions
 ): ReflexModelAdapterV1 {
-  if (!options.modelId.trim()) throw new Error('Ollama model ID is required.');
-  if (typeof options.judge !== 'function')
+  if (!isPlainRecord(options)) {
+    throw new Error('Ollama adapter options must be an object.');
+  }
+  const modelId = ownProp(options, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim()) {
+    throw new Error('Ollama model ID is required.');
+  }
+  const judge = ownProp(options, 'judge');
+  if (typeof judge !== 'function') {
     throw new Error('An output judge is required for evaluation.');
-  const endpoint = (options.endpoint ?? 'http://localhost:11434').replace(
-    /\/$/u,
-    ''
+  }
+  const endpoint = normalizeEndpoint(ownProp(options, 'endpoint'));
+  const timeoutOpt = ownProp(options, 'timeoutMs');
+  const timeoutMs = validateTimeoutMs(
+    timeoutOpt === undefined ? 120_000 : timeoutOpt
   );
-  const timeoutMs = options.timeoutMs ?? 120_000;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchOpt = ownProp(options, 'fetchImpl');
+  const fetchImpl = (fetchOpt === undefined ? fetch : fetchOpt) as typeof fetch;
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('Ollama fetchImpl must be a function.');
+  }
+  const revisionOpt = ownProp(options, 'revision');
+  const generationOptions = ownProp(options, 'generationOptions') as
+    Record<string, unknown> | undefined;
+  const thinking = ownProp(options, 'thinking') as
+    OllamaReflexAdapterOptions['thinking'] | undefined;
+  const typedJudge = judge as OllamaReflexAdapterOptions['judge'];
   return {
-    modelId: options.modelId,
-    revision: options.revision ?? options.modelId,
+    modelId,
+    revision: typeof revisionOpt === 'string' ? revisionOpt : modelId,
     async run(input) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -41,41 +89,52 @@ export function createOllamaReflexAdapterV1(
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            model: options.modelId,
+            model: modelId,
             prompt: `${input.context}\n\n${input.instruction ? `${input.instruction}\n\n` : ''}User request:\n${input.query}`,
             stream: false,
-            ...(options.generationOptions
-              ? { options: options.generationOptions }
-              : {}),
-            ...(options.thinking !== undefined
-              ? { think: options.thinking }
-              : {}),
+            ...(generationOptions ? { options: generationOptions } : {}),
+            ...(thinking !== undefined ? { think: thinking } : {}),
           }),
           signal: controller.signal,
         });
         if (!response.ok) {
+          let detail = '';
+          try {
+            detail = await response.text();
+          } catch {
+            detail = '';
+          }
           throw new Error(
-            `Ollama generation failed (${response.status}): ${await response.text()}`
+            detail
+              ? `Ollama generation failed (${response.status}): ${detail}`
+              : `Ollama generation failed (${response.status}).`
           );
         }
-        const payload = (await response.json()) as {
-          response?: unknown;
-          eval_count?: unknown;
-        };
-        if (typeof payload.response !== 'string')
+        const payload = await response.json();
+        if (
+          !isPlainRecord(payload) ||
+          typeof ownProp(payload, 'response') !== 'string'
+        ) {
           throw new Error('Ollama response is missing generated text.');
-        const judgment = options.judge(payload.response, {
+        }
+        const responseText = payload.response as string;
+        const evalCount = ownProp(payload, 'eval_count');
+        const outputTokens =
+          typeof evalCount === 'number' &&
+          Number.isSafeInteger(evalCount) &&
+          evalCount >= 0 &&
+          !Object.is(evalCount, -0)
+            ? evalCount
+            : undefined;
+        const judgment = typedJudge(responseText, {
           taskId: input.taskId,
           query: input.query,
           context: input.context,
         });
         return {
           ...judgment,
-          output: payload.response,
-          outputTokens:
-            typeof payload.eval_count === 'number'
-              ? payload.eval_count
-              : undefined,
+          output: responseText,
+          outputTokens,
           latencyMs: performance.now() - started,
         };
       } catch (error) {
@@ -88,4 +147,16 @@ export function createOllamaReflexAdapterV1(
       }
     },
   };
+}
+
+/** Largest delay Node's setTimeout honors; larger values fire after 1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function validateTimeoutMs(value: unknown): number {
+  if (typeof value !== 'number' || !(value >= 1 && value <= MAX_TIMEOUT_MS)) {
+    throw new Error(
+      `Ollama timeoutMs must be a number from 1 to ${MAX_TIMEOUT_MS}.`
+    );
+  }
+  return value;
 }

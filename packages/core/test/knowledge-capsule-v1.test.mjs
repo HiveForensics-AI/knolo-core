@@ -406,3 +406,72 @@ test('KIP-0029 rejects forged __proto__ commit views, non-plain metadata or view
     /at most 64/i
   );
 });
+
+test('KIP-0029 rejects extra capsule/object keys, negative-zero metadata, and malformed create/encode inputs', () => {
+  const image = makeTwoObjectImage();
+  const capsule = createKnowledgeCapsuleV1({
+    image,
+    objectIds: [image.objects[0].id],
+  });
+  const [selected] = capsule.objects;
+
+  // Extra top-level capsule fields must fail verification and encoding.
+  assert.throws(
+    () =>
+      verifyKnowledgeCapsuleV1(
+        { ...capsule, extra: 'injected' },
+        image.stateRoot
+      ),
+    /capsule fields/i
+  );
+  assert.throws(
+    () => encodeKnowledgeCapsuleV1({ ...capsule, extra: 'injected' }),
+    /capsule fields/i
+  );
+
+  // Extra fields on selected capsule objects must also fail closed.
+  assert.throws(
+    () =>
+      verifyKnowledgeCapsuleV1(
+        {
+          ...capsule,
+          objects: [{ ...selected, injected: true }],
+        },
+        image.stateRoot
+      ),
+    /capsule fields/i
+  );
+
+  // Negative zero in object metadata must fail closed.
+  const zeroImage = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('zero'),
+        meta: { count: 0 },
+      },
+    ],
+  });
+  const zeroCapsule = createKnowledgeCapsuleV1({
+    image: zeroImage,
+    objectIds: [zeroImage.objects[0].id],
+  });
+  assert.throws(
+    () =>
+      verifyKnowledgeCapsuleV1(
+        {
+          ...zeroCapsule,
+          objects: [{ ...zeroCapsule.objects[0], meta: { count: -0 } }],
+        },
+        zeroImage.stateRoot
+      ),
+    /metadata/i
+  );
+
+  // Malformed non-object inputs to create/encode fail with structured capsule errors.
+  assert.throws(() => encodeKnowledgeCapsuleV1(null), /exchange capsule/i);
+  assert.throws(
+    () => createKnowledgeCapsuleV1({ image, objectIds: 'not-an-array' }),
+    /exchange capsule/i
+  );
+});

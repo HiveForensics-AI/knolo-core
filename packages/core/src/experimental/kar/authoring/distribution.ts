@@ -175,24 +175,49 @@ function bindingMismatch(
   return null;
 }
 
+const SHA256_DIGEST = /^sha256-[0-9a-f]{64}$/;
+
 function interpretManifest(value: unknown): { ok: true; value: KarDistributionManifest } | { ok: false; diagnostics: CegDiagnostic[] } {
-  if (!value || typeof value !== 'object') {
+  if (!isPlain(value)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Distribution manifest must be an object.')] };
   }
-  const record = value as Partial<KarDistributionManifest> & Record<string, unknown>;
-  if (record.format !== KAR_DISTRIBUTION_FORMAT || !record.image || !record.kar) {
+  const format = own(value, 'format');
+  const image = own(value, 'image');
+  const kar = own(value, 'kar');
+  if (format !== KAR_DISTRIBUTION_FORMAT || !isPlain(image) || !isPlain(kar)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'format', 'Manifest format must be kar-distribution-1.')] };
   }
-  if (extraKeys(record, ['format', 'image', 'kar'])) {
+  if (extraKeys(value, ['format', 'image', 'kar'])) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'manifest', 'Distribution manifest has an unknown field.')] };
   }
-  if (!isPlain(record.image) || extraKeys(record.image, ['file', 'stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot', 'sha256'])) {
+  if (extraKeys(image, ['file', 'stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot', 'sha256'])) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image record has an unknown field.')] };
   }
-  if (!isPlain(record.kar) || extraKeys(record.kar, ['file', 'semanticRoot', 'sha256'])) {
+  if (extraKeys(kar, ['file', 'semanticRoot', 'sha256'])) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record has an unknown field.')] };
   }
-  return { ok: true, value: record as KarDistributionManifest };
+  if (own(image, 'file') !== 'knowledge.knolo'
+    || !isDigest(own(image, 'stateRoot'))
+    || !isDigest(own(image, 'objectRoot'))
+    || !isDigest(own(image, 'commitDigest'))
+    || !isDigest(own(image, 'knowledgeRoot'))
+    || !isDigest(own(image, 'sha256'))) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image record is missing required fields or has invalid digests.')] };
+  }
+  if (own(kar, 'file') !== 'knowledge.kar.json'
+    || !isDigest(own(kar, 'semanticRoot'))
+    || !isDigest(own(kar, 'sha256'))) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record is missing required fields or has invalid digests.')] };
+  }
+  return { ok: true, value: value as unknown as KarDistributionManifest };
+}
+
+function own(value: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+}
+
+function isDigest(value: unknown): value is string {
+  return typeof value === 'string' && SHA256_DIGEST.test(value);
 }
 
 function isPlain(value: unknown): value is Record<string, unknown> {
