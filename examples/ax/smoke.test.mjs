@@ -20,6 +20,16 @@ import { makeLookup } from './lookup.mjs';
 
 const pick = (n, text) => 'Label: L' + n + '\nQuote: ' + text;
 const mount = (service) => makeLookup({ service, caller, imageId: 'support' });
+// A journal may share the audit directory. Count query receipts only and
+// target the exact file when testing loss of the record during generation.
+async function onlyQueryFile(dir) {
+  const files = (await readdir(dir)).filter((name) =>
+    /^qr_[0-9a-f]{24}\.json$/.test(name)
+  );
+  assert.equal(files.length, 1);
+  return files[0];
+}
+
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'knolo-ax-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -60,7 +70,7 @@ test('Ax corrects a genuine quotation for the wrong plan without a second search
     )
   );
   assert.equal((await service.get(span, caller)).content, result.quote);
-  assert.deepEqual(await readdir(dir), [receiptId + '.json']);
+  assert.equal(await onlyQueryFile(dir), receiptId + '.json');
 });
 
 test('a second process can export and replay the selected passage with the stock CLI', async (t) => {
@@ -206,7 +216,7 @@ test('parallel calls can reuse L1 without exchanging receipts or evidence', asyn
 test('losing the audit record during generation prevents release', async (t) => {
   const { lookup, dir } = await fixture(t);
   const ai = scripted(async () => {
-    const [file] = await readdir(dir);
+    const file = await onlyQueryFile(dir);
     await writeFile(join(dir, file), '{}');
     return pick(1, annualLine);
   });
