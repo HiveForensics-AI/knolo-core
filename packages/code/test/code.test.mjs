@@ -170,26 +170,6 @@ test('a symlink outside the root is refused', async () => {
   });
 });
 
-test('oversized files and chunk caps fail closed', async () => {
-  const dir = await mkdirTemp();
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
-  await assert.rejects(code.buildCodeImage(dir), (error) => {
-    assert.equal(error.code, 'CODE_FILE_TOO_LARGE');
-    return true;
-  });
-  await writeFile(path.join(dir, 'big.ts'), 'export const small = 1;\n');
-  const functions = Array.from(
-    { length: 201 },
-    (_, index) => `export function f${index}() { return ${index}; }`
-  ).join('\n');
-  await writeFile(path.join(dir, 'many.ts'), `${functions}\n`);
-  await assert.rejects(code.buildCodeImage(dir), (error) => {
-    assert.equal(error.code, 'CODE_TOO_MANY_CHUNKS');
-    return true;
-  });
-});
-
 test('CUDA kernels can be found by symbol and expanded from the source', async (t) => {
   const dir = await mkdirTemp();
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -381,6 +361,26 @@ test('qualified bounds cannot steal a CUDA vector kernel citation', async (t) =>
     kernels.map(({ id, text }) => [id, text]),
     [['chunk/vec.cu#L2-L2/function/scatter', source]]
   );
+});
+
+test('oversized files and chunk caps fail closed', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'big.ts'), Buffer.alloc(256 * 1024 + 1, 10));
+  await assert.rejects(code.buildCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_FILE_TOO_LARGE');
+    return true;
+  });
+  await writeFile(path.join(dir, 'big.ts'), 'export const small = 1;\n');
+  const functions = Array.from(
+    { length: 201 },
+    (_, index) => `export function f${index}() { return ${index}; }`
+  ).join('\n');
+  await writeFile(path.join(dir, 'many.ts'), `${functions}\n`);
+  await assert.rejects(code.buildCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_TOO_MANY_CHUNKS');
+    return true;
+  });
 });
 
 test('python signatures omit function bodies', async () => {
