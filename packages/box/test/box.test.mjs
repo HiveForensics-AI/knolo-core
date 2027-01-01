@@ -2396,6 +2396,43 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
   }
 });
 
+for (const [name, tolerant] of [
+  ['agent-data', false],
+  ['sand-data', true],
+]) {
+  for (const via of ['parent', 'direct']) {
+    test(`init discovers linked ${name} skills via ${via} root (${tolerant ? 'tolerant' : 'strict'})`, async (t) => {
+      const home = await tempHome();
+      t.after(() => rm(home, { recursive: true, force: true }));
+      const store = path.join(home, 'public-guides');
+      const link = path.join(home, name);
+      await writeSkillTree(store);
+      await symlink(
+        store,
+        link,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+      const configPath = path.join(home, 'box.json');
+      await initBox({
+        configPath,
+        roots: [via === 'parent' ? home : link],
+        home,
+        env: {},
+        tolerant,
+      });
+      const config = await loadBoxConfig(configPath, {}, home);
+      await buildBox(config);
+      const text = await indexedText(config.output);
+      assert.match(text, /INIT_SKILL_PHRASE/);
+      assert.match(text, /INIT_MANAGED_PHRASE/);
+      assert.deepEqual(config.scopes.skills.roots, [
+        await realpath(path.join(store, 'workflows')),
+        await realpath(path.join(store, 'managed-skills', 'skills')),
+      ]);
+    });
+  }
+}
+
 test('tolerant init names the scanned root when no skill folder exists', async () => {
   const home = await tempHome();
   try {
