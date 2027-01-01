@@ -14,6 +14,7 @@ import {
   type KnowledgeQueryHitV1,
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
+import { ERROR_STACK } from './utils/error_stack.js';
 
 export type KnowledgePolicyActionV1 = 'query' | 'read';
 export type KnowledgeAuthorizationDecisionV1 = 'allow' | 'partial' | 'deny';
@@ -62,10 +63,6 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const PROMISE_THEN = Promise.prototype.then;
-const ERROR_STACK = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,

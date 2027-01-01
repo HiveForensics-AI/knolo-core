@@ -14,6 +14,7 @@ import {
   type MemoryOpV1,
 } from './log.js';
 import { validateMemoryLabels } from './label.js';
+import { ERROR_STACK } from '../utils/error_stack.js';
 
 export type CortexV1 = {
   version: 1;
@@ -61,10 +62,6 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const PROMISE_THEN = Promise.prototype.then;
-const ERROR_STACK = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 const WEAK_REF_DEREF =
   typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_REGISTRY_UNREGISTER =

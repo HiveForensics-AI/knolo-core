@@ -4,6 +4,7 @@ import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
 import { normalizeMemoryLabel } from './label.js';
 import { normalize } from '../tokenize.js';
+import { ERROR_STACK } from '../utils/error_stack.js';
 
 export type ConsolidateMemoriesOptionsV1 = {
   namespacePrefix?: string;
@@ -41,10 +42,6 @@ const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const PROMISE_THEN = Promise.prototype.then;
-const ERROR_STACK = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 
 function hasIntrinsicSlot(
   fn: Function | undefined,

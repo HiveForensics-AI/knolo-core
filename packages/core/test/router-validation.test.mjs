@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   isRouteDecisionV1,
@@ -91,5 +92,54 @@ test('selectAgentIdFromRouteDecisionV1 breaks equal-score ties deterministically
   assert.deepEqual(validateRouteDecisionV1(validDecision(), null), {
     ok: false,
     error: 'selected agent is not registered: agent-a',
+  });
+});
+
+// Firefox has one `stack` getter on Error.prototype. It returns '' for an object
+// that is not an Error. The modules look the getter up while they load, so this
+// needs its own process, with an Error class that behaves the same way.
+test('plain objects are accepted where Error.prototype has a stack getter', () => {
+  const script = `
+    const NativeError = Error;
+    globalThis.Error = class Error extends NativeError {
+      get stack() { return this instanceof NativeError ? 'at main' : ''; }
+    };
+    const core = await import(${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)});
+    const attempt = (run) => {
+      try { return run(); } catch (error) { return error.message; }
+    };
+    const policy = { version: 1, default: 'allow', rules: [] };
+    const image = core.createKnowledgeImageV5({
+      policy,
+      objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('alpha'), meta: {} }],
+    });
+    const found = core.queryKnowledgeImageV5(image, 'FROM * SEARCH "alpha"');
+    const route = {
+      type: 'route_decision',
+      selected: 'a',
+      candidates: [{ agentId: 'a', score: 1 }],
+    };
+    console.log(JSON.stringify({
+      cortex: attempt(() => core.remember(core.createCortex({ actor: 'alice' }), { kind: 'fact', text: 'A' }).memory.text),
+      policy: attempt(() => core.evaluateKnowledgeQueryPolicyV5(image, found, policy, 'alice').decision),
+      studio: attempt(() => core.inspectKnowledgeStudioManagementV5({ image }).valid),
+      route: core.isRouteDecisionV1(route),
+      error: core.isRouteDecisionV1(Object.assign(new NativeError('x'), route)),
+      errorOptions: attempt(() => core.createCortex(new Error('x'))),
+    }));
+  `;
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', script],
+    { encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), {
+    cortex: 'A',
+    policy: 'allow',
+    studio: true,
+    route: true,
+    error: false,
+    errorOptions: 'Cortex options must be a plain object.',
   });
 });
