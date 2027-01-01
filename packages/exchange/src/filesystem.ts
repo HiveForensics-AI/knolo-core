@@ -75,13 +75,16 @@ export async function exportExchangeDirectory(
     globalThis.crypto
   );
   const directory = path.resolve(input.outDir);
-  await writeBytesAtomic(
-    path.join(directory, 'offer.cbor'),
-    encodeKnowledgeExchangeOfferV1(offer)
-  );
+  // The offer is the handoff's pointer to a content-addressed image.
+  // Publish that image first so a failed write cannot replace a usable
+  // offer with one that references an unavailable artifact.
   await writeBytesAtomic(
     path.join(directory, `${offer.sha256}.knolo`),
     imageBytes
+  );
+  await writeBytesAtomic(
+    path.join(directory, 'offer.cbor'),
+    encodeKnowledgeExchangeOfferV1(offer)
   );
   return {
     directory,
