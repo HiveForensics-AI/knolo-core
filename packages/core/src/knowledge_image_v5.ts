@@ -801,12 +801,8 @@ export function diffKnowledgeChunkPathsV5(
     const image = parseKnowledgeImage(asBytes(input));
     for (const { kind, meta, id } of image.objects) {
       if (kind !== 'chunk') continue;
-      const path =
-        Object.prototype.hasOwnProperty.call(meta, 'path') &&
-        typeof meta.path === 'string' &&
-        meta.path !== ''
-          ? meta.path
-          : null;
+      const label = Object.getOwnPropertyDescriptor(meta, 'path')?.value;
+      const path = typeof label === 'string' && label !== '' ? label : null;
       let group = paths.get(path);
       if (!group) {
         group = { before: new Set(), after: new Set() };

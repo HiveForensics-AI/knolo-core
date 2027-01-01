@@ -79,6 +79,26 @@ test('V5 chunk diff keeps unlabelled chunks visible and ignores non-chunk object
   );
 });
 
+test('V5 chunk diff groups missing paths without probing hasOwnProperty', () => {
+  const plain = { kind: 'chunk', bytes: encode('plain'), meta: {} };
+  const before = build(plain);
+  const after = build();
+  const original = Object.prototype.hasOwnProperty;
+  let changes;
+  try {
+    Object.prototype.hasOwnProperty = function (key) {
+      if (key === 'path') throw new Error('Unexpected path probe');
+      return original.call(this, key);
+    };
+    changes = core.diffKnowledgeChunkPathsV5(before.bytes, after.bytes).changes;
+  } finally {
+    Object.prototype.hasOwnProperty = original;
+  }
+  assert.deepEqual(changes, [
+    { path: null, removed: ids(plain), added: [], retained: 0 },
+  ]);
+});
+
 test('V5 chunk diff orders full labels by UTF-8 without folding or normalizing them', () => {
   const paths = [
     'a/info.md',
