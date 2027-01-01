@@ -252,11 +252,11 @@ export {
 export { createRetrievalPlan } from './retrieval_plan.js';
 export { queryWithReceipt, verifyReceipt, packDigest } from './receipt.js';
 export {
+  createKnoloReceiptVerifierV1,
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
   verifyKnoloReceiptBundleV1,
-  createKnoloReceiptVerifierV1,
 } from './receipt_bundle.js';
 export type {
   KnoloReceiptBundleReportV1,

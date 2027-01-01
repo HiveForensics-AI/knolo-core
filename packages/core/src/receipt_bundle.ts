@@ -108,7 +108,8 @@ export function verifyKnoloReceiptBundleV1(
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
-  return verifyParsedBundle(parsed, snapshotImage(image));
+  const bytes = asBytes(image);
+  return verifyWithSnapshot(parsed, snapshotFromBytes(bytes));
 }
 
 /**
@@ -119,8 +120,8 @@ export function verifyKnoloReceiptBundleV1(
 export function createKnoloReceiptVerifierV1(
   image: ArrayBufferLike | Uint8Array
 ): (bundle: unknown) => KnoloReceiptBundleReportV1 {
-  const snapshot = snapshotImage(image);
-  return (bundle) => verifyParsedBundle(parseBundle(bundle), snapshot);
+  const snapshot = snapshotFromBytes(asBytes(image));
+  return (bundle) => verifyWithSnapshot(parseBundle(bundle), snapshot);
 }
 
 type ReceiptImage = {
@@ -128,12 +129,11 @@ type ReceiptImage = {
   image: Uint8Array | KnowledgeImageV5;
 };
 
-function snapshotImage(image: ArrayBufferLike | Uint8Array): ReceiptImage {
-  const bytes = asBytes(image);
+function snapshotFromBytes(bytes: Uint8Array): ReceiptImage {
   return { byteSha256: sha256Hex(bytes), image: bytes };
 }
 
-function verifyParsedBundle(
+function verifyWithSnapshot(
   parsed: ParsedBundle,
   snapshot: ReceiptImage
 ): KnoloReceiptBundleReportV1 {
