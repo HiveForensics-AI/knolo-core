@@ -57,8 +57,7 @@ _ROOT_FIELDS = (
     "decisionRoot",
     "karRoot",
 )
-_I64_MIN = -9223372036854775808
-_I64_MAX = 9223372036854775807
+_MAX_SAFE_INTEGER = 9007199254740991
 
 
 @dataclass
@@ -796,8 +795,10 @@ def _value_to_json(value: object) -> Json:
     if isinstance(value, bool):
         return Json.bool(value)
     if isinstance(value, int):
-        if value < _I64_MIN or value > _I64_MAX:
-            raise KarRunError("KAR_IMAGE_REJECTED", "KAR metadata integer is out of range")
+        # A JSON number past the safe range loses digits in JavaScript readers.
+        # TypeScript and Rust send the same decimal text.
+        if abs(value) > _MAX_SAFE_INTEGER:
+            return Json.string(str(value))
         return Json.int(value)
     if isinstance(value, str):
         return Json.string(value)

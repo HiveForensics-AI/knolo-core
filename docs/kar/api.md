@@ -95,7 +95,7 @@ const result = evaluateKar(session, {
 
 `result.status` is the frozen decision status. `result.code` is a stable API code such as `KAR_SEARCH_BOUND_EXCEEDED`, or `null` when the status is `SATISFIED` or `UNSATISFIED_EVIDENCE_REQUIREMENTS`.
 
-`result.frontiers` keeps `F_S`, `F_O`, `F_Q`, `F_T`, and `F_A`. `result.selectedEvidence` resolves id, text, source, and metadata from the image. `result.witnesses` are the frozen witness objects. `result.certificate` is the full research result, including every root. There is no `hits` array and no relevance score.
+`result.frontiers` keeps `F_S`, `F_O`, `F_Q`, `F_T`, and `F_A`. `result.selectedEvidence` resolves id, text, source, and metadata from the image. A metadata integer outside ±9007199254740991 is a decimal string, because a JSON number would lose digits. Rust and Python return the same text. `result.witnesses` are the frozen witness objects. `result.certificate` is the full research result, including every root. There is no `hits` array and no relevance score.
 
 `result.image` exposes both identities:
 
