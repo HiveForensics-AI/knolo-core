@@ -5,7 +5,7 @@ import {
   matchKnowledgePublishSecretsV5,
   openKnowledgeImageV5,
 } from '@knolo/core';
-import { citationHeader, sliceText } from './chunk.js';
+import { citationHeader, preChangesCitations, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
@@ -190,6 +190,14 @@ function sessionTimestamp(value: string) {
   return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
+function sourceSlices(text: string, markdown: boolean, digest: Hash) {
+  const slices = sliceText(text, markdown);
+  if (markdown && preChangesCitations(text, slices)) {
+    digest.update('box:pre-v1\0');
+  }
+  return slices;
+}
+
 async function collectFiles(
   config: BoxConfig,
   scope: 'files' | 'skills' | 'memory'
@@ -243,7 +251,7 @@ async function collectFiles(
     digest.update(text);
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    for (const slice of sourceSlices(text, markdown, digest)) {
       chunks.push({
         scope,
         source: file.source,
@@ -337,7 +345,7 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
-    for (const slice of sliceText(text, true)) {
+    for (const slice of sourceSlices(text, true, digest)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',
