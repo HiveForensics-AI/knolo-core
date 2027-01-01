@@ -348,6 +348,35 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Read a timetable row beyond the snippet
+
+In this example the search finds `pickup.md`, but the snippet ends at Dock.
+Add `--table-row Cedarbank` to see the Saturday pickup time (`12:35`).
+
+```sh
+knolo query Cedarbank --pack pickup.knolo --table-row Cedarbank
+knolo v5 query pickup.v5 'FROM chunk SEARCH "Cedarbank" LIMIT 1' --table-row Cedarbank
+```
+
+```text
+   table line 7: "Stop"="Cedarbank" | "Weekday"="17:40" | "Saturday"="12:35" | "Sunday"="09:05"
+```
+
+The value must match a whole cell, including case. The reader trims spaces
+around cells and reads `\|` as a literal pipe. Use outer pipes (`|`) on every
+line, at least two named columns and a Markdown separator row. Rows must
+match the header width. The reader skips fenced code blocks.
+
+Line numbers start at 1 in each hit. With `--json`, each hit gains
+`tableRows.matches`. Each match lists its line and cells in column order,
+so a blank value or a repeated label keeps its place. The flag leaves the
+hit list, snippets and receipts unchanged.
+
+The CLI scans the first 262,144 UTF-16 code units per hit, skips pipe lines
+longer than 512 units and shows up to three matches. It sets
+`tableRows.truncated` if it reaches the scan limit with text left over,
+skips a long pipe line or finds a fourth match.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
