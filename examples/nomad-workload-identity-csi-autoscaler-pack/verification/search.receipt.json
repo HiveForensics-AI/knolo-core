@@ -1,0 +1,94 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "b45a16690552af1ba70c6540ef2ca88514339c648c199dc8734f811fc46d1404",
+    "stateRoot": "sha256-d91962a8c643ee1268d35b74472b967c22ca38c6b419bfd8c5f5e15ac175374f"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_6f03a1b2c3d4e5f607182903",
+    "createdAt": "2027-01-01T10:36:00.000Z",
+    "imageId": "skills",
+    "byteSha256": "b45a16690552af1ba70c6540ef2ca88514339c648c199dc8734f811fc46d1404",
+    "stateRoot": "sha256-d91962a8c643ee1268d35b74472b967c22ca38c6b419bfd8c5f5e15ac175374f",
+    "query": "FROM chunk SEARCH \"nomad\" LIMIT 5",
+    "match": "all",
+    "hitCount": 2,
+    "durationMs": 2,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-d91962a8c643ee1268d35b74472b967c22ca38c6b419bfd8c5f5e15ac175374f",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": "nomad",
+        "limit": 5
+      },
+      "planRoot": "sha256-eec32071963cb53d7e5080973763b042a7f348a59d15c0604b74cfe5b9f4f3ce",
+      "hits": [
+        {
+          "objectId": "sha256-0e4f38ae57f67ae2d3da74409ed96eb347091af2d857bf48ae8a32f0d6f4d668",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4d1e06c19d3359a407e153370188d658ce0db9366edccc00cf7743e1ad38087f",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-a4bb15bf8178cbccfe4f22b17e35e441364731e16c8749fae55cef9bc20e7b4e"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-d91962a8c643ee1268d35b74472b967c22ca38c6b419bfd8c5f5e15ac175374f",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-eec32071963cb53d7e5080973763b042a7f348a59d15c0604b74cfe5b9f4f3ce",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-0e4f38ae57f67ae2d3da74409ed96eb347091af2d857bf48ae8a32f0d6f4d668",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4d1e06c19d3359a407e153370188d658ce0db9366edccc00cf7743e1ad38087f",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-9f67b8b859a56b41ab6fd94e760b75741802ecb28adbab6d9f8883dd47f8b35f"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-0e4f38ae57f67ae2d3da74409ed96eb347091af2d857bf48ae8a32f0d6f4d668",
+        "start": 0,
+        "end": 120
+      }
+    ]
+  }
+}
