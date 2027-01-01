@@ -9,6 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import * as path from 'node:path';
+import { types } from 'node:util';
 import {
   canonicalCbor,
   digestDomain,
@@ -383,7 +384,27 @@ function isSafeIdentifier(value: unknown): value is string {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null) return false;
+  if (Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    Array.isArray(value) ||
+    ArrayBuffer.isView(value) ||
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isRegExp(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isPromise(value) ||
+    types.isAnyArrayBuffer(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isArgumentsObject(value) ||
+    types.isProxy(value)
+  ) {
+    return false;
+  }
+  return Object.prototype.toString.call(value) === '[object Object]';
 }
 
 function ownProperty(record: Record<string, unknown>, key: string): unknown {

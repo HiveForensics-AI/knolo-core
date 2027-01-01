@@ -444,4 +444,44 @@ test('KITE methods validate request shape/options and evidenceReceiptDigest pres
     receiptWithProto.recordDigest,
     receiptWithoutProto.recordDigest
   );
+
+  // isPlainRecord must reject null-prototype objects and built-in objects,
+  // including prototype-stripped or prototype-reassigned Errors.
+  const nullProtoRequest = Object.assign(Object.create(null), {
+    query: 'alpha',
+  });
+  const strippedError = Object.setPrototypeOf(new Error('boom'), null);
+  Object.assign(strippedError, { query: 'alpha' });
+  const reassignedError = Object.setPrototypeOf(
+    new Error('boom'),
+    Object.prototype
+  );
+  Object.assign(reassignedError, { query: 'alpha' });
+  const spoofedTagError = Object.setPrototypeOf(
+    new Error('boom'),
+    Object.prototype
+  );
+  Object.defineProperty(spoofedTagError, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  Object.assign(spoofedTagError, { query: 'alpha' });
+
+  for (const badRequest of [
+    nullProtoRequest,
+    new Error('boom'),
+    strippedError,
+    reassignedError,
+    spoofedTagError,
+    new Date(),
+    new RegExp('alpha'),
+    new Map(),
+    new Set(),
+    new Uint8Array(4),
+  ]) {
+    await assert.rejects(
+      service.search(badRequest, caller),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
+  }
 });
