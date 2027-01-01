@@ -469,6 +469,84 @@ test('mixed JavaScript exports retain individual ranges and signatures', async (
   );
 });
 
+test('a named re-export expands independently of an oversized sibling', async () => {
+  const dir = await mkdirTemp();
+  const alias = 'decode as unpackMarker';
+  const source = [
+    'export {',
+    '  ' + alias + ',',
+    '  /*' + 'x'.repeat(code.MAX_RESPONSE_BYTES) + '*/ encode,',
+    "} from './codec';",
+  ].join('\r\n');
+  await writeFile(path.join(dir, 'index.ts'), source);
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'unpackMarker',
+    type: 'export',
+  });
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((c) => c.id),
+    ['chunk/index.ts#L2-L2/export/unpackMarker']
+  );
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: result.chunks[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, alias);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+});
+
+test('export lists keep the original module and type modifiers in the outline', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    "export type { Config as Options, Result } from './types';",
+    "export { default as parse } from './parser';",
+    "export * as helpers from './helpers';",
+    "export * from './other';",
+    'export {};',
+  ].join('\n');
+  await writeFile(path.join(dir, 'public.ts'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.equal(chunks[0].text, 'file public.ts\n' + source + '\n');
+  assert.deepEqual(
+    chunks.slice(1).map((c) => [c.name, c.text]),
+    [
+      ['Options', 'Config as Options'],
+      ['Result', 'Result'],
+      ['parse', "export { default as parse } from './parser';"],
+      ['helpers', "export * as helpers from './helpers';"],
+      ['exports', "export * from './other';"],
+      ['exports', 'export {};'],
+    ]
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'Result',
+    type: 'export',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((c) => [c.id, c.text]),
+    [['chunk/public.ts#L1-L1/export/Result', 'Result']]
+  );
+});
+
+test('a large JavaScript barrel still fits the per-file chunk limit', async () => {
+  const dir = await mkdirTemp();
+  const names = Array.from({ length: 200 }, (_, i) => 'entry' + i);
+  const list = 'export { ' + names.join(', ') + " } from './entries.js';";
+  await writeFile(path.join(dir, 'api.mjs'), list + '\nexport const api = 1;');
+  const chunks = await code.scanWorkspace(dir);
+  assert.equal(chunks.find((c) => c.name === 'exports').text, list);
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
