@@ -255,8 +255,8 @@ export {
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
-  verifyKnoloCitationV1,
   verifyKnoloReceiptBundleV1,
+  verifyKnoloCitationV1,
 } from './receipt_bundle.js';
 export type {
   KnoloReceiptBundleReportV1,

@@ -14,8 +14,8 @@ import {
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
-  verifyKnoloCitationV1,
   verifyKnoloReceiptBundleV1,
+  verifyKnoloCitationV1,
 } from '../dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
