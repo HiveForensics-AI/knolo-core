@@ -615,9 +615,14 @@ async function cmdAddLocal(args) {
     sourcePath.startsWith('.') || path.isAbsolute(sourcePath)
       ? sourcePath
       : `./${sourcePath}`;
-  const existing = config.sources.find((s) => s.name === name);
-  if (existing) {
-    existing.path = normalized;
+  const matches = config.sources.filter((source) => source.name === name);
+  if (matches.length > 1) {
+    throw createError(
+      `Multiple sources named "${name}" in ${CONFIG_FILE}. Edit the intended path there.`
+    );
+  }
+  if (matches.length === 1) {
+    matches[0].path = normalized;
     console.log(`✔ updated source "${name}" -> ${normalized}`);
   } else {
     config.sources.push({ name, path: normalized });
