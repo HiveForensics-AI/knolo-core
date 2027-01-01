@@ -1,5 +1,5 @@
 import type { Plan } from '../types.js';
-import { validatePlan } from '../plan.js';
+import { describePlanProblems, validatePlan } from '../plan.js';
 import { FRONTIERS, type Frontier } from '../types.js';
 import type { EvidenceCatalog, EvidenceObject } from './catalog.js';
 import { resolveEvidenceSelector } from './catalog.js';
@@ -1167,12 +1167,14 @@ function lintPlan(
   }
   const plan = validatePlan(planSnap.value);
   if (!plan) {
+    const [problem] = describePlanProblems(planSnap.value);
+    const reason = problem ? ` ${problem.message}` : '';
     diagnostics.push(
       diagnostic(
         'warning',
         'CEG_PLAN_INVALID',
         'plan',
-        'The supplied plan is not a valid KAR plan. Readiness was not checked.'
+        `The supplied plan is not a valid KAR plan. Readiness was not checked.${reason}`
       )
     );
     return;

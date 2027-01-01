@@ -1,5 +1,5 @@
 import { prepareGraph } from './graph.js';
-import { validatePlan } from './plan.js';
+import { describePlanProblems, validatePlan } from './plan.js';
 import {
   FRONTIERS,
   KAR_VERSION,
@@ -287,9 +287,15 @@ export function validateKarSidecar(input: unknown): Validation<KarSidecarV1> {
 export function validateKarPlan(input: unknown): Validation<Plan> {
   const plan = validatePlan(input);
   if (!plan) {
-    return fail([
-      issue('KAR_PLAN_INVALID', '', 'The plan is not a valid KAR plan.'),
-    ]);
+    const problems = describePlanProblems(input);
+    if (problems.length === 0) {
+      problems.push({ path: '', message: 'The plan is not a valid KAR plan.' });
+    }
+    return fail(
+      problems.map(({ path, message }) =>
+        issue('KAR_PLAN_INVALID', path, message)
+      )
+    );
   }
   return { ok: true, value: plan };
 }
