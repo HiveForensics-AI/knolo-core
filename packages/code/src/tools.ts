@@ -253,9 +253,16 @@ function memberPage(
   offset: number
 ): CodeToolResult {
   const members: CodeToolChunk[] = [];
+  const owners = new Map<string, string>();
   for (let i = 0; i < pack.blocks.length; i++) {
     const entry = parseHeading(pack, i);
-    if (entry && entry.kind !== 'structure' && entry.path === file) {
+    if (!entry || entry.kind === 'structure') continue;
+    const previous = owners.get(entry.id);
+    if (previous !== undefined && (previous === file || entry.path === file)) {
+      throw ambiguousMember();
+    }
+    owners.set(entry.id, entry.path);
+    if (entry.path === file) {
       members.push({ ...entry, text: '' });
     }
   }
@@ -491,11 +498,22 @@ function verifyBlockReceipt(
   }
 }
 
+function ambiguousMember(): CodeImageError {
+  return new CodeImageError(
+    'CODE_PACK_INVALID',
+    'Multiple blocks share a member ID. Rebuild the image with code_image_build.'
+  );
+}
+
 function blockIdOf(pack: Pack, id: string): number {
   const headings = pack.headings ?? [];
+  let found: number | undefined;
   for (let index = 0; index < headings.length; index += 1) {
-    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
+    if (!(headings[index] ?? '').startsWith(`[${id}] `)) continue;
+    if (found !== undefined) throw ambiguousMember();
+    found = index;
   }
+  if (found !== undefined) return found;
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 

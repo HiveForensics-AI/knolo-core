@@ -63,6 +63,8 @@ In MCP, call `code_image_structure` with `{"pathOrSymbol":"routes.ts","memberOff
 
 Each page lists the file's chunks in source order within 16 KiB. Pass `nextMemberOffset` as the next zero-based offset until it is absent. The empty `text` fields contribute zero to `tokenEstimate`. Copy the chosen `id` verbatim into `code_image_expand` to read the source and receive its block receipt. If `packDigest` changes between requests, start again on the new image.
 
+Older images can contain duplicate IDs for declarations with long, matching path prefixes. If a member page or expansion reports an ambiguous ID, rebuild the image and list the members again.
+
 ## Function-calling sketch
 
 ```json

@@ -151,6 +151,69 @@ async function checkAccessors(file) {
   assert.deepEqual(bodies.sort(), ['get watts', 'set watts']);
 }
 
+test('long files sharing an ID prefix expand their own accessors', async () => {
+  const dir = await mkdirTemp();
+  const prefix = 'r'.repeat(204);
+  const files = [prefix + 'a.ts', prefix + 'b.ts'];
+  for (const [i, file] of files.entries()) {
+    await writeFile(
+      path.join(dir, file),
+      `class Meter { get watts() { return ${i}; } set watts(n: number) { void ${i}; } }`
+    );
+  }
+  await code.buildCodeImage(dir);
+  const seen = new Set();
+  for (const [i, file] of files.entries()) {
+    const page = await code.codeImageStructure(file, dir, 0);
+    const members = page.chunks.filter((c) => c.kind === 'method');
+    assert.equal(members.length, 2);
+    for (const { id } of members) {
+      assert.ok(!seen.has(id), 'member IDs must identify one block');
+      seen.add(id);
+      const out = await code.codeImageExpand({ root: dir, chunkId: id });
+      assert.equal(out.chunks[0].path, file);
+      assert.ok(out.chunks[0].text.includes(String(i)));
+    }
+  }
+});
+
+test('ambiguous IDs in an older pin require a rebuild, not a guessed block', async () => {
+  const { buildPack, mountPackFromBuffer, packDigest } =
+    await import('@knolo/core');
+  const dir = await mkdirTemp();
+  const file = 'old.ts';
+  await writeFile(
+    path.join(dir, file),
+    'function one() {}\nfunction two() {}\n'
+  );
+  const pin = await code.buildCodeImage(dir);
+  const id = 'chunk/shortened-2';
+  const docs = (await code.scanWorkspace(dir)).map((chunk) => ({
+    id: chunk.path,
+    heading: code.headingFor(
+      chunk.kind === 'structure' ? chunk : { ...chunk, id }
+    ),
+    namespace: chunk.kind,
+    text: chunk.text,
+  }));
+  const bytes = await buildPack(docs, { format: 4, graph: { enabled: false } });
+  pin.fileSha256 = code.sha256(bytes);
+  pin.packDigest = packDigest(
+    mountPackFromBuffer(Uint8Array.from(bytes).buffer)
+  );
+  await writeFile(path.join(dir, '.knolo', code.PACK_NAME), bytes);
+  await writeFile(path.join(dir, '.knolo', code.PIN_NAME), JSON.stringify(pin));
+
+  assert.equal((await code.codeImageStructure(file, dir)).ok, true);
+  const list = await code.codeImageStructure(file, dir, 0);
+  const expand = await code.codeImageExpand({ root: dir, chunkId: id });
+  for (const result of [list, expand]) {
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'CODE_PACK_INVALID');
+    assert.match(result.message, /rebuild/i);
+  }
+});
+
 test('structure pages fit the byte budget and enumerate all members', async () => {
   const dir = await mkdirTemp();
   const file = 'résumé-東京.ts';
