@@ -18,7 +18,9 @@ node examples/trust-demo-console/server.mjs
 
 The terminal prints a loopback URL. Open that address. Optional flags: `--pack <file>` and `--port <n>`.
 
-Sample questions use prepared answers. Other questions use the top retrieved passage. The default run stays offline.
+Click **Ask** to try the first sample, then choose the conflict-check question and click **Ask** again. Edit a word or let **Change one word of the answer** pick one for you. The answer check should fail while the receipt still passes. **Reset** restores both checks.
+
+The default pack has prepared answers for its two sample questions. Other questions and custom packs use the top retrieved passage. If the search finds no passage, there is no answer to edit. The default run stays offline.
 
 ## Test
 
