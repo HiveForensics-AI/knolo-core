@@ -108,6 +108,16 @@ export function verifyKnoloReceiptBundleV1(
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
+  const mounted = verifyBundleImage(parsed, image);
+  return parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+    ? verifyQuery(parsed, mounted)
+    : verifyEvidence(parsed, mounted);
+}
+
+function verifyBundleImage(
+  parsed: ParsedBundle,
+  image: ArrayBufferLike | Uint8Array
+): KnowledgeImageV5 {
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
   if (
@@ -127,10 +137,7 @@ export function verifyKnoloReceiptBundleV1(
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
     throw new Error('Receipt bundle policy root mismatch.');
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
-    return verifyQuery(parsed, mounted);
-  }
-  return verifyEvidence(parsed, mounted);
+  return mounted;
 }
 
 type ParsedBundle = {
@@ -213,6 +220,71 @@ function verifyQuery(
     integrity: 'record-and-replay',
     decision: expected.decision,
   };
+}
+
+export function locateKnoloReceiptLinesV1(
+  bundle: unknown,
+  image: ArrayBufferLike | Uint8Array,
+  spanIndex: number,
+  source: { path: string; text: string }
+): { startLine: number; endLine: number } | null {
+  const parsed = parseBundle(bundle);
+  if (parsed.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+    throw new Error('Line lookup requires a query receipt.');
+  }
+  const mounted = verifyBundleImage(parsed, image);
+  verifyQuery(parsed, mounted);
+  const spans = parsed.receipt.returned as {
+    objectId: string;
+    start: number;
+    end: number;
+  }[];
+  if (!isNonNegativeSafeInt(spanIndex) || spanIndex >= spans.length) {
+    throw new Error('Returned span index is out of range.');
+  }
+  const { objectId, start, end } = spans[spanIndex];
+  const object = mounted.objects.find((item) => item.id === objectId)!;
+  const { path, locator, scope } = object.meta;
+  if (
+    mounted.commit.actor !== 'knolo-box' ||
+    object.kind !== 'chunk' ||
+    (scope !== 'files' && scope !== 'skills') ||
+    typeof path !== 'string' ||
+    path !== source.path ||
+    typeof locator !== 'string' ||
+    start === end
+  )
+    return null;
+
+  const range = /^lines ([1-9]\d*)-([1-9]\d*)$/u.exec(locator);
+  if (!range) return null;
+  const first = Number(range[1]);
+  const last = Number(range[2]);
+  const lines = source.text.split(/\r\n|[\r\n]/u);
+  if (last < first || last > lines.length) return null;
+  const window = lines.slice(first - 1, last);
+  const body = window.join('\n').trim();
+  if (!body) return null;
+  const encoder = getTextEncoder();
+  const header = `source: ${path}\nlocator: ${locator}\n\n`;
+  const bodyStart = encoder.encode(header).length;
+  if (end <= bodyStart) return null;
+  const expected = encoder.encode(header + body);
+  if (
+    expected.length !== object.bytes.length ||
+    !expected.every((byte, i) => byte === object.bytes[i])
+  )
+    return null;
+
+  // Box trims the window before encoding it, so its first line may be blank in the file.
+  let startLine = first + window.findIndex((line) => line.trim() !== '');
+  let endLine = startLine;
+  for (let i = bodyStart; i < end - 1; i++) {
+    if (expected[i] !== 10) continue;
+    if (i < start) startLine++;
+    endLine++;
+  }
+  return { startLine, endLine };
 }
 
 function verifyEvidence(
