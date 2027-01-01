@@ -14,6 +14,7 @@ import {
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
+  relocateKnoloReceiptSpanV1,
   verifyKnoloReceiptBundleV1,
 } from '../dist/index.js';
 
@@ -282,6 +283,127 @@ test('a query bundle verifies on image bytes alone', () => {
   assert.equal(report.decision, 'allow');
   assert.equal(report.redactedCaller, false);
   assert.equal(report.principal, 'box:reader');
+});
+
+test('relocate a returned passage across rebuilt V5 images by byte offset', () => {
+  const before = imageWith('billing note');
+  const after = imageWith('π billing update');
+  const previous = { bundle: queryBundle(before), image: before.bytes };
+  const bundle = redact(queryBundle(after));
+  const current = { bundle, image: after.bytes };
+  assert.notEqual(before.objects[0].id, after.objects[0].id);
+  assert.equal(verifyKnoloReceiptBundleV1(bundle, after.bytes).ok, true);
+  assert.deepEqual(relocateKnoloReceiptSpanV1(previous, 0, current), {
+    status: 'missing',
+  });
+  bundle.receipt.returned[0].end = 10;
+  assert.deepEqual(relocateKnoloReceiptSpanV1(previous, 0, current), {
+    status: 'found',
+    objectId: after.objects[0].id,
+    start: 3,
+    end: 10,
+  });
+});
+
+test('relocation never joins adjacent excerpts or counts a location twice', () => {
+  const image = imageWith('billing note');
+  const previous = { bundle: queryBundle(image), image: image.bytes };
+  const bundle = redact(queryBundle(image));
+  const current = { bundle, image: image.bytes };
+  const [span] = bundle.receipt.returned;
+  bundle.receipt.returned = [
+    { ...span, end: 3 },
+    { ...span, start: 3 },
+  ];
+  assert.equal(
+    relocateKnoloReceiptSpanV1(previous, 0, current).status,
+    'missing'
+  );
+  bundle.receipt.returned.push(span, { ...span, end: 9 });
+  assert.deepEqual(relocateKnoloReceiptSpanV1(previous, 0, current), {
+    status: 'found',
+    ...span,
+  });
+});
+
+test('relocation detects overlapping matches at distinct byte positions', () => {
+  const image = imageWith('billing aaaa');
+  const bundle = redact(queryBundle(image));
+  const [span] = bundle.receipt.returned;
+  bundle.receipt.returned.push({ ...span, start: 8, end: 11 });
+  const current = redact(queryBundle(image));
+  current.receipt.returned[0].end = 12;
+  assert.deepEqual(
+    relocateKnoloReceiptSpanV1({ bundle, image: image.bytes }, 1, {
+      bundle: current,
+      image: image.bytes,
+    }),
+    { status: 'ambiguous' }
+  );
+});
+
+test('relocation distinguishes identical text across paths, scopes and objects', () => {
+  const before = imageWith('billing note');
+  const previous = { bundle: queryBundle(before), image: before.bytes };
+  const after = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { path: 'skills/skill.md' },
+      { path: 'skills/SKILL.md', scope: 'files' },
+      { path: 'skills/SKILL.md', locator: 'lines 1-1' },
+      { path: 'skills/SKILL.md', locator: 'lines 9-9' },
+    ].map((meta) => ({ kind: 'chunk', bytes: before.objects[0].bytes, meta })),
+  });
+  const bundle = redact(queryBundle(after));
+  const current = { bundle, image: after.bytes };
+  bundle.receipt.returned = after.objects
+    .filter((o) => !o.meta.locator)
+    .map(({ id }) => ({ objectId: id, start: 0, end: 7 }));
+  assert.equal(
+    relocateKnoloReceiptSpanV1(previous, 0, current).status,
+    'missing'
+  );
+  for (const { id, meta } of after.objects) {
+    if (meta.locator)
+      bundle.receipt.returned.push({ objectId: id, start: 0, end: 7 });
+  }
+  assert.equal(
+    relocateKnoloReceiptSpanV1(previous, 0, current).status,
+    'ambiguous'
+  );
+});
+
+test('relocation rejects invalid selections and verifies both query receipts', () => {
+  const image = imageWith('billing note');
+  const input = { bundle: queryBundle(image), image: image.bytes };
+  const evidence = { bundle: evidenceBundle(image), image: image.bytes };
+  const invalid = { ...input, image: imageWith('other').bytes };
+  for (const index of [-1, 0.5, 1]) {
+    assert.throws(
+      () => relocateKnoloReceiptSpanV1(input, index, input),
+      /index/
+    );
+  }
+  for (const [bad, message] of [
+    [invalid, /byte digest/],
+    [evidence, /query receipt/],
+  ]) {
+    assert.throws(() => relocateKnoloReceiptSpanV1(bad, 0, input), message);
+    assert.throws(() => relocateKnoloReceiptSpanV1(input, 0, bad), message);
+  }
+  const empty = { bundle: redact(input.bundle), image: image.bytes };
+  empty.bundle.receipt.returned = [
+    { ...input.bundle.receipt.returned[0], end: 0 },
+  ];
+  assert.throws(
+    () => relocateKnoloReceiptSpanV1(empty, 0, input),
+    /empty span/
+  );
+  input.bundle.receipt.returned[0].end = 6;
+  assert.throws(
+    () => relocateKnoloReceiptSpanV1(input, 0, input),
+    /record digest/
+  );
 });
 
 test('a caller-redacted query bundle still replays the result', () => {
