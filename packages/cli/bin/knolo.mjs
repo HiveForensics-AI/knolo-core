@@ -245,7 +245,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
-  receipt                 Export, verify, or cite a portable receipt bundle
+  receipt                 Export, verify, cite, or report on receipts
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
@@ -307,6 +307,8 @@ ${describeRegistryListPages('packs')}
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt report --from <export-dir> --out <report.html> [--previous <dir>] [--title <text>] [--pack <image>]
+       knolo receipt report verify --report <report.html> --from <export-dir> [--previous <dir>] [--pack <image>]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 

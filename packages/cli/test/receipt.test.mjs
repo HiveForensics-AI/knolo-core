@@ -162,6 +162,171 @@ async function outputFixture() {
   return { cwd, home, exportArgs, run };
 }
 
+async function reportFixture(t) {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = (...parts) => path.join(cwd, ...parts);
+  const run = (...args) =>
+    runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+  const report = (...args) => run('report', ...args, '--from', 'current');
+  const read = (...parts) => readFile(file(...parts), 'utf8');
+  const write = (name, value) => writeFile(file(name), JSON.stringify(value));
+  await write('policy.json', policy);
+
+  async function batch(image, receipt, dir = 'current') {
+    const audit = dir + '-audit';
+    await mkdir(file(audit));
+    await write(path.join(audit, receipt.receiptId + '.json'), receipt);
+    await writeFile(file('skills.v5'), image.bytes);
+    return run(
+      'export',
+      '--all',
+      '--audit-dir',
+      audit,
+      '--policy',
+      'policy.json',
+      '--pack-ref',
+      'hiveforensicsai/refund-notes@1.0.0',
+      '--redact',
+      '--out',
+      dir
+    );
+  }
+  return { cwd, home, file, read, write, batch, report };
+}
+
+test('receipt report shows cited spans, omits caller details and detects edited HTML', async (t) => {
+  const { cwd, file, read, batch, report } = await reportFixture(t);
+  const image = imageWith();
+  const receipt = queryReceipt(image);
+  await batch(image, receipt);
+  const args = ['--pack', 'skills.v5'];
+  const counts = await report(
+    '--out',
+    'review.html',
+    '--title',
+    '<Audit & Review>',
+    ...args
+  );
+  assert.deepEqual(counts, { verified: 1, failed: 0, redacted: 1 });
+  const html = await read('review.html');
+  for (const text of [
+    '&lt;Audit &amp; Review&gt;',
+    receipt.receiptId,
+    'billing',
+    sha256(image.bytes),
+    image.stateRoot,
+    'skills/SKILL.md',
+    'bytes [0, 7)',
+    'hiveforensicsai/refund-notes@1.0.0',
+  ])
+    assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /box:reader|run-1|mcp|<script/i);
+  assert.equal(html.includes(cwd), false);
+  const verify = () => report('verify', '--report', 'review.html', ...args);
+  await verify();
+  await assert.rejects(
+    report('--out', 'review.html', ...args),
+    /Refusing to overwrite/
+  );
+  assert.equal(await read('review.html'), html);
+  await writeFile(file('review.html'), html.replace('billing', 'changed'));
+  await assert.rejects(verify(), /Report does not match/);
+});
+
+test('receipt report marks a changed bundle or missing image as failed', async (t) => {
+  const { file, read, batch, report } = await reportFixture(t);
+  const image = imageWith();
+  const { entries } = await batch(image, queryReceipt(image));
+  const filename = entries[0].file;
+  const original = await read('current', filename);
+  for (const [name, pack, reason] of [
+    ['missing.html', 'absent.v5', /No supplied image/],
+    ['changed.html', 'skills.v5', /does not match the export manifest/],
+  ]) {
+    if (name === 'changed.html')
+      await writeFile(file('current', filename), original + ' ');
+    const args = ['--pack', pack];
+    assert.equal((await report('--out', name, ...args)).failed, 1);
+    const html = await read(name);
+    assert.match(html, /Failed/);
+    assert.match(html, reason);
+    await assert.rejects(
+      report('verify', '--report', name, ...args),
+      /failed verification/
+    );
+  }
+});
+
+test('receipt report compares added receipts and changed pins with the previous export', async (t) => {
+  const { batch, read, report } = await reportFixture(t);
+  const old = imageWith('older billing policy');
+  await batch(old, queryReceipt(old), 'prior');
+  const image = imageWith('current billing policy');
+  const receipt = queryReceiptWithId(image, 'qr_000000000000000000000034');
+  await batch(image, receipt);
+  const args = ['--previous', 'prior', '--pack', 'skills.v5'];
+  const counts = await report('--out', 'changes.html', ...args);
+  assert.equal(counts.verified, 1);
+  const changes = (await read('changes.html'))
+    .split('<section>')[1]
+    .split('</section>')[0];
+  for (const value of [
+    receipt.receiptId,
+    sha256(old.bytes),
+    sha256(image.bytes),
+  ])
+    assert.ok(changes.includes(value), value);
+  await report('verify', '--report', 'changes.html', ...args);
+});
+
+test('receipt report replays the cache even when a changed bundle matches its manifest', async (t) => {
+  const { home, read, write, batch, report } = await reportFixture(t);
+  const image = imageWith();
+  const manifest = await batch(image, queryReceipt(image));
+  const cached = cachePath(home, sha256(image.bytes));
+  await mkdir(path.dirname(cached), { recursive: true });
+  await writeFile(cached, image.bytes);
+  assert.equal((await report('--out', 'good.html')).verified, 1);
+  await report('verify', '--report', 'good.html');
+
+  const entry = manifest.entries[0];
+  const bundle = JSON.parse(await read('current', entry.file));
+  bundle.receipt.returned[0].end = image.bytes.length + 1;
+  await write(path.join('current', entry.file), bundle);
+  entry.bundleSha256 = 'sha256-' + sha256(JSON.stringify(bundle));
+  await write('current/manifest.json', manifest);
+  assert.equal((await report('--out', 'bad.html')).failed, 1);
+  await assert.rejects(
+    report('verify', '--report', 'bad.html'),
+    /failed verification/
+  );
+});
+
+test('receipt report withholds private-looking questions and titles', async (t) => {
+  const { read, batch, report } = await reportFixture(t);
+  const image = imageWith();
+  const query = 'FROM chunk SEARCH "/Users/example/private" LIMIT 5';
+  await batch(
+    image,
+    queryReceiptWithId(image, 'qr_000000000000000000000035', query)
+  );
+  const counts = await report(
+    '--pack',
+    'skills.v5',
+    '--out',
+    'safe.html',
+    '--title',
+    'Token=sample-value'
+  );
+  assert.equal(counts.verified, 1);
+  const html = await read('safe.html');
+  assert.match(html, /\[withheld\]/);
+  assert.doesNotMatch(html, /Users|private|sample-value/);
+  assert.match(html, /No cited passages/);
+});
+
 test('receipt hard-link failures give a safe alternative without publishing', async () => {
   const { cwd, home, exportArgs, run } = await outputFixture();
   const original = fsPromises.link;
@@ -908,7 +1073,7 @@ function queryReceiptWithId(
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
     query: expression,
-    match: 'all',
+    match: hit ? 'all' : 'none',
     hitCount: authorization.allowedHits.length,
     durationMs: 4,
     queryResult,
