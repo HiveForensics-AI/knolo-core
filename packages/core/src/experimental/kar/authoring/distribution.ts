@@ -266,12 +266,14 @@ export function validateCegBuild(input: {
   image: KarImageInput;
   graph: unknown;
   build: unknown;
+  /** The bytes of the graph file. When given, they must hold the graph of the build record. */
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
   const imageField = safeReadOwn(input, 'image');
   const graphField = safeReadOwn(input, 'graph');
   const buildField = safeReadOwn(input, 'build');
-  if (!imageField.ok || !graphField.ok || !buildField.ok) {
+  const graphBytesField = safeReadOwn(input, 'graphBytes');
+  if (!imageField.ok || !graphField.ok || !buildField.ok || !graphBytesField.ok) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', '', 'Build validation input must be a plain object.')] };
   }
   const fresh = checkCegFreshness({
@@ -296,8 +298,26 @@ export function validateCegBuild(input: {
     || build.value.identity.image.commitDigest !== sidecar.value.commitDigest) {
     diagnostics.push(diagnostic('error', 'CEG_IMAGE_MISMATCH', 'identity.image', 'Build record image identity does not match the sidecar.'));
   }
+  if (graphBytesField.value !== undefined) {
+    const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
+    if (!graphBytes) {
+      diagnostics.push(diagnostic('error', 'CEG_IMAGE_MISMATCH', 'graphBytes', 'graphBytes must be a non-detached Uint8Array.'));
+    } else if (graphDigestOf(graphBytes) !== build.value.identity.sidecarDigest) {
+      diagnostics.push(diagnostic('error', 'CEG_IMAGE_MISMATCH', 'graphBytes', 'Graph bytes do not hold the graph of the build record.'));
+    }
+  }
   if (diagnostics.length > 0) return { ok: false, diagnostics };
   return { ok: true, semanticRoot: fresh.semanticRoot };
+}
+
+/** The sidecar digest of a graph file, or null when the bytes are not a KAR sidecar. */
+function graphDigestOf(bytes: Uint8Array): string | null {
+  try {
+    const sidecar = validateKarSidecar(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+    return sidecar.ok ? digest(sidecar.value) : null;
+  } catch {
+    return null;
+  }
 }
 
 function bindingMismatch(
