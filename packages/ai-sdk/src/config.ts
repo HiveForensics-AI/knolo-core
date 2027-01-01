@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -16,6 +17,56 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const MAX_CONFIG_BYTES = 1024 * 1024;
+const READ_CHUNK_BYTES = 65_536;
+const OPEN_NONBLOCK_RDONLY =
+  fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+async function readBoundedRegularConfigFile(
+  filePath: string
+): Promise<Uint8Array> {
+  const handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        'Could not read Knolo config: path is not a regular file.'
+      );
+    }
+    if (info.size > MAX_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo config exceeds maximum size (${MAX_CONFIG_BYTES} bytes).`
+      );
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(READ_CHUNK_BYTES, MAX_CONFIG_BYTES - total + 1);
+      const chunk = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(chunk, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_CONFIG_BYTES) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `Knolo config exceeds maximum size (${MAX_CONFIG_BYTES} bytes).`
+        );
+      }
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
+    return out;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
 
 const identifierSchema = z
   .string()
@@ -194,16 +245,21 @@ export function knoloPluginConfig(config: KnoloAiSdkConfig): KnoloPluginConfig {
 export async function loadKnoloAiSdkConfigFile(
   filePath: string
 ): Promise<KnoloAiSdkConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (
+    typeof filePath !== 'string' ||
+    filePath.includes('\0') ||
+    !path.isAbsolute(filePath)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo config path must be absolute.'
     );
   }
-  let raw: Buffer;
+  let raw: Uint8Array;
   try {
-    raw = await readFile(filePath);
+    raw = await readBoundedRegularConfigFile(filePath);
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo config: ${
