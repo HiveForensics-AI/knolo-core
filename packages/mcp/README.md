@@ -575,8 +575,16 @@ or an answer is true.
 ## Troubleshooting
 
 Errors print as `CODE: message`. A startup error goes to stderr as
-`knolo-mcp: CODE: message` and the process exits 1 before MCP starts. A tool
-error is returned as the tool result.
+`knolo-mcp: CODE: message` and the process exits 1 before MCP starts.
+
+Knolo tool errors set `isError: true`, keep `CODE: message` in the text block,
+and omit `structuredContent`. Clients can read the code without parsing text
+from `result._meta?.['io.github.HiveForensics-AI/knolo.errorCode']`. For
+example, if `knolo_get` returns `STATE_ROOT_MISMATCH`, repeat the search
+instead of appending a page from a different image. `NOT_FOUND` means the
+requested object is missing. Unexpected errors use `IMAGE_UNAVAILABLE` and
+the generic message `Knolo request failed.` Older servers and errors returned
+by the MCP SDK before a tool runs may omit this metadata.
 
 Server not listed or not connected: run the configured command by hand to see
 stderr.

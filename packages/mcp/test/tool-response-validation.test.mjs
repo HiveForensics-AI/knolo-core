@@ -41,7 +41,7 @@ test('callerFrom handles non-function/throwing getClientVersion, inherited name,
   assert.equal(caller.sessionId, 'a'.repeat(250));
 });
 
-test('success rejects non-object values and failure guards mutated KnoloPluginError fields', () => {
+test('success rejects non-object values and returns matching text and structured content', () => {
   for (const bad of [undefined, null, [1, 2], 'text', 42]) {
     assert.throws(() => success(bad), TypeError);
   }
@@ -49,11 +49,29 @@ test('success rejects non-object values and failure guards mutated KnoloPluginEr
     content: [{ type: 'text', text: '{"ok":true}' }],
     structuredContent: { ok: true },
   });
+});
 
+test('failure includes only the plugin code in metadata and preserves the error text', () => {
+  const error = new KnoloPluginError('QUERY_INVALID', 'Invalid query: empty.');
+  assert.deepEqual(failure(error), {
+    isError: true,
+    _meta: { 'io.github.HiveForensics-AI/knolo.errorCode': 'QUERY_INVALID' },
+    content: [{ type: 'text', text: 'QUERY_INVALID: Invalid query: empty.' }],
+  });
+});
+
+test('failure uses the same safe fallback in metadata and text for unknown or malformed errors', () => {
   const mutated = new KnoloPluginError('IMAGE_INVALID', 'bad');
   mutated.code = Symbol('bad');
-  assert.equal(
-    failure(mutated).content[0].text,
-    'IMAGE_UNAVAILABLE: Knolo request failed.'
-  );
+  for (const error of [mutated, new Error('unexpected details')]) {
+    assert.deepEqual(failure(error), {
+      isError: true,
+      _meta: {
+        'io.github.HiveForensics-AI/knolo.errorCode': 'IMAGE_UNAVAILABLE',
+      },
+      content: [
+        { type: 'text', text: 'IMAGE_UNAVAILABLE: Knolo request failed.' },
+      ],
+    });
+  }
 });

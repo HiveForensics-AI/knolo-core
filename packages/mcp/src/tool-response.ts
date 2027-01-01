@@ -70,29 +70,26 @@ export function callerFrom(
   return { agentId, sessionId: clientSession };
 }
 
-export function failure(error: unknown) {
-  if (
-    error instanceof KnoloPluginError &&
-    typeof error.code === 'string' &&
-    error.code.trim().length > 0 &&
-    typeof error.message === 'string'
-  ) {
-    return {
-      isError: true as const,
-      content: [
-        { type: 'text' as const, text: `${error.code}: ${error.message}` },
-      ],
-    };
-  }
+function errorResult(code: string, message: string) {
   return {
     isError: true as const,
-    content: [
-      {
-        type: 'text' as const,
-        text: 'IMAGE_UNAVAILABLE: Knolo request failed.',
-      },
-    ],
+    _meta: { 'io.github.HiveForensics-AI/knolo.errorCode': code },
+    content: [{ type: 'text' as const, text: `${code}: ${message}` }],
   };
+}
+
+export function failure(error: unknown) {
+  if (error instanceof KnoloPluginError) {
+    const { code, message } = error;
+    if (
+      typeof code === 'string' &&
+      code.trim().length > 0 &&
+      typeof message === 'string'
+    ) {
+      return errorResult(code, message);
+    }
+  }
+  return errorResult('IMAGE_UNAVAILABLE', 'Knolo request failed.');
 }
 
 export function success(value: object) {
