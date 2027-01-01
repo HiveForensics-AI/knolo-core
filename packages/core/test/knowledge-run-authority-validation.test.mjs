@@ -1,5 +1,6 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
   createKnowledgeImageV5,
   createKnowledgeRunV1,
@@ -181,4 +182,284 @@ test('verifyKnowledgeRunAuthorityV5(Async) snapshots envelope and copies signatu
   assert.equal(asyncRes.envelopeRoot, expectedAsyncRoot);
   assert.deepEqual(callerSig, Uint8Array.from([1 ^ 0xff, 2, 3, 4]));
   assert.deepEqual(callerKey, Uint8Array.from([9 ^ 0xff, 8, 7, 6]));
+});
+
+test('verifyKnowledgeRunAuthorityV5(Async) and runAuthorityRootV1 accept cross-realm Uint8Array, reject detached buffers, and prevent getter TOCTOU on run/envelope/options', async () => {
+  const { run, envelope, options } = makeFixture();
+  const realmSig = vm.runInNewContext('new Uint8Array([1, 2, 3, 4])');
+  const realmKey = vm.runInNewContext('new Uint8Array([9, 8, 7, 6])');
+  assert.equal(realmSig instanceof Uint8Array, false);
+  assert.equal(realmKey instanceof Uint8Array, false);
+
+  const realmEnvelope = { ...envelope, signature: realmSig };
+  const expectedRoot = runAuthorityRootV1(envelope);
+  assert.equal(runAuthorityRootV1(realmEnvelope), expectedRoot);
+
+  const syncRealmRes = verifyKnowledgeRunAuthorityV5(run, realmEnvelope, {
+    ...options,
+    resolveKey: () => realmKey,
+  });
+  assert.equal(syncRealmRes.envelopeRoot, expectedRoot);
+
+  const asyncRealmRes = await verifyKnowledgeRunAuthorityV5Async(
+    run,
+    realmEnvelope,
+    {
+      ...options,
+      resolveKey: () => realmKey,
+      verifySignature: async () => true,
+    }
+  );
+  assert.equal(asyncRealmRes.envelopeRoot, expectedRoot);
+
+  // Detached ArrayBuffer views must fail closed.
+  const detachedSigBuf = new Uint8Array([1, 2, 3, 4]);
+  structuredClone(detachedSigBuf.buffer, { transfer: [detachedSigBuf.buffer] });
+  assert.equal(detachedSigBuf.buffer.byteLength, 0);
+  assert.throws(
+    () => runAuthorityRootV1({ ...envelope, signature: detachedSigBuf }),
+    /Malformed or expired/
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(
+        run,
+        { ...envelope, signature: detachedSigBuf },
+        options
+      ),
+    /Malformed or expired/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeRunAuthorityV5Async(
+        run,
+        { ...envelope, signature: detachedSigBuf },
+        options
+      ),
+    /Malformed or expired/
+  );
+
+  const detachedKeyBuf = new Uint8Array([9, 8, 7, 6]);
+  structuredClone(detachedKeyBuf.buffer, { transfer: [detachedKeyBuf.buffer] });
+  assert.equal(detachedKeyBuf.buffer.byteLength, 0);
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(run, envelope, {
+        ...options,
+        resolveKey: () => detachedKeyBuf,
+      }),
+    /signature verification failed/i
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+        ...options,
+        resolveKey: () => detachedKeyBuf,
+      }),
+    /signature verification failed/i
+  );
+
+  // Adversarial getter TOCTOU on `run.runId`: must only be read once during verification.
+  let runIdReads = 0;
+  const evilRun = {
+    ...run,
+    get runId() {
+      runIdReads += 1;
+      return runIdReads === 1 ? run.runId : `sha256-${'f'.repeat(64)}`;
+    },
+  };
+  const syncRunGetterRes = verifyKnowledgeRunAuthorityV5(
+    evilRun,
+    envelope,
+    options
+  );
+  assert.equal(syncRunGetterRes.runId, run.runId);
+  assert.equal(runIdReads, 1);
+
+  runIdReads = 0;
+  const asyncRunGetterRes = await verifyKnowledgeRunAuthorityV5Async(
+    evilRun,
+    envelope,
+    options
+  );
+  assert.equal(asyncRunGetterRes.runId, run.runId);
+  assert.equal(runIdReads, 1);
+
+  // Cyclic run object must fail cleanly.
+  const cyclicRun = { ...run };
+  cyclicRun.events = [cyclicRun];
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(cyclicRun, envelope, options),
+    /Malformed V5 durable run/
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(cyclicRun, envelope, options),
+    /Malformed V5 durable run/
+  );
+
+  // Single-read getters on options.now and envelope.signature in runAuthorityRootV1.
+  let nowReads = 0;
+  const singleReadOptions = {
+    expectedKeyringRoot: options.expectedKeyringRoot,
+    get now() {
+      nowReads += 1;
+      return nowReads === 1 ? 20 : 999999;
+    },
+    resolveKey: options.resolveKey,
+    verifySignature: options.verifySignature,
+  };
+  assert.equal(
+    verifyKnowledgeRunAuthorityV5(run, envelope, singleReadOptions).valid,
+    true
+  );
+  assert.equal(nowReads, 1);
+
+  let sigReads = 0;
+  const singleReadEnvelope = {
+    ...envelope,
+    get signature() {
+      sigReads += 1;
+      return sigReads === 1
+        ? Uint8Array.from([1, 2, 3, 4])
+        : Uint8Array.from([0, 0, 0, 0]);
+    },
+  };
+  assert.equal(runAuthorityRootV1(singleReadEnvelope), expectedRoot);
+  assert.equal(sigReads, 1);
+});
+
+test('verifyKnowledgeRunAuthorityV5(Async) rejects prototype-stripped and Symbol.toStringTag-spoofed Error brands before copying fields', async () => {
+  const { run, envelope, options } = makeFixture();
+
+  const makeStrippedErrorRun = (proto, spoofTag) => {
+    let nestedReads = 0;
+    const err = new Error('forged');
+    Object.assign(err, run);
+    Object.defineProperty(err, 'events', {
+      enumerable: true,
+      get() {
+        nestedReads += 1;
+        return run.events;
+      },
+    });
+    if (spoofTag) {
+      Object.defineProperty(err, Symbol.toStringTag, {
+        value: 'Object',
+        configurable: true,
+      });
+    }
+    Object.setPrototypeOf(err, proto);
+    return { err, getNestedReads: () => nestedReads };
+  };
+
+  for (const [proto, spoofTag] of [
+    [null, false],
+    [Object.prototype, false],
+    [null, true],
+    [Object.prototype, true],
+  ]) {
+    const { err, getNestedReads } = makeStrippedErrorRun(proto, spoofTag);
+    assert.throws(
+      () => verifyKnowledgeRunAuthorityV5(err, envelope, options),
+      /Malformed V5 durable run/
+    );
+    await assert.rejects(
+      () => verifyKnowledgeRunAuthorityV5Async(err, envelope, options),
+      /Malformed V5 durable run/
+    );
+    assert.equal(getNestedReads(), 0);
+  }
+
+  // Nested prototype-stripped Error inside run must also fail closed before copying nested fields.
+  let nestedFieldReads = 0;
+  const nestedErr = new Error('nested');
+  Object.defineProperty(nestedErr, 'leak', {
+    enumerable: true,
+    get() {
+      nestedFieldReads += 1;
+      return 'should-not-read';
+    },
+  });
+  Object.setPrototypeOf(nestedErr, null);
+  const runWithNestedError = {
+    ...run,
+    events: [nestedErr],
+  };
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(runWithNestedError, envelope, options),
+    /Malformed V5 durable run/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeRunAuthorityV5Async(runWithNestedError, envelope, options),
+    /Malformed V5 durable run/
+  );
+  assert.equal(nestedFieldReads, 0);
+
+  // Null-prototype plain record remains accepted when valid.
+  const nullProtoRun = Object.assign(Object.create(null), run);
+  assert.equal(
+    verifyKnowledgeRunAuthorityV5(nullProtoRun, envelope, options).valid,
+    true
+  );
+  assert.equal(
+    (await verifyKnowledgeRunAuthorityV5Async(nullProtoRun, envelope, options))
+      .valid,
+    true
+  );
+});
+
+test('verifyKnowledgeRunAuthorityV5(Async) fails closed on revoked Proxy inputs without leaking raw TypeError', async () => {
+  const { run, envelope, options } = makeFixture();
+  const makeRevoked = () => {
+    const rev = Proxy.revocable({}, {});
+    rev.revoke();
+    return rev.proxy;
+  };
+
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(makeRevoked(), envelope, options),
+    /Malformed V5 durable run/
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(makeRevoked(), envelope, options),
+    /Malformed V5 durable run/
+  );
+
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(
+        { ...run, events: [makeRevoked()] },
+        envelope,
+        options
+      ),
+    /Malformed V5 durable run/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeRunAuthorityV5Async(
+        { ...run, events: [makeRevoked()] },
+        envelope,
+        options
+      ),
+    /Malformed V5 durable run/
+  );
+
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, makeRevoked(), options),
+    /Malformed or expired V5 run authority envelope/
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(run, makeRevoked(), options),
+    /Malformed or expired V5 run authority envelope/
+  );
+
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, envelope, makeRevoked()),
+    /Malformed V5 run authority verification options/
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(run, envelope, makeRevoked()),
+    /Malformed V5 run authority verification options/
+  );
 });
