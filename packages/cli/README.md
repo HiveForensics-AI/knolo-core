@@ -319,8 +319,29 @@ knolo diff old.knolo new.knolo
 ```
 
 `knolo build` produces a V4 pack, so its natural-language query and receipt
-contract applies to that artifact. V5 images are verified Knowledge Images and
-use bounded EQL with roots-bound query results:
+contract applies to that artifact. To search a subset of a V4 pack, use a
+configured source name (`--namespace`) or a document ID (`--source`).
+For CLI builds, the ID is the project-relative path shown in `hits[].source`,
+with forward slashes.
+
+```bash
+knolo query "billing policy" --namespace docs --namespace support --k 3
+knolo query "billing policy" --source docs/billing.md --receipt scoped.json --json
+```
+
+Repeat either flag to include alternatives. Each flag takes one value, so a
+comma in a filename stays part of the ID. Each value must contain a letter,
+number or hyphen after Unicode decomposition. A hit must match both filters
+when you supply both. Core applies the scope before the final `--k` selection
+and records it in `receipt.plan.scope` when you request a receipt.
+
+Core normalizes identifiers. Names that differ only in case, accents or some
+punctuation can match each other. Use these filters for retrieval only. They
+provide no access control.
+
+V5 images are verified Knowledge Images and use bounded EQL with roots-bound
+query results. `knolo query` rejects `--namespace` and `--source` for V5
+images.
 
 ```bash
 knolo query 'FROM chunk SEARCH "billing" LIMIT 5' \
