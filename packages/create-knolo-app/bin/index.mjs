@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -13,24 +20,45 @@ function printUsage() {
 }
 
 function validateName(name) {
-  return /^[a-z0-9][a-z0-9-_]*$/i.test(name);
+  return (
+    typeof name === 'string' &&
+    !name.includes('\n') &&
+    /^[a-z0-9][a-z0-9-_]*$/i.test(name)
+  );
+}
+
+function targetExists(target) {
+  try {
+    lstatSync(target);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 function scaffold(projectName) {
   const destination = path.resolve(process.cwd(), projectName);
-  if (existsSync(destination)) {
+  if (targetExists(destination)) {
     throw new Error(`Target directory already exists: ${projectName}`);
   }
 
   mkdirSync(destination, { recursive: true });
   cpSync(TEMPLATE_DIR, destination, { recursive: true });
   // npm omits .gitignore from the tarball. Restore its name in the app.
-  renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
+  renameSync(
+    path.join(destination, 'gitignore'),
+    path.join(destination, '.gitignore')
+  );
 
   const packageJsonPath = path.join(destination, 'package.json');
   const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
   parsed.name = projectName;
-  writeFileSync(packageJsonPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+  writeFileSync(
+    packageJsonPath,
+    `${JSON.stringify(parsed, null, 2)}\n`,
+    'utf8'
+  );
 
   console.log(`\n✔ Created ${projectName}`);
   console.log('\nNext steps:');
@@ -50,7 +78,9 @@ function main() {
 
   const [projectName] = args;
   if (!validateName(projectName)) {
-    console.error('Project name must start with a letter/number and only include letters, numbers, - or _.');
+    console.error(
+      'Project name must start with a letter/number and only include letters, numbers, - or _.'
+    );
     process.exit(1);
   }
 
