@@ -17,7 +17,7 @@ export function evalUsage() {
 Runs a fixed knolo-eval-questions-v1 set against a local pack, or compares two result files.
 Baseline results can be imported from a matching JSON file. Default runs stay local and do not call a model.
 Scoring is deterministic: correct, wrong, correct abstention, missed answer, unsupported answer, missing, or ungraded.
-A mismatched question set fails. Missing results are missing, not correct.
+A mismatched question set or duplicate ID fails. Missing results are missing, not correct.
 HTML output is self-contained and escaped. Measurements apply only to the supplied question set.`;
 }
 
@@ -347,6 +347,7 @@ async function readQuestions(filePath) {
   ) {
     throw new Error('Question set must be knolo-eval-questions-v1.');
   }
+  assertUniqueIds(parsed.questions, 'question');
   return parsed;
 }
 
@@ -355,7 +356,21 @@ async function readResults(filePath) {
   if (parsed?.version !== RESULTS_VERSION || !Array.isArray(parsed.results)) {
     throw new Error('Results must be knolo-eval-results-v1.');
   }
+  assertUniqueIds(parsed.results, 'result');
   return parsed;
+}
+
+function assertUniqueIds(items, kind) {
+  const seen = new Set();
+  for (const item of items) {
+    if (typeof item?.id !== 'string' || item.id.length === 0) {
+      throw new Error(`Invalid ${kind} ID: expected a non-empty string.`);
+    }
+    if (seen.has(item.id)) {
+      throw new Error(`Duplicate ${kind} ID: ${JSON.stringify(item.id)}.`);
+    }
+    seen.add(item.id);
+  }
 }
 
 function digestQuestions(questions) {
