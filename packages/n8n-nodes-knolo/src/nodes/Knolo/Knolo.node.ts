@@ -329,6 +329,24 @@ export class Knolo implements INodeType {
         displayOptions: { show: { operation: ['get'] } },
       },
       {
+        displayName: 'Start Byte',
+        name: 'start',
+        type: 'string',
+        default: '',
+        displayOptions: { show: { operation: ['get'] } },
+        description:
+          'Optional UTF-8 byte offset (inclusive). Empty starts at byte 0. An expression can use the start offset returned by Search.',
+      },
+      {
+        displayName: 'End Byte',
+        name: 'end',
+        type: 'string',
+        default: '',
+        displayOptions: { show: { operation: ['get'] } },
+        description:
+          'Optional UTF-8 byte offset (exclusive). Empty requests the rest of the object, subject to the service excerpt limit.',
+      },
+      {
         displayName: 'Image ID',
         name: 'imageId',
         type: 'string',
@@ -592,11 +610,15 @@ async function runOperation(
   }
   const imageId = optional(tools, 'imageId', index) || settings.mountId;
   if (operation === 'get') {
+    const start = optionalByteOffset(tools, 'start', index);
+    const end = optionalByteOffset(tools, 'end', index);
     return (await service.get(
       {
         imageId,
         objectId: required(tools, 'objectId', index),
         stateRoot: required(tools, 'stateRoot', 0),
+        ...(start === undefined ? {} : { start }),
+        ...(end === undefined ? {} : { end }),
       },
       caller
     )) as unknown as IDataObject;
@@ -979,6 +1001,36 @@ function parseJson(value: unknown, name: string): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Older saved workflows do not have these optional parameters. Leave an
+// empty field omitted, but never silently turn a malformed offset into a
+// full (or different) excerpt. Search exposes offsets as numbers, while an
+// n8n string field may evaluate an expression to a number or its decimal text.
+function optionalByteOffset(
+  tools: IExecuteFunctions,
+  name: 'start' | 'end',
+  index: number
+): number | undefined {
+  const raw = tools.getNodeParameter(name, index, '');
+  if (
+    raw === undefined ||
+    raw === null ||
+    (typeof raw === 'string' && raw.trim() === '')
+  ) {
+    return undefined;
+  }
+  const value =
+    typeof raw === 'string' && /^[0-9]+$/u.test(raw.trim())
+      ? Number(raw.trim())
+      : raw;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${name} must be a non-negative integer byte offset.`
+    );
+  }
+  return value;
 }
 
 function sourceRootList(value: string): string[] {

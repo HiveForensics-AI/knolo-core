@@ -42,7 +42,13 @@ integrity check. It does not mean a claim is proven.
 
 Get reads one object. The request uses the object id, the image id (or the
 Mount ID when the image id is empty), and the state root configured on the
-node. Verify checks the same mounted image.
+node. Start Byte and End Byte are optional inclusive/exclusive UTF-8 byte
+offsets. With a search hit as input, set Object ID to
+`{{ $json.objectId }}`, Start Byte to `{{ $json.start }}`, and End Byte to
+`{{ $json.end }}` to replay its excerpt. To continue reading, use the
+previous Get result's `end` as Start Byte and leave End Byte empty. The
+mount pin and excerpt limit still apply. Verify checks the same mounted
+image.
 
 A bad pin throws `IMAGE_INVALID` before any hit. A policy denial throws
 `ACCESS_DENIED`. An unwritable audit directory throws `AUDIT_UNAVAILABLE`

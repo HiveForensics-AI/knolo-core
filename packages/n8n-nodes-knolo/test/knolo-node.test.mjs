@@ -59,7 +59,7 @@ async function fixture(overrides = {}) {
   const policy = overrides.policy ?? allowPolicy();
   const image = createKnowledgeImageV5({
     policy,
-    objects: [
+    objects: overrides.objects ?? [
       {
         kind: 'chunk',
         bytes: encoder.encode(
@@ -101,6 +101,8 @@ async function fixture(overrides = {}) {
     limit: overrides.limit ?? 0,
     objectId: overrides.objectId ?? refunds.id,
     imageId: overrides.imageId ?? '',
+    ...(Object.hasOwn(overrides, 'start') ? { start: overrides.start } : {}),
+    ...(Object.hasOwn(overrides, 'end') ? { end: overrides.end } : {}),
     proposition: overrides.proposition ?? '',
     plan: overrides.plan ?? '',
     result: overrides.result ?? '',
@@ -127,11 +129,13 @@ function execute(parameters, items, options = {}) {
         parameters,
       };
     },
-    getNodeParameter(name) {
+    getNodeParameter(name, index, fallback) {
       if (!Object.hasOwn(parameters, name)) {
+        if (arguments.length >= 3) return fallback;
         throw new Error(`unexpected parameter ${name}`);
       }
-      return parameters[name];
+      const value = parameters[name];
+      return typeof value === 'function' ? value(items[index], index) : value;
     },
     continueOnFail() {
       return options.continueOnFail === true;
@@ -202,6 +206,8 @@ test('the node describes a read-only Knolo tool', () => {
     'limit',
     'objectId',
     'imageId',
+    'start',
+    'end',
     'proposition',
     'plan',
     'result',
@@ -264,12 +270,130 @@ test('get and verify use the configured image', async () => {
     item({ agentId: 'evil' }).data,
   ]);
   assert.match(got[0].json.content, /Annual enterprise refunds/);
+  assert.equal(got[0].json.start, 0);
+  assert.equal(got[0].json.end, encoder.encode(got[0].json.content).length);
   assert.equal(got[0].json.stateRoot, loaded.image.stateRoot);
 
   const checked = await fixture({ operation: 'verify' });
   const [verified] = await execute(checked.parameters, [{ json: {} }]);
   assert.equal(verified[0].json.results[0].valid, true);
   assert.equal(verified[0].json.results[0].stateRoot, checked.image.stateRoot);
+});
+
+test('get can replay a search excerpt and read its UTF-8-safe continuation', async () => {
+  const prefix = 'Annual enterprise refunds ';
+  const text =
+    prefix + 'x'.repeat(1599 - prefix.length) + '🚀 remaining policy';
+  const loaded = await fixture({
+    objects: [{ kind: 'chunk', bytes: encoder.encode(text), meta: {} }],
+  });
+  const [searched] = await execute(loaded.parameters, [{ json: {} }]);
+  const hit = searched[0].json.hits[0];
+  // The default 1600-byte cap would land inside the four-byte emoji.
+  assert.equal(hit.end, 1599);
+  assert.equal(hit.excerpt, text.slice(0, 1599));
+
+  const [got] = await execute(
+    {
+      ...loaded.parameters,
+      operation: 'get',
+      objectId: (item) => item.json.objectId,
+      start: (item) => item.json.start,
+      end: (item) => item.json.end,
+    },
+    [
+      { json: { objectId: hit.objectId, start: hit.start, end: hit.end } },
+      { json: { objectId: hit.objectId, start: String(hit.end), end: '' } },
+    ]
+  );
+  assert.equal(got[0].json.content, hit.excerpt);
+  assert.equal(got[0].json.start, hit.start);
+  assert.equal(got[0].json.end, hit.end);
+  assert.equal(got[1].json.start, hit.end);
+  assert.equal(got[1].json.end, encoder.encode(text).length);
+  assert.equal(got[1].json.content, '🚀 remaining policy');
+  assert.equal(got[0].json.content + got[1].json.content, text);
+  for (const [index, result] of got.entries()) {
+    assert.equal(result.json.objectId, hit.objectId);
+    assert.equal(result.json.stateRoot, hit.stateRoot);
+    assert.deepEqual(result.pairedItem, { item: index });
+  }
+  const [badBoundary] = await execute(
+    {
+      ...loaded.parameters,
+      operation: 'get',
+      start: hit.end + 1,
+      end: '',
+    },
+    [{ json: {} }],
+    { continueOnFail: true }
+  );
+  assert.match(badBoundary[0].json.error, /^IMAGE_INVALID:/u);
+  assert.equal(Object.hasOwn(badBoundary[0].json, 'content'), false);
+});
+
+test('get omits blank offsets but rejects malformed and invalid byte intervals', async () => {
+  const loaded = await fixture({ operation: 'get' });
+  const [whole] = await execute(
+    { ...loaded.parameters, start: '', end: null },
+    [{ json: {} }]
+  );
+  assert.equal(
+    whole[0].json.content,
+    'Annual enterprise refunds are available within 30 days.'
+  );
+  const pairs = [
+    [-1, ''],
+    ['1.5', ''],
+    [true, ''],
+    ['1e1', ''],
+    [Number.MAX_SAFE_INTEGER + 1, ''],
+    [0, 0],
+    [8, 7],
+    [0, 100000],
+  ];
+  const [errors] = await execute(
+    {
+      ...loaded.parameters,
+      start: (item) => item.json.start,
+      end: (item) => item.json.end,
+    },
+    pairs.map(([start, end]) => ({ json: { start, end } })),
+    { continueOnFail: true }
+  );
+  for (const [index, result] of errors.entries()) {
+    assert.match(
+      result.json.error,
+      /^QUERY_INVALID:/u,
+      JSON.stringify(pairs[index])
+    );
+    assert.equal(Object.hasOwn(result.json, 'content'), false);
+    assert.deepEqual(result.pairedItem, { item: index });
+  }
+});
+
+test('get byte ranges still require authorization on the pinned image', async () => {
+  const loaded = await fixture({
+    operation: 'get',
+    start: 0,
+    end: 6,
+    policy: {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'n8n:reader',
+          kind: 'chunk',
+        },
+      ],
+    },
+  });
+  await assert.rejects(
+    () => execute(loaded.parameters, [{ json: {} }]),
+    /ACCESS_DENIED/
+  );
 });
 
 test('a bad pin fails before any hit', async () => {

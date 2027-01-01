@@ -53,7 +53,14 @@ Agent ID parameter, and the mount's agent list is that same id.
 Search takes a query and an optional limit. The query description is the
 shared Knolo search description from `@knolo/tools`. An empty limit, or `0`,
 is omitted. It is not sent as `null`. Get takes an object id and an optional
-image id. The configured state root is sent with that request. Verify takes
+image id. The configured state root is sent with that request. Optional
+Start Byte (inclusive) and End Byte (exclusive) fields select a UTF-8 byte
+range. Leave Start Byte empty to begin at 0 and End Byte empty to request
+the rest of the object, subject to the service excerpt limit. Feed a search
+hit's `start` and `end` into these fields using item expressions to read
+its exact excerpt; use the returned `end` as Start Byte for a continuation.
+Offsets are byte positions, not JavaScript character indexes. Invalid or
+empty ranges fail instead of returning a different excerpt. Verify takes
 an optional image id. An empty image id uses the Mount ID.
 
 A successful search returns hits, the receipt id (`qr_` plus 24 hex
