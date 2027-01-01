@@ -20,6 +20,24 @@ function cells(line) {
   return !value.trim() && row.length >= 2 ? row : null;
 }
 
+function columns(space, column = 0) {
+  for (const ch of space) column += ch === '\t' ? 4 - (column % 4) : 1;
+  return column;
+}
+
+function openingFence(line) {
+  const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?=[ \t])/.exec(line);
+  const start = list?.[0].length ?? 0;
+  const open = /^([ \t]*)(`{3,}|~{3,})/.exec(line.slice(start));
+  if (!open) return null;
+  const indent = columns(open[1], start);
+  if (indent - start > (list ? 4 : 3)) return null;
+  // A backtick in the info string can make this an inline code span.
+  if (open[2][0] === '`' && line.includes('`', start + open[0].length))
+    return null;
+  return { marker: open[2], indent: list ? indent : 0 };
+}
+
 const scanLimit = 256 * 1024;
 const lineLimit = 512;
 const rowLimit = 3;
@@ -35,21 +53,17 @@ export function tableRows(text, target) {
   let previous = null;
   for (const [i, line] of lines.entries()) {
     if (fence) {
-      const close = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (
-        close &&
-        close[1].length <= fence.indent + 3 &&
-        close[2].startsWith(fence.marker)
-      )
-        fence = null;
-      continue;
+      const space = /^[ \t]*/.exec(line)[0];
+      const indent = columns(space);
+      if (indent >= fence.indent || space.length === line.length) {
+        const close = /^(`{3,}|~{3,})[ \t]*$/.exec(line.slice(space.length));
+        if (indent <= fence.indent + 3 && close?.[1].startsWith(fence.marker))
+          fence = null;
+        continue;
+      }
+      // A dedent ends a list item, including any unclosed fence in it.
     }
-
-    // A list marker counts toward the indentation of the closing fence.
-    const prefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(line);
-    const indent = prefix?.[0].length ?? 0;
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line.slice(indent));
-    if (open) fence = { marker: open[1], indent };
+    fence = openingFence(line);
 
     if (line.length > lineLimit && /^ {0,3}\|/.test(line)) {
       truncated = true;

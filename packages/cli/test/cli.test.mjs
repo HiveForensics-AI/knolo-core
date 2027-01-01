@@ -3054,6 +3054,20 @@ test('table rows skip fenced examples and ambiguous columns', () => {
     );
     assert.equal(result.truncated, false);
   }
+
+  const real = header + '\n| Elm | 15:34 |';
+  for (const lead of [
+    '```sample```',
+    '```md\n\t```\n' + example + '\n```',
+    '~~~`code`\n' + example + '\n~~~',
+    '- ```md\n  ' + example.replaceAll('\n', '\n  '),
+  ]) {
+    const result = tableRows(lead + '\n\n' + real, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+  }
 });
 
 test('table rows flag a fourth match and never show a cut-off row', () => {
