@@ -2523,6 +2523,75 @@ test('init merge retains implicit roots under a config-relative grokHome', async
   assert.match(await indexedText(after.output), /PROJECT_SKILL/);
 });
 
+for (const [label, roots, addGuides] of [
+  ['no roots', [], false],
+  ['a retained root', ['./public-notes'], false],
+  ['retained and new roots', ['./public-notes'], true],
+]) {
+  test(`init merge reports files with ${label}`, async (t) => {
+    const home = await tempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const configPath = path.join(home, 'box.json');
+    const notes = path.join(home, 'public-notes');
+    await mkdir(notes);
+    await writeFile(path.join(notes, 'hours.md'), 'PUBLIC_MUSEUM_HOURS');
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        grokHome: home,
+        output: path.join(home, 'out'),
+        scopes: { files: { roots } },
+      })
+    );
+    const args = [
+      binPath,
+      'init',
+      '--config',
+      configPath,
+      '--tolerant',
+      '--merge',
+    ];
+    const expectedRoots = [...roots];
+    if (addGuides) {
+      const guides = path.join(home, 'guides');
+      await mkdir(guides);
+      await writeFile(path.join(guides, 'map.md'), 'PUBLIC_MUSEUM_MAP');
+      args.push('--files', guides);
+      expectedRoots.push(await realpath(guides));
+    }
+    const result = spawnSync(process.execPath, args, {
+      env: { HOME: home, USERPROFILE: home, GROK_HOME: home },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const files = JSON.parse(result.stdout).scopes.files;
+    assert.deepEqual(files.roots, expectedRoots);
+    const config = await loadBoxConfig(configPath, {}, home);
+    const pins = await buildBox(config);
+    const report = result.stderr
+      .split(/\r?\n/u)
+      .find((line) => line.startsWith('files:'));
+    if (!expectedRoots.length) {
+      assert.equal(pins.scopes.files, undefined);
+      assert.equal(report, 'files: opt-in, left empty.');
+      return;
+    }
+
+    const out = path.join(home, 'export');
+    const exported = await box.exportBox({
+      config,
+      out,
+      license: 'MIT',
+      scopes: [],
+    });
+    assert.equal(exported.ok, true);
+    const text = await indexedText(out);
+    assert.match(text, /PUBLIC_MUSEUM_HOURS/);
+    if (addGuides) assert.match(text, /PUBLIC_MUSEUM_MAP/);
+    assert.equal(report, `files: ${expectedRoots.join(', ')}`);
+  });
+}
+
 test('init merge compares a relative root with its discovered real path', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -2533,7 +2602,7 @@ test('init merge compares a relative root with its discovered real path', async 
     configPath,
     JSON.stringify({ scopes: { files: { roots: ['./notes'] } } })
   );
-  await initBox({
+  const merged = await initBox({
     configPath,
     roots: [],
     files,
@@ -2544,6 +2613,10 @@ test('init merge compares a relative root with its discovered real path', async 
   });
   const stored = JSON.parse(await readFile(configPath, 'utf8'));
   assert.deepEqual(stored.scopes.files.roots, ['./notes']);
+  assert.deepEqual(
+    merged.reports.filter((line) => line.startsWith('files:')),
+    ['files: ./notes']
+  );
   const loaded = await loadBoxConfig(configPath, {}, home);
   assert.deepEqual(loaded.scopes.files.roots, [files]);
 });

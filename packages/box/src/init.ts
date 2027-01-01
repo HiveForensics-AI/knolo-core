@@ -113,7 +113,9 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     scanRoots,
     request.transcripts
   );
-  const files = await resolveFiles(request.files);
+  const { files } = request;
+  const fileRoots =
+    files === undefined ? [] : [await resolveOne('files', files)];
   const agentId =
     request.agentId !== undefined ? checkedAgentId(request.agentId) : undefined;
   const skillRoots = [...workflows.roots, ...managed.roots];
@@ -135,7 +137,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     ...(agentId !== undefined ? { agentId } : {}),
     ...(request.autoRebuild === true ? { autoRebuild: true } : {}),
     scopes: {
-      files: { roots: files.roots },
+      files: { roots: fileRoots },
       skills: { roots: [...new Set(skillRoots)] },
       memory: { roots: memory.roots },
       transcripts: { roots: transcripts.roots },
@@ -152,7 +154,14 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   await writeFile(request.configPath, `${JSON.stringify(stored, null, 2)}\n`, {
     mode: 0o600,
   });
-  const reports = [memory.report, transcripts.report, files.report];
+  const scopes = scopesField(stored, config.scopes);
+  const reports = [
+    memory.report,
+    transcripts.report,
+    scopes.files.roots.length > 0
+      ? `files: ${scopes.files.roots.join(', ')}`
+      : 'files: opt-in, left empty.',
+  ];
   if (request.tolerant === true) {
     for (const report of [workflows.report, managed.report]) {
       if (report) reports.push(report);
@@ -162,7 +171,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     output: stringField(stored, 'output', config.output),
     grokHome: stringField(stored, 'grokHome', config.grokHome),
     agents: agentsField(stored, config.agents),
-    scopes: scopesField(stored, config.scopes),
+    scopes,
     ...(stringField(stored, 'agentId', '')
       ? { agentId: stringField(stored, 'agentId', '') }
       : {}),
@@ -442,16 +451,6 @@ async function resolveOptional(
     roots: [],
     report: `${label}: found more than one directory, left empty. Found ${unique.join(', ')}.`,
   };
-}
-
-async function resolveFiles(
-  override: string | undefined
-): Promise<{ roots: string[]; report: string }> {
-  if (override === undefined) {
-    return { roots: [], report: 'files: opt-in, left empty.' };
-  }
-  const found = await resolveOne('files', override);
-  return { roots: [found], report: `files: ${found}` };
 }
 
 async function resolveOne(label: string, override: string): Promise<string> {
