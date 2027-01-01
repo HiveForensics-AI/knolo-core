@@ -262,10 +262,14 @@ were met. It does not mean a claim is proven.
 parsed by the KAR plan parser. Domain Pack template names are not accepted.
 
 `knolo_kar_verify` takes the same mount, proposition, and plan, plus exactly
-one of `result` or `dossier`. `knolo_cortex_verify` takes `mountId`, an
-`answer` trace, and an optional `question`. It uses the pinned graph when the
-trace references KAR or its image identity has a `knowledgeRoot`. A Cortex
-session with a bound graph records that root even when no KAR evaluation ran.
+one non-null object: `result` or `dossier`. Omit the unused argument or set
+it to `null`. The `oneOf` rule in the `tools/list` input schema lets clients
+reject requests with both objects or neither before calling the tool.
+
+`knolo_cortex_verify` takes `mountId`, an `answer` trace, and an optional
+`question`. It uses the pinned graph when the trace references KAR or its
+image identity has a `knowledgeRoot`. A Cortex session with a bound graph
+records that root even when no KAR evaluation ran.
 These tools do not call a model and do not run `askCortex`.
 
 `kite` is an empty object. It does not pin a file. `knolo_kite_evaluate`
