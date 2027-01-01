@@ -9,11 +9,37 @@ import {
   validateReflexBenchmarkSplitPlanV1,
 } from '../packages/reflex/dist/index.js';
 
+const MAX_REPORT_BYTES = 32 * 1024 * 1024;
 const reportPath = process.argv[2];
-if (!reportPath) throw new Error('Usage: node scripts/check-reflex-benchmark.mjs <report.json>');
+if (!reportPath || reportPath.includes('\0'))
+  throw new Error(
+    'Usage: node scripts/check-reflex-benchmark.mjs <report.json>'
+  );
+const reportStat = await fs.stat(reportPath);
+if (!reportStat.isFile())
+  throw new Error(`Benchmark report path is not a regular file: ${reportPath}`);
+if (reportStat.size > MAX_REPORT_BYTES)
+  throw new Error(`Benchmark report exceeds 32 MiB limit: ${reportPath}`);
 const report = JSON.parse(await fs.readFile(reportPath, 'utf8'));
-if (report.schema !== 'knolo.reflex.benchmark/v2')
+if (
+  !report ||
+  typeof report !== 'object' ||
+  Array.isArray(report) ||
+  report.schema !== 'knolo.reflex.benchmark/v2'
+)
   throw new Error('Unsupported Reflex benchmark report schema.');
+if (
+  !report.benchmark ||
+  typeof report.benchmark !== 'object' ||
+  Array.isArray(report.benchmark) ||
+  !report.pack ||
+  typeof report.pack !== 'object' ||
+  Array.isArray(report.pack) ||
+  !report.mrs ||
+  typeof report.mrs !== 'object' ||
+  Array.isArray(report.mrs)
+)
+  throw new Error('Benchmark report is missing required benchmark, pack, or mrs sections.');
 validateReflexBenchmarkSplitPlanV1(report.benchmark.splitPlan);
 if (
   report.benchmark.taskDigest !== report.benchmark.splitPlan.taskDigest ||
@@ -63,9 +89,10 @@ const plan = {
   selectionPolicyDigests: report.selectionPolicyDigests,
   frontierDigest: report.mrs.frontierDigest,
 };
-if ('generationOptions' in report.benchmark)
+if (Object.hasOwn(report.benchmark, 'generationOptions'))
   plan.generationOptions = report.benchmark.generationOptions;
-if ('thinking' in report.benchmark) plan.thinking = report.benchmark.thinking;
+if (Object.hasOwn(report.benchmark, 'thinking'))
+  plan.thinking = report.benchmark.thinking;
 const expectedPlanDigest = digestDomain(
   'reflex-benchmark-plan',
   canonicalCbor(plan)
