@@ -512,6 +512,246 @@ test('expand returns one verified range', async () => {
   assert.equal(expanded.receipt.packDigest, queried.packDigest);
 });
 
+test('line anchors expand the innermost pinned chunk with its original receipt', async () => {
+  const root = await mkdirTemp();
+  const file = 'two words/读.ts';
+  await mkdir(path.join(root, 'two words'));
+  const lines = [
+    '// outside a declaration',
+    'export class Parser {',
+    '  read() {',
+    "    return '雪';",
+    '  }',
+    '}',
+  ];
+  const source = path.join(root, file);
+  await writeFile(source, lines.join('\r\n'));
+  await writeFile(path.join(root, '读.ts'), lines.join('\n'));
+  const pin = await code.buildCodeImage(root);
+  await writeFile(source, 'throw new Error("changed since build");');
+  const expand = (chunkId, range) =>
+    code.codeImageExpand({ root, chunkId, ...range });
+  const id = 'chunk/two words/读.ts#L3-L5/method/read';
+  const direct = await expand(id);
+  assert.equal(direct.ok, true);
+  assert.equal(direct.receipt.id, id);
+  assert.equal(direct.receipt.packDigest, pin.packDigest);
+  assert.match(direct.chunks[0].text, /return '雪'/);
+  for (const line of [3, 4, 5]) {
+    assert.deepEqual(await expand(file + '#L' + line), direct);
+  }
+  const outer = await expand(file + '#L2');
+  assert.equal(outer.receipt.id, 'chunk/two words/读.ts#L2-L6/class/Parser');
+  // A review can include the method or span its enclosing class.
+  assert.deepEqual(await expand(file + '#L3-L5'), direct);
+  assert.deepEqual(await expand(file + '#L4-L4'), direct);
+  assert.deepEqual(await expand(file + '#L2-L4'), outer);
+  assert.deepEqual(await expand(file + '#L4-L6'), outer);
+  const offset = bytes(direct.chunks[0].text.split('雪')[0]);
+  const range = { start: offset, end: offset + 3 };
+  const sliced = await expand(file + '#L4', range);
+  assert.equal(sliced.chunks[0].text, '雪');
+  assert.deepEqual(sliced, await expand(id, range));
+  assert.deepEqual(sliced, await expand(file + '#L3-L5', range));
+  const split = await expand(file + '#L4', { end: offset + 1 });
+  assert.equal(split.error, 'CODE_RANGE');
+
+  // Empty ranges still need a boundary, even though no bytes are decoded.
+  for (const ref of [id, file + '#L4']) {
+    for (const start of [offset, offset + 3, bytes(direct.chunks[0].text)]) {
+      const empty = await expand(ref, { start, end: start });
+      assert.equal(empty.chunks[0].text, '');
+      assert.deepEqual(empty.receipt, direct.receipt);
+    }
+    for (const start of [offset + 1, offset + 2]) {
+      const invalid = await expand(ref, { start, end: start });
+      assert.equal(invalid.error, 'CODE_RANGE');
+      assert.equal(invalid.chunks, undefined);
+    }
+  }
+
+  // JSON cache keys collapse -0 into 0 and non-finite numbers into null.
+  assert.equal((await expand(id, { start: 0 })).ok, true);
+  assert.equal((await expand(id, { end: 0 })).ok, true);
+  for (const ref of [id, file + '#L4']) {
+    for (const range of [
+      { start: -0 },
+      { end: -0 },
+      { start: NaN },
+      { end: Infinity },
+      { start: -Infinity },
+      { end: null },
+    ]) {
+      const invalid = await expand(ref, range);
+      assert.equal(invalid.error, 'CODE_RANGE');
+      assert.equal(invalid.chunks, undefined);
+    }
+    assert.deepEqual(await expand(ref), direct);
+  }
+
+  // An anchor must still go through the pin check.
+  const image = path.join(root, '.knolo/workspace.knolo');
+  const raw = await readFile(image);
+  raw[20] ^= 1;
+  await writeFile(image, raw);
+  const stale = await expand(file + '#L4');
+  assert.equal(stale.error, 'CODE_PIN_MISMATCH');
+  assert.equal(stale.chunks, undefined);
+  assert.equal((await expand(file + '#L3-L5')).error, 'CODE_PIN_MISMATCH');
+});
+
+test('line anchors do not guess a file, a structure or a same-line sibling', async () => {
+  const root = await mkdirTemp();
+  await writeFile(
+    path.join(root, 'api.ts'),
+    [
+      '// header',
+      'export const left = 1, right = 2;',
+      '',
+      'function a() {',
+      '  return 1;',
+      '} function b() {',
+      '  return 2; }',
+      'function short() {} function long() {',
+      '  return 3;',
+      '} function last() {}',
+      'export const first = 1, second = [',
+      '  2, 3,',
+      '];',
+      'class Container {',
+      '  single() {}',
+      '}',
+    ].join('\n')
+  );
+  await code.buildCodeImage(root);
+  const expand = (chunkId) => code.codeImageExpand({ root, chunkId });
+  for (const ref of [
+    'api.ts#L1',
+    'api.ts#L3',
+    'api.ts#L0',
+    'api.ts#L1.5',
+    'api.ts#L7-L4',
+    'api.ts#L4-L0',
+    'api.ts#L4-L9007199254740992',
+    'api.ts#L4-L7',
+    'api.ts#L9007199254740992',
+    'missing/api.ts#L2',
+    'API.ts#L2',
+  ]) {
+    const result = await expand(ref);
+    assert.equal(result.error, 'CODE_NOT_FOUND', ref);
+    assert.equal(result.chunks, undefined);
+  }
+  for (const line of [2, 6, 8, 10, 11]) {
+    const ref = 'api.ts#L' + line;
+    const ambiguous = await expand(ref);
+    assert.equal(ambiguous.error, 'CODE_QUERY', ref);
+    assert.match(ambiguous.message, /chunk id/);
+    assert.equal(ambiguous.chunks, undefined);
+  }
+  assert.equal((await expand('api.ts#L9')).chunks[0].name, 'long');
+  assert.equal((await expand('api.ts#L4-L6')).chunks[0].name, 'a');
+  assert.equal((await expand('api.ts#L6-L7')).chunks[0].name, 'b');
+  assert.equal((await expand('api.ts#L15')).chunks[0].name, 'single');
+  assert.equal((await expand('chunk/api.ts#L8-L8/function/short')).ok, true);
+  assert.equal((await expand('structure/api.ts')).ok, true);
+  assert.equal((await expand('chunk/api.ts#L2-L2/export/left')).ok, true);
+});
+
+test('line anchors keep same-line siblings ambiguous on long paths', async () => {
+  const root = await mkdirTemp();
+  // Both bindings map to "read". A 200-character slice used to drop the
+  // separator in the second id and made the two files share that id.
+  const prefix = 'a'.repeat(192);
+  const paths = [prefix + '1.ts', prefix + '2.ts'];
+  for (const [i, file] of paths.entries()) {
+    await writeFile(
+      path.join(root, file),
+      `export const read = 0, _read = ${i + 1};`
+    );
+  }
+  await code.buildCodeImage(root);
+  const expand = (chunkId) => code.codeImageExpand({ root, chunkId });
+  for (const [i, file] of paths.entries()) {
+    for (const ref of [file + '#L1', file + '#L1-L1']) {
+      const result = await expand(ref);
+      assert.equal(result.error, 'CODE_QUERY');
+      assert.equal(result.chunks, undefined);
+    }
+    const id = `chunk/${file}#L1-L1/export/read-2`;
+    const second = await expand(id);
+    assert.equal(second.receipt.id, id);
+    assert.equal(second.chunks[0].path, file);
+    assert.equal(second.chunks[0].text, `_read = ${i + 1}`);
+  }
+});
+
+test('line anchors recognize shortened ids in older pinned images', async () => {
+  const { buildPack, mountPackFromBuffer, packDigest } =
+    await import('@knolo/core');
+  const root = await mkdirTemp();
+  const prefix = 'a'.repeat(192);
+  const file = prefix + '1.ts';
+  const shortId = 'chunk/' + prefix + '-2';
+  // Two files once produced the same shortened id. The pin still stores
+  // the full file path for each block.
+  const docs = [
+    [file, `chunk/${file}#L1-L1/export/read`, 'read = 0'],
+    [file, shortId, '_read = 1'],
+    [prefix + '2.ts', shortId, '_read = 2'],
+  ].map(([id, key, text]) => ({
+    id,
+    text,
+    namespace: 'export',
+    heading: `[${key}] export read L1-L1`,
+  }));
+  const image = await buildPack(docs, { format: 4, graph: { enabled: false } });
+  const pin = {
+    version: 1,
+    fileSha256: code.sha256(image),
+    packDigest: packDigest(mountPackFromBuffer(Uint8Array.from(image).buffer)),
+    docs: docs.length,
+    chunkers: [code.typescriptChunkerId()],
+  };
+  const dir = path.join(root, '.knolo');
+  await mkdir(dir);
+  await writeFile(path.join(dir, code.PACK_NAME), image);
+  await writeFile(path.join(dir, code.PIN_NAME), JSON.stringify(pin));
+  const line = await code.codeImageExpand({ root, chunkId: file + '#L1' });
+  assert.equal(line.error, 'CODE_QUERY');
+  const exact = await code.codeImageExpand({ root, chunkId: shortId });
+  assert.equal(exact.error, 'CODE_QUERY');
+  assert.match(exact.message, /rebuild/i);
+  assert.equal(exact.chunks, undefined);
+});
+
+test('line anchors work with the CLI and on existing Python images', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'mod.py'), 'def answer():\n    return 42\n');
+  await writeFile(
+    path.join(dir, 'box.py'),
+    'class Box:\n    def read(self): return 42\n'
+  );
+  await code.buildCodeImage(dir);
+  const method = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'box.py#L2',
+  });
+  assert.equal(method.receipt.id, 'chunk/box.py#L2-L2/method/read');
+  for (const ref of ['mod.py#L2', 'mod.py#L1-L2']) {
+    const child = spawnSync(
+      process.execPath,
+      [cliPath, 'expand', '--root', dir, ref],
+      { encoding: 'utf8' }
+    );
+    assert.equal(child.status, 0, child.stdout || child.stderr);
+    assert.equal(
+      JSON.parse(child.stdout).receipt.id,
+      'chunk/mod.py#L1-L2/function/answer'
+    );
+  }
+});
+
 test('mcp lists the code tools and answers one query', async () => {
   const [{ Client }, { InMemoryTransport }] = await Promise.all([
     import('@modelcontextprotocol/client'),
@@ -546,6 +786,15 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
+  const hit = body.chunks.find((chunk) => chunk.name === 'addRouteHandler');
+  for (const chunkId of ['routes.ts#L12', 'routes.ts#L12-L14']) {
+    const expanded = await client.callTool({
+      name: 'code_image_expand',
+      arguments: { root: dir, chunkId },
+    });
+    assert.equal(expanded.isError, undefined);
+    assert.equal(JSON.parse(expanded.content[0].text).receipt.id, hit.id);
+  }
   await client.close();
 });
 

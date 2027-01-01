@@ -214,7 +214,7 @@ export async function codeImageStructure(
     }
     const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
-      receipt: blockReceipt(loaded.pack, selected),
+      receipt: blockReceipt(loaded.pack, selected.id),
     });
     cache.set(key, JSON.stringify(result));
     return result;
@@ -237,15 +237,30 @@ export async function codeImageExpand(
       );
     }
     const loaded = await loadCodeImage(resolveRoot(input.root));
+    // Validate before serializing a cache key. JSON maps -0 to 0 and
+    // non-finite numbers to null, which also represents an omitted offset.
+    for (const offset of [input.start, input.end]) {
+      if (
+        offset !== undefined &&
+        (!Number.isSafeInteger(offset) || Object.is(offset, -0))
+      ) {
+        throw new CodeImageError(
+          'CODE_RANGE',
+          'The range must be integer byte offsets.'
+        );
+      }
+    }
+    const located = chunkAtAnchor(loaded.pack, input.chunkId);
+    // All lines in one chunk share the exact id's cache entry.
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
-      chunkId: input.chunkId,
+      chunkId: located?.id ?? input.chunkId,
       start: input.start ?? null,
       end: input.end ?? null,
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const found = findChunk(loaded.pack, input.chunkId);
-    const receipt = blockReceipt(loaded.pack, found);
+    const receipt = blockReceipt(loaded.pack, located?.id ?? input.chunkId);
+    const found = located ?? chunkFromBlock(loaded.pack, receipt.blockId);
     verifyBlockReceipt(loaded.pack, receipt, found.text);
     let text = found.text;
     let byteStart: number | undefined;
@@ -344,12 +359,53 @@ function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
   return chunks;
 }
 
-function findChunk(pack: Pack, id: string): CodeToolChunk {
-  for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
+// Scanned paths cannot contain '#'. An anchor therefore cannot be a block
+// id, which either has no '#' or carries a full range, kind and name.
+function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
+  const anchor = /^([^#]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/u.exec(id);
+  if (!anchor) return undefined;
+  const line = Number(anchor[2]);
+  const last = Number(anchor[3] ?? anchor[2]);
+  if (!Number.isSafeInteger(line) || !Number.isSafeInteger(last) || last < line)
+    return undefined;
+  const file = anchor[1];
+  const matches: CodeToolChunk[] = [];
+  let start = 1;
+  let end = Infinity;
+  for (let blockId = 0; blockId < pack.blocks.length; blockId++) {
+    // Older images can have a shortened duplicate id. The pinned document
+    // still identifies the file even if the id lost its '#' separator.
+    const source = pack.docIds?.[blockId];
+    if (source !== undefined && source !== file) continue;
     const chunk = chunkFromBlock(pack, blockId);
-    if (chunk.id === id) return chunk;
+    if (chunk.kind === 'structure' || chunk.path !== file) continue;
+    if (line < chunk.start || last > chunk.end) continue;
+    matches.push(chunk);
+    start = Math.max(start, chunk.start);
+    end = Math.min(end, chunk.end);
   }
-  throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
+  if (!matches.length)
+    throw new CodeImageError(
+      'CODE_NOT_FOUND',
+      'No code chunk covers the requested lines.'
+    );
+
+  // The innermost declaration has to be inside every other match.
+  // A shortest span alone can select the wrong sibling on a shared line.
+  const inner = matches.filter((c) => c.start === start && c.end === end);
+  // A one-line JS/TS declaration can also sit beside a longer sibling on
+  // its first or last line. The image has no columns to tell them apart.
+  // Python def/class headers start on their own lines.
+  const sharedEdge =
+    start === end &&
+    !file.endsWith('.py') &&
+    matches.some((c) => c !== inner[0] && (c.start === line || c.end === line));
+  if (inner.length !== 1 || sharedEdge)
+    throw new CodeImageError(
+      'CODE_QUERY',
+      'Multiple chunks cover the requested lines. Expand an exact chunk id instead.'
+    );
+  return inner[0];
 }
 
 function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
@@ -361,7 +417,11 @@ function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
       'A code image block is missing its heading.'
     );
   }
-  return { ...parsed, text: pack.blocks[blockId] ?? '' };
+  return {
+    ...parsed,
+    path: pack.docIds?.[blockId] ?? parsed.path,
+    text: pack.blocks[blockId] ?? '',
+  };
 }
 
 function parseHeading(
@@ -387,15 +447,15 @@ function parseHeading(
   };
 }
 
-function blockReceipt(pack: Pack, chunk: CodeToolChunk): BlockReceipt {
-  const blockId = blockIdOf(pack, chunk.id);
+function blockReceipt(pack: Pack, id: string): BlockReceipt {
+  const blockId = blockIdOf(pack, id);
   const docId = pack.docIds?.[blockId] ?? '';
   return {
     version: 'code-image-block-v1',
     packDigest: packDigest(pack),
     blockId,
     sourceDigest: sourceDigest(docId, pack.blocks[blockId] ?? ''),
-    id: chunk.id,
+    id,
   };
 }
 
@@ -415,10 +475,20 @@ function verifyBlockReceipt(
 }
 
 function blockIdOf(pack: Pack, id: string): number {
+  const prefix = `[${id}] `;
   const headings = pack.headings ?? [];
+  let found = -1;
   for (let index = 0; index < headings.length; index += 1) {
-    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
+    if (!headings[index]?.startsWith(prefix)) continue;
+    if (found !== -1) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'Multiple chunks share this id. Rebuild the code image and query again.'
+      );
+    }
+    found = index;
   }
+  if (found !== -1) return found;
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 
@@ -427,32 +497,21 @@ function sourceDigest(docId: string, text: string): string {
 }
 
 function sliceUtf8(text: string, start: number, end: number): string {
-  if (
-    typeof start !== 'number' ||
-    typeof end !== 'number' ||
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    Object.is(start, -0) ||
-    Object.is(end, -0)
-  ) {
-    throw new CodeImageError(
-      'CODE_RANGE',
-      'The range must be integer byte offsets.'
-    );
-  }
   const bytes = Buffer.from(text, 'utf8');
   if (start < 0 || end < start || end > bytes.length) {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
   }
-  const sliced = bytes.subarray(start, end);
-  const decoded = sliced.toString('utf8');
-  if (!sliced.equals(Buffer.from(decoded, 'utf8'))) {
+  // Buffer.from produced valid UTF-8. Even an empty range must not start
+  // or end on a continuation byte (10xxxxxx).
+  const splitsCharacter = (offset: number) =>
+    offset < bytes.length && (bytes[offset] & 0xc0) === 0x80;
+  if (splitsCharacter(start) || splitsCharacter(end)) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range splits a UTF-8 code unit.'
     );
   }
-  return decoded;
+  return bytes.toString('utf8', start, end);
 }
 
 function containsSymbol(text: string, symbol: string): boolean {

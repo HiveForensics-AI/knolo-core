@@ -18,7 +18,7 @@ Commands:
   status [--root dir]
   query [--root dir] [--top-k 5] [--path file] [--type kind] <text>
   structure [--root dir] <path-or-symbol>
-  expand [--root dir] [--start n] [--end n] <chunk-id>
+  expand [--root dir] [--start n] [--end n] <chunk-id|path#Lline[-Lline]>
   mcp
 
 The mcp command speaks JSON-RPC on stdout. Other commands print one JSON object.`;

@@ -46,8 +46,30 @@ Add this to the workspace `.gitignore`:
 npx knolo-code build --root .
 npx knolo-code structure --root . routes.ts
 npx knolo-code query --root . --top-k 5 addRouteHandler
-npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
+npx knolo-code expand --root . 'routes.ts#L12'
+npx knolo-code expand --root . 'routes.ts#L12-L14'
 ```
+
+Pass a review location such as `routes.ts#L12` or `routes.ts#L12-L14` as
+`chunkId` to `code_image_expand`. Use the exact image path and one-based
+line numbers. A range includes both the first and the last line.
+Use forward slashes. This reads the pinned image even if the file has changed.
+Rebuild first if the line refers to a newer revision.
+
+The tool returns the unique innermost declaration covering every requested
+line, including its usual id and block receipt. Byte offsets still start at
+the beginning of the chunk. The optional byte range includes `start` and
+excludes `end`. Both offsets must be nonnegative integers on UTF-8 boundaries.
+
+If no declaration covers the entire selection, the tool returns `CODE_NOT_FOUND`.
+If two declarations share a line and neither is strictly inside the other, use the
+exact chunk id from a query to resolve `CODE_QUERY`. The same applies when a
+single-line JavaScript or TypeScript declaration shares a boundary line with
+another declaration. The image records lines and omits column positions.
+
+Older images can contain duplicate IDs if long paths were shortened.
+If an exact ID is ambiguous, rebuild the image and query again to get
+distinct IDs with the complete paths.
 
 ## Function-calling sketch
 
@@ -63,7 +85,7 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 }
 ```
 
-Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
+Use `code_image_structure` to explore a file. Expand a chunk by id or by a pinned line when you need the full declaration.
 
 ## Fixture savings
 
