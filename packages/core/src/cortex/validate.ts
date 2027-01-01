@@ -156,6 +156,10 @@ function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
   if (typeof policy.requireCitations !== 'boolean' || typeof policy.allowSemanticRerank !== 'boolean' || typeof policy.allowAbstain !== 'boolean') {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy booleans are invalid.', 'policy');
   }
+  const allowPartialMatch = ownField(policy, 'allowPartialMatch');
+  if (allowPartialMatch !== undefined && allowPartialMatch !== true) {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy allowPartialMatch must be true or absent.', 'policy.allowPartialMatch');
+  }
   return {
     maxRounds: policy.maxRounds,
     maxCandidatesPerRound: policy.maxCandidatesPerRound,
@@ -163,6 +167,7 @@ function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
     requireCitations: policy.requireCitations,
     allowSemanticRerank: policy.allowSemanticRerank,
     allowAbstain: policy.allowAbstain,
+    ...(allowPartialMatch ? { allowPartialMatch } : {}),
   };
 }
 

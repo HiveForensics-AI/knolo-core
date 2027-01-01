@@ -25,6 +25,12 @@ export type CortexPolicyV1 = {
   requireCitations: boolean;
   allowSemanticRerank: boolean;
   allowAbstain: boolean;
+  /**
+   * V5 images: a chunk with only some of the words of the question is a
+   * candidate, best match first. The words must be whole words, unless no
+   * chunk has any of them. Recorded only when it is true.
+   */
+  allowPartialMatch?: boolean;
 };
 
 export type CortexImageIdentity = {
