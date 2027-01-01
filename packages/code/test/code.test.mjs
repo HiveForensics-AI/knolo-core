@@ -481,6 +481,44 @@ test('a test title retrieves just its callback and replays the original lines', 
   assert.doesNotMatch(outline.chunks[0].text, /retryRequest|check\(/);
 });
 
+test('each tables yield one expandable registration and stay out of the outline', async () => {
+  const dir = await mkdirTemp();
+  const file = 'prices.test.ts';
+  const table = [
+    'it.each<[string, number]>([',
+    "  ['bronze', 5],",
+    "  ['silver', 10],",
+    "])('prices %s correctly', (name, cost) => {",
+    '  assertPrice(name, cost);',
+    '});',
+  ].join('\n');
+  const tagged =
+    "test.skip.each`tier | cost\ngold | 20`('quotes $tier', () => run());";
+  await writeFile(
+    path.join(dir, file),
+    [
+      table,
+      tagged,
+      "suite.each(rows)('not a case', () => run());",
+      "it.map(rows)('not a table', () => run());",
+      'test.each(rows)(dynamicName, () => run());',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const cases = chunks.filter((chunk) => chunk.kind === 'function');
+  assert.deepEqual(
+    cases.map(({ start, end, text }) => [start, end, text]),
+    [
+      [1, 6, table],
+      [7, 8, tagged],
+    ]
+  );
+  const outline = chunks.find((chunk) => chunk.kind === 'structure').text;
+  assert.match(outline, /prices %s correctly/);
+  assert.match(outline, /quotes \$tier/);
+  assert.doesNotMatch(outline, /bronze|silver|gold|assertPrice|run\(/);
+});
+
 test('only standalone named cases with inline callbacks in test files are indexed', async () => {
   const dir = await mkdirTemp();
   const source = [

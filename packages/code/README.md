@@ -70,9 +70,12 @@ for words from a failing test title with `--type function`. Each hit covers
 the registration and its inline callback, so you can expand just that case.
 The outline omits the callback body. The scanner recognizes standalone
 `test(...)` and `it(...)` calls, including `.only` and `.skip`, with a literal
-title and an optional options object before the callback. It never runs
-the tests or expands generated titles. Each case counts toward the existing
-per-file chunk limit.
+title and an optional options object before the callback. A parameterized
+case like `it.each(rows)('prices %s', item => check(item))` counts as one
+registration. The outline shows the literal title. Expand the chunk to see
+the original call, including any inline table and callback. The scanner
+never runs tests or substitutes row values into titles. The existing
+per-file chunk limit applies.
 
 ## Fixture savings
 

@@ -284,10 +284,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     } else if (isTestFile && ts.isExpressionStatement(node)) {
-      const title = testCaseTitle(node.expression);
-      if (title) {
-        chunks.push(nodeChunk(source, filePath, node, 'function', title));
-      }
+      const chunk = testCaseChunk(source, filePath, node);
+      if (chunk) chunks.push(chunk);
     }
     ts.forEachChild(node, (child) => visit(child, false));
   };
@@ -297,9 +295,26 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
 
 // Cite the registration as a whole so a query can match both the test's
 // name and its implementation. Never evaluate a title or expand a table.
-function testCaseTitle(call: ts.Expression): string | undefined {
+function testCaseChunk(
+  source: ts.SourceFile,
+  filePath: string,
+  node: ts.ExpressionStatement
+): CodeChunk | undefined {
+  const call = node.expression;
   if (!ts.isCallExpression(call)) return;
   let runner = call.expression;
+  let each: ts.Expression | undefined;
+  if (ts.isTaggedTemplateExpression(runner)) {
+    each = runner.tag;
+  } else if (ts.isCallExpression(runner) && runner.arguments.length === 1) {
+    each = runner.expression;
+  }
+  if (each) {
+    if (!ts.isPropertyAccessExpression(each) || each.name.text !== 'each') {
+      return;
+    }
+    runner = each.expression;
+  }
   if (ts.isPropertyAccessExpression(runner)) {
     if (runner.name.text !== 'only' && runner.name.text !== 'skip') return;
     runner = runner.expression;
@@ -310,16 +325,17 @@ function testCaseTitle(call: ts.Expression): string | undefined {
   const [title, second] = call.arguments;
   if (!title || !ts.isStringLiteralLike(title) || !title.text.trim()) return;
   // node:test also accepts an options object before the callback.
-  if (
-    call.arguments.length !== 2 &&
-    !(call.arguments.length === 3 && ts.isObjectLiteralExpression(second))
-  ) {
+  const hasOptions = !each && second && ts.isObjectLiteralExpression(second);
+  if (call.arguments.length !== (hasOptions ? 3 : 2)) return;
+  const callback = call.arguments[call.arguments.length - 1];
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) {
     return;
   }
-  const callback = call.arguments[call.arguments.length - 1];
-  if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
-    return title.text;
-  }
+  // The table may span hundreds of lines. Keep its rows in the source only.
+  const signature = each
+    ? `${each.getText(source)}(...)(${title.getText(source)})`
+    : undefined;
+  return nodeChunk(source, filePath, node, 'function', title.text, signature);
 }
 
 function isExpressionWrapper(
@@ -385,7 +401,8 @@ function nodeChunk(
   filePath: string,
   node: ts.Node,
   kind: CodeKind,
-  name: string
+  name: string,
+  signature = signatureOf(source, node)
 ): CodeChunk {
   const range = lineRange(source, node);
   const safeName = sanitizeName(name);
@@ -397,7 +414,7 @@ function nodeChunk(
     kind,
     name: safeName,
     text: node.getText(source).trim(),
-    signature: signatureOf(source, node),
+    signature,
   };
 }
 
