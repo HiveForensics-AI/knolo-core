@@ -1,0 +1,12 @@
+{
+  "name": "knolo-ax-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test smoke.test.mjs",
+    "demo": "node demo.mjs"
+  },
+  "dependencies": {
+    "@ax-llm/ax": "25.6.17"
+  }
+}
