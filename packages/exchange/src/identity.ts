@@ -79,16 +79,33 @@ export async function loadExchangeIdentity(
     throw new Error('V5 exchange identity config is malformed.');
   }
   const identityRecord = identity as Record<string, unknown>;
-  const principal = asString(ownField(identityRecord, 'principal'));
-  const keyId = asString(ownField(identityRecord, 'keyId'));
-  const keyringPath = asString(ownField(identityRecord, 'keyringPath'));
-  const privateKeyPath = asString(ownField(identityRecord, 'privateKeyPath'));
+  const principal = asString(
+    ownField(identityRecord, 'principal'),
+    'identity.principal'
+  );
+  const keyId = asString(ownField(identityRecord, 'keyId'), 'identity.keyId');
+  const keyringPath = asString(
+    ownField(identityRecord, 'keyringPath'),
+    'identity.keyringPath'
+  );
+  const privateKeyPath = asString(
+    ownField(identityRecord, 'privateKeyPath'),
+    'identity.privateKeyPath'
+  );
   const keyring = readKeyring(keyringPath);
   const match = keyring.keys.filter(
     (key) => key.principal === principal && key.keyId === keyId
   );
-  if (match.length !== 1)
-    throw new Error('V5 exchange identity key is missing from the keyring.');
+  if (match.length === 0) {
+    throw new Error(
+      `V5 exchange identity key is missing from the keyring. No key found for ${shownId(principal)}/${shownId(keyId)}.`
+    );
+  }
+  if (match.length > 1) {
+    throw new Error(
+      `V5 exchange identity key is missing from the keyring. Multiple keys found for ${shownId(principal)}/${shownId(keyId)}.`
+    );
+  }
   const pkcs8 = pemToDer(readFileSync(privateKeyPath, 'utf8'));
   const privateKey = await subtle.importKey(
     'pkcs8',
@@ -155,40 +172,56 @@ function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
   const rawRoot = ownField(record, 'keyringRoot');
   const keyringRoot = rawRoot === undefined ? undefined : asDigest(rawRoot);
   const seenKeys = new Set<string>();
-  const keys = rawKeys.map((entry) => {
+  const keys = rawKeys.map((entry, index) => {
+    const keyPath = `keys[${index}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
-      throw new Error('V5 exchange keyring key is malformed.');
+      throw new Error(
+        `V5 exchange keyring key is malformed. ${keyPath} must be an object.`
+      );
     const key = entry as Record<string, unknown>;
-    const principal = asString(ownField(key, 'principal'));
-    const keyId = asString(ownField(key, 'keyId'));
+    const principal = asString(
+      ownField(key, 'principal'),
+      `${keyPath}.principal`
+    );
+    const keyId = asString(ownField(key, 'keyId'), `${keyPath}.keyId`);
     const pair = `${principal}\0${keyId}`;
     if (seenKeys.has(pair)) {
       throw new Error(
-        `V5 exchange keyring has duplicate key for ${principal}/${keyId}.`
+        `V5 exchange keyring has duplicate key for ${shownId(principal)}/${shownId(keyId)}.`
       );
     }
     seenKeys.add(pair);
     const publicKey = decodeStrictBase64(
-      asString(ownField(key, 'publicKey')),
-      'V5 exchange keyring public key must be canonical base64.'
+      asString(ownField(key, 'publicKey'), `${keyPath}.publicKey`),
+      `V5 exchange keyring public key must be canonical base64. ${keyPath}.publicKey is invalid.`
     );
     if (publicKey.length !== 32)
-      throw new Error('V5 exchange keyring public key must be 32 bytes.');
+      throw new Error(
+        `V5 exchange keyring public key must be 32 bytes. ${keyPath}.publicKey decoded to ${publicKey.length} bytes.`
+      );
     const notBefore = asOptionalTimestamp(
       ownField(key, 'notBefore'),
-      'notBefore'
+      'notBefore',
+      `${keyPath}.notBefore`
     );
-    const notAfter = asOptionalTimestamp(ownField(key, 'notAfter'), 'notAfter');
+    const notAfter = asOptionalTimestamp(
+      ownField(key, 'notAfter'),
+      'notAfter',
+      `${keyPath}.notAfter`
+    );
     const revokedAt = asOptionalTimestamp(
       ownField(key, 'revokedAt'),
-      'revokedAt'
+      'revokedAt',
+      `${keyPath}.revokedAt`
     );
     if (
       notBefore !== undefined &&
       notAfter !== undefined &&
       notBefore >= notAfter
     ) {
-      throw new Error('V5 exchange keyring notBefore must be before notAfter.');
+      throw new Error(
+        `V5 exchange keyring notBefore must be before notAfter. ${keyPath}.notBefore (${notBefore}) >= notAfter (${notAfter}).`
+      );
     }
     return {
       principal,
@@ -222,21 +255,32 @@ function pemToDer(pem: string): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
-function asString(value: unknown): string {
+function shownId(value: unknown): string {
+  return typeof value === 'string' && /^[\w@.:/+-]{1,100}$/.test(value)
+    ? value
+    : '(unprintable)';
+}
+
+function asString(value: unknown, path: string): string {
   if (typeof value !== 'string' || !value.trim())
-    throw new Error('V5 exchange keyring field is malformed.');
+    throw new Error(
+      `V5 exchange keyring field is malformed. ${path} must be a non-empty string.`
+    );
   return value;
 }
 
 function asDigest(value: unknown): Digest {
   if (typeof value !== 'string' || !/^sha256-[0-9a-f]{64}$/.test(value))
-    throw new Error('V5 exchange keyring root is malformed.');
+    throw new Error(
+      'V5 exchange keyring root is malformed. keyringRoot must be a sha256 digest.'
+    );
   return value;
 }
 
 function asOptionalTimestamp(
   value: unknown,
-  label: string
+  label: string,
+  path = label
 ): number | undefined {
   if (value === undefined) return undefined;
   if (
@@ -245,7 +289,9 @@ function asOptionalTimestamp(
     Object.is(value, -0) ||
     value < 0
   ) {
-    throw new Error(`V5 exchange keyring ${label} is malformed.`);
+    throw new Error(
+      `V5 exchange keyring ${label} is malformed. ${path} must be a non-negative safe integer (not -0).`
+    );
   }
   return value;
 }
@@ -290,12 +336,16 @@ export async function verifyExchangeReceiptSignature(
   const snap = snapshotRecord as unknown as KnowledgeExchangeReceiptV1;
 
   if (!keyring || typeof keyring !== 'object' || Array.isArray(keyring)) {
-    throw new Error('V5 exchange receipt signing key is missing.');
+    throw new Error(
+      'V5 exchange receipt signing key is missing. keyring must be an object.'
+    );
   }
   const keyringRecord = keyring as unknown as Record<string, unknown>;
   const rawKeys = ownField(keyringRecord, 'keys');
   if (!Array.isArray(rawKeys)) {
-    throw new Error('V5 exchange receipt signing key is missing.');
+    throw new Error(
+      'V5 exchange receipt signing key is missing. keyring.keys must be an array.'
+    );
   }
   const expectedKeyringRoot = ownField(keyringRecord, 'keyringRoot');
   const snapKeyringRoot = ownField(snapshotRecord, 'keyringRoot');
@@ -307,26 +357,48 @@ export async function verifyExchangeReceiptSignature(
   if (
     typeof issuedAt !== 'number' ||
     !Number.isSafeInteger(issuedAt) ||
-    Object.is(issuedAt, -0) ||
+    Object.is(issuedAt, -0)
+  ) {
+    throw new Error(
+      'V5 exchange receipt is outside its validity window. issuedAt must be a safe integer (not -0).'
+    );
+  }
+  if (
     typeof expiresAt !== 'number' ||
     !Number.isSafeInteger(expiresAt) ||
-    Object.is(expiresAt, -0) ||
-    now < issuedAt ||
-    now >= expiresAt
+    Object.is(expiresAt, -0)
   ) {
-    throw new Error('V5 exchange receipt is outside its validity window.');
+    throw new Error(
+      'V5 exchange receipt is outside its validity window. expiresAt must be a safe integer (not -0).'
+    );
+  }
+  if (now < issuedAt) {
+    throw new Error(
+      `V5 exchange receipt is outside its validity window. now (${now}) is before issuedAt (${issuedAt}).`
+    );
+  }
+  if (now >= expiresAt) {
+    throw new Error(
+      `V5 exchange receipt is outside its validity window. now (${now}) is at or after expiresAt (${expiresAt}).`
+    );
   }
   const algorithm = ownField(snapshotRecord, 'algorithm');
   const receiptKeyId = ownField(snapshotRecord, 'keyId');
   const sigBytes = copyUint8Array(ownField(snapshotRecord, 'signature'));
-  if (
-    algorithm !== 'Ed25519' ||
-    typeof receiptKeyId !== 'string' ||
-    !receiptKeyId ||
-    !sigBytes ||
-    sigBytes.length !== 64
-  ) {
-    throw new Error('V5 exchange receipt signature is malformed.');
+  if (algorithm !== 'Ed25519') {
+    throw new Error(
+      'V5 exchange receipt signature is malformed. algorithm must be "Ed25519".'
+    );
+  }
+  if (typeof receiptKeyId !== 'string' || !receiptKeyId) {
+    throw new Error(
+      'V5 exchange receipt signature is malformed. keyId must be a non-empty string.'
+    );
+  }
+  if (!sigBytes || sigBytes.length !== 64) {
+    throw new Error(
+      'V5 exchange receipt signature is malformed. signature must be a 64-byte Uint8Array.'
+    );
   }
   encodeKnowledgeExchangeReceiptV1(snap);
   const role = ownField(snapshotRecord, 'role');
@@ -337,11 +409,15 @@ export async function verifyExchangeReceiptSignature(
   const matches: Record<string, unknown>[] = [];
   for (let i = 0; i < rawKeys.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(rawKeys, i)) {
-      throw new Error('V5 exchange keyring keys must not be sparse.');
+      throw new Error(
+        `V5 exchange keyring keys must not be sparse. keys[${i}] must not be a sparse hole.`
+      );
     }
     const entry = rawKeys[i];
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new Error('V5 exchange keyring key is malformed.');
+      throw new Error(
+        `V5 exchange keyring key is malformed. keys[${i}] must be an object.`
+      );
     }
     const keyRecord = entry as Record<string, unknown>;
     if (
@@ -351,13 +427,22 @@ export async function verifyExchangeReceiptSignature(
       matches.push(keyRecord);
     }
   }
-  if (matches.length !== 1) {
-    throw new Error('V5 exchange receipt signing key is missing.');
+  if (matches.length === 0) {
+    throw new Error(
+      `V5 exchange receipt signing key is missing. No matching key for ${shownId(signer)}/${shownId(receiptKeyId)}.`
+    );
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `V5 exchange receipt signing key is missing. Multiple matching keys for ${shownId(signer)}/${shownId(receiptKeyId)}.`
+    );
   }
   const key = matches[0]!;
   const pubBytes = copyUint8Array(ownField(key, 'publicKey'));
   if (!pubBytes || pubBytes.length !== 32) {
-    throw new Error('V5 exchange receipt signing key is missing.');
+    throw new Error(
+      'V5 exchange receipt signing key is missing. matching key publicKey must be a 32-byte Uint8Array.'
+    );
   }
   const notBefore = asOptionalTimestamp(
     ownField(key, 'notBefore'),
