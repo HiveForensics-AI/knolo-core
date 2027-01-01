@@ -23,12 +23,16 @@ node packages/cli/bin/knolo.mjs receipt cite "$v/search.receipt.json" --pack "$v
 
 Compare the results with [verify.json](verification/verify.json) and
 [cite.json](verification/cite.json). The query was `combined gzip savings`.
-The saved [receipt](verification/search.receipt.json) has a redacted caller.
+The saved [receipt](verification/search.receipt.json) predates caller
+commitments. Newer versions of the CLI report one extra field,
+`"verificationLevel": "legacy-redacted"`. They replay the query and
+authorization against the pinned pack. The archived receipt has no
+record digest to check, so strict verification rejects it.
 
-| Pin for [skills.v5](verification/skills.v5) | Value |
-| --- | --- |
-| sha256 | `b3c45a02ae8f0f0bcfff01b23125e0d7203c7e96d675ab465fba090fac02b305` |
-| stateRoot | `sha256-4f93204103d6d6e6a2c567d9bf52875df85b2076b6bcf33c52069f8767f2b021` |
+| Pin for [skills.v5](verification/skills.v5) | Value                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------- |
+| sha256                                      | `b3c45a02ae8f0f0bcfff01b23125e0d7203c7e96d675ab465fba090fac02b305`        |
+| stateRoot                                   | `sha256-4f93204103d6d6e6a2c567d9bf52875df85b2076b6bcf33c52069f8767f2b021` |
 
 ## Rebuild and query
 
@@ -45,6 +49,11 @@ skills image with Knolo Box and mounts both pins in a separate MCP reader.
 It checks the top excerpt, exports and replays a new receipt, compares image
 bytes and checks that the saved receipt returns the same evidence. Receipt
 IDs and timestamps can differ between runs.
+
+For a fresh receipt with a caller commitment, the runner uses `--strict`
+for both `verify` and `cite` and checks for `record-digest`. It keeps
+the original files unchanged so the same example can also run on the
+older CLI.
 
 To use the published tools that produced the fixture, install them in a fresh
 directory and run the same check from the repo.

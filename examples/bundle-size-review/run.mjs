@@ -181,16 +181,18 @@ function replay(bundle, { file, pin }) {
     receipt.returned[0].objectId,
     receipt.queryResult.hits[0].objectId
   );
-  const checked = JSON.parse(
-    run(cli, 'receipt', 'verify', bundle, '--pack', file)
-  );
+  const committed = Object.hasOwn(receipt, 'callerCommitment');
+  const args = [bundle, '--pack', file];
+  if (committed) args.push('--strict');
+  const checked = JSON.parse(run(cli, 'receipt', 'verify', ...args));
+  if (committed) assert.equal(checked.verificationLevel, 'record-digest');
   assert.equal(checked.ok, true);
   assert.equal(checked.redactedCaller, true);
   assert.equal(checked.integrity, 'record-and-replay');
   assert.equal(checked.decision, 'allow');
   assert.equal(checked.byteSha256, pin.sha256);
   assert.equal(checked.stateRoot, pin.stateRoot);
-  const cite = JSON.parse(run(cli, 'receipt', 'cite', bundle, '--pack', file));
+  const cite = JSON.parse(run(cli, 'receipt', 'cite', ...args));
   assert.equal(cite.version, 'knolo-verified-answer-v1');
   assert.equal(cite.pack.byteSha256, pin.sha256);
   assert.equal(cite.pack.stateRoot, pin.stateRoot);
@@ -202,6 +204,10 @@ try {
   const id = await query(pack);
   const fresh = replay(at('search.receipt.json'), pack);
   assert.equal(fresh.checked.receiptId, id);
+  const reportsLevel = Object.hasOwn(fresh.checked, 'verificationLevel');
+  if (reportsLevel) {
+    assert.equal(fresh.checked.verificationLevel, 'record-digest');
+  }
   if (values.record) {
     const output = path.resolve(values.record);
     mkdirSync(output);
@@ -217,7 +223,10 @@ try {
     assert.deepEqual(readFileSync(saved('skills.v5')), readFileSync(pack.file));
     const previous = replay(saved('search.receipt.json'), pack);
     assert.deepEqual(previous.returned, fresh.returned);
-    assert.deepEqual(previous.checked, read(saved('verify.json')));
+    // The archived caller was redacted before caller commitments existed.
+    const expectedCheck = read(saved('verify.json'));
+    if (reportsLevel) expectedCheck.verificationLevel = 'legacy-redacted';
+    assert.deepEqual(previous.checked, expectedCheck);
     assert.deepEqual(previous.cite, read(saved('cite.json')));
   }
   console.log(expected);
