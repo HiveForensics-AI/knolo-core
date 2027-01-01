@@ -139,3 +139,36 @@ test('pack.runtime mounts valid legacy packs and rejects postings byte-length ov
     assert.deepEqual([...new Uint8Array(converted)], [1, 2, 3, 4]);
   }
 });
+
+test('mountPack names a failed request and a path that is not a URL', async (t) => {
+  const offline = new TypeError('fetch failed');
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw offline;
+  });
+
+  await assert.rejects(
+    mountPack({ src: 'https://packs.example/knowledge.knolo' }),
+    (error) => {
+      assert.match(error.message, /^Failed to fetch pack: /);
+      assert.doesNotMatch(error.message, /React Native|takes a URL/);
+      assert.equal(error.cause, offline);
+      return true;
+    }
+  );
+
+  for (const src of ['./dist/knowledge.knolo', 'C:\\packs\\a.knolo']) {
+    await assert.rejects(mountPack({ src }), (error) => {
+      assert.match(error.message, /takes a URL or bytes.*@knolo\/core\/node/);
+      assert.equal(error.cause, offline);
+      return true;
+    });
+  }
+
+  // In a web page the same relative path is a URL.
+  globalThis.location = new URL('https://app.example/');
+  t.after(() => delete globalThis.location);
+  await assert.rejects(
+    mountPack({ src: './dist/knowledge.knolo' }),
+    /^Error: Failed to fetch pack: /
+  );
+});
