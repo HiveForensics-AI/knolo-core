@@ -17,6 +17,7 @@ export type ReflexMRSProblemV1 = {
   intercept: number;
   successThreshold: number;
   interactions?: ReflexMRSInteractionV1[];
+  maxAtoms?: number;
   maxTokenCost?: number;
   maxSearchAtoms?: number;
 };
@@ -116,11 +117,16 @@ export function enumerateReflexMRSSubsetsV1(
     };
   }
 
+  const maxAtoms =
+    own(problem, 'maxAtoms') && problem.maxAtoms !== undefined
+      ? problem.maxAtoms
+      : undefined;
   const subsetCount = 2 ** atoms.length;
   const subsets: ReflexMRSSubsetV1[] = [];
   let enumeratedSubsets = 0;
   for (let mask = 0; mask < subsetCount; mask++) {
     enumeratedSubsets++;
+    if (maxAtoms !== undefined && popcount32(mask) > maxAtoms) continue;
     const selected = atoms.filter((_, index) => (mask & (1 << index)) !== 0);
     const evaluated = evaluateSubset(problem, selected);
     if (evaluated) subsets.push(evaluated);
@@ -128,10 +134,18 @@ export function enumerateReflexMRSSubsetsV1(
   return { status: 'complete', subsets, enumeratedSubsets };
 }
 
+function popcount32(value: number): number {
+  let v = value - ((value >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
 function evaluateSubset(
   problem: ReflexMRSProblemV1,
   selected: ReflexMRSAtomV1[]
 ): ReflexMRSSubsetV1 | null {
+  const maxAtoms = own(problem, 'maxAtoms') ? problem.maxAtoms : undefined;
+  if (maxAtoms !== undefined && selected.length > maxAtoms) return null;
   const selectedIds = new Set(selected.map((atom) => atom.id));
   const requiredAtomIds = own(problem, 'requiredAtomIds')
     ? (problem.requiredAtomIds ?? [])
@@ -349,6 +363,15 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
       seenPairs.add(pairKey);
     }
   }
+  if (
+    own(problem, 'maxAtoms') &&
+    problem.maxAtoms !== undefined &&
+    (typeof problem.maxAtoms !== 'number' ||
+      !Number.isSafeInteger(problem.maxAtoms) ||
+      problem.maxAtoms < 0 ||
+      Object.is(problem.maxAtoms, -0))
+  )
+    throw new Error('MRS maxAtoms must be a non-negative safe integer.');
   if (
     own(problem, 'maxTokenCost') &&
     problem.maxTokenCost !== undefined &&

@@ -257,6 +257,9 @@ export function computeReflexMRSProblemDigestV1(
           contribution: numberToken(interaction.contribution),
         }))
         .sort((left, right) => compareIds(left.atomIds, right.atomIds)),
+      ...(hasOwn(problem, 'maxAtoms') && problem.maxAtoms !== undefined
+        ? { maxAtoms: problem.maxAtoms }
+        : {}),
       maxTokenCost:
         problem.maxTokenCost === undefined
           ? null
