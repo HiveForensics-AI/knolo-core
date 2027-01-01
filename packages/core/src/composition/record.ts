@@ -894,10 +894,7 @@ function normalizeDomain(alias: string, input: Record<string, unknown>, material
     if (!context.domainPackRoot) {
       throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} needs a domainPackRoot resolver.`, alias);
     }
-    const identity = context.domainPackRoot(files);
-    if (!identity || !isPlainObject(identity)) {
-      throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} domain pack did not verify.`, alias);
-    }
+    const identity = resolveDomainPack(context.domainPackRoot, files, alias);
     id = ownField(identity, 'id');
     version = ownField(identity, 'version');
     root = ownField(identity, 'root');
@@ -1402,10 +1399,8 @@ function checkMemberMaterial(
       if (!context.options.domainPackRoot) {
         throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} needs a domainPackRoot resolver.`, member.alias);
       }
-      const identity = context.options.domainPackRoot(files);
+      const identity = resolveDomainPack(context.options.domainPackRoot, files, member.alias);
       if (
-        !identity ||
-        !isPlainObject(identity) ||
         ownField(identity, 'id') !== member.id ||
         ownField(identity, 'version') !== member.version ||
         ownField(identity, 'root') !== member.root
@@ -1521,6 +1516,23 @@ function bindKar(binder: (image: Uint8Array, graph: Uint8Array) => KarBinding, i
   } catch (error) {
     if (error instanceof CompositionError) throw error;
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', describeValue(error instanceof Error ? error.message : error), alias, error);
+  }
+}
+
+function resolveDomainPack(
+  resolver: (files: Array<{ path: string; bytes: Uint8Array }>) => DomainPackIdentity | null,
+  files: Array<{ path: string; bytes: Uint8Array }>,
+  alias: string,
+): Record<string, unknown> {
+  try {
+    const identity = resolver(files);
+    if (!identity || !isPlainObject(identity)) {
+      throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} domain pack did not verify.`, alias);
+    }
+    return identity;
+  } catch (error) {
+    if (error instanceof CompositionError) throw error;
+    throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', describeValue(error instanceof Error ? error.message : error), alias, error);
   }
 }
 
