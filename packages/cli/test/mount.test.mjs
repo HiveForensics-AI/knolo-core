@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   access,
@@ -684,6 +685,129 @@ test('list prints mounts and remove refuses the last one', async () => {
       config.mounts.map((mount) => mount.id),
       ['skills']
     );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mount CLI edits after combining two configs', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const cli = fileURLToPath(new URL('../bin/knolo.mjs', import.meta.url));
+    const run = (config, ...args) =>
+      spawnSync(process.execPath, [cli, 'mount', ...args, '--config', config], {
+        cwd,
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        encoding: 'utf8',
+      });
+    const add = async (config, name, ...extra) => {
+      const dir = path.join(cwd, name);
+      await mkdir(dir);
+      const { digest } = await writeImage(dir, imageWith(boxPolicy, name));
+      const args = [
+        'add',
+        `sha256:${digest}`,
+        '--path',
+        `${name}/skills.v5`,
+        '--policy',
+        `${name}/policy.json`,
+      ];
+      const result = run(config, ...args, '--audit-dir', 'audit', ...extra);
+      assert.equal(result.status, 0, result.stderr);
+      return args;
+    };
+    const refresh = await add('first.json', 'refunds');
+    await add('first.json', 'catalog', '--id', 'catalog');
+    await add('second.json', 'shipping');
+    const read = async (file) =>
+      JSON.parse(await readFile(path.join(cwd, file), 'utf8'));
+    const first = await read('first.json');
+    const second = await read('second.json');
+    const mounts = [...first.mounts, ...second.mounts];
+    assert.deepEqual(
+      mounts.map((m) => m.id),
+      ['pack', 'catalog', 'pack']
+    );
+    const config = path.join(cwd, 'combined.json');
+
+    await t.test(
+      'a distinct name keeps the other image on removal',
+      async () => {
+        const named = [
+          ...first.mounts,
+          { ...second.mounts[0], id: 'shipping' },
+        ];
+        await writeFile(config, JSON.stringify({ ...first, mounts: named }));
+        const removed = run(config, 'remove', 'pack');
+        assert.equal(removed.status, 0, removed.stderr);
+        const listed = run(config, 'list');
+        assert.equal(listed.status, 0, listed.stderr);
+        assert.deepEqual(
+          JSON.parse(listed.stdout).mounts.map((m) => [m.id, m.sha256]),
+          named.slice(1).map((m) => [m.id, m.sha256])
+        );
+      }
+    );
+
+    const before = Buffer.from(`${JSON.stringify({ ...first, mounts })}\r\n`);
+    await t.test(
+      'list shows both pins without editing the config',
+      async () => {
+        await writeFile(config, before);
+        const listed = run(config, 'list');
+        assert.equal(listed.status, 0, listed.stderr);
+        assert.notEqual(mounts[0].sha256, mounts[2].sha256);
+        assert.deepEqual(
+          JSON.parse(listed.stdout).mounts.map((m) => [m.id, m.sha256]),
+          mounts.map((m) => [m.id, m.sha256])
+        );
+        assert.deepEqual(await readFile(config), before);
+      }
+    );
+    await t.test('an ambiguous ID stops before a Hub download', async () => {
+      await writeFile(config, before);
+      for (const args of [
+        ['example/pack@1.0.0'],
+        ['example/catalog@1.0.0', '--id', 'pack'],
+      ]) {
+        await assert.rejects(
+          runMountCli(
+            [
+              'add',
+              ...args,
+              '--config',
+              config,
+              '--policy',
+              'refunds/policy.json',
+            ],
+            { core, cwd, homeDir: home, addPack: forbiddenAdd }
+          ),
+          /duplicate mount ID pack/i
+        );
+        assert.deepEqual(await readFile(config), before);
+      }
+    });
+    for (const [label, args] of [
+      ['remove', ['remove', 'pack']],
+      ['refresh', refresh],
+      ['explicit add', [...refresh, '--id', 'pack']],
+    ]) {
+      await t.test(`${label} refuses an ambiguous pack ID`, async () => {
+        await writeFile(config, before);
+        const result = run(config, ...args);
+        const after = await readFile(config);
+        assert.deepEqual(
+          {
+            status: result.status,
+            ids: JSON.parse(after.toString('utf8')).mounts.map((m) => m.id),
+          },
+          { status: 1, ids: ['pack', 'catalog', 'pack'] }
+        );
+        assert.match(result.stderr, /(?:duplicate|ambiguous).*pack/i);
+        assert.deepEqual(after, before);
+      });
+    }
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });

@@ -17,6 +17,13 @@ decompress` restores ordinary required segments. VQF preserves logical roots;
 the format is still draft and compressed object/event images require a VQF-aware
 reader.
 
+When combining MCP configs, give each mount a unique `id`. Two digest mounts
+can both default to `pack`. Use `knolo mount list --config knolo-mcp.json`
+to inspect the paths and pins, then rename the duplicate IDs in the file.
+`knolo mount add` and `knolo mount remove` leave the config unchanged if the
+target ID matches more than one entry, even with an explicit `--id` on add.
+The check runs before downloading a pack from the Hub.
+
 `knolo compose`, `knolo attest`, and `knolo verify-attestation` cite local
 Knowledge Images and write an attestation sidecar. This tree's `@knolo/cli`
 package file is `6.2.14` and depends on `@knolo/core` `^6.2.3` and

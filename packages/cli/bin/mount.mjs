@@ -46,8 +46,21 @@ async function addMount(args, options) {
   const configPath = path.resolve(cwd, flags.config);
   const policyPath = path.resolve(cwd, flags.policy);
   const loaded = await readConfig(configPath);
+  const digestPin = DIGEST_PATTERN.exec(ref)?.[1];
+  const pack = PACK_PATTERN.exec(ref);
+  if (!digestPin && !pack) {
+    throw new Error(
+      'Reference must be publisher/slug@version or sha256:<64 hex>. Nothing was written.'
+    );
+  }
+  const id = flags.id ?? pack?.[2] ?? 'pack';
+  assertId(id, 'mount id');
+  const current = loaded.existed
+    ? uniqueMount(mountsOf(loaded.value), id)
+    : undefined;
   const resolved = await resolveImage({
-    ref,
+    sha256: digestPin,
+    pack,
     flags,
     cwd,
     homeDir,
@@ -94,17 +107,11 @@ async function addMount(args, options) {
   }
   const principal = readerPrincipal(policy);
   const identity = mountIdentity(loaded.value, flags.agent);
-  const id = flags.id ?? resolved.id;
-  assertId(id, 'mount id');
-  // Every sha256: reference defaults to the id "pack". Without this check a
-  // second digest mount would silently take the place of the first one.
-  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
-    const current = mountsOf(loaded.value).find((item) => item.id === id);
-    if (current && current.sha256 !== sha256) {
-      throw new Error(
-        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
-      );
-    }
+  // A second digest mount must not silently replace the default "pack".
+  if (current && !flags.id && digestPin && current.sha256 !== sha256) {
+    throw new Error(
+      `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
+    );
   }
   const mount = {
     id,
@@ -163,7 +170,7 @@ async function removeMount(args, options) {
   const loaded = await readConfig(configPath);
   if (!loaded.existed) throw new Error(`Config not found: ${configPath}`);
   const mounts = mountsOf(loaded.value);
-  if (!mounts.some((mount) => mount.id === id)) {
+  if (!uniqueMount(mounts, id)) {
     throw new Error(`Mount ${id} is not in the config. Nothing was written.`);
   }
   const remaining = mounts.filter((mount) => mount.id !== id);
@@ -176,10 +183,16 @@ async function removeMount(args, options) {
   return report;
 }
 
-async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
-  const digestMatch = DIGEST_PATTERN.exec(ref);
-  if (digestMatch) {
-    const sha256 = digestMatch[1];
+async function resolveImage({
+  sha256,
+  pack,
+  flags,
+  cwd,
+  homeDir,
+  lock,
+  addPack,
+}) {
+  if (sha256) {
     const filePath = flags.path
       ? path.resolve(cwd, flags.path)
       : cachePath(homeDir, sha256);
@@ -191,17 +204,10 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       filePath,
       sha256,
       stateRoot: lockStateRoot(lock, sha256),
-      id: 'pack',
     };
   }
-  const packMatch = PACK_PATTERN.exec(ref);
-  if (!packMatch) {
-    throw new Error(
-      'Reference must be publisher/slug@version or sha256:<64 hex>. Nothing was written.'
-    );
-  }
-  const name = `${packMatch[1]}/${packMatch[2]}`;
-  const version = packMatch[3];
+  const [ref, publisher, slug, version] = pack;
+  const name = `${publisher}/${slug}`;
   const entry = lock.packs[name];
   if (entry && String(entry.version) !== version) {
     throw new Error(
@@ -218,7 +224,6 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       filePath: path.resolve(cwd, flags.path),
       sha256: entry.sha256,
       stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
-      id: packMatch[2],
     };
   }
   if (entry?.sha256) {
@@ -229,7 +234,6 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
         filePath: cached,
         sha256: entry.sha256,
         stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
-        id: packMatch[2],
       };
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
@@ -245,7 +249,6 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
     filePath: path.resolve(added.path),
     sha256: added.sha256,
     stateRoot: typeof added.stateRoot === 'string' ? added.stateRoot : null,
-    id: packMatch[2],
   };
 }
 
@@ -352,6 +355,16 @@ function newConfig(agentId, auditDir, cwd, mount) {
     );
   }
   return { agentId, auditDir: resolved, mounts: [mount] };
+}
+
+function uniqueMount(mounts, id) {
+  const matches = mounts.filter((mount) => mount.id === id);
+  if (matches.length > 1) {
+    throw new Error(
+      `Duplicate mount ID ${id}. Give each entry a unique ID in the config before retrying. Nothing was written.`
+    );
+  }
+  return matches[0];
 }
 
 function replaceMount(config, mount) {
