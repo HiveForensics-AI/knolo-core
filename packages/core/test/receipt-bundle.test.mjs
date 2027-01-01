@@ -294,6 +294,99 @@ test('a caller-redacted query bundle still replays the result', () => {
   const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
   assert.equal(report.redactedCaller, true);
   assert.equal(report.decision, 'allow');
+  assert.equal(report.verificationLevel, 'legacy-redacted');
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundle, image.bytes, { strict: true }),
+    /legacy-redacted/
+  );
+});
+
+test('a committed caller redaction keeps a verifiable record digest', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const salt = '11'.repeat(32);
+  const callerCommitment = digestDomain(
+    'receipt-field-caller',
+    canonicalCbor({ salt, caller: bundle.receipt.caller })
+  );
+  const committedBody = {
+    ...bundle.receipt,
+    callerSalt: salt,
+    callerCommitment,
+  };
+  delete committedBody.recordDigest;
+  const digestBody = { ...committedBody };
+  delete digestBody.caller;
+  delete digestBody.callerSalt;
+  const committed = {
+    ...bundle,
+    receipt: {
+      ...committedBody,
+      recordDigest: digestDomain(
+        'openclaw-query-receipt',
+        canonicalCbor(digestBody)
+      ),
+    },
+  };
+  const unredacted = verifyKnoloReceiptBundleV1(committed, image.bytes);
+  assert.equal(unredacted.verificationLevel, 'record-digest');
+  const redacted = redactKnoloReceiptBundleV1(committed, image.bytes);
+  assert.equal(redacted.receipt.caller, undefined);
+  assert.equal(redacted.receipt.callerSalt, undefined);
+  assert.equal(redacted.receipt.callerCommitment, callerCommitment);
+  assert.equal(redacted.receipt.recordDigest, committed.receipt.recordDigest);
+  const report = verifyKnoloReceiptBundleV1(redacted, image.bytes);
+  assert.equal(report.redactedCaller, true);
+  assert.equal(report.verificationLevel, 'record-digest');
+  const tampered = structuredClone(redacted);
+  tampered.receipt.durationMs = 99;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
+    /record digest mismatch/
+  );
+
+  const evidence = evidenceBundle(image);
+  const evidenceSalt = '33'.repeat(32);
+  const evidenceCommitment = digestDomain(
+    'receipt-field-caller',
+    canonicalCbor({ salt: evidenceSalt, caller: evidence.receipt.caller })
+  );
+  const evidenceBody = {
+    ...evidence.receipt,
+    callerSalt: evidenceSalt,
+    callerCommitment: evidenceCommitment,
+  };
+  delete evidenceBody.recordDigest;
+  const evidenceDigestBody = { ...evidenceBody };
+  delete evidenceDigestBody.caller;
+  delete evidenceDigestBody.callerSalt;
+  const committedEvidence = {
+    ...evidence,
+    receipt: {
+      ...evidenceBody,
+      recordDigest: evidenceDigest(evidenceDigestBody),
+    },
+  };
+  const redactedEvidence = redactKnoloReceiptBundleV1(
+    committedEvidence,
+    image.bytes
+  );
+  assert.equal(redactedEvidence.receipt.caller, undefined);
+  assert.equal(redactedEvidence.receipt.callerSalt, undefined);
+  assert.equal(
+    redactedEvidence.receipt.recordDigest,
+    committedEvidence.receipt.recordDigest
+  );
+  assert.equal(
+    verifyKnoloReceiptBundleV1(redactedEvidence, image.bytes).verificationLevel,
+    'record-digest'
+  );
+  const tamperedEvidence = structuredClone(redactedEvidence);
+  tamperedEvidence.receipt.createdAt = '2026-12-02T00:00:00.000Z';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tamperedEvidence, image.bytes),
+    /record digest mismatch/
+  );
 });
 
 test('redact verified query and evidence bundles without changing the source', () => {

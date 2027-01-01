@@ -316,8 +316,8 @@ ${describeRegistryListPages('packs')}
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--strict]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>] [--strict]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--out <file>]
        knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
        knolo receipt report --from <export-dir> --pack <image | publisher/slug@version> --out <report.html> [--previous <export-dir>] [--title <text>]
@@ -331,7 +331,7 @@ cite prints a knolo-verified-answer-v1 object after that check succeeds. The obj
 A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
 The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven. SATISFIED means evidence requirements were met. This object does not decide a claim.
---redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
+--redact omits the caller. New receipts keep a salted caller commitment and the record digest, so remaining fields still verify. Legacy redacted bundles without that commitment are marked legacy-redacted. --strict rejects those legacy bundles. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,

@@ -76,14 +76,25 @@ the mounted `stateRoot` must match the pin.
 
 ## Redaction
 
-`--redact` omits `caller` and `recordDigest`, and sets `redacted` to
-`{ "caller": true }`. The query text stays. Search terms live in
-`queryResult.plan`, and that plan is part of the proof. If the question
-itself is private, do not share the receipt.
+`--redact` omits `caller` and sets `redacted` to `{ "caller": true }`. The
+query text stays. Search terms live in `queryResult.plan`, and that plan is
+part of the proof. If the question itself is private, do not share the
+receipt.
 
-A redacted query bundle still replays `queryResult` and `authorization`. The
-original `recordDigest` covered `caller`, so the redacted copy drops the
-digest instead of inventing a new one.
+New receipts store a 32-byte `callerSalt` and
+`callerCommitment = digestDomain('receipt-field-caller', canonicalCbor({ salt, caller }))`.
+The record digest covers the public fields plus that commitment, so it stays
+the same after redaction removes the caller and the salt. A redacted copy of
+a new receipt keeps `recordDigest` and `callerCommitment`. Changing any
+remaining field, the commitment, or the digest fails verify.
+
+Existing stored receipts are not rewritten. A redacted export of one of those
+legacy receipts still omits `caller` and `recordDigest`. Verify reports that
+copy as `legacy-redacted` and does not check a record digest. `knolo receipt
+verify --strict` and `knolo receipt cite --strict` reject legacy-redacted
+bundles.
+
+A redacted query bundle still replays `queryResult` and `authorization`.
 
 If you already have a portable bundle and the V5 image, you can make a
 caller-redacted copy without the original audit directory or a CLI export:
@@ -96,10 +107,13 @@ const json = JSON.stringify(copy);
 ```
 
 The helper verifies the original query or evidence bundle **before** removing
-`caller` and `recordDigest`. It throws if verification fails or the caller was
-already redacted. The copy is independent of the original. Review the query,
-principal, policy and other retained fields before sharing. A citation for the
-original file does not identify the new bytes.
+the caller. For a receipt that already has a caller commitment, it keeps
+`recordDigest` and `callerCommitment` and drops `caller` and `callerSalt`.
+For a legacy receipt it still drops `caller` and `recordDigest`. It throws if
+verification fails or the caller was already redacted. The copy is
+independent of the original. Review the query, principal, policy and other
+retained fields before sharing. A citation for the original file does not
+identify the new bytes.
 
 ## Evidence receipts
 

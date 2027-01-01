@@ -486,7 +486,7 @@ test('an unwritable audit directory returns no hits', async () => {
   }
 });
 
-test('audit retention removes the oldest receipt and it no longer verifies', async () => {
+test('audit retention archives the oldest receipt and it still verifies', async () => {
   const { root, config } = await fixture({ maxAuditRecords: 2 });
   const { client, service } = await connected(config);
   const auditDir = path.join(root, 'audit');
@@ -512,10 +512,11 @@ test('audit retention removes the oldest receipt and it no longer verifies', asy
         .map((id) => `${id}.json`)
         .sort()
     );
-    await assert.rejects(
-      () => service.verifyReceipt(receiptIds[0]),
-      (error) => error instanceof KnoloPluginError && error.code === 'NOT_FOUND'
+    const archived = (await readdir(path.join(auditDir, 'archive'))).filter(
+      (name) => name.endsWith('.json')
     );
+    assert.deepEqual(archived, [`${receiptIds[0]}.json`]);
+    await service.verifyReceipt(receiptIds[0]);
     await service.verifyReceipt(receiptIds[2]);
   } finally {
     await client.close();
@@ -692,10 +693,12 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
       assert.equal(receipt.caller.sessionId, 'knolo-mcp-test');
       assert.equal(receipt.outcome.status, vector.status);
       assert.equal(receipt.outcome.roots.karRoot, vector.karRoot);
-      assert.equal(
-        receipt.recordDigest,
-        hash(stableJson(withoutDigest(receipt)))
-      );
+      const digestBody = withoutDigest(receipt);
+      delete digestBody.caller;
+      delete digestBody.callerSalt;
+      assert.equal(receipt.recordDigest, hash(stableJson(digestBody)));
+      assert.equal(typeof receipt.callerCommitment, 'string');
+      assert.equal(typeof receipt.callerSalt, 'string');
       assert.equal('plan' in receipt, false);
       await assert.rejects(
         () => service.verifyReceipt(body.receiptId),
@@ -1848,6 +1851,8 @@ test('receipts record hit count, duration, and the startup caller', async () => 
     delete legacy.hitCount;
     delete legacy.durationMs;
     delete legacy.recordDigest;
+    delete legacy.callerSalt;
+    delete legacy.callerCommitment;
     const recordDigest = digestDomain(
       'openclaw-query-receipt',
       canonicalCbor(legacy)

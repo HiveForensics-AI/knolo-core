@@ -155,6 +155,7 @@ async function buildSnapshot(flags, options, cwd, extras = {}) {
       verification = {
         ok: true,
         integrity: report.integrity,
+        verificationLevel: report.verificationLevel ?? 'record-digest',
         decision: report.decision ?? null,
       };
     } catch (error) {
@@ -307,6 +308,7 @@ function renderHtml(snapshot) {
   <p>Query: ${escapeHtml(item.query ?? '')}</p>
   <p>Pack pin: ${escapeHtml(item.pack.byteSha256 ?? '')} / ${escapeHtml(item.pack.stateRoot ?? '')}</p>
   <p>Verification: ${escapeHtml(status)}</p>
+  <p>Verification level: ${escapeHtml(item.verification.verificationLevel ?? (item.verification.ok ? 'record-digest' : 'failed'))}</p>
   <p>Cited sources</p>
   <ul>${sources || '<li>none</li>'}</ul>
 </section>`;

@@ -169,6 +169,7 @@ test('receipt report writes self-contained HTML and verify accepts it', async ()
     assert.match(html, /FROM chunk SEARCH/);
     assert.match(html, /skills\/SKILL.md/);
     assert.match(html, /does not mean the content is true/);
+    assert.match(html, /Verification level: legacy-redacted/);
     const verified = await runReceiptCli(
       [
         'report',

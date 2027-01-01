@@ -185,16 +185,15 @@ test('mount identity, agent visibility, state roots, and audit tampering fail cl
   );
 });
 
-test('audit receipt retention removes the oldest receipts before writing', async () => {
+test('audit receipt retention archives the oldest receipts before writing', async () => {
   const { root, service } = await fixture({ maxAuditRecords: 1 });
   const first = await service.search({ query: 'enterprise' }, caller());
   const second = await service.search({ query: 'enterprise' }, caller());
   const files = await readdir(path.join(root, 'audit'));
   assert.deepEqual(files.filter((file) => file.endsWith('.json')).length, 1);
-  await assert.rejects(
-    service.verifyReceipt(first.receipts[0].receiptId),
-    (error) => error instanceof KnoloPluginError && error.code === 'NOT_FOUND'
-  );
+  const archived = await readdir(path.join(root, 'audit', 'archive'));
+  assert.equal(archived.includes(`${first.receipts[0].receiptId}.json`), true);
+  await service.verifyReceipt(first.receipts[0].receiptId);
   await service.verifyReceipt(second.receipts[0].receiptId);
 });
 

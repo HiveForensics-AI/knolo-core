@@ -27,6 +27,8 @@
     "byteSha256": { "$ref": "#/$defs/hex64" },
     "stateRoot": { "$ref": "#/$defs/stateRoot" },
     "caller": { "$ref": "#/$defs/caller" },
+    "callerSalt": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "callerCommitment": { "$ref": "#/$defs/stateRoot" },
     "query": { "type": "string", "minLength": 1 },
     "match": { "enum": ["all", "any", "partial", "none"] },
     "hitCount": { "type": "integer", "minimum": 0 },
