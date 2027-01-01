@@ -28,7 +28,8 @@ export type IndexedChunk = {
 
 export type SkippedPath = {
   path: string;
-  reason: 'missing-root' | 'too-large' | 'unreadable-image';
+  reason:
+    'missing-root' | 'too-large' | 'unreadable-directory' | 'unreadable-image';
 };
 
 export type ScopeCorpus = {
@@ -195,6 +196,12 @@ async function collectFiles(
   scope: 'files' | 'skills' | 'memory'
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
+  const skipDirectory = (realRoot: string) => (directory: string) => {
+    skipped.push({
+      path: displayPath(directory, config, realRoot),
+      reason: 'unreadable-directory',
+    });
+  };
   const files: Array<{
     abs: string;
     source: string;
@@ -216,7 +223,7 @@ async function collectFiles(
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
     }
-    await walk(realRoot, async (abs) => {
+    await walk(realRoot, skipDirectory(realRoot), async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
       if (seenFiles.has(abs)) return;
       seenFiles.add(abs);
@@ -356,6 +363,12 @@ async function bundledSkillChunks(
 
 async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
+  const skipDirectory = (realRoot: string) => (directory: string) => {
+    skipped.push({
+      path: displayPath(directory, config, realRoot),
+      reason: 'unreadable-directory',
+    });
+  };
   const found: Array<{
     dir: string;
     root: string;
@@ -375,7 +388,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
     }
-    await walk(realRoot, async (abs) => {
+    await walk(realRoot, skipDirectory(realRoot), async (abs) => {
       if (path.basename(abs) !== 'summary.json') return;
       const dir = path.dirname(abs);
       if (seenSessions.has(dir)) return;
@@ -602,6 +615,7 @@ function wantedFile(
 
 async function walk(
   root: string,
+  skipDirectory: (directory: string) => void,
   visit: (abs: string) => Promise<void>
 ): Promise<void> {
   const seen = new Set<string>();
@@ -615,7 +629,16 @@ async function walk(
       return;
     }
     seen.add(realDirectory);
-    const entries = await readdir(realDirectory, { withFileTypes: true });
+    const entries = await readdir(realDirectory, {
+      withFileTypes: true,
+    }).catch((error: unknown) => {
+      // A subdirectory this account cannot list holds nothing it could index,
+      // so record it instead of failing every scope. An unreadable root still
+      // fails.
+      if (realDirectory === root || !isPermissionDenied(error)) throw error;
+      skipDirectory(realDirectory);
+      return [];
+    });
     for (const entry of entries) {
       if (isDeniedPath(entry.name)) continue;
       const abs = path.join(realDirectory, entry.name);
@@ -642,6 +665,14 @@ async function walk(
     }
   }
   await descend(root);
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+  return code === 'EACCES' || code === 'EPERM';
 }
 
 async function resolveAllowedSidecar(
