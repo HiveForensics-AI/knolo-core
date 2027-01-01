@@ -30,6 +30,8 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 | `code_image_query`     | Up to `topK` chunks, default 5, with a `receipt-v1`        |
 | `code_image_expand`    | One chunk, or a UTF-8 byte range inside it                 |
 
+When `query` holds a name such as `make_app`, `AppContext` or `App.render`, or is a single word, the chunks that define that name come first. The other chunks follow in text search order. A definition that the text search did not find has its own `code-image-block-v1` receipt in `chunks[].receipt`.
+
 `code_image_query` calls `queryWithReceipt` with query expansion off, graph expansion off, and semantic off, then `verifyReceipt`. Structure and expand receipts are `code-image-block-v1`: `packDigest` plus the block source digest. A pin mismatch or a failed receipt returns `ok: false` and no chunk text.
 
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
