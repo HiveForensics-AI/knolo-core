@@ -12,6 +12,7 @@ import {
   type CegSourceV1,
 } from './model.js';
 import type { KarImageInput } from '../v5.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 /** Read the single `claims` object from a Knowledge Image. Zero or many claims objects fail closed. */
 export function readImageClaimGraph(
@@ -77,7 +78,6 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

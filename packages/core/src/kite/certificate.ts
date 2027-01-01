@@ -9,6 +9,7 @@ import {
   type KiteVerdict,
   type KiteWorldLabel,
 } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const SHA256_ROOT_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -25,7 +26,7 @@ const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [Date.prototype.getTime, []],
   [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
   [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
-  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [PROMISE_THEN, [EXOTIC_NOOP, EXOTIC_NOOP]],
   [String.prototype.valueOf, []],
   [Number.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],

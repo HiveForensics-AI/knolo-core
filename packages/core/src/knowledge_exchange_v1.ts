@@ -10,6 +10,7 @@ import {
 } from './knowledge_image_v5.js';
 import { KnowledgeSyncReplayCacheV1 } from './knowledge_sync_exchange_v5.js';
 import { sha256Hex } from './utils/sha256.js';
+import { PROMISE_THEN as PROMISE_THEN_BRAND } from './utils/promise_then.js';
 
 export const KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 = 1024 * 1024;
 
@@ -847,7 +848,6 @@ const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN_BRAND = Promise.prototype.then;
 const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
   'source'

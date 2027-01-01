@@ -30,6 +30,7 @@ import {
 } from './codec.js';
 import { CompositionError, type CompositionCode } from './errors.js';
 import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
+import { PROMISE_THEN as PROMISE_THEN_BRAND } from '../utils/promise_then.js';
 
 const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
@@ -51,7 +52,6 @@ const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN_BRAND = Promise.prototype.then;
 const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
 const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =

@@ -10,6 +10,7 @@ import {
   type Plan,
   type Status,
 } from './types.js';
+import { PROMISE_THEN } from '../../utils/promise_then.js';
 
 const ROOT = /^sha256-[0-9a-f]{64}$/;
 const STATUSES: readonly Status[] = [
@@ -37,7 +38,6 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

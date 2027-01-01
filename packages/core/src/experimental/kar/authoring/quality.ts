@@ -3,6 +3,7 @@ import { validatePlan } from '../plan.js';
 import { FRONTIERS, type Frontier, type Graph } from '../types.js';
 import { diagnostic, type CegDiagnostic } from './diagnostics.js';
 import { compareText } from './model.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 export type CegQuality = {
   nodeCount: number;
@@ -351,7 +352,6 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

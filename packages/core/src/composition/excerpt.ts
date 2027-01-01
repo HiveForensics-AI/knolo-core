@@ -15,6 +15,7 @@ import {
   rooted,
 } from './codec.js';
 import { CompositionError } from './errors.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 export type ExcerptObject = { id: Digest; kind: KnowledgeObjectV1['kind'] };
 
@@ -54,7 +55,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

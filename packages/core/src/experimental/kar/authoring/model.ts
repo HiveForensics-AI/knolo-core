@@ -1,5 +1,6 @@
 import { CEG_SOURCE_VERSION, type CegLimits } from './constants.js';
 import { diagnostic, hasErrors, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 export type CegEvidenceSelector =
   | { objectId: string }
@@ -75,7 +76,6 @@ const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

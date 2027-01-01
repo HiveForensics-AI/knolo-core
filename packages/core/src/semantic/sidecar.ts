@@ -1,5 +1,6 @@
 import type { Pack } from '../pack.runtime.js';
 import type { SemanticSidecar } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 function hashFnv1aText(hash: number, text: string): number {
   for (let i = 0; i < text.length; i += 1) {
@@ -130,7 +131,6 @@ const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

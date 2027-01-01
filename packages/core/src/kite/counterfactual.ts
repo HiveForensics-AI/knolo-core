@@ -5,6 +5,7 @@ import {
   type KiteChange,
   type KiteChangeKind,
 } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 // A search inside the variant budget can hold maxVariants - 1 changes, one
@@ -44,7 +45,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

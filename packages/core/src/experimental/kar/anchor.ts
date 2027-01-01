@@ -1,5 +1,6 @@
 import { digest } from './canonicalize.js';
 import { KarError, type AnchorSpec, type WitnessRecord } from './types.js';
+import { PROMISE_THEN } from '../../utils/promise_then.js';
 
 export type AnchorCommitment = {
   mode: 'recompute' | 'supplied' | null;
@@ -24,7 +25,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

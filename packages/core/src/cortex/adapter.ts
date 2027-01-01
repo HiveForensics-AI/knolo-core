@@ -10,6 +10,7 @@ import type {
   CortexGapV1,
   CortexPolicyV1,
 } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
@@ -45,7 +46,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

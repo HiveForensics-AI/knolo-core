@@ -5,6 +5,7 @@ import {
 } from '../knowledge_image_v5.js';
 import { KiteError } from './errors.js';
 import type { KiteWorld } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const NOOP = (): void => {};
 const HAS_OWN = Object.prototype.hasOwnProperty;
@@ -15,7 +16,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

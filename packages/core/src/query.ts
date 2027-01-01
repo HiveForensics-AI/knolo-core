@@ -25,6 +25,7 @@ import {
   type LexicalPostingsReader,
 } from './compression/vqf1/lexical_postings.js';
 import { createVqfLexicalPostingsReader } from './compression/vqf1/postings.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type QueryOptions = {
   topK?: number;
@@ -236,7 +237,7 @@ const SLOT_METHODS: Array<[Function, unknown[]]> = [
   [Date.prototype.valueOf, []],
   [WeakMap.prototype.has, [WEAK_PROBE]],
   [WeakSet.prototype.has, [WEAK_PROBE]],
-  [Promise.prototype.then, [NOOP, NOOP]],
+  [PROMISE_THEN, [NOOP, NOOP]],
   [Number.prototype.valueOf, []],
   [String.prototype.valueOf, []],
   [Boolean.prototype.valueOf, []],

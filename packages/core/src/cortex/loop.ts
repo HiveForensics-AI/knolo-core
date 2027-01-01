@@ -23,6 +23,7 @@ import type {
   KarResultRefV1,
 } from './types.js';
 import { CORTEX_MODES } from './types.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const MODEL_MODES = new Set<CortexMode>(['evidence_answer', 'compare_sources', 'prove_or_abstain']);
 const NOOP = (): void => {};
@@ -34,7 +35,6 @@ const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
 const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =

@@ -1,5 +1,6 @@
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 export type AnalyzerProfile = {
   id:
@@ -71,7 +72,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

@@ -11,6 +11,7 @@ import type { CortexTraceV1, CortexVerification } from './types.js';
 import { validateCortexTrace } from './validate.js';
 import { replayHashBeforeSortedPlans } from './replay_compat.js';
 import { retrieveHits, type CortexRetrieval } from './retrieve.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 /**
  * Recompute roots, evidence identity, retrieval receipts, and KAR refs.
@@ -192,7 +193,6 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

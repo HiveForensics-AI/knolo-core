@@ -1,5 +1,6 @@
 import { normalize } from '../tokenize.js';
 import { normalizeMemoryLabel, validateMemoryLabels } from './label.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 export type MemoryKind = string;
 
@@ -61,7 +62,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN = Promise.prototype.then;
 const NOOP = (): void => {};
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;

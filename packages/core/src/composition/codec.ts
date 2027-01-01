@@ -10,6 +10,7 @@ import {
   COMPOSITION_MAX_PATH_LENGTH,
 } from './constants.js';
 import { CompositionError, type CompositionCode } from './errors.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -27,7 +28,6 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const WEAK_REF_DEREF =
   typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_REGISTRY_UNREGISTER =

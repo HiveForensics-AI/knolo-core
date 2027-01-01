@@ -1,3 +1,4 @@
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 /**
  * Frozen CEG authoring contract `ceg-source-1`.
  * This is not a KAR semantics version. KAR remains `kar-1-research-1`.
@@ -57,7 +58,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
 const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'

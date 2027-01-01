@@ -7,6 +7,7 @@ import {
   interpretDomainPack,
   type DomainPackV1,
 } from './domain.js';
+import { PROMISE_THEN as PROMISE_THEN_BRAND } from '../../../utils/promise_then.js';
 
 /**
  * Expand Domain Pack templates into coverage cases.
@@ -44,7 +45,6 @@ const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN_BRAND = Promise.prototype.then;
 const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
   'source'

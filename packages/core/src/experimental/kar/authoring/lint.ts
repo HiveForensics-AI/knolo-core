@@ -10,6 +10,7 @@ import {
 } from './diagnostics.js';
 import { cegNodeId } from './ids.js';
 import { compareText, type CegSourceV1 } from './model.js';
+import { PROMISE_THEN } from '../../../utils/promise_then.js';
 
 const MAX_PLAN_DEPTH = 32;
 
@@ -41,7 +42,6 @@ const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 )?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   RegExp.prototype,
   'source'

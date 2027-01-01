@@ -1,5 +1,6 @@
 import type { AgentDefinitionV1, AgentToolPolicy } from './agent.js';
 import type { Pack } from './pack.js';
+import { PROMISE_THEN } from './utils/promise_then.js';
 
 const MAX_DISCOVERABILITY_ITEMS = 20;
 
@@ -53,7 +54,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     ? FinalizationRegistry.prototype.unregister
     : undefined;
 const FINALIZATION_REGISTRY_PROBE: object = {};
-const PROMISE_THEN = Promise.prototype.then;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;

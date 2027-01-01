@@ -12,6 +12,7 @@ import {
   type Rational,
   type Status,
 } from './types.js';
+import { PROMISE_THEN } from '../../utils/promise_then.js';
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -31,7 +32,6 @@ const FINALIZATION_REGISTRY_UNREGISTER =
   typeof FinalizationRegistry === 'function'
     ? FinalizationRegistry.prototype.unregister
     : undefined;
-const PROMISE_THEN = Promise.prototype.then;
 const DATE_GET_TIME = Date.prototype.getTime;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const STRING_VALUE_OF = String.prototype.valueOf;

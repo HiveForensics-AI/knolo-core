@@ -1,4 +1,5 @@
 import { CORTEX_CODES, CortexError, type CortexCode } from './errors.js';
+import { PROMISE_THEN } from '../utils/promise_then.js';
 
 export const MAX_SNAPSHOT_DEPTH = 64;
 export const MAX_TRACE_SNAPSHOT_NODES = 100_000;
@@ -14,7 +15,6 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
   'source'
