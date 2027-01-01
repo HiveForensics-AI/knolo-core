@@ -4,8 +4,8 @@ import { buildPack, createKnowledgeImageV5 } from '../dist/index.js';
 import { askCortex, createCortexSession, verifyCortexAnswer } from '../dist/cortex/index.js';
 
 test('Cortex evidence excerpt truncation preserves UTF-16 surrogate pairs on V4 packs and V5 images', async () => {
-  const splitText = 'a'.repeat(499) + '🚀 valve inspection passed';
-  const fitText = 'b'.repeat(498) + '🚀 valve ok';
+  const splitText = 'valve inspection ' + 'a'.repeat(482) + '🚀 passed';
+  const fitText = 'valve ' + 'b'.repeat(492) + '🚀 ok';
 
   const v4 = await buildPack([
     { id: 'split', text: splitText },
@@ -16,10 +16,10 @@ test('Cortex evidence excerpt truncation preserves UTF-16 surrogate pairs on V4 
     question: 'valve inspection',
     mode: 'find_relevant',
   });
-  const v4Split = v4Trace.selectedEvidence.find((ev) => ev.excerpt.startsWith('a'));
+  const v4Split = v4Trace.selectedEvidence.find((ev) => ev.excerpt.startsWith('valve inspection a'));
   assert.ok(v4Split);
   assert.equal(v4Split.excerpt.isWellFormed(), true);
-  assert.equal(v4Split.excerpt, 'a'.repeat(499));
+  assert.equal(v4Split.excerpt, splitText.slice(0, 499));
   assert.equal(
     (await verifyCortexAnswer({ image: v4, question: v4Trace.question, result: v4Trace })).ok,
     true
@@ -50,10 +50,10 @@ test('Cortex evidence excerpt truncation preserves UTF-16 surrogate pairs on V4 
   const v5Fit = v5Trace.selectedEvidence.find((ev) => ev.source === 'fit.txt');
   assert.ok(v5Split);
   assert.equal(v5Split.excerpt.isWellFormed(), true);
-  assert.equal(v5Split.excerpt, 'a'.repeat(499));
+  assert.equal(v5Split.excerpt, splitText.slice(0, 499));
   if (v5Fit) {
     assert.equal(v5Fit.excerpt.isWellFormed(), true);
-    assert.equal(v5Fit.excerpt, 'b'.repeat(498) + '🚀');
+    assert.equal(v5Fit.excerpt, fitText.slice(0, 500));
   }
   assert.equal(
     (await verifyCortexAnswer({ image: v5.bytes, question: v5Trace.question, result: v5Trace })).ok,

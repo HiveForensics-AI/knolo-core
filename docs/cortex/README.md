@@ -20,7 +20,7 @@ normalize question
   → Cortex trace
 ```
 
-The model sees the question, hit ids, and excerpts of at most 500 characters. It never receives the corpus. A selected id, citation, or claim that names an id outside that round fails closed with `CORTEX_MODEL_UNBOUND`. A planned subquestion still runs when an earlier round adds no evidence. Refinement stops on that stalled round.
+The model sees the question, hit ids, and excerpts of at most 500 characters. The excerpt of a longer text starts near the words of the round's query. It never receives the corpus. A selected id, citation, or claim that names an id outside that round fails closed with `CORTEX_MODEL_UNBOUND`. A planned subquestion still runs when an earlier round adds no evidence. Refinement stops on that stalled round.
 
 Semantic rerank stays off unless `allowSemanticRerank` is true and the caller passes a query embedding for vectors that are already on the pack. There is no vector database and no embedding provider inside this entry.
 

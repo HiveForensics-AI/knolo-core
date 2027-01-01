@@ -7,6 +7,7 @@ import { normalize } from '../tokenize.js';
 import { sha256Hex } from '../utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
 import { CortexError } from './errors.js';
+import { matchingExcerpt, truncateExcerpt } from './excerpt.js';
 import { CORTEX_LIMITS } from './policy.js';
 import type { CortexImageIdentity, CortexPolicyV1, CortexQueryReceiptV1 } from './types.js';
 
@@ -101,10 +102,32 @@ export async function retrieveHits(
   if (!normalizedQuery) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
   }
-  if (retriever) return retrieveHost(mounted, maxCandidates, query, normalizedQuery, retriever);
-  if (mounted.v5) return retrieveV5(mounted.v5, maxCandidates, query, normalizedQuery);
+  if (retriever) {
+    return withMatchingExcerpts(mounted, await retrieveHost(mounted, maxCandidates, query, normalizedQuery, retriever));
+  }
+  if (mounted.v5) return withMatchingExcerpts(mounted, retrieveV5(mounted.v5, maxCandidates, query, normalizedQuery));
   if (!mounted.pack) throw new CortexError('CORTEX_IMAGE_INVALID', 'No pack is mounted.', 'image');
-  return retrieveV4(mounted.pack, policy, maxCandidates, query, normalizedQuery, queryEmbedding);
+  return withMatchingExcerpts(
+    mounted,
+    retrieveV4(mounted.pack, policy, maxCandidates, query, normalizedQuery, queryEmbedding),
+  );
+}
+
+/** Quote the part of each hit that the query is about instead of its start. */
+function withMatchingExcerpts(mounted: CortexMounted, retrieval: CortexRetrieval): CortexRetrieval {
+  const { excerptChars } = CORTEX_LIMITS;
+  const hits = retrieval.hits.map((hit) => {
+    // Truncation can leave out one more unit, so only a shorter excerpt is the whole text.
+    if (hit.excerpt.length < excerptChars - 1) return hit;
+    return { ...hit, excerpt: matchingExcerpt(textOf(mounted, hit.id), retrieval.normalizedQuery, excerptChars) };
+  });
+  return { ...retrieval, hits };
+}
+
+function textOf(mounted: CortexMounted, id: string): string {
+  if (mounted.pack) return mounted.pack.blocks[Number(id.slice('block:'.length))] ?? '';
+  const object = mounted.v5?.objects.find((item) => item.id === id);
+  return object ? getTextDecoder().decode(object.bytes) : '';
 }
 
 function mountV4(bytes: Uint8Array): CortexMounted {
@@ -279,15 +302,6 @@ function hitFromObject(object: KnowledgeObjectV1, score: number): RetrievedHit {
   };
   if (source) hit.source = source;
   return hit;
-}
-
-function truncateExcerpt(text: string, maxChars: number): string {
-  if (maxChars <= 0) return '';
-  if (text.length <= maxChars) return text;
-  const before = text.charCodeAt(maxChars - 1);
-  const after = text.charCodeAt(maxChars);
-  const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
-  return text.slice(0, splitsPair ? maxChars - 1 : maxChars);
 }
 
 function escapeEql(query: string): string {
