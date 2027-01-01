@@ -70,6 +70,53 @@ test('an unmet obligation is named on its retrieval', async () => {
   assert.equal(first.met[0].hitIds.length > 0, true);
 });
 
+test('an obligation term is found in documents of any alphabet', async () => {
+  const terms = [
+    'café menu',
+    'größe tabelle',
+    'политика доступа',
+    '退款政策',
+    '개인정보 처리방침',
+    'सुरक्षा नीति',
+  ];
+  for (const term of terms) {
+    const image = createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from(`1. ${term} (2026)\n`),
+          meta: { source: 'policy.md' },
+        },
+      ],
+    });
+    const report = await evaluateKite({
+      image: image.bytes,
+      contract: {
+        ...contract(),
+        obligations: [{ id: 'policy', kind: 'authority', term }],
+      },
+    });
+    assert.equal(report.met.length, 1, term);
+    assert.equal(report.met[0].hitIds.length, 1, term);
+  }
+  for (const term of ['café_menu', 'C++ guide', 'policy  text', '\u0301abc']) {
+    await assert.rejects(
+      evaluateKite({
+        image: imageWithPolicy().bytes,
+        contract: {
+          ...contract(),
+          obligations: [{ id: 'policy', kind: 'authority', term }],
+        },
+      }),
+      (error) =>
+        error.code === 'KITE_CONTRACT_INVALID' &&
+        error.message ===
+          'Obligation term must be words of letters and digits.',
+      term
+    );
+  }
+});
+
 test('a retrieval without an obligation name fails', () => {
   assert.throws(
     () => namedRetrieval('', 'contractor approval', 'contractor approval', []),
