@@ -82,6 +82,13 @@ export async function createCortexSession(input: {
   policy?: Partial<CortexPolicyV1>;
   plan?: unknown;
 }): Promise<CortexSession> {
+  if (!input || typeof input !== 'object') {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Cortex session input must be an object with the image.',
+      'input'
+    );
+  }
   const policy = resolveCortexPolicy(input.policy);
   const mounted = mountCortexImage(input.image);
   const image: CortexImageIdentity = { ...mounted.image };

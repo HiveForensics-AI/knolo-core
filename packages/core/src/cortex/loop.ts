@@ -138,6 +138,27 @@ function assertInputObject(input: unknown, message: string): Record<string, unkn
   return input;
 }
 
+/** createCortexSession is async, so without await a Promise gets here. */
+function assertCortexSession(session: unknown): void {
+  let isSession = false;
+  let isPromise = false;
+  try {
+    const value = session as { mounted?: unknown; policy?: unknown; then?: unknown } | null | undefined;
+    isSession = Boolean(value?.mounted && value.policy);
+    isPromise = !isSession && typeof value?.then === 'function';
+  } catch {
+    // An object that cannot be read is not a session.
+  }
+  if (isSession) return;
+  throw new CortexError(
+    'CORTEX_POLICY_INVALID',
+    isPromise
+      ? 'The Cortex session is a Promise. Use "await createCortexSession(...)" first.'
+      : 'The Cortex session must come from createCortexSession.',
+    'session',
+  );
+}
+
 function ownField(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
@@ -205,6 +226,7 @@ export async function askCortex(
   session: CortexSession,
   input: { question: string; mode?: CortexMode; createdAt?: string; queryEmbedding?: Float32Array },
 ): Promise<CortexTraceV1> {
+  assertCortexSession(session);
   const record = assertInputObject(input, 'Cortex ask input must be an object.');
   const question = normalizeCortexQuestion(ownField(record, 'question') as string);
   const modeInput = ownField(record, 'mode');
