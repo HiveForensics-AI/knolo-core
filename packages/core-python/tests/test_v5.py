@@ -122,6 +122,65 @@ def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_byte
     assert run("FROM note ORDER BY meta.rank DESC LIMIT 1") == ["two"]
 
 
+def test_v5_eql_treats_a_missing_meta_key_as_missing_not_null(image_bytes: bytes):
+    # @knolo/core sorts objects without the ORDER BY key last and never lets a
+    # missing key match null or join with another missing key.
+    metas = [
+        {"name": "a", "priority": 2},
+        {"name": "b", "priority": 1},
+        {"name": "c"},
+        {"name": "d", "owner": None},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "task", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM task ORDER BY meta.priority") == ["b", "a", "c", "d"]
+    assert run("FROM task ORDER BY meta.priority LIMIT 1") == ["b"]
+    assert run("FROM task ORDER BY meta.priority DESC") == ["a", "b", "c", "d"]
+    assert run("FROM task ORDER BY meta.owner") == ["d", "a", "b", "c"]
+    assert run("FROM task WHERE meta.owner = null") == ["d"]
+    assert run("FROM task WHERE meta.missing = null") == []
+    assert run("FROM task JOIN task ON meta.missing = meta.missing") == []
+
+
+def test_v5_eql_does_not_match_booleans_against_integers(image_bytes: bytes):
+    # Python treats True == 1 and False == 0, but EQL scalars are typed like
+    # @knolo/core: a boolean literal never matches an integer value.
+    metas = [
+        {"name": "a", "published": True, "count": 2},
+        {"name": "b", "published": False, "count": 1},
+        {"name": "c", "published": False, "count": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM note WHERE meta.published = true") == ["a"]
+    assert run("FROM note WHERE meta.count = 1") == ["b"]
+    assert run("FROM note WHERE meta.published = 1") == []
+    assert run("FROM note WHERE meta.published = 0") == []
+    assert run("FROM note WHERE meta.count = true") == []
+    assert run("FROM note WHERE meta.count = false") == []
+    assert run("FROM note JOIN note ON meta.published = meta.count") == []
+
+
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])
 def test_v5_verification_fails_closed_on_truncation_or_corruption(image_bytes: bytes, mutator):
     with pytest.raises(InvalidKnowledgeImageError):
