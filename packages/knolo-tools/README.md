@@ -6,9 +6,34 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
-Caller identity is an argument of `search`, `get`, `verify`, `status`, and
-`readAuthorizedMount`. The host must supply that identity from its own
-configuration or attestation. Tool arguments are not a caller.
+Caller identity is an argument of `preflightSearch`, `search`, `get`, `verify`,
+`status`, and `readAuthorizedMount`. The host must supply that identity from
+its own configuration or attestation. Tool arguments are not a caller.
+
+A mount can be `ready` in `status` but deny searches. Before spending an audit
+record, a host can call `service.preflightSearch(request, caller)` synchronously
+with the same request as `search`. It checks the query syntax, byte limit, hit
+limit and mount selection without searching image contents or writing receipts.
+It returns one `KnoloSearchPreflight` row (`imageId`, `stateRoot`, `queryAllowed`)
+per visible mount in configuration order, or in the requested `imageIds` order.
+Explicitly selecting a hidden mount or having no visible mounts still raises
+`ACCESS_DENIED`.
+
+```js
+const request = { query: '"public transit"', limit: 1 };
+const imageIds = service
+  .preflightSearch(request, caller)
+  .filter((row) => row.queryAllowed)
+  .map((row) => row.imageId);
+const result = imageIds.length
+  ? await service.search({ ...request, imageIds }, caller)
+  : null;
+```
+
+`queryAllowed` reports whether the mounted policy permits the mount principal
+to query `chunk` objects. It does not predict hits or grant access to a later
+search. `search` checks permissions again and still rejects a selection that
+includes a denied mount.
 
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,

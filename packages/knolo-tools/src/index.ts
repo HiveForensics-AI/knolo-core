@@ -166,6 +166,12 @@ export type KnoloSearchRequest = {
   limit?: number;
 };
 
+export type KnoloSearchPreflight = {
+  imageId: string;
+  stateRoot: string;
+  queryAllowed: boolean;
+};
+
 export type KnoloSearchHit = {
   imageId: string;
   objectId: string;
@@ -413,14 +419,32 @@ export class KnoloOpenClawService {
     this.#mounts = nextMounts;
   }
 
+  private prepareSearch(request: KnoloSearchRequest, caller: KnoloCaller) {
+    const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
+    const limit = normalizeLimit(request.limit, this.#config.maxHits);
+    const mounts = this.selectMounts(request.imageIds, caller);
+    return { query, limit, mounts };
+  }
+
+  preflightSearch(
+    request: KnoloSearchRequest,
+    caller: KnoloCaller
+  ): KnoloSearchPreflight[] {
+    const { query, mounts } = this.prepareSearch(request, caller);
+    parseKnoloSearch(query);
+    return mounts.map((mount) => ({
+      imageId: mount.config.id,
+      stateRoot: mount.image.stateRoot,
+      queryAllowed: authorizeChunkQuery(mount.policy, mount.config.principal),
+    }));
+  }
+
   async search(
     request: KnoloSearchRequest,
     caller: KnoloCaller,
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
-    const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
-    const limit = normalizeLimit(request.limit, this.#config.maxHits);
-    const mounts = this.selectMounts(request.imageIds, caller);
+    const { query, limit, mounts } = this.prepareSearch(request, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
 
