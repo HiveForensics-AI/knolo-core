@@ -861,6 +861,11 @@ export class KnoloOpenClawService {
         'At least one mounted image is required.'
       );
     }
+    for (let i = 0; i < imageIds.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(imageIds, i)) {
+        throw new KnoloPluginError('QUERY_INVALID', `Missing imageIds[${i}].`);
+      }
+    }
     if (new Set(imageIds).size !== imageIds.length) {
       throw new KnoloPluginError('QUERY_INVALID', 'Image IDs must be unique.');
     }
