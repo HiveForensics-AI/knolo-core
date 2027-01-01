@@ -46,6 +46,8 @@ Run the same command against a `.v5` or `.knolo` V5 Knowledge Image:
 knolo freshness dist/knowledge.v5 --as-of 2026-12-20 --out dist/freshness.receipt.json
 ```
 
+An explicit `{"claims": []}` or a bare `[]` in a V5 `claims` object contributes zero claims, just as before packing. A bare `[]` in a `source` or `chunk` can be ordinary document content, so its file-level metadata is still checked. If an older receipt counted an empty list as an entry, regenerate it with the same date and options before replaying it against the image.
+
 The emitted `knolo-freshness-receipt-v1` binds the image `sha256`, `stateRoot`, and byte length, and computes a canonical CBOR `receiptDigest`.
 
 ## Verifying a receipt

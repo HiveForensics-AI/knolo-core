@@ -351,6 +351,40 @@ test('knolo freshness verifies V5 Knowledge Images and detects tampered receipts
   assert.match(verifyTampered.stderr, /digest mismatch/);
 });
 
+test('packing an empty promotions list does not add an expired claim to a catalog', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-catalog-');
+  mkdirSync(path.join(cwd, 'catalog'));
+  const files = {
+    'promotions.json': { claims: [], review_by: '2026-01-01' },
+    'plans.json': [
+      {
+        id: 'monthly',
+        owner: 'sales',
+        source: 'plans',
+        review_by: '2027-03-01',
+      },
+    ],
+  };
+  const objects = Object.entries(files).map(([name, data]) => {
+    const bytes = Buffer.from(JSON.stringify(data));
+    writeFileSync(path.join(cwd, 'catalog', name), bytes);
+    return { kind: 'claims', bytes, meta: { path: name } };
+  });
+  const image = core.createKnowledgeImageV5({ actor: 'catalog', objects });
+  writeFileSync(path.join(cwd, 'catalog.v5'), image.bytes);
+
+  const audit = (input) =>
+    runCli(['freshness', input, '--as-of', '2026-12-20', '--json'], cwd);
+  const before = audit('catalog');
+  assert.equal(before.status, 0, before.stderr);
+  const summary = JSON.parse(before.stdout).summary;
+  assert.equal(summary.checked, 1);
+  assert.equal(summary.fresh, 1);
+  const after = audit('catalog.v5');
+  assert.deepEqual(JSON.parse(after.stdout).summary, summary);
+  assert.equal(after.status, 0, after.stderr);
+});
+
 test('knolo freshness rejects invalid flags and malformed dates', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-flags-');
   const badFlag = runCli(['freshness', '--bogus'], cwd);

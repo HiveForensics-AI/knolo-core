@@ -471,7 +471,7 @@ function entriesFromV5Object(
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
-        const claims = extractClaimArrayFromJson(parsed);
+        const claims = extractClaimArrayFromJson(parsed, object.kind);
         if (claims !== null) {
           const parentMeta = isPlainObject(parsed)
             ? mergeExtracted(fromMeta, extractFromRecord(parsed))
@@ -536,24 +536,16 @@ function entriesFromV5Object(
 }
 
 function extractClaimArrayFromJson(
-  parsed: unknown
+  parsed: unknown,
+  kind: KnowledgeObjectV1['kind']
 ): Record<string, unknown>[] | null {
-  if (Array.isArray(parsed)) {
-    const rows = parsed.filter((item): item is Record<string, unknown> =>
-      isPlainObject(item)
-    );
-    return rows.length > 0 ? rows : null;
-  }
-  if (isPlainObject(parsed)) {
-    const list = ownField(parsed, 'claims');
-    if (Array.isArray(list)) {
-      const rows = list.filter((item): item is Record<string, unknown> =>
-        isPlainObject(item)
-      );
-      return rows.length > 0 ? rows : null;
-    }
-  }
-  return null;
+  const wrapped = isPlainObject(parsed);
+  const list = wrapped ? ownField(parsed, 'claims') : parsed;
+  if (!Array.isArray(list)) return null;
+  // A bare [] in a source or chunk can be ordinary document content.
+  if (list.length === 0) return wrapped || kind === 'claims' ? [] : null;
+  const rows = list.filter(isPlainObject);
+  return rows.length > 0 ? rows : null;
 }
 
 function evaluateEntry(
