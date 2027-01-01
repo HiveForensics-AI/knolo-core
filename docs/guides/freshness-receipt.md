@@ -16,6 +16,8 @@ It sits beside `knolo outdated`: `knolo outdated` checks pack-level registry ver
 
 Dates must use strict UTC calendar `YYYY-MM-DD` format. Malformed or impossible dates (such as `2026-02-30`) fail closed as `invalid-review-by`.
 
+JSON sources, `knolo.config.json`, and saved freshness receipts may start with a UTF-8 byte order mark. `knolo freshness` ignores that leading mark, the same way it already reads Markdown saved with one. A byte order mark anywhere else in a JSON file is still invalid JSON.
+
 ## Pre-pack audit
 
 Audit a source folder before `knolo build` or `knolo-box build`:

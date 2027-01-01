@@ -11,6 +11,11 @@ const SKIP_DIRS = new Set([
   '.cargo-target',
 ]);
 const CONFIG_FILE = 'knolo.config.json';
+// Windows editors often save JSON with a leading UTF-8 BOM. JSON.parse rejects
+// it, while the Markdown and text readers in @knolo/core already drop it.
+function stripLeadingBom(text) {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
 const DISCLAIMER =
   'A freshness receipt checks declared metadata against --as-of. It does not verify claim truth.';
 
@@ -140,7 +145,7 @@ async function runFreshnessVerify(args, { core, cwd, print }) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    parsed = JSON.parse(stripLeadingBom(readFileSync(receiptPath, 'utf8')));
   } catch (error) {
     throw new Error(
       `Receipt JSON is invalid: ${error instanceof Error ? error.message : String(error)}`
@@ -178,7 +183,7 @@ function excludeOutputReceipt(files, outPath, core) {
   return files.filter((filePath) => {
     if (path.resolve(filePath) !== outPath) return true;
     try {
-      const prior = JSON.parse(readFileSync(outPath, 'utf8'));
+      const prior = JSON.parse(stripLeadingBom(readFileSync(outPath, 'utf8')));
       core.verifyKnowledgeFreshnessReceiptV1(prior);
       return false;
     } catch {
@@ -196,7 +201,7 @@ async function collectConfigSources(cwd) {
       `${CONFIG_FILE} not found. Pass a path or V5 image: knolo freshness <path-or-image>.`
     );
   }
-  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  const config = JSON.parse(stripLeadingBom(readFileSync(configPath, 'utf8')));
   if (
     !config ||
     !Array.isArray(config.sources) ||
@@ -286,7 +291,7 @@ function entriesFromFile(filePath, relPath) {
 
   let parsed;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(stripLeadingBom(text));
   } catch (error) {
     throw new Error(
       `Invalid JSON in ${relPath}: ${error instanceof Error ? error.message : String(error)}`
