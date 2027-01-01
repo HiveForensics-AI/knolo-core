@@ -35,7 +35,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { KnoloPluginError } from '@knolo/tools';
+import { KnoloPluginError, pruneArchivedReceipts } from '@knolo/tools';
 
 let networkCalls = 0;
 function rejectNetwork() {
@@ -486,7 +486,7 @@ test('an unwritable audit directory returns no hits', async () => {
   }
 });
 
-test('audit retention removes the oldest receipt and it no longer verifies', async () => {
+test('audit retention archives the oldest receipt and pruning removes it', async () => {
   const { root, config } = await fixture({ maxAuditRecords: 2 });
   const { client, service } = await connected(config);
   const auditDir = path.join(root, 'audit');
@@ -512,6 +512,8 @@ test('audit retention removes the oldest receipt and it no longer verifies', asy
         .map((id) => `${id}.json`)
         .sort()
     );
+    await service.verifyReceipt(receiptIds[0]);
+    await pruneArchivedReceipts(auditDir);
     await assert.rejects(
       () => service.verifyReceipt(receiptIds[0]),
       (error) => error instanceof KnoloPluginError && error.code === 'NOT_FOUND'
