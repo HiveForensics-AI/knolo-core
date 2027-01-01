@@ -86,7 +86,7 @@ export async function verifyCortexAnswer(input: {
     }
     const selected = new Map<string, { score: number; excerpt: string; sourceDigest: string; source?: string }>();
     for (const round of trace.rounds) {
-      const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding);
+      const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding, true);
       const ids = retrieved.hits.map((hit) => hit.id);
       if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved, round.queryReceipt)) {
         return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
