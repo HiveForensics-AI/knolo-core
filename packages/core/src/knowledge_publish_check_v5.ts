@@ -97,7 +97,13 @@ export function matchKnowledgePublishSecretsV5(text: string): string[] {
 }
 
 export type KnowledgePublishFindingCodeV5 =
-  'secret' | 'email' | 'home-path' | 'path' | 'private-scope' | 'license';
+  | 'secret'
+  | 'email'
+  | 'home-path'
+  | 'path'
+  | 'citation'
+  | 'private-scope'
+  | 'license';
 
 export type KnowledgePublishFindingV5 = {
   code: KnowledgePublishFindingCodeV5;
@@ -194,8 +200,8 @@ export function checkKnowledgePublishV5(
     const chunkPath = stringField(chunk.meta, 'path');
     const chunkText = getTextDecoder().decode(chunk.bytes);
     const header = citationHeader(chunkText);
-    const source = header
-      ?.split('\n')
+    const lines = header?.split('\n') ?? [];
+    const source = lines
       .find((line) => line.startsWith('source: '))
       ?.slice('source: '.length);
     const located = safeReportValue(chunkPath ?? source);
@@ -220,6 +226,28 @@ export function checkKnowledgePublishV5(
           'chunk path is not relative'
         )
       );
+    }
+    if (boxImage && header) {
+      for (const [field, expected] of [
+        ['source', chunkPath],
+        ['locator', stringField(chunk.meta, 'locator')],
+      ] as const) {
+        if (expected === undefined) continue;
+        const prefix = `${field}: `;
+        if (
+          lines.some(
+            (line) =>
+              line.startsWith(prefix) && line.slice(prefix.length) !== expected
+          )
+        ) {
+          findings.push({
+            code: 'citation',
+            ...(reportScope ? { scope: reportScope } : {}),
+            ...(located ? { path: located } : {}),
+            detail: `citation ${field} disagrees with chunk metadata`,
+          });
+        }
+      }
     }
     const headers = [...stringsIn(chunk.meta, true)];
     if (header) headers.push(header);
