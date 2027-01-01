@@ -75,13 +75,72 @@ function redigest(receipt) {
   };
 }
 
-async function searchAndRead(root, service, query) {
-  const result = await service.search({ query }, caller);
+async function searchAndRead(root, service, query, hostCaller = caller) {
+  const result = await service.search({ query }, hostCaller);
   const receiptId = result.receipts[0].receiptId;
   const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
   return { receiptId, receiptPath, receipt };
 }
+
+class SupportRun {
+  sessionId = 'session-1';
+  hostLabel = 'support-console';
+  reads = { agentId: 0, runId: 0 };
+
+  get agentId() {
+    this.reads.agentId++;
+    return 'support-agent';
+  }
+
+  get runId() {
+    this.reads.runId++;
+    return `${this.sessionId}:1`;
+  }
+}
+
+for (const [source, hostCaller] of [
+  ['plain fields', { ...caller, runId: 'session-1:1' }],
+  ['a class with a computed runId', new SupportRun()],
+]) {
+  test(`search records caller IDs supplied by ${source}`, async (t) => {
+    const { root, service } = await fixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { receiptId, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds',
+      hostCaller
+    );
+    assert.equal(receipt.hitCount, 1);
+    await service.verifyReceipt(receiptId);
+    assert.deepEqual(receipt.caller, { ...caller, runId: 'session-1:1' });
+    if (hostCaller instanceof SupportRun) {
+      assert.deepEqual(hostCaller.reads, { agentId: 1, runId: 1 });
+    }
+  });
+}
+
+test('search omits caller IDs that were undefined at search entry', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hostCaller = {
+    agentId: caller.agentId,
+    runId: undefined,
+    sessionId: undefined,
+  };
+  const pending = searchAndRead(
+    root,
+    service,
+    'enterprise refunds',
+    hostCaller
+  );
+  hostCaller.runId = 'next-run';
+  hostCaller.sessionId = 'next-session';
+  const { receiptId, receipt } = await pending;
+  assert.deepEqual(receipt.caller, { agentId: caller.agentId });
+  await service.verifyReceipt(receiptId);
+});
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
