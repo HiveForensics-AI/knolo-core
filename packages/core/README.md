@@ -100,6 +100,12 @@ such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
 parentheses: removing them can change the license terms. The check validates
 expression structure, not membership in the SPDX license list.
 
+For images built by `knolo-box`, the publish check compares the excerpt’s
+`source` and `locator` header fields with `meta.path` and `meta.locator` when
+both values are present. A `citation` finding means the excerpt and metadata
+point to different files or ranges. Rebuild from the intended source before
+sharing. `allowFindings: true` permits the mismatch but keeps it in the report.
+
 Single-writer transactions with detached snapshot readers are available through
 `KnowledgeImageStoreV5`:
 

@@ -196,6 +196,62 @@ test('chunk paths must be relative for a box image', () => {
   );
 });
 
+test('Box publish checks flag conflicting source and locator citations', () => {
+  const path = 'skills/billing/SKILL.md';
+  const built = image({ meta: { path, locator: 'lines 8-10' } });
+  const report = check(built);
+  assert.equal(report.verified, true);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.findings, [
+    {
+      code: 'citation',
+      scope: 'skills',
+      path,
+      detail: 'citation source disagrees with chunk metadata',
+    },
+    {
+      code: 'citation',
+      scope: 'skills',
+      path,
+      detail: 'citation locator disagrees with chunk metadata',
+    },
+  ]);
+  const override = check(built, { allowFindings: true });
+  assert.equal(override.ok, true);
+  assert.deepEqual(override.findings, report.findings);
+});
+
+test('Box checks compare only supplied citation fields, not examples in the body', () => {
+  const path = 'guides/fares.md';
+  const text = `source: ${path}\r\nlocator: lines 1-1\r\n\r\nsource: demo.md\nlocator: lines 9-9`;
+  const options = { path, header: false, text };
+  assert.deepEqual(check(image(options)).findings, []);
+  assert.deepEqual(check(image({ path, header: false })).findings, []);
+  const meta = { locator: 'lines 2-4' };
+  assert.deepEqual(
+    check(image({ ...options, actor: 'guide', meta })).findings,
+    []
+  );
+  const mismatch = check(image({ ...options, meta }));
+  assert.equal(mismatch.ok, false);
+  assert.deepEqual(
+    mismatch.findings.map((f) => f.code),
+    ['citation']
+  );
+});
+
+test('a repeated source cannot contradict the Box path silently', () => {
+  const path = 'guides/fares.md';
+  const text = `source: ${path}\nsource: old.md\nsource: old.md\n\nFares`;
+  const report = check(image({ path, header: false, text }));
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings.map((f) => f.code),
+    ['citation']
+  );
+  assert.equal(JSON.stringify(report).includes('old.md'), false);
+});
+
 test('a non-box image without a path can still pass', () => {
   const built = createKnowledgeImageV5({
     actor: 'knolo-migration',
