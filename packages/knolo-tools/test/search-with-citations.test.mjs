@@ -6,7 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createKnowledgeImageV5 } from '@knolo/core';
-import { citeReceiptBundle, KnoloOpenClawService } from '../dist/index.js';
+import * as tools from '../dist/index.js';
+
+const { citeReceiptBundle, KnoloOpenClawService } = tools;
 
 const caller = {
   agentId: 'desk',
@@ -56,7 +58,29 @@ async function setup(t, overrides = {}, extraObjects = []) {
   return { service, image, config, mount };
 }
 
-test('a host can cite both searches after retention removes the first record', async (t) => {
+// Older stores drop the first receipt on rotation. Journal-backed stores
+// archive it, so prune only that test receipt before checking the host copy.
+async function checkRotationAndPrune(service, auditDir, firstId, secondId) {
+  const files = await readdir(auditDir);
+  const live = files.filter((name) => name.endsWith('.json'));
+  assert.deepEqual(live, [secondId + '.json']);
+  if (typeof tools.pruneArchivedReceipts === 'function') {
+    assert.deepEqual(await readdir(path.join(auditDir, 'archive')), [
+      firstId + '.json',
+    ]);
+    await service.verifyReceipt(firstId);
+    await tools.pruneArchivedReceipts(auditDir, [firstId]);
+    const report = await tools.verifyReceiptJournal(auditDir);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.pruned, [firstId]);
+  } else {
+    assert.deepEqual(files, live);
+  }
+  await assert.rejects(service.verifyReceipt(firstId), { code: 'NOT_FOUND' });
+  await service.verifyReceipt(secondId);
+}
+
+test('a host can cite both searches after the first receipt is gone', async (t) => {
   const { service, image, config } = await setup(t, { maxAuditRecords: 1 });
   const [first, second] = await Promise.all([
     service.searchWithCitations(request, caller, budget),
@@ -64,12 +88,12 @@ test('a host can cite both searches after retention removes the first record', a
   ]);
   assert.equal(first.result.hits.length, 1);
   assert.equal(second.result.hits.length, 0);
-  await assert.rejects(service.verifyReceipt(first.sources[0].receiptId), {
-    code: 'NOT_FOUND',
-  });
-  assert.deepEqual(await readdir(config.auditDir), [
-    second.sources[0].receiptId + '.json',
-  ]);
+  await checkRotationAndPrune(
+    service,
+    config.auditDir,
+    first.sources[0].receiptId,
+    second.sources[0].receiptId
+  );
   for (const { result, sources } of [first, second]) {
     assert.deepEqual(Object.keys(result).sort(), [
       'hits',
@@ -191,7 +215,7 @@ test('UTF-8 bytes count toward the limit, even for a miss', async (t) => {
 });
 
 test('a host can choose the earlier search for the same passage after rotation', async (t) => {
-  const { service, image } = await setup(t, { maxAuditRecords: 1 }, [
+  const { service, image, config } = await setup(t, { maxAuditRecords: 1 }, [
     {
       kind: 'chunk',
       bytes: new TextEncoder().encode('Shipping on Fridays.'),
@@ -226,10 +250,12 @@ test('a host can choose the earlier search for the same passage after rotation',
   assert.equal(earlier.excerpt, later.excerpt);
   assert.notEqual(earlier.planRoot, later.planRoot);
   assert.notEqual(earlier.receiptId, later.receiptId);
-  await assert.rejects(service.verifyReceipt(earlier.receiptId), {
-    code: 'NOT_FOUND',
-  });
-  await service.verifyReceipt(later.receiptId);
+  await checkRotationAndPrune(
+    service,
+    config.auditDir,
+    earlier.receiptId,
+    later.receiptId
+  );
 
   const { bundle, answer } = pending.get(earlier.receiptId);
   pending.clear();

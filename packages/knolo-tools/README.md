@@ -39,9 +39,11 @@ order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
 ## Save a citation at search time
 
-A host runs two searches before rendering a reply. By then the first local
-receipt may already have aged out. Use `searchWithCitations` if the host is
-allowed to keep a separate copy. Use `search` for the ordinary result alone.
+A host runs two searches before rendering a reply. The first receipt can
+leave the active audit directory before the host decides which hit to cite.
+A journal may keep an archived copy until it is pruned.
+Use `searchWithCitations` if the host is allowed to keep a separate copy.
+Use `search` for the ordinary result alone.
 
 ```js
 const { result, sources } = await service.searchWithCitations(
