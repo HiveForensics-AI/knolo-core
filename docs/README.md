@@ -98,6 +98,8 @@ operational guides for Knolo.
   `https://hub.knolo.dev`. `--hub` is a local directory for an offline
   catalog. The hub stores packs and does not answer questions. Box stays
   separate.
+- [SparkACEHarness](../examples/sparkaceharness/README.md) — compare returned
+  excerpts and check whether a required passage survived a search change.
 - [Community hub and one install path](hub/COMMUNITY.md) — how the CLI,
   Box, MCP, and hub.knolo.dev fit one setup. `knolo setup` prepares a
   local index when Box is available and prints the hub next steps.
@@ -183,8 +185,6 @@ operational guides for Knolo.
   process does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. Bind mcpo to localhost and set an API key. A missing config fails
   closed.
-- [SparkACEHarness](../examples/sparkaceharness/README.md) — compare the excerpt
-  bytes returned by two Knolo searches with a local structured skill.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. The config and the pinned image must be readable inside the sandbox.

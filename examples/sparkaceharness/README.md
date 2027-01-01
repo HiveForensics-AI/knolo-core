@@ -24,6 +24,23 @@ not increase coverage. This measures the recorded excerpts. It cannot
 establish who produced a bundle, whether the model used those bytes or
 whether a claim is correct.
 
+## Did the refund deadline survive?
+
+Start with `refunds` and a 96-byte cap. In the pinned [policy text](../glama/docs/refunds.md),
+bytes `[58, 65)` spell `30 days`. Mark those bytes as required for this
+comparison. Change the query to `refunds OR receipt` with a smaller cap
+per result. Both documents now match.
+
+| Cap | Total returned | Kept | Removed | Added | Missing from `30 days` |
+| --: | -------------: | ---: | ------: | ----: | ---------------------: |
+|  58 |            116 |   58 |      38 |    58 |                7 bytes |
+|  64 |            128 |   64 |      32 |    64 |                 1 byte |
+|  65 |            130 |   65 |      31 |    65 |                0 bytes |
+
+All three responses grew. Only the last one kept the whole deadline.
+The host test below runs all three comparisons. It also tries to start
+from the truncated 64-byte result, which fails the baseline check.
+
 ## Run the checks
 
 From the Knolo repository root, after `npm install`:
@@ -84,6 +101,14 @@ const result = await compare(
 );
 console.log(result.bytes, result.citations);
 ```
+
+To track one passage, also supply `required: { objectId, start, end }` in
+the first argument. Choose the ID from the pinned source you want to keep
+and use UTF-8 byte offsets within that object. Check
+`result.bytes.missingRequired === 0` before accepting the change. The
+comparison rejects an empty range or one missing from the baseline. A hit
+on another object at the same offsets cannot fill the gap. Without
+`required`, the original three counts are returned.
 
 The Node host calls `citeReceiptBundle` for each side, requires replay,
 an allowed decision and the same expected pins and principal. It retains

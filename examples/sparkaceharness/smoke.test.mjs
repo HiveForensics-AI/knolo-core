@@ -102,6 +102,27 @@ test('replay the searches, send only local ordinals and half-open spans', async 
   );
 });
 
+test('project a required quote without sending its text or object ID', async (t) => {
+  const args = await pair(t);
+  const [{ objectId }] = JSON.parse(args.before).receipt.returned;
+  const required = { objectId, start: 58, end: 60, label: 'host only' };
+  const { input } = project({ ...args, required });
+  assert.deepEqual(JSON.parse(input).required, [0, 58, 60]);
+  assert.ok(!input.includes(objectId) && !input.includes('host only'));
+  for (const bad of [
+    { objectId: 'unknown' },
+    { start: -1 },
+    { start: 60 },
+    { end: 60.5 },
+    { end: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    assert.throws(
+      () => project({ ...args, required: { ...required, ...bad } }),
+      /required range/
+    );
+  }
+});
+
 const harness = process.env.SPARK_HOME;
 const python = process.env.SPARK_PYTHON;
 test(
@@ -124,5 +145,23 @@ test(
     assert.deepEqual(disjoint.bytes, { kept: 0, removed: 64, added: 64 });
     const more = await run({ before: await search(t, 'nocontentfound', 64) });
     assert.deepEqual(more.bytes, { kept: 0, removed: 0, added: 192 });
+
+    // A larger response can still cut the refund deadline out of the policy.
+    const before = await search(t, 'refunds', 96);
+    const [{ objectId }] = JSON.parse(before).receipt.returned;
+    const policyBytes = await readFile(join(demo, 'docs/refunds.md'));
+    assert.equal(policyBytes.subarray(58, 65).toString(), '30 days');
+    const required = { objectId, start: 58, end: 65 };
+    for (const cap of [58, 64, 65]) {
+      const after = await search(t, 'refunds OR receipt', cap);
+      const result = await run({ before, after, required });
+      assert.deepEqual(result.bytes, {
+        kept: cap,
+        removed: 96 - cap,
+        added: cap,
+        missingRequired: 65 - cap,
+      });
+    }
+    await assert.rejects(run({ required }), /baseline/);
   }
 );

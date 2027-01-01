@@ -19,4 +19,11 @@ def compare(pair):
     before, after = pair["before"], pair["after"]
     a, b = covered(before), covered(after)
     both = a + b - covered(before + after)
-    return {"kept": both, "removed": a - both, "added": b - both}
+    counts = {"kept": both, "removed": a - both, "added": b - both}
+    if "required" in pair:
+        required = pair["required"]
+        # The increase in union length is exactly the uncovered part.
+        if covered([required]) == 0 or covered(before + [required]) != a:
+            raise ValueError("Required passage must be present in the baseline")
+        counts["missingRequired"] = covered(after + [required]) - b
+    return counts

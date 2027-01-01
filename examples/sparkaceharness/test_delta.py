@@ -26,6 +26,24 @@ class TestDelta(unittest.TestCase):
             a, b = byte_set(old), byte_set(new)
             result = compare({"before": old * 2, "after": new})
             self.assertEqual(result, {"kept": len(a & b), "removed": len(a - b), "added": len(b - a)})
+            for span in old:
+                if span[1] < span[2]:
+                    guarded = compare({"before": old * 2, "after": new, "required": span})
+                    self.assertEqual(guarded["missingRequired"], len(byte_set([span]) - b))
+                    break
+
+    def test_passage_across_adjacent_spans(self):
+        baseline = [[2, 9, 14], [2, 4, 9]]
+        result = compare({
+            "before": baseline, "required": [2, 5, 13],
+            "after": [[2, 0, 7], [2, 5, 7], [2, 11, 18], [1, 7, 11]],
+        })
+        self.assertEqual(result["missingRequired"], 4)
+
+    def test_reject_unusable_baseline(self):
+        for span in [[0, 1, 1], [1, 0, 2], [0, 0, 4], [0, 0, True]]:
+            with self.assertRaises(ValueError):
+                compare({"before": [[0, 0, 3]], "after": [], "required": span})
 
     def test_invalid_span(self):
         for span in [[0, 3, 1], [1, -1, 0], [1, 0, True]]:

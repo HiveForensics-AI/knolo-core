@@ -9,7 +9,7 @@ import { citeReceiptBundle } from '@knolo/tools';
 const skills = fileURLToPath(new URL('./skills/', import.meta.url));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 
-export function project({ before, after, image, pins, principal }) {
+export function project({ before, after, image, pins, principal, required }) {
   const keys = new Map();
   function verify(raw) {
     const bundle = JSON.parse(
@@ -40,8 +40,24 @@ export function project({ before, after, image, pins, principal }) {
   }
   const a = verify(before);
   const b = verify(after);
+  const input = { before: a.spans, after: b.spans };
+  if (required !== undefined) {
+    const { objectId, start, end } = required ?? {};
+    const key = keys.get(objectId);
+    if (
+      key === undefined ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      start >= end
+    ) {
+      throw new Error('Expected a known object and a nonempty required range');
+    }
+    // Never forward the object ID, a source label or caller-supplied text.
+    input.required = [key, start, end];
+  }
   return {
-    input: JSON.stringify({ before: a.spans, after: b.spans }),
+    input: JSON.stringify(input),
     citations: { before: a.answer, after: b.answer },
   };
 }
