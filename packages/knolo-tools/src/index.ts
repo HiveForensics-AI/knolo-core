@@ -855,16 +855,17 @@ export class KnoloOpenClawService {
       }
       return visible;
     }
-    if (!Array.isArray(imageIds) || !imageIds.length) {
+    const ids = snapshotImageIds(imageIds);
+    if (!ids) {
       throw new KnoloPluginError(
         'QUERY_INVALID',
-        'At least one mounted image is required.'
+        'imageIds must be a nonempty array with no missing or unreadable entries.'
       );
     }
-    if (new Set(imageIds).size !== imageIds.length) {
+    if (new Set(ids).size !== ids.length) {
       throw new KnoloPluginError('QUERY_INVALID', 'Image IDs must be unique.');
     }
-    return imageIds.map((id) => this.requireMount(id, caller));
+    return ids.map((id) => this.requireMount(id, caller));
   }
 
   private requireMount(imageId: string, caller: KnoloCaller): MountSnapshot {
@@ -1450,6 +1451,22 @@ function normalizeQuery(query: string, maxBytes: number): string {
     );
   }
   return normalized;
+}
+
+function snapshotImageIds(imageIds: string[]): string[] | null {
+  try {
+    if (!Array.isArray(imageIds)) return null;
+    const length = imageIds.length;
+    if (!Number.isSafeInteger(length) || length < 1) return null;
+    const ids: string[] = [];
+    for (let i = 0; i < length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(imageIds, i)) return null;
+      ids.push(imageIds[i]);
+    }
+    return ids;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeLimit(limit: number | undefined, maximum: number): number {

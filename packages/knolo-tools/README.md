@@ -20,6 +20,11 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+Omit `imageIds` to search all images visible to the caller. An explicit list
+must be nonempty and contain unique IDs with no gaps. `search` reads each ID
+once. If a slot is missing or the array cannot be read, `search` rejects the
+request with `QUERY_INVALID` before writing or evicting any receipt.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
