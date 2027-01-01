@@ -435,6 +435,406 @@ test('a small exported function stays expandable beside a large sibling', async 
   );
 });
 
+async function connectCodeClient() {
+  const [{ Client }, { InMemoryTransport }] = await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+  ]);
+  const server = code.createCodeMcpServer();
+  const client = new Client({ name: 'knolo-code-test', version: '0.0.0' });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    client.connect(clientTransport),
+    server.connect(serverTransport),
+  ]);
+  return client;
+}
+
+test('MCP scopes an overload search to the requested file and kind', async (t) => {
+  const dir = await mkdirTemp();
+  const parser = [
+    'export function sizeOf(x: string): number;',
+    'export function sizeOf(x: Uint8Array): number;',
+    'export function sizeOf(x: { length: number }) {',
+    '  return x.length;',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'parser.ts'), parser);
+  await writeFile(
+    path.join(dir, 'other.ts'),
+    'export function copy(x: Uint8Array) { return new Uint8Array(x); }'
+  );
+  const client = await connectCodeClient();
+  t.after(() => client.close());
+  await code.buildCodeImage(dir);
+  const scoped = await client.callTool({
+    name: 'code_image_query',
+    arguments: {
+      root: dir,
+      query: 'Uint8Array',
+      type: 'function',
+      path: 'parser.ts',
+      topK: 1,
+    },
+  });
+  assert.equal(scoped.isError, undefined);
+  const result = JSON.parse(scoped.content[0].text);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].id, 'chunk/parser.ts#L1-L5/function/sizeOf');
+  assert.equal(result.chunks[0].text, parser);
+});
+
+test('an overload-only search term expands to the implementation', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function read(x: Uint8Array): number;',
+    "export function read(x: 'azure'): number;",
+    '// This comment belongs to the source range, not the outline.',
+    'export function read(x: Uint8Array | string) {',
+    '  return x.length;',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'api.ts'), api + '\n');
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    type: 'function',
+    query: 'azure',
+    topK: 1,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/api.ts#L1-L6/function/read');
+  assert.equal(hit.text, api);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, hit.text);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  const outline = await code.codeImageStructure('api.ts', dir);
+  assert.equal(outline.ok, true);
+  assert.equal(outline.chunks[0].text.match(/function read/g)?.length, 3);
+  assert.doesNotMatch(outline.chunks[0].text, /return |comment/);
+});
+
+test('constructor and method overloads stay in their class and scope', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Reader {',
+    '  constructor(x: string);',
+    '  constructor(x: string | number) {}',
+    '  static read(x: string): string;',
+    '  static read(x: string) { return x; }',
+    '  read(x: number): number;',
+    '  read(x: number) { return x; }',
+    '}',
+    'declare function read(x: string): string;',
+    'declare function read(x: number): number;',
+    'function other() {}',
+  ];
+  await writeFile(path.join(dir, 'reader.ts'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const calls = chunks.filter((c) => ['function', 'method'].includes(c.kind));
+  assert.deepEqual(
+    calls.map((c) => [c.name, c.start, c.end]),
+    [
+      ['constructor', 2, 3],
+      ['read', 4, 5],
+      ['read', 6, 7],
+      ['read', 9, 9],
+      ['read', 10, 10],
+      ['other', 11, 11],
+    ]
+  );
+  assert.equal(calls[1].text, lines.slice(3, 5).join('\r\n').trim());
+});
+
+test('overloads compare property keys before display-name sanitization', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Stream {',
+    "  'read'(x: string): number;",
+    '  read(x: number): number;',
+    "  ['read'](x: string | number) { return Number(x); }",
+    '  write\\u0042yte(x: number): void;',
+    '  writeByte(x: number) {}',
+    '}',
+    // Incomplete edits can leave a different method next to a signature.
+    // Both keys below have the same display name in the scanned image.
+    'class Editing {',
+    "  'a-b'(x: string): void;",
+    "  'a b'(x: string) {}",
+    '  #work(x: number): void;',
+    '  work(x: number) {}',
+    '}',
+  ];
+  await writeFile(path.join(dir, 'stream.ts'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const methods = chunks.filter((c) => c.kind === 'method');
+  assert.deepEqual(
+    methods.map((c) => [c.start, c.end]),
+    [
+      [2, 4],
+      [5, 6],
+      [9, 9],
+      [10, 10],
+      [11, 11],
+      [12, 12],
+    ]
+  );
+  assert.equal(methods[0].name, 'read');
+  assert.equal(methods[0].text, lines.slice(1, 4).join('\n').trim());
+});
+
+test('large gaps between overloads leave short implementations expandable', async () => {
+  const dir = await mkdirTemp();
+  const body = 'function load(n: number) { return n; }';
+  await writeFile(
+    path.join(dir, 'gap.ts'),
+    ['function load(n: number): number;', '// ' + '測'.repeat(6000), body].join(
+      '\n'
+    )
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const fns = chunks.filter((c) => c.kind === 'function');
+  assert.equal(fns.length, 2);
+  assert.equal(fns[1].text, body);
+});
+
+test('a crowded overload query keeps the exact callable and its receipt', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function decodeFrame(x: string): number;',
+    'export function decodeFrame(x: Uint8Array): number;',
+    '// ' + '測'.repeat(3000),
+    'export function decodeFrame(x: string | Uint8Array) { return x.length; }',
+  ].join('\n');
+  const other = [
+    'function example() {',
+    '  // ' + 'decodeFrame '.repeat(20) + '\\'.repeat(4000),
+    '  return decodeFrame("abc");',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'frames.ts'), [other, api].join('\n'));
+  await code.buildCodeImage(dir);
+  const input = { root: dir, query: 'decodeFrame' };
+  const result = await code.codeImageQuery(input);
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const hit = result.chunks.find((c) => c.name === input.query);
+  assert.equal(hit.text, api);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.receipt.hits.length, result.chunks.length);
+  const omitted = result.chunks.find((c) => c.name === 'example');
+  assert.equal(omitted.text, '');
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: omitted.id,
+  });
+  assert.equal(expanded.chunks[0].text, other);
+  assert.equal(
+    result.tokenEstimate,
+    result.chunks.reduce((sum, c) => sum + code.estimateTokens(c.text), 0)
+  );
+  assert.equal(
+    JSON.stringify(await code.codeImageQuery(input)),
+    JSON.stringify(result)
+  );
+});
+
+test('an oversized first hit cannot hide a later overload or its receipt', async () => {
+  const dir = await mkdirTemp();
+  const big = 'function read() {\n// ' + 'read plankton '.repeat(1500) + '\n}';
+  const api = [
+    'export function read(x: "plankton"): number;',
+    'export function read(x: string) { return x.length; }',
+  ].join('\n');
+  await writeFile(path.join(dir, 'a.ts'), big);
+  await writeFile(path.join(dir, 'b.ts'), api);
+  await code.buildCodeImage(dir);
+  for (const query of ['read', 'plankton']) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query,
+      type: 'function',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.truncated, true);
+    assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+    assert.deepEqual(
+      result.chunks.map((c) => c.path),
+      ['a.ts', 'b.ts']
+    );
+    assert.deepEqual(
+      result.chunks.map((c) => c.text),
+      ['', api]
+    );
+    assert.equal(result.tokenEstimate, code.estimateTokens(api));
+    assert.equal(result.receipt.verified, true);
+    assert.equal(result.receipt.hits.length, 2);
+  }
+});
+
+test('a crowded overload query matches the scanner spelling of a symbol', async () => {
+  const dir = await mkdirTemp();
+  const api = [
+    'export function _read(x: string): number;',
+    '// ' + '測'.repeat(2950),
+    'export function _read(x: string | Uint8Array) { return x.length; }',
+  ].join('\n');
+  const caller =
+    'function log() { /* ' + '_read '.repeat(20) + '\\'.repeat(4000) + ' */ }';
+  await writeFile(path.join(dir, 'src.ts'), caller + '\n' + api);
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({ root: dir, query: '_read' });
+  assert.equal(result.truncated, true);
+  assert.equal(result.chunks.find((c) => c.name === 'read').text, api);
+  assert.equal(result.chunks.find((c) => c.name === 'log').text, '');
+  assert.equal(result.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  assert.equal('symbol' in result, false);
+});
+
+test('overload queries distinguish declarations with the same image name', async () => {
+  const dir = await mkdirTemp();
+  const gap = '測'.repeat(2700);
+  // Both implementations mention both names. Only one fits in the response.
+  const overload = (name, other) =>
+    [
+      `export function ${name}(x: string): number;`,
+      '// ' + gap,
+      `export function ${name}(x: string) { return x ? ${other}("") : 0; }`,
+    ].join('\n');
+  const plain = overload('read', '_read');
+  const prefixed = overload('_read', 'read');
+  await writeFile(path.join(dir, 'src.ts'), plain + '\n' + prefixed);
+  await code.buildCodeImage(dir);
+  for (const [query, expected] of [
+    ['read', plain],
+    ['_read', prefixed],
+  ]) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query,
+      type: 'function',
+    });
+    assert.equal(result.truncated, true);
+    assert.deepEqual(
+      result.chunks.map((c) => c.name),
+      ['read', 'read']
+    );
+    assert.deepEqual(
+      result.chunks.map((c) => c.text).filter(Boolean),
+      [expected],
+      query
+    );
+    assert.equal(result.receipt.verified, true);
+    assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  }
+});
+
+test('ambiguous headings use the pinned declaration, even after a file edit', async () => {
+  const dir = await mkdirTemp();
+  const a = '甲'.repeat(2700);
+  const b = '乙'.repeat(2700);
+  const cases = [
+    [
+      'methods.ts',
+      '#read',
+      `class C { read() { return "${a}"; }\n#read() { return "${b}"; } }`,
+    ],
+    [
+      'exports.ts',
+      '_read',
+      `export const read = () => "${a}",\n_read = () => "${b}";`,
+    ],
+    [
+      'defs.py',
+      '_read',
+      `def read():\n    return "${a}"\n@trace\ndef _read():\n    return "${b}"`,
+    ],
+  ];
+  for (const [file, , source] of cases)
+    await writeFile(path.join(dir, file), source);
+  await code.buildCodeImage(dir);
+  for (const [file, query] of cases) {
+    await writeFile(path.join(dir, file), '');
+    const type = file === 'methods.ts' ? 'method' : 'function';
+    const result = await code.codeImageQuery({
+      root: dir,
+      path: file,
+      type,
+      query,
+    });
+    assert.equal(result.truncated, true, file);
+    assert.equal(result.chunks.length, 2, file);
+    assert.ok(
+      result.chunks.some((c) => c.text.includes(b)),
+      file
+    );
+    assert.equal(result.receipt.verified, true);
+  }
+});
+
+test('a type-only overload query keeps a callable implementation visible', async () => {
+  const dir = await mkdirTemp();
+  const signatures = Array.from(
+    { length: 65 },
+    (_, i) =>
+      `export function measure(x: "case_${i}", source: PulseEmitter): number;`
+  );
+  const implementation = [
+    ...signatures,
+    '// ' + 'a'.repeat(6500),
+    'export function measure(x: string, source: unknown) { return x.length; }',
+  ].join('\n');
+  const api = 'export interface PulseEmitter { start(): void; }';
+  await writeFile(path.join(dir, 'measure.ts'), api + '\n' + implementation);
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'PulseEmitter',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.equal(result.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+  const get = (kind) => result.chunks.find((c) => c.kind === kind);
+  assert.equal(get('export').text, api);
+  assert.equal(get('function').text, implementation);
+  const outline = get('structure');
+  assert.equal(outline.text, '');
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: outline.id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.match(expanded.chunks[0].text, /PulseEmitter/);
+
+  // A higher-ranked function can be too large even on its own. Its
+  // presence must not let the outline displace the next implementation.
+  await writeFile(
+    path.join(dir, 'oversized.ts'),
+    'function overloadHelp() {\n // ' + 'PulseEmitter '.repeat(1550) + '\n}'
+  );
+  await code.buildCodeImage(dir);
+  const crowded = await code.codeImageQuery({
+    root: dir,
+    query: 'PulseEmitter',
+  });
+  assert.equal(crowded.ok, true);
+  const firstFunction = crowded.chunks.find((c) => c.kind === 'function');
+  assert.equal(firstFunction.name, 'overloadHelp');
+  assert.equal(firstFunction.text, '');
+  const hit = crowded.chunks.find((c) => c.id === get('function').id);
+  assert.equal(hit.text, implementation);
+  assert.equal(crowded.receipt.verified, true);
+  assert.ok(bytes(JSON.stringify(crowded)) <= code.MAX_RESPONSE_BYTES);
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [
@@ -513,21 +913,8 @@ test('expand returns one verified range', async () => {
 });
 
 test('mcp lists the code tools and answers one query', async () => {
-  const [{ Client }, { InMemoryTransport }] = await Promise.all([
-    import('@modelcontextprotocol/client'),
-    import('@modelcontextprotocol/server'),
-  ]);
   const dir = await tempSample();
-  await mkdir(dir, { recursive: true });
-  await cp(sampleDir, dir, { recursive: true });
-  const server = code.createCodeMcpServer();
-  const client = new Client({ name: 'knolo-code-test', version: '0.0.0' });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await Promise.all([
-    client.connect(clientTransport),
-    server.connect(serverTransport),
-  ]);
+  const client = await connectCodeClient();
   const listed = await client.listTools();
   assert.deepEqual(
     listed.tools.map((tool) => tool.name).sort(),

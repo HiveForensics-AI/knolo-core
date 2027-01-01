@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import { declaredCallableName, sanitizeName, type CodeKind } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -174,6 +174,7 @@ export async function codeImageQuery(
     const result = finish('code_image_query', chunks, {
       packDigest: loaded.pin.packDigest,
       receipt: queried.receipt,
+      symbol: input.query.trim(),
     });
     cache.set(key, JSON.stringify(result));
     return result;
@@ -283,11 +284,83 @@ export function failure(error: unknown): CodeToolFailure {
 function finish(
   tool: string,
   chunks: CodeToolChunk[],
-  extra: { packDigest: string; receipt: BlockReceipt | Record<string, unknown> }
+  {
+    symbol,
+    ...extra
+  }: {
+    packDigest: string;
+    receipt: BlockReceipt | Record<string, unknown>;
+    symbol?: string;
+  }
 ): CodeToolResult {
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
+  // Prefer exact callables, then the first callable that fits. Fill the
+  // remaining space with whole hits in ranking order.
+  // Only change which bodies are present. The receipt fixes the hit order.
+  if (
+    symbol &&
+    chunks.some((c) => c.kind === 'function' || c.kind === 'method')
+  ) {
+    const partial = baseResult(
+      tool,
+      chunks.map((c) => ({ ...c, text: '' })),
+      {
+        ...extra,
+        truncated: true,
+        note: 'Use code_image_expand with an id to read omitted source.',
+      }
+    );
+    const fits = () =>
+      Buffer.byteLength(JSON.stringify(partial)) <= MAX_RESPONSE_BYTES;
+    if (fits()) {
+      const callable = (c: CodeToolChunk) =>
+        c.kind === 'function' || c.kind === 'method';
+      // Image headings store _read as read. Normalize a single identifier
+      // the same way, without turning a phrase into a synthetic name.
+      const name = /^#?[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(symbol)
+        ? sanitizeName(symbol)
+        : symbol;
+      const priority = chunks.map((c) =>
+        Number(c.name === name && callable(c))
+      );
+      if (priority.filter(Boolean).length > 1) {
+        for (const [i, c] of chunks.entries()) {
+          if (
+            priority[i] &&
+            Buffer.byteLength(c.text) <= MAX_RESPONSE_BYTES &&
+            declaredCallableName(c) === symbol
+          ) {
+            priority[i]++;
+          }
+        }
+      }
+      const order = chunks
+        .map((_, i) => i)
+        .sort((a, b) => priority[b] - priority[a]);
+      const include = (i: number) => {
+        const chunk = chunks[i];
+        if (Buffer.byteLength(chunk.text) > MAX_RESPONSE_BYTES) return false;
+        const tokens = estimateTokens(chunk.text);
+        const empty = partial.chunks[i];
+        partial.chunks[i] = chunk;
+        partial.tokenEstimate += tokens;
+        if (fits()) return true;
+        partial.chunks[i] = empty;
+        partial.tokenEstimate -= tokens;
+        return false;
+      };
+      // An outline can outrank the implementation for a type-only query.
+      for (const i of order) {
+        if (callable(chunks[i]) && include(i)) break;
+      }
+      for (const i of order) {
+        if (partial.chunks[i] !== chunks[i]) include(i);
+      }
+      return partial;
+    }
+  }
   const slim = baseResult(
     tool,
     chunks.map((chunk) => ({ ...chunk, text: '' })),

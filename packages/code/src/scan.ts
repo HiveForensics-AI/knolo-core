@@ -192,7 +192,15 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   );
   const chunks: CodeChunk[] = [];
   const handledClasses = new Set<ts.Node>();
+  const overloads = new Map<ts.Node, ts.Node[]>();
   const visit = (node: ts.Node, insideClass: boolean) => {
+    if (ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)) {
+      indexOverloads(node.statements, overloads);
+    } else if (ts.isClassLike(node)) {
+      indexOverloads(node.members, overloads);
+    }
+    const group = overloads.get(node);
+    if (group && group.at(-1) !== node) return;
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
       chunks.push(nodeChunk(source, filePath, node, 'class', name));
@@ -217,8 +225,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ) {
       const name = ts.isConstructorDeclaration(node)
         ? 'constructor'
-        : nodeName(node.name, 'anon');
-      chunks.push(nodeChunk(source, filePath, node, 'method', name));
+        : ((group && literalName(node.name)) ?? nodeName(node.name, 'anon'));
+      chunks.push(nodeChunk(source, filePath, node, 'method', name, group));
     } else if (ts.isFunctionDeclaration(node)) {
       chunks.push(
         nodeChunk(
@@ -226,7 +234,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           filePath,
           node,
           'function',
-          nodeName(node.name, 'default')
+          nodeName(node.name, 'default'),
+          group
         )
       );
     } else if (
@@ -287,6 +296,101 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   };
   visit(source, false);
   return chunks;
+}
+
+function isCallableDeclaration(
+  node: ts.Node
+): node is
+  ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration {
+  return (
+    ts.isFunctionDeclaration(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isConstructorDeclaration(node)
+  );
+}
+
+// Quoted, escaped and literal computed keys can name the same method.
+// Preserve source spelling for dynamic expressions and private names.
+function literalName(name: ts.PropertyName | undefined): string | undefined {
+  if (!name) return undefined;
+  if (ts.isIdentifier(name)) return name.text;
+  const key = ts.isComputedPropertyName(name) ? name.expression : name;
+  if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
+}
+
+// A heading can collapse read, _read and #read to the same display name.
+// Inspect only ambiguous declarations, using the pinned source, never the live file.
+export function declaredCallableName(
+  chunk: Pick<CodeChunk, 'path' | 'kind' | 'text'>
+): string | undefined {
+  const { path: file, kind, text } = chunk;
+  if (file.endsWith('.py')) {
+    return /^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\b/mu.exec(text)?.[1];
+  }
+  const source = ts.createSourceFile(
+    file,
+    kind === 'method' ? `class C { ${text}\n}` : text,
+    ts.ScriptTarget.Latest,
+    false,
+    scriptKind(file)
+  );
+  const first = source.statements[0];
+  if (!first) return;
+  if (ts.isFunctionDeclaration(first)) return first.name?.text ?? 'default';
+  if (ts.isClassDeclaration(first)) {
+    const member = first.members[0];
+    if (member && ts.isConstructorDeclaration(member)) return 'constructor';
+    const name = member?.name;
+    return name && ts.isPrivateIdentifier(name) ? name.text : literalName(name);
+  }
+  if (ts.isVariableStatement(first)) {
+    const binding = first.declarationList.declarations[0]?.name;
+    if (binding && ts.isIdentifier(binding)) return binding.text;
+  }
+  // Each binding in a multi-declaration export is stored without the prefix.
+  const token = first.getFirstToken(source);
+  return token && ts.isIdentifier(token) ? token.text : undefined;
+}
+
+function overloadKey(name: ts.PropertyName | undefined): string {
+  const key = literalName(name);
+  return key === undefined ? 'syntax:' + name?.getText() : 'key:' + key;
+}
+
+// A type mentioned only in an overload should lead to the implementation.
+// Work within a single sibling list. Ambient signatures without a body stay separate.
+function indexOverloads(
+  siblings: readonly ts.Node[],
+  groups: Map<ts.Node, ts.Node[]>
+): void {
+  for (let i = 1; i < siblings.length; i++) {
+    const body = siblings[i];
+    if (!isCallableDeclaration(body) || !body.body) continue;
+    const key = overloadKey(body.name);
+    let first = i;
+    while (first > 0) {
+      const prev = siblings[first - 1];
+      if (
+        !isCallableDeclaration(prev) ||
+        prev.body ||
+        prev.kind !== body.kind ||
+        overloadKey(prev.name) !== key ||
+        (ts.getCombinedModifierFlags(prev) & ts.ModifierFlags.Static) !==
+          (ts.getCombinedModifierFlags(body) & ts.ModifierFlags.Static)
+      )
+        break;
+      first--;
+    }
+    if (first === i) continue;
+    // Keep small declarations separately expandable if joining them across
+    // a long comment would crowd out the receipt in a 16 KiB response.
+    const text = body
+      .getSourceFile()
+      .text.slice(siblings[first].getStart(), body.end);
+    if (Buffer.byteLength(JSON.stringify(text)) > 12 * 1024) continue;
+    const group = siblings.slice(first, i + 1);
+    for (const member of group) groups.set(member, group);
+  }
 }
 
 function isExpressionWrapper(
@@ -352,9 +456,11 @@ function nodeChunk(
   filePath: string,
   node: ts.Node,
   kind: CodeKind,
-  name: string
+  name: string,
+  group?: ts.Node[]
 ): CodeChunk {
   const range = lineRange(source, node);
+  if (group) range.start = lineRange(source, group[0]).start;
   const safeName = sanitizeName(name);
   return {
     id: chunkId(filePath, range.start, range.end, kind, safeName),
@@ -363,8 +469,12 @@ function nodeChunk(
     end: range.end,
     kind,
     name: safeName,
-    text: node.getText(source).trim(),
-    signature: signatureOf(source, node),
+    text: group
+      ? source.text.slice(group[0].getStart(source), node.getEnd())
+      : node.getText(source).trim(),
+    signature: group
+      ? group.map((member) => signatureOf(source, member)).join('\n')
+      : signatureOf(source, node),
   };
 }
 
@@ -594,7 +704,7 @@ function scriptKind(filePath: string): ts.ScriptKind {
   return ts.ScriptKind.JS;
 }
 
-function sanitizeName(name: string): string {
+export function sanitizeName(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9_$]/gu, '_').replace(/^_+/u, '');
   const token = cleaned.slice(0, 64);
   if (!token) return 'anon';

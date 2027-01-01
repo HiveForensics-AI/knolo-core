@@ -55,7 +55,7 @@ export function createCodeMcpServer(): McpServer {
     'code_image_query',
     {
       description:
-        'Search the code image for a few lexical chunks. Prefer this after code_image_structure. Query expansion and embeddings are off.',
+        'Search the code image for a few lexical chunks. Prefer this after code_image_structure. For a type used in an overload, set type to function or method and supply the indexed path if known. Query expansion and embeddings are off.',
       inputSchema: z.object({
         query: z.string().min(1),
         root: z.string().min(1).optional(),

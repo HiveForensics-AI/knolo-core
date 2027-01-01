@@ -65,6 +65,45 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+## Find an implementation through a TypeScript overload
+
+From a checkout with dependencies installed, save this example as
+`demo/parser.ts` under the repository root. Only the second signature
+mentions `Uint8Array`.
+
+```ts
+export function sizeOf(x: string): number;
+export function sizeOf(x: Uint8Array): number;
+export function sizeOf(x: { length: number }) {
+  return x.length;
+}
+```
+
+Run the local CLI from the repository root to search by the parameter type.
+
+```bash
+npm run build --workspace @knolo/code
+node packages/code/bin/knolo-code.mjs build --root demo
+node packages/code/bin/knolo-code.mjs query --root demo --path parser.ts --type function Uint8Array
+```
+
+The hit at `chunk/parser.ts#L1-L5/function/sizeOf` includes both signatures
+and the implementation. Rebuild existing images to get the new chunk IDs.
+
+A file outline can rank above the implementation. If you know only a type
+from a signature, start with `--type function` or `--type method`. Add
+`--path` when you know the indexed file. In MCP, pass `type` and `path`
+to `code_image_query`.
+
+Adjacent overloads and their implementation share one chunk up to 12 KiB
+of JSON-encoded source. Larger groups stay separate.
+
+If a query exceeds 16 KiB, the tool prioritizes
+a matching declaration that fits among the retrieved hits. For example,
+`_read` and `read` share a display name, so the tool checks their pinned
+declarations. The hit order and receipt stay the same. Look for
+`truncated: true` and expand a hit with empty text by its ID.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
