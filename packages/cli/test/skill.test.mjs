@@ -873,6 +873,49 @@ test('registry publish and install write only after the pin matches', async (t) 
   assert.equal(existsSync(liedDir), false);
 });
 
+test('skill info prints matching public metadata in text and JSON', async () => {
+  const skill = {
+    publisher: 'acme',
+    slug: 'refund-policy',
+    description: 'Refund windows',
+  };
+  for (const json of [false, true]) {
+    const printed = [];
+    await infoSkill('acme/refund-policy', {
+      registry: 'https://hub.example.test',
+      json,
+      fetchImpl: async () => Response.json(skill),
+      print: (line) => printed.push(line),
+    });
+    if (json) assert.deepEqual(JSON.parse(printed.join('\n')), skill);
+    else {
+      assert.match(printed[0], /^name\s+acme\/refund-policy$/);
+      assert.match(printed[1], /^description\s+Refund windows$/);
+    }
+  }
+});
+
+for (const [field, publisher, slug, json] of [
+  ['publisher', 'northwind', 'refund-policy', false],
+  ['slug', 'acme', 'shipping-policy', true],
+]) {
+  test(`skill info rejects a different ${field} before printing ${json ? 'JSON' : 'text'}`, async () => {
+    const printed = [];
+    await assert.rejects(
+      () =>
+        infoSkill('acme/refund-policy', {
+          registry: 'https://hub.example.test',
+          json,
+          fetchImpl: async () =>
+            Response.json({ publisher, slug, description: 'Other policy' }),
+          print: (line) => printed.push(line),
+        }),
+      /SKILL_HUB: .*acme\/refund-policy/
+    );
+    assert.deepEqual(printed, []);
+  });
+}
+
 test('skill search and info read the public catalog without a token', async () => {
   const calls = [];
   function json(status, body) {

@@ -1437,6 +1437,11 @@ export async function infoSkill(id, flags = {}) {
     }
     throw error;
   }
+  if (body?.publisher !== publisher || body?.slug !== name) {
+    throw new Error(
+      `SKILL_HUB: catalog id does not match ${publisher}/${name}.`
+    );
+  }
   if (flags.json) print(JSON.stringify(body, null, 2));
   else {
     print(`name             ${publisher}/${name}`);

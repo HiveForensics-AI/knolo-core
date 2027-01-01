@@ -257,9 +257,13 @@ install runs one `knolo-box build`. A root written as `~/...` or
 default `~/.grok` skill folders. A folder outside those roots is still
 written, and install prints that it was not indexed. A failed build leaves
 the installed files in place and prints that the install was not indexed.
-`search`, `list`, and `info` read the public skill catalog. `info` reads
-one row. `check` reads a source directory that contains
-`knowledge/`. An installed pack contains `knowledge.v5` instead.
+`check` reads a source directory that contains `knowledge/`. An installed
+pack contains `knowledge.v5` instead.
+
+`search`, `list`, and `info` read the public skill catalog.
+`knolo skill info <publisher>/<name>` reads one row. If its `publisher` or
+`slug` is missing or does not match the requested ID, the command fails
+without printing a skill in either text or `--json` mode.
 
 `knolo skill list` and `knolo skill search` read the skill list with this
 rule. Search filters the combined catalog on this machine and does not send
