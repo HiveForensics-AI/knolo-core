@@ -182,6 +182,42 @@ test('a concurrent load cannot read between the image and pin renames', async (t
   }
 });
 
+test('a failed concurrent load waits for the other file before a rebuild', async (t) => {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const dir = await mkdirTemp();
+  const output = path.join(dir, '.knolo');
+  const image = path.join(output, code.PACK_NAME);
+  const pin = path.join(output, code.PIN_NAME);
+  await writeFile(path.join(dir, 'sample.ts'), 'export const revision = 1;');
+  await code.buildCodeImage(dir);
+  const read = fs.readFile;
+  const missing = Object.assign(new Error('missing pin'), { code: 'ENOENT' });
+  let pending;
+  let finished = false;
+  t.mock.method(fs, 'readFile', (file, ...args) => {
+    if (file === pin) return Promise.reject(missing);
+    if (file !== image) return read(file, ...args);
+    // File I/O completes after the already rejected pin read.
+    pending = read(file, ...args).finally(() => {
+      finished = true;
+    });
+    return pending;
+  });
+  try {
+    syncBuiltinESMExports();
+    await assert.rejects(code.loadCodeImage(dir), { code: 'CODE_NOT_BUILT' });
+    assert.equal(finished, true);
+    const rebuilt = await code.buildCodeImage(dir);
+    assert.equal(rebuilt.fileSha256, code.sha256(await read(image)));
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await pending;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('sample structure is under 30 percent of the route file', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });

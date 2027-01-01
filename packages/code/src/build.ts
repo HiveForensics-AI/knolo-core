@@ -114,11 +114,23 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   let pinBytes: Buffer;
   try {
     const workspace = await realpath(resolved);
-    [packBytes, pinBytes] = await withImageFiles(workspace, 'read', () =>
-      Promise.all([
-        readFile(path.join(directory, PACK_NAME)),
-        readFile(path.join(directory, PIN_NAME)),
-      ])
+    [packBytes, pinBytes] = await withImageFiles(
+      workspace,
+      'read',
+      async () => {
+        const reads = [
+          readFile(path.join(directory, PACK_NAME)),
+          readFile(path.join(directory, PIN_NAME)),
+        ] as const;
+        try {
+          return await Promise.all(reads);
+        } catch (error) {
+          // The other handle can still block a rename on Windows. Keep the
+          // reader registered until both files close and report the first error.
+          await Promise.allSettled(reads);
+          throw error;
+        }
+      }
     );
   } catch (error) {
     if (isNotFound(error)) {
