@@ -28,9 +28,11 @@ from .models import (
 from .runtime import mount_pack, mount_pack_from_bytes, query
 from .tokenize import normalize, tokenize
 from .v5 import (
+    execute_knowledge_query_v5,
     mount_knowledge_image_v5,
     parse_knowledge_query_v5,
     query_knowledge_image_v5,
+    search_knowledge_image_v5,
     verify_knowledge_image_v5,
 )
 
@@ -70,8 +72,10 @@ __all__ = [
     "normalize",
     "query",
     "tokenize",
+    "execute_knowledge_query_v5",
     "mount_knowledge_image_v5",
     "parse_knowledge_query_v5",
     "query_knowledge_image_v5",
+    "search_knowledge_image_v5",
     "verify_knowledge_image_v5",
 ]
