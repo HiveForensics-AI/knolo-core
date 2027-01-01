@@ -295,6 +295,37 @@ test('a caller-redacted query bundle still replays the result', () => {
   assert.equal(report.decision, 'allow');
 });
 
+test('a changed chunk, plan, or stateRoot fails', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const other = imageWith('shipping note');
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundle, other.bytes),
+    /byte digest mismatch/
+  );
+
+  const replanned = structuredClone(bundle);
+  replanned.receipt.queryResult.plan = {
+    ...replanned.receipt.queryResult.plan,
+    search: 'shipping',
+  };
+  replanned.receipt = withDigest(replanned.receipt);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(replanned, image.bytes),
+    /query result mismatch/
+  );
+
+  const moved = structuredClone(bundle);
+  const flipped = 'sha256-' + 'ab'.repeat(32);
+  moved.pack.stateRoot = flipped;
+  moved.receipt.stateRoot = flipped;
+  moved.receipt = withDigest(moved.receipt);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(moved, image.bytes),
+    /state root mismatch/
+  );
+});
+
 test('each successful verification replays the query once, even on repeat calls', (t) => {
   const text = 'billing orchard marker';
   const image = imageWith(text);
@@ -325,37 +356,6 @@ test('a query mismatch takes precedence over an authorization mismatch', () => {
       /Receipt bundle query result mismatch: V5 query result root mismatch/
     );
   }
-});
-
-test('a changed chunk, plan, or stateRoot fails', () => {
-  const image = imageWith('billing note');
-  const bundle = queryBundle(image);
-  const other = imageWith('shipping note');
-  assert.throws(
-    () => verifyKnoloReceiptBundleV1(bundle, other.bytes),
-    /byte digest mismatch/
-  );
-
-  const replanned = structuredClone(bundle);
-  replanned.receipt.queryResult.plan = {
-    ...replanned.receipt.queryResult.plan,
-    search: 'shipping',
-  };
-  replanned.receipt = withDigest(replanned.receipt);
-  assert.throws(
-    () => verifyKnoloReceiptBundleV1(replanned, image.bytes),
-    /query result mismatch/
-  );
-
-  const moved = structuredClone(bundle);
-  const flipped = 'sha256-' + 'ab'.repeat(32);
-  moved.pack.stateRoot = flipped;
-  moved.receipt.stateRoot = flipped;
-  moved.receipt = withDigest(moved.receipt);
-  assert.throws(
-    () => verifyKnoloReceiptBundleV1(moved, image.bytes),
-    /state root mismatch/
-  );
 });
 
 test('evidence verify checks the digest and pins and does not replay the tool', () => {
