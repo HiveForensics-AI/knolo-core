@@ -210,6 +210,24 @@ knolo outdated
 knolo outdated --json
 ```
 
+### Review lockfile changes offline
+
+```bash
+knolo lock diff base.lock.json knolo.lock.json
+```
+
+The command reads two snapshots without contacting the Hub, opening the cache
+or writing either file. JSON `changes` are sorted by pack name, with `before`
+and `after` pins. A missing side is `null` for an addition or removal. It
+compares exact version strings, SHA-256 digests and optional V5 state roots,
+not licenses, other metadata or JSON key order. A digest change counts even
+when the version stays the same. `registry` is `null` for matching origins,
+otherwise it shows the old and new origins (an absent origin is `null`).
+
+Exit status is `0` for equal pins and registry, `1` for differences, or `2`
+for invalid input with no JSON report. This compares recorded pins; it does
+not verify the underlying artifacts.
+
 ## Skill packs
 
 `knolo skill` is separate from the Hub commands above. `knolo publish` still

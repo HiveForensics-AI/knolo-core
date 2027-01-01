@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { normalizeRegistryUrl } from './config.mjs';
+import { parsePackName } from './specs.mjs';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
 
@@ -141,6 +143,58 @@ export async function readLockfile(filePath, options = {}) {
     throw new Error(`${LOCKFILE_NAME}.packs must be an object.`);
   }
   return value;
+}
+
+async function readPins(filePath) {
+  const { registry, packs } = await readLockfile(filePath, { required: true });
+  if (!packs) throw new Error(`${LOCKFILE_NAME}.packs is required.`);
+  const pins = new Map();
+  for (const [name, entry] of Object.entries(packs)) {
+    if (parsePackName(name).name !== name)
+      throw new Error('Invalid lockfile pack name.');
+    const { version, sha256, stateRoot } = entry ?? {};
+    if (
+      typeof version !== 'string' ||
+      !version ||
+      version.trim() !== version ||
+      /[\u0000-\u001f\u007f]/u.test(version) ||
+      typeof sha256 !== 'string' ||
+      !SHA256_HEX_PATTERN.test(sha256) ||
+      (stateRoot !== undefined &&
+        (typeof stateRoot !== 'string' ||
+          !/^sha256-[0-9a-f]{64}$/u.test(stateRoot)))
+    ) {
+      throw new Error(`Invalid lockfile pin for ${name}.`);
+    }
+    pins.set(name, { version, sha256, stateRoot });
+  }
+  return {
+    registry: registry === undefined ? null : normalizeRegistryUrl(registry),
+    pins,
+  };
+}
+
+export async function diffLockfiles(beforePath, afterPath) {
+  const left = await readPins(beforePath);
+  const right = await readPins(afterPath);
+  const names = new Set([...left.pins.keys(), ...right.pins.keys()]);
+  const changes = [];
+  for (const name of [...names].sort()) {
+    const before = left.pins.get(name) ?? null;
+    const after = right.pins.get(name) ?? null;
+    if (
+      before?.version !== after?.version ||
+      before?.sha256 !== after?.sha256 ||
+      before?.stateRoot !== after?.stateRoot
+    ) {
+      changes.push({ name, before, after });
+    }
+  }
+  const registry =
+    left.registry === right.registry
+      ? null
+      : { before: left.registry, after: right.registry };
+  return { registry, changes };
 }
 
 async function writeJsonTemp(filePath, value) {
