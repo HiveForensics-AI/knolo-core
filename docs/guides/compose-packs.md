@@ -1,9 +1,11 @@
 # Cite a derived pack
 
-A derived pack is a second Knowledge Image. Build it on its own. `knolo compose`
-writes a sidecar that cites the upstream image. `compositionRoot` is that
-sidecar. The derived image keeps its `stateRoot`. The upstream image keeps its
-`stateRoot`. Paths in `members.json` stay out of `compositionRoot`.
+This walkthrough builds two independent Apache-2.0 sample packs, a separate
+derived image, and a composition that cites both source images. Compose writes
+a sidecar: `compositionRoot` identifies that composition without changing the
+`stateRoot` of the derived host or either source pack. Paths in `members.json`
+stay out of `compositionRoot`. The sample policies are synthetic fixtures, not
+merchant policies or legal advice.
 
 These steps run from this checkout with `node packages/cli/bin/knolo.mjs` and
 `node packages/box/bin/knolo-box.mjs`. `knolo compose` and `knolo attest` are
@@ -24,6 +26,7 @@ Hub `attested: true` is a listing flag. It is not an attestation root. A
 composition directory is not a V5 image. Hub verify rejects it. The sidecar
 stays on this machine.
 
+The newcomer README is [examples/compose-packs/README.md](../../examples/compose-packs/README.md).
 The offline smoke is `node --test examples/compose-packs/smoke.mjs`.
 It does not call the public registry.
 
@@ -36,10 +39,9 @@ inspect` prints that image's `stateRoot`.
 # Step: upstream
 export HOME="$KNOLO_COMPOSE_WORK/upstream-home"
 export GROK_HOME="$HOME/grok"
-mkdir -p "$HOME/skills/billing" "$HOME/grok"
-cat > "$HOME/skills/billing/SKILL.md" <<'EOF'
-The upstream pack says annual refunds stay within thirty days.
-EOF
+mkdir -p "$HOME/skills/refund-policy" "$HOME/grok"
+cp examples/compose-packs/packs/refund-policy/SKILL.md \
+  "$HOME/skills/refund-policy/SKILL.md"
 node packages/box/bin/knolo-box.mjs init \
   --config "$HOME/box.config.json" \
   --skills "$HOME/skills" \
@@ -47,6 +49,27 @@ node packages/box/bin/knolo-box.mjs init \
 node packages/box/bin/knolo-box.mjs build --config "$HOME/box.config.json"
 cp "$HOME/.knolo/box/skills.v5" "$KNOLO_COMPOSE_WORK/upstream.v5"
 node packages/cli/bin/knolo.mjs inspect "$KNOLO_COMPOSE_WORK/upstream.v5"
+```
+
+## Build the second source pack
+
+The support pack is an independent source image, licensed under Apache-2.0
+like the refund policy pack. It is also a synthetic example fixture.
+
+```bash
+# Step: second
+export HOME="$KNOLO_COMPOSE_WORK/second-home"
+export GROK_HOME="$HOME/grok"
+mkdir -p "$HOME/skills/support-escalation" "$HOME/grok"
+cp examples/compose-packs/packs/support-escalation/SKILL.md \
+  "$HOME/skills/support-escalation/SKILL.md"
+node packages/box/bin/knolo-box.mjs init \
+  --config "$HOME/box.config.json" \
+  --skills "$HOME/skills" \
+  --tolerant
+node packages/box/bin/knolo-box.mjs build --config "$HOME/box.config.json"
+cp "$HOME/.knolo/box/skills.v5" "$KNOLO_COMPOSE_WORK/second.v5"
+node packages/cli/bin/knolo.mjs inspect "$KNOLO_COMPOSE_WORK/second.v5"
 ```
 
 ## Build the derived pack
@@ -58,9 +81,14 @@ The derived pack is a separate image. Its skill text differs, so its
 # Step: derived
 export HOME="$KNOLO_COMPOSE_WORK/derived-home"
 export GROK_HOME="$HOME/grok"
-mkdir -p "$HOME/skills/billing" "$HOME/grok"
-cat > "$HOME/skills/billing/SKILL.md" <<'EOF'
-The derived pack adds a local note about the posted exception.
+mkdir -p "$HOME/skills/combined-review" "$HOME/grok"
+cat > "$HOME/skills/combined-review/SKILL.md" <<'EOF'
+---
+name: Sample combined review checklist
+license: Apache-2.0
+---
+
+Synthetic demo only: review the refund-window source and escalation source together. Preserve each source's original identity and apply real merchant terms before taking action.
 EOF
 node packages/box/bin/knolo-box.mjs init \
   --config "$HOME/box.config.json" \
@@ -73,8 +101,8 @@ node packages/cli/bin/knolo.mjs inspect "$KNOLO_COMPOSE_WORK/derived.v5"
 
 ## Cite the upstream image
 
-`members.json` uses `composition-members-1`. The member alias is `upstream`
-and the kind is `v5-image`. The host is the derived image. `compose verify`
+`members.json` uses `composition-members-1` and lists both source images as
+`v5-image` members. The host is the independent derived image. `compose verify`
 prints `VERIFIED` when the copied bytes match the record.
 
 ```bash
@@ -88,6 +116,11 @@ cat > "$KNOLO_COMPOSE_WORK/members.json" <<EOF
       "alias": "upstream",
       "kind": "v5-image",
       "path": "$KNOLO_COMPOSE_WORK/upstream.v5"
+    },
+    {
+      "alias": "support",
+      "kind": "v5-image",
+      "path": "$KNOLO_COMPOSE_WORK/second.v5"
     }
   ]
 }
@@ -99,8 +132,9 @@ node packages/cli/bin/knolo.mjs compose create \
 node packages/cli/bin/knolo.mjs compose verify "$KNOLO_COMPOSE_WORK/composition"
 ```
 
-`composition.json` records the derived `stateRoot` on `host` and the upstream
-`stateRoot` on the `upstream` member. `compositionRoot` is a third digest.
+`composition.json` records the derived `stateRoot` on `host` and both original
+source `stateRoot` values on the `upstream` and `support` members.
+`compositionRoot` is a third digest, distinct from each image state root.
 
 ## Attest the citation
 
@@ -122,8 +156,8 @@ node packages/cli/bin/knolo.mjs attest verify \
 ## A changed byte fails closed
 
 Flip one byte of the copied member `composition/members/upstream.knolo`.
-`compose verify` prints `COMPOSITION_DIGEST_MISMATCH` and exits non-zero. The
-original `upstream.v5` file stays as it was built.
+`compose verify` prints `COMPOSITION_DIGEST_MISMATCH` and exits non-zero. Both
+original source image files stay as they were built.
 
 ```bash
 # This fails. A changed member byte is not the cited pack.
