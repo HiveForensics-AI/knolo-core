@@ -178,3 +178,102 @@ test('rejects malformed vectors and non-fallback modern errors', async () => {
     errorRestore();
   }
 });
+
+test('an inferred dimension stays fixed across indexing and query calls', async () => {
+  const restore = withFetch(async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    return jsonResponse({
+      embeddings: input.map((text) => (text === 'drift' ? [1, 2, 3] : [1, 2])),
+    });
+  });
+  try {
+    const provider = new OllamaEmbeddingProvider({ batchSize: 1 });
+    assert.deepEqual(
+      (await provider.embedTexts(['doc-a', 'doc-b'])).map((v) => v.length),
+      [2, 2]
+    );
+    await assert.rejects(
+      () => provider.embedQuery('drift'),
+      /dimension mismatch at index 0: expected 2, got 3/i
+    );
+    assert.equal((await provider.embedQuery('stable')).length, 2);
+    // An intentionally different model can be loaded in a new provider.
+    assert.equal(
+      (await new OllamaEmbeddingProvider().embedQuery('drift')).length,
+      3
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('empty or failed requests never bind an inferred dimension', async () => {
+  const restore = withFetch(async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    return jsonResponse({
+      embeddings: input.map((text) => (text === 'two' ? [1, 2] : [1, 2, 3])),
+    });
+  });
+  try {
+    const provider = new OllamaEmbeddingProvider({ batchSize: 1 });
+    assert.deepEqual(await provider.embedTexts([]), []);
+    await assert.rejects(
+      () => provider.embedTexts(['two', 'three']),
+      /dimension mismatch at index 1: expected 2, got 3/i
+    );
+    assert.equal((await provider.embedQuery('three')).length, 3);
+    await assert.rejects(
+      () => provider.embedQuery('two'),
+      /dimension mismatch at index 0: expected 3, got 2/i
+    );
+    assert.equal((await provider.embedQuery('three')).length, 3);
+  } finally {
+    restore();
+  }
+});
+
+test('concurrent first calls cannot bind conflicting inferred dimensions', async () => {
+  let finishSlow;
+  const slowResponse = new Promise((resolve) => {
+    finishSlow = resolve;
+  });
+  const restore = withFetch(async (_url, init) => {
+    const { input } = JSON.parse(init.body);
+    if (input[0] === 'slow') return slowResponse;
+    return jsonResponse({ embeddings: [[1, 2]] });
+  });
+  try {
+    const provider = new OllamaEmbeddingProvider();
+    const slow = provider.embedQuery('slow');
+    const rejection = assert.rejects(
+      slow,
+      /dimension mismatch at index 0: expected 2, got 3/i
+    );
+    assert.equal((await provider.embedQuery('fast')).length, 2);
+    finishSlow(jsonResponse({ embeddings: [[1, 2, 3]] }));
+    await rejection;
+    assert.equal((await provider.embedQuery('stable')).length, 2);
+  } finally {
+    finishSlow(jsonResponse({ embeddings: [[1, 2, 3]] }));
+    restore();
+  }
+});
+
+test('legacy embeddings share the same inferred dimension invariant', async () => {
+  const restore = withFetch(async (url, init) => {
+    const { prompt } = JSON.parse(init.body);
+    assert.ok(url.endsWith('/api/embeddings'));
+    return jsonResponse({ embedding: prompt === 'drift' ? [1, 2] : [1, 2, 3] });
+  });
+  try {
+    const provider = new OllamaEmbeddingProvider({ api: 'embeddings' });
+    assert.equal((await provider.embedQuery('stable')).length, 3);
+    await assert.rejects(
+      () => provider.embedTexts(['drift', 'drift']),
+      /dimension mismatch at index 0: expected 3, got 2/i
+    );
+    assert.equal((await provider.embedQuery('stable')).length, 3);
+  } finally {
+    restore();
+  }
+});
