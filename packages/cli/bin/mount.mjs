@@ -484,7 +484,9 @@ async function readLock(cwd) {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+    throw new Error(
+      'knolo.lock.json must be a JSON object. Nothing was written.'
+    );
   }
   const packs =
     Object.hasOwn(value, 'packs') &&
@@ -558,5 +560,44 @@ function digest(bytes) {
 }
 
 function messageOf(error) {
-  return error instanceof Error ? error.message : String(error);
+  if (typeof error === 'string') return error;
+  if (
+    error === null ||
+    (typeof error !== 'object' && typeof error !== 'function')
+  ) {
+    return String(error);
+  }
+  let tag = '';
+  try {
+    tag = Object.prototype.toString.call(error);
+  } catch {
+    tag = '';
+  }
+  let isError = false;
+  try {
+    isError = error instanceof Error || tag === '[object Error]';
+  } catch {
+    isError = false;
+  }
+  if (isError) {
+    try {
+      const message = error.message;
+      if (typeof message === 'string') return message;
+    } catch {
+      // Fall through to safe stringification when message getter throws.
+    }
+  }
+  try {
+    return String(error);
+  } catch {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(error, 'message');
+      if (desc && 'value' in desc && typeof desc.value === 'string') {
+        return desc.value;
+      }
+    } catch {
+      // Ignore revoked proxy or throwing ownKeys/getOwnPropertyDescriptor trap.
+    }
+    return tag || 'Unknown error';
+  }
 }
