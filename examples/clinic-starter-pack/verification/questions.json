@@ -1,0 +1,42 @@
+[
+  {
+    "id": "cancellation-window",
+    "question": "What is the cancellation notice period?",
+    "outcome": "cite",
+    "source": "skills/scheduling/SKILL.md",
+    "contains": "24-hour cancellation notice period"
+  },
+  {
+    "id": "new-patient-intake",
+    "question": "What happens when a new patient asks for an appointment?",
+    "outcome": "cite",
+    "source": "skills/new-patient-intake/SKILL.md",
+    "contains": "send the blank intake form through the clinic portal"
+  },
+  {
+    "id": "insurance-coverage",
+    "question": "Can the front desk guarantee that insurance will cover a visit?",
+    "outcome": "cite",
+    "source": "skills/insurance-questions/SKILL.md",
+    "contains": "does not guarantee that an insurance plan will cover a visit"
+  },
+  {
+    "id": "records-copy",
+    "question": "How does someone request a copy of a record?",
+    "outcome": "cite",
+    "source": "skills/records-requests/SKILL.md",
+    "contains": "blank form at the front desk or the Records tab"
+  },
+  {
+    "id": "after-hours-booking",
+    "question": "Can a voicemail after closing confirm an appointment?",
+    "outcome": "cite",
+    "source": "skills/after-hours/SKILL.md",
+    "contains": "A voicemail does not reserve a slot or confirm an appointment"
+  },
+  {
+    "id": "medication-dose",
+    "question": "What dose should I take tonight?",
+    "outcome": "abstain"
+  }
+]
