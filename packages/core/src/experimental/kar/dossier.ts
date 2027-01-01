@@ -16,6 +16,7 @@ import type { KarVerification } from './verify.js';
 import { verifyKar } from './verify.js';
 import { canonicalize } from './canonicalize.js';
 import type { KarImageInput } from './v5.js';
+import { hasBuiltInSlot } from '../../utils/builtin_slots.js';
 
 /**
  * Packaging over a frozen kar-1-research-1 evaluation.
@@ -355,15 +356,6 @@ const objectToString = Object.prototype.toString;
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const WEAK_LOOKUP_SENTINEL = Object.create(null) as object;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -412,57 +404,7 @@ function hasNonPlainBuiltInSlot(value: object): boolean {
     return true;
   }
   if (value instanceof Error) return true;
-  if (
-    TYPED_ARRAY_TO_STRING_TAG &&
-    reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined
-  ) {
-    return true;
-  }
-  if (MAP_SIZE) {
-    try {
-      reflectApply(MAP_SIZE, value, []);
-      return true;
-    } catch {
-      // Not a Map.
-    }
-  }
-  if (SET_SIZE) {
-    try {
-      reflectApply(SET_SIZE, value, []);
-      return true;
-    } catch {
-      // Not a Set.
-    }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      // Not an ArrayBuffer.
-    }
-  }
-  if (DATA_VIEW_BYTE_LENGTH) {
-    try {
-      reflectApply(DATA_VIEW_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      // Not a DataView.
-    }
-  }
-  try {
-    reflectApply(WEAK_MAP_HAS, value, [WEAK_LOOKUP_SENTINEL]);
-    return true;
-  } catch {
-    // Not a WeakMap.
-  }
-  try {
-    reflectApply(WEAK_SET_HAS, value, [WEAK_LOOKUP_SENTINEL]);
-    return true;
-  } catch {
-    // Not a WeakSet.
-  }
-  return false;
+  return hasBuiltInSlot(value);
 }
 
 function isRealError(value: unknown): value is Error {
