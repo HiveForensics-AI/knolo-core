@@ -44,3 +44,12 @@ content from local storage. A redacted field keeps its commitment, so
 entry digests and the run root stay the same. Tool names, model ids, and
 timestamps stay visible. `redactFromStart` records selected fields as
 redacted when the run is written.
+
+Core `KnowledgeRunV1` can record opt-in `run.tool_called` and
+`run.tool_completed` events. Pass `recordToolCalls: true` to
+`executeKnowledgeAgentRunV1`. The call event is persisted before the tool
+runs. If that persist fails, the tool is not executed. Events store the
+call id, tool name, and input or output digest. They do not store raw
+tool content. Default runs stay byte-identical when recording is off.
+`onToolEvent` lets a caller copy those events into `@knolo/runlog`.
+`@knolo/core` does not depend on `@knolo/runlog`.
