@@ -2,7 +2,7 @@
 
 **Compatibility status:** V5 Knowledge Image verification, deterministic
 lexical object queries, and read-only VQF-1 required object/event decoding,
-with the existing V1–V3 `.knolo` reader/query APIs preserved for compatibility.
+with the V1–V4 `.knolo` reader/query APIs.
 Python does not implement V5 mutation, coordination, Studio, network
 transport, or model execution. This package is `5.6.0`. It evaluates and
 verifies public KAR V5 results and replays a KITE certificate from a
@@ -24,7 +24,7 @@ It is intentionally release-scoped for a portable, read-only V5 profile:
 - no Python pack builder or V5 mutation API
 - no LangChain or LlamaIndex integration
 - no Node.js runtime dependency for mount/query
-- no V4 receipt or analyzer-profile compatibility claim
+- no V4 receipts, and V4 ranking is plain BM25 (see [V4 packs](#v4-packs))
 - no V5 Studio management runtime
 
 Packs are still built with `@knolo/core` in TypeScript, then mounted and queried from Python.
@@ -63,6 +63,25 @@ from knolo import mount_pack_from_bytes
 
 pack = mount_pack_from_bytes(Path("tests/fixtures/simple.knolo").read_bytes())
 ```
+
+## V4 packs
+
+`buildPack` in `@knolo/core` writes V4 by default. `mount_pack` checks the
+manifest, section and pack digests and raises `InvalidPackError` on any mismatch.
+`query` uses the V4 term rule: accents and case are folded, and a hyphen stays
+inside its term, so `cafe` finds `Café`, but `downtime` does not find
+`zero-downtime`.
+
+Scores are the BM25 core of the TypeScript `query`. The hit list can differ,
+because Python does not:
+
+- match a term that appears only in a heading, or boost headings and proximity
+- expand the query, rerank with embeddings, or drop near-duplicate blocks
+- require a quoted phrase; quotes are ignored
+
+Semantic and claims sections are checked against their digest and then ignored.
+A pack with an analyzer profile that this package does not know is rejected,
+because another term rule would silently miss hits.
 
 ## V5 Knowledge Images
 
@@ -114,15 +133,15 @@ See [`RELEASE.md`](./RELEASE.md) for the release checklist.
 
 ## Fixture Regeneration
 
-The committed fixture at `tests/fixtures/simple.knolo` is what tests use, so the test suite does not need Node.js at runtime.
+The committed fixtures `simple.knolo` (V3) and `simple-v4.knolo` in `tests/fixtures` are what tests use, so the test suite does not need Node.js at runtime.
 
-To regenerate the fixture from the checked-in corpus, run the root helper script from the repo root:
+To regenerate the fixtures from the checked-in corpus, run the root helper script from the repo root:
 
 ```bash
 node scripts/regenerate-python-fixture.mjs
 ```
 
-The script reads `tests/fixtures/corpus/intro.md`, `runtime.md`, and `other.md`, then rewrites the committed binary fixture. Pass `--check` to verify that the committed bytes match the corpus without rewriting.
+The script reads `tests/fixtures/corpus/intro.md`, `runtime.md`, and `other.md`, plus `terms.md` for V4, then rewrites the committed binary fixtures and the expected V4 results in `simple-v4.expected.json`. Pass `--check` to verify that the committed bytes match the corpus without rewriting.
 
 ## API
 

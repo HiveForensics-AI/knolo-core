@@ -1,0 +1,253 @@
+{
+  "stats": {
+    "docs": 4,
+    "blocks": 4,
+    "terms": 10,
+    "avgBlockLen": 3.5
+  },
+  "lexicon": [
+    [
+      "alpha",
+      1
+    ],
+    [
+      "beta",
+      2
+    ],
+    [
+      "gamma",
+      3
+    ],
+    [
+      "delta",
+      4
+    ],
+    [
+      "cafe",
+      5
+    ],
+    [
+      "rollout",
+      6
+    ],
+    [
+      "with",
+      7
+    ],
+    [
+      "zero-downtime",
+      8
+    ],
+    [
+      "deploys",
+      9
+    ],
+    [
+      "first",
+      10
+    ]
+  ],
+  "postings": [
+    1,
+    1,
+    1,
+    0,
+    3,
+    1,
+    0,
+    0,
+    2,
+    1,
+    2,
+    0,
+    2,
+    1,
+    0,
+    3,
+    2,
+    0,
+    4,
+    6,
+    0,
+    0,
+    3,
+    2,
+    2,
+    0,
+    0,
+    4,
+    2,
+    3,
+    0,
+    0,
+    5,
+    4,
+    1,
+    0,
+    0,
+    6,
+    4,
+    2,
+    0,
+    0,
+    7,
+    4,
+    3,
+    0,
+    0,
+    8,
+    4,
+    4,
+    0,
+    0,
+    9,
+    4,
+    5,
+    0,
+    0,
+    10,
+    4,
+    7,
+    0,
+    0
+  ],
+  "blocks": [
+    "alpha beta",
+    "beta gamma delta",
+    "alpha beta",
+    "Café rollout with zero-downtime deploys, beta first"
+  ],
+  "headings": [
+    "Alpha Intro",
+    "Beta Guide",
+    "Alpha Reference",
+    "Rollout Terms"
+  ],
+  "docIds": [
+    "intro.md",
+    "runtime.md",
+    "other.md",
+    "terms.md"
+  ],
+  "namespaces": [
+    "docs.alpha",
+    "docs.beta",
+    "docs.alpha",
+    "docs.café"
+  ],
+  "blockTokenLens": [
+    2,
+    3,
+    2,
+    7
+  ],
+  "queries": [
+    {
+      "q": "alpha beta",
+      "hits": [
+        {
+          "blockId": 0,
+          "score": 0.9893015705352923
+        },
+        {
+          "blockId": 2,
+          "score": 0.9893015705352923
+        },
+        {
+          "blockId": 1,
+          "score": 0.11259902436714267
+        },
+        {
+          "blockId": 3,
+          "score": 0.07266242459160438
+        }
+      ]
+    },
+    {
+      "q": "BETA",
+      "topK": 2,
+      "hits": [
+        {
+          "blockId": 0,
+          "score": 0.13053515214243974
+        },
+        {
+          "blockId": 2,
+          "score": 0.13053515214243974
+        }
+      ]
+    },
+    {
+      "q": "cafe",
+      "hits": [
+        {
+          "blockId": 3,
+          "score": 0.8303260719489215
+        }
+      ]
+    },
+    {
+      "q": "CAFÉ zero-downtime",
+      "hits": [
+        {
+          "blockId": 3,
+          "score": 1.660652143897843
+        }
+      ]
+    },
+    {
+      "q": "zero downtime",
+      "hits": []
+    },
+    {
+      "q": "reference",
+      "hits": []
+    },
+    {
+      "q": "beta",
+      "namespace": "docs.beta",
+      "hits": [
+        {
+          "blockId": 1,
+          "score": 0.11259902436714267
+        }
+      ]
+    },
+    {
+      "q": "beta",
+      "namespace": [
+        "DOCS.CAFE",
+        "docs.alpha"
+      ],
+      "hits": [
+        {
+          "blockId": 0,
+          "score": 0.13053515214243974
+        },
+        {
+          "blockId": 2,
+          "score": 0.13053515214243974
+        },
+        {
+          "blockId": 3,
+          "score": 0.07266242459160438
+        }
+      ]
+    },
+    {
+      "q": "alpha",
+      "source": "other.md",
+      "hits": [
+        {
+          "blockId": 2,
+          "score": 0.8587664183928526
+        }
+      ]
+    },
+    {
+      "q": "alpha",
+      "namespace": "docs.beta",
+      "hits": []
+    }
+  ]
+}

@@ -27,6 +27,6 @@ them to PyPI through Trusted Publishing. Local `python -m build` and
 # V5 compatibility note
 
 The Python runtime is a read-only V5 Knowledge Image verifier and lexical
-object-query profile. It preserves the legacy V1–V3 pack reader/query API, but
-does not claim V4 receipt/analyzer equivalence or implement V5 writes, Studio,
+object-query profile. It keeps the V1–V4 pack reader/query API, but
+does not claim V4 receipt or ranking equivalence or implement V5 writes, Studio,
 authority administration, or synchronization.
