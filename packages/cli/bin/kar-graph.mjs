@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  readBounded,
+  readBoundedJson,
+  readBoundedText,
+  resolveUserPath,
+} from './kar-limits.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +68,8 @@ async function runPackage(positionals, flags) {
   }
   const authoring = await loadAuthoring();
   if (sub === 'verify') return verifyPackage(authoring, positionals, flags);
-  if (sub) throw new Error(`Unknown kar package command "${sub}".\n${PACKAGE_USAGE}`);
+  if (sub)
+    throw new Error(`Unknown kar package command "${sub}".\n${PACKAGE_USAGE}`);
   return packageCommand(authoring, flags);
 }
 
@@ -77,7 +84,9 @@ async function lintCommand(authoring, positionals, flags) {
   });
   const errors = diagnostics.filter((item) => item.severity === 'error');
   if (flags.json) {
-    console.log(JSON.stringify({ ok: errors.length === 0, diagnostics }, null, 2));
+    console.log(
+      JSON.stringify({ ok: errors.length === 0, diagnostics }, null, 2)
+    );
   } else if (diagnostics.length === 0) {
     console.log('CEG LINT\n\nno findings');
   } else {
@@ -92,10 +101,14 @@ async function reviewCommand(authoring, positionals, flags) {
   if (!parsed.ok) return fail(flags, parsed.diagnostics);
   const catalog = await maybeCatalog(authoring, flags.image);
   if (catalog && !catalog.ok) return fail(flags, catalog.diagnostics);
-  const review = authoring.reviewCegSource(parsed.source, catalog ? catalog.catalog : undefined);
+  const review = authoring.reviewCegSource(
+    parsed.source,
+    catalog ? catalog.catalog : undefined
+  );
   if (flags.json) console.log(JSON.stringify(review, null, 2));
   else console.log(authoring.renderCegReview(review));
-  if (review.diagnostics.some((item) => item.severity === 'error')) process.exitCode = 1;
+  if (review.diagnostics.some((item) => item.severity === 'error'))
+    process.exitCode = 1;
 }
 
 async function buildCommand(authoring, flags, rebuild) {
@@ -103,17 +116,27 @@ async function buildCommand(authoring, flags, rebuild) {
   if (!parsed.ok) return fail(flags, parsed.diagnostics);
   const image = readBytes(required(flags, 'image'));
   const out = required(flags, 'out');
+  const outPath = resolve(out);
   // Read --previous before anything is written. It may be the --out file.
   const previous = rebuild ? readJson(required(flags, 'previous')) : undefined;
   const plan = flags.plan ? readJson(flags.plan) : undefined;
-  const compiled = authoring.compileCegSource({ source: parsed.source, image, plan });
+  const compiled = authoring.compileCegSource({
+    source: parsed.source,
+    image,
+    plan,
+  });
   if (!compiled.ok) return fail(flags, compiled.diagnostics);
   const buildFile = buildPathFor(out);
-  const diff = rebuild ? authoring.diffCegGraphs(previous, compiled.sidecar) : null;
+  const buildPath = resolve(buildFile);
+  const diff = rebuild
+    ? authoring.diffCegGraphs(previous, compiled.sidecar)
+    : null;
   if (diff && !diff.ok) return fail(flags, diff.diagnostics);
-  writeFileSync(resolve(out), compiled.bytes);
-  writeFileSync(resolve(buildFile), authoring.serializeCegBuild(compiled.buildInfo));
-  const warnings = compiled.diagnostics.filter((item) => item.severity === 'warning');
+  writeFileSync(outPath, compiled.bytes);
+  writeFileSync(buildPath, authoring.serializeCegBuild(compiled.buildInfo));
+  const warnings = compiled.diagnostics.filter(
+    (item) => item.severity === 'warning'
+  );
   const report = {
     ok: true,
     stateRoot: compiled.sidecar.stateRoot,
@@ -175,14 +198,16 @@ async function validateCommand(authoring, flags) {
   };
   if (flags.json) console.log(JSON.stringify(report, null, 2));
   else {
-    console.log([
-      'CEG VALID',
-      '',
-      `Semantic root  ${report.semanticRoot}`,
-      `Nodes          ${report.nodes}`,
-      `Relations      ${report.relations}`,
-      `Bindings       ${report.bindings}`,
-    ].join('\n'));
+    console.log(
+      [
+        'CEG VALID',
+        '',
+        `Semantic root  ${report.semanticRoot}`,
+        `Nodes          ${report.nodes}`,
+        `Relations      ${report.relations}`,
+        `Bindings       ${report.bindings}`,
+      ].join('\n')
+    );
   }
 }
 
@@ -194,18 +219,34 @@ async function inspectCommand(authoring, positionals, flags) {
   if (!quality.ok) return fail(flags, quality.diagnostics);
   const committed = graph.graph ?? graph;
   const bindings = Array.isArray(committed.bindings) ? committed.bindings : [];
-  const relations = Array.isArray(committed.relations) ? committed.relations : [];
+  const relations = Array.isArray(committed.relations)
+    ? committed.relations
+    : [];
   const authorities = [];
   for (const binding of bindings) {
-    if (Number.isInteger(binding.authority)) authorities.push(binding.authority);
+    if (Number.isInteger(binding.authority))
+      authorities.push(binding.authority);
   }
-  const froms = bindings.map((binding) => binding.validFrom).filter((value) => typeof value === 'string').sort();
-  const untils = bindings.map((binding) => binding.validUntil).filter((value) => typeof value === 'string').sort();
-  const requirements = [...new Set(bindings.flatMap((binding) => binding.requirements ?? []))].sort();
-  const symbols = [...new Set(relations.map((relation) => relation.relation))].sort();
+  const froms = bindings
+    .map((binding) => binding.validFrom)
+    .filter((value) => typeof value === 'string')
+    .sort();
+  const untils = bindings
+    .map((binding) => binding.validUntil)
+    .filter((value) => typeof value === 'string')
+    .sort();
+  const requirements = [
+    ...new Set(bindings.flatMap((binding) => binding.requirements ?? [])),
+  ].sort();
+  const symbols = [
+    ...new Set(relations.map((relation) => relation.relation)),
+  ].sort();
   let freshness = null;
   if (flags.image) {
-    freshness = authoring.checkCegFreshness({ image: readBytes(flags.image), graph });
+    freshness = authoring.checkCegFreshness({
+      image: readBytes(flags.image),
+      graph,
+    });
   }
   let readiness = null;
   if (flags.plan) {
@@ -221,7 +262,10 @@ async function inspectCommand(authoring, positionals, flags) {
     relationSymbols: symbols,
     requirements,
     authority: authorityRange(authorities),
-    validity: { from: froms[0] ?? null, until: untils[untils.length - 1] ?? null },
+    validity: {
+      from: froms[0] ?? null,
+      until: untils[untils.length - 1] ?? null,
+    },
     components: quality.quality.componentCount,
     largestComponent: quality.quality.largestComponent,
     unboundNodes: quality.quality.unboundNodes,
@@ -248,7 +292,9 @@ async function inspectCommand(authoring, positionals, flags) {
       `unbound nodes        ${report.unboundNodes}`,
     ];
     if (freshness) {
-      lines.push(`image binding        ${freshness.ok ? 'bound' : freshness.diagnostics.map((item) => item.code).join(', ')}`);
+      lines.push(
+        `image binding        ${freshness.ok ? 'bound' : freshness.diagnostics.map((item) => item.code).join(', ')}`
+      );
     }
     console.log(lines.join('\n'));
   }
@@ -258,7 +304,10 @@ async function inspectCommand(authoring, positionals, flags) {
 function diffCommand(authoring, positionals, flags) {
   const before = positionals[1] ?? flags.old;
   const after = positionals[2] ?? flags.new;
-  if (!before || !after) throw new Error('Usage: knolo kar graph diff <old.kar.json> <new.kar.json>');
+  if (!before || !after)
+    throw new Error(
+      'Usage: knolo kar graph diff <old.kar.json> <new.kar.json>'
+    );
   const diff = authoring.diffCegGraphs(readJson(before), readJson(after));
   if (!diff.ok) return fail(flags, diff.diagnostics);
   if (flags.json) console.log(JSON.stringify(diff, null, 2));
@@ -279,6 +328,7 @@ function checkCommand(authoring, flags) {
 function importCommand(authoring, positionals, flags) {
   const kind = positionals[1];
   const out = required(flags, 'out');
+  resolve(out);
   if (kind === 'claim-graph') return importClaim(authoring, flags, out);
   if (kind === 'json') return importJson(authoring, flags, out);
   throw new Error('Usage: knolo kar graph import <claim-graph|json> ...');
@@ -291,22 +341,33 @@ function importClaim(authoring, flags, out) {
     : authoring.readImageClaimGraph(image);
   const graph = flags.claim ? { ok: true, claim } : claim;
   if (!graph.ok) return fail(flags, graph.diagnostics);
-  const blockEvidence = flags['block-map'] ? readJson(flags['block-map']) : undefined;
-  const imported = authoring.importClaimGraph(graph.claim, blockEvidence ? { blockEvidence } : {});
+  const blockEvidence = flags['block-map']
+    ? readJson(flags['block-map'])
+    : undefined;
+  const imported = authoring.importClaimGraph(
+    graph.claim,
+    blockEvidence ? { blockEvidence } : {}
+  );
   if (!imported.ok) return fail(flags, imported.diagnostics);
   writeSource(authoring, out, imported.source);
   finishImport(flags, out, imported.diagnostics);
 }
 
 function importJson(authoring, flags, out) {
-  const imported = authoring.importJsonGraph(readJson(required(flags, 'input')), readJson(required(flags, 'mapping')));
+  const imported = authoring.importJsonGraph(
+    readJson(required(flags, 'input')),
+    readJson(required(flags, 'mapping'))
+  );
   if (!imported.ok) return fail(flags, imported.diagnostics);
   writeSource(authoring, out, imported.source);
   finishImport(flags, out, imported.diagnostics);
 }
 
 function finishImport(flags, out, diagnostics) {
-  if (flags.json) console.log(JSON.stringify({ ok: true, output: out, diagnostics }, null, 2));
+  if (flags.json)
+    console.log(
+      JSON.stringify({ ok: true, output: out, diagnostics }, null, 2)
+    );
   else {
     console.log(`CEG IMPORTED\n\nOutput file  ${out}`);
     if (diagnostics.length > 0) {
@@ -331,15 +392,17 @@ function packageCommand(authoring, flags) {
   const report = { ok: true, output: out, manifest: packed.manifest };
   if (flags.json) console.log(JSON.stringify(report, null, 2));
   else {
-    console.log([
-      'KAR PACKAGED',
-      '',
-      `Output directory  ${out}`,
-      `Semantic root     ${packed.manifest.kar.semanticRoot}`,
-      `Knowledge root    ${packed.manifest.image.knowledgeRoot}`,
-      `Image sha256      ${packed.manifest.image.sha256}`,
-      `CEG sha256        ${packed.manifest.kar.sha256}`,
-    ].join('\n'));
+    console.log(
+      [
+        'KAR PACKAGED',
+        '',
+        `Output directory  ${out}`,
+        `Semantic root     ${packed.manifest.kar.semanticRoot}`,
+        `Knowledge root    ${packed.manifest.image.knowledgeRoot}`,
+        `Image sha256      ${packed.manifest.image.sha256}`,
+        `CEG sha256        ${packed.manifest.kar.sha256}`,
+      ].join('\n')
+    );
   }
 }
 
@@ -358,9 +421,12 @@ function parseGraphBytes(bytes, file) {
 
 function verifyPackage(authoring, positionals, flags) {
   const directory = positionals[1];
-  if (!directory) throw new Error('Usage: knolo kar package verify <directory>');
+  if (!directory)
+    throw new Error('Usage: knolo kar package verify <directory>');
   if (positionals.length > 2) {
-    throw new Error(`Unexpected kar package verify argument "${positionals[2]}".\n${PACKAGE_USAGE}`);
+    throw new Error(
+      `Unexpected kar package verify argument "${positionals[2]}".\n${PACKAGE_USAGE}`
+    );
   }
   const dir = resolve(directory);
   const image = readBytes(path.join(dir, 'knowledge.knolo'));
@@ -368,10 +434,17 @@ function verifyPackage(authoring, positionals, flags) {
   const graphBytes = readBytes(graphPath);
   const manifest = readJson(path.join(dir, 'kar-manifest.json'));
   const graph = parseGraphBytes(graphBytes, graphPath);
-  const loaded = authoring.loadKarBundle({ image, graph, manifest, graphBytes });
+  const loaded = authoring.loadKarBundle({
+    image,
+    graph,
+    manifest,
+    graphBytes,
+  });
   if (!loaded.ok) return fail(flags, loaded.diagnostics);
   if (flags.json) {
-    console.log(JSON.stringify({ ok: true, semanticRoot: loaded.semanticRoot }, null, 2));
+    console.log(
+      JSON.stringify({ ok: true, semanticRoot: loaded.semanticRoot }, null, 2)
+    );
     return;
   }
   console.log(`KAR BUNDLE VERIFIED\n\nSemantic root  ${loaded.semanticRoot}`);
@@ -389,7 +462,8 @@ function authorityRange(values) {
 }
 
 function diffLines(diff) {
-  if (!diff.ok) return diff.diagnostics.map((item) => `${item.code}  ${item.message}`);
+  if (!diff.ok)
+    return diff.diagnostics.map((item) => `${item.code}  ${item.message}`);
   return [
     `old SemanticRoot       ${diff.semanticRoot.before}`,
     `new SemanticRoot       ${diff.semanticRoot.after}`,
@@ -406,8 +480,11 @@ function diffLines(diff) {
 }
 
 function writeSource(authoring, file, source) {
-  const text = file.endsWith('.json') ? authoring.emitCegSourceJson(source) : authoring.emitCegSourceYaml(source);
-  writeFileSync(resolve(file), text);
+  const resolved = resolve(file);
+  const text = file.endsWith('.json')
+    ? authoring.emitCegSourceJson(source)
+    : authoring.emitCegSourceYaml(source);
+  writeFileSync(resolved, text);
 }
 
 function readSource(authoring, file) {
@@ -426,19 +503,23 @@ async function maybeCatalog(authoring, image) {
 }
 
 function fail(flags, diagnostics) {
-  if (flags.json) console.log(JSON.stringify({ ok: false, diagnostics }, null, 2));
+  if (flags.json)
+    console.log(JSON.stringify({ ok: false, diagnostics }, null, 2));
   else printDiagnostics(diagnostics);
   process.exitCode = 1;
 }
 
 function printDiagnostics(diagnostics) {
   for (const item of diagnostics) {
-    console.log(`${item.severity}  ${item.code}  ${item.path}  ${item.message}`);
+    console.log(
+      `${item.severity}  ${item.code}  ${item.path}  ${item.message}`
+    );
   }
 }
 
 function buildPathFor(out) {
-  if (out.endsWith('.json')) return `${out.slice(0, -'.json'.length)}.build.json`;
+  if (out.endsWith('.json'))
+    return `${out.slice(0, -'.json'.length)}.build.json`;
   return `${out}.build.json`;
 }
 
@@ -448,7 +529,7 @@ function required(flags, name) {
 }
 
 function resolve(file) {
-  return path.resolve(process.cwd(), file);
+  return resolveUserPath(file);
 }
 
 function readBytes(file) {
@@ -460,26 +541,46 @@ function readJson(file) {
 }
 
 async function loadAuthoring() {
-  const loaded = await loadFirst([
-    path.resolve(__dirname, '../../core/dist/experimental/kar/authoring/index.js'),
-    '@knolo/core/experimental/kar/authoring',
-  ], (mod) => mod.compileCegSource && mod.parseCegSource);
-  if (!loaded) throw new Error('Could not load @knolo/core/experimental/kar/authoring. Build packages/core first.');
+  const loaded = await loadFirst(
+    [
+      path.resolve(
+        __dirname,
+        '../../core/dist/experimental/kar/authoring/index.js'
+      ),
+      '@knolo/core/experimental/kar/authoring',
+    ],
+    (mod) => mod.compileCegSource && mod.parseCegSource
+  );
+  if (!loaded)
+    throw new Error(
+      'Could not load @knolo/core/experimental/kar/authoring. Build packages/core first.'
+    );
   return loaded;
 }
 
 async function loadCatalog() {
-  const loaded = await loadFirst([
-    path.resolve(__dirname, '../../core/dist/experimental/kar/authoring/catalog.js'),
-  ], (mod) => mod.openEvidenceCatalog);
-  if (!loaded) throw new Error('Could not load the CEG evidence catalog. Build packages/core first.');
+  const loaded = await loadFirst(
+    [
+      path.resolve(
+        __dirname,
+        '../../core/dist/experimental/kar/authoring/catalog.js'
+      ),
+    ],
+    (mod) => mod.openEvidenceCatalog
+  );
+  if (!loaded)
+    throw new Error(
+      'Could not load the CEG evidence catalog. Build packages/core first.'
+    );
   return loaded;
 }
 
 async function loadFirst(candidates, accept) {
   for (const candidate of candidates) {
     try {
-      const href = candidate.startsWith('@') ? candidate : pathToFileURL(candidate).href;
+      const href = candidate.startsWith('@')
+        ? candidate
+        : pathToFileURL(candidate).href;
       const loaded = await import(href);
       if (accept(loaded)) return loaded;
     } catch {
