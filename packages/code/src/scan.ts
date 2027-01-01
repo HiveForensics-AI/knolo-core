@@ -230,6 +230,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         )
       );
     } else if (
+      ts.isImportEqualsDeclaration(node) ||
       ts.isInterfaceDeclaration(node) ||
       ts.isTypeAliasDeclaration(node) ||
       ts.isEnumDeclaration(node)

@@ -315,6 +315,49 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('exported TypeScript import aliases are addressable by their public name', async () => {
+  const dir = await mkdirTemp();
+  const qualified = 'export import Invoice = Billing.Invoice;';
+  const commonjs = 'export import Ledger = require("./ledger");';
+  await writeFile(
+    path.join(dir, 'public.ts'),
+    [
+      'import PrivateAdapter = require("./private");',
+      'import Billing = require("./billing");',
+      qualified,
+      commonjs,
+    ].join('\n')
+  );
+
+  await code.buildCodeImage(dir);
+  const outline = await code.codeImageStructure('Invoice', dir);
+  assert.equal(outline.ok, true);
+  assert.equal(
+    outline.chunks[0].text,
+    `file public.ts\n${qualified}\n${commonjs}\n`
+  );
+  const hidden = await code.codeImageStructure('PrivateAdapter', dir);
+  assert.equal(hidden.error, 'CODE_NOT_FOUND');
+
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'Ledger',
+    type: 'export',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.id),
+    ['chunk/public.ts#L4-L4/export/Ledger']
+  );
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: result.chunks[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, commonjs);
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
