@@ -1,3 +1,4 @@
+import { signatureError } from './utils/signature_error.js';
 import {
   canonicalCbor,
   decodeCanonicalCbor,
@@ -120,7 +121,9 @@ export function verifyKnowledgeKeyRotationV5(
   }
   if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
   const key = options.resolveKey(record.issuer, record.algorithm, record.issuerKeyId);
-  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature) !== true) throw new Error('V5 key rotation signature verification failed.');
+  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey)) throw new Error('V5 key rotation signature verification failed.');
+  const verified: unknown = options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature);
+  if (verified !== true) throw signatureError('V5 key rotation signature verification failed.', verified);
 }
 
 export async function verifyKnowledgeKeyRotationV5Async(
