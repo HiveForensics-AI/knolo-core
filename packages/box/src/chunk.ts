@@ -44,7 +44,8 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
         }
         continue;
       }
-      if (!fence && index > 0 && /^#{1,6}\s+\S/u.test(line)) breaks.push(index);
+      if (!fence && index > 0 && /^ {0,3}#{1,6}\s+\S/u.test(line))
+        breaks.push(index);
     }
   }
   const slices: TextSlice[] = [];

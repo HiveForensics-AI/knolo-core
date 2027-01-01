@@ -105,7 +105,10 @@ async function assertMarkdownCitations(lines, ranges) {
   const source = 'source: skills/refund-notes/SKILL.md';
   const expected = ranges.map(([start, end]) => {
     const locator = `lines ${start}-${end}`;
-    const body = lines.slice(start - 1, end).join('\n');
+    const body = lines
+      .slice(start - 1, end)
+      .join('\n')
+      .trim();
     return { locator, text: `${source}\nlocator: ${locator}\n\n${body}` };
   });
   for (const [name, eol] of Object.entries(endings)) {
@@ -134,6 +137,34 @@ test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR
       [1, 2],
       [3, 4],
     ]
+  );
+});
+
+test('Markdown citations split on ATX headings indented by up to three spaces', async () => {
+  await assertMarkdownCitations(
+    [
+      'Intro',
+      'Context',
+      ' # First',
+      'One',
+      '  ## Second',
+      'Two',
+      '   ### Third',
+      'Three',
+    ],
+    [
+      [1, 2],
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ]
+  );
+});
+
+test('Markdown heading-like lines indented by four spaces do not split citations', () => {
+  assert.deepEqual(
+    markdownRanges(['Intro', '    ## Indented code, not a heading', 'Context']),
+    [[1, 3]]
   );
 });
 
