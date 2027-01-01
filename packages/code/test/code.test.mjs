@@ -435,6 +435,57 @@ test('a small exported function stays expandable beside a large sibling', async 
   );
 });
 
+async function connectCodeClient() {
+  const [{ Client }, { InMemoryTransport }] = await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+  ]);
+  const server = code.createCodeMcpServer();
+  const client = new Client({ name: 'knolo-code-test', version: '0.0.0' });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    client.connect(clientTransport),
+    server.connect(serverTransport),
+  ]);
+  return client;
+}
+
+test('MCP scopes an overload search to the requested file and kind', async (t) => {
+  const dir = await mkdirTemp();
+  const parser = [
+    'export function sizeOf(x: string): number;',
+    'export function sizeOf(x: Uint8Array): number;',
+    'export function sizeOf(x: { length: number }) {',
+    '  return x.length;',
+    '}',
+  ].join('\n');
+  await writeFile(path.join(dir, 'parser.ts'), parser);
+  await writeFile(
+    path.join(dir, 'other.ts'),
+    'export function copy(x: Uint8Array) { return new Uint8Array(x); }'
+  );
+  const client = await connectCodeClient();
+  t.after(() => client.close());
+  await code.buildCodeImage(dir);
+  const scoped = await client.callTool({
+    name: 'code_image_query',
+    arguments: {
+      root: dir,
+      query: 'Uint8Array',
+      type: 'function',
+      path: 'parser.ts',
+      topK: 1,
+    },
+  });
+  assert.equal(scoped.isError, undefined);
+  const result = JSON.parse(scoped.content[0].text);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].id, 'chunk/parser.ts#L1-L5/function/sizeOf');
+  assert.equal(result.chunks[0].text, parser);
+});
+
 test('an overload-only search term expands to the implementation', async () => {
   const dir = await mkdirTemp();
   const api = [
@@ -862,21 +913,8 @@ test('expand returns one verified range', async () => {
 });
 
 test('mcp lists the code tools and answers one query', async () => {
-  const [{ Client }, { InMemoryTransport }] = await Promise.all([
-    import('@modelcontextprotocol/client'),
-    import('@modelcontextprotocol/server'),
-  ]);
   const dir = await tempSample();
-  await mkdir(dir, { recursive: true });
-  await cp(sampleDir, dir, { recursive: true });
-  const server = code.createCodeMcpServer();
-  const client = new Client({ name: 'knolo-code-test', version: '0.0.0' });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await Promise.all([
-    client.connect(clientTransport),
-    server.connect(serverTransport),
-  ]);
+  const client = await connectCodeClient();
   const listed = await client.listTools();
   assert.deepEqual(
     listed.tools.map((tool) => tool.name).sort(),

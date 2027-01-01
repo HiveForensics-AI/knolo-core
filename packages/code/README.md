@@ -90,6 +90,11 @@ node packages/code/bin/knolo-code.mjs query --root demo --path parser.ts --type 
 The hit at `chunk/parser.ts#L1-L5/function/sizeOf` includes both signatures
 and the implementation. Rebuild existing images to get the new chunk IDs.
 
+A file outline can rank above the implementation. If you know only a type
+from a signature, start with `--type function` or `--type method`. Add
+`--path` when you know the indexed file. In MCP, pass `type` and `path`
+to `code_image_query`.
+
 Adjacent overloads and their implementation share one chunk up to 12 KiB
 of JSON-encoded source. Larger groups stay separate.
 
