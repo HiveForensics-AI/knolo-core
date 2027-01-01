@@ -80,7 +80,7 @@ async function searchAndRead(root, service, query) {
   const receiptId = result.receipts[0].receiptId;
   const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-  return { receiptId, receiptPath, receipt };
+  return { hits: result.hits, receiptId, receiptPath, receipt };
 }
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
@@ -102,6 +102,53 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('search ignores sentence ellipses around unquoted words', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const query of [
+    'refunds…',
+    '…refunds…',
+    '...refunds...',
+    '(…refunds)?',
+    '...[refunds],',
+  ]) {
+    const { hits, receiptId, receipt } = await searchAndRead(
+      root,
+      service,
+      query
+    );
+    assert.deepEqual(
+      hits.map((hit) => hit.excerpt),
+      ['Annual enterprise refunds are available within 30 days.'],
+      query
+    );
+    assert.equal(receipt.match, 'all', query);
+    assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [
+      { text: 'refunds', phrase: false },
+    ]);
+    await service.verifyReceipt(receiptId);
+  }
+});
+
+test('search keeps path prefixes, internal dots and quoted ellipses', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { hits, receiptId, receipt } = await searchAndRead(
+    root,
+    service,
+    '(.env), [../path] node.js annual...refunds "...refunds"'
+  );
+  assert.deepEqual(hits, []);
+  assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [
+    { text: '.env', phrase: false },
+    { text: '../path', phrase: false },
+    { text: 'node.js', phrase: false },
+    { text: 'annual...refunds', phrase: false },
+    { text: '...refunds', phrase: true },
+  ]);
+  await service.verifyReceipt(receiptId);
 });
 
 test('verifyReceipt rejects query text that names a different search', async () => {
