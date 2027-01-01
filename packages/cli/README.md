@@ -330,6 +330,12 @@ knolo v5 query ./dist/knowledge.v5 \
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
 
+V4 and V5 query previews collapse whitespace runs to one space and show up to
+200 UTF-16 code units without splitting a surrogate pair. If text is omitted,
+the CLI prints `truncated snippet:` instead of `snippet:` and `--json` adds
+`snippetTruncated: true` to that hit. Complete previews omit the field. The
+marker is not part of the snippet text, context patch, or query receipt.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.

@@ -2872,6 +2872,19 @@ test('migrate converts an ICP-compatible legacy pack to v4', () => {
 });
 
 for (const version of ['v4', 'v5']) {
+  async function buildSnippetPack(core, text) {
+    if (version === 'v4') return core.buildPack([{ id: 'notes.md', text }]);
+    return core.createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode(text),
+          meta: { source: 'notes.md' },
+        },
+      ],
+    }).bytes;
+  }
+
   test(`${version} query snippets preserve Unicode at the length limit`, async (t) => {
     const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-snippet-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -2886,24 +2899,78 @@ for (const version of ['v4', 'v5']) {
     for (const length of [198, 199, 200]) {
       const prefix = 'billing '.padEnd(length, 'x');
       const text = prefix.replace(' ', '   ') + '📚 end';
-      const bytes =
-        version === 'v5'
-          ? core.createKnowledgeImageV5({
-              objects: [
-                {
-                  kind: 'chunk',
-                  bytes: new TextEncoder().encode(text),
-                  meta: { source: 'notes.md' },
-                },
-              ],
-            }).bytes
-          : await core.buildPack([{ id: 'notes.md', text }]);
-      writeFileSync(pack, bytes);
+      writeFileSync(pack, await buildSnippetPack(core, text));
       const expected = length === 198 ? prefix + '📚' : prefix;
       const { hits } = JSON.parse(runCli([...args, '--json'], cwd));
       assert.equal(hits[0].snippet, expected);
+      assert.equal(hits[0].snippetTruncated, true);
       const output = runCli(args, cwd);
-      assert.equal(output.trimEnd().split('snippet: ').at(-1), expected);
+      assert.equal(
+        output.trimEnd().split('\n').at(-1),
+        `   truncated snippet: ${expected}`
+      );
+    }
+  });
+
+  test(`${version} query snippets flag only cuts after whitespace normalization`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-price-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const notice =
+      'Spring workshop registration is now open to the public.\n\n' +
+      'Sessions run from March through May at the community arts center. ' +
+      'All supplies are included in the registration fee. The price per person is ';
+    const normalized = notice.replace('\n\n', ' ');
+    assert.equal(normalized.length, 197);
+    const pack = path.join(cwd, 'notice.knolo');
+    const expression = 'FROM chunk SEARCH "workshop" LIMIT 1';
+    const args =
+      version === 'v5'
+        ? ['v5', 'query', pack, expression]
+        : ['query', 'workshop', '--pack', pack];
+
+    for (const [price, shown, truncated] of [
+      ['$1', '$1', undefined],
+      ['$10', '$10', undefined],
+      ['$100', '$10', true],
+    ]) {
+      const bytes = await buildSnippetPack(core, notice + price);
+      writeFileSync(pack, bytes);
+      const result = JSON.parse(runCli([...args, '--json'], cwd));
+      const [hit] = result.hits;
+      const preview = normalized + shown;
+      assert.equal(hit.snippet, preview);
+      assert.equal(hit.snippetTruncated, truncated);
+      const label = truncated ? 'truncated snippet' : 'snippet';
+      const output = runCli(args, cwd);
+      assert.equal(
+        output.trimEnd().split('\n').at(-1),
+        `   ${label}: ${preview}`
+      );
+      if (version === 'v5') {
+        const image = core.mountKnowledgeImageV5(bytes);
+        assert.deepEqual(
+          result.queryResult,
+          core.queryKnowledgeImageV5(image, expression)
+        );
+      } else {
+        assert.deepEqual(
+          result.contextPatch,
+          core.makeContextPatch(
+            [
+              {
+                blockId: 0,
+                score: hit.score,
+                text: preview,
+                source: hit.source,
+              },
+            ],
+            { budget: 'small' }
+          )
+        );
+      }
     }
   });
 }
