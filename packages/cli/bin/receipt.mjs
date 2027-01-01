@@ -35,6 +35,10 @@ export async function runReceiptCli(args, options = {}) {
     const { runReceiptJournalCli } = await import('./receipt-journal.mjs');
     return runReceiptJournalCli(args.slice(1), options);
   }
+  if (action === 'report') {
+    const { runReceiptReportCli } = await import('./receipt-report.mjs');
+    return runReceiptReportCli(args.slice(1), options);
+  }
   throw new Error(usage());
 }
 
@@ -46,6 +50,8 @@ function usage() {
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--cortex-answer <file>] [--journal-seq <n>] [--out <file>]
        knolo receipt cite --verify-answer <verified-answer.json> --answer <file> --pack <image | publisher/slug@version> [--receipt <bundle.json>]
        knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
+       knolo receipt report --from <export-dir> --pack <image | publisher/slug@version> --out <report.html> [--previous <export-dir>] [--title <text>]
+       knolo receipt report verify --report <report.html> --from <export-dir> --pack <image | publisher/slug@version>
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -484,7 +490,9 @@ async function verifyAnswerRecord(flags, options) {
     if (record.bundleSha256 !== `sha256-${digest(loaded.raw)}`) {
       throw new Error('Verified answer bundle digest does not match.');
     }
-    (options.print ?? console.log)(JSON.stringify({ ok: true, version: ANSWER_VERSION }));
+    (options.print ?? console.log)(
+      JSON.stringify({ ok: true, version: ANSWER_VERSION })
+    );
     return { ok: true, version: ANSWER_VERSION };
   }
   if (record?.version !== ANSWER_VERSION_V2) {
@@ -512,8 +520,13 @@ async function verifyAnswerRecord(flags, options) {
   if (record.answerSha256 !== expectedAnswer) {
     throw new Error('Answer digest does not match.');
   }
-  if (!Array.isArray(record.receipts) || record.receipts.length !== loaded.length) {
-    throw new Error('Verified answer receipt list does not match the supplied bundles.');
+  if (
+    !Array.isArray(record.receipts) ||
+    record.receipts.length !== loaded.length
+  ) {
+    throw new Error(
+      'Verified answer receipt list does not match the supplied bundles.'
+    );
   }
   for (const [index, item] of loaded.entries()) {
     const pointer = receiptPointer(item.bundle);
@@ -623,7 +636,10 @@ async function cortexAnswerRootFromFile(filePath, answerText) {
     throw new Error('Could not load cortexAnswerRoot.');
   }
   const answer = await readJson(filePath, 'Cortex answer');
-  if (typeof answer?.text === 'string' && normalizeAnswerText(answer.text) !== normalizeAnswerText(answerText)) {
+  if (
+    typeof answer?.text === 'string' &&
+    normalizeAnswerText(answer.text) !== normalizeAnswerText(answerText)
+  ) {
     throw new Error('Cortex answer text does not match --answer.');
   }
   return cortex.cortexAnswerRoot(answer);
@@ -826,7 +842,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -849,7 +867,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {

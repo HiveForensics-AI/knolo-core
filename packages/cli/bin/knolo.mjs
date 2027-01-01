@@ -246,7 +246,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
-  receipt                 Export, verify, cite, or journal a portable receipt
+  receipt                 Export, verify, cite, journal, or report a portable receipt
   lock                    Show current and previous knolo.lock.json pins
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
@@ -313,6 +313,8 @@ ${describeRegistryListPages('packs')}
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--out <file>]
        knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
+       knolo receipt report --from <export-dir> --pack <image | publisher/slug@version> --out <report.html> [--previous <export-dir>] [--title <text>]
+       knolo receipt report verify --report <report.html> --from <export-dir> --pack <image | publisher/slug@version>
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.

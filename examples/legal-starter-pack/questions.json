@@ -1,0 +1,32 @@
+{
+  "version": "knolo-eval-questions-v1",
+  "questions": [
+    {
+      "id": "legal-retention-years",
+      "question": "How long do we keep closed matter files?",
+      "expectedAnswer": "seven years",
+      "acceptedAnswers": [
+        "Closed matter files stay in the firm archive for seven years after the close date."
+      ],
+      "expectedSources": ["skills/document-retention/SKILL.md"],
+      "abstain": false
+    },
+    {
+      "id": "legal-conflict-owner",
+      "question": "Who runs a conflict check before opening a matter?",
+      "expectedAnswer": "conflicts analyst",
+      "acceptedAnswers": [
+        "A conflicts analyst runs a conflict check before opening a matter."
+      ],
+      "expectedSources": ["skills/conflict-checks/SKILL.md"],
+      "abstain": false
+    },
+    {
+      "id": "legal-abstain-tax-treaty",
+      "question": "xylophonequasar nebulaflux treaty withholding",
+      "expectedAnswer": "",
+      "expectedSources": [],
+      "abstain": true
+    }
+  ]
+}

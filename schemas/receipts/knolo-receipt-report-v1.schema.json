@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-report-v1.schema.json",
+  "title": "Knolo receipt report",
+  "description": "Embedded data for a self-contained HTML receipt report. A receipt proves which knowledge version and evidence were used. It does not mean the content is true.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "title",
+    "generatedAt",
+    "receiptCount",
+    "manifestSha256",
+    "packs",
+    "summary",
+    "receipts",
+    "note"
+  ],
+  "properties": {
+    "version": { "const": "knolo-receipt-report-v1" },
+    "title": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "receiptCount": { "type": "integer", "minimum": 0 },
+    "manifestSha256": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "packs": { "type": "array" },
+    "summary": {
+      "type": "object",
+      "required": ["verified", "failed", "redacted"],
+      "properties": {
+        "verified": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "redacted": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "receipts": { "type": "array" },
+    "note": { "type": "string" },
+    "previous": { "type": "object" },
+    "journal": { "type": "object" },
+    "answers": { "type": "array" }
+  }
+}

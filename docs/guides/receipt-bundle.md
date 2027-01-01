@@ -59,6 +59,9 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+A reviewer-readable HTML report from that directory is described in
+[Receipt report](receipt-report.md).
+
 ## Verify
 
 ```bash
