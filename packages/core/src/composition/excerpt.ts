@@ -14,7 +14,7 @@ import {
   requireDigest,
   rooted,
 } from './codec.js';
-import { CompositionError } from './errors.js';
+import { CompositionError, compositionFailure, type CompositionFailure } from './errors.js';
 
 export type ExcerptObject = { id: Digest; kind: KnowledgeObjectV1['kind'] };
 
@@ -29,7 +29,7 @@ export type ExcerptRecord = {
 
 export type ExcerptVerification =
   | { ok: true; excerptRoot: Digest; inclusion: ExcerptRecord['inclusion'] }
-  | { ok: false; code: CompositionError['code']; path?: string };
+  | CompositionFailure;
 
 const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
@@ -202,10 +202,10 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
   try {
     const parsed = parseExcerpt(excerpt);
     if (excerptRootOf(parsed) !== parsed.excerptRoot) {
-      return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'excerptRoot' };
+      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', 'excerptRoot does not match the excerpt.', 'excerptRoot');
     }
     if (!isPlainRecord(options)) {
-      return { ok: false, code: 'EXCERPT_INVALID', path: 'options' };
+      throw new CompositionError('EXCERPT_INVALID', 'Verification options must be an object.', 'options');
     }
     const rawImage = ownField(options, 'image');
     const rawImageBytes = ownField(options, 'imageBytes');
@@ -220,7 +220,7 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
         fromImage.commitDigest !== fromBytes.commitDigest ||
         fromImage.commit.objectRoot !== fromBytes.commit.objectRoot
       ) {
-        return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'parent' };
+        throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', 'image and imageBytes are two different images.', 'parent');
       }
       image = fromBytes;
     } else if (hasImage) {
@@ -229,21 +229,26 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
       image = mountedBytes(rawImageBytes, 'imageBytes');
     }
     if (!image) {
-      if (parsed.inclusion === 'included') return { ok: false, code: 'EXCERPT_PARENT_MISSING', path: 'parent' };
+      if (parsed.inclusion === 'included') {
+        throw new CompositionError('EXCERPT_PARENT_MISSING', 'An included excerpt needs its parent image.', 'parent');
+      }
       return { ok: true, excerptRoot: parsed.excerptRoot, inclusion: parsed.inclusion };
     }
     if (image.stateRoot !== parsed.parent.stateRoot || image.commit.objectRoot !== parsed.parent.objectRoot || image.commitDigest !== parsed.parent.commitDigest) {
-      return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'parent' };
+      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', 'The supplied image is not the parent of this excerpt.', 'parent');
     }
     for (const object of parsed.objects) {
       const found = image.objects.find((item) => item.id === object.id);
-      if (!found || found.kind !== object.kind) return { ok: false, code: 'EXCERPT_NOT_INCLUDED', path: object.id };
+      if (!found || found.kind !== object.kind) {
+        throw new CompositionError('EXCERPT_NOT_INCLUDED', `The parent image has no ${object.kind} ${object.id}.`, object.id);
+      }
     }
-    if (parsed.inclusion === 'digest-bound') return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'inclusion' };
+    if (parsed.inclusion === 'digest-bound') {
+      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', 'A digest-bound excerpt takes no parent image.', 'inclusion');
+    }
     return { ok: true, excerptRoot: parsed.excerptRoot, inclusion: 'included' };
   } catch (error) {
-    if (error instanceof CompositionError) return { ok: false, code: error.code, ...(error.path ? { path: error.path } : {}) };
-    return { ok: false, code: 'EXCERPT_INVALID' };
+    return compositionFailure(error, 'EXCERPT_INVALID');
   }
 }
 

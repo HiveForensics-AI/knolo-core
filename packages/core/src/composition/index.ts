@@ -22,7 +22,7 @@ export {
   SIGNATURE_FORMAT,
 } from './constants.js';
 export { COMPOSITION_CODES, CompositionError } from './errors.js';
-export type { CompositionCode } from './errors.js';
+export type { CompositionCode, CompositionFailure } from './errors.js';
 export {
   assertCompositionRoot,
   compositionFileSetRoot,

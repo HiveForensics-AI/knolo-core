@@ -137,5 +137,6 @@ test('detached Uint8Array cannot bypass validation via spoofed buffer, byteLengt
     ok: false,
     code: 'COMPOSITION_INVALID',
     path: 'doc',
+    message: 'doc must be bytes.',
   });
 });

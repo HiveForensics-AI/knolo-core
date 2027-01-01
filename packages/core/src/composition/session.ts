@@ -96,7 +96,7 @@ export function openComposedSession(record: unknown, material: CompositionVerify
   }
   const verified = verifyCompositionRecord(parsed, snapMaterial);
   if (!verified.ok) {
-    throw new CompositionError(verified.code, `Composition did not verify: ${verified.code}.`, verified.path);
+    throw new CompositionError(verified.code, `Composition did not verify: ${verified.code}. ${verified.message}`, verified.path);
   }
   const statusByAlias = new Map(verified.members.map((member) => [member.alias, member.status]));
   return {

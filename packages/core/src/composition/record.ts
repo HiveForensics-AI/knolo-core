@@ -28,7 +28,7 @@ import {
   rooted,
   validRelativePath,
 } from './codec.js';
-import { CompositionError, type CompositionCode } from './errors.js';
+import { CompositionError, compositionFailure, type CompositionCode, type CompositionFailure } from './errors.js';
 import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
 
 const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
@@ -403,7 +403,7 @@ export type CompositionMemberStatus = { alias: string; status: 'material' | 'dig
 
 export type CompositionVerification =
   | { ok: true; compositionRoot: Digest; availability: Availability; members: CompositionMemberStatus[] }
-  | { ok: false; code: CompositionError['code']; path?: string };
+  | CompositionFailure;
 
 export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]): Digest {
   const items = requireDenseArray(files, 'files');
@@ -502,7 +502,7 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
     const parsed = parseCompositionRecord(record);
     const recomputed = compositionRootOf(parsed);
     if (recomputed !== parsed.compositionRoot) {
-      return { ok: false, code: 'COMPOSITION_ROOT_MISMATCH', path: 'compositionRoot' };
+      throw new CompositionError('COMPOSITION_ROOT_MISMATCH', 'compositionRoot does not match the record.', 'compositionRoot');
     }
     const normalizedOptions = normalizeVerifyOptions(options);
     const context: VerifyContext = {
@@ -520,10 +520,7 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
     );
     return { ok: true, compositionRoot: parsed.compositionRoot, availability: parsed.availability, members: statuses };
   } catch (error) {
-    if (error instanceof CompositionError) {
-      return { ok: false, code: error.code, ...(error.path ? { path: error.path } : {}) };
-    }
-    return { ok: false, code: 'COMPOSITION_INVALID' };
+    return compositionFailure(error, 'COMPOSITION_INVALID');
   }
 }
 
@@ -1338,7 +1335,7 @@ function checkMemberMaterial(
     const parentBytes = rawParentBytes !== undefined ? snapshotBytes(rawParentBytes, `${member.alias}.parentBytes`) : undefined;
     const verdict = verifyBoundedExcerpt(parsedExcerpt, parentBytes ? { imageBytes: parentBytes } : {});
     if (!verdict.ok) {
-      throw new CompositionError(verdict.code, `${member.alias} excerpt did not verify.`, member.alias);
+      throw new CompositionError(verdict.code, `${member.alias} excerpt did not verify. ${verdict.message}`, member.alias);
     }
     if (verdict.excerptRoot !== member.excerptRoot) {
       throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerptRoot does not match.`, member.alias);
