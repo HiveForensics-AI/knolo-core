@@ -13,7 +13,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox, exportBox } from '../dist/index.js';
+import {
+  BoxError,
+  boxPolicy,
+  buildBox,
+  exportBox,
+  rebuildChanged,
+  verifyBox,
+} from '../dist/index.js';
 import { main } from '../dist/cli.js';
 import { sliceText } from '../dist/chunk.js';
 
@@ -152,6 +159,156 @@ test('Markdown citations keep shell comments with their fenced example', async (
       [1, 5],
       [6, 7],
     ]
+  );
+});
+
+for (const [kind, open, close] of [
+  ['fenced', '~~~~markdown', '~~~~'],
+  ['preformatted HTML', '<pre><code>', '</code></pre>'],
+]) {
+  test(`Markdown citations isolate a ${kind} tutorial excerpt`, async () => {
+    await assertMarkdownCitations(
+      [
+        '# Tutorial opening lines',
+        open,
+        '# Installation',
+        '',
+        '```sh',
+        'npm ci',
+        close,
+        '## Publishing',
+        'Check the links.',
+      ],
+      [
+        [1, 7],
+        [8, 9],
+      ]
+    );
+  });
+}
+
+test('Markdown pre blocks respect tag boundaries and the surrounding fence', () => {
+  for (const open of [
+    '<pre>',
+    '   <PRE class="shell">',
+    '\uFEFF<Pre\tlang="sh">',
+    '<pre',
+  ]) {
+    assert.deepEqual(
+      markdownRanges([open, '>', '# Literal', '~~~', 'tail</PRE>', '# Next']),
+      [
+        [1, 5],
+        [6, 6],
+      ]
+    );
+  }
+  for (const line of [
+    '<prefix>',
+    '<pre-view>',
+    '    <pre>',
+    'inline <pre>',
+    '<pre>one</pre>',
+  ]) {
+    assert.deepEqual(markdownRanges([line, '## Next']), [
+      [1, 1],
+      [2, 2],
+    ]);
+  }
+  assert.deepEqual(markdownRanges(['```html', '<pre>', '```', '## Next']), [
+    [1, 3],
+    [4, 4],
+  ]);
+});
+
+test('Markdown unclosed pre blocks retain bounded windows and plain text stays literal', () => {
+  const lines = ['<pre>', ...Array(80).fill('# example'), 'last line'];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+  ]);
+  const text = '<pre>\n# literal\n</pre>\n## Next';
+  assert.deepEqual(sliceText(text, false), [
+    { startLine: 1, endLine: 4, text },
+  ]);
+});
+
+test('Markdown pre citations refresh old file and bundled skill digests only once', async (t) => {
+  const skill = '# Tutorial';
+  const { home, output, configPath } = await builtBox({ skill });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const files = path.join(home, 'guides');
+  await mkdir(files);
+  config.scopes.files.roots = [files];
+  const text = '<pre>\n```sh\n</pre>\n## Publishing\nCheck the links.';
+  await writeFile(path.join(files, 'demo.md'), text);
+  const dir = path.join(home, 'skills', 'refund-notes');
+  const policy = boxPolicy();
+  const { bytes } = createKnowledgeImageV5({
+    actor: 'tutorial',
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: Buffer.from(text), meta: { path: 'demo.md' } },
+    ],
+  });
+  await writeFile(path.join(dir, 'knowledge.v5'), bytes);
+  await writeFile(path.join(dir, 'policy.json'), JSON.stringify(policy));
+
+  const pins = await buildBox(config);
+  // Restore the path/content-only fingerprints without invalidating either image pin.
+  pins.scopes.files.sourceDigest = createHash('sha256')
+    .update(`guides/demo.md\0${text}\0`)
+    .digest('hex');
+  pins.scopes.skills.sourceDigest = createHash('sha256')
+    .update(
+      `skills/refund-notes/SKILL.md\0${skill}\0skills/refund-notes/knowledge.v5\0`
+    )
+    .update(bytes)
+    .update('\0')
+    .digest('hex');
+  await writeFile(path.join(output, 'pins.json'), JSON.stringify(pins));
+  const before = await verifyBox(config, { strict: true });
+  assert.equal(before.ok, false);
+  assert.ok(before.scopes.every((scope) => scope.pinMatches && scope.stale));
+  const rebuilt = await rebuildChanged(config);
+  assert.equal(rebuilt.ok, true);
+  assert.deepEqual(rebuilt.scopes.sort(), ['files', 'skills']);
+  for (const scope of rebuilt.scopes) {
+    const image = mountKnowledgeImageV5(
+      await readFile(path.join(output, `${scope}.v5`))
+    );
+    const source =
+      scope === 'files' ? 'guides/demo.md' : 'skills/refund-notes/knowledge.v5';
+    const ranges = image.objects
+      .filter(({ meta }) => meta.path === source)
+      .map(({ meta }) => meta.locator)
+      .sort();
+    assert.deepEqual(ranges, ['lines 1-3', 'lines 4-5']);
+  }
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+  assert.equal(await rebuildChanged(config), null);
+});
+
+test('Markdown pre examples that keep the same ranges reuse existing fingerprints', async (t) => {
+  const skill = [
+    '<pre>',
+    '~~~',
+    '# Already fenced',
+    '~~~',
+    ...Array(76).fill('example'),
+    '# Already a window boundary',
+    '</pre>',
+    '## Next',
+  ].join('\n');
+  const { home, configPath } = await builtBox({ skill });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const { scopes } = await buildBox(config);
+  assert.equal(
+    scopes.skills.sourceDigest,
+    createHash('sha256')
+      .update(`skills/refund-notes/SKILL.md\0${skill}\0`)
+      .digest('hex')
   );
 });
 

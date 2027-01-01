@@ -7,13 +7,45 @@ export type TextSlice = {
 };
 
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
+  return sliceWindows(text, markdown, true);
+}
+
+export function preChangesCitations(
+  text: string,
+  slices: TextSlice[]
+): boolean {
+  if (!/<pre\b/iu.test(text)) return false;
+  // A masked heading can already coincide with an 80-line window boundary.
+  const prior = sliceWindows(text, true, false);
+  return (
+    prior.length !== slices.length ||
+    prior.some(
+      ({ startLine, endLine }, i) =>
+        startLine !== slices[i].startLine || endLine !== slices[i].endLine
+    )
+  );
+}
+
+function sliceWindows(
+  text: string,
+  markdown: boolean,
+  recognizePre: boolean
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
+    let inPre = false;
     for (const [index, line] of lines.entries()) {
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      if (recognizePre && !fence) {
+        const start = index === 0 ? line.replace(/^\uFEFF/u, '') : line;
+        if (inPre || /^ {0,3}<pre(?=[ \t>]|$)/iu.test(start)) {
+          inPre = !/<\/pre>/iu.test(line);
+          continue;
+        }
+      }
       if (match?.[1]) {
         const marker = match[1];
         const tail = line.slice(match[0].length);
