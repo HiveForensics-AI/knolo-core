@@ -22,12 +22,17 @@ export function packSearchContext(
 ): KnoloSearchContext {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 2)
     throw new RangeError('maxBytes must fit at least [] (2 UTF-8 bytes).');
-  if (
-    result?.version !== 1 ||
-    !Array.isArray(result.hits) ||
-    !Array.isArray(result.receipts)
-  )
+  let hits: KnoloSearchResult['hits'];
+  let receipts: KnoloSearchResult['receipts'];
+  try {
+    // Read each field once. Getters and Array.isArray on a revoked proxy can throw.
+    if (result?.version !== 1) throw new TypeError();
+    hits = result.hits;
+    receipts = result.receipts;
+    if (!Array.isArray(hits) || !Array.isArray(receipts)) throw new TypeError();
+  } catch {
     throw new TypeError('Expected a Knolo search result.');
+  }
 
   const groups = new Map<
     string,
@@ -39,7 +44,7 @@ export function packSearchContext(
       included: number;
     }
   >();
-  for (const receipt of result.receipts) {
+  for (const receipt of receipts) {
     if (
       !receipt ||
       typeof receipt.imageId !== 'string' ||
@@ -54,8 +59,8 @@ export function packSearchContext(
       included: 0,
     });
   }
-  for (let hit = 0; hit < result.hits.length; hit++) {
-    const item = result.hits[hit];
+  for (let hit = 0; hit < hits.length; hit++) {
+    const item = hits[hit];
     const imageId = item?.imageId;
     const excerpt = item?.excerpt;
     const group = groups.get(imageId);

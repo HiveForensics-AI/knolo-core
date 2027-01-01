@@ -128,3 +128,35 @@ test('reject impossible budgets and mixed search results', () => {
   input.receipts.push(input.receipts[0]);
   assert.throws(() => packSearchContext(input, 100), TypeError);
 });
+
+test('report unreadable search result fields with the search result error', () => {
+  const error = { name: 'TypeError', message: 'Expected a Knolo search result.' };
+  const fail = () => {
+    throw new Error('unreadable field');
+  };
+  for (const field of ['version', 'hits', 'receipts']) {
+    const result = Object.defineProperty(search(), field, { get: fail });
+    assert.throws(() => packSearchContext(result, 100), error);
+  }
+  for (const field of ['hits', 'receipts']) {
+    const { proxy, revoke } = Proxy.revocable([], {});
+    revoke();
+    assert.throws(() => packSearchContext({ ...search(), [field]: proxy }, 100), error);
+  }
+});
+
+test('use the same arrays for validation and packing', () => {
+  const result = search(['text']);
+  const expected = packSearchContext(result, 100);
+  for (const field of ['hits', 'receipts']) {
+    const value = result[field];
+    let reads = 0;
+    Object.defineProperty(result, field, {
+      get() {
+        reads++;
+        return reads === 1 ? value : [];
+      },
+    });
+  }
+  assert.deepEqual(packSearchContext(result, 100), expected);
+});
