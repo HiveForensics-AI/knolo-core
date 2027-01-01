@@ -82,6 +82,29 @@ A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
 digest instead of inventing a new one.
 
+### Preview a query bundle before sharing
+
+```bash
+knolo receipt preview refund.receipt.json
+knolo receipt preview --summary first.receipt.json second.receipt.json
+```
+
+Preview reads local query bundles without an image. It lists field states
+and counts, omitting values and filenames. Hosts can call
+`previewKnoloQueryReceiptSharing(bundle)` from `@knolo/core` on decoded JSON.
+For a redacted export, expect `fields.caller` to be `absent` while
+`fields.queryText` remains `present`. Check `fields.planSearch` and
+`fields.planTerms` separately. A null search string can coexist with a
+nonempty term list. A preview checks neither integrity nor sensitivity.
+
+With `--summary`, each argument counts once. `empty` covers empty arrays and
+empty or null plan searches. `presentAfterCallerOmission` counts bundles with
+data in that category and a consistent redaction marker. A redacted
+receipt omits the `caller` and `callerSalt` fields. It retains both
+`recordDigest` and `callerCommitment` or, for a legacy receipt, neither.
+Check `redaction.conflict` and `redaction.unknown` separately. If any input
+is unreadable or has an unrecognized envelope, no summary is printed.
+
 ## Evidence receipts
 
 `knolo-mcp-evidence-receipt-v1` uses the same envelope. Verify checks
