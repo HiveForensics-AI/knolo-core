@@ -33,6 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
+import { diffLockfiles } from './registry/lockfile.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
@@ -71,6 +72,7 @@ const SUBCOMMANDS = new Set([
   'search',
   'ask',
   'info',
+  'lock',
   'outdated',
   'freshness',
   'login',
@@ -113,6 +115,7 @@ function createError(message) {
 }
 
 const USAGE_EXIT_CODE = 2;
+const LOCK_DIFF_USAGE = 'Usage: knolo lock diff <before.json> <after.json>';
 const TOP_LEVEL_COMMANDS = ['help', 'version', 'icp', ...SUBCOMMANDS];
 
 function editDistance(a, b) {
@@ -232,6 +235,7 @@ Commands:
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
+  lock diff <old> <new>   Compare two local lockfiles offline
   outdated                Compare lockfile pins with the registry
   freshness               Audit claim/file review_by, owner, and source freshness
   login                   Store a Hub token locally
@@ -286,6 +290,7 @@ ${describeRegistryListPages('packs')}
 --json prints the combined packs and omits nextCursor.`,
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
+    lock: `${LOCK_DIFF_USAGE}\n\nCompare registry origins and pack pins offline. JSON shows before/after values for changes. Exit 0 for equal, 1 for different, 2 for invalid input.`,
     outdated:
       'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
     freshness:
@@ -2203,6 +2208,26 @@ async function main() {
         return;
       }
       if (command === 'info') return await runHubInfo(commandArgs);
+      if (command === 'lock') {
+        try {
+          const [action, before, after] = commandArgs;
+          if (
+            action !== 'diff' ||
+            commandArgs.length !== 3 ||
+            !before ||
+            !after
+          ) {
+            throw createError(LOCK_DIFF_USAGE);
+          }
+          const report = await diffLockfiles(before, after);
+          console.log(JSON.stringify(report, null, 2));
+          if (report.registry || report.changes.length) process.exitCode = 1;
+          return;
+        } catch (error) {
+          error.exitCode = USAGE_EXIT_CODE;
+          throw error;
+        }
+      }
       if (command === 'outdated') {
         const result = await runHubOutdated(commandArgs);
         if (result.exitCode) process.exit(result.exitCode);
