@@ -428,12 +428,12 @@ function parseCheckArgs(args) {
       if (flags.asOf !== undefined) {
         throw new Error('Duplicate flag for freshness: --as-of');
       }
-      flags.asOf = readFlagValue(args, ++i, '--as-of');
+      flags.asOf = readFlagValue(args, ++i, '--as-of').trim();
     } else if (arg === '--expiring-within') {
       if (flags.expiringWithinDays !== undefined) {
         throw new Error('Duplicate flag for freshness: --expiring-within');
       }
-      const raw = readFlagValue(args, ++i, '--expiring-within');
+      const raw = readFlagValue(args, ++i, '--expiring-within').trim();
       if (!/^\d+$/.test(raw)) {
         throw new Error('--expiring-within must be a non-negative integer.');
       }
@@ -484,7 +484,8 @@ function readFlagValue(args, index, flag) {
   if (value === undefined || !value.trim() || value.startsWith('--')) {
     throw new Error(`Missing value for ${flag}`);
   }
-  return value.trim();
+  // Preserve path arguments exactly; only date/day callers trim their values.
+  return value;
 }
 
 function formatUtcDate(date) {

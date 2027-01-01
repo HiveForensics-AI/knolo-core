@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   mkdir,
   readFile,
@@ -8,9 +8,18 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
+import {
+  appendReceiptJournalEntry,
+  archiveOldestReceipt,
+  findReceiptBytes,
+  journalExists,
+  migrateJournalFromReceipts,
+  withAuditJournalLock,
+} from './receipt_journal.js';
 import * as path from 'node:path';
 import {
   canonicalCbor,
+  commitReceiptCallerField,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   knowledgePolicyRootV5,
@@ -215,6 +224,7 @@ export type KnoloVerification = {
   imageId: string;
   byteSha256: string;
   stateRoot: string;
+  policyRoot?: string;
   commitDigest: string;
   valid: true;
   builtAt?: string;
@@ -239,6 +249,8 @@ export type KnoloQueryReceiptV1 = {
   byteSha256: string;
   stateRoot: string;
   caller: KnoloCaller;
+  callerSalt?: string;
+  callerCommitment?: string;
   query: string;
   match?: KnoloSearchMatch;
   hitCount?: number;
@@ -307,6 +319,8 @@ export type KnoloEvidenceReceiptV1 = {
   byteSha256: string;
   stateRoot: string;
   caller: KnoloCaller;
+  callerSalt?: string;
+  callerCommitment?: string;
   tool: KnoloEvidenceTool;
   graphSha256: string | null;
   outcome: KnoloEvidenceOutcome;
@@ -640,6 +654,7 @@ export class KnoloOpenClawService {
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
         stateRoot: checked.image.stateRoot,
+        policyRoot: checked.image.commit.policyRoot,
         commitDigest: checked.image.commitDigest,
         valid: true,
         ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
@@ -682,15 +697,19 @@ export class KnoloOpenClawService {
     if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
-    const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
+      const found = await findReceiptBytes(this.#config.auditDir, receiptId);
+      if (!found) {
+        throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+      }
       receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
+        found.bytes.toString('utf8').replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
-    } catch {
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
     if (
@@ -730,8 +749,7 @@ export class KnoloOpenClawService {
         'The receipt byte digest does not match the mounted image.'
       );
     }
-    const { recordDigest, ...body } = receipt;
-    if (recordDigest !== receiptDigest(body)) {
+    if (!storedQueryReceiptDigestMatches(receipt)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt digest mismatch.'
@@ -1136,37 +1154,60 @@ export class KnoloOpenClawService {
   ): Promise<KnoloQueryReceiptV1> {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    const callerSalt = randomBytes(32).toString('hex');
+    const callerCommitment = commitReceiptCallerField(input.caller, callerSalt);
     const body = {
       version: OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
       createdAt,
       ...input,
+      callerSalt,
+      callerCommitment,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
-    const receipt = { ...body, recordDigest: receiptDigest(body) };
+    const receipt = {
+      ...body,
+      recordDigest: receiptDigest(committedReceiptDigestBody(body)),
+    };
     let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, {
-        mode: 0o600,
+      await withAuditJournalLock(this.#config.auditDir, async () => {
+        if (!(await journalExists(this.#config.auditDir))) {
+          await migrateJournalFromReceipts(this.#config.auditDir);
+        }
+        await makeAuditSpace(
+          this.#config.auditDir,
+          this.#config.maxAuditRecords,
+          this.#config.maxAuditBytes,
+          new TextEncoder().encode(serialized).byteLength,
+          assertCurrent
+        );
+        const target = path.join(this.#config.auditDir, `${receiptId}.json`);
+        temporary = path.join(
+          this.#config.auditDir,
+          `.${receiptId}.${randomUUID()}.tmp`
+        );
+        assertCurrent?.();
+        await writeFile(temporary, serialized, {
+          mode: 0o600,
+        });
+        assertCurrent?.();
+        await rename(temporary, target);
+        temporary = undefined;
+        try {
+          await appendReceiptJournalEntry(
+            this.#config.auditDir,
+            receiptId,
+            new TextEncoder().encode(serialized),
+            createdAt
+          );
+        } catch (error) {
+          await unlink(target).catch(() => {});
+          throw error;
+        }
       });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
@@ -1192,6 +1233,8 @@ export class KnoloOpenClawService {
   ): Promise<KnoloEvidenceReceiptV1> {
     const createdAt = new Date().toISOString();
     const receiptId = `er_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    const callerSalt = randomBytes(32).toString('hex');
+    const callerCommitment = commitReceiptCallerField(input.caller, callerSalt);
     const body = {
       version: KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
       receiptId,
@@ -1200,33 +1243,54 @@ export class KnoloOpenClawService {
       byteSha256: input.byteSha256,
       stateRoot: input.stateRoot,
       caller: input.caller,
+      callerSalt,
+      callerCommitment,
       tool: input.tool,
       graphSha256: input.graphSha256,
       outcome: input.outcome,
     } satisfies Omit<KnoloEvidenceReceiptV1, 'recordDigest'>;
-    const receipt = { ...body, recordDigest: evidenceReceiptDigest(body) };
+    const receipt = {
+      ...body,
+      recordDigest: evidenceReceiptDigest(committedReceiptDigestBody(body)),
+    };
     let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, { mode: 0o600 });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
+      await withAuditJournalLock(this.#config.auditDir, async () => {
+        if (!(await journalExists(this.#config.auditDir))) {
+          await migrateJournalFromReceipts(this.#config.auditDir);
+        }
+        await makeAuditSpace(
+          this.#config.auditDir,
+          this.#config.maxAuditRecords,
+          this.#config.maxAuditBytes,
+          new TextEncoder().encode(serialized).byteLength,
+          assertCurrent
+        );
+        const target = path.join(this.#config.auditDir, `${receiptId}.json`);
+        temporary = path.join(
+          this.#config.auditDir,
+          `.${receiptId}.${randomUUID()}.tmp`
+        );
+        assertCurrent?.();
+        await writeFile(temporary, serialized, { mode: 0o600 });
+        assertCurrent?.();
+        await rename(temporary, target);
+        temporary = undefined;
+        try {
+          await appendReceiptJournalEntry(
+            this.#config.auditDir,
+            receiptId,
+            new TextEncoder().encode(serialized),
+            createdAt
+          );
+        } catch (error) {
+          await unlink(target).catch(() => {});
+          throw error;
+        }
+      });
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
@@ -1581,7 +1645,7 @@ async function makeAuditSpace(
     const oldest = receipts.shift();
     if (!oldest) break;
     assertCurrent?.();
-    await unlink(path.join(auditDir, oldest.name));
+    await archiveOldestReceipt(auditDir, oldest.name);
     totalBytes -= oldest.size;
   }
   if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
@@ -2002,19 +2066,42 @@ async function readPinnedImage(
   return bytes;
 }
 
-function receiptDigest(
-  receipt: Omit<KnoloQueryReceiptV1, 'recordDigest'>
-): string {
+function receiptDigest(receipt: Record<string, unknown>): string {
   return digestDomain(
     'openclaw-query-receipt',
     canonicalCbor(receipt as never)
   );
 }
 
-function evidenceReceiptDigest(
-  receipt: Omit<KnoloEvidenceReceiptV1, 'recordDigest'>
-): string {
+function evidenceReceiptDigest(receipt: Record<string, unknown>): string {
   return createHash('sha256').update(stableJson(receipt)).digest('hex');
+}
+
+function committedReceiptDigestBody<
+  T extends { caller?: unknown; callerSalt?: unknown },
+>(receipt: T): Omit<T, 'caller' | 'callerSalt'> {
+  const body = { ...receipt };
+  delete body.caller;
+  delete body.callerSalt;
+  return body;
+}
+
+function storedQueryReceiptDigestMatches(
+  receipt: KnoloQueryReceiptV1
+): boolean {
+  if (receipt.callerCommitment) {
+    if (
+      typeof receipt.callerSalt !== 'string' ||
+      receipt.callerCommitment !==
+        commitReceiptCallerField(receipt.caller, receipt.callerSalt)
+    ) {
+      return false;
+    }
+    const { recordDigest, ...body } = receipt;
+    return recordDigest === receiptDigest(committedReceiptDigestBody(body));
+  }
+  const { recordDigest, ...body } = receipt;
+  return recordDigest === receiptDigest(body);
 }
 
 function stableJson(value: unknown): string {
@@ -2083,3 +2170,18 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
+export {
+  KNOLO_RECEIPT_JOURNAL_VERSION,
+  KNOLO_RECEIPT_JOURNAL_CHECKPOINT_VERSION,
+  appendReceiptJournalEntry,
+  checkpointReceiptJournal,
+  migrateReceiptJournal,
+  pruneArchivedReceipts,
+  verifyReceiptJournal,
+  withAuditJournalLock,
+} from './receipt_journal.js';
+export type {
+  ReceiptJournalCheckpoint,
+  ReceiptJournalEntry,
+  ReceiptJournalVerifyReport,
+} from './receipt_journal.js';

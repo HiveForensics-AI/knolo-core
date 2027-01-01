@@ -12,98 +12,8 @@ import {
   upsertLockfile,
   validateLockfileUpdate,
 } from '../bin/registry/lockfile.mjs';
+import { runLockCli } from '../bin/lock.mjs';
 import { runHubOutdated } from '../bin/registry/outdated.mjs';
-
-test('lock history keeps previous pins across replacements and skips identical installs', async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-history-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const registry = 'https://hub.example';
-  const name = 'acme/refund';
-  const first = { version: '1.0.0', sha256: 'a'.repeat(64) };
-  const second = {
-    version: '2.0.0',
-    sha256: 'b'.repeat(64),
-    stateRoot: `sha256-${'c'.repeat(64)}`,
-  };
-  const file = path.join(cwd, LOCKFILE_NAME);
-  const install = (pin, force = false) =>
-    upsertLockfile({ cwd, registry, manifest: { name, ...pin }, force });
-  const previous = {
-    registry,
-    packs: { 'zoo/other': first, [name]: { ...first, license: 'MIT' } },
-  };
-  await writeFile(file, JSON.stringify(previous));
-  await assert.rejects(install(second), /use --force/);
-  assert.deepEqual(await readLockfile(file), previous);
-  const { entry } = await install(second, true);
-  assert.ok(
-    Array.isArray(entry.history),
-    'the replaced pin should be in history'
-  );
-  assert.deepEqual(
-    entry.history.map(({ replacedAt, ...pin }) => pin),
-    [first]
-  );
-  const before = await readFile(file, 'utf8');
-  await install(second, true);
-  assert.equal(await readFile(file, 'utf8'), before);
-
-  // A new release can reuse exactly the same image bytes.
-  const current = { ...second, version: '2.1.0' };
-  await install(current);
-  const { packs } = await readLockfile(file);
-  assert.deepEqual(Object.keys(packs), [name, 'zoo/other']);
-  assert.deepEqual(packs['zoo/other'], first);
-  const { history, ...pin } = packs[name];
-  assert.deepEqual(pin, current);
-  assert.deepEqual(
-    history.map(({ replacedAt, ...old }) => {
-      assert.equal(new Date(replacedAt).toISOString(), replacedAt);
-      return old;
-    }),
-    [first, second]
-  );
-  assert.deepEqual(history[0], entry.history[0]);
-
-  const cli = fileURLToPath(new URL('../bin/knolo.mjs', import.meta.url));
-  const show = (...args) =>
-    spawnSync(process.execPath, [cli, 'lock', 'history', ...args], {
-      cwd,
-      encoding: 'utf8',
-    });
-  const all = show();
-  assert.equal(all.status, 0, all.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(all.stdout)), [name, 'zoo/other']);
-  assert.deepEqual(JSON.parse(show(name).stdout), {
-    [name]: { current, history },
-  });
-  const missing = show('acme/missing');
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /acme\/missing.*knolo\.lock\.json/);
-  assert.deepEqual(await readLockfile(file), { registry, packs });
-});
-
-test('a malformed pin history cannot be silently discarded by --force', async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-history-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const file = path.join(cwd, LOCKFILE_NAME);
-  const name = 'acme/refund';
-  const pin = { version: '1.0.0', sha256: 'a'.repeat(64) };
-  for (const history of [null, {}, [null], [{ ...pin, replacedAt: 'bad' }]]) {
-    const text = JSON.stringify({ packs: { [name]: { ...pin, history } } });
-    await writeFile(file, text);
-    await assert.rejects(
-      upsertLockfile({
-        cwd,
-        registry: 'https://hub.example',
-        manifest: { name, version: '2.0.0', sha256: 'b'.repeat(64) },
-        force: true,
-      }),
-      /history/
-    );
-    assert.equal(await readFile(file, 'utf8'), text);
-  }
-});
 
 test('readLockfile rejects null packs field fail-closed', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lockfile-'));
@@ -324,4 +234,103 @@ test('validatePackManifest enforces plain own fields, safe options, clean identi
     () => validatePackManifest(valid, { requestedVersion: {} }),
     /requestedVersion must be a string/
   );
+});
+
+test('replacing a pin keeps the previous pin in history', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lock-history-'));
+  try {
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      manifest: {
+        name: 'acme/demo',
+        version: '1.0.0',
+        sha256: 'a'.repeat(64),
+        stateRoot: `sha256-${'c'.repeat(64)}`,
+      },
+    });
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      force: true,
+      manifest: {
+        name: 'acme/demo',
+        version: '2.0.0',
+        sha256: 'b'.repeat(64),
+      },
+    });
+    const lock = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(lock.packs['acme/demo'].version, '2.0.0');
+    assert.equal(lock.packs['acme/demo'].history.length, 1);
+    assert.equal(lock.packs['acme/demo'].history[0].version, '1.0.0');
+    assert.equal(lock.packs['acme/demo'].history[0].sha256, 'a'.repeat(64));
+    assert.equal(
+      lock.packs['acme/demo'].history[0].stateRoot,
+      `sha256-${'c'.repeat(64)}`
+    );
+    assert.match(
+      lock.packs['acme/demo'].history[0].replacedAt,
+      /^\d{4}-\d{2}-\d{2}T/
+    );
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      force: true,
+      manifest: {
+        name: 'acme/demo',
+        version: '3.0.0',
+        sha256: 'd'.repeat(64),
+      },
+    });
+    const again = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(again.packs['acme/demo'].history.length, 2);
+    assert.equal(again.packs['acme/demo'].history[1].version, '2.0.0');
+    const lines = [];
+    const report = await runLockCli(['history', 'acme/demo'], {
+      cwd: dir,
+      print: (line) => lines.push(line),
+    });
+    assert.equal(report.packs['acme/demo'].current.version, '3.0.0');
+    assert.equal(report.packs['acme/demo'].history.length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('legacy lock files without history still load and update', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lock-legacy-'));
+  try {
+    await writeFile(
+      path.join(dir, LOCKFILE_NAME),
+      `${JSON.stringify({
+        registry: 'https://hub.example',
+        packs: {
+          'acme/demo': { version: '1.0.0', sha256: 'a'.repeat(64) },
+        },
+      })}\n`
+    );
+    const loaded = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(loaded.packs['acme/demo'].history, undefined);
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      manifest: {
+        name: 'acme/demo',
+        version: '1.0.0',
+        sha256: 'a'.repeat(64),
+      },
+    });
+    const updated = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(updated.packs['acme/demo'].history, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

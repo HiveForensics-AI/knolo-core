@@ -111,6 +111,37 @@ function queryReceipt(image) {
   };
 }
 
+function commitReceipt(receipt, salt, digestOf) {
+  const callerCommitment = core.commitReceiptCallerField(receipt.caller, salt);
+  const body = {
+    ...receipt,
+    callerSalt: salt,
+    callerCommitment,
+  };
+  delete body.recordDigest;
+  const digestBody = { ...body };
+  delete digestBody.caller;
+  delete digestBody.callerSalt;
+  return {
+    ...body,
+    recordDigest: digestOf(digestBody),
+  };
+}
+
+function committedQueryReceipt(image) {
+  return commitReceipt(queryReceipt(image), '22'.repeat(32), (digestBody) =>
+    core.digestDomain('openclaw-query-receipt', core.canonicalCbor(digestBody))
+  );
+}
+
+function committedEvidenceReceipt(image) {
+  return commitReceipt(evidenceReceipt(image), '44'.repeat(32), (digestBody) =>
+    createHash('sha256')
+      .update(JSON.stringify(stable(digestBody)))
+      .digest('hex')
+  );
+}
+
 function evidenceReceipt(image) {
   const body = {
     version: 'knolo-mcp-evidence-receipt-v1',
@@ -465,7 +496,7 @@ test('export reads a policy and config saved with a UTF-8 byte order mark', asyn
   }
 });
 
-test('redacted export drops the caller and still verifies', async () => {
+test('legacy redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith();
@@ -507,6 +538,234 @@ test('redacted export drops the caller and still verifies', async () => {
     );
     assert.equal(report.redactedCaller, true);
     assert.equal(report.decision, 'allow');
+    assert.equal(report.verificationLevel, 'legacy-redacted');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('committed redacted export keeps a digest that fails when a remaining field changes', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = committedQueryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'redacted.receipt.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const bundle = JSON.parse(
+      await readFile(path.join(cwd, 'redacted.receipt.json'), 'utf8')
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      ['verify', 'redacted.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
+    const original = structuredClone(bundle);
+    for (const mutate of [
+      (copy) => {
+        copy.receipt.durationMs = 99;
+      },
+      (copy) => {
+        copy.receipt.callerCommitment = `sha256-${'00'.repeat(32)}`;
+      },
+      (copy) => {
+        copy.receipt.recordDigest = `sha256-${'11'.repeat(32)}`;
+      },
+    ]) {
+      const tampered = structuredClone(original);
+      mutate(tampered);
+      await writeFile(
+        path.join(cwd, 'redacted.receipt.json'),
+        `${JSON.stringify(tampered)}\n`
+      );
+      await assert.rejects(
+        () =>
+          runReceiptCli(
+            ['verify', 'redacted.receipt.json', '--pack', 'skills.v5'],
+            { core, cwd, homeDir: home, print: () => {} }
+          ),
+        /record digest mismatch|caller commitment mismatch/
+      );
+      const cite = spawnSync(
+        process.execPath,
+        [
+          cliPath,
+          'receipt',
+          'cite',
+          'redacted.receipt.json',
+          '--pack',
+          'skills.v5',
+        ],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.notEqual(cite.status, 0, cite.stdout);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('committed evidence redaction keeps a digest that cite and verify reject when changed', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = committedEvidenceReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--principal',
+        'box:reader',
+        '--redact',
+        '--out',
+        'redacted.evidence.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const bundle = JSON.parse(
+      await readFile(path.join(cwd, 'redacted.evidence.json'), 'utf8')
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      ['verify', 'redacted.evidence.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
+    const original = structuredClone(bundle);
+    for (const mutate of [
+      (copy) => {
+        copy.receipt.createdAt = '2026-12-02T00:00:00.000Z';
+      },
+      (copy) => {
+        copy.receipt.callerCommitment = `sha256-${'00'.repeat(32)}`;
+      },
+      (copy) => {
+        copy.receipt.recordDigest = '11'.repeat(32);
+      },
+    ]) {
+      const tampered = structuredClone(original);
+      mutate(tampered);
+      await writeFile(
+        path.join(cwd, 'redacted.evidence.json'),
+        `${JSON.stringify(tampered)}\n`
+      );
+      await assert.rejects(
+        () =>
+          runReceiptCli(
+            ['verify', 'redacted.evidence.json', '--pack', 'skills.v5'],
+            { core, cwd, homeDir: home, print: () => {} }
+          ),
+        /record digest mismatch|caller commitment mismatch/
+      );
+      const cite = spawnSync(
+        process.execPath,
+        [
+          cliPath,
+          'receipt',
+          'cite',
+          'redacted.evidence.json',
+          '--pack',
+          'skills.v5',
+        ],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.notEqual(cite.status, 0, cite.stdout);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('strict verify and cite reject a legacy redacted bundle', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'legacy.redacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          ['verify', 'legacy.redacted.json', '--pack', 'skills.v5', '--strict'],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /legacy-redacted/
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          ['cite', 'legacy.redacted.json', '--pack', 'skills.v5', '--strict'],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /legacy-redacted/
+    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
@@ -680,7 +939,8 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
       assert.deepEqual(reads, [1, 1]);
@@ -753,69 +1013,6 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   await runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
   return image;
 }
-
-test('verify and cite use the exact cached pin after a version is replaced', async (t) => {
-  const { cwd, home } = await layout();
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const name = 'hiveforensicsai/refund-notes';
-  const ref = `${name}@1.0.0`;
-  const original = await exportQuery(cwd, home);
-  const digest = sha256(original.bytes);
-  const cached = cachePath(home, digest);
-  await mkdir(path.dirname(cached), { recursive: true });
-  const install = async (version, image) => {
-    const sha = sha256(image.bytes);
-    await writeFile(cachePath(home, sha), image.bytes);
-    await upsertLockfile({
-      cwd,
-      registry: 'https://hub.example',
-      manifest: { name, version, sha256: sha, stateRoot: image.stateRoot },
-      force: true,
-    });
-  };
-  const run = (action) =>
-    runReceiptCli([action, 'refund.receipt.json', '--pack', ref], {
-      core,
-      cwd,
-      homeDir: home,
-      print: () => {},
-    });
-  await install('1.0.0', original);
-  const replacement = imageWith('revised billing note');
-  await install('1.0.0', replacement);
-  for (const action of ['verify', 'cite']) {
-    const report = await run(action);
-    assert.equal((report.pack ?? report).byteSha256, digest);
-  }
-  await install('2.0.0', imageWith('new billing instructions'));
-  assert.equal((await run('verify')).byteSha256, digest);
-  assert.equal((await run('cite')).pack.stateRoot, original.stateRoot);
-  const lockPath = path.join(cwd, 'knolo.lock.json');
-  const saved = await readFile(lockPath, 'utf8');
-  const lock = JSON.parse(saved);
-  const old = lock.packs[name].history[0];
-  old.stateRoot = replacement.stateRoot;
-  await writeFile(lockPath, JSON.stringify(lock));
-  await assert.rejects(
-    run('verify'),
-    /stateRoot does not match the lockfile pin/
-  );
-  old.version = '0.9.0';
-  await writeFile(lockPath, JSON.stringify(lock));
-  await assert.rejects(run('cite'), /digest does not match a lockfile pin/);
-  await writeFile(lockPath, saved);
-
-  await writeFile(cached, replacement.bytes);
-  await assert.rejects(run('cite'), /bytes do not match the lockfile pin/);
-  await rm(cached);
-  for (const action of ['verify', 'cite']) {
-    await assert.rejects(
-      run(action),
-      /not in the local cache.*does not contact a registry/
-    );
-  }
-});
 
 test('verify and cite check the reference before opening the cached image', async () => {
   const { cwd, home } = await layout();
@@ -942,6 +1139,70 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
     assert.notEqual(result.status, 0, result.stdout);
     assert.equal(result.stdout, '');
     await assert.rejects(access(path.join(cwd, 'answer.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export --all --redact keeps a verifiable digest on committed receipts', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing refund policy note');
+    const receipt = commitReceipt(
+      queryReceiptWithId(image, 'qr_0000000000000000000000aa'),
+      '55'.repeat(32),
+      (digestBody) =>
+        core.digestDomain(
+          'openclaw-query-receipt',
+          core.canonicalCbor(digestBody)
+        )
+    );
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const manifest = await runReceiptCli(
+      [
+        'export',
+        '--all',
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'batch-committed',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(manifest.exportedCount, 1);
+    const bundle = JSON.parse(
+      await readFile(
+        path.join(cwd, 'batch-committed', `${receipt.receiptId}.receipt.json`),
+        'utf8'
+      )
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      [
+        'verify',
+        path.join('batch-committed', `${receipt.receiptId}.receipt.json`),
+        '--pack',
+        'skills.v5',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
@@ -1404,5 +1665,231 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite with --answer writes verified-answer v2 and verify fails on a changed answer', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    await writeFile(path.join(cwd, 'answer.txt'), 'Refunds take 14 days.\n');
+    const answer = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--answer',
+        'answer.txt',
+        '--out',
+        'answer.v2.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(answer.version, 'knolo-verified-answer-v2');
+    assert.match(answer.answerSha256, /^sha256-[a-f0-9]{64}$/);
+    assert.equal(answer.receipts[0].receiptId, 'qr_0123456789abcdef01234567');
+    const v1 = await runReceiptCli(
+      ['cite', 'refund.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(v1.version, 'knolo-verified-answer-v1');
+    await runReceiptCli(
+      [
+        'cite',
+        '--verify-answer',
+        'answer.v2.json',
+        '--answer',
+        'answer.txt',
+        '--pack',
+        'skills.v5',
+        '--receipt',
+        'refund.receipt.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    await writeFile(path.join(cwd, 'answer.txt'), 'Refunds take 15 days.\n');
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            '--verify-answer',
+            'answer.v2.json',
+            '--answer',
+            'answer.txt',
+            '--pack',
+            'skills.v5',
+            '--receipt',
+            'refund.receipt.json',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /Answer digest does not match/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite v2 answerRoot matches cortexAnswerRoot', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const cortex = await import('@knolo/core/cortex');
+    const cortexAnswer = {
+      status: 'ANSWERED',
+      text: 'Refunds take 14 days.',
+      claims: [{ text: 'Refunds take 14 days.', evidenceIds: ['e1'] }],
+      citations: [{ evidenceId: 'e1', excerpt: '14 days' }],
+      gaps: [],
+    };
+    await writeFile(path.join(cwd, 'answer.txt'), cortexAnswer.text);
+    await writeFile(
+      path.join(cwd, 'cortex-answer.json'),
+      `${JSON.stringify(cortexAnswer)}\n`
+    );
+    const answer = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--answer',
+        'answer.txt',
+        '--cortex-answer',
+        'cortex-answer.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(answer.answerRoot, cortex.cortexAnswerRoot(cortexAnswer));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite resolves a previous lockfile pin from history when the bytes are cached', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const oldSha = sha256(image.bytes);
+    const cacheDir = path.join(home, '.knolo', 'cache', 'sha256');
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(cachePath(home, oldSha), image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify(
+        {
+          registry: 'https://hub.example',
+          packs: {
+            'hiveforensicsai/refund-notes': {
+              version: '2.0.0',
+              sha256: 'b'.repeat(64),
+              history: [
+                {
+                  version: '1.0.0',
+                  sha256: oldSha,
+                  replacedAt: '2026-12-02T00:00:00.000Z',
+                },
+              ],
+            },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const cited = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'hiveforensicsai/refund-notes@1.0.0',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(cited.version, 'knolo-verified-answer-v1');
+    await rm(cachePath(home, oldSha));
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            'refund.receipt.json',
+            '--pack',
+            'hiveforensicsai/refund-notes@1.0.0',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /not in the local cache/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify and cite use the exact cached pin after a version is replaced', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const name = 'hiveforensicsai/refund-notes';
+  const ref = `${name}@1.0.0`;
+  const original = await exportQuery(cwd, home);
+  const digest = sha256(original.bytes);
+  const cached = cachePath(home, digest);
+  await mkdir(path.dirname(cached), { recursive: true });
+  const install = async (version, image) => {
+    const sha = sha256(image.bytes);
+    await writeFile(cachePath(home, sha), image.bytes);
+    await upsertLockfile({
+      cwd,
+      registry: 'https://hub.example',
+      manifest: { name, version, sha256: sha, stateRoot: image.stateRoot },
+      force: true,
+    });
+  };
+  const run = (action) =>
+    runReceiptCli([action, 'refund.receipt.json', '--pack', ref], {
+      core,
+      cwd,
+      homeDir: home,
+      print: () => {},
+    });
+  await install('1.0.0', original);
+  const replacement = imageWith('revised billing note');
+  await install('1.0.0', replacement);
+  for (const action of ['verify', 'cite']) {
+    const report = await run(action);
+    assert.equal((report.pack ?? report).byteSha256, digest);
+  }
+  await install('2.0.0', imageWith('new billing instructions'));
+  assert.equal((await run('verify')).byteSha256, digest);
+  assert.equal((await run('cite')).pack.stateRoot, original.stateRoot);
+  const lockPath = path.join(cwd, 'knolo.lock.json');
+  const saved = await readFile(lockPath, 'utf8');
+  const lock = JSON.parse(saved);
+  const old = lock.packs[name].history[0];
+  old.stateRoot = replacement.stateRoot;
+  await writeFile(lockPath, JSON.stringify(lock));
+  await assert.rejects(
+    run('verify'),
+    /stateRoot does not match the lockfile pin/
+  );
+  old.version = '0.9.0';
+  await writeFile(lockPath, JSON.stringify(lock));
+  await assert.rejects(run('cite'), /digest does not match a lockfile pin/);
+  await writeFile(lockPath, saved);
+
+  await writeFile(cached, replacement.bytes);
+  await assert.rejects(run('cite'), /bytes do not match the lockfile pin/);
+  await rm(cached);
+  for (const action of ['verify', 'cite']) {
+    await assert.rejects(
+      run(action),
+      /not in the local cache.*does not contact a registry/
+    );
   }
 });

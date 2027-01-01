@@ -69,9 +69,17 @@ async function fixture() {
 
 function redigest(receipt) {
   const { recordDigest: _recordDigest, ...body } = receipt;
+  const digestBody = { ...body };
+  if (digestBody.callerCommitment) {
+    delete digestBody.caller;
+    delete digestBody.callerSalt;
+  }
   return {
     ...body,
-    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+    recordDigest: digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(digestBody)
+    ),
   };
 }
 

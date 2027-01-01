@@ -12,29 +12,39 @@ used.
 
 ## Pin
 
-| Field    | Value                                                              |
-| -------- | ------------------------------------------------------------------ |
-| Scope    | `skills`                                                           |
-| SHA-256  | `1be1d3583d0fc9fbb7d34923d611a2a752edf2600672b55b3746b991a5edf501` |
-| State    | `sha256-7153fda65e6f30a877e62f35954f52275f0a2037062c782c1cabe66545f0903c` |
-| Bytes    | 27,287                                                             |
-| Chunks   | 24                                                                 |
-| License  | Apache-2.0                                                         |
+| Field   | Value                                                                     |
+| ------- | ------------------------------------------------------------------------- |
+| Scope   | `skills`                                                                  |
+| SHA-256 | `1be1d3583d0fc9fbb7d34923d611a2a752edf2600672b55b3746b991a5edf501`        |
+| State   | `sha256-7153fda65e6f30a877e62f35954f52275f0a2037062c782c1cabe66545f0903c` |
+| Bytes   | 27,287                                                                    |
+| Chunks  | 24                                                                        |
+| License | Apache-2.0                                                                |
 
 The committed image is `verification/skills.v5`; `verification/pins.json`
 records the same pin. Rebuilding from `skills/` produces the same bytes when
 the checkout uses LF line endings (the repository `.gitattributes` enforces
 that).
 
+## Install from Hub
+
+The published Hub pack is `hiveforensicsai/windows-node-ci@1.0.0`. The
+published sha256 is
+`1be1d3583d0fc9fbb7d34923d611a2a752edf2600672b55b3746b991a5edf501`.
+
+```bash
+knolo add hiveforensicsai/windows-node-ci@1.0.0
+```
+
 ## Contents
 
-| Skill                             | What it covers                                                     |
-| --------------------------------- | ------------------------------------------------------------------ |
-| `windows-line-endings`            | `core.autocrlf` and byte-hashed fixtures; `.gitattributes` policy  |
-| `windows-npm-bin-shims`           | `PATHEXT` lookup and running `.cmd` shims through `cmd.exe`        |
-| `windows-posix-test-assumptions`  | `/bin/bash`, permission bits, and `SIGTERM` semantics              |
-| `windows-paths-in-regex`          | escaping paths for `RegExp`; GNU tar and drive letters             |
-| `windows-home-and-env`            | `os.homedir()` reads `USERPROFILE`, not `HOME`                     |
+| Skill                            | What it covers                                                    |
+| -------------------------------- | ----------------------------------------------------------------- |
+| `windows-line-endings`           | `core.autocrlf` and byte-hashed fixtures; `.gitattributes` policy |
+| `windows-npm-bin-shims`          | `PATHEXT` lookup and running `.cmd` shims through `cmd.exe`       |
+| `windows-posix-test-assumptions` | `/bin/bash`, permission bits, and `SIGTERM` semantics             |
+| `windows-paths-in-regex`         | escaping paths for `RegExp`; GNU tar and drive letters            |
+| `windows-home-and-env`           | `os.homedir()` reads `USERPROFILE`, not `HOME`                    |
 
 ## Rebuild
 

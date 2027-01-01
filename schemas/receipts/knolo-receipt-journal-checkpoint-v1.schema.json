@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-journal-checkpoint-v1.schema.json",
+  "title": "Knolo receipt journal checkpoint",
+  "description": "Optional Ed25519 checkpoint over the latest journal seq and entrySha256.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "seq",
+    "entrySha256",
+    "algorithm",
+    "publicKey",
+    "signature",
+    "signedAt"
+  ],
+  "properties": {
+    "version": { "const": "knolo-receipt-journal-checkpoint-v1" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "entrySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "algorithm": { "const": "Ed25519" },
+    "publicKey": { "type": "string", "minLength": 1 },
+    "signature": { "type": "string", "minLength": 1 },
+    "signedAt": { "type": "string", "minLength": 1 }
+  }
+}

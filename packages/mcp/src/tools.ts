@@ -115,6 +115,12 @@ export function registerKnoloTools(
     },
     async ({ query, imageIds, limit }) => {
       try {
+        if (!query.normalize('NFKC').trim()) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'query must not be empty.'
+          );
+        }
         await prepare();
         const result = await service.search(
           {

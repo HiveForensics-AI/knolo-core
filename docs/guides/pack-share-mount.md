@@ -124,14 +124,22 @@ The upload still needs a stored `kno_…` token. Issue
 [#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) is this
 export and the pre-publish check.
 
-Share `hiveforensicsai/refund-notes@1.0.0` plus the skills `sha256` and
-`stateRoot` from `pins.json`.
+Share the published Hub id plus the skills `sha256` and `stateRoot` from
+`pins.json`. `refund-notes` stays the local fixture name in this smoke. A
+pack that is already on Hub is
+`hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0`.
 
-A read-only list of `https://hub.knolo.dev/api/v1/packs` on 2026-11-30
-includes V5 packs with `artifactVerified: true`. The `verifierVersion`
-values on that list are `5.1.0` and `5.5.0`. This guide did not upload a box
-image. It does not show that Hub accepts `skills.v5` from `@knolo/box@0.1.1`
-built with `@knolo/core@6.2.3`. That gap stays with
+A read-only list of `https://hub.knolo.dev/api/v1/packs` on 2027-01-01
+includes 126 packs with `artifactVerified: true`. The `verifierVersion`
+values on that list are `5.1.0`, `5.5.0`, and `6.2.5`. The public example
+packs on that list are
+`hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0`,
+`hiveforensicsai/solana-token-2022-security@1.0.0`,
+`hiveforensicsai/windows-node-ci@1.0.0`,
+`hiveforensicsai/legal-starter@1.0.0`, and
+`hiveforensicsai/clinic-starter@1.0.0`. This guide did not upload the local
+`refund-notes` fixture. It does not show that Hub accepts `skills.v5` from
+`@knolo/box@0.1.1` built with `@knolo/core@6.2.3`. That gap stays with
 [#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) and
 [#278](https://github.com/HiveForensics-AI/knolo-core/issues/278).
 
@@ -139,12 +147,12 @@ built with `@knolo/core@6.2.3`. That gap stays with
 
 ```bash
 # Network. The smoke does not run this.
-node packages/cli/bin/knolo.mjs add hiveforensicsai/refund-notes@1.0.0
+node packages/cli/bin/knolo.mjs add hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0
 ```
 
-`knolo add hiveforensicsai/refund-notes@1.0.0` downloads the pack, checks
-`isKnowledgeImageV5` and `verifyKnowledgeImageV5`, and writes
-`knolo.lock.json`. That download is the registry step. `knolo add
+`knolo add hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0` downloads
+the pack, checks `isKnowledgeImageV5` and `verifyKnowledgeImageV5`, and
+writes `knolo.lock.json`. That download is the registry step. `knolo add
 refund-notes ./skills.v5` writes a source path into `knolo.config.json`. It
 does not copy the image and it does not write `knolo.lock.json`.
 

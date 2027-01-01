@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/eval/knolo-eval-comparison-v1.schema.json",
+  "title": "Knolo evaluation comparison",
+  "type": "object",
+  "required": [
+    "version",
+    "questionSetSha256",
+    "before",
+    "after",
+    "questions",
+    "changes"
+  ],
+  "properties": {
+    "version": { "const": "knolo-eval-comparison-v1" },
+    "questionSetSha256": { "type": "string" },
+    "note": { "type": "string" },
+    "before": { "type": "object" },
+    "after": { "type": "object" },
+    "questions": { "type": "array" },
+    "changes": { "type": "object" }
+  }
+}

@@ -199,30 +199,27 @@ knolo add acme/refund-policy@1.2.0
 
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
-`--force`; digest and artifact validation cannot be bypassed.
+`--force`; digest and artifact validation cannot be bypassed. Replacing a
+pin keeps the previous pin in optional `history`. `knolo lock history`
+prints current and previous pins. See
+[Lockfile history](../../docs/guides/lockfile-history.md).
 
-Use the previous pin to check an old receipt after updating a pack.
+`knolo drift` writes a monthly report of changed sources, overdue claims,
+and newer packs. `knolo eval run` and `knolo eval compare` score a fixed
+question set. See [Monthly drift report](../../docs/guides/drift-report.md)
+and [Evaluation compare](../../docs/guides/eval-compare.md).
 
-```bash
-knolo lock history acme/refund-policy
-knolo receipt verify refund.receipt.json --pack acme/refund-policy@1.2.0
-knolo receipt cite refund.receipt.json --pack acme/refund-policy@1.2.0
-```
+`knolo outdated` compares each pin with the latest release on the registry
+recorded in the lockfile. When the version strings match, one request is
+enough. When they differ, the CLI also checks the exact locked version's
+manifest. It never downloads pack bytes or changes the lockfile.
 
-Omit the pack name to list all packs in name order. The command prints JSON
-with `current` and `history` for each pack. When the version or digest changes,
-Knolo appends the old version, SHA-256, optional state root and UTC replacement
-time (`replacedAt`) to the entry's `history` in `knolo.lock.json`. Reinstalling
-the same pin adds nothing. Older lockfiles start with an empty history.
-
-Both receipt commands match the version **and** the receipt's byte digest.
-This also works when two releases used the same version number. The lockfile
-stores pins only. If the old image has left the local cache, pass a saved
-copy to `--pack` instead. Neither command contacts the registry.
-
-`knolo outdated` compares current pins with the registry and reports a newer
-version. It uses the registry recorded in the lockfile. It does not download
-bytes or change the lockfile.
+If the versions differ and the registry withdrew the locked release, the
+table and `--json` report `pin-yanked`, even when an upgrade is available.
+This status takes precedence if both releases were withdrawn. Otherwise a
+withdrawn latest release is `yanked`, including when it is the locked version.
+The command exits 0 when all pins are current and 1 for any difference or
+failed check. A failed lookup produces no partial report.
 
 ```bash
 knolo outdated
