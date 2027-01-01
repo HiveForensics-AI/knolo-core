@@ -331,8 +331,9 @@ export function registerKarTools(
         await refresh?.();
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
-        const pinned = graphs.get(mountId);
-        const usedGraph = bindsGraph(answer) ? pinned : undefined;
+        const usedGraph = bindsGraph(answer)
+          ? requireGraph(graphs, mountId)
+          : undefined;
         const verdict = await verifyCortexAnswer({
           image: mount.image.bytes,
           question: questionOf(answer, question),
