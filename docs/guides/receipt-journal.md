@@ -43,8 +43,12 @@ entries stay. To delete archived receipts, run an explicit prune:
 knolo receipt journal prune --audit-dir ./audit
 ```
 
-Prune appends a journal entry that records the pruned receipt ids and
-digests, so the gap stays visible.
+Prune verifies the existing journal and checks each selected archived receipt
+against its recorded digest before appending the entry or deleting any file.
+It refuses modified receipts and duplicate selections. The prune entry retains
+the original receipt ids and digests so the gap stays visible. Verification
+rejects prune records that reference an unknown, previously pruned, or
+different-digest receipt.
 
 ## Checkpoints
 
