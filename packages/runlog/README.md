@@ -26,5 +26,7 @@ await run.complete({
 });
 ```
 
-A run log is an integrity check. It does not mean a claim is proven. See
+Verify a written log with `verifyRunLog` or `knolo verify-run`. Redact
+sensitive fields with `redactRunLog` or `knolo run redact`. A run log is
+an integrity check. It does not mean a claim is proven. See
 [Run log](../../docs/guides/runlog.md).

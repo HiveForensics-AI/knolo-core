@@ -28,3 +28,19 @@ further appends.
 
 Fixed clock, random bytes, and inputs produce identical bytes. See
 `packages/runlog/test/golden/sample-run.json`.
+
+`knolo verify-run <run-log>` checks the chain offline. It does not contact
+a registry. Pass `--packs` and `--receipts` when the log has retrievals.
+`--lock` resolves historical pack pins from `knolo.lock.json` and the local
+cache. `--answer` recomputes the final answer commitment. `--expect-root`
+compares the final entry digest. An incomplete run exits non-zero unless
+`--allow-incomplete` is set. `--json` prints the verification report.
+Unsigned logs still verify and are reported as unsigned.
+
+`knolo run redact <run-log> --seq <n> --field <name> --out <dir>` writes a
+new export. It refuses to overwrite the source. Redacting an export does
+not erase the original local file. `--remove-local` removes the disclosed
+content from local storage. A redacted field keeps its commitment, so
+entry digests and the run root stay the same. Tool names, model ids, and
+timestamps stay visible. `redactFromStart` records selected fields as
+redacted when the run is written.

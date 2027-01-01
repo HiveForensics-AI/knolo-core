@@ -26,6 +26,7 @@ import {
   KNOLO_RUNLOG_VERSION,
   RUNLOG_FILE,
   RUNLOG_LOCK_FILE,
+  RUNLOG_REDACTIONS_FILE,
   RUNLOG_SECRETS_FILE,
   type RunLogEntryV1,
   type RunLogKindV1,
@@ -68,6 +69,7 @@ class FileRunLogWriter implements RunLogWriterV1 {
   #openCalls = new Map<string, string>();
   #seenCalls = new Set<string>();
   #retrievalSeqs = new Set<number>();
+  #redactFromStart: Set<string>;
 
   constructor(options: StartRunLogOptionsV1) {
     if (typeof options.dir !== 'string' || !options.dir.trim()) {
@@ -96,6 +98,14 @@ class FileRunLogWriter implements RunLogWriterV1 {
     this.#clock = options.clock ?? Date.now;
     this.#randomBytes =
       options.randomBytes ?? ((size) => new Uint8Array(nodeRandomBytes(size)));
+    this.#redactFromStart = new Set(
+      Array.isArray(options.redactFromStart) ? options.redactFromStart : []
+    );
+    for (const field of this.#redactFromStart) {
+      if (typeof field !== 'string' || !field.trim()) {
+        throw new Error('Run log redact-from-start field is invalid.');
+      }
+    }
   }
 
   async start(): Promise<void> {
@@ -453,6 +463,13 @@ class FileRunLogWriter implements RunLogWriterV1 {
           canonicalJson(entry)
         );
         for (const secret of secrets) {
+          if (this.#redactFromStart.has(secret.field)) {
+            await appendLine(
+              path.join(this.dir, RUNLOG_REDACTIONS_FILE),
+              canonicalJson({ seq: secret.seq, field: secret.field })
+            );
+            continue;
+          }
           await appendLine(
             path.join(this.dir, RUNLOG_SECRETS_FILE),
             canonicalJson(secret)

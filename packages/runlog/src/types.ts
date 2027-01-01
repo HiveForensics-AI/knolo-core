@@ -5,6 +5,7 @@ export const RUNLOG_ENTRY_DOMAIN = 'runlog-entry';
 export const RUNLOG_FIELD_DOMAIN = 'runlog-field';
 export const RUNLOG_FILE = 'run.jsonl';
 export const RUNLOG_SECRETS_FILE = 'run.secrets.jsonl';
+export const RUNLOG_REDACTIONS_FILE = 'run.redactions.jsonl';
 export const RUNLOG_LOCK_FILE = '.runlog.lock';
 
 export const RUNLOG_KINDS = [
@@ -58,6 +59,7 @@ export type StartRunLogOptionsV1 = {
   parentRun?: { runId: string; root: Digest };
   clock?: () => number;
   randomBytes?: (size: number) => Uint8Array;
+  redactFromStart?: string[];
 };
 
 export type RunLogWriterV1 = {

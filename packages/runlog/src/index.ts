@@ -4,6 +4,7 @@ export {
   RUNLOG_FIELD_DOMAIN,
   RUNLOG_FILE,
   RUNLOG_KINDS,
+  RUNLOG_REDACTIONS_FILE,
   RUNLOG_SECRETS_FILE,
 } from './types.js';
 export type {
@@ -16,3 +17,6 @@ export type {
 } from './types.js';
 export { canonicalJson, commitRunField, digestEntry } from './encode.js';
 export { readRunLog, startRunLog } from './writer.js';
+export { redactRunLog } from './redact.js';
+export { verifyRunLog } from './verify.js';
+export type { RunVerifyReportV1, VerifyRunLogOptionsV1 } from './verify.js';
