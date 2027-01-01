@@ -1,0 +1,19 @@
+{
+  "axes": ["os", "node", "path", "package"],
+  "minutes": 9,
+  "passed": ["A", "C", "F", "L"],
+  "rows": [
+    ["A", "linux", "20", "plain", "checkout", 1],
+    ["B", "linux", "20", "space", "checkout", 2],
+    ["C", "linux", "22", "plain", "checkout", 1],
+    ["D", "linux", "22", "plain", "bundle", 3],
+    ["E", "linux", "22", "space", "checkout", 2],
+    ["F", "linux", "22", "space", "bundle", 4],
+    ["G", "windows", "20", "plain", "checkout", 4],
+    ["H", "windows", "20", "space", "checkout", 5],
+    ["I", "windows", "22", "plain", "checkout", 4],
+    ["J", "windows", "22", "plain", "bundle", 6],
+    ["K", "windows", "22", "space", "checkout", 5],
+    ["L", "windows", "22", "space", "bundle", 7]
+  ]
+}
