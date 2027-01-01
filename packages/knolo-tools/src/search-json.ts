@@ -5,8 +5,23 @@ export type KnoloSearchJson =
   | { ok: true; json: string; bytes: number; omittedHits: number }
   | { ok: false; minimumBytes: number };
 
+const invalidResult = 'Expected a stable search result from the service.';
+
+function readEnvelope(result: KnoloSearchResult): KnoloSearchResult {
+  try {
+    const { version, hits, receipts } = result;
+    if (version === 1 && Array.isArray(hits) && Array.isArray(receipts)) {
+      return { version, hits, receipts };
+    }
+  } catch {
+    // Reading a field may throw. Report the same error as a missing field.
+  }
+  throw new TypeError(invalidResult);
+}
+
 /**
  * Fit a service search result into a host's compact JSON body budget.
+ * A missing or unreadable version-1 envelope raises TypeError.
  * Keep all receipt references and the top hit of every matching image.
  * The host can signal omissions separately, e.g. in response headers.
  */
@@ -24,7 +39,7 @@ export function fitSearchJson(
     );
   }
 
-  const { version, hits, receipts } = result;
+  const { version, hits, receipts } = readEnvelope(result);
   const encode = (items: typeof hits) =>
     JSON.stringify({ version, hits: items, receipts });
   let bytes = Buffer.byteLength(encode([]));
@@ -58,7 +73,7 @@ export function fitSearchJson(
 
   const json = encode(hits.filter((_, index) => kept.has(index)));
   if (Buffer.byteLength(json) !== bytes) {
-    throw new TypeError('Expected a stable search result from the service.');
+    throw new TypeError(invalidResult);
   }
   return { ok: true, json, bytes, omittedHits: hits.length - kept.size };
 }

@@ -32,6 +32,31 @@ test('empty searches still need an envelope, and invalid budgets throw', () => {
   assert.deepEqual(fitSearchJson(empty, full.bytes), full);
 });
 
+test('reject incomplete or unreadable envelopes before quoting a budget', () => {
+  const inputs = [
+    { hits: [], receipts: [] },
+    { ...empty, version: 2 },
+    { ...empty, hits: {} },
+    { version: 1, hits: [] },
+    { ...empty, receipts: null },
+    {
+      version: 1,
+      hits: [],
+      get receipts() {
+        throw new Error('unavailable');
+      },
+    },
+  ];
+  for (const result of inputs) {
+    for (const budget of [0, 8192]) {
+      assert.throws(() => fitSearchJson(result, budget), {
+        name: 'TypeError',
+        message: 'Expected a stable search result from the service.',
+      });
+    }
+  }
+});
+
 test('spend by rank across images and keep each prefix in service order', () => {
   const hit = (imageId, excerpt) => ({ imageId, excerpt });
   const a = hit('a', 'Line 1\n"纸张" 📎');
