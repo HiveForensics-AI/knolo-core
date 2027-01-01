@@ -1,0 +1,16 @@
+{
+  "$schema": "https://assistant.posit.co/schemas/settings.schema.json",
+  "mcpServers": {
+    "knolo": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "@knolo/mcp@0.2.6",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "enabled": true
+    }
+  }
+}
