@@ -67,6 +67,10 @@ exact chunk id from a query to resolve `CODE_QUERY`. The same applies when a
 single-line JavaScript or TypeScript declaration shares a boundary line with
 another declaration. The image records lines and omits column positions.
 
+Older images can contain duplicate IDs if long paths were shortened.
+If an exact ID is ambiguous, rebuild the image and query again to get
+distinct IDs with the complete paths.
+
 ## Function-calling sketch
 
 ```json

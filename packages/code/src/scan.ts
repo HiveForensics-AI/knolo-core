@@ -544,9 +544,9 @@ function assignUniqueIds(chunks: CodeChunk[]): void {
     const count = seen.get(chunk.id) ?? 0;
     seen.set(chunk.id, count + 1);
     if (count === 0) continue;
-    const suffix = `-${count + 1}`;
-    const base = chunk.id.slice(0, Math.max(1, 200 - suffix.length));
-    chunk.id = `${base}${suffix}`;
+    // Truncating the base can remove the path separator or collapse
+    // distinct files with the same long prefix into one id.
+    chunk.id = `${chunk.id}-${count + 1}`;
   }
 }
 

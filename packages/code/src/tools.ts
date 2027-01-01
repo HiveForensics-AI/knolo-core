@@ -214,7 +214,7 @@ export async function codeImageStructure(
     }
     const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
-      receipt: blockReceipt(loaded.pack, selected),
+      receipt: blockReceipt(loaded.pack, selected.id),
     });
     cache.set(key, JSON.stringify(result));
     return result;
@@ -259,8 +259,8 @@ export async function codeImageExpand(
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const found = located ?? findChunk(loaded.pack, input.chunkId);
-    const receipt = blockReceipt(loaded.pack, found);
+    const receipt = blockReceipt(loaded.pack, located?.id ?? input.chunkId);
+    const found = located ?? chunkFromBlock(loaded.pack, receipt.blockId);
     verifyBlockReceipt(loaded.pack, receipt, found.text);
     let text = found.text;
     let byteStart: number | undefined;
@@ -368,13 +368,17 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
   const last = Number(anchor[3] ?? anchor[2]);
   if (!Number.isSafeInteger(line) || !Number.isSafeInteger(last) || last < line)
     return undefined;
-  const prefix = '[chunk/' + anchor[1] + '#';
+  const file = anchor[1];
   const matches: CodeToolChunk[] = [];
   let start = 1;
   let end = Infinity;
   for (let blockId = 0; blockId < pack.blocks.length; blockId++) {
-    if (!pack.headings?.[blockId]?.startsWith(prefix)) continue;
+    // Older images can have a shortened duplicate id. The pinned document
+    // still identifies the file even if the id lost its '#' separator.
+    const source = pack.docIds?.[blockId];
+    if (source !== undefined && source !== file) continue;
     const chunk = chunkFromBlock(pack, blockId);
+    if (chunk.kind === 'structure' || chunk.path !== file) continue;
     if (line < chunk.start || last > chunk.end) continue;
     matches.push(chunk);
     start = Math.max(start, chunk.start);
@@ -394,7 +398,7 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
   // Python def/class headers start on their own lines.
   const sharedEdge =
     start === end &&
-    !anchor[1].endsWith('.py') &&
+    !file.endsWith('.py') &&
     matches.some((c) => c !== inner[0] && (c.start === line || c.end === line));
   if (inner.length !== 1 || sharedEdge)
     throw new CodeImageError(
@@ -402,14 +406,6 @@ function chunkAtAnchor(pack: Pack, id: string): CodeToolChunk | undefined {
       'Multiple chunks cover the requested lines. Expand an exact chunk id instead.'
     );
   return inner[0];
-}
-
-function findChunk(pack: Pack, id: string): CodeToolChunk {
-  for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
-    const chunk = chunkFromBlock(pack, blockId);
-    if (chunk.id === id) return chunk;
-  }
-  throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 
 function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
@@ -421,7 +417,11 @@ function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
       'A code image block is missing its heading.'
     );
   }
-  return { ...parsed, text: pack.blocks[blockId] ?? '' };
+  return {
+    ...parsed,
+    path: pack.docIds?.[blockId] ?? parsed.path,
+    text: pack.blocks[blockId] ?? '',
+  };
 }
 
 function parseHeading(
@@ -447,15 +447,15 @@ function parseHeading(
   };
 }
 
-function blockReceipt(pack: Pack, chunk: CodeToolChunk): BlockReceipt {
-  const blockId = blockIdOf(pack, chunk.id);
+function blockReceipt(pack: Pack, id: string): BlockReceipt {
+  const blockId = blockIdOf(pack, id);
   const docId = pack.docIds?.[blockId] ?? '';
   return {
     version: 'code-image-block-v1',
     packDigest: packDigest(pack),
     blockId,
     sourceDigest: sourceDigest(docId, pack.blocks[blockId] ?? ''),
-    id: chunk.id,
+    id,
   };
 }
 
@@ -475,10 +475,20 @@ function verifyBlockReceipt(
 }
 
 function blockIdOf(pack: Pack, id: string): number {
+  const prefix = `[${id}] `;
   const headings = pack.headings ?? [];
+  let found = -1;
   for (let index = 0; index < headings.length; index += 1) {
-    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
+    if (!headings[index]?.startsWith(prefix)) continue;
+    if (found !== -1) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'Multiple chunks share this id. Rebuild the code image and query again.'
+      );
+    }
+    found = index;
   }
+  if (found !== -1) return found;
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 

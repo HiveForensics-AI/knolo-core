@@ -658,6 +658,73 @@ test('line anchors do not guess a file, a structure or a same-line sibling', asy
   assert.equal((await expand('chunk/api.ts#L2-L2/export/left')).ok, true);
 });
 
+test('line anchors keep same-line siblings ambiguous on long paths', async () => {
+  const root = await mkdirTemp();
+  // Both bindings map to "read". A 200-character slice used to drop the
+  // separator in the second id and made the two files share that id.
+  const prefix = 'a'.repeat(192);
+  const paths = [prefix + '1.ts', prefix + '2.ts'];
+  for (const [i, file] of paths.entries()) {
+    await writeFile(
+      path.join(root, file),
+      `export const read = 0, _read = ${i + 1};`
+    );
+  }
+  await code.buildCodeImage(root);
+  const expand = (chunkId) => code.codeImageExpand({ root, chunkId });
+  for (const [i, file] of paths.entries()) {
+    for (const ref of [file + '#L1', file + '#L1-L1']) {
+      const result = await expand(ref);
+      assert.equal(result.error, 'CODE_QUERY');
+      assert.equal(result.chunks, undefined);
+    }
+    const id = `chunk/${file}#L1-L1/export/read-2`;
+    const second = await expand(id);
+    assert.equal(second.receipt.id, id);
+    assert.equal(second.chunks[0].path, file);
+    assert.equal(second.chunks[0].text, `_read = ${i + 1}`);
+  }
+});
+
+test('line anchors recognize shortened ids in older pinned images', async () => {
+  const { buildPack, mountPackFromBuffer, packDigest } =
+    await import('@knolo/core');
+  const root = await mkdirTemp();
+  const prefix = 'a'.repeat(192);
+  const file = prefix + '1.ts';
+  const shortId = 'chunk/' + prefix + '-2';
+  // Two files once produced the same shortened id. The pin still stores
+  // the full file path for each block.
+  const docs = [
+    [file, `chunk/${file}#L1-L1/export/read`, 'read = 0'],
+    [file, shortId, '_read = 1'],
+    [prefix + '2.ts', shortId, '_read = 2'],
+  ].map(([id, key, text]) => ({
+    id,
+    text,
+    namespace: 'export',
+    heading: `[${key}] export read L1-L1`,
+  }));
+  const image = await buildPack(docs, { format: 4, graph: { enabled: false } });
+  const pin = {
+    version: 1,
+    fileSha256: code.sha256(image),
+    packDigest: packDigest(mountPackFromBuffer(Uint8Array.from(image).buffer)),
+    docs: docs.length,
+    chunkers: [code.typescriptChunkerId()],
+  };
+  const dir = path.join(root, '.knolo');
+  await mkdir(dir);
+  await writeFile(path.join(dir, code.PACK_NAME), image);
+  await writeFile(path.join(dir, code.PIN_NAME), JSON.stringify(pin));
+  const line = await code.codeImageExpand({ root, chunkId: file + '#L1' });
+  assert.equal(line.error, 'CODE_QUERY');
+  const exact = await code.codeImageExpand({ root, chunkId: shortId });
+  assert.equal(exact.error, 'CODE_QUERY');
+  assert.match(exact.message, /rebuild/i);
+  assert.equal(exact.chunks, undefined);
+});
+
 test('line anchors work with the CLI and on existing Python images', async () => {
   const dir = await mkdirTemp();
   await writeFile(path.join(dir, 'mod.py'), 'def answer():\n    return 42\n');
