@@ -6,6 +6,14 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
+`reload()` refreshes the configuration active when the call starts. Use
+`reload(config)` to replace it. The service switches the configuration and
+mounts together only after every mount loads. Overlapping reloads are ordered
+by when they start. If a newer reload has already succeeded, an older one
+that finishes loading resolves without replacing it. A failed reload rejects
+without changing the active mounts or blocking an earlier reload that is
+still in progress.
+
 Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.

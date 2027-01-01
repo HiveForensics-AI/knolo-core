@@ -386,6 +386,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 export class KnoloOpenClawService {
   #config: NormalizedConfig;
   #mounts = new Map<string, MountSnapshot>();
+  #reloadSequence = 0;
+  #publishedReload = 0;
   #auditWriteTail: Promise<void> = Promise.resolve();
 
   private constructor(config: NormalizedConfig) {
@@ -401,6 +403,7 @@ export class KnoloOpenClawService {
   }
 
   async reload(config?: KnoloPluginConfig): Promise<void> {
+    const sequence = ++this.#reloadSequence;
     const nextConfig = config ? normalizeConfig(config) : this.#config;
     const nextMounts = new Map<string, MountSnapshot>();
     for (const mount of nextConfig.mounts) {
@@ -409,6 +412,8 @@ export class KnoloOpenClawService {
         await loadMount(mount, nextConfig.maxImageBytes)
       );
     }
+    if (sequence < this.#publishedReload) return;
+    this.#publishedReload = sequence;
     this.#config = nextConfig;
     this.#mounts = nextMounts;
   }
