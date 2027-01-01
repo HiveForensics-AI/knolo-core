@@ -54,6 +54,13 @@ knolo receipt export --all \
   --redact
 ```
 
+With a supporting Core, the second receipt at the same resolved image path
+prepares that image for later checks. Only repeated paths count toward a
+shared 8 MiB budget for image input. Parsed data can take more memory.
+Images that do not fit the remaining budget and older Core
+versions use the per-receipt verifier. Each query still has to match the image
+pins, policy, authorization and replay. Nothing is cached between commands.
+
 Batch export skips non-query records (such as evidence receipts, non-JSON files,
 and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
@@ -136,3 +143,18 @@ a minor release.
 page can check a bundle locally. The sample is
 [`examples/receipt-bundle`](../../examples/receipt-bundle/README.md). The page
 reads files you pick. It does not send them anywhere.
+
+For several receipts against the same bytes, a host can keep one verifier for
+the duration of that review.
+
+```js
+import { createKnoloReceiptVerifierV1 } from '@knolo/core';
+
+const verify = createKnoloReceiptVerifierV1(imageBytes);
+const reports = bundles.map(verify);
+```
+
+Limit input sizes before reading files. The factory takes a private copy of the
+image view. It validates the image on the first matching digest. A successful
+factory call alone says nothing about the image. Call `verify` on every bundle
+and discard the verifier when the review ends or the image changes.
