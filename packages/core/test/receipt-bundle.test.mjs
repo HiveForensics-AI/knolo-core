@@ -284,6 +284,85 @@ test('a query bundle verifies on image bytes alone', () => {
   assert.equal(report.principal, 'box:reader');
 });
 
+test('receipt byte totals count overlapping passages once across queries', async () => {
+  const { measureKnoloReceiptBytesV1 } = await import('../dist/index.js');
+  const image = imageWith('billing notes');
+  const bundles = [
+    [4, 10],
+    [0, 7],
+    [2, 5],
+    [11, 12],
+  ].map(([start, end]) => {
+    const bundle = queryBundle(image);
+    bundle.receipt.returned = [{ objectId: image.objects[0].id, start, end }];
+    bundle.receipt = withDigest(bundle.receipt);
+    assert.equal(verifyKnoloReceiptBundleV1(bundle, image.bytes).ok, true);
+    return bundle;
+  });
+  bundles[1] = redact(bundles[1]);
+  const expected = { spanCount: 4, returnedBytes: 17, uniqueBytes: 11 };
+  assert.deepEqual(measureKnoloReceiptBytesV1(bundles, image.bytes), expected);
+  assert.deepEqual(
+    measureKnoloReceiptBytesV1([...bundles].reverse(), image.bytes),
+    expected
+  );
+});
+
+test('receipt byte totals separate objects and handle searches with no matches', async () => {
+  const { measureKnoloReceiptBytesV1 } = await import('../dist/index.js');
+  const image = createKnowledgeImageV5({
+    policy,
+    objects: ['billing one', 'billing two'].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const bundle = redact(queryBundle(image));
+  const hits = bundle.receipt.authorization.allowedHits;
+  assert.equal(hits.length, 2);
+  bundle.receipt.returned = hits.map(({ objectId }) => ({
+    objectId,
+    start: 0,
+    end: 7,
+  }));
+  const original = structuredClone(bundle);
+  assert.deepEqual(measureKnoloReceiptBytesV1([bundle, bundle], image.bytes), {
+    spanCount: 4,
+    returnedBytes: 28,
+    uniqueBytes: 14,
+  });
+  assert.deepEqual(bundle, original);
+  const other = imageWith('shipping notes');
+  const miss = redact(queryBundle(other));
+  miss.receipt.match = 'none';
+  assert.deepEqual(measureKnoloReceiptBytesV1([miss], other.bytes), {
+    spanCount: 0,
+    returnedBytes: 0,
+    uniqueBytes: 0,
+  });
+});
+
+test('receipt byte totals require every query to verify against the same image', async () => {
+  const { measureKnoloReceiptBytesV1 } = await import('../dist/index.js');
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const measure = (last) =>
+    measureKnoloReceiptBytesV1([bundle, last], image.bytes);
+  assert.throws(() => measureKnoloReceiptBytesV1([], image.bytes), /non-empty/);
+  assert.throws(() => measure(evidenceBundle(image)), /query receipts/);
+  assert.throws(
+    () => measure(queryBundle(imageWith('billing fee'))),
+    /byte digest mismatch/
+  );
+  const changed = structuredClone(bundle);
+  changed.receipt.returned[0].end--;
+  assert.throws(() => measure(changed), /record digest mismatch/);
+  const invalid = redact(queryBundle(image));
+  invalid.receipt.returned[0].end = 100;
+  assert.throws(() => measure(invalid), /range is invalid/);
+});
+
 test('a caller-redacted query bundle still replays the result', () => {
   const image = imageWith('billing note');
   const bundle = redact(queryBundle(image));
