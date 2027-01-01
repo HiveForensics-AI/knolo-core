@@ -394,6 +394,82 @@ test('export assignments keep their kind without duplicating declarations', asyn
   );
 });
 
+test('structure shows local types used by exported functions once', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'api.ts'),
+    `type QueryInput = { path?: string; topK?: number };
+interface Output { ok: boolean }
+export function query(input: QueryInput): Promise<Output[]> {
+  const ignored: BodyOnly = { value: true };
+  throw new Error();
+}
+export function count(input: QueryInput): number { return 0; }
+type BodyOnly = { value: boolean };
+type Unrelated = { privateMarker: string };
+export function scoped<Unrelated>(x: Unrelated): void {}
+export function nested(x: { f<Unrelated>(x: Unrelated): Unrelated }): void {}`
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('api.ts', dir);
+  assert.equal(result.ok, true);
+  const outline = result.chunks[0].text;
+  assert.equal(outline.split('type QueryInput =').length, 2);
+  assert.match(outline, /topK\?: number/u);
+  assert.match(outline, /interface Output \{ ok: boolean \}/u);
+  assert.doesNotMatch(outline, /privateMarker|BodyOnly|throw new Error/u);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind !== 'structure').map((c) => c.name),
+    ['query', 'count', 'scoped', 'nested']
+  );
+});
+
+test('a large local type leaves room for exported signatures', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'limits.ts'),
+    `type Big = "${'界'.repeat(5800)}";
+type Small = { value: number };
+export function read(input: Big, opts: Small): void {}`
+  );
+  await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('limits.ts', dir);
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.match(result.chunks[0].text, /export function read/u);
+  assert.match(result.chunks[0].text, /type Small =/u);
+  assert.doesNotMatch(result.chunks[0].text, /type Big =/u);
+  assert.ok(bytes(JSON.stringify(result)) <= code.MAX_RESPONSE_BYTES);
+});
+
+test('a local type cannot redirect a symbol lookup to an earlier file', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'a.ts'),
+    `import type { Handler } from './z.js';
+type Options = { handler: Handler; retries?: number };
+export function run(opts: Options): void {}`
+  );
+  await writeFile(
+    path.join(dir, 'z.ts'),
+    'export interface Handler { run(): void }'
+  );
+  await code.buildCodeImage(dir);
+  const byPath = await code.codeImageStructure('a.ts', dir);
+  assert.equal(byPath.ok, true);
+  assert.match(byPath.chunks[0].text, /handler: Handler/u);
+  const byName = await code.codeImageStructure('Handler', dir);
+  assert.equal(byName.ok, true);
+  assert.equal(byName.chunks[0].path, 'z.ts');
+  const local = await code.codeImageStructure('retries', dir);
+  assert.equal(local.ok, true);
+  assert.equal(local.chunks[0].path, 'a.ts');
+  const heading = await code.codeImageStructure('exported', dir);
+  assert.equal(heading.ok, false);
+  assert.equal(heading.error, 'CODE_NOT_FOUND');
+});
+
 test('a small exported function stays expandable beside a large sibling', async () => {
   const dir = await mkdirTemp();
   const tiny = 'lookup = (n: number) => "pearlmarker" + n';

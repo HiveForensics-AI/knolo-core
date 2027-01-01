@@ -7,6 +7,8 @@ export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
+export const LOCAL_TYPES_HEADING =
+  '\n\n// Local types used by exported functions\n';
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -87,9 +89,9 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
+    const { chunks: extracted, local } =
       path.extname(file) === '.py'
-        ? scanPython(relative, text)
+        ? { chunks: scanPython(relative, text), local: [] }
         : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
       throw new CodeImageError(
@@ -98,7 +100,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       );
     }
     chunks.push(...extracted);
-    chunks.push(structureChunk(relative, text, extracted));
+    chunks.push(structureChunk(relative, text, extracted, local));
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -182,7 +184,10 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
-function scanTypeScript(filePath: string, text: string): CodeChunk[] {
+function scanTypeScript(
+  filePath: string,
+  text: string
+): { chunks: CodeChunk[]; local: string[] } {
   const source = ts.createSourceFile(
     filePath,
     text,
@@ -286,7 +291,51 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  return { chunks, local: localSignatures(source) };
+}
+
+// Include local types from annotations without walking into bodies or nested
+// signatures, where the same name can refer to a different type parameter.
+function localSignatures(source: ts.SourceFile): string[] {
+  const used = new Set<string>();
+  for (const fn of source.statements) {
+    if (!ts.isFunctionDeclaration(fn) || !hasExport(fn)) continue;
+    const visit = (type: ts.TypeNode) => {
+      if (ts.isTypeReferenceNode(type)) {
+        const name = type.typeName;
+        if (
+          ts.isIdentifier(name) &&
+          !fn.typeParameters?.some((p) => p.name.text === name.text)
+        ) {
+          used.add(name.text);
+        }
+        type.typeArguments?.forEach(visit);
+      } else if (ts.isArrayTypeNode(type)) {
+        visit(type.elementType);
+      } else if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) {
+        type.types.forEach(visit);
+      } else if (
+        ts.isParenthesizedTypeNode(type) ||
+        ts.isTypeOperatorNode(type)
+      ) {
+        visit(type.type);
+      }
+    };
+    for (const param of fn.parameters) if (param.type) visit(param.type);
+    if (fn.type) visit(fn.type);
+  }
+  if (!used.size) return [];
+  const local: string[] = [];
+  for (const node of source.statements) {
+    if (
+      (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) &&
+      !hasExport(node) &&
+      used.has(node.name.text)
+    ) {
+      local.push(signatureOf(source, node));
+    }
+  }
+  return local;
 }
 
 function isExpressionWrapper(
@@ -511,11 +560,27 @@ function pythonBlockEnd(
 function structureChunk(
   filePath: string,
   text: string,
-  chunks: CodeChunk[]
+  chunks: CodeChunk[],
+  local: string[]
 ): CodeChunk {
   const lines = text.split(/\r?\n/u);
   const signatures = chunks.map((chunk) => chunk.signature);
-  const body = [`file ${filePath}`, ...signatures].join('\n');
+  let body = [`file ${filePath}`, ...signatures].join('\n');
+  if (local.length) {
+    // Keep half the 16 KiB tool response for paths, metadata and the receipt.
+    let remaining =
+      8 * 1024 - Buffer.byteLength(JSON.stringify(body + LOCAL_TYPES_HEADING));
+    const definitions: string[] = [];
+    for (const definition of local) {
+      // The two JSON quotes cost the same as the escaped newline we append.
+      const size = Buffer.byteLength(JSON.stringify(definition));
+      if (size > remaining) continue;
+      definitions.push(definition);
+      remaining -= size;
+    }
+    if (definitions.length)
+      body += LOCAL_TYPES_HEADING + definitions.join('\n');
+  }
   return {
     id: `structure/${filePath}`,
     path: filePath,
