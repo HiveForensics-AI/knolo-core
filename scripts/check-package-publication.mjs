@@ -89,6 +89,11 @@ const npmPackages = [
     expected: ['README.md', 'dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@knolo/runlog',
+    directory: 'runlog',
+    expected: ['README.md', 'dist/index.js', 'dist/index.d.ts'],
+  },
+  {
     name: 'n8n-nodes-knolo',
     directory: 'n8n-nodes-knolo',
     expected: [

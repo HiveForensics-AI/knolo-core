@@ -266,6 +266,15 @@ assert.equal(openclawPackage.dependencies?.['@knolo/core'], '^5.5.1');
 assert.equal(openclawPackage.dependencies?.['@knolo/tools'], '^0.1.0');
 assert.equal(openclawPackage.engines?.node, '>=24.16.0');
 
+const runlogPackage = readJson('packages/runlog/package.json');
+assert.equal(runlogPackage.name, '@knolo/runlog');
+assert.equal(runlogPackage.version, '0.1.0');
+assert.equal(runlogPackage.license, 'Apache-2.0');
+assert.notEqual(runlogPackage.private, true);
+assert.equal(runlogPackage.publishConfig?.access, 'public');
+assert.equal(runlogPackage.engines?.node, '>=20');
+assert.equal(runlogPackage.dependencies?.['@knolo/core'], toolsKiteCoreRange);
+
 console.log(
   `Release metadata passed for npm ${releaseVersion} with core ${coreReleaseVersion} and CLI ${cliReleaseVersion}. Rust and ICP stay ${platformVersion}. Python is ${pythonVersion}. @knolo/tools is ${toolsVersion}. @knolo/mcp is ${mcpVersion}. @knolo/ai-sdk is ${aiSdkVersion}. @knolo/mastra is ${mastraVersion} and is not published. @knolo/openai-agents is ${openaiAgentsVersion} and is not published. n8n-nodes-knolo is ${n8nNodesVersion} and is not published. @knolo/openclaw stays ${openclawVersion}. @knolo/box is 0.1.4.`
 );
