@@ -11,6 +11,107 @@ export type HttpResult = {
   body: Uint8Array;
 };
 
+const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
+const EXOTIC_TO_STRING = Object.prototype.toString;
+const EXOTIC_REFLECT_APPLY = Reflect.apply;
+const EXOTIC_NOOP = (): void => {};
+const EXOTIC_WEAK_PROBE: object = {};
+const EXOTIC_ERROR_IS_ERROR = (
+  Error as { isError?: (value: unknown) => boolean }
+).isError;
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (EXOTIC_ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  try {
+    if (EXOTIC_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (
+      EXOTIC_REFLECT_APPLY(EXOTIC_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      EXOTIC_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      EXOTIC_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (
+        EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined
+      ) {
+        return true;
+      }
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  return false;
+}
+
+function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -25,11 +126,7 @@ export async function httpsJson(
     range?: string;
   }
 ): Promise<HttpResult> {
-  if (
-    typeof url !== 'string' ||
-    !url ||
-    /[\u0000-\u001f\u007f\s#]/.test(url)
-  ) {
+  if (typeof url !== 'string' || !url || /[\u0000-\u001f\u007f\s#]/.test(url)) {
     throw new Error('V5 exchange URL must be a valid https URL.');
   }
   const target = new URL(url);
@@ -49,7 +146,7 @@ export async function httpsJson(
       'V5 exchange URL must use https without embedded credentials.'
     );
   }
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isPlainObjectRecord(options)) {
     throw new Error('V5 exchange request options must be an object.');
   }
   const method = hasOwn(options, 'method') ? options.method : undefined;
@@ -64,10 +161,7 @@ export async function httpsJson(
     throw new Error('V5 exchange request body must be a Uint8Array.');
   }
   const rawHeaders = hasOwn(options, 'headers') ? options.headers : undefined;
-  if (
-    rawHeaders !== undefined &&
-    (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders))
-  ) {
+  if (rawHeaders !== undefined && !isPlainObjectRecord(rawHeaders)) {
     throw new Error('V5 exchange request headers must be an object.');
   }
   const caPath = hasOwn(options, 'caPath') ? options.caPath : undefined;
@@ -146,9 +240,7 @@ export function readLimitedBody(
   onLimit?: () => void
 ): Promise<Uint8Array> {
   if (!response || typeof response.on !== 'function') {
-    return Promise.reject(
-      new Error('V5 exchange response stream is invalid.')
-    );
+    return Promise.reject(new Error('V5 exchange response stream is invalid.'));
   }
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
     return Promise.reject(
@@ -169,7 +261,8 @@ export function readLimitedBody(
     };
     response.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      const buf =
+        typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       size += buf.length;
       if (size > limit) {
         onLimit?.();
