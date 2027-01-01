@@ -33,7 +33,8 @@
   },
   "dependencies": {
     "@knolo/core": "^6.2.3",
-    "@knolo/exchange": "^0.1.1"
+    "@knolo/exchange": "^0.1.1",
+    "@knolo/runlog": "^0.1.0"
   },
   "private": false
 }
