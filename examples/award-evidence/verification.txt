@@ -1,0 +1,25 @@
+submission acknowledgment -> Cedar
+conditional award -> Larch
+settled deposit -> Birch
+partial reversal -> Willow
+quasar -> no hit
+Published receipt verify {
+  "ok": true,
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "receiptId": "qr_28e2995d40804e25830fbad9",
+  "byteSha256": "b6188e8f1416a6dfbd40d46fa9b4679eaf715d5f3722a50a01abd694d12a39e3",
+  "stateRoot": "sha256-a264b9704e95d30c5b6d2314ab9e8a485471bdb08c9b6bb8017a7040df078d1c",
+  "principal": "box:reader",
+  "redactedCaller": true,
+  "integrity": "record-and-replay",
+  "decision": "allow"
+}
+Published receipt cite {
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-66bbb5b2757fb0eef9a66457d5469e042585dfc44ae6de067073cbe34da1d9a0",
+  "pack": {
+    "byteSha256": "b6188e8f1416a6dfbd40d46fa9b4679eaf715d5f3722a50a01abd694d12a39e3",
+    "stateRoot": "sha256-a264b9704e95d30c5b6d2314ab9e8a485471bdb08c9b6bb8017a7040df078d1c"
+  }
+}
