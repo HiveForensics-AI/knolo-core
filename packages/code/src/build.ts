@@ -1,5 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -34,6 +41,40 @@ export type LoadedCodeImage = {
   chunksByHeading: Map<number, string>;
 };
 
+// A snapshot reads two files. A publication replaces them one at a time.
+// Readers can overlap each other, but neither operation can cross a writer.
+type FileQueue = { writer?: Promise<void>; readers: Set<Promise<void>> };
+const queues = new Map<string, FileQueue>();
+
+async function withImageFiles<T>(
+  key: string,
+  mode: 'read' | 'write',
+  run: () => Promise<T>
+): Promise<T> {
+  const queue: FileQueue = queues.get(key) ?? { readers: new Set() };
+  queues.set(key, queue);
+  // Register before awaiting so later readers also wait for a queued writer.
+  const ready =
+    mode === 'write'
+      ? Promise.all([queue.writer, ...queue.readers])
+      : queue.writer;
+  const result = Promise.resolve(ready).then(run);
+  // Only the caller observes its failure. The next request can still run.
+  const done = result.then(
+    () => {},
+    () => {}
+  );
+  if (mode === 'write') queue.writer = done;
+  else queue.readers.add(done);
+  try {
+    return await result;
+  } finally {
+    if (queue.writer === done) delete queue.writer;
+    queue.readers.delete(done);
+    if (!queue.writer && !queue.readers.size) queues.delete(key);
+  }
+}
+
 export async function buildCodeImage(root: string): Promise<CodePin> {
   const resolved = path.resolve(root);
   const chunks = await scanWorkspace(resolved);
@@ -54,12 +95,15 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
   };
   const directory = path.join(resolved, '.knolo');
+  const workspace = await realpath(resolved);
   await mkdir(directory, { recursive: true });
-  await writeAtomic(path.join(directory, PACK_NAME), bytes);
-  await writeAtomic(
-    path.join(directory, PIN_NAME),
-    Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
-  );
+  await withImageFiles(workspace, 'write', async () => {
+    await writeAtomic(path.join(directory, PACK_NAME), bytes);
+    await writeAtomic(
+      path.join(directory, PIN_NAME),
+      Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
+    );
+  });
   return pin;
 }
 
@@ -69,10 +113,25 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   let packBytes: Buffer;
   let pinBytes: Buffer;
   try {
-    [packBytes, pinBytes] = await Promise.all([
-      readFile(path.join(directory, PACK_NAME)),
-      readFile(path.join(directory, PIN_NAME)),
-    ]);
+    const workspace = await realpath(resolved);
+    [packBytes, pinBytes] = await withImageFiles(
+      workspace,
+      'read',
+      async () => {
+        const reads = [
+          readFile(path.join(directory, PACK_NAME)),
+          readFile(path.join(directory, PIN_NAME)),
+        ] as const;
+        try {
+          return await Promise.all(reads);
+        } catch (error) {
+          // The other handle can still block a rename on Windows. Keep the
+          // reader registered until both files close and report the first error.
+          await Promise.allSettled(reads);
+          throw error;
+        }
+      }
+    );
   } catch (error) {
     if (isNotFound(error)) {
       throw new CodeImageError(

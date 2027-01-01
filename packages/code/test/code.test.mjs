@@ -55,6 +55,184 @@ async function mkdirTemp() {
   return dir;
 }
 
+async function publishPair(t, { failFirstPin = false, alias = false } = {}) {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const temp = await mkdirTemp();
+  const dir = path.join(temp, 'workspace');
+  const secondRoot = alias ? path.join(temp, 'alias') : dir;
+  await mkdir(dir);
+  const output = path.join(dir, '.knolo');
+  const outputs = new Set([output, path.join(secondRoot, '.knolo')]);
+  const source = path.join(dir, 'sample.ts');
+  await writeFile(source, 'export const revision = 1;\n');
+
+  // Let the two scans see different revisions, then release both writers
+  // in the same turn. Observe the real writes without relying on a timer.
+  let scanned, release;
+  const ready = new Promise((resolve) => (scanned = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  const writes = [];
+  const { mkdir: make, writeFile: write, rename } = fs;
+  const full = Object.assign(new Error('pin write failed'), { code: 'ENOSPC' });
+  let fail = failFirstPin;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (fail && to === path.join(output, code.PIN_NAME)) {
+      fail = false;
+      throw full;
+    }
+    return rename(from, to);
+  });
+  let builds = 0;
+  t.mock.method(fs, 'mkdir', async (folder, ...args) => {
+    const result = await make(folder, ...args);
+    if (outputs.has(folder)) {
+      if (++builds === 1) scanned();
+      else release();
+      await gate;
+    }
+    return result;
+  });
+  t.mock.method(fs, 'writeFile', (file, ...args) => {
+    if (outputs.has(path.dirname(file))) {
+      writes.push(
+        path.basename(file).startsWith(code.PACK_NAME + '.') ? 'image' : 'pin'
+      );
+    }
+    return write(file, ...args);
+  });
+  try {
+    if (alias) {
+      await symlink(
+        dir,
+        secondRoot,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+    }
+    syncBuiltinESMExports();
+    const a = code.buildCodeImage(dir);
+    await Promise.race([ready, a]);
+    await writeFile(source, 'export const revision = 2;\n');
+    const b = code.buildCodeImage(secondRoot).finally(release);
+    // Wait for both writers before restoring the mocks, even on failure.
+    await Promise.allSettled([a, b]);
+    assert.deepEqual(writes, ['image', 'pin', 'image', 'pin']);
+    if (failFirstPin) {
+      await assert.rejects(a, (error) => error === full);
+      const successful = await b;
+      assert.deepEqual((await code.loadCodeImage(dir)).pin, successful);
+      assert.deepEqual(
+        (await fs.readdir(output)).sort(),
+        [code.PACK_NAME, code.PIN_NAME].sort()
+      );
+      return;
+    }
+    const [first, second] = await Promise.all([a, b]);
+    assert.notEqual(first.fileSha256, second.fileSha256);
+    const { pin } = await code.loadCodeImage(dir);
+    assert.ok([first.fileSha256, second.fileSha256].includes(pin.fileSha256));
+  } finally {
+    release();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}
+
+test('concurrent builds publish each workspace image and its pin together', async (t) => {
+  await publishPair(t);
+});
+
+test('concurrent builds through a directory alias share one publication queue', async (t) => {
+  await publishPair(t, { alias: true });
+});
+
+test('concurrent builds recover from a failed pin without leaking temporary files', async (t) => {
+  await publishPair(t, { failFirstPin: true });
+});
+
+test('a concurrent load cannot read between the image and pin renames', async (t) => {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { rename, readFile: read } = fs;
+  const dir = await mkdirTemp();
+  const other = await mkdirTemp();
+  const output = path.join(dir, '.knolo');
+  const source = path.join(dir, 'sample.ts');
+  await writeFile(source, 'export const revision = 1;');
+  await writeFile(path.join(other, 'peer.ts'), 'export const peer = true;');
+  const peer = await code.buildCodeImage(other);
+  await code.buildCodeImage(dir);
+  await writeFile(source, 'export const revision = 2;');
+
+  let paused = false;
+  let status;
+  const earlyReads = [];
+  t.mock.method(fs, 'readFile', (file, ...args) => {
+    if (paused && path.dirname(file) === output) earlyReads.push(file);
+    return read(file, ...args);
+  });
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (to !== path.join(output, code.PIN_NAME)) return rename(from, to);
+    paused = true;
+    status = code.codeImageStatus(dir);
+    // A separate workspace must make progress while this pin is pending.
+    assert.deepEqual((await code.loadCodeImage(other)).pin, peer);
+    await rename(from, to);
+    paused = false;
+  });
+  try {
+    syncBuiltinESMExports();
+    const pin = await code.buildCodeImage(dir);
+    const observed = await status;
+    assert.deepEqual(earlyReads, []);
+    assert.equal(observed.ok, true);
+    assert.equal(observed.fileSha256, pin.fileSha256);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await Promise.all(
+      [dir, other].map((d) => fs.rm(d, { recursive: true, force: true }))
+    );
+  }
+});
+
+test('a failed concurrent load waits for the other file before a rebuild', async (t) => {
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const dir = await mkdirTemp();
+  const output = path.join(dir, '.knolo');
+  const image = path.join(output, code.PACK_NAME);
+  const pin = path.join(output, code.PIN_NAME);
+  await writeFile(path.join(dir, 'sample.ts'), 'export const revision = 1;');
+  await code.buildCodeImage(dir);
+  const read = fs.readFile;
+  const missing = Object.assign(new Error('missing pin'), { code: 'ENOENT' });
+  let pending;
+  let finished = false;
+  t.mock.method(fs, 'readFile', (file, ...args) => {
+    if (file === pin) return Promise.reject(missing);
+    if (file !== image) return read(file, ...args);
+    // File I/O completes after the already rejected pin read.
+    pending = read(file, ...args).finally(() => {
+      finished = true;
+    });
+    return pending;
+  });
+  try {
+    syncBuiltinESMExports();
+    await assert.rejects(code.loadCodeImage(dir), { code: 'CODE_NOT_BUILT' });
+    assert.equal(finished, true);
+    const rebuilt = await code.buildCodeImage(dir);
+    assert.equal(rebuilt.fileSha256, code.sha256(await read(image)));
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await pending;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('sample structure is under 30 percent of the route file', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
