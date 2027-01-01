@@ -96,6 +96,31 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_plain_search_lists_a_migrated_passage_once():
+    path = FIXTURE_PATH.parent / "migrated-v4-claims-agents.fixture.base64"
+    image = mount_knowledge_image_v5(base64.b64decode(path.read_text(encoding="utf-8")))
+
+    # Migration stores the text of a block twice, as a source and as a chunk, and adds
+    # JSON objects for the agents and claims.
+    hits = query_knowledge_image_v5(image, "alpha", top_k=10)
+    assert [(hit.kind, hit.text) for hit in hits] == [
+        ("chunk", "Beta supports alpha."),
+        ("chunk", "Alpha supports beta."),
+    ]
+    assert query_knowledge_image_v5(image, "helper") == []
+
+    assert query_knowledge_image_v5(image, "alpha", kind="chunk") == hits
+    assert {hit.kind for hit in query_knowledge_image_v5(image, "alpha", kind="source")} == {"source"}
+    assert {hit.kind for hit in query_knowledge_image_v5(image, "alpha", kind="*")} == {"source", "chunk"}
+    assert [hit.kind for hit in query_knowledge_image_v5(image, "helper", kind="*")] == ["agents"]
+
+
+def test_plain_search_uses_every_object_when_the_image_has_no_chunks(image_bytes: bytes):
+    hits = query_knowledge_image_v5(image_bytes, "hello")
+    assert [(hit.kind, hit.text) for hit in hits] == [("metadata", "hello")]
+    assert query_knowledge_image_v5(image_bytes, "hello", kind="chunk") == []
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
