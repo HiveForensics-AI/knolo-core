@@ -271,8 +271,94 @@ test('unfinished Python export lists preserve later functions', async () => {
   const lines = ['__all__ = [', '    "lost",', 'def saved():', '    pass'];
   await writeFile(path.join(dir, 'partial.py'), lines.join('\n'));
   const chunks = await code.scanWorkspace(dir);
-  assert.equal(chunks.some((chunk) => chunk.kind === 'export'), false);
+  assert.equal(
+    chunks.some((chunk) => chunk.kind === 'export'),
+    false
+  );
   assert.equal(chunks.find((chunk) => chunk.name === 'saved').start, 3);
+});
+
+test('Python re-exports have a compact outline and an expandable source range', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'from . import errors as errors',
+    'from .client import Session as Session  # public entry point',
+    'from .client import open_session as open_session',
+    'from .client import internal',
+    'from .client import close_session as close_session',
+    'from api.v2 import Job as Job',
+  ];
+  await writeFile(path.join(dir, '__init__.py'), lines.join('\r\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const groups = chunks.filter((chunk) => chunk.kind === 'export');
+  assert.deepEqual(
+    groups.map((chunk) => [chunk.start, chunk.end]),
+    [
+      [1, 1],
+      [2, 3],
+      [5, 5],
+      [6, 6],
+    ]
+  );
+  const group = groups[1];
+  assert.equal(
+    group.signature,
+    'from .client import Session as Session, open_session as open_session'
+  );
+  await code.buildCodeImage(dir);
+  const outline = await code.codeImageStructure('open_session', dir);
+  assert.equal(outline.ok, true);
+  assert.ok(outline.chunks[0].text.includes(group.signature));
+  assert.doesNotMatch(outline.chunks[0].text, /public entry point|internal/u);
+  const search = await code.codeImageQuery({
+    root: dir,
+    query: 'open_session',
+    type: 'export',
+  });
+  assert.equal(search.ok, true);
+  assert.equal(search.receipt.verified, true);
+  assert.equal(search.chunks[0].id, group.id);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: group.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, lines.slice(1, 3).join('\n'));
+  assert.equal(expanded.receipt.id, group.id);
+});
+
+test('Python re-exports exclude ordinary imports, aliases, examples and local bindings', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    '"""Example:',
+    'from examples import Fake as Fake',
+    '"""',
+    'from lib import Client',
+    'from lib import Client as ClientV2',
+    'from lib import X as X, Y',
+    'from lib import *',
+    'if debug:',
+    '    from lib import Trace as Trace',
+    'from ..api.v2 import\tTicket as\tTicket # public',
+    '__all__ = ["Ticket"]',
+  ];
+  await writeFile(path.join(dir, 'events.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.signature),
+    ['from ..api.v2 import Ticket as Ticket', '__all__ = ["Ticket"]']
+  );
+});
+
+test('a large Python facade fits the per-file limit without losing names', async () => {
+  const dir = await mkdirTemp();
+  const lines = Array.from(
+    { length: 265 },
+    (_, i) => `from .types import Row${i} as Row${i}`
+  );
+  await writeFile(path.join(dir, '__init__.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  const groups = chunks.filter((c) => c.kind === 'export');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].text, lines.join('\n'));
+  assert.match(groups[0].signature, /Row264 as Row264$/u);
 });
 
 test('python signatures omit function bodies', async () => {
