@@ -28,6 +28,15 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
+  if (action === 'report') {
+    const { runReceiptReport } = await import('./receipt-report.mjs');
+    return runReceiptReport(args.slice(1), {
+      ...options,
+      core: requiredCore(options.core),
+      readImage,
+      writeNewFile,
+    });
+  }
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
@@ -36,6 +45,8 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt report --from <export-dir> --out <report.html> [--previous <dir>] [--title <text>] [--pack <image>]
+       knolo receipt report verify --report <report.html> --from <export-dir> [--previous <dir>] [--pack <image>]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
