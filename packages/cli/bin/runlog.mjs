@@ -124,9 +124,25 @@ async function sealRun(args, options) {
     '--tsa',
   ]);
   if (positional.length !== 1 || !flags.key) throw usageError(usageRun());
+  if (
+    (flags.anchor || flags.tsa) &&
+    (flags.anchor !== 'rfc3161' || !flags.tsa)
+  ) {
+    throw usageError('Seal anchor requires --anchor rfc3161 --tsa <url>.');
+  }
   const cwd = options.cwd ?? process.cwd();
   const log = path.resolve(cwd, positional[0]);
   const runlog = await import('@knolo/runlog');
+  // Signing appends a checkpoint, so reject malformed timestamp options first.
+  let timestampProvider;
+  if (flags.anchor) {
+    try {
+      new URL(flags.tsa);
+      timestampProvider = new runlog.Rfc3161TimestampProvider(flags.tsa);
+    } catch {
+      throw usageError('Seal timestamp URL must be an absolute HTTP(S) URL.');
+    }
+  }
   const checkpoint = await runlog.signRunCheckpoint(
     log,
     runlog.signerFromKeyFile(
@@ -135,14 +151,11 @@ async function sealRun(args, options) {
     )
   );
   let sealed = checkpoint;
-  if (flags.anchor) {
-    if (flags.anchor !== 'rfc3161' || !flags.tsa) {
-      throw usageError('Seal anchor requires --anchor rfc3161 --tsa <url>.');
-    }
+  if (timestampProvider) {
     sealed = await runlog.anchorRunCheckpoint(
       log,
       checkpoint,
-      new runlog.Rfc3161TimestampProvider(flags.tsa)
+      timestampProvider
     );
   }
   (options.print ?? console.log)(JSON.stringify(sealed, null, 2));

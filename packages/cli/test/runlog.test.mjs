@@ -134,6 +134,47 @@ test('run redact writes a new export and refuses to overwrite the source', async
   }
 });
 
+test('run seal rejects invalid anchor options before writing a checkpoint', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-cli-seal-preflight-'));
+  try {
+    const { generateKeyPairSync } = await import('node:crypto');
+    await recordPlain(path.join(cwd, 'run'));
+    const pair = generateKeyPairSync('ed25519');
+    await writeFile(
+      path.join(cwd, 'key.json'),
+      JSON.stringify({
+        privateKey: pair.privateKey
+          .export({ format: 'der', type: 'pkcs8' })
+          .toString('base64'),
+      })
+    );
+    const checkpointPath = path.join(cwd, 'run', 'run.checkpoints.jsonl');
+    const baseArgs = ['run', 'seal', 'run', '--key', 'key.json'];
+    const invalid = [
+      ['--anchor', 'unknown', '--tsa', 'https://example.test'],
+      ['--anchor', 'rfc3161'],
+      ['--tsa', 'https://example.test'],
+      ['--anchor', 'rfc3161', '--tsa', 'file:///not-a-timestamp-server'],
+      ['--anchor', 'rfc3161', '--tsa', 'https://'],
+    ];
+    for (const args of invalid) {
+      const result = runCli([...baseArgs, ...args], cwd);
+      assert.equal(result.status, 2, args.join(' '));
+      assert.match(result.stderr, /(?:anchor requires|timestamp URL)/i);
+      await assert.rejects(readFile(checkpointPath), { code: 'ENOENT' });
+    }
+
+    const sealed = runCli(baseArgs, cwd);
+    assert.equal(sealed.status, 0, sealed.stderr);
+    const before = await readFile(checkpointPath);
+    const invalidRetry = runCli([...baseArgs, '--anchor', 'rfc3161'], cwd);
+    assert.equal(invalidRetry.status, 2);
+    assert.deepEqual(await readFile(checkpointPath), before);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('run seal, export, report, and verify-run stay offline', async () => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-cli-runlog-v2-'));
   try {
