@@ -65,6 +65,7 @@ const SUBCOMMANDS = new Set([
   'verify',
   'explain',
   'receipt',
+  'lock',
   'diff',
   'dev',
   'v5',
@@ -73,6 +74,8 @@ const SUBCOMMANDS = new Set([
   'info',
   'outdated',
   'freshness',
+  'drift',
+  'eval',
   'login',
   'whoami',
   'logout',
@@ -234,6 +237,8 @@ Commands:
   info <publisher>/<slug> Show a Hub registry pack
   outdated                Compare lockfile pins with the registry
   freshness               Audit claim/file review_by, owner, and source freshness
+  drift                   Write a monthly source, claim, and pack drift report
+  eval                    Run or compare a fixed evaluation question set
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
   logout                  Remove the stored Hub token
@@ -245,7 +250,8 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
-  receipt                 Export, verify, or cite a portable receipt bundle
+  receipt                 Export, verify, cite, journal, or report a portable receipt
+  lock                    Show current and previous knolo.lock.json pins
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
@@ -287,9 +293,12 @@ ${describeRegistryListPages('packs')}
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
     outdated:
-      'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
+      'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the latest releases. This contacts the registry for each pack and makes a second request for the locked manifest when versions differ. A withdrawn pin is reported as pin-yanked and a withdrawn latest release as yanked. It does not download bytes, change knolo.lock.json, or install an update.',
     freshness:
       'Usage: knolo freshness [<path-or-image>] [--as-of YYYY-MM-DD] [--expiring-within <days>] [--require-review-by] [--allow-missing-owner] [--allow-missing-source] [--fail-on-expiring] [--out <receipt.json>] [--json]\n       knolo freshness verify <receipt.json> [--pack <image.v5>] [--json]\n\nAudits claim-level and source-file freshness (review_by, owner, source) deterministically without calling a model or contacting the network.\nPass a V5 Knowledge Image (.v5 / .knolo), a source file (.md, .txt, .json), or a source folder. When omitted, reads configured sources from knolo.config.json.\nExits 0 when no error findings occur, and exits 1 when expired, invalid review_by, or required owner/source findings block the gate.\nverify recomputes the receipt digest and, when --pack is given, replays the check against the V5 image.\nA freshness receipt checks declared metadata against --as-of. It does not verify claim truth.',
+    drift:
+      'Usage: knolo drift [--month YYYY-MM] [--as-of YYYY-MM-DD] [--sources <dir>] [--previous <drift.json>] [--offline] [--receipts <export-dir>] [--pack <image.v5>] [--audit-dir <dir>] [--fail-on-drift] --out <dir>\n\nWrites drift.json and drift.html for changed sources, overdue claims, and newer pack versions. --offline marks registry checks as not checked. The report does not scan its own output as a source.',
+    eval: 'Usage: knolo eval run --questions <file> --pack <image.v5> --out <file> [--policy <policy.json>] [--label <text>]\n       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>]\n\nRuns a fixed question set against a local pack, or compares two result files. Measurements apply only to the supplied question set.',
     login:
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]\n\nStores the raw token locally. Hub write calls send Authorization: Bearer kno_….\nMint tokens at https://hub.knolo.dev/dashboard/tokens; login does not call POST /api/v1/tokens.',
     whoami: 'Usage: knolo whoami',
@@ -309,6 +318,10 @@ ${describeRegistryListPages('packs')}
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--out <file>]
+       knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
+       knolo receipt report --from <export-dir> --pack <image | publisher/slug@version> --out <report.html> [--previous <export-dir>] [--title <text>]
+       knolo receipt report verify --report <report.html> --from <export-dir> --pack <image | publisher/slug@version>
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -322,6 +335,7 @@ A receipt is an integrity check. It does not mean a claim is proven. SATISFIED m
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
+    lock: 'Usage: knolo lock history [publisher/slug]\n\nPrints the current pin and any previous pins kept in knolo.lock.json history.',
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
@@ -2196,6 +2210,10 @@ async function main() {
         const { runReceiptCli } = await import('./receipt.mjs');
         return await runReceiptCli(commandArgs, { core });
       }
+      if (command === 'lock') {
+        const { runLockCli } = await import('./lock.mjs');
+        return await runLockCli(commandArgs);
+      }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {
         const result = await runHubAsk(commandArgs);
@@ -2214,6 +2232,18 @@ async function main() {
         const result = await runFreshnessCli(commandArgs, { core });
         if (result?.exitCode) process.exit(result.exitCode);
         return;
+      }
+      if (command === 'drift') {
+        const core = await loadCore();
+        const { runDriftCli } = await import('./drift.mjs');
+        const result = await runDriftCli(commandArgs, { core });
+        if (result?.exitCode) process.exit(result.exitCode);
+        return;
+      }
+      if (command === 'eval') {
+        const core = await loadCore();
+        const { runEvalCli } = await import('./eval.mjs');
+        return await runEvalCli(commandArgs, { core });
       }
       if (command === 'login') return await runHubLogin(commandArgs);
       if (command === 'whoami') return await runHubWhoami(commandArgs);

@@ -27,7 +27,7 @@ authorization decision.
 ```bash
 knolo receipt export qr_0123456789abcdef01234567 \
   --config knolo-mcp.json \
-  --pack-ref hiveforensicsai/refund-notes@1.0.0 \
+  --pack-ref hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0 \
   --out refund.receipt.json
 ```
 
@@ -59,11 +59,14 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+A reviewer-readable HTML report from that directory is described in
+[Receipt report](receipt-report.md).
+
 ## Verify
 
 ```bash
 knolo receipt verify refund.receipt.json --pack ./skills.v5
-knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0.0
+knolo receipt verify refund.receipt.json --pack hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0
 ```
 
 `--pack` is an image file, or `publisher/slug@version` resolved through
@@ -81,6 +84,22 @@ itself is private, do not share the receipt.
 A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
 digest instead of inventing a new one.
+
+If you already have a portable bundle and the V5 image, you can make a
+caller-redacted copy without the original audit directory or a CLI export:
+
+```js
+import { redactKnoloReceiptBundleV1 } from '@knolo/core';
+
+const copy = redactKnoloReceiptBundleV1(bundle, imageBytes);
+const json = JSON.stringify(copy);
+```
+
+The helper verifies the original query or evidence bundle **before** removing
+`caller` and `recordDigest`. It throws if verification fails or the caller was
+already redacted. The copy is independent of the original. Review the query,
+principal, policy and other retained fields before sharing. A citation for the
+original file does not identify the new bytes.
 
 ## Evidence receipts
 

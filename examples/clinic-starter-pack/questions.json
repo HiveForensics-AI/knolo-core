@@ -1,0 +1,32 @@
+{
+  "version": "knolo-eval-questions-v1",
+  "questions": [
+    {
+      "id": "clinic-cancellation-notice",
+      "question": "What is the cancellation notice period?",
+      "expectedAnswer": "one business day",
+      "acceptedAnswers": [
+        "The cancellation notice period is one business day."
+      ],
+      "expectedSources": ["skills/appointment-scheduling/SKILL.md"],
+      "abstain": false
+    },
+    {
+      "id": "clinic-records-request",
+      "question": "How does a patient request a copy of their records?",
+      "expectedAnswer": "records request form",
+      "acceptedAnswers": [
+        "A patient requests a copy of their records by submitting the records request form."
+      ],
+      "expectedSources": ["skills/privacy-and-records/SKILL.md"],
+      "abstain": false
+    },
+    {
+      "id": "clinic-abstain-surgery-schedule",
+      "question": "xylophonequasar nebulaflux transplant calendar",
+      "expectedAnswer": "",
+      "expectedSources": [],
+      "abstain": true
+    }
+  ]
+}

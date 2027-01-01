@@ -16,15 +16,40 @@ const DENY_SEGMENTS = new Set([
 ]);
 
 const DENY_BASENAMES = new Set([
+  // Credential stores whose contents are plain-text passwords or tokens, so
+  // the content secret scan cannot be relied on to catch them.
+  '.envrc',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
   'auth.json',
   'config.toml',
+  'credentials.json',
+  // SSH private keys: every default key type, not just rsa/ed25519.
+  'id_dsa',
+  'id_ecdsa',
+  'id_ecdsa_sk',
   'id_ed25519',
+  'id_ed25519_sk',
   'id_rsa',
   'memory.md',
   'system_prompt.txt',
   'tool_definitions.json',
   'updates.jsonl',
 ]);
+
+// Binary key containers: a text secret scan never sees inside these, so the
+// file name is the only chance to refuse them before packing.
+const DENY_EXTENSIONS = [
+  '.jks',
+  '.kdbx',
+  '.key',
+  '.keystore',
+  '.p12',
+  '.pem',
+  '.pfx',
+  '.ppk',
+];
 
 function stripTrailingDotsAndSpaces(value: string): string {
   let end = value.length;
@@ -95,7 +120,7 @@ export function isDeniedPath(filePath: string): boolean {
       if (DENY_SEGMENTS.has(candidate)) return true;
       if (DENY_BASENAMES.has(candidate)) return true;
       if (candidate === '.env' || candidate.startsWith('.env.')) return true;
-      if (candidate.endsWith('.pem') || candidate.endsWith('.key')) return true;
+      if (DENY_EXTENSIONS.some((ext) => candidate.endsWith(ext))) return true;
       if (
         candidate.endsWith('.sqlite') ||
         candidate.endsWith('.sqlite-wal') ||

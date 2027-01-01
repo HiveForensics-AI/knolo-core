@@ -9,8 +9,10 @@ import { isHubAddInvocation } from '../bin/registry/commands.mjs';
 import {
   LOCKFILE_NAME,
   readLockfile,
+  upsertLockfile,
   validateLockfileUpdate,
 } from '../bin/registry/lockfile.mjs';
+import { runLockCli } from '../bin/lock.mjs';
 import { runHubOutdated } from '../bin/registry/outdated.mjs';
 
 test('readLockfile rejects null packs field fail-closed', async () => {
@@ -232,4 +234,103 @@ test('validatePackManifest enforces plain own fields, safe options, clean identi
     () => validatePackManifest(valid, { requestedVersion: {} }),
     /requestedVersion must be a string/
   );
+});
+
+test('replacing a pin keeps the previous pin in history', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lock-history-'));
+  try {
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      manifest: {
+        name: 'acme/demo',
+        version: '1.0.0',
+        sha256: 'a'.repeat(64),
+        stateRoot: `sha256-${'c'.repeat(64)}`,
+      },
+    });
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      force: true,
+      manifest: {
+        name: 'acme/demo',
+        version: '2.0.0',
+        sha256: 'b'.repeat(64),
+      },
+    });
+    const lock = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(lock.packs['acme/demo'].version, '2.0.0');
+    assert.equal(lock.packs['acme/demo'].history.length, 1);
+    assert.equal(lock.packs['acme/demo'].history[0].version, '1.0.0');
+    assert.equal(lock.packs['acme/demo'].history[0].sha256, 'a'.repeat(64));
+    assert.equal(
+      lock.packs['acme/demo'].history[0].stateRoot,
+      `sha256-${'c'.repeat(64)}`
+    );
+    assert.match(
+      lock.packs['acme/demo'].history[0].replacedAt,
+      /^\d{4}-\d{2}-\d{2}T/
+    );
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      force: true,
+      manifest: {
+        name: 'acme/demo',
+        version: '3.0.0',
+        sha256: 'd'.repeat(64),
+      },
+    });
+    const again = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(again.packs['acme/demo'].history.length, 2);
+    assert.equal(again.packs['acme/demo'].history[1].version, '2.0.0');
+    const lines = [];
+    const report = await runLockCli(['history', 'acme/demo'], {
+      cwd: dir,
+      print: (line) => lines.push(line),
+    });
+    assert.equal(report.packs['acme/demo'].current.version, '3.0.0');
+    assert.equal(report.packs['acme/demo'].history.length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('legacy lock files without history still load and update', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lock-legacy-'));
+  try {
+    await writeFile(
+      path.join(dir, LOCKFILE_NAME),
+      `${JSON.stringify({
+        registry: 'https://hub.example',
+        packs: {
+          'acme/demo': { version: '1.0.0', sha256: 'a'.repeat(64) },
+        },
+      })}\n`
+    );
+    const loaded = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(loaded.packs['acme/demo'].history, undefined);
+    await upsertLockfile({
+      cwd: dir,
+      registry: 'https://hub.example',
+      manifest: {
+        name: 'acme/demo',
+        version: '1.0.0',
+        sha256: 'a'.repeat(64),
+      },
+    });
+    const updated = await readLockfile(path.join(dir, LOCKFILE_NAME), {
+      required: true,
+    });
+    assert.equal(updated.packs['acme/demo'].history, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

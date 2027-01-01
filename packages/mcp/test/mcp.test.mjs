@@ -2594,6 +2594,11 @@ test('search and status run a configured rebuild hook', async () => {
   config.autoRebuild = { command: process.execPath, args: [script] };
   const { client } = await serveFile(config, root);
   try {
+    const blank = await call(client, 'knolo_search', { query: ' \t\u3000' });
+    assert.equal(blank.isError, true);
+    assert.equal(textOf(blank), 'QUERY_INVALID: query must not be empty.');
+    await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
     const search = await call(client, 'knolo_search', {
       query: 'enterprise refunds',
       limit: 4,

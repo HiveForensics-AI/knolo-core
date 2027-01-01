@@ -27,6 +27,16 @@ The committed image is `verification/skills.v5`, pinned in
 `verification/pins.json` alongside `verification/policy.json` and
 `verification/export-report.json`.
 
+## Install from Hub
+
+The published Hub pack is `hiveforensicsai/solana-token-2022-security@1.0.0`.
+The published sha256 is
+`e92de55a2f7432d2462617e2036e194195d4437a115e909c1b458f8f38103567`.
+
+```bash
+knolo add hiveforensicsai/solana-token-2022-security@1.0.0
+```
+
 ## Contents
 
 | Skill                           | What it covers                                                                     |

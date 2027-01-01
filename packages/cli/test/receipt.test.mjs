@@ -1343,3 +1343,166 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('cite with --answer writes verified-answer v2 and verify fails on a changed answer', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    await writeFile(path.join(cwd, 'answer.txt'), 'Refunds take 14 days.\n');
+    const answer = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--answer',
+        'answer.txt',
+        '--out',
+        'answer.v2.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(answer.version, 'knolo-verified-answer-v2');
+    assert.match(answer.answerSha256, /^sha256-[a-f0-9]{64}$/);
+    assert.equal(answer.receipts[0].receiptId, 'qr_0123456789abcdef01234567');
+    const v1 = await runReceiptCli(
+      ['cite', 'refund.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(v1.version, 'knolo-verified-answer-v1');
+    await runReceiptCli(
+      [
+        'cite',
+        '--verify-answer',
+        'answer.v2.json',
+        '--answer',
+        'answer.txt',
+        '--pack',
+        'skills.v5',
+        '--receipt',
+        'refund.receipt.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    await writeFile(path.join(cwd, 'answer.txt'), 'Refunds take 15 days.\n');
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            '--verify-answer',
+            'answer.v2.json',
+            '--answer',
+            'answer.txt',
+            '--pack',
+            'skills.v5',
+            '--receipt',
+            'refund.receipt.json',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /Answer digest does not match/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite v2 answerRoot matches cortexAnswerRoot', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const cortex = await import('@knolo/core/cortex');
+    const cortexAnswer = {
+      status: 'ANSWERED',
+      text: 'Refunds take 14 days.',
+      claims: [{ text: 'Refunds take 14 days.', evidenceIds: ['e1'] }],
+      citations: [{ evidenceId: 'e1', excerpt: '14 days' }],
+      gaps: [],
+    };
+    await writeFile(path.join(cwd, 'answer.txt'), cortexAnswer.text);
+    await writeFile(
+      path.join(cwd, 'cortex-answer.json'),
+      `${JSON.stringify(cortexAnswer)}\n`
+    );
+    const answer = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--answer',
+        'answer.txt',
+        '--cortex-answer',
+        'cortex-answer.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(answer.answerRoot, cortex.cortexAnswerRoot(cortexAnswer));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite resolves a previous lockfile pin from history when the bytes are cached', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const oldSha = sha256(image.bytes);
+    const cacheDir = path.join(home, '.knolo', 'cache', 'sha256');
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(cachePath(home, oldSha), image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify(
+        {
+          registry: 'https://hub.example',
+          packs: {
+            'hiveforensicsai/refund-notes': {
+              version: '2.0.0',
+              sha256: 'b'.repeat(64),
+              history: [
+                {
+                  version: '1.0.0',
+                  sha256: oldSha,
+                  replacedAt: '2026-12-02T00:00:00.000Z',
+                },
+              ],
+            },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const cited = await runReceiptCli(
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'hiveforensicsai/refund-notes@1.0.0',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(cited.version, 'knolo-verified-answer-v1');
+    await rm(cachePath(home, oldSha));
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            'refund.receipt.json',
+            '--pack',
+            'hiveforensicsai/refund-notes@1.0.0',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /not in the local cache/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

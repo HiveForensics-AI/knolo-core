@@ -285,6 +285,8 @@ claude mcp add knolo -- npx -y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.jso
 
 `claude mcp list` shows the server. Claude Desktop, Cursor, VS Code, and other
 clients are in the [MCP package guide](packages/mcp/README.md#clients).
+The Glama listing is
+[Knolo on Glama](https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core).
 
 ### Use the V5 kernel directly
 
@@ -459,6 +461,10 @@ packages/reflex/     `@knolo/reflex` verifiable behavior packs (0.2.2)
 domains/             Review-required Domain Packs
 examples/kar-v6/     Redistributable KAR demos
 examples/cortex-v1/  Cortex find / abstain / verify demo
+examples/eu-ai-act-engineering-readiness-pack/  EU AI Act engineering readiness pack
+examples/legal-starter-pack/  Fictional law-firm policy starter pack
+examples/clinic-starter-pack/  Fictional clinic front-desk starter pack
+examples/trust-demo-console/  Local loopback demo of receipt and answer verification
 examples/            Framework and product integration examples
 spec/                KIP contracts, including KAR-1
 conformance/kar/v1/  Public KAR vectors

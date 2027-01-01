@@ -420,6 +420,77 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
 });
 
+test('freshness writes --out to the exact path without trimming a leading space', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-path-');
+  const input = {
+    review_by: '2027-03-01',
+    owner: 'support',
+    source: 'handbook',
+  };
+  writeFileSync(path.join(cwd, 'claim.json'), JSON.stringify(input));
+  // These are two distinct legal names on POSIX and Windows.
+  const neighbor = path.join(cwd, 'audit.json');
+  writeFileSync(neighbor, 'unrelated preexisting file');
+  const audit = runCli(
+    [
+      'freshness',
+      'claim.json',
+      '--out',
+      ' audit.json',
+      '--as-of',
+      ' 2026-12-20 ',
+      '--expiring-within',
+      ' 14 ',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+  assert.equal(readFileSync(neighbor, 'utf8'), 'unrelated preexisting file');
+  const written = JSON.parse(
+    readFileSync(path.join(cwd, ' audit.json'), 'utf8')
+  );
+  assert.equal(written.receiptDigest, JSON.parse(audit.stdout).receiptDigest);
+});
+
+test('freshness verify uses the exact --pack path including a leading space', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-verify-path-');
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(
+          'source: handbook.md\nowner: support\nreview_by: 2027-03-01\n\nPolicy text.'
+        ),
+        meta: { scope: 'docs', path: 'handbook.md' },
+      },
+    ],
+  });
+  const pack = ' knowledge.v5';
+  writeFileSync(path.join(cwd, pack), Buffer.from(image.bytes));
+  writeFileSync(path.join(cwd, 'knowledge.v5'), 'unrelated file');
+  const audit = runCli(
+    [
+      'freshness',
+      pack,
+      '--as-of',
+      '2026-12-20',
+      '--out',
+      'receipt.json',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+  const verify = runCli(
+    ['freshness', 'verify', 'receipt.json', '--pack', pack, '--json'],
+    cwd
+  );
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.equal(JSON.parse(verify.stdout).replayedImage, true);
+});
+
 test('freshness rejects the same malformed price list before and after packing', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-rows-');
   const bytes = Buffer.from(

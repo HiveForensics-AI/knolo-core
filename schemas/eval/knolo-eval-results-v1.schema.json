@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/eval/knolo-eval-results-v1.schema.json",
+  "title": "Knolo evaluation results",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "questionSetSha256", "results"],
+  "properties": {
+    "version": { "const": "knolo-eval-results-v1" },
+    "questionSetSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "system": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "model": { "type": ["string", "null"] },
+        "pack": { "type": ["object", "null"] }
+      }
+    },
+    "startedAt": { "type": "string" },
+    "finishedAt": { "type": "string" },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "answer", "abstained"],
+        "properties": {
+          "id": { "type": "string" },
+          "question": { "type": "string" },
+          "answer": { "type": "string" },
+          "abstained": { "type": "boolean" },
+          "ungraded": { "type": "boolean" },
+          "citations": { "type": "array", "items": { "type": "string" } },
+          "receiptIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

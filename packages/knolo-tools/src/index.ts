@@ -8,6 +8,14 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
+import {
+  appendReceiptJournalEntry,
+  archiveOldestReceipt,
+  findReceiptBytes,
+  journalExists,
+  migrateJournalFromReceipts,
+  withAuditJournalLock,
+} from './receipt_journal.js';
 import * as path from 'node:path';
 import {
   canonicalCbor,
@@ -215,6 +223,7 @@ export type KnoloVerification = {
   imageId: string;
   byteSha256: string;
   stateRoot: string;
+  policyRoot?: string;
   commitDigest: string;
   valid: true;
   builtAt?: string;
@@ -640,6 +649,7 @@ export class KnoloOpenClawService {
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
         stateRoot: checked.image.stateRoot,
+        policyRoot: checked.image.commit.policyRoot,
         commitDigest: checked.image.commitDigest,
         valid: true,
         ...(fresh ? { builtAt: fresh.builtAt, stale: fresh.stale } : {}),
@@ -682,15 +692,19 @@ export class KnoloOpenClawService {
     if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
-    const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
+      const found = await findReceiptBytes(this.#config.auditDir, receiptId);
+      if (!found) {
+        throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+      }
       receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
+        found.bytes.toString('utf8').replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
-    } catch {
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
     if (
@@ -1148,25 +1162,41 @@ export class KnoloOpenClawService {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, {
-        mode: 0o600,
+      await withAuditJournalLock(this.#config.auditDir, async () => {
+        if (!(await journalExists(this.#config.auditDir))) {
+          await migrateJournalFromReceipts(this.#config.auditDir);
+        }
+        await makeAuditSpace(
+          this.#config.auditDir,
+          this.#config.maxAuditRecords,
+          this.#config.maxAuditBytes,
+          new TextEncoder().encode(serialized).byteLength,
+          assertCurrent
+        );
+        const target = path.join(this.#config.auditDir, `${receiptId}.json`);
+        temporary = path.join(
+          this.#config.auditDir,
+          `.${receiptId}.${randomUUID()}.tmp`
+        );
+        assertCurrent?.();
+        await writeFile(temporary, serialized, {
+          mode: 0o600,
+        });
+        assertCurrent?.();
+        await rename(temporary, target);
+        temporary = undefined;
+        try {
+          await appendReceiptJournalEntry(
+            this.#config.auditDir,
+            receiptId,
+            new TextEncoder().encode(serialized),
+            createdAt
+          );
+        } catch (error) {
+          await unlink(target).catch(() => {});
+          throw error;
+        }
       });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
@@ -1210,23 +1240,39 @@ export class KnoloOpenClawService {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, { mode: 0o600 });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
+      await withAuditJournalLock(this.#config.auditDir, async () => {
+        if (!(await journalExists(this.#config.auditDir))) {
+          await migrateJournalFromReceipts(this.#config.auditDir);
+        }
+        await makeAuditSpace(
+          this.#config.auditDir,
+          this.#config.maxAuditRecords,
+          this.#config.maxAuditBytes,
+          new TextEncoder().encode(serialized).byteLength,
+          assertCurrent
+        );
+        const target = path.join(this.#config.auditDir, `${receiptId}.json`);
+        temporary = path.join(
+          this.#config.auditDir,
+          `.${receiptId}.${randomUUID()}.tmp`
+        );
+        assertCurrent?.();
+        await writeFile(temporary, serialized, { mode: 0o600 });
+        assertCurrent?.();
+        await rename(temporary, target);
+        temporary = undefined;
+        try {
+          await appendReceiptJournalEntry(
+            this.#config.auditDir,
+            receiptId,
+            new TextEncoder().encode(serialized),
+            createdAt
+          );
+        } catch (error) {
+          await unlink(target).catch(() => {});
+          throw error;
+        }
+      });
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
@@ -1581,7 +1627,7 @@ async function makeAuditSpace(
     const oldest = receipts.shift();
     if (!oldest) break;
     assertCurrent?.();
-    await unlink(path.join(auditDir, oldest.name));
+    await archiveOldestReceipt(auditDir, oldest.name);
     totalBytes -= oldest.size;
   }
   if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
@@ -2083,3 +2129,18 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
+export {
+  KNOLO_RECEIPT_JOURNAL_VERSION,
+  KNOLO_RECEIPT_JOURNAL_CHECKPOINT_VERSION,
+  appendReceiptJournalEntry,
+  checkpointReceiptJournal,
+  migrateReceiptJournal,
+  pruneArchivedReceipts,
+  verifyReceiptJournal,
+  withAuditJournalLock,
+} from './receipt_journal.js';
+export type {
+  ReceiptJournalCheckpoint,
+  ReceiptJournalEntry,
+  ReceiptJournalVerifyReport,
+} from './receipt_journal.js';

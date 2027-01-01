@@ -162,6 +162,79 @@ function markdownRanges(lines) {
   ]);
 }
 
+test('Markdown keeps YAML comments with their skill metadata', () => {
+  const lines = [
+    '---',
+    'name: search-and-cite',
+    '# Shared with the CLI',
+    'description: |',
+    '  Search the mounted index.',
+    '---',
+    '# Usage',
+    'Cite the result.',
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    assert.deepEqual(sliceText(lines.join(eol), true), [
+      { startLine: 1, endLine: 6, text: lines.slice(0, 6).join('\n') },
+      { startLine: 7, endLine: 8, text: lines.slice(6).join('\n') },
+    ]);
+  }
+});
+
+test('A fence inside a YAML block scalar cannot hide body headings', () => {
+  const lines = [
+    '---',
+    'description: |',
+    '  ~~~',
+    '---',
+    '# Usage',
+    '~~~sh',
+    '# Step',
+    '~~~',
+    '## Next',
+  ];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 4],
+    [5, 8],
+    [9, 9],
+  ]);
+});
+
+test('A horizontal rule or an unfinished header cannot hide headings', () => {
+  for (const lines of [
+    ['---', '# Heading', 'Body', '---'],
+    ['---', '# Heading', '---'],
+    ['---', 'name: example', '# Heading'],
+    ['---', 'name: example', '# Heading', 'Prose', '---'],
+    ['Intro', '---', 'name: example', '# Heading', '---'],
+  ]) {
+    const heading = lines.indexOf('# Heading');
+    assert.deepEqual(markdownRanges(lines), [
+      [1, heading],
+      [heading + 1, lines.length],
+    ]);
+  }
+});
+
+test('Metadata respects the line window and plain text stays literal', () => {
+  const lines = [
+    '\uFEFF---',
+    ...Array(79).fill('# comment'),
+    'name: example',
+    '---',
+    '# Usage',
+  ];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+    [83, 83],
+  ]);
+  const text = '---\nname: example\n# comment\n---\n# Usage';
+  assert.deepEqual(sliceText(text, false), [
+    { startLine: 1, endLine: 5, text },
+  ]);
+});
+
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
     const fence = marker.repeat(4);

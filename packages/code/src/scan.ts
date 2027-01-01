@@ -423,10 +423,88 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
+// A line at column zero may still be a docstring example or an argument
+// inside a call. Ignore brackets inside comments and strings.
+function trackPythonLine(
+  line: string,
+  state: { quote: string; depth: number }
+): void {
+  let { quote } = state;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') {
+        if (i + 1 === line.length) {
+          state.quote = quote;
+          return;
+        }
+        i += 1;
+      } else if (line.startsWith(quote, i)) {
+        i += quote.length - 1;
+        quote = '';
+      }
+    } else if (ch === '#') {
+      break;
+    } else if (ch === '"' || ch === "'") {
+      quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      i += quote.length - 1;
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      state.depth += 1;
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      state.depth = Math.max(0, state.depth - 1);
+    }
+  }
+  state.quote = quote.length === 3 ? quote : '';
+}
+
+// Only accept literal module-level lists and tuples of quoted identifiers.
+// Keep the source for expansion, but omit comments from the outline.
+function pythonExports(
+  filePath: string,
+  lines: string[],
+  index: number
+): CodeChunk | undefined {
+  const match = /^__all__[ \t]*=[ \t]*(\[|\()/u.exec(lines[index] ?? '');
+  if (!match) return;
+  const open = match[1];
+  const close = open === '[' ? ']' : ')';
+  const parts: string[] = [];
+  for (let i = index; i < lines.length; i += 1) {
+    const line = (lines[i] ?? '').slice(i === index ? match[0].length : 0);
+    const part = line.split('#', 1)[0]?.trim() ?? '';
+    const done = part.endsWith(close);
+    const value = done ? part.slice(0, -1) : part;
+    if (/[^ \t\w,'"]/u.test(value)) return;
+    parts.push(value);
+    if (!done) continue;
+    const names = parts
+      .join(' ')
+      .split(',')
+      .map((name) => name.trim());
+    if (open === '(' && names.length === 1) return;
+    if (names.at(-1) === '') names.pop();
+    const literal = /^(['"])[A-Za-z_]\w*\1$/u;
+    if (!names.length || !names.every((name) => literal.test(name))) return;
+    const comma = open === '(' && names.length === 1 ? ',' : '';
+    return {
+      id: chunkId(filePath, index + 1, i + 1, 'export', 'exports'),
+      path: filePath,
+      start: index + 1,
+      end: i + 1,
+      kind: 'export',
+      name: 'exports',
+      text: lines.slice(index, i + 1).join('\n').trim(),
+      signature: `__all__ = ${open}${names.join(', ')}${comma}${close}`,
+    };
+  }
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
+  const hasExports = text.includes('__all__');
+  const state = { quote: '', depth: 0 };
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
@@ -440,6 +518,17 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       indent <= (classIndents[classIndents.length - 1] ?? -1)
     ) {
       classIndents.pop();
+    }
+    if (hasExports) {
+      if (!state.quote && state.depth === 0 && line.startsWith('__all__')) {
+        const exports = pythonExports(filePath, lines, index);
+        if (exports) {
+          chunks.push(exports);
+          index = exports.end;
+          continue;
+        }
+      }
+      trackPythonLine(line, state);
     }
     const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
     const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);

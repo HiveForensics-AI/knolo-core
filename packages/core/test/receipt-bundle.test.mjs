@@ -14,6 +14,7 @@ import {
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
+  redactKnoloReceiptBundleV1,
   verifyKnoloReceiptBundleV1,
 } from '../dist/index.js';
 
@@ -293,6 +294,82 @@ test('a caller-redacted query bundle still replays the result', () => {
   const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
   assert.equal(report.redactedCaller, true);
   assert.equal(report.decision, 'allow');
+});
+
+test('redact verified query and evidence bundles without changing the source', () => {
+  const image = imageWith('billing note');
+  for (const bundle of [queryBundle(image), evidenceBundle(image)]) {
+    const original = structuredClone(bundle);
+    const copy = redactKnoloReceiptBundleV1(bundle, image.bytes);
+    assert.deepEqual(copy, redact(original));
+    assert.deepEqual(bundle, original);
+    const report = verifyKnoloReceiptBundleV1(
+      JSON.parse(JSON.stringify(copy)),
+      image.bytes
+    );
+    assert.equal(report.redactedCaller, true);
+    assert.equal(report.receiptId, original.receipt.receiptId);
+    assert.throws(
+      () => redactKnoloReceiptBundleV1(copy, image.bytes),
+      /already redacted/
+    );
+    copy.policy.rules[0].principal = 'changed';
+    copy.pack.stateRoot = 'changed';
+    assert.deepEqual(bundle, original);
+  }
+});
+
+test('redaction checks the original record, image and query replay before removing the digest', () => {
+  const image = imageWith('billing note');
+  const other = imageWith('shipping note');
+  for (const bundle of [queryBundle(image), evidenceBundle(image)]) {
+    assert.throws(
+      () => redactKnoloReceiptBundleV1(bundle, other.bytes),
+      /byte digest mismatch/
+    );
+    bundle.receipt.caller.agentId = 'changed';
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(bundle, image.bytes),
+      /record digest mismatch/
+    );
+    assert.equal(
+      verifyKnoloReceiptBundleV1(redact(bundle), image.bytes).ok,
+      true
+    );
+    assert.throws(
+      () => redactKnoloReceiptBundleV1(bundle, image.bytes),
+      /record digest mismatch/
+    );
+  }
+  const query = queryBundle(image);
+  query.receipt.queryResult.plan = {
+    ...query.receipt.queryResult.plan,
+    search: 'shipping',
+  };
+  query.receipt = withDigest(query.receipt);
+  assert.throws(
+    () => redactKnoloReceiptBundleV1(query, image.bytes),
+    /query result mismatch/
+  );
+});
+
+test('redaction returns the verified snapshot even when the source changes on a second read', () => {
+  const image = imageWith('billing note');
+  const bundle = evidenceBundle(image);
+  let reads = 0;
+  const source = {
+    ...bundle,
+    get receipt() {
+      reads += 1;
+      return reads === 1
+        ? bundle.receipt
+        : { ...bundle.receipt, outcome: { ok: false } };
+    },
+  };
+  const copy = redactKnoloReceiptBundleV1(source, image.bytes);
+  assert.equal(reads, 1);
+  bundle.receipt.outcome.ok = false;
+  assert.equal(copy.receipt.outcome.ok, true);
 });
 
 test('a changed chunk, plan, or stateRoot fails', () => {

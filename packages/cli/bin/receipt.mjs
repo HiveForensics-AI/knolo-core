@@ -20,6 +20,7 @@ const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
+const ANSWER_VERSION_V2 = 'knolo-verified-answer-v2';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
@@ -30,6 +31,14 @@ export async function runReceiptCli(args, options = {}) {
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
+  if (action === 'journal') {
+    const { runReceiptJournalCli } = await import('./receipt-journal.mjs');
+    return runReceiptJournalCli(args.slice(1), options);
+  }
+  if (action === 'report') {
+    const { runReceiptReportCli } = await import('./receipt-report.mjs');
+    return runReceiptReportCli(args.slice(1), options);
+  }
   throw new Error(usage());
 }
 
@@ -38,12 +47,18 @@ function usage() {
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--cortex-answer <file>] [--journal-seq <n>] [--out <file>]
+       knolo receipt cite --verify-answer <verified-answer.json> --answer <file> --pack <image | publisher/slug@version> [--receipt <bundle.json>]
+       knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
+       knolo receipt report --from <export-dir> --pack <image | publisher/slug@version> --out <report.html> [--previous <export-dir>] [--title <text>]
+       knolo receipt report verify --report <report.html> --from <export-dir> --pack <image | publisher/slug@version>
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
-A publisher/slug@version pack is read from knolo.lock.json and the local cache.
+With --answer, cite writes knolo-verified-answer-v2, which also covers the answer digest and receipt ids.
+A publisher/slug@version pack is read from knolo.lock.json, including history, and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
 --redact omits the caller. It does not remove the query text.
@@ -374,6 +389,9 @@ async function verifyBundle(args, options) {
 
 async function citeBundle(args, options) {
   const { positional, flags } = parseFlags(args);
+  if (flags.verifyAnswer) {
+    return verifyAnswerRecord(flags, options);
+  }
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -384,6 +402,171 @@ async function citeBundle(args, options) {
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
+  const loaded = await loadAndVerifyBundle(bundlePath, flags.pack, {
+    cwd,
+    homeDir,
+    core,
+  });
+  if (!flags.answer && !flags.answerText) {
+    const reference = loaded.bundle?.pack?.reference;
+    const answer = {
+      version: ANSWER_VERSION,
+      bundleSha256: `sha256-${digest(loaded.raw)}`,
+      pack: {
+        byteSha256: loaded.bundle.pack.byteSha256,
+        stateRoot: loaded.bundle.pack.stateRoot,
+        ...(typeof reference === 'string' && reference.length > 0
+          ? { reference }
+          : {}),
+      },
+    };
+    const serialized = `${JSON.stringify(answer, null, 2)}\n`;
+    if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
+    (options.print ?? console.log)(serialized.trimEnd());
+    return answer;
+  }
+  const extra = [];
+  for (const extraPath of flags.receipts) {
+    extra.push(
+      await loadAndVerifyBundle(extraPath, flags.pack, { cwd, homeDir, core })
+    );
+  }
+  const bundles = [loaded, ...extra];
+  const answerText = await readAnswerText(flags, cwd);
+  const answer = {
+    version: ANSWER_VERSION_V2,
+    bundleSha256: `sha256-${digest(loaded.raw)}`,
+    pack: packPointer(loaded.bundle),
+    bundles: bundles.map((item) => ({
+      bundleSha256: `sha256-${digest(item.raw)}`,
+      pack: packPointer(item.bundle),
+    })),
+    answerSha256: `sha256-${digest(Buffer.from(normalizeAnswerText(answerText), 'utf8'))}`,
+    receipts: bundles.map((item) => receiptPointer(item.bundle)),
+  };
+  if (flags.cortexAnswer) {
+    answer.answerRoot = await cortexAnswerRootFromFile(
+      path.resolve(cwd, flags.cortexAnswer),
+      answerText
+    );
+  }
+  if (flags.journalSeq !== undefined) {
+    const seq = Number(flags.journalSeq);
+    if (!Number.isInteger(seq) || seq < 0) {
+      throw new Error('--journal-seq must be a non-negative integer.');
+    }
+    answer.journalSeq = seq;
+  }
+  const serialized = `${JSON.stringify(answer, null, 2)}\n`;
+  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
+  (options.print ?? console.log)(serialized.trimEnd());
+  return answer;
+}
+
+async function verifyAnswerRecord(flags, options) {
+  if (!flags.pack) throw new Error(usage());
+  if (/^https?:\/\//i.test(flags.pack)) {
+    throw new Error('Receipt cite does not contact a registry.');
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const record = await readJson(
+    path.resolve(cwd, flags.verifyAnswer),
+    'Verified answer'
+  );
+  if (record?.version === ANSWER_VERSION) {
+    if (!flags.receipts[0] && !flags.bundle) {
+      throw new Error(
+        'v1 verify needs the original bundle via --receipt. Nothing was written.'
+      );
+    }
+    const bundlePath = flags.receipts[0] ?? flags.bundle;
+    const loaded = await loadAndVerifyBundle(bundlePath, flags.pack, {
+      cwd,
+      homeDir,
+      core,
+    });
+    if (record.bundleSha256 !== `sha256-${digest(loaded.raw)}`) {
+      throw new Error('Verified answer bundle digest does not match.');
+    }
+    (options.print ?? console.log)(
+      JSON.stringify({ ok: true, version: ANSWER_VERSION })
+    );
+    return { ok: true, version: ANSWER_VERSION };
+  }
+  if (record?.version !== ANSWER_VERSION_V2) {
+    throw new Error('Verified answer version is unsupported.');
+  }
+  if (!flags.answer && !flags.answerText) {
+    throw new Error('v2 verify requires --answer or --answer-text.');
+  }
+  const bundlePaths = flags.receipts.length
+    ? flags.receipts
+    : flags.bundle
+      ? [flags.bundle]
+      : [];
+  if (!bundlePaths.length) {
+    throw new Error('v2 verify needs --receipt for each referenced bundle.');
+  }
+  const loaded = [];
+  for (const bundlePath of bundlePaths) {
+    loaded.push(
+      await loadAndVerifyBundle(bundlePath, flags.pack, { cwd, homeDir, core })
+    );
+  }
+  const answerText = await readAnswerText(flags, cwd);
+  const expectedAnswer = `sha256-${digest(Buffer.from(normalizeAnswerText(answerText), 'utf8'))}`;
+  if (record.answerSha256 !== expectedAnswer) {
+    throw new Error('Answer digest does not match.');
+  }
+  if (
+    !Array.isArray(record.receipts) ||
+    record.receipts.length !== loaded.length
+  ) {
+    throw new Error(
+      'Verified answer receipt list does not match the supplied bundles.'
+    );
+  }
+  for (const [index, item] of loaded.entries()) {
+    const pointer = receiptPointer(item.bundle);
+    const recorded = record.receipts[index];
+    if (
+      recorded?.receiptId !== pointer.receiptId ||
+      recorded?.receiptSha256 !== pointer.receiptSha256
+    ) {
+      throw new Error('Verified answer receipt digest does not match.');
+    }
+    const bundleSha = `sha256-${digest(item.raw)}`;
+    if (index === 0 && record.bundleSha256 !== bundleSha) {
+      throw new Error('Verified answer bundle digest does not match.');
+    }
+    if (
+      Array.isArray(record.bundles) &&
+      record.bundles[index]?.bundleSha256 !== bundleSha
+    ) {
+      throw new Error('Verified answer bundle digest does not match.');
+    }
+  }
+  if (record.answerRoot) {
+    if (!flags.cortexAnswer) {
+      throw new Error('This v2 record has answerRoot. Pass --cortex-answer.');
+    }
+    const root = await cortexAnswerRootFromFile(
+      path.resolve(cwd, flags.cortexAnswer),
+      answerText
+    );
+    if (root !== record.answerRoot) {
+      throw new Error('answerRoot does not match cortexAnswerRoot.');
+    }
+  }
+  (options.print ?? console.log)(
+    JSON.stringify({ ok: true, version: ANSWER_VERSION_V2 })
+  );
+  return { ok: true, version: ANSWER_VERSION_V2 };
+}
+
+async function loadAndVerifyBundle(bundlePath, pack, { cwd, homeDir, core }) {
   const absolute = path.resolve(cwd, bundlePath);
   let raw;
   try {
@@ -396,13 +579,11 @@ async function citeBundle(args, options) {
   }
   let bundle;
   try {
-    // Windows editors often save JSON with a UTF-8 byte order mark.
-    // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
     bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
-  const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
+  const bytes = await readBundleImage(bundle, pack, 'cite', {
     cwd,
     homeDir,
     core,
@@ -412,22 +593,56 @@ async function citeBundle(args, options) {
   } catch (error) {
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
+  return { raw, bundle };
+}
+
+function packPointer(bundle) {
   const reference = bundle?.pack?.reference;
-  const answer = {
-    version: ANSWER_VERSION,
-    bundleSha256: `sha256-${digest(raw)}`,
-    pack: {
-      byteSha256: bundle.pack.byteSha256,
-      stateRoot: bundle.pack.stateRoot,
-      ...(typeof reference === 'string' && reference.length > 0
-        ? { reference }
-        : {}),
-    },
+  return {
+    byteSha256: bundle.pack.byteSha256,
+    stateRoot: bundle.pack.stateRoot,
+    ...(typeof reference === 'string' && reference.length > 0
+      ? { reference }
+      : {}),
   };
-  const serialized = `${JSON.stringify(answer, null, 2)}\n`;
-  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
-  (options.print ?? console.log)(serialized.trimEnd());
-  return answer;
+}
+
+function receiptPointer(bundle) {
+  const receipt = bundle?.receipt;
+  const receiptId = receipt?.receiptId;
+  if (typeof receiptId !== 'string' || !receiptId) {
+    throw new Error('Receipt bundle has no receiptId. Nothing was written.');
+  }
+  const receiptSha256 =
+    typeof receipt.recordDigest === 'string' && receipt.recordDigest
+      ? receipt.recordDigest.replace(/^sha256-/, '')
+      : digest(Buffer.from(JSON.stringify(receipt), 'utf8'));
+  return { receiptId, receiptSha256 };
+}
+
+function normalizeAnswerText(text) {
+  return String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+async function readAnswerText(flags, cwd) {
+  if (typeof flags.answerText === 'string') return flags.answerText;
+  const bytes = await readFile(path.resolve(cwd, flags.answer));
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+async function cortexAnswerRootFromFile(filePath, answerText) {
+  const cortex = await import('@knolo/core/cortex');
+  if (typeof cortex.cortexAnswerRoot !== 'function') {
+    throw new Error('Could not load cortexAnswerRoot.');
+  }
+  const answer = await readJson(filePath, 'Cortex answer');
+  if (
+    typeof answer?.text === 'string' &&
+    normalizeAnswerText(answer.text) !== normalizeAnswerText(answerText)
+  ) {
+    throw new Error('Cortex answer text does not match --answer.');
+  }
+  return cortex.cortexAnswerRoot(answer);
 }
 
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
@@ -489,9 +704,21 @@ async function resolvePack(spec, cwd, homeDir, action) {
     );
   }
   if (String(entry.version) !== version) {
-    throw new Error(
-      `Lockfile pins ${name} at ${entry.version}. Receipt ${action} does not contact a registry.`
-    );
+    const history = Array.isArray(entry.history) ? entry.history : [];
+    const past = [...history]
+      .reverse()
+      .find((item) => item && String(item.version) === version);
+    if (!past?.sha256 || !HEX_64.test(past.sha256)) {
+      throw new Error(
+        `Lockfile pins ${name} at ${entry.version}. Receipt ${action} does not contact a registry.`
+      );
+    }
+    return {
+      filePath: cachePath(homeDir, past.sha256),
+      reference,
+      sha256: past.sha256,
+      stateRoot: typeof past.stateRoot === 'string' ? past.stateRoot : null,
+    };
   }
   return {
     filePath: cachePath(homeDir, entry.sha256),
@@ -615,7 +842,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +867,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -711,7 +942,7 @@ function overwriteError(filePath) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = { redact: false, all: false, receipts: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
@@ -730,7 +961,14 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      arg === '--answer' ||
+      arg === '--answer-text' ||
+      arg === '--receipt' ||
+      arg === '--verify-answer' ||
+      arg === '--cortex-answer' ||
+      arg === '--journal-seq' ||
+      arg === '--bundle'
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
@@ -739,6 +977,11 @@ function parseFlags(args) {
       if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
+      else if (arg === '--answer-text') flags.answerText = value;
+      else if (arg === '--receipt') flags.receipts.push(value);
+      else if (arg === '--verify-answer') flags.verifyAnswer = value;
+      else if (arg === '--cortex-answer') flags.cortexAnswer = value;
+      else if (arg === '--journal-seq') flags.journalSeq = value;
       else flags[arg.slice(2)] = value;
       continue;
     }

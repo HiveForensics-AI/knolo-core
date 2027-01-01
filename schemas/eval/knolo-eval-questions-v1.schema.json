@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/eval/knolo-eval-questions-v1.schema.json",
+  "title": "Knolo evaluation question set",
+  "description": "Fixed questions with expected answers or abstention. Measurements apply only to the supplied question set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "questions"],
+  "properties": {
+    "version": { "const": "knolo-eval-questions-v1" },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "abstain"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "question": { "type": "string", "minLength": 1 },
+          "expectedAnswer": { "type": "string" },
+          "acceptedAnswers": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "expectedSources": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "abstain": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

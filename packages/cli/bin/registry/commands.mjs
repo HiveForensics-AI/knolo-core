@@ -106,6 +106,30 @@ export async function runHubInfo(
   return { registry, url: String(url), body };
 }
 
+export async function getHubPackManifest(registry, spec, options) {
+  const url = registryApiUrl(registry, [
+    'packs',
+    spec.publisher,
+    spec.slug,
+    spec.version,
+  ]);
+  let body;
+  let yanked = false;
+  try {
+    body = await getHubJson(url, options);
+  } catch (error) {
+    if (!(error instanceof RegistryError)) throw error;
+    if (error.status === 404 || error.code === 'not_found') {
+      throw new Error('pack version not found');
+    }
+    if (error.status !== 410 && error.code !== 'yanked') throw error;
+    body = error.body;
+    yanked = true;
+  }
+  const manifest = packManifestFromBody(body, spec);
+  return { manifest, yanked: yanked || manifest.yanked };
+}
+
 export async function runHubAdd(
   args,
   {
@@ -122,46 +146,10 @@ export async function runHubAdd(
   if (!core)
     throw new Error('Could not load @knolo/core for Hub artifact validation.');
   const registry = resolveRegistryUrl({ value: flags.registry, env });
-  const manifestUrl = registryApiUrl(registry, [
-    'packs',
-    spec.publisher,
-    spec.slug,
-    spec.version,
-  ]);
-
-  let manifest;
-  let yanked = false;
-  let rawBody;
-  const manifestHeaders = await optionalPublishHeaders(registry, {
-    env,
-    homeDir,
+  const { manifest, yanked } = await getHubPackManifest(registry, spec, {
+    fetchImpl,
+    headers: await optionalPublishHeaders(registry, { env, homeDir }),
   });
-  try {
-    rawBody = await getHubJson(manifestUrl, {
-      fetchImpl,
-      headers: manifestHeaders,
-    });
-    manifest = packManifestFromBody(rawBody, spec);
-  } catch (error) {
-    if (
-      error instanceof RegistryError &&
-      (error.status === 404 || error.code === 'not_found')
-    ) {
-      throw new Error('pack version not found');
-    }
-    if (
-      error instanceof RegistryError &&
-      (error.status === 410 || error.code === 'yanked')
-    ) {
-      rawBody = error.body;
-      manifest = packManifestFromBody(error.body, spec);
-      yanked = true;
-    } else {
-      throw error;
-    }
-  }
-
-  if (manifest.yanked) yanked = true;
   if (yanked && !flags.force)
     throw new Error('version yanked; use --force to download yanked bytes');
   if (yanked)
@@ -183,10 +171,7 @@ export async function runHubAdd(
       ]),
       { fetchImpl, headers: authorizationHeaders(credentials.token) }
     );
-    manifest.url = assertSignedDownloadUrl(
-      signed?.url,
-      typeof rawBody?.url === 'string' ? rawBody.url : ''
-    );
+    manifest.url = assertSignedDownloadUrl(signed?.url, manifest.url);
   }
   if (!manifest.url) throw new Error('artifact bytes are not stored yet');
   if (!PACK_SHA256_PATTERN.test(manifest.sha256))
