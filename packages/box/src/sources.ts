@@ -7,7 +7,8 @@ import {
 } from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
-import { isDeniedPath, isInsideRoot } from './deny.js';
+import { isDeniedInitPath, isDeniedPath, isInsideRoot } from './deny.js';
+import { canonicalBoxPath, posixRelativePath } from './paths.js';
 import {
   chatFileTooLarge,
   FILE_BYTE_CAP,
@@ -134,7 +135,7 @@ export async function collectCorpora(
   // those paths and every source label falls back to the scope-root form.
   const resolved: BoxConfig = {
     ...config,
-    grokHome: await realpathOrSelf(config.grokHome),
+    grokHome: canonicalBoxPath(await realpathOrSelf(config.grokHome)),
   };
   const corpora: ScopeCorpus[] = [];
   for (const scope of ['skills', 'files', 'memory', 'transcripts'] as const) {
@@ -206,12 +207,7 @@ async function collectFiles(
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
-        continue;
-      }
-      realRoot = await realpath(root);
+      realRoot = await canonicalScopeRoot(root);
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -365,12 +361,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
-        continue;
-      }
-      realRoot = await realpath(root);
+      realRoot = await canonicalScopeRoot(root);
     } catch {
       skipped.push({ path: root, reason: 'missing-root' });
       continue;
@@ -600,45 +591,87 @@ function wantedFile(
   return FILE_EXTENSIONS.has(path.extname(name).toLowerCase());
 }
 
+async function canonicalScopeRoot(root: string): Promise<string> {
+  const resolved = canonicalBoxPath(root);
+  const info = await lstat(resolved);
+  if (!info.isDirectory() && !info.isSymbolicLink()) {
+    throw new Error('missing-root');
+  }
+  const realRoot = canonicalBoxPath(await realpath(resolved));
+  if (!(await stat(realRoot)).isDirectory()) {
+    throw new Error('missing-root');
+  }
+  if (isDeniedInitPath(realRoot)) {
+    throw new Error('missing-root');
+  }
+  return realRoot;
+}
+
 async function walk(
   root: string,
   visit: (abs: string) => Promise<void>
 ): Promise<void> {
   const seen = new Set<string>();
+  const stack = new Set<string>();
   async function descend(directory: string): Promise<void> {
-    const realDirectory = await realpath(directory);
-    if (
-      !isInsideRoot(root, realDirectory) ||
-      seen.has(realDirectory) ||
-      deniedResolvedPath(root, realDirectory)
-    ) {
+    const realDirectory = canonicalBoxPath(await realpath(directory));
+    if (deniedResolvedPath(root, realDirectory)) {
+      return;
+    }
+    if (!isInsideRoot(root, realDirectory)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Symlink escape: resolved path ${realDirectory} is outside configured root ${root}.`
+      );
+    }
+    if (stack.has(realDirectory)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Symlink cycle: resolved path ${realDirectory} is already being walked under configured root ${root}.`
+      );
+    }
+    if (seen.has(realDirectory)) {
       return;
     }
     seen.add(realDirectory);
-    const entries = await readdir(realDirectory, { withFileTypes: true });
-    for (const entry of entries) {
-      if (isDeniedPath(entry.name)) continue;
-      const abs = path.join(realDirectory, entry.name);
-      if (entry.isSymbolicLink()) {
-        let target: string;
-        try {
-          target = await realpath(abs);
-        } catch {
+    stack.add(realDirectory);
+    try {
+      const entries = await readdir(realDirectory, { withFileTypes: true });
+      for (const entry of entries) {
+        if (isDeniedPath(entry.name)) continue;
+        const abs = path.join(realDirectory, entry.name);
+        if (entry.isSymbolicLink()) {
+          let target: string;
+          try {
+            target = canonicalBoxPath(await realpath(abs));
+          } catch {
+            continue;
+          }
+          if (deniedResolvedPath(root, target)) {
+            continue;
+          }
+          const info = await stat(target);
+          if (!isInsideRoot(root, target)) {
+            if (info.isDirectory()) {
+              throw new BoxError(
+                'BOX_CONFIG',
+                `Symlink escape: resolved path ${target} is outside configured root ${root}.`
+              );
+            }
+            continue;
+          }
+          if (info.isDirectory()) await descend(target);
+          else if (info.isFile()) await visit(target);
           continue;
         }
-        if (!isInsideRoot(root, target) || deniedResolvedPath(root, target)) {
+        if (entry.isDirectory()) {
+          await descend(abs);
           continue;
         }
-        const info = await stat(target);
-        if (info.isDirectory()) await descend(target);
-        else if (info.isFile()) await visit(target);
-        continue;
+        if (entry.isFile()) await visit(abs);
       }
-      if (entry.isDirectory()) {
-        await descend(abs);
-        continue;
-      }
-      if (entry.isFile()) await visit(abs);
+    } finally {
+      stack.delete(realDirectory);
     }
   }
   await descend(root);
@@ -689,9 +722,9 @@ function displayPath(
   scopeRoot: string
 ): string {
   if (isInsideRoot(config.grokHome, abs)) {
-    return path.relative(config.grokHome, abs).split(path.sep).join('/');
+    return posixRelativePath(config.grokHome, abs);
   }
-  const relative = path.relative(scopeRoot, abs).split(path.sep).join('/');
+  const relative = posixRelativePath(scopeRoot, abs);
   return `${path.basename(scopeRoot)}/${relative}`;
 }
 

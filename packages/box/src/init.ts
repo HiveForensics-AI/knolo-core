@@ -10,6 +10,7 @@ import path from 'node:path';
 import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
+import { canonicalBoxPath, storedBoxPath } from './paths.js';
 
 export const WORKFLOW_CANDIDATES = [
   'agent-data/workflows',
@@ -81,7 +82,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const base = defaultBoxConfig(request.env ?? process.env, request.home);
   const scanRoots = [
     ...new Set([
-      ...request.roots.map((root) => path.resolve(root)),
+      ...request.roots.map((root) => storedBoxPath(root)),
       base.grokHome,
     ]),
   ];
@@ -119,7 +120,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const skillRoots = [...workflows.roots, ...managed.roots];
   if (request.hubSkills !== undefined) {
     await mkdir(request.hubSkills, { recursive: true, mode: 0o700 });
-    const real = await realpath(request.hubSkills);
+    const real = storedBoxPath(await realpath(request.hubSkills));
     if (!hubSkillsAllowed(real)) {
       throw new BoxError(
         'BOX_CONFIG',
@@ -141,10 +142,11 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
       transcripts: { roots: transcripts.roots },
     },
   };
-  const stored =
+  const stored = canonicalizeStoredConfig(
     request.merge === true && existing
       ? await mergeConfig(existing, config, request.home, request.configPath)
-      : config;
+      : config
+  );
   await mkdir(path.dirname(request.configPath), {
     recursive: true,
     mode: 0o700,
@@ -280,14 +282,16 @@ async function mergeConfig(
   const scopes: Record<string, unknown> = { ...priorScopes };
   // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
   // are already absolute and keep their original meaning.
-  const configDir = path.dirname(path.resolve(configPath));
+  const configDir = path.dirname(canonicalBoxPath(configPath));
   const rawGrokHome = ownField(existing, 'grokHome');
-  const grokHome = path.resolve(
-    configDir,
-    expandPath(
-      typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
-      home,
-      fresh.grokHome
+  const grokHome = storedBoxPath(
+    path.resolve(
+      configDir,
+      expandPath(
+        typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
+        home,
+        fresh.grokHome
+      )
     )
   );
   for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
@@ -338,13 +342,49 @@ function implicitScopeRoots(
 ): string[] {
   if (name === 'skills') {
     return [
-      path.join(grokHome, 'skills'),
-      path.join(grokHome, 'bundled', 'skills'),
+      storedBoxPath(path.join(grokHome, 'skills')),
+      storedBoxPath(path.join(grokHome, 'bundled', 'skills')),
     ];
   }
-  if (name === 'memory') return [path.join(grokHome, 'memory-v2')];
-  if (name === 'transcripts') return [path.join(grokHome, 'sessions')];
+  if (name === 'memory')
+    return [storedBoxPath(path.join(grokHome, 'memory-v2'))];
+  if (name === 'transcripts')
+    return [storedBoxPath(path.join(grokHome, 'sessions'))];
   return [];
+}
+
+function canonicalizeStoredConfig<
+  T extends Record<string, unknown> | BoxConfig,
+>(config: T): T {
+  const next = { ...config } as Record<string, unknown>;
+  if (typeof next.output === 'string' && path.isAbsolute(next.output)) {
+    next.output = storedBoxPath(next.output);
+  }
+  if (typeof next.grokHome === 'string' && path.isAbsolute(next.grokHome)) {
+    next.grokHome = storedBoxPath(next.grokHome);
+  }
+  const scopes = next.scopes;
+  if (scopes && typeof scopes === 'object' && !Array.isArray(scopes)) {
+    const rewritten: Record<string, unknown> = {
+      ...(scopes as Record<string, unknown>),
+    };
+    for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
+      const entry = rewritten[name];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const roots = (entry as { roots?: unknown }).roots;
+      if (!Array.isArray(roots)) continue;
+      rewritten[name] = {
+        ...(entry as Record<string, unknown>),
+        roots: roots.map((root) =>
+          typeof root === 'string' && path.isAbsolute(root)
+            ? storedBoxPath(root)
+            : root
+        ),
+      };
+    }
+    next.scopes = rewritten;
+  }
+  return next as T;
 }
 
 async function unionRoots(
@@ -360,7 +400,7 @@ async function unionRoots(
     const key = await rootKey(root, home, grokHome, configDir);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(root);
+    out.push(path.isAbsolute(root) ? storedBoxPath(root) : root);
   }
   return out;
 }
@@ -371,9 +411,11 @@ async function rootKey(
   grokHome: string,
   configDir: string
 ): Promise<string> {
-  const resolved = path.resolve(configDir, expandPath(root, home, grokHome));
+  const resolved = storedBoxPath(
+    path.resolve(configDir, expandPath(root, home, grokHome))
+  );
   try {
-    return await realpath(resolved);
+    return storedBoxPath(await realpath(resolved));
   } catch {
     return resolved;
   }
