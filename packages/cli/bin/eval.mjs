@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { collectEvidence, verifyEvalSide } from './eval-evidence.mjs';
 
 const QUESTIONS_VERSION = 'knolo-eval-questions-v1';
 const RESULTS_VERSION = 'knolo-eval-results-v1';
@@ -11,11 +13,12 @@ const COMPARISON_VERSION = 'knolo-eval-comparison-v1';
 const DATA_ID = 'knolo-eval-comparison-data';
 
 export function evalUsage() {
-  return `Usage: knolo eval run --questions <file> --pack <image.v5> --out <file> [--policy <policy.json>] [--label <text>]
-       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>]
+  return `Usage: knolo eval run --questions <file> --pack <image.v5> --out <file> [--policy <policy.json>] [--label <text>] [--with-evidence]
+       knolo eval compare --questions <file> --before <results.json> --after <results.json> --out <dir> [--judgments <file>] [--verify-before <image.v5>] [--verify-after <image.v5>]
 
 Runs a fixed knolo-eval-questions-v1 set against a local pack, or compares two result files.
 Baseline results can be imported from a matching JSON file. Default runs stay local and do not call a model.
+Use --with-evidence to include redacted receipts and answer bindings. Compare with --verify-before or --verify-after to check a side against a trusted local image.
 Scoring is deterministic: correct, wrong, correct abstention, missed answer, unsupported answer, missing, or ungraded.
 A mismatched question set fails. Missing results are missing, not correct.
 HTML output is self-contained and escaped. Measurements apply only to the supplied question set.`;
@@ -35,9 +38,19 @@ async function runEval(args, options) {
     'out',
     'policy',
     'label',
+    'with-evidence',
   ]);
   if (!flags.questions || !flags.pack || !flags.out)
     throw new Error(evalUsage());
+  const work = await mkdtemp(path.join(tmpdir(), 'knolo-eval-'));
+  try {
+    return await runOnPack(flags, options, work);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+async function runOnPack(flags, options, work) {
   const cwd = options.cwd ?? process.cwd();
   const core = requiredCore(options.core);
   const questionsPath = path.resolve(cwd, flags.questions);
@@ -49,17 +62,24 @@ async function runEval(args, options) {
     );
   }
   const questions = await readQuestions(questionsPath);
+  if (flags['with-evidence']) {
+    const ids = questions.questions.map((q) => q?.id);
+    if (
+      !ids.length ||
+      ids.some((id) => typeof id !== 'string' || !id.trim()) ||
+      new Set(ids).size !== ids.length
+    ) {
+      throw new Error('Evidence requires nonempty, unique question IDs.');
+    }
+  }
   const bytes = await readFile(packPath);
   const image = core.mountKnowledgeImageV5(bytes);
   const byteSha256 = sha256(bytes);
   const policyPath = flags.policy
     ? path.resolve(cwd, flags.policy)
-    : await writeTempPolicy();
+    : await writeTempPolicy(work);
   const tools = await loadTools();
-  const auditDir = path.join(
-    tmpdir(),
-    `knolo-eval-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  );
+  const auditDir = path.join(work, 'audit');
   await mkdir(auditDir, { recursive: true });
   const service = await tools.KnoloOpenClawService.create({
     auditDir,
@@ -94,14 +114,23 @@ async function runEval(args, options) {
       ),
     ];
     const abstained = hits.length === 0;
-    results.push({
+    const row = {
       id: question.id,
       question: question.question,
       answer: abstained ? '' : hits.map((hit) => hit.excerpt).join('\n'),
       abstained,
       citations,
       receiptIds: (search.receipts ?? []).map((item) => item.receiptId),
-    });
+    };
+    if (flags['with-evidence']) {
+      row.evidence = await collectEvidence(row, {
+        auditDir,
+        policyPath,
+        core,
+        bytes,
+      });
+    }
+    results.push(row);
   }
   const finishedAt = new Date().toISOString();
   const record = {
@@ -138,6 +167,8 @@ async function compareEval(args, options) {
     'after',
     'out',
     'judgments',
+    'verify-before',
+    'verify-after',
   ]);
   if (!flags.questions || !flags.before || !flags.after || !flags.out) {
     throw new Error(evalUsage());
@@ -159,6 +190,27 @@ async function compareEval(args, options) {
     ? JSON.parse(await readFile(path.resolve(cwd, flags.judgments), 'utf8'))
     : {};
   const comparison = buildComparison(questions, before, after, judgments);
+  // Verify before creating either output. The reviewer supplies both paths.
+  for (const [side, record] of [
+    ['before', before],
+    ['after', after],
+  ]) {
+    const image = flags['verify-' + side];
+    const checked = image
+      ? await verifyEvalSide(
+          requiredCore(options.core),
+          path.resolve(cwd, image),
+          questions,
+          record,
+          side
+        )
+      : null;
+    if (checked || record.results.some((row) => row?.evidence)) {
+      for (const row of comparison.questions) {
+        row[side].evidence = checked?.get(row.id) ?? { status: 'unchecked' };
+      }
+    }
+  }
   const outDir = path.resolve(cwd, flags.out);
   await mkdir(outDir, { recursive: true });
   const jsonPath = path.join(outDir, 'comparison.json');
@@ -385,13 +437,22 @@ function normalizeAnswer(value) {
 }
 
 function renderComparisonHtml(comparison) {
+  function evidence(score) {
+    const info = score.evidence;
+    if (!info) return '';
+    return info.status === 'verified'
+      ? '<br>Evidence verified · <code>' +
+          escapeHtml(info.receiptId) +
+          '</code>'
+      : '<br>Evidence unchecked';
+  }
   const rows = comparison.questions
     .map(
       (row) => `<tr>
         <td>${escapeHtml(row.id)}</td>
         <td>${escapeHtml(row.question)}</td>
-        <td>${escapeHtml(row.before.grade)}</td>
-        <td>${escapeHtml(row.after.grade)}</td>
+        <td>${escapeHtml(row.before.grade)}${evidence(row.before)}</td>
+        <td>${escapeHtml(row.after.grade)}${evidence(row.after)}</td>
         <td>${escapeHtml(row.change)}</td>
       </tr>`
     )
@@ -412,13 +473,14 @@ function renderComparisonHtml(comparison) {
   <p>${escapeHtml(comparison.note)}</p>
   <p>Before accuracy: ${escapeHtml(String(comparison.before.accuracy))}. After accuracy: ${escapeHtml(String(comparison.after.accuracy))}.</p>
   <p>Before ungraded: ${escapeHtml(String(comparison.before.ungraded))}. After ungraded: ${escapeHtml(String(comparison.after.ungraded))}.</p>
+  ${comparison.questions.some((q) => q.before.evidence || q.after.evidence) ? '<p>Evidence checks reproduce retrieved text and citations. A verified answer can still be wrong.</p>' : ''}
   <table>
     <thead><tr><th>Id</th><th>Question</th><th>Before</th><th>After</th><th>Change</th></tr></thead>
     <tbody>
       ${rows}
     </tbody>
   </table>
-  <script type="application/json" id="${DATA_ID}">${escapeHtml(JSON.stringify(comparison))}</script>
+  <script type="application/json" id="${DATA_ID}">${JSON.stringify(comparison).replaceAll('<', '\\u003c')}</script>
 </body>
 </html>
 `;
@@ -431,8 +493,18 @@ function parseFlags(args, names) {
     if (!arg.startsWith('--')) throw new Error(evalUsage());
     const name = arg.slice(2);
     if (!names.includes(name)) throw new Error(`Unknown option ${arg}.`);
+    if (name.startsWith('verify-') && Object.hasOwn(flags, name))
+      throw new Error('Specify ' + arg + ' only once.');
+    if (name === 'with-evidence') {
+      flags[name] = true;
+      continue;
+    }
     const value = args[index + 1];
-    if (value === undefined || value.startsWith('--')) {
+    if (
+      value === undefined ||
+      value.startsWith('--') ||
+      (name.startsWith('verify-') && !value.trim())
+    ) {
       throw new Error(`${arg} requires a value.`);
     }
     flags[name] = value;
@@ -470,9 +542,7 @@ async function loadTools() {
   throw lastError ?? new Error('Could not load @knolo/tools for knolo eval.');
 }
 
-async function writeTempPolicy() {
-  const dir = path.join(tmpdir(), `knolo-eval-policy-${Date.now()}`);
-  await mkdir(dir, { recursive: true });
+async function writeTempPolicy(dir) {
   const policyPath = path.join(dir, 'policy.json');
   await writeFile(
     policyPath,
