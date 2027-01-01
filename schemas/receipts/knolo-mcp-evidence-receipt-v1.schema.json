@@ -22,6 +22,12 @@
     "version": { "const": "knolo-mcp-evidence-receipt-v1" },
     "receiptId": { "type": "string", "pattern": "^er_[a-f0-9]{24}$" },
     "recordDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "digestMode": { "const": "salted-v1" },
+    "callerCommitment": {
+      "type": "string",
+      "pattern": "^sha256-[0-9a-f]{64}$"
+    },
+    "callerSalt": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "createdAt": { "type": "string", "minLength": 1 },
     "imageId": { "type": "string", "minLength": 1 },
     "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },

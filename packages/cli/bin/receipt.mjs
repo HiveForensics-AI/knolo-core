@@ -20,10 +20,13 @@ const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
+const SALTED_DIGEST_MODE = 'salted-v1';
+const LEGACY_REDACTION_MODE = 'legacy-redacted';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
+const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
@@ -34,10 +37,10 @@ export async function runReceiptCli(args, options = {}) {
 }
 
 function usage() {
-  return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+  return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact] [--strict]
+       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact] [--strict]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--strict]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>] [--strict]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -46,7 +49,9 @@ cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
---redact omits the caller. It does not remove the query text.
+--redact omits the caller and its salt while preserving the salted callerCommitment and recordDigest on salted-v1 receipts.
+Legacy receipts without a salted commitment export as legacy-redacted; --strict rejects legacy-redacted bundles.
+--redact does not remove the query text.
 Evidence verify checks the record digest and the image pins. It does not replay the tool.`;
 }
 
@@ -218,6 +223,7 @@ async function exportAllReceipts(flags, options) {
       pack: item.bundle.pack,
       principal: item.bundle.principal,
       redactedCaller: flags.redact,
+      redactionMode: item.bundle.redacted?.mode ?? 'none',
     })),
     skipped,
   };
@@ -272,6 +278,19 @@ async function buildAndValidateBundle(
       'Pack reference must be publisher/slug@version. Nothing was written.'
     );
   }
+  if (
+    receipt.version !== QUERY_VERSION &&
+    receipt.version !== EVIDENCE_VERSION
+  ) {
+    throw new Error('Unsupported receipt version. Nothing was written.');
+  }
+  let exportedReceipt = receipt;
+  let redacted = null;
+  if (flags.redact) {
+    const redactedResult = redactStoredReceipt(receipt, core, flags.strict);
+    exportedReceipt = redactedResult.receipt;
+    redacted = redactedResult.redacted;
+  }
   const bundle = {
     version: BUNDLE_VERSION,
     type: receipt.version,
@@ -282,12 +301,9 @@ async function buildAndValidateBundle(
     },
     principal,
     policy,
-    redacted: flags.redact ? { caller: true } : null,
-    receipt: flags.redact ? redactReceipt(receipt) : receipt,
+    redacted,
+    receipt: exportedReceipt,
   };
-  if (bundle.type !== QUERY_VERSION && bundle.type !== EVIDENCE_VERSION) {
-    throw new Error('Unsupported receipt version. Nothing was written.');
-  }
   if (mount?.path) {
     const resolvedMountPath = path.resolve(cwd, mount.path);
     let cached = imageCache.get(resolvedMountPath);
@@ -302,7 +318,9 @@ async function buildAndValidateBundle(
       );
     }
     try {
-      core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
+      core.verifyKnoloReceiptBundleV1(bundle, cached.bytes, {
+        strict: flags.strict,
+      });
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
@@ -367,7 +385,9 @@ async function verifyBundle(args, options) {
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes, {
+    strict: flags.strict,
+  });
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -408,7 +428,7 @@ async function citeBundle(args, options) {
     core,
   });
   try {
-    core.verifyKnoloReceiptBundleV1(bundle, bytes);
+    core.verifyKnoloReceiptBundleV1(bundle, bytes, { strict: flags.strict });
   } catch (error) {
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -564,11 +584,114 @@ function resolvePrincipal(receipt, flags) {
   throw new Error('Unsupported receipt version. Nothing was written.');
 }
 
-function redactReceipt(receipt) {
+function verifyStoredRecordDigestBeforeRedact(receipt, core) {
+  if (typeof receipt.recordDigest !== 'string' || !receipt.recordDigest) {
+    throw new Error(
+      'Receipt is missing recordDigest before redaction. Nothing was written.'
+    );
+  }
+  if (receipt.version === QUERY_VERSION) {
+    if (typeof core.computeKnoloQueryRecordDigestV1 === 'function') {
+      const expected = core.computeKnoloQueryRecordDigestV1(receipt);
+      if (
+        !STATE_ROOT.test(receipt.recordDigest) ||
+        receipt.recordDigest !== expected
+      ) {
+        throw new Error(
+          'Receipt bundle record digest mismatch. Nothing was written.'
+        );
+      }
+    }
+    return;
+  }
+  if (receipt.version === EVIDENCE_VERSION) {
+    if (typeof core.computeKnoloEvidenceRecordDigestV1 === 'function') {
+      const expected = core.computeKnoloEvidenceRecordDigestV1(receipt);
+      if (
+        !HEX_64.test(receipt.recordDigest) ||
+        receipt.recordDigest !== expected
+      ) {
+        throw new Error(
+          'Receipt bundle record digest mismatch. Nothing was written.'
+        );
+      }
+    }
+  }
+}
+
+function redactStoredReceipt(receipt, core, strict) {
+  const hasSaltedMetadata =
+    Object.hasOwn(receipt, 'digestMode') ||
+    Object.hasOwn(receipt, 'callerCommitment') ||
+    Object.hasOwn(receipt, 'callerSalt');
+  if (hasSaltedMetadata) {
+    if (receipt.digestMode !== SALTED_DIGEST_MODE) {
+      throw new Error(
+        'Receipt digestMode is missing or unsupported. Nothing was written.'
+      );
+    }
+    if (
+      typeof receipt.callerCommitment !== 'string' ||
+      !STATE_ROOT.test(receipt.callerCommitment)
+    ) {
+      throw new Error(
+        'Receipt callerCommitment is missing or invalid. Nothing was written.'
+      );
+    }
+    if (
+      Object.hasOwn(receipt, 'caller') ||
+      Object.hasOwn(receipt, 'callerSalt')
+    ) {
+      if (
+        !receipt.caller ||
+        typeof receipt.caller !== 'object' ||
+        Array.isArray(receipt.caller) ||
+        typeof receipt.caller.agentId !== 'string' ||
+        !receipt.caller.agentId ||
+        typeof receipt.callerSalt !== 'string' ||
+        !HEX_64.test(receipt.callerSalt)
+      ) {
+        throw new Error(
+          'Receipt caller disclosure is invalid before redaction. Nothing was written.'
+        );
+      }
+      if (typeof core.verifyFieldCommitment === 'function') {
+        try {
+          core.verifyFieldCommitment('caller', {
+            commitment: receipt.callerCommitment,
+            disclosure: {
+              salt: receipt.callerSalt,
+              value: receipt.caller,
+            },
+          });
+        } catch (error) {
+          throw new Error(`${messageOf(error)} Nothing was written.`);
+        }
+      }
+    }
+    verifyStoredRecordDigestBeforeRedact(receipt, core);
+    const copy = { ...receipt };
+    delete copy.caller;
+    delete copy.callerSalt;
+    return {
+      redacted: { caller: true, mode: SALTED_DIGEST_MODE },
+      receipt: copy,
+    };
+  }
+
+  if (strict) {
+    throw new Error(
+      'Legacy receipt has no salted caller commitment (rejected in --strict mode). Nothing was written.'
+    );
+  }
+  verifyStoredRecordDigestBeforeRedact(receipt, core);
   const copy = { ...receipt };
   delete copy.caller;
   delete copy.recordDigest;
-  return copy;
+  return {
+    redacted: { caller: true, mode: LEGACY_REDACTION_MODE },
+    receipt: copy,
+  };
 }
 
 function requiredCore(core) {
@@ -615,7 +738,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +763,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -711,7 +838,7 @@ function overwriteError(filePath) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = { redact: false, all: false, strict: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
@@ -720,6 +847,10 @@ function parseFlags(args) {
     }
     if (arg === '--all') {
       flags.all = true;
+      continue;
+    }
+    if (arg === '--strict') {
+      flags.strict = true;
       continue;
     }
     if (

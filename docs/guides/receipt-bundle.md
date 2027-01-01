@@ -73,14 +73,30 @@ the mounted `stateRoot` must match the pin.
 
 ## Redaction
 
-`--redact` omits `caller` and `recordDigest`, and sets `redacted` to
-`{ "caller": true }`. The query text stays. Search terms live in
-`queryResult.plan`, and that plan is part of the proof. If the question
-itself is private, do not share the receipt.
+New query and evidence records commit to the caller with a fresh 32-byte random
+salt (`digestMode: "salted-v1"`, `callerCommitment = digestDomain("receipt-field-caller", canonicalCbor({ salt, value: caller }))`).
+The private audit record stores `caller` and `callerSalt`. `recordDigest` covers
+all public fields plus `callerCommitment`, so its value stays identical after
+removing `caller` and `callerSalt`.
 
-A redacted query bundle still replays `queryResult` and `authorization`. The
-original `recordDigest` covered `caller`, so the redacted copy drops the
-digest instead of inventing a new one.
+`--redact` omits `caller` and `callerSalt`, keeps `callerCommitment` and
+`recordDigest`, and sets `redacted` to `{ "caller": true, "mode": "salted-v1" }`.
+`knolo receipt verify` and `knolo receipt cite` recompute `recordDigest` on the
+redacted bundle (`redactionMode: "salted-v1"`, `recordDigestVerified: true`) and
+reject any change to remaining metadata fields (such as `durationMs` or
+`createdAt`), `callerCommitment`, or `recordDigest`.
+
+Existing stored v1 receipts without a salted commitment are never rewritten at
+export time. Exporting them with `--redact` omits `caller` and `recordDigest`,
+sets `redacted` to `{ "caller": true, "mode": "legacy-redacted" }`, and reports
+`redactionMode: "legacy-redacted"` (`recordDigestVerified: false`). Pass
+`--strict` to `knolo receipt export`, `knolo receipt verify`, or
+`knolo receipt cite` (or `{ strict: true }` to `verifyKnoloReceiptBundleV1`) to
+reject `legacy-redacted` records that lack a verifiable record digest.
+
+The query text always stays. Search terms live in `queryResult.plan`, and that
+plan is part of the proof. If the question itself is private, do not share the
+receipt.
 
 ## Evidence receipts
 

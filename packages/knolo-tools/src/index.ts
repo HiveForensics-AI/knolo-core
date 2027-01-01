@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   mkdir,
   readFile,
@@ -10,14 +10,19 @@ import {
 } from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+  REDACTABLE_FIELD_SALT_BYTES,
   canonicalCbor,
+  commitField,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   knowledgePolicyRootV5,
   mountKnowledgeImageV5,
   queryKnowledgeImageV5,
+  verifyFieldCommitment,
   verifyKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
+  type Digest,
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
@@ -234,6 +239,9 @@ export type KnoloQueryReceiptV1 = {
   version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION;
   receiptId: string;
   recordDigest: string;
+  digestMode?: typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1;
+  callerCommitment?: string;
+  callerSalt?: string;
   createdAt: string;
   imageId: string;
   byteSha256: string;
@@ -302,6 +310,9 @@ export type KnoloEvidenceReceiptV1 = {
   version: typeof KNOLO_MCP_EVIDENCE_RECEIPT_VERSION;
   receiptId: string;
   recordDigest: string;
+  digestMode?: typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1;
+  callerCommitment?: string;
+  callerSalt?: string;
   createdAt: string;
   imageId: string;
   byteSha256: string;
@@ -730,6 +741,36 @@ export class KnoloOpenClawService {
         'The receipt byte digest does not match the mounted image.'
       );
     }
+    const hasSaltedMetadata =
+      receipt.digestMode !== undefined ||
+      receipt.callerCommitment !== undefined ||
+      receipt.callerSalt !== undefined;
+    if (hasSaltedMetadata) {
+      if (
+        receipt.digestMode !== KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1 ||
+        typeof receipt.callerCommitment !== 'string' ||
+        typeof receipt.callerSalt !== 'string'
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt digestMode or caller commitment is invalid.'
+        );
+      }
+      try {
+        verifyFieldCommitment('caller', {
+          commitment: receipt.callerCommitment as Digest,
+          disclosure: {
+            salt: receipt.callerSalt,
+            value: receipt.caller as never,
+          },
+        });
+      } catch (error) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `Knolo receipt caller commitment mismatch: ${safeErrorMessage(error)}`
+        );
+      }
+    }
     const { recordDigest, ...body } = receipt;
     if (recordDigest !== receiptDigest(body)) {
       throw new KnoloPluginError(
@@ -1118,7 +1159,13 @@ export class KnoloOpenClawService {
   private async writeReceipt(
     input: Omit<
       KnoloQueryReceiptV1,
-      'version' | 'receiptId' | 'recordDigest' | 'createdAt'
+      | 'version'
+      | 'receiptId'
+      | 'recordDigest'
+      | 'digestMode'
+      | 'callerCommitment'
+      | 'callerSalt'
+      | 'createdAt'
     >,
     assertCurrent?: () => void
   ): Promise<KnoloQueryReceiptV1> {
@@ -1130,15 +1177,29 @@ export class KnoloOpenClawService {
   private async writeReceiptUnlocked(
     input: Omit<
       KnoloQueryReceiptV1,
-      'version' | 'receiptId' | 'recordDigest' | 'createdAt'
+      | 'version'
+      | 'receiptId'
+      | 'recordDigest'
+      | 'digestMode'
+      | 'callerCommitment'
+      | 'callerSalt'
+      | 'createdAt'
     >,
     assertCurrent?: () => void
   ): Promise<KnoloQueryReceiptV1> {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    const committedCaller = commitField(
+      'caller',
+      input.caller as never,
+      randomBytes(REDACTABLE_FIELD_SALT_BYTES)
+    );
     const body = {
       version: OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
+      digestMode: KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+      callerCommitment: committedCaller.commitment,
+      callerSalt: committedCaller.disclosure!.salt,
       createdAt,
       ...input,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
@@ -1192,9 +1253,17 @@ export class KnoloOpenClawService {
   ): Promise<KnoloEvidenceReceiptV1> {
     const createdAt = new Date().toISOString();
     const receiptId = `er_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    const committedCaller = commitField(
+      'caller',
+      input.caller as never,
+      randomBytes(REDACTABLE_FIELD_SALT_BYTES)
+    );
     const body = {
       version: KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
       receiptId,
+      digestMode: KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+      callerCommitment: committedCaller.commitment,
+      callerSalt: committedCaller.disclosure!.salt,
       createdAt,
       imageId: input.imageId,
       byteSha256: input.byteSha256,
@@ -2005,16 +2074,23 @@ async function readPinnedImage(
 function receiptDigest(
   receipt: Omit<KnoloQueryReceiptV1, 'recordDigest'>
 ): string {
-  return digestDomain(
-    'openclaw-query-receipt',
-    canonicalCbor(receipt as never)
-  );
+  const body = { ...receipt } as Record<string, unknown>;
+  if (body.digestMode === KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1) {
+    delete body.caller;
+    delete body.callerSalt;
+  }
+  return digestDomain('openclaw-query-receipt', canonicalCbor(body as never));
 }
 
 function evidenceReceiptDigest(
   receipt: Omit<KnoloEvidenceReceiptV1, 'recordDigest'>
 ): string {
-  return createHash('sha256').update(stableJson(receipt)).digest('hex');
+  const body = { ...receipt } as Record<string, unknown>;
+  if (body.digestMode === KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1) {
+    delete body.caller;
+    delete body.callerSalt;
+  }
+  return createHash('sha256').update(stableJson(body)).digest('hex');
 }
 
 function stableJson(value: unknown): string {

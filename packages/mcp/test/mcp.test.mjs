@@ -1847,6 +1847,9 @@ test('receipts record hit count, duration, and the startup caller', async () => 
     const legacy = { ...receipt };
     delete legacy.hitCount;
     delete legacy.durationMs;
+    delete legacy.digestMode;
+    delete legacy.callerCommitment;
+    delete legacy.callerSalt;
     delete legacy.recordDigest;
     const recordDigest = digestDomain(
       'openclaw-query-receipt',
@@ -2387,6 +2390,10 @@ function flipDigest(digest) {
 function withoutDigest(receipt) {
   const body = { ...receipt };
   delete body.recordDigest;
+  if (body.digestMode === 'salted-v1') {
+    delete body.caller;
+    delete body.callerSalt;
+  }
   return body;
 }
 

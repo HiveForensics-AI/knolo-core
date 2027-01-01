@@ -4,6 +4,7 @@ import {
   verifyKnoloReceiptBundleV1,
   type KnoloReceiptBundleReportV1,
   type KnoloReceiptBundleV1,
+  type VerifyKnoloReceiptBundleOptionsV1,
 } from '@knolo/core';
 
 /**
@@ -311,11 +312,12 @@ function sameJsonValue(left: unknown, right: unknown, depth = 0): boolean {
 export function citeReceiptBundle(
   bundle: KnoloReceiptBundleV1,
   imageBytes: ArrayBufferLike | Uint8Array,
-  rawBundle: ArrayBufferLike | Uint8Array
+  rawBundle: ArrayBufferLike | Uint8Array,
+  options?: VerifyKnoloReceiptBundleOptionsV1
 ): KnoloReceiptBundleCitation {
   const snapBundle = snapshotBundleObject(bundle);
   const copiedImage = copyBytesOf(imageBytes, 'Image');
-  const report = verifyKnoloReceiptBundleV1(snapBundle, copiedImage);
+  const report = verifyKnoloReceiptBundleV1(snapBundle, copiedImage, options);
   const answer = buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
   return { report, answer };
 }

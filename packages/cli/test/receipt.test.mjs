@@ -680,7 +680,8 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
       assert.deepEqual(reads, [1, 1]);
@@ -1338,6 +1339,319 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
         ),
       /Receipt bundle was not found/
     );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+function saltedQueryReceipt(
+  image,
+  receiptId = 'qr_111111111111111111111111',
+  saltByte = 0x33
+) {
+  const base = queryReceiptWithId(image, receiptId);
+  const committed = core.commitField(
+    'caller',
+    base.caller,
+    new Uint8Array(32).fill(saltByte)
+  );
+  const body = {
+    ...base,
+    digestMode: core.KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+    callerCommitment: committed.commitment,
+    callerSalt: committed.disclosure.salt,
+  };
+  delete body.recordDigest;
+  return {
+    ...body,
+    recordDigest: core.computeKnoloQueryRecordDigestV1(body),
+  };
+}
+
+function saltedEvidenceReceipt(image, saltByte = 0x44) {
+  const base = evidenceReceipt(image);
+  const committed = core.commitField(
+    'caller',
+    base.caller,
+    new Uint8Array(32).fill(saltByte)
+  );
+  const body = {
+    ...base,
+    digestMode: core.KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+    callerCommitment: committed.commitment,
+    callerSalt: committed.disclosure.salt,
+  };
+  delete body.recordDigest;
+  return {
+    ...body,
+    recordDigest: core.computeKnoloEvidenceRecordDigestV1(body),
+  };
+}
+
+test('salted-v1 redacted export preserves recordDigest for qr_ and er_, rejects tampering in verify/cite, and enforces --strict on legacy receipts', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing refund policy note');
+    const qSalted = saltedQueryReceipt(image, 'qr_111111111111111111111111');
+    const qSalted2 = saltedQueryReceipt(
+      image,
+      'qr_222222222222222222222222',
+      0x55
+    );
+    const eSalted = saltedEvidenceReceipt(image);
+    const qLegacy = queryReceiptWithId(image, 'qr_333333333333333333333333');
+
+    const auditDir = path.join(cwd, 'audit');
+    await mkdir(auditDir, { recursive: true });
+    for (const rec of [qSalted, qSalted2, eSalted, qLegacy]) {
+      await writeFile(
+        path.join(auditDir, `${rec.receiptId}.json`),
+        `${JSON.stringify(rec)}\n`
+      );
+    }
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+
+    // 1. Single salted query receipt --redact export keeps recordDigest & callerCommitment, drops caller & callerSalt.
+    await runReceiptCli(
+      [
+        'export',
+        qSalted.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--strict',
+        '--out',
+        'q-redacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const qBundle = JSON.parse(
+      await readFile(path.join(cwd, 'q-redacted.json'), 'utf8')
+    );
+    assert.deepEqual(qBundle.redacted, { caller: true, mode: 'salted-v1' });
+    assert.equal(qBundle.receipt.caller, undefined);
+    assert.equal(qBundle.receipt.callerSalt, undefined);
+    assert.equal(qBundle.receipt.callerCommitment, qSalted.callerCommitment);
+    assert.equal(qBundle.receipt.recordDigest, qSalted.recordDigest);
+
+    const qVerify = await runReceiptCli(
+      ['verify', 'q-redacted.json', '--pack', 'skills.v5', '--strict'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(qVerify.ok, true);
+    assert.equal(qVerify.redactionMode, 'salted-v1');
+    assert.equal(qVerify.recordDigestVerified, true);
+
+    // 2. Single salted evidence receipt --redact export keeps recordDigest & callerCommitment.
+    await runReceiptCli(
+      [
+        'export',
+        eSalted.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--principal',
+        'box:reader',
+        '--redact',
+        '--strict',
+        '--out',
+        'e-redacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const eBundle = JSON.parse(
+      await readFile(path.join(cwd, 'e-redacted.json'), 'utf8')
+    );
+    assert.deepEqual(eBundle.redacted, { caller: true, mode: 'salted-v1' });
+    assert.equal(eBundle.receipt.caller, undefined);
+    assert.equal(eBundle.receipt.callerSalt, undefined);
+    assert.equal(eBundle.receipt.recordDigest, eSalted.recordDigest);
+
+    const eVerify = await runReceiptCli(
+      ['verify', 'e-redacted.json', '--pack', 'skills.v5', '--strict'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(eVerify.ok, true);
+    assert.equal(eVerify.redactionMode, 'salted-v1');
+    assert.equal(eVerify.recordDigestVerified, true);
+
+    // 3. Tampering durationMs on redacted qr_ or createdAt on redacted er_ makes verify and cite exit non-zero.
+    const tamperedQ = structuredClone(qBundle);
+    tamperedQ.receipt.durationMs = (tamperedQ.receipt.durationMs ?? 4) + 10;
+    await writeFile(
+      path.join(cwd, 'q-tampered.json'),
+      `${JSON.stringify(tamperedQ, null, 2)}\n`
+    );
+    const verifyTamperedQ = spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', 'verify', 'q-tampered.json', '--pack', 'skills.v5'],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(verifyTamperedQ.status, 0);
+    assert.match(verifyTamperedQ.stderr, /record digest mismatch/i);
+
+    const citeTamperedQ = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'cite',
+        'q-tampered.json',
+        '--pack',
+        'skills.v5',
+        '--out',
+        'should-not-write.json',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(citeTamperedQ.status, 0);
+    await assert.rejects(access(path.join(cwd, 'should-not-write.json')));
+
+    const tamperedE = structuredClone(eBundle);
+    tamperedE.receipt.createdAt = '2026-12-31T23:59:59.000Z';
+    await writeFile(
+      path.join(cwd, 'e-tampered.json'),
+      `${JSON.stringify(tamperedE, null, 2)}\n`
+    );
+    const verifyTamperedE = spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', 'verify', 'e-tampered.json', '--pack', 'skills.v5'],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(verifyTamperedE.status, 0);
+    assert.match(verifyTamperedE.stderr, /record digest mismatch/i);
+
+    const citeTamperedE = spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', 'cite', 'e-tampered.json', '--pack', 'skills.v5'],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(citeTamperedE.status, 0);
+
+    // 4. Legacy v1 receipt unredacted export stays byte-identical, redacted export marks legacy-redacted, and --strict rejects it.
+    await runReceiptCli(
+      [
+        'export',
+        qLegacy.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--out',
+        'legacy-unredacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const legacyUnredacted = JSON.parse(
+      await readFile(path.join(cwd, 'legacy-unredacted.json'), 'utf8')
+    );
+    assert.equal(legacyUnredacted.redacted, null);
+    assert.deepEqual(legacyUnredacted.receipt, qLegacy);
+
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'export',
+            qLegacy.receiptId,
+            '--audit-dir',
+            'audit',
+            '--policy',
+            'policy.json',
+            '--redact',
+            '--strict',
+            '--out',
+            'legacy-strict.json',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /Legacy receipt has no salted caller commitment/
+    );
+
+    await runReceiptCli(
+      [
+        'export',
+        qLegacy.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'legacy-redacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const legacyVerify = await runReceiptCli(
+      ['verify', 'legacy-redacted.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(legacyVerify.redactionMode, 'legacy-redacted');
+    assert.equal(legacyVerify.recordDigestVerified, false);
+
+    const strictVerifyLegacy = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'verify',
+        'legacy-redacted.json',
+        '--pack',
+        'skills.v5',
+        '--strict',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(strictVerifyLegacy.status, 0);
+    assert.match(strictVerifyLegacy.stderr, /Legacy redacted receipt bundle/);
+
+    // 5. Batch export --all --redact --strict succeeds when auditDir holds salted-v1 receipts.
+    const saltedAuditDir = path.join(cwd, 'salted-audit');
+    await mkdir(saltedAuditDir, { recursive: true });
+    for (const rec of [qSalted, qSalted2]) {
+      await writeFile(
+        path.join(saltedAuditDir, `${rec.receiptId}.json`),
+        `${JSON.stringify(rec)}\n`
+      );
+    }
+    const batchManifest = await runReceiptCli(
+      [
+        'export',
+        '--all',
+        '--audit-dir',
+        'salted-audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--strict',
+        '--out',
+        'salted-batch',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(batchManifest.exportedCount, 2);
+    for (const entry of batchManifest.entries) {
+      assert.equal(entry.redactionMode, 'salted-v1');
+      const rep = await runReceiptCli(
+        [
+          'verify',
+          path.join('salted-batch', entry.file),
+          '--pack',
+          'skills.v5',
+          '--strict',
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      );
+      assert.equal(rep.recordDigestVerified, true);
+    }
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
