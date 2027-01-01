@@ -543,23 +543,36 @@ export type KnowledgeImagePinV5 = {
   bytes?: number;
 };
 
+function readImagePin(pin: KnowledgeImagePinV5): KnowledgeImagePinV5 | null {
+  try {
+    if (
+      !pin ||
+      typeof pin !== 'object' ||
+      Array.isArray(pin) ||
+      !Object.prototype.hasOwnProperty.call(pin, 'sha256') ||
+      !Object.prototype.hasOwnProperty.call(pin, 'stateRoot')
+    ) {
+      return null;
+    }
+    const { sha256, stateRoot } = pin;
+    const bytes = Object.prototype.hasOwnProperty.call(pin, 'bytes')
+      ? pin.bytes
+      : undefined;
+    return { sha256, stateRoot, bytes };
+  } catch {
+    return null;
+  }
+}
+
 export function mountPinnedKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array,
   pin: KnowledgeImagePinV5
 ): KnowledgeImageV5 {
-  if (
-    !pin ||
-    typeof pin !== 'object' ||
-    Array.isArray(pin) ||
-    !Object.prototype.hasOwnProperty.call(pin, 'sha256') ||
-    !Object.prototype.hasOwnProperty.call(pin, 'stateRoot')
-  ) {
+  const expected = readImagePin(pin);
+  if (!expected) {
     throw new Error('V5 image pin requires sha256 and stateRoot.');
   }
-  const { sha256, stateRoot } = pin;
-  const length = Object.prototype.hasOwnProperty.call(pin, 'bytes')
-    ? pin.bytes
-    : undefined;
+  const { sha256, stateRoot, bytes: length } = expected;
   const bytes = asBytes(input);
   if (length !== undefined && length !== bytes.byteLength) {
     throw new Error('V5 image pin byte length mismatch.');

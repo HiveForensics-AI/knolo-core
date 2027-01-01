@@ -98,6 +98,38 @@ test('pinned mounts verify the same bytes they return and require both pins', ()
   );
 });
 
+test('pinned mounts report the pin error for a revoked proxy', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(() => mountPinnedKnowledgeImageV5(image().bytes, proxy), {
+    name: 'Error',
+    message: 'V5 image pin requires sha256 and stateRoot.',
+  });
+});
+
+test('pinned mounts report the pin error when inspecting or reading a field throws', () => {
+  const { bytes, stateRoot } = image();
+  const pin = { sha256: sha256(bytes), stateRoot, bytes: bytes.length };
+  for (const field of Object.keys(pin)) {
+    for (const trap of ['getOwnPropertyDescriptor', 'get']) {
+      const proxy = new Proxy(pin, {
+        [trap](target, key) {
+          if (key === field) throw new Error('pin trap failed');
+          return Reflect[trap](target, key);
+        },
+      });
+      assert.throws(
+        () => mountPinnedKnowledgeImageV5(bytes, proxy),
+        {
+          name: 'Error',
+          message: 'V5 image pin requires sha256 and stateRoot.',
+        },
+        `${trap} on ${field}`
+      );
+    }
+  }
+});
+
 test('openKnowledgeImageV5 verifies once and selectively returns owned objects', () => {
   const original = image();
   const reader = openKnowledgeImageV5(original.bytes);
