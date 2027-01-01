@@ -2754,6 +2754,26 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(topLevel.hits[0].source, 'policy.md');
 
   const receiptPath = path.join(cwd, 'query-result.json');
+  for (const flag of ['--namespace', '--source']) {
+    assert.throws(
+      () =>
+        runCli(
+          [
+            'query',
+            expression,
+            '--pack',
+            imagePath,
+            flag,
+            'docs',
+            '--receipt',
+            receiptPath,
+          ],
+          cwd
+        ),
+      /V5 queries use EQL.*--namespace.*--source/
+    );
+    assert.equal(existsSync(receiptPath), false);
+  }
   const v5Command = JSON.parse(
     runCli(
       [
@@ -2914,7 +2934,13 @@ test('query rejects missing flag values before using the default pack', (t) => {
   runCli(['init'], cwd);
   runCli(['build'], cwd);
 
-  for (const flag of ['--pack', '--k', '--receipt']) {
+  for (const flag of [
+    '--pack',
+    '--k',
+    '--receipt',
+    '--namespace',
+    '--source',
+  ]) {
     for (const tail of [[], [''], ['--json']]) {
       const result = spawnSync(
         process.execPath,
@@ -2937,6 +2963,97 @@ test('query returns hit from sample doc', () => {
   const output = runCli(['query', 'hello'], cwd);
   assert.match(output, /Top 1 hit\(s\)/);
   assert.match(output, /docs\/hello\.md/);
+});
+
+test('query scopes V4 hits before --k, with or without a receipt', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-scope-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  mkdirSync(path.join(cwd, 'archive'));
+  runCli(['add', 'old', './archive'], cwd);
+  writeFileSync(path.join(cwd, 'archive/rules.txt'), 'Expired refund policy.');
+  writeFileSync(path.join(cwd, 'docs/rules.txt'), 'Current refund policy.');
+  writeFileSync(
+    path.join(cwd, 'docs/east,west.txt'),
+    'Regional refund details.'
+  );
+  runCli(['build'], cwd);
+
+  const query = (...args) =>
+    JSON.parse(runCli(['query', 'expired refund', '--json', ...args], cwd));
+  const sources = (...args) =>
+    query(...args)
+      .hits.map((hit) => hit.source)
+      .sort();
+  assert.deepEqual(sources('--k', '1'), ['archive/rules.txt']);
+
+  assert.deepEqual(sources('--namespace', 'old'), ['archive/rules.txt']);
+  assert.deepEqual(sources('--source', 'docs/rules.txt'), ['docs/rules.txt']);
+
+  const scope = ['--namespace', 'docs', '--source', 'docs/rules.txt'];
+  const scoped = query(...scope, '--k', '1');
+  assert.deepEqual(
+    scoped.hits.map((hit) => hit.source),
+    ['docs/rules.txt']
+  );
+  assert.deepEqual(scoped.contextPatch.snippets, [
+    { source: 'docs/rules.txt', text: 'Current refund policy.' },
+  ]);
+  const text = runCli(['query', 'expired refund', '--k', '1', ...scope], cwd);
+  assert.match(text, /docs\/rules\.txt/);
+  assert.doesNotMatch(text, /archive|Regional/);
+
+  // Each list is a union. Both lists have to match the same hit.
+  assert.deepEqual(
+    sources(
+      '--namespace',
+      'docs',
+      '--namespace',
+      'old',
+      '--source',
+      'archive/rules.txt',
+      '--source',
+      'docs/east,west.txt'
+    ),
+    ['archive/rules.txt', 'docs/east,west.txt']
+  );
+  assert.deepEqual(
+    sources('--namespace', 'old', '--source', 'docs/rules.txt'),
+    []
+  );
+  assert.deepEqual(sources('--namespace', 'missing'), []);
+  const empty = query('--source', 'missing.txt', '--receipt', 'empty.json');
+  assert.deepEqual(empty.hits, []);
+  assert.deepEqual(empty.contextPatch.snippets, []);
+  assert.equal(empty.receipt.decision, 'abstain');
+
+  const saved = query(...scope, '--k', '1', '--receipt', 'scope.json');
+  assert.deepEqual(saved.hits, scoped.hits);
+  const receipt = JSON.parse(
+    readFileSync(path.join(cwd, 'scope.json'), 'utf8')
+  );
+  assert.deepEqual(saved.receipt, receipt);
+  assert.deepEqual(receipt.plan.scope.namespace, ['docs']);
+  assert.equal(receipt.plan.scope.source.length, 1);
+  assert.equal(receipt.hits[0].source, 'docs/rules.txt');
+  const explained = runCli(
+    ['explain', 'scope.json', '--pack', './dist/knowledge.knolo'],
+    cwd
+  );
+  assert.equal(JSON.parse(explained).verified, true);
+});
+
+test('query rejects blank scopes before loading a pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-blank-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const flag of ['--namespace', '--source']) {
+    for (const value of ['   ', '\u0301', '...']) {
+      assert.throws(
+        () => runCli(['query', 'expired refund', flag, value], cwd),
+        new RegExp(flag + ' must contain')
+      );
+    }
+  }
 });
 
 test('query receipts can be explained and verified', () => {

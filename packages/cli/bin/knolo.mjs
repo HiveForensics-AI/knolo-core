@@ -40,6 +40,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
 const CONFIG_FILE = 'knolo.config.json';
+const QUERY_USAGE =
+  'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--namespace <name>] [--source <id>] [--receipt <file>] [--json]';
 const DEFAULT_CONFIG = {
   version: 1,
   sources: [{ name: 'docs', path: './docs' }],
@@ -298,8 +300,7 @@ ${describeRegistryListPages('packs')}
       'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--allow-private] [--allow-findings] [--json] [--registry <url>]\n\nA V5 image is checked locally before the account request. A finding stops the publish unless --allow-findings is set. Memory and transcripts need --allow-private. The override is printed. Uses the stored dashboard token as Authorization: Bearer kno_…. Hub issues a public Blob PUT grant; the CLI never needs PACKS_READ_WRITE_TOKEN.\nUploads go to the grant URL without the kno_ token. Complete sends the public Blob URL, then Hub verifies before release.\n--category is repeatable, from 1 to 3 of coding, math, science, news, business, security, writing, general. A new pack needs at least one. --private releases an owner-only pack on a Business or Enterprise plan. The success text omits the Blob URL.',
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
     build: 'Usage: knolo build',
-    query:
-      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
+    query: `${QUERY_USAGE}\n\nV4 packs accept natural-language queries. Repeat --namespace or --source to include multiple names or document IDs. Both filters apply before --k. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.`,
     inspect: 'Usage: knolo inspect <pack.knolo>',
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
@@ -1084,11 +1085,19 @@ function parseQueryArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') opts.json = true;
-    else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
+    else if (
+      ['--pack', '--k', '--receipt', '--namespace', '--source'].includes(arg)
+    ) {
       const value = args[++i];
       if (!value || value.startsWith('--'))
         throw createError(`Missing value for ${arg}`);
-      opts[arg.slice(2)] = value;
+      const key = arg.slice(2);
+      if (arg === '--namespace' || arg === '--source') {
+        // Core drops empty filters. Never turn an explicit scope into a global query.
+        if (!/[\p{L}\p{N}-]/u.test(value.normalize('NFKD')))
+          throw createError(`${arg} must contain a letter, number, or hyphen.`);
+        (opts[key] ??= []).push(value);
+      } else opts[key] = value;
     } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for query: ${arg}`);
     else positional.push(arg);
@@ -1107,10 +1116,7 @@ function querySnippet(text) {
 async function cmdQuery(core, args) {
   const { positional, opts } = parseQueryArgs(args);
   const question = positional.join(' ').trim();
-  if (!question)
-    throw createError(
-      'Usage: knolo query <question> [--pack <path>] [--k <number>] [--json]'
-    );
+  if (!question) throw createError(QUERY_USAGE);
 
   const config = existsSync(path.resolve(process.cwd(), CONFIG_FILE))
     ? readConfig()
@@ -1133,12 +1139,21 @@ async function cmdQuery(core, args) {
       throw createError(
         'V5 queries use EQL LIMIT. Put LIMIT in the query instead of --k.'
       );
+    if (opts.namespace || opts.source)
+      throw createError(
+        'V5 queries use EQL. --namespace and --source apply only to pack queries.'
+      );
     return await cmdQueryV5(core, bytes, packPath, question, opts);
   }
   const kb = await mountPackFromBytes(core, bytes);
+  const queryOptions = {
+    topK,
+    namespace: opts.namespace,
+    source: opts.source,
+  };
   const receiptResult =
     opts.receipt && core.queryWithReceipt
-      ? core.queryWithReceipt(kb, question, { topK })
+      ? core.queryWithReceipt(kb, question, queryOptions)
       : null;
   if (receiptResult && opts.receipt) {
     writeFileSync(
@@ -1146,7 +1161,7 @@ async function cmdQuery(core, args) {
       `${JSON.stringify(receiptResult.receipt, null, 2)}\n`
     );
   }
-  const rawHits = receiptResult?.hits ?? core.query(kb, question, { topK });
+  const rawHits = receiptResult?.hits ?? core.query(kb, question, queryOptions);
   const hits = rawHits.map((hit) => ({
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
