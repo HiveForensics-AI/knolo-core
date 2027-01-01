@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/runlog/knolo-runlog-export-manifest-v1.schema.json",
+  "title": "Knolo run log export manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "runId", "runRoot", "files"],
+  "properties": {
+    "version": { "const": "knolo-runlog-export-manifest-v1" },
+    "runId": { "type": "string", "pattern": "^run_[a-f0-9]{24}$" },
+    "runRoot": { "type": "string", "pattern": "^sha256-[a-f0-9]{64}$" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "sha256"],
+        "properties": {
+          "file": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    }
+  }
+}

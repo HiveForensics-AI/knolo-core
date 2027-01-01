@@ -38,6 +38,8 @@
         "tool.result",
         "retrieval",
         "approval",
+        "child.started",
+        "child.completed",
         "run.completed",
         "run.failed"
       ]

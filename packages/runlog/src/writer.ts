@@ -55,7 +55,7 @@ class FileRunLogWriter implements RunLogWriterV1 {
   #agentVersion: string;
   #input: unknown;
   #policyDigest: Digest;
-  #parentRun?: { runId: string; root: Digest };
+  #parentRun?: { runId: string; root?: Digest };
   #clock: () => number;
   #randomBytes: (size: number) => Uint8Array;
   #seq = 0;
@@ -92,7 +92,11 @@ class FileRunLogWriter implements RunLogWriterV1 {
     if (options.parentRun) {
       this.#parentRun = {
         runId: options.parentRun.runId,
-        root: parseDigest(options.parentRun.root, 'Run log parent root'),
+        ...(options.parentRun.root
+          ? {
+              root: parseDigest(options.parentRun.root, 'Run log parent root'),
+            }
+          : {}),
       };
     }
     this.#clock = options.clock ?? Date.now;
@@ -123,7 +127,7 @@ class FileRunLogWriter implements RunLogWriterV1 {
     };
     if (this.#parentRun) {
       data.parentRunId = this.#parentRun.runId;
-      data.parentRunRoot = this.#parentRun.root;
+      if (this.#parentRun.root) data.parentRunRoot = this.#parentRun.root;
     }
     await this.#append('run.started', this.#rootStepId, null, data, [
       input.secret,
@@ -370,6 +374,49 @@ class FileRunLogWriter implements RunLogWriterV1 {
         this.#parentOf(stepId),
         data,
         secrets
+      );
+    });
+  }
+
+  recordChildRun(input: {
+    stepId: string;
+    childRunId: string;
+    agentId: string;
+  }): Promise<Digest> {
+    return this.#enqueue(async () => {
+      this.#assertOpen();
+      this.#assertStep(input.stepId);
+      return this.#append(
+        'child.started',
+        input.stepId,
+        this.#parentOf(input.stepId),
+        {
+          childRunId: requiredString(input.childRunId, 'child run id'),
+          agentId: requiredString(input.agentId, 'child agent id'),
+        },
+        []
+      );
+    });
+  }
+
+  recordChildResult(input: {
+    childRunId: string;
+    childRunRoot: Digest;
+  }): Promise<Digest> {
+    return this.#enqueue(async () => {
+      this.#assertOpen();
+      return this.#append(
+        'child.completed',
+        this.#rootStepId,
+        null,
+        {
+          childRunId: requiredString(input.childRunId, 'child run id'),
+          childRunRoot: parseDigest(
+            input.childRunRoot,
+            'Run log child run root'
+          ),
+        },
+        []
       );
     });
   }

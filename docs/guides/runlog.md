@@ -35,7 +35,36 @@ a registry. Pass `--packs` and `--receipts` when the log has retrievals.
 cache. `--answer` recomputes the final answer commitment. `--expect-root`
 compares the final entry digest. An incomplete run exits non-zero unless
 `--allow-incomplete` is set. `--json` prints the verification report.
-Unsigned logs still verify and are reported as unsigned.
+Unsigned logs still verify and are reported as unsigned. A signed log
+still verifies the chain without `--keys`, and the report stays unsigned
+until the auditor keyring checks the signature. `--require-signature` and
+`--require-anchor` fail closed. `--keys` supplies the auditor keyring.
+Embedded checkpoint keys are not trusted.
+
+`knolo run seal <run-log> --key <path>` writes an Ed25519 checkpoint beside
+the log. Signing does not change entry digests. Optional
+`--anchor rfc3161 --tsa <url>` is the only networked run-log operation and
+must be explicit. `recordedAt` remains local-clock time. An anchor only
+proves that the run existed by the anchored time. `knolo verify-run` checks
+anchors offline.
+
+`knolo run export <run-log> --out <dir>` writes a new directory and refuses
+to overwrite. The export includes the canonical log, JSON, linked receipts,
+signatures, anchors, and a manifest of SHA-256 digests. `knolo verify-run`
+accepts that export directory. `knolo run report <export-dir> --out
+<report.html>` lists steps in order, escapes HTML, and omits absolute
+paths, tokens, and secrets. `knolo run report verify` recomputes the export
+digests. A derived OpenTelemetry or in-toto file does not change the
+canonical log.
+
+When a run completes, `knolo run journal <run-log> --audit-dir <dir>`
+records the run id and run root in the receipt journal. Retrievals may
+name `journalSeq`. Retention archives receipts and does not silently
+remove a receipt referenced by a retained run. A parent records a child
+run id at start and the child run root at finish. The child records the
+parent run id at start. `knolo run tree` fails on a missing, mismatched,
+or cyclic child. Optional RFC 6962 inclusion proofs leave the v1 chain
+unchanged. Existing v1 logs without the new optional entries still verify.
 
 `knolo run redact <run-log> --seq <n> --field <name> --out <dir>` writes a
 new export. It refuses to overwrite the source. Redacting an export does

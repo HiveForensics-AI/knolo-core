@@ -6,7 +6,10 @@ export const RUNLOG_FIELD_DOMAIN = 'runlog-field';
 export const RUNLOG_FILE = 'run.jsonl';
 export const RUNLOG_SECRETS_FILE = 'run.secrets.jsonl';
 export const RUNLOG_REDACTIONS_FILE = 'run.redactions.jsonl';
+export const RUNLOG_CHECKPOINTS_FILE = 'run.checkpoints.jsonl';
 export const RUNLOG_LOCK_FILE = '.runlog.lock';
+export const KNOLO_RUNLOG_CHECKPOINT_VERSION = 'knolo-runlog-checkpoint-v1';
+export const RUNLOG_CHECKPOINT_DOMAIN = 'runlog-checkpoint';
 
 export const RUNLOG_KINDS = [
   'run.started',
@@ -17,6 +20,8 @@ export const RUNLOG_KINDS = [
   'tool.result',
   'retrieval',
   'approval',
+  'child.started',
+  'child.completed',
   'run.completed',
   'run.failed',
 ] as const;
@@ -56,7 +61,7 @@ export type StartRunLogOptionsV1 = {
   agentVersion?: string;
   input: unknown;
   policyDigest: Digest;
-  parentRun?: { runId: string; root: Digest };
+  parentRun?: { runId: string; root?: Digest };
   clock?: () => number;
   randomBytes?: (size: number) => Uint8Array;
   redactFromStart?: string[];
@@ -104,6 +109,15 @@ export type RunLogWriterV1 = {
     decision: 'allow' | 'deny';
     approver: string;
     reason?: string;
+  }): Promise<Digest>;
+  recordChildRun(input: {
+    stepId: string;
+    childRunId: string;
+    agentId: string;
+  }): Promise<Digest>;
+  recordChildResult(input: {
+    childRunId: string;
+    childRunRoot: Digest;
   }): Promise<Digest>;
   complete(input: {
     answer: string;

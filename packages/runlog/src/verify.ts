@@ -54,6 +54,13 @@ export type VerifyRunLogOptionsV1 = {
   lockfile?: string;
   homeDir?: string;
   requireLinkedEvidence?: boolean;
+  keys?: import('@knolo/core').Ed25519AuthorityKeyringV1;
+  timestampRoots?: Uint8Array[];
+  requireSignature?: boolean;
+  requireAnchor?: boolean;
+  journal?: string;
+  now?: number;
+  skipCheckpoints?: boolean;
 };
 
 const KIND_DATA: Record<string, { required: string[]; optional: string[] }> = {
@@ -96,6 +103,14 @@ const KIND_DATA: Record<string, { required: string[]; optional: string[] }> = {
     required: ['callId', 'decision', 'approver'],
     optional: ['reasonDigest'],
   },
+  'child.started': {
+    required: ['childRunId', 'agentId'],
+    optional: [],
+  },
+  'child.completed': {
+    required: ['childRunId', 'childRunRoot'],
+    optional: [],
+  },
   'run.completed': {
     required: ['status', 'answerDigest', 'retrievalSeqs'],
     optional: [],
@@ -132,6 +147,29 @@ export async function verifyRunLog(
       await checkRetrievals(entries, options);
     }
     checkAnswer(entries, secrets, options.answer);
+    if (options.journal) {
+      await checkJournalLinks(entries, options.journal);
+    }
+    let signed = false;
+    let anchored = false;
+    if (loaded.dir && options.skipCheckpoints !== true) {
+      const { verifyRunCheckpoints } = await import('./checkpoint.js');
+      const checkpointState = await verifyRunCheckpoints(loaded.dir, entries, {
+        keys: options.keys,
+        timestampRoots: options.timestampRoots,
+        now: options.now,
+        requireSignature: options.requireSignature,
+        requireAnchor: options.requireAnchor,
+      });
+      signed = checkpointState.signed;
+      anchored = checkpointState.anchored;
+    } else if (options.requireSignature || options.requireAnchor) {
+      throw new VerifyError(
+        null,
+        'CHECKPOINT',
+        'Run log signature or anchor checks need a run directory.'
+      );
+    }
     const last = entries[entries.length - 1];
     if (options.expectedRoot && last.entryDigest !== options.expectedRoot) {
       return fail(
@@ -148,8 +186,8 @@ export async function verifyRunLog(
       entries: entries.length,
       runRoot: last.entryDigest,
       redactions: redactionCount,
-      signed: false,
-      anchored: false,
+      signed,
+      anchored,
       incomplete,
     };
   } catch (error) {
@@ -599,6 +637,76 @@ function checkAnswer(
   if (expected !== last.data.answerDigest) {
     throw new VerifyError(last.seq, 'ANSWER', 'Final answer does not match.');
   }
+}
+
+async function checkJournalLinks(
+  entries: RunLogEntryV1[],
+  journalDir: string
+): Promise<void> {
+  const journalFile = path.join(journalDir, 'journal.jsonl');
+  let text: string;
+  try {
+    text = await readFile(journalFile, 'utf8');
+  } catch {
+    throw new VerifyError(null, 'JOURNAL', 'Receipt journal was not found.');
+  }
+  const journal = text
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const pruned = new Set<string>();
+  for (const entry of journal) {
+    if (entry.kind === 'prune' && Array.isArray(entry.pruned)) {
+      for (const item of entry.pruned as Array<{ receiptId?: string }>) {
+        if (item?.receiptId) pruned.add(item.receiptId);
+      }
+    }
+  }
+  for (const entry of entries) {
+    if (entry.kind !== 'retrieval') continue;
+    const receiptId = String(entry.data.receiptId ?? '');
+    if (typeof entry.data.journalSeq === 'number') {
+      const linked = journal[entry.data.journalSeq];
+      if (
+        !linked ||
+        linked.kind !== 'receipt' ||
+        linked.receiptId !== receiptId
+      ) {
+        throw new VerifyError(
+          entry.seq,
+          'JOURNAL',
+          'Retrieval journal link does not match.'
+        );
+      }
+    }
+    const present = await receiptPresent(journalDir, receiptId);
+    if (!present && !pruned.has(receiptId)) {
+      throw new VerifyError(
+        entry.seq,
+        'JOURNAL',
+        'Linked receipt was removed without a recorded prune.'
+      );
+    }
+  }
+}
+
+async function receiptPresent(
+  journalDir: string,
+  receiptId: string
+): Promise<boolean> {
+  for (const candidate of [
+    path.join(journalDir, `${receiptId}.json`),
+    path.join(journalDir, 'archive', `${receiptId}.json`),
+  ]) {
+    try {
+      await readFile(candidate);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return false;
 }
 
 async function loadSecrets(dir: string | null): Promise<RunLogSecretV1[]> {

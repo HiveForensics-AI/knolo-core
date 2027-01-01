@@ -28,6 +28,8 @@ export const RECEIPT_ARCHIVE_DIR = 'archive';
 
 const RECEIPT_FILE_PATTERN = /^(?:qr|er)_[a-f0-9]{24}\.json$/u;
 const RECEIPT_ID_PATTERN = /^(?:qr|er)_[a-f0-9]{24}$/u;
+const RUN_ID_PATTERN = /^run_[a-f0-9]{24}$/u;
+const RUN_ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/u;
 const HEX_64 = /^[a-f0-9]{64}$/;
 const LOCK_STALE_MS = 30_000;
 const LOCK_TIMEOUT_MS = 15_000;
@@ -53,8 +55,22 @@ export type ReceiptJournalPruneEntry = {
   entrySha256: string;
 };
 
+export type ReceiptJournalRunEntry = {
+  version: typeof KNOLO_RECEIPT_JOURNAL_VERSION;
+  seq: number;
+  kind: 'run';
+  runId: string;
+  runRoot: string;
+  receiptIds: string[];
+  prevEntrySha256: string | null;
+  recordedAt: string;
+  entrySha256: string;
+};
+
 export type ReceiptJournalEntry =
-  ReceiptJournalReceiptEntry | ReceiptJournalPruneEntry;
+  | ReceiptJournalReceiptEntry
+  | ReceiptJournalPruneEntry
+  | ReceiptJournalRunEntry;
 
 export type ReceiptJournalCheckpoint = {
   version: typeof KNOLO_RECEIPT_JOURNAL_CHECKPOINT_VERSION;
@@ -107,6 +123,16 @@ export function canonicalizeJson(value: unknown): unknown {
 
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalizeJson(value));
+}
+
+function retainedReceiptIds(entries: ReceiptJournalEntry[]): Set<string> {
+  const retained = new Set<string>();
+  for (const entry of entries) {
+    if (entry?.kind === 'run' && Array.isArray(entry.receiptIds)) {
+      for (const receiptId of entry.receiptIds) retained.add(receiptId);
+    }
+  }
+  return retained;
 }
 
 export function hashJournalEntry(
@@ -335,6 +361,56 @@ export async function appendReceiptJournalEntry(
   return entry;
 }
 
+export async function appendRunJournalEntry(
+  auditDir: string,
+  input: {
+    runId: string;
+    runRoot: string;
+    receiptIds: string[];
+    recordedAt: string;
+  }
+): Promise<ReceiptJournalRunEntry> {
+  if (!RUN_ID_PATTERN.test(input.runId)) {
+    throw new Error('Journal run id is invalid.');
+  }
+  if (!RUN_ROOT_PATTERN.test(input.runRoot)) {
+    throw new Error('Journal run root is invalid.');
+  }
+  if (!Array.isArray(input.receiptIds)) {
+    throw new Error('Journal run receipt list is invalid.');
+  }
+  for (const receiptId of input.receiptIds) {
+    if (!RECEIPT_ID_PATTERN.test(receiptId)) {
+      throw new Error('Journal receipt id is invalid.');
+    }
+  }
+  return withAuditJournalLock(auditDir, async () => {
+    if (!(await journalExists(auditDir))) {
+      await writeFile(journalPath(auditDir), '', { mode: 0o600 });
+    }
+    const entries = await readJournalEntries(auditDir);
+    const last = entries.at(-1);
+    const body: Omit<ReceiptJournalRunEntry, 'entrySha256'> = {
+      version: KNOLO_RECEIPT_JOURNAL_VERSION,
+      seq: last ? last.seq + 1 : 0,
+      kind: 'run',
+      runId: input.runId,
+      runRoot: input.runRoot,
+      receiptIds: [...input.receiptIds],
+      prevEntrySha256: last ? last.entrySha256 : null,
+      recordedAt: input.recordedAt,
+    };
+    const entry: ReceiptJournalRunEntry = {
+      ...body,
+      entrySha256: hashJournalEntry(body),
+    };
+    await appendFile(journalPath(auditDir), `${canonicalJson(entry)}\n`, {
+      mode: 0o600,
+    });
+    return entry;
+  });
+}
+
 export async function archiveOldestReceipt(
   auditDir: string,
   fileName: string
@@ -358,6 +434,14 @@ export async function pruneArchivedReceipts(
     const wanted = receiptIds?.length
       ? receiptIds
       : archived.map((name) => name.slice(0, -'.json'.length));
+    const retained = retainedReceiptIds(await readJournalEntries(auditDir));
+    for (const receiptId of wanted) {
+      if (retained.has(receiptId)) {
+        throw new Error(
+          `Receipt ${receiptId} is referenced by a retained run and cannot be pruned.`
+        );
+      }
+    }
     const pruned: Array<{ receiptId: string; receiptSha256: string }> = [];
     for (const receiptId of wanted) {
       if (!RECEIPT_ID_PATTERN.test(receiptId)) {
@@ -493,6 +577,21 @@ export async function verifyReceiptJournal(
         return fail(
           `Journal entry ${index} receipt ${entry.receiptId} digest does not match.`
         );
+      }
+    } else if (entry.kind === 'run') {
+      if (
+        !RUN_ID_PATTERN.test(entry.runId) ||
+        !RUN_ROOT_PATTERN.test(entry.runRoot)
+      ) {
+        return fail(`Journal entry ${index} run record is invalid.`);
+      }
+      if (!Array.isArray(entry.receiptIds)) {
+        return fail(`Journal entry ${index} run receipt list is invalid.`);
+      }
+      for (const receiptId of entry.receiptIds) {
+        if (!RECEIPT_ID_PATTERN.test(receiptId)) {
+          return fail(`Journal entry ${index} has an invalid receiptId.`);
+        }
       }
     } else if (entry.kind === 'prune') {
       if (!Array.isArray(entry.pruned) || entry.pruned.length === 0) {
