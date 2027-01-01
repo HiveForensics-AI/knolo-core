@@ -1,4 +1,5 @@
 import {
+  assertPolicyFields,
   canonicalCbor,
   digestBytes,
   digestDomain,
@@ -390,6 +391,7 @@ function snapshotPolicy(raw: unknown): KnowledgePolicyV1 {
   if (version !== 1 || (defaultEffect !== 'allow' && defaultEffect !== 'deny')) {
     throw new Error('Unsupported V5 policy.');
   }
+  assertPolicyFields(raw, 'policy');
   const rawRules = ownValue(raw, 'rules');
   if (rawRules === undefined) {
     return { version: 1, default: defaultEffect };
@@ -417,6 +419,7 @@ function snapshotPolicy(raw: unknown): KnowledgePolicyV1 {
     ) {
       throw new Error('Invalid V5 policy rule.');
     }
+    assertPolicyFields(rawRule, 'policy rule');
     if (principal !== undefined && (typeof principal !== 'string' || principal.length === 0)) {
       throw new Error('Invalid V5 policy principal.');
     }

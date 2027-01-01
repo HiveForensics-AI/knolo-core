@@ -290,6 +290,35 @@ export type CreateKnowledgeImageOptions = {
   baseImage?: KnowledgeImageV5;
 };
 
+const POLICY_FIELDS: readonly string[] = ['version', 'default', 'rules'];
+const POLICY_RULE_FIELDS: readonly string[] = [
+  'effect',
+  'action',
+  'principal',
+  'kind',
+];
+
+/**
+ * Rejects fields that KIP-0008 does not define. With a misspelled `principal`
+ * or `kind`, a rule would apply to every principal or to every object.
+ */
+export function assertPolicyFields(
+  value: object,
+  part: 'policy' | 'policy rule'
+): void {
+  const known = part === 'policy' ? POLICY_FIELDS : POLICY_RULE_FIELDS;
+  let unknown: string | undefined;
+  try {
+    unknown = Object.keys(value).find((key) => !known.includes(key));
+  } catch {
+    throw new Error(`The fields of a V5 ${part} cannot be read.`);
+  }
+  if (unknown !== undefined)
+    throw new Error(
+      `Unknown field ${JSON.stringify(unknown)} in a V5 ${part}. Known fields: ${known.join(', ')}.`
+    );
+}
+
 /** Canonical policy root. An empty rule set preserves the V5 default-root form. */
 function policyRoot(policy: KnowledgePolicyV1): Digest {
   if (
@@ -297,6 +326,7 @@ function policyRoot(policy: KnowledgePolicyV1): Digest {
     (policy.default !== 'allow' && policy.default !== 'deny')
   )
     throw new Error('Unsupported V5 policy.');
+  assertPolicyFields(policy, 'policy');
   const rules = policy.rules ?? [];
   for (const rule of rules) {
     if (
@@ -304,6 +334,7 @@ function policyRoot(policy: KnowledgePolicyV1): Digest {
       (rule.action !== 'query' && rule.action !== 'read')
     )
       throw new Error('Invalid V5 policy rule.');
+    assertPolicyFields(rule, 'policy rule');
     if (
       rule.principal !== undefined &&
       (!rule.principal || typeof rule.principal !== 'string')
