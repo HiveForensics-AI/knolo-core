@@ -411,6 +411,10 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
 const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
 const WEAK_PROBE: object = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [DATE_GET_TIME, []],
@@ -423,7 +427,12 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [BOOLEAN_VALUE_OF, []],
   [SYMBOL_VALUE_OF, []],
   [BIGINT_VALUE_OF, []],
+  [PROMISE_THEN, [NOOP, NOOP]],
 ];
+if (WEAK_REF_DEREF) BUILTIN_BRAND_CALLS.push([WEAK_REF_DEREF, []]);
+if (FINALIZATION_REGISTRY_UNREGISTER) {
+  BUILTIN_BRAND_CALLS.push([FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]);
+}
 
 function hasErrorBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
