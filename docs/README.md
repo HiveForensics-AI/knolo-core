@@ -185,6 +185,9 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [DeepChat](integrations/deepchat.md) — a local stdio server for DeepChat.
+  The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
+  command. A missing config fails closed.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
