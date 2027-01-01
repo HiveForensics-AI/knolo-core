@@ -25,7 +25,7 @@
   },
   "scripts": {
     "build": "node -e \"console.log('create-knolo-app has no build step')\"",
-    "test": "node --test test/create-knolo-app.test.mjs",
+    "test": "npm run build --workspace @knolo/core && npm run build --workspace @knolo/exchange && node --test test/create-knolo-app.test.mjs",
     "prepublishOnly": "npm test"
   }
 }

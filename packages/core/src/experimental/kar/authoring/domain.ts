@@ -257,7 +257,7 @@ function planFromTemplate(template: Record<string, unknown>, _path: string): Ret
   let anchor: unknown;
   if (template.anchor.mode === 'recompute') {
     anchor = { mode: 'recompute', procedure: template.anchor.procedure };
-  } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string') {
+  } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string' && template.anchor.concept.length > 0) {
     const witness: { nodeId: string; queryTerm?: string } = { nodeId: cegNodeId(template.anchor.concept) };
     if (template.anchor.queryTerm !== undefined) {
       if (typeof template.anchor.queryTerm !== 'string') return null;
@@ -750,7 +750,8 @@ function matchGroups(pattern: string): Array<{ end: number; body: string }> | nu
 
 function hasQuantifier(body: string): boolean {
   let inClass = false;
-  for (let index = 0; index < body.length; index += 1) {
+  // The "?" that opens "(?:...)" is group syntax, not a quantifier.
+  for (let index = body.startsWith('?') ? 1 : 0; index < body.length; index += 1) {
     const ch = body[index];
     if (ch === '\\') {
       index += 1;
@@ -758,6 +759,7 @@ function hasQuantifier(body: string): boolean {
     }
     if (ch === '[') inClass = true;
     else if (ch === ']' && inClass) inClass = false;
+    else if (!inClass && ch === '(' && body[index + 1] === '?') index += 1;
     else if (!inClass && (ch === '*' || ch === '+' || ch === '?' || ch === '{')) return true;
   }
   return false;

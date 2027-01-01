@@ -61,3 +61,28 @@ test('evidence-gate rejects flags without a command, stray help arguments, and n
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('evidence-gate rejects a request file that is not valid UTF-8', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'evidence-gate-utf8-'));
+  try {
+    const image = createKnowledgeImageV5({
+      objects: [
+        { kind: 'chunk', bytes: new TextEncoder().encode('fact'), meta: {} },
+      ],
+    });
+    const imagePath = path.join(dir, 'knowledge.v5');
+    writeFileSync(imagePath, image.bytes);
+    // Raw 0xff inside a JSON string: a lenient decode yields U+FFFD and valid JSON.
+    const requestPath = path.join(dir, 'request.json');
+    writeFileSync(
+      requestPath,
+      Buffer.concat([Buffer.from('{"query":"'), Buffer.from([0xff]), Buffer.from('"}')])
+    );
+    assert.throws(
+      () => runEvidenceGate(['check', '--image', imagePath, '--request', requestPath]),
+      /UTF-8|encoded data/i
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -21,6 +21,8 @@ import {
   completeKnowledgeRunV1,
   deserializeKnowledgeRunV1,
   failKnowledgeRunV1,
+  ownKnowledgeRunStepV1,
+  ownKnowledgeRunV1,
   resumeKnowledgeRunV1,
   serializeKnowledgeRunV1,
   startKnowledgeRunV1,
@@ -49,7 +51,7 @@ export class DurableKnowledgeRunStoreV5 {
     acquireLock(lockPath, filePath, 'V5 run store');
     try {
       const bytes = readRegularFileSync(filePath, 'V5 durable run store');
-      const run = deserializeKnowledgeRunV1(bytes);
+      const run = ownKnowledgeRunV1(deserializeKnowledgeRunV1(bytes));
       return new DurableKnowledgeRunStoreV5(filePath, run);
     } catch (error) {
       if (
@@ -73,7 +75,7 @@ export class DurableKnowledgeRunStoreV5 {
 
   snapshot(): KnowledgeRunV1 {
     this.assertOpen();
-    return cloneRun(this.current);
+    return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(this.current));
   }
 
   get runId(): string {
@@ -97,31 +99,44 @@ export class DurableKnowledgeRunStoreV5 {
         'V5 durable run update does not extend the current run journal.'
       );
     }
-    this.persist(verified);
-    this.current = verified;
-    return this.snapshot();
+    return this.commit(verified);
   }
 
   start(at: number): KnowledgeRunV1 {
-    return this.update(startKnowledgeRunV1(this.current, at));
+    return this.step(startKnowledgeRunV1(this.current, at));
   }
   checkpoint(state: KnowledgeRunStateV1, at: number): KnowledgeRunV1 {
-    return this.update(checkpointKnowledgeRunV1(this.current, state, at));
+    return this.step(checkpointKnowledgeRunV1(this.current, state, at));
   }
   resume(at: number): KnowledgeRunV1 {
-    return this.update(resumeKnowledgeRunV1(this.current, at));
+    return this.step(resumeKnowledgeRunV1(this.current, at));
   }
   complete(result: KnowledgeRunStateV1 = {}, at: number): KnowledgeRunV1 {
-    return this.update(completeKnowledgeRunV1(this.current, result, at));
+    return this.step(completeKnowledgeRunV1(this.current, result, at));
   }
   fail(error: string, at: number): KnowledgeRunV1 {
-    return this.update(failKnowledgeRunV1(this.current, error, at));
+    return this.step(failKnowledgeRunV1(this.current, error, at));
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
     rmSync(this.lockPath, { force: true });
+  }
+
+  /** `next` is what one of the functions above made from `current`. */
+  private step(next: KnowledgeRunV1): KnowledgeRunV1 {
+    this.assertOpen();
+    return this.commit(ownKnowledgeRunStepV1(this.current, next));
+  }
+
+  private commit(run: KnowledgeRunV1): KnowledgeRunV1 {
+    const bytes = serializeKnowledgeRunV1(run);
+    // Reading the copy to return verifies the whole run before it is written.
+    const copy = deserializeKnowledgeRunV1(bytes);
+    writeFileDurablySync(this.filePath, bytes);
+    this.current = run;
+    return copy;
   }
 
   private persist(run: KnowledgeRunV1): void {
@@ -204,15 +219,141 @@ function readRegularFileSync(filePath: string, label: string): Uint8Array {
   }
 }
 
+
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+function hasExoticBrand(value: object): boolean {
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
+  if (typeof ERROR_IS_ERROR === 'function') {
+    if (ERROR_IS_ERROR(value)) return true;
+  } else {
+    try {
+      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG_PROBE) {
+    try {
+      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
+  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
+    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (BIGINT_VALUE_OF) {
+    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (ArrayBuffer.isView(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function copyUint8ArrayViaSlots(value: Uint8Array): Uint8Array {
+  const buffer = typedArrayBufferGetter
+    ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+    : value.buffer;
+  if (types.isArrayBuffer(buffer)) {
+    arrayBufferSlice.call(buffer, 0, 0);
+  } else if (!types.isSharedArrayBuffer(buffer)) {
+    throw new Error('Malformed V5 durable run.');
+  }
+  const byteOffset = typedArrayByteOffsetGetter
+    ? Number(typedArrayByteOffsetGetter.call(value))
+    : value.byteOffset;
+  const byteLength = typedArrayByteLengthGetter
+    ? Number(typedArrayByteLengthGetter.call(value))
+    : value.byteLength;
+  const view = new Uint8Array(buffer, byteOffset, byteLength);
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
 }
 
 function snapshotValue(
@@ -232,7 +373,7 @@ function snapshotValue(
   }
   if (types.isUint8Array(value)) {
     try {
-      return Uint8Array.from(value);
+      return copyUint8ArrayViaSlots(value);
     } catch {
       throw new Error('Malformed V5 durable run.');
     }
@@ -281,11 +422,9 @@ function snapshotVerifiedRun(input: unknown): KnowledgeRunV1 {
     throw new Error('Malformed V5 durable run.');
   }
   const snapped = snapshotValue(input, 0, new Set<object>()) as KnowledgeRunV1;
-  return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(snapped));
-}
-
-function cloneRun(run: KnowledgeRunV1): KnowledgeRunV1 {
-  return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(run));
+  return ownKnowledgeRunV1(
+    deserializeKnowledgeRunV1(serializeKnowledgeRunV1(snapped))
+  );
 }
 
 function hasEventPrefix(

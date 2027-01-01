@@ -16,6 +16,47 @@ function temporaryStorePath() {
   return { directory, path: join(directory, 'knowledge.v5') };
 }
 
+test('an empty V5 commit preserves custom views without creating a merge conflict', (t) => {
+  const { directory, path } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const views = {
+    lexical: digestDomain('view', new TextEncoder().encode('custom lexical')),
+    calendar: digestDomain('view', new TextEncoder().encode('calendar')),
+  };
+  const base = createKnowledgeImageV5({
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('Public schedule'), meta: {} }],
+    views,
+  });
+  const store = DurableKnowledgeImageStoreV5.open(path, base);
+  try {
+    store.beginTransaction().commit();
+  } finally {
+    store.close();
+  }
+
+  const reopened = DurableKnowledgeImageStoreV5.open(path);
+  try {
+    const local = reopened.snapshot();
+    assert.deepEqual(local.commit.parents, [base.commitDigest]);
+    assert.equal(local.commit.sequence, base.commit.sequence + 1);
+    assert.equal(local.commit.objectRoot, base.commit.objectRoot);
+    assert.equal(local.commit.eventRoot, base.commit.eventRoot);
+    assert.deepEqual(local.commit.views, base.commit.views);
+    const remote = createKnowledgeImageV5({
+      baseImage: base,
+      objects: [],
+      views: { ...views, lexical: digestDomain('view', new TextEncoder().encode('revised lexical')) },
+    });
+    assert.deepEqual(planKnowledgeSyncMergeV5(local, remote, base).conflicts, []);
+
+    const tx = reopened.beginTransaction();
+    tx.addObject({ kind: 'chunk', bytes: new TextEncoder().encode('New stop'), meta: {} });
+    assert.notEqual(tx.commit().commit.views.lexical, views.lexical);
+  } finally {
+    reopened.close();
+  }
+});
+
 test('Node durable V5 store persists commits and reopens the verified image', () => {
   const { directory, path } = temporaryStorePath();
   try {

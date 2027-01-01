@@ -236,11 +236,68 @@ test('V5 merge planning and resolution use own view keys for Object.prototype na
   });
   assert.equal(Object.hasOwn(applied.image.commit.views, 'toString'), true);
   assert.equal(applied.image.commit.views.toString, digestB);
-  assert.equal(Object.hasOwn(applied.image.commit.views, 'constructor'), true);
-  assert.equal(applied.image.commit.views.constructor, digestC);
+  assert.equal(Object.hasOwn(applied.image.commit.views, 'constructor'), false);
   assert.equal(Object.hasOwn(applied.image.commit.views, '__proto__'), true);
   assert.equal(
     Object.getOwnPropertyDescriptor(applied.image.commit.views, '__proto__')?.value,
     digestD
   );
+});
+
+test('V5 merge preserves clean view deletions and flags delete-vs-modify conflicts', () => {
+  const dL = `sha256-${'1'.repeat(64)}`;
+  const dA = `sha256-${'a'.repeat(64)}`;
+  const dB = `sha256-${'b'.repeat(64)}`;
+  const base = createKnowledgeImageV5({
+    objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }],
+    views: { lexical: dL, extra: dA, toString: dA },
+  });
+  const localDel = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'local',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('local'), meta: {} }],
+    views: { lexical: dL },
+  });
+  const remoteSame = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'remote',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('remote'), meta: {} }],
+    views: { lexical: dL, extra: dA, toString: dA },
+  });
+
+  const cleanPlan = planKnowledgeSyncMergeV5(localDel, remoteSame, base);
+  assert.deepEqual(cleanPlan.conflicts, []);
+  const cleanMerged = applyKnowledgeSyncMergeV5(localDel, remoteSame, base, {
+    plan: cleanPlan,
+    resolution: { decisions: [] },
+    authorize: () => true,
+  });
+  assert.equal(Object.hasOwn(cleanMerged.image.commit.views, 'extra'), false);
+  assert.equal(Object.hasOwn(cleanMerged.image.commit.views, 'toString'), false);
+
+  const remoteMod = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'remote',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('remote-mod'), meta: {} }],
+    views: { lexical: dL, extra: dB, toString: dA },
+  });
+  const conflictPlan = planKnowledgeSyncMergeV5(localDel, remoteMod, base);
+  verifyKnowledgeMergePlanV5(conflictPlan);
+  assert.deepEqual(conflictPlan.conflicts, [
+    { kind: 'view', key: 'extra', ancestor: dA, local: [], remote: [dB] },
+  ]);
+
+  const choseLocal = applyKnowledgeSyncMergeV5(localDel, remoteMod, base, {
+    plan: conflictPlan,
+    resolution: { decisions: [{ kind: 'view', key: 'extra', choice: 'local' }] },
+    authorize: () => true,
+  });
+  assert.equal(Object.hasOwn(choseLocal.image.commit.views, 'extra'), false);
+
+  const choseRemote = applyKnowledgeSyncMergeV5(localDel, remoteMod, base, {
+    plan: conflictPlan,
+    resolution: { decisions: [{ kind: 'view', key: 'extra', choice: 'remote' }] },
+    authorize: () => true,
+  });
+  assert.equal(choseRemote.image.commit.views.extra, dB);
 });

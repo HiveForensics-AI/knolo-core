@@ -22,6 +22,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
@@ -60,7 +64,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -71,7 +74,6 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
@@ -85,7 +87,7 @@ function snapshotBinaryImage(image: unknown): Uint8Array {
   if (isUint8ArrayLike(image)) {
     try {
       const backingBuffer = TYPED_ARRAY_BUFFER_GETTER
-        ? TYPED_ARRAY_BUFFER_GETTER.call(image)
+        ? (TYPED_ARRAY_BUFFER_GETTER.call(image) as ArrayBufferLike)
         : image.buffer;
       if (isDetachedArrayBuffer(backingBuffer)) {
         throw new KiteError(
@@ -94,16 +96,22 @@ function snapshotBinaryImage(image: unknown): Uint8Array {
           'image'
         );
       }
+      const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+        ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(image))
+        : image.byteOffset;
       const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
         ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(image))
         : image.byteLength;
+      const slice = new Uint8Array(backingBuffer, byteOffset, byteLength);
       const copy = new Uint8Array(byteLength);
-      copy.set(image);
+      copy.set(slice);
       return copy;
     } catch (error) {
       if (error instanceof KiteError) throw error;
       const message =
-        error instanceof Error ? error.message : 'KITE image bytes could not be read.';
+        error instanceof Error
+          ? error.message
+          : 'KITE image bytes could not be read.';
       throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
     }
   }
@@ -123,7 +131,9 @@ function snapshotBinaryImage(image: unknown): Uint8Array {
     } catch (error) {
       if (error instanceof KiteError) throw error;
       const message =
-        error instanceof Error ? error.message : 'KITE image buffer could not be read.';
+        error instanceof Error
+          ? error.message
+          : 'KITE image buffer could not be read.';
       throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
     }
   }
@@ -158,7 +168,10 @@ export function namedRetrieval(
       'query'
     );
   }
-  if (typeof normalizedQuery !== 'string' || normalizedQuery.trim().length === 0) {
+  if (
+    typeof normalizedQuery !== 'string' ||
+    normalizedQuery.trim().length === 0
+  ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval must provide a non-empty normalized query.',
@@ -175,6 +188,13 @@ export function namedRetrieval(
   const length = hitIds.length;
   const copied: string[] = [];
   for (let i = 0; i < length; i += 1) {
+    if (hitIds.length !== length) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        'A retrieval hitIds list length changed during validation.',
+        'hitIds'
+      );
+    }
     if (!hasOwn(hitIds, i)) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
@@ -183,7 +203,14 @@ export function namedRetrieval(
       );
     }
     const entry: unknown = hitIds[i];
-    if (typeof entry !== 'string' || entry.length === 0) {
+    if (hitIds.length !== length) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        'A retrieval hitIds list length changed during validation.',
+        'hitIds'
+      );
+    }
+    if (typeof entry !== 'string' || entry.trim().length === 0) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list must contain only non-empty strings.',
@@ -191,6 +218,13 @@ export function namedRetrieval(
       );
     }
     copied.push(entry);
+  }
+  if (hitIds.length !== length) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'A retrieval hitIds list length changed during validation.',
+      'hitIds'
+    );
   }
   return {
     obligationId,
@@ -200,24 +234,155 @@ export function namedRetrieval(
   };
 }
 
+const EXOTIC_HAS_OWN = Object.prototype.hasOwnProperty;
+const EXOTIC_TO_STRING = Object.prototype.toString;
+const EXOTIC_REFLECT_APPLY = Reflect.apply;
+const EXOTIC_NOOP = (): void => {};
+const EXOTIC_WEAK_PROBE: object = {};
+const EXOTIC_ERROR_IS_ERROR = (
+  Error as { isError?: (value: unknown) => boolean }
+).isError;
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (EXOTIC_ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  try {
+    if (EXOTIC_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (
+      EXOTIC_REFLECT_APPLY(EXOTIC_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      EXOTIC_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      EXOTIC_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (
+        EXOTIC_REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined
+      ) {
+        return true;
+      }
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  return false;
+}
+
+function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 export async function discoverObligation(
   mounted: CortexMounted,
   obligation: KiteObligation
 ): Promise<{ hitIds: string[]; sources: string[]; retrieval: KiteRetrieval }> {
-  if (
-    !mounted ||
-    typeof mounted !== 'object' ||
-    Array.isArray(mounted) ||
-    !hasOwn(mounted, 'v5') ||
-    !mounted.v5
-  ) {
+  if (!isPlainObjectRecord(mounted)) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
       'KITE phase 1 reads a V5 Knowledge Image.',
       'image'
     );
   }
-  if (!obligation || typeof obligation !== 'object' || Array.isArray(obligation)) {
+  const mountedRecord = mounted as unknown as Record<string, unknown>;
+  const v5 = hasOwn(mountedRecord, 'v5') ? mountedRecord.v5 : undefined;
+  if (!isPlainObjectRecord(v5)) {
+    throw new KiteError(
+      'KITE_IMAGE_INVALID',
+      'KITE phase 1 reads a V5 Knowledge Image.',
+      'image'
+    );
+  }
+  const v5Mounted = Object.create(null) as Record<string, unknown>;
+  Object.defineProperty(v5Mounted, 'v5', {
+    value: v5,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(v5Mounted, 'pack', {
+    value: undefined,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  for (const field of ['image', 'bytes', 'ids', 'byId'] as const) {
+    if (hasOwn(mountedRecord, field)) {
+      Object.defineProperty(v5Mounted, field, {
+        value: mountedRecord[field],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  if (
+    !obligation ||
+    typeof obligation !== 'object' ||
+    Array.isArray(obligation)
+  ) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'Obligation must be an object with own id and term.',
@@ -246,7 +411,12 @@ export async function discoverObligation(
 
   let retrieved;
   try {
-    retrieved = await retrieveHits(mounted, RETRIEVAL_POLICY, term, undefined);
+    retrieved = await retrieveHits(
+      v5Mounted as unknown as CortexMounted,
+      RETRIEVAL_POLICY,
+      term,
+      undefined
+    );
   } catch (error) {
     if (error instanceof KiteError) throw error;
     if (

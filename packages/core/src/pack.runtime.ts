@@ -78,11 +78,26 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
     return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
   } catch {
@@ -98,12 +113,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -112,7 +121,8 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isTypedArrayWithTag(value: unknown, tag: string): boolean {
-  if (!value || typeof value !== 'object') return false;
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value))
+    return false;
   try {
     return typedArrayTagGetter?.call(value) === tag;
   } catch {
@@ -121,6 +131,13 @@ function isTypedArrayWithTag(value: unknown, tag: string): boolean {
 }
 
 function isAttachedArrayBuffer(buf: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    try {
+      return !arrayBufferDetachedGetter.call(buf);
+    } catch {
+      return false;
+    }
+  }
   try {
     arrayBufferSlice.call(buf, 0, 0);
     return true;
@@ -147,7 +164,26 @@ export function hasSemantic(pack: Pack): boolean {
   if (isArrayBuffer(view.buffer) && !isAttachedArrayBuffer(view.buffer)) {
     return false;
   }
-  return view.length > 0 && view.length % dims === 0;
+  if (view.length === 0 || view.length % dims !== 0) {
+    return false;
+  }
+  const perVectorScale = ownField(sem, 'perVectorScale');
+  if (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') {
+    return false;
+  }
+  const scales = ownField(sem, 'scales');
+  if (scales === undefined) {
+    return perVectorScale !== true;
+  }
+  if (!isTypedArrayWithTag(scales, 'Uint16Array')) return false;
+  const scaleView = scales as Uint16Array;
+  if (
+    isArrayBuffer(scaleView.buffer) &&
+    !isAttachedArrayBuffer(scaleView.buffer)
+  ) {
+    return false;
+  }
+  return scaleView.length === view.length / dims;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -172,6 +208,15 @@ function isNonNegativeSafeInt(value: unknown): value is number {
     value >= 0 &&
     !Object.is(value, -0)
   );
+}
+
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
 }
 
 export async function mountPack(opts: MountOptions): Promise<Pack> {
@@ -222,9 +267,11 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   const meta = parsedMeta as unknown as PackMeta;
   const metaVersion = ownField(meta, 'version');
   if (!isNonNegativeSafeInt(metaVersion) || metaVersion < 1 || metaVersion > 3)
-    throw new Error(`Unsupported legacy pack version: ${String(metaVersion)}.`);
+    throw new Error(
+      `Unsupported legacy pack version: ${describeValue(metaVersion)}.`
+    );
   const metaAgents = ownField(meta, 'agents');
-  if (metaAgents) {
+  if (metaAgents !== undefined) {
     validateAgentRegistry(metaAgents);
   }
 
@@ -328,6 +375,10 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     }
   }
 
+  if (blocks.length > 10_000_000) {
+    throw new Error('Invalid legacy pack block count.');
+  }
+
   let semantic: Pack['semantic'];
   let claimGraph: ClaimGraph | undefined;
 
@@ -393,9 +444,6 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     ) {
       throw new Error('Invalid legacy pack block count.');
     }
-  }
-  if (blocks.length > 10_000_000) {
-    throw new Error('Invalid legacy pack block count.');
   }
   return {
     meta,
@@ -464,7 +512,14 @@ function parseSemanticSection(
   }
 
   const dims = ownField(sem, 'dims');
-  if (!isNonNegativeSafeInt(dims) || dims < 1 || vecLen !== blockCount * dims) {
+  const expectedVecLen =
+    isNonNegativeSafeInt(dims) && dims >= 1 ? blockCount * dims : -1;
+  if (
+    !isNonNegativeSafeInt(dims) ||
+    dims < 1 ||
+    !Number.isSafeInteger(expectedVecLen) ||
+    vecLen !== expectedVecLen
+  ) {
     throw new Error(
       'Invalid legacy pack semantic dimensions or vector alignment.'
     );
@@ -480,7 +535,8 @@ function parseSemanticSection(
     throw new Error('Invalid legacy pack semantic perVectorScale.');
   }
 
-  const vecs = new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen);
+  const vecs = new Int8Array(vecLen);
+  vecs.set(new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen));
 
   let scaleView: Uint16Array | undefined;
   if (scales !== undefined) {
@@ -489,15 +545,25 @@ function parseSemanticSection(
     }
     const scaleLen = ownField(scales, 'length');
     const scaleOffset = ownField(scales, 'byteOffset');
+    const scaleByteLen = isNonNegativeSafeInt(scaleLen) ? scaleLen * 2 : -1;
     if (
       !isNonNegativeSafeInt(scaleOffset) ||
       !isNonNegativeSafeInt(scaleLen) ||
-      scaleOffset + scaleLen * 2 > blob.byteLength
+      !Number.isSafeInteger(scaleByteLen) ||
+      scaleOffset + scaleByteLen > blob.byteLength
     ) {
       throw new Error('Invalid legacy pack semantic scale bounds.');
     }
     if (scaleLen !== blockCount) {
       throw new Error('Invalid legacy pack semantic scale alignment.');
+    }
+    if (
+      vecOffset + vecLen > scaleOffset &&
+      scaleOffset + scaleByteLen > vecOffset
+    ) {
+      throw new Error(
+        'Invalid legacy pack semantic bounds: vectors and scales overlap.'
+      );
     }
     const dv = new DataView(
       blob.buffer,
@@ -527,10 +593,36 @@ function parseSemanticSection(
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
-    if (!src.trim() || src.includes('\0')) {
+    if (
+      !src.trim() ||
+      src.includes('\0') ||
+      /[\u0000-\u001f\u007f]/.test(src)
+    ) {
       throw new TypeError(
-        'mountPack({src}) URL must be a non-empty string without NUL bytes.'
+        'mountPack({src}) URL must be a non-empty string without NUL or control characters.'
       );
+    }
+    let parsedUrl: URL | undefined;
+    try {
+      parsedUrl = new URL(src);
+    } catch {
+      parsedUrl = undefined;
+    }
+    if (parsedUrl) {
+      if (
+        parsedUrl.protocol === 'javascript:' ||
+        parsedUrl.protocol === 'vbscript:' ||
+        parsedUrl.protocol === 'file:'
+      ) {
+        throw new TypeError(
+          `Unsupported mountPack URL protocol: ${parsedUrl.protocol}`
+        );
+      }
+      if (parsedUrl.username || parsedUrl.password) {
+        throw new TypeError(
+          'mountPack URL must not include embedded credentials.'
+        );
+      }
     }
     let res: Response;
     try {
@@ -551,25 +643,31 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
 export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
   if (isTypedArrayWithTag(src, 'Uint8Array')) {
     const view = src as Uint8Array;
-    if (isArrayBuffer(view.buffer)) {
-      assertAttachedArrayBuffer(
-        view.buffer,
-        'Expected non-detached ArrayBuffer.'
-      );
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(view) as ArrayBufferLike)
+      : view.buffer;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(view))
+      : view.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(view))
+      : view.byteLength;
+    if (isArrayBuffer(buffer)) {
+      assertAttachedArrayBuffer(buffer, 'Expected non-detached ArrayBuffer.');
       if (
-        view.buffer instanceof ArrayBuffer &&
-        view.byteOffset === 0 &&
-        view.byteLength === view.buffer.byteLength
+        buffer instanceof ArrayBuffer &&
+        byteOffset === 0 &&
+        byteLength === Number(arrayBufferByteLengthGetter?.call(buffer))
       ) {
-        return view.buffer;
+        return buffer;
       }
-      const copy = new Uint8Array(view.byteLength);
-      copy.set(view);
+      const copy = new Uint8Array(byteLength);
+      copy.set(new Uint8Array(buffer, byteOffset, byteLength));
       return copy.buffer;
     }
-    if (isSharedArrayBuffer(view.buffer)) {
-      const copy = new Uint8Array(view.byteLength);
-      copy.set(view);
+    if (isSharedArrayBuffer(buffer)) {
+      const copy = new Uint8Array(byteLength);
+      copy.set(new Uint8Array(buffer, byteOffset, byteLength));
       return copy.buffer;
     }
     throw new TypeError('Expected pack bytes as Uint8Array or ArrayBuffer.');
@@ -580,12 +678,14 @@ export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
       return src;
     }
     const crossRealm = src as ArrayBuffer;
-    const copy = new Uint8Array(crossRealm.byteLength);
+    const byteLength = Number(arrayBufferByteLengthGetter?.call(crossRealm));
+    const copy = new Uint8Array(byteLength);
     copy.set(new Uint8Array(crossRealm));
     return copy.buffer;
   }
   if (isSharedArrayBuffer(src)) {
-    const copy = new Uint8Array(src.byteLength);
+    const byteLength = Number(sharedArrayBufferByteLengthGetter?.call(src));
+    const copy = new Uint8Array(byteLength);
     copy.set(new Uint8Array(src));
     return copy.buffer;
   }

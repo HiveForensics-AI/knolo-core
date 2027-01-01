@@ -934,6 +934,9 @@ export class KnoloOpenClawService {
           ? { code: 'BOUND_EXCEEDED' }
           : {}),
       };
+      if (result.certificate !== null && result.certificate !== undefined) {
+        assertKiteJsonSize('certificate', result.certificate);
+      }
       outcome = {
         status: result.verdict,
         ...(invarianceRoot ? { roots: { invarianceRoot } } : {}),

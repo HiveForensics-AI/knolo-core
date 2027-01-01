@@ -27,6 +27,14 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const NOOP = (): void => {};
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -71,6 +79,10 @@ const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
   'buffer'
 )?.get;
 const WEAK_PROBE: object = {};
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
 
 function hasBuiltinBrand(value: object): boolean {
   try {
@@ -102,6 +114,28 @@ function hasBuiltinBrand(value: object): boolean {
     return true;
   } catch {
     // not a WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   if (REGEXP_SOURCE) {
     try {
@@ -158,7 +192,30 @@ function hasBuiltinBrand(value: object): boolean {
       // not this boxed primitive
     }
   }
-  if (value instanceof Error) return true;
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      // not an Error
+    }
+  }
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (
+    !ERROR_IS_ERROR &&
+    typeof structuredClone === 'function' &&
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+  ) {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 
@@ -200,10 +257,22 @@ function snapshotUint8Array(value: unknown): Uint8Array | null {
   try {
     const tag = REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []);
     if (tag !== 'Uint8Array') return null;
-    const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike;
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      value,
+      []
+    ) as ArrayBufferLike;
     if (isDetachedArrayBuffer(buffer)) return null;
-    const byteOffset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, value, []) as number;
-    const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, value, []) as number;
+    const byteOffset = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_OFFSET,
+      value,
+      []
+    ) as number;
+    const byteLength = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_LENGTH,
+      value,
+      []
+    ) as number;
     const view = new Uint8Array(buffer, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
     copy.set(view);
@@ -225,13 +294,12 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) {
-      // Allow cross-realm plain objects whose prototype chain terminates at null
-      // and whose intrinsic toString tag is [object Object].
+      // Allow cross-realm plain objects whose prototype chain terminates at null.
       const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
       if (grandProto !== null) return false;
-      if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-        return false;
-      }
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
     }
     if (hasBuiltinBrand(value)) return false;
     return true;
@@ -258,7 +326,11 @@ export function requireDigest(
 export function fileSha256(bytes: Uint8Array): Digest {
   const safe = snapshotUint8Array(bytes);
   if (!safe) {
-    throw new CompositionError('COMPOSITION_INVALID', 'bytes must be a live Uint8Array.', 'bytes');
+    throw new CompositionError(
+      'COMPOSITION_INVALID',
+      'bytes must be a live Uint8Array.',
+      'bytes'
+    );
   }
   return `sha256-${sha256Hex(safe)}`;
 }
@@ -280,10 +352,18 @@ export function exactKeys(
   try {
     keys = OBJ_KEYS(value);
   } catch {
-    throw new CompositionError(code, `${path} keys could not be enumerated.`, path);
+    throw new CompositionError(
+      code,
+      `${path} keys could not be enumerated.`,
+      path
+    );
   }
   if (keys.length > MAX_EXACT_KEYS) {
-    throw new CompositionError(code, `${path} exceeds maximum key count.`, path);
+    throw new CompositionError(
+      code,
+      `${path} exceeds maximum key count.`,
+      path
+    );
   }
   const allowedSet = new Set<string>();
   for (let i = 0; i < allowed.length; i += 1) {
@@ -292,7 +372,11 @@ export function exactKeys(
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i];
     if (!allowedSet.has(key)) {
-      throw new CompositionError(code, `${path} has unexpected field ${key}.`, path);
+      throw new CompositionError(
+        code,
+        `${path} has unexpected field ${key}.`,
+        path
+      );
     }
   }
 }
@@ -301,11 +385,7 @@ export function validToken(
   value: unknown,
   max = COMPOSITION_MAX_ALIAS_LENGTH
 ): value is string {
-  if (
-    typeof max !== 'number' ||
-    !Number.isInteger(max) ||
-    max < 1
-  ) {
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
     return false;
   }
   if (typeof value !== 'string' || value.length === 0 || value.length > max) {
@@ -350,19 +430,29 @@ export function validRelativePath(value: unknown): value is string {
     if (code < 0x20 || code === 0x7f) return false;
   }
   const parts = value.split('/');
-  return parts.every((part) => part.length > 0 && part !== '.' && part !== '..');
+  return parts.every(
+    (part) => part.length > 0 && part !== '.' && part !== '..'
+  );
 }
 
 export function asBytes(value: unknown, path: string): Uint8Array {
   const safe = snapshotUint8Array(value);
   if (safe) return safe;
-  throw new CompositionError('COMPOSITION_INVALID', `${path} must be bytes.`, path);
+  throw new CompositionError(
+    'COMPOSITION_INVALID',
+    `${path} must be bytes.`,
+    path
+  );
 }
 
 export function copyBuffer(bytes: Uint8Array): ArrayBuffer {
   const safe = snapshotUint8Array(bytes);
   if (!safe) {
-    throw new CompositionError('COMPOSITION_INVALID', 'bytes must be a live Uint8Array.', 'bytes');
+    throw new CompositionError(
+      'COMPOSITION_INVALID',
+      'bytes must be a live Uint8Array.',
+      'bytes'
+    );
   }
   return safe.buffer as ArrayBuffer;
 }
@@ -370,7 +460,11 @@ export function copyBuffer(bytes: Uint8Array): ArrayBuffer {
 export function encodeBase64(bytes: Uint8Array): string {
   const safe = snapshotUint8Array(bytes);
   if (!safe) {
-    throw new CompositionError('COMPOSITION_INVALID', 'bytes must be a live Uint8Array.', 'bytes');
+    throw new CompositionError(
+      'COMPOSITION_INVALID',
+      'bytes must be a live Uint8Array.',
+      'bytes'
+    );
   }
   const chunks: string[] = [];
   for (let offset = 0; offset < safe.length; offset += BASE64_ENCODE_CHUNK) {
@@ -389,13 +483,21 @@ export function decodeBase64(value: unknown, path: string): Uint8Array {
     value.length % 4 !== 0 ||
     !BASE64_PATTERN.test(value)
   ) {
-    throw new CompositionError('ATTESTATION_INVALID', `${path} must be base64.`, path);
+    throw new CompositionError(
+      'ATTESTATION_INVALID',
+      `${path} must be base64.`,
+      path
+    );
   }
   let binary: string;
   try {
     binary = atob(value);
   } catch {
-    throw new CompositionError('ATTESTATION_INVALID', `${path} must be base64.`, path);
+    throw new CompositionError(
+      'ATTESTATION_INVALID',
+      `${path} must be base64.`,
+      path
+    );
   }
   const out = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
@@ -403,7 +505,11 @@ export function decodeBase64(value: unknown, path: string): Uint8Array {
   }
   // Reject non-canonical trailing pad bits (e.g. "AB==" when canonical is "AA==").
   if (encodeBase64(out) !== value) {
-    throw new CompositionError('ATTESTATION_INVALID', `${path} must be canonical base64.`, path);
+    throw new CompositionError(
+      'ATTESTATION_INVALID',
+      `${path} must be canonical base64.`,
+      path
+    );
   }
   return out;
 }

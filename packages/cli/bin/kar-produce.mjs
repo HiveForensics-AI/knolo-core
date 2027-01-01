@@ -1,6 +1,12 @@
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  readBounded,
+  readBoundedJson,
+  readBoundedText,
+  resolveUserPath,
+} from './kar-limits.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -137,7 +143,7 @@ function applyProposals(authoring, flags) {
   const applied = authoring.applyProducerDecisions(run, decisions);
   if (!applied.ok) return fail(flags, applied.diagnostics);
   const out = required(flags, 'out');
-  writeNew(out, out.endsWith('.json') ? authoring.emitCegSourceJson(applied.source) : authoring.emitCegSourceYaml(applied.source));
+  writeNew(out, /\.json$/i.test(out) ? authoring.emitCegSourceJson(applied.source) : authoring.emitCegSourceYaml(applied.source));
   if (flags.json) console.log(JSON.stringify({ ok: true, concepts: Object.keys(applied.source.concepts).length, relations: applied.source.relations.length }, null, 2));
   else console.log(`CEG SOURCE\nconcepts         ${Object.keys(applied.source.concepts).length}\nrelations        ${applied.source.relations.length}\nwrote            ${out}`);
 }
@@ -184,8 +190,25 @@ function testDomain(authoring, loaded, flags) {
 function writeAutoSource(authoring, flags, run) {
   const out = required(flags, 'out');
   const production = productionPath(out);
-  writeNew(out, out.endsWith('.json') ? authoring.emitCegSourceJson(run.fragment) : authoring.emitCegSourceYaml(run.fragment));
-  writeNew(production, `${JSON.stringify(run, null, 2)}\n`);
+  const outPath = resolve(out);
+  const productionResolved = resolve(production);
+  if (pathExistsOrSymlink(productionResolved)) {
+    throw new Error(`Refusing to overwrite ${production}. Choose a new --out path.`);
+  }
+  const sourceText = /\.json$/i.test(out)
+    ? authoring.emitCegSourceJson(run.fragment)
+    : authoring.emitCegSourceYaml(run.fragment);
+  writeNew(out, sourceText);
+  try {
+    writeNew(production, `${JSON.stringify(run, null, 2)}\n`);
+  } catch (error) {
+    try {
+      unlinkSync(outPath);
+    } catch {
+      // Preserve the write failure that triggered rollback.
+    }
+    throw error;
+  }
   console.log(`CEG SOURCE\nwrote            ${out}\nproduction       ${production}`);
 }
 
@@ -204,6 +227,9 @@ export function loadDomainDirectory(authoring, directory) {
   const rules = [];
   const rulesDir = path.join(resolved, 'rules');
   if (existsSync(rulesDir)) {
+    if (!statSync(rulesDir).isDirectory()) {
+      return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'rules', message: 'rules path must be a directory.' }] };
+    }
     for (const name of readdirSync(rulesDir).filter((entry) => /\.(ya?ml|json)$/i.test(entry)).sort()) {
       const item = authoring.parseAuthoringDocument(readBoundedText(path.join(rulesDir, name)));
       if (!item.ok) return item;
@@ -211,25 +237,33 @@ export function loadDomainDirectory(authoring, directory) {
       else rules.push(item.value);
     }
   }
-  if (value.rules === undefined) value.rules = rules;
+  const hasOwnRules = Object.hasOwn(value, 'rules');
+  if (!hasOwnRules || value.rules === undefined) value.rules = rules;
   else if (Array.isArray(value.rules)) value.rules = [...rules, ...value.rules];
   const planTemplates = Object.create(null);
-  const inlinePlans = value.planTemplates;
+  const hasOwnInlinePlans = Object.hasOwn(value, 'planTemplates');
+  const inlinePlans = hasOwnInlinePlans ? value.planTemplates : undefined;
   const hasValidInlinePlans = Boolean(
     inlinePlans && typeof inlinePlans === 'object' && !Array.isArray(inlinePlans)
   );
   if (hasValidInlinePlans) Object.assign(planTemplates, inlinePlans);
   const plansDir = path.join(resolved, 'plans');
   if (existsSync(plansDir)) {
-    for (const name of readdirSync(plansDir).filter((entry) => entry.endsWith('.json')).sort()) {
-      planTemplates[name.replace(/\.json$/, '')] = readBoundedJson(path.join(plansDir, name));
+    if (!statSync(plansDir).isDirectory()) {
+      return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'planTemplates', message: 'plans path must be a directory.' }] };
+    }
+    for (const name of readdirSync(plansDir).filter((entry) => /\.json$/i.test(entry)).sort()) {
+      planTemplates[name.replace(/\.json$/i, '')] = readBoundedJson(path.join(plansDir, name));
     }
   }
   if (inlinePlans === undefined || hasValidInlinePlans) value.planTemplates = planTemplates;
   const fixtures = [];
   const fixturesDir = path.join(resolved, 'fixtures');
   if (existsSync(fixturesDir)) {
-    for (const name of readdirSync(fixturesDir).filter((entry) => entry.endsWith('.json')).sort()) {
+    if (!statSync(fixturesDir).isDirectory()) {
+      return { ok: false, diagnostics: [{ severity: 'error', code: 'CEG_DOMAIN_INVALID', path: 'fixtures', message: 'fixtures path must be a directory.' }] };
+    }
+    for (const name of readdirSync(fixturesDir).filter((entry) => /\.json$/i.test(entry)).sort()) {
       fixtures.push(readBoundedJson(path.join(fixturesDir, name)));
     }
   }
@@ -242,10 +276,29 @@ function productionPath(file) {
   return `${file.replace(/\.(ya?ml|json)$/i, '')}.production.json`;
 }
 
+function pathExistsOrSymlink(resolved) {
+  try {
+    lstatSync(resolved);
+    return true;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 function writeNew(file, text) {
   const resolved = resolve(file);
-  if (existsSync(resolved)) throw new Error(`Refusing to overwrite ${file}. Choose a new --out path.`);
-  writeFileSync(resolved, text);
+  if (pathExistsOrSymlink(resolved)) {
+    throw new Error(`Refusing to overwrite ${file}. Choose a new --out path.`);
+  }
+  try {
+    writeFileSync(resolved, text, { flag: 'wx' });
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${file}. Choose a new --out path.`);
+    }
+    throw error;
+  }
 }
 
 function fail(flags, diagnostics) {
@@ -262,7 +315,7 @@ function required(flags, name) {
 }
 
 function resolve(file) {
-  return path.resolve(process.cwd(), file);
+  return resolveUserPath(file);
 }
 
 function readBytes(file) {

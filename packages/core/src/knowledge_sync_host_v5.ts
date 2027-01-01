@@ -262,7 +262,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
           checkpoint
         );
       }
-      if (attempt < maxAttempts) {
+      if (attempt < maxAttempts && !isReplayStoreError(error)) {
         await options.monitor?.({
           kind: 'transfer.retry',
           requestId: options.request.requestId,
@@ -325,7 +325,9 @@ function selectPeer(
   }
   const unique = [
     ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
-  ].sort((left, right) => left.peerId.localeCompare(right.peerId));
+  ].sort((left, right) =>
+    left.peerId < right.peerId ? -1 : left.peerId > right.peerId ? 1 : 0
+  );
   if (peerId) {
     const selected = unique.find((peer) => peer.peerId === peerId);
     if (!selected)
@@ -348,6 +350,7 @@ function validateCheckpoint(
     checkpoint.requestId !== requestId ||
     !Number.isSafeInteger(checkpoint.offset) ||
     checkpoint.offset < 0 ||
+    Object.is(checkpoint.offset, -0) ||
     (checkpoint.totalBytes !== undefined &&
       (!Number.isSafeInteger(checkpoint.totalBytes) ||
         checkpoint.totalBytes < checkpoint.offset))
@@ -362,7 +365,15 @@ function isExpiredError(error: unknown): boolean {
 }
 
 function isReplayError(error: unknown): boolean {
-  return errorMessage(error).toLowerCase().includes('replay');
+  return errorMessage(error).toLowerCase().includes('replay detected');
+}
+
+/**
+ * The replay cache is full or its durable store is closed. The request is not
+ * a replay, and sending the image again cannot get it admitted.
+ */
+function isReplayStoreError(error: unknown): boolean {
+  return /sync replay (cache|store)/i.test(errorMessage(error));
 }
 
 function errorMessage(error: unknown): string {

@@ -197,3 +197,21 @@ test('validation probe', async () => {
   );
   await assert.rejects(live.removeDocument('missing'), /unknown id/i);
 });
+
+test('a malformed semantic sidecar data URI is ignored instead of throwing', async () => {
+  const pack = await mountPack({
+    src: await buildPack([{ id: 'a', text: 'alpha beta' }]),
+  });
+  // Malformed percent escape: decodeURIComponent throws URIError.
+  const percent = query(pack, 'alpha', {
+    semantic: { enabled: true, sidecarPath: 'data:text/plain,%E0%A4%A' },
+  });
+  assert.ok(Array.isArray(percent));
+  assert.equal(percent.length, 1);
+  // Invalid base64: atob throws.
+  const base64 = query(pack, 'alpha', {
+    semantic: { enabled: true, sidecarPath: 'data:application/json;base64,%%%%' },
+  });
+  assert.ok(Array.isArray(base64));
+  assert.equal(base64.length, 1);
+});

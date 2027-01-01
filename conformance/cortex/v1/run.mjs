@@ -43,6 +43,14 @@ const tamper = await verifyCortexAnswer({ image: pack, question: found.question,
 const replay = await verifyCortexAnswer({ image: pack, question: found.question, result: found });
 const v5Replay = await verifyCortexAnswer({ image: v5.bytes, question: v5Found.question, result: v5Found });
 
+// A trace is stored and checked later, often by a newer core.
+const stored = JSON.parse(readFileSync(path.join(here, 'trace-core-6.2.6.json'), 'utf8'));
+const storedReplay = await verifyCortexAnswer({
+  image: new Uint8Array(Buffer.from(stored.image, 'base64')),
+  question: stored.trace.question,
+  result: stored.trace,
+});
+
 const actual = {
   v4Find: {
     status: found.answer.status,
@@ -69,6 +77,8 @@ const actual = {
 
 assert.equal(replay.ok, true);
 assert.equal(v5Replay.ok, true);
+assert.equal(storedReplay.ok, true, storedReplay.message);
+assert.notEqual(stored.trace.receipt.traceRoot, found.receipt.traceRoot);
 assert.equal(tamper.ok, false);
 assert.equal(abstained.answer.gaps.some((gap) => gap.reason === 'model-required'), true);
 assert.equal(found.answer.text, '');

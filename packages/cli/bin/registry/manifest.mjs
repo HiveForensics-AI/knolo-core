@@ -58,7 +58,7 @@ export function validatePackManifest(value, options = {}) {
   if (!isCleanIdentifier(name)) {
     throw new Error('Registry manifest name is invalid.');
   }
-  if (expectedName && name !== expectedName) {
+  if (expectedName !== undefined && name !== expectedName) {
     throw new Error(
       `Registry manifest name mismatch: expected ${expectedName}, got ${name}.`
     );
@@ -72,7 +72,7 @@ export function validatePackManifest(value, options = {}) {
     throw new Error('Registry manifest version is invalid.');
   }
   if (
-    requestedVersion &&
+    requestedVersion !== undefined &&
     requestedVersion !== 'latest' &&
     version !== requestedVersion
   ) {

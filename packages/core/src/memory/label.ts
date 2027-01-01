@@ -3,7 +3,11 @@ import { normalize } from '../tokenize.js';
 export function normalizeMemoryLabel(label: string): string {
   if (typeof label !== 'string') return '';
 
-  const lowered = label.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().trim();
+  const lowered = label
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .trim();
   if (!lowered) return '';
 
   const dotted = lowered
@@ -27,16 +31,37 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
 export function validateMemoryLabels(
   labels?: string | readonly string[] | null
 ): string[] {
   if (labels === undefined || labels === null) return [];
 
-  const values = typeof labels === 'string' ? [labels] : labels;
+  if (typeof labels === 'string') {
+    const normalized = normalizeMemoryLabel(labels);
+    return normalized ? [normalized] : [];
+  }
+
+  if (!Array.isArray(labels)) {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+
+  const len = labels.length;
   const seen = new Set<string>();
   const out: string[] = [];
 
-  for (const label of values) {
+  for (let i = 0; i < len; i += 1) {
+    if (labels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
+    if (!HAS_OWN.call(labels, i)) {
+      throw new Error('Memory labels must not contain sparse holes.');
+    }
+    const label = labels[i];
+    if (labels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
     if (typeof label !== 'string') {
       throw new Error('Memory labels must be strings.');
     }
@@ -44,6 +69,10 @@ export function validateMemoryLabels(
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);
+  }
+
+  if (labels.length !== len) {
+    throw new Error('Memory labels array length changed during validation.');
   }
 
   out.sort(compareCodeUnits);

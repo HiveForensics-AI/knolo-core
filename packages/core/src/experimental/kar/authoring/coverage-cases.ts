@@ -24,8 +24,110 @@ export type KarCoveragePackExpansion =
   | { ok: true; cases: KarCoveragePackCase[]; domainPack: { id: string; version: string; root: string } }
   | { ok: false; diagnostics: CegDiagnostic[] };
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const NOOP_BRAND = (): void => {};
+const WEAK_PROBE_BRAND: object = {};
+const ERROR_IS_ERROR_BRAND = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
+const MAP_HAS_BRAND = Map.prototype.has;
+const SET_HAS_BRAND = Set.prototype.has;
+const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
+const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
+const WEAK_REF_DEREF_BRAND =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN_BRAND = Promise.prototype.then;
+const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG_BRAND = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
+const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
+const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF_BRAND =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR_BRAND === 'function' && ERROR_IS_ERROR_BRAND(value)) {
+    return true;
+  }
+  if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return true;
+  if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return true;
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG_BRAND) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== undefined) return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  const calls: Array<[Function | undefined, unknown[]]> = [
+    [DATE_VALUE_OF_BRAND, []],
+    [MAP_HAS_BRAND, [undefined]],
+    [SET_HAS_BRAND, [undefined]],
+    [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
+    [WEAK_REF_DEREF_BRAND, []],
+    [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
+    [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
+    [REGEXP_SOURCE_BRAND, []],
+    [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
+    [DATA_VIEW_BYTE_LENGTH_BRAND, []],
+    [BOOLEAN_VALUE_OF_BRAND, []],
+    [NUMBER_VALUE_OF_BRAND, []],
+    [STRING_VALUE_OF_BRAND, []],
+    [SYMBOL_VALUE_OF_BRAND, []],
+    [BIGINT_VALUE_OF_BRAND, []],
+  ];
+  for (const [fn, args] of calls) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   KnowledgeSyncReplayCacheV1,
   acceptKnowledgeExchangeTransferWithEd25519,
+  claimKnowledgeExchangeReplayV1,
   createKnowledgeExchangeDecisionV1,
   createKnowledgeExchangeOfferV1,
   createKnowledgeExchangeReceiptV1,
@@ -616,4 +617,30 @@ test('KIP-0028 exchange verifiers require strict boolean true from verifySignatu
     resolveKey: () => fx.recipientPublicKey,
     verifySignature: () => true,
   });
+});
+
+test('KIP-0028 replay claim reports a full or failing replay cache as such, not as a replay', () => {
+  const first = `sha256-${'1'.repeat(64)}`;
+  const second = `sha256-${'2'.repeat(64)}`;
+  const cache = new KnowledgeSyncReplayCacheV1({ maxEntries: 1 });
+  claimKnowledgeExchangeReplayV1(cache, first, 300, 150);
+  assert.throws(() => claimKnowledgeExchangeReplayV1(cache, first, 300, 150), {
+    message: 'V5 exchange replay detected.',
+  });
+  assert.throws(() => claimKnowledgeExchangeReplayV1(cache, second, 300, 150), {
+    message: 'V5 exchange replay cache capacity exhausted.',
+  });
+  // The first entry has expired, so there is room again.
+  claimKnowledgeExchangeReplayV1(cache, second, 400, 300);
+
+  // A host that cannot save the replay file gets the file error.
+  const unsaved = new KnowledgeSyncReplayCacheV1({
+    onChange: () => {
+      throw new Error("ENOSPC: no space left on device, open 'replay.cbor'");
+    },
+  });
+  assert.throws(
+    () => claimKnowledgeExchangeReplayV1(unsaved, first, 300, 150),
+    /ENOSPC/
+  );
 });
