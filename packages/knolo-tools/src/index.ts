@@ -120,7 +120,8 @@ export const KNOLO_SEARCH_STOPWORDS = [
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
-const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
+// NFKC turns an ellipsis into three dots; keep .env and ../path intact.
+const SEARCH_LEADING_PUNCTUATION = /^(?:[(\[{'\u2018\u201c]|\.{3})+/u;
 const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
