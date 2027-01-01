@@ -63,6 +63,8 @@ const SUBCOMMANDS = new Set([
   'inspect',
   'migrate',
   'verify',
+  'verify-run',
+  'run',
   'explain',
   'receipt',
   'lock',
@@ -249,6 +251,8 @@ Commands:
   inspect <pack>          Inspect pack format, sections, and manifest
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
+  verify-run <run-log>    Verify a run log offline
+  run                     Redact a run log
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, cite, journal, or report a portable receipt
   lock                    Show current and previous knolo.lock.json pins
@@ -313,6 +317,9 @@ ${describeRegistryListPages('packs')}
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
+    'verify-run':
+      'Usage: knolo verify-run <run-log> [--packs <dir>] [--receipts <dir>] [--lock <knolo.lock.json>] [--answer <file>] [--expect-root <digest>] [--allow-incomplete] [--json]\n\nChecks a knolo-runlog-v1 chain offline. It does not contact a registry. A missing receipt or pack, a digest mismatch, or an incomplete run exits non-zero. --allow-incomplete accepts a run that has no terminal entry. --expect-root compares the final entry digest. A run log is an integrity check. It does not mean a claim is proven.',
+    run: 'Usage: knolo run redact <run-log> --seq <n> --field <name> --out <dir> [--remove-local]\n\nWrites a new redacted export and refuses to overwrite the source. Redacting an export does not erase the original local file. --remove-local removes the disclosed content from local storage. Tool names, model ids, and timestamps stay visible.',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
@@ -2209,6 +2216,12 @@ async function main() {
         const core = await loadCore();
         const { runReceiptCli } = await import('./receipt.mjs');
         return await runReceiptCli(commandArgs, { core });
+      }
+      if (command === 'verify-run' || command === 'run') {
+        const { runRunLogCli } = await import('./runlog.mjs');
+        const result = await runRunLogCli(command, commandArgs);
+        if (result?.exitCode) process.exit(result.exitCode);
+        return;
       }
       if (command === 'lock') {
         const { runLockCli } = await import('./lock.mjs');

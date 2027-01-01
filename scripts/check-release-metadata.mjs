@@ -87,9 +87,12 @@ for (const relativePath of npmPackages) {
                 name === '@knolo/exchange'
               ? '^0.1.1'
               : relativePath === 'packages/cli/package.json' &&
-                  name === '@knolo/tools'
-                ? '^0.2.5'
-                : coreRange;
+                  name === '@knolo/runlog'
+                ? '^0.1.0'
+                : relativePath === 'packages/cli/package.json' &&
+                    name === '@knolo/tools'
+                  ? '^0.2.5'
+                  : coreRange;
         assert.equal(
           range,
           expected,
@@ -196,6 +199,16 @@ assert.equal(aiSdkPackage.peerDependencies?.ai, '^7.0.0');
 assert.equal(aiSdkPackage.dependencies?.ai, undefined);
 assert.equal(aiSdkPackage.devDependencies?.ai, '7.0.166');
 
+const runlogVersion = '0.1.0';
+const runlogPackage = readJson('packages/runlog/package.json');
+assert.equal(runlogPackage.name, '@knolo/runlog');
+assert.equal(runlogPackage.version, runlogVersion);
+assert.equal(runlogPackage.license, 'Apache-2.0');
+assert.notEqual(runlogPackage.private, true);
+assert.equal(runlogPackage.publishConfig?.access, 'public');
+assert.equal(runlogPackage.engines?.node, '>=20');
+assert.equal(runlogPackage.dependencies?.['@knolo/core'], toolsKiteCoreRange);
+
 const mastraVersion = '0.1.3';
 const mastraPackage = readJson('packages/mastra/package.json');
 assert.equal(mastraPackage.name, '@knolo/mastra');
@@ -270,5 +283,5 @@ assert.equal(openclawPackage.dependencies?.['@knolo/tools'], '^0.1.0');
 assert.equal(openclawPackage.engines?.node, '>=24.16.0');
 
 console.log(
-  `Release metadata passed for npm ${releaseVersion} with core ${coreReleaseVersion} and CLI ${cliReleaseVersion}. Rust and ICP stay ${platformVersion}. Python is ${pythonVersion}. @knolo/tools is ${toolsVersion}. @knolo/mcp is ${mcpVersion}. @knolo/ai-sdk is ${aiSdkVersion}. @knolo/mastra is ${mastraVersion} and is not published. @knolo/openai-agents is ${openaiAgentsVersion} and is not published. n8n-nodes-knolo is ${n8nNodesVersion} and is not published. @knolo/openclaw stays ${openclawVersion}. @knolo/box is 0.1.4.`
+  `Release metadata passed for npm ${releaseVersion} with core ${coreReleaseVersion} and CLI ${cliReleaseVersion}. Rust and ICP stay ${platformVersion}. Python is ${pythonVersion}. @knolo/tools is ${toolsVersion}. @knolo/mcp is ${mcpVersion}. @knolo/ai-sdk is ${aiSdkVersion}. @knolo/mastra is ${mastraVersion} and is not published. @knolo/openai-agents is ${openaiAgentsVersion} and is not published. n8n-nodes-knolo is ${n8nNodesVersion} and is not published. @knolo/runlog is ${runlogVersion} and is not published. @knolo/openclaw stays ${openclawVersion}. @knolo/box is 0.1.4.`
 );
