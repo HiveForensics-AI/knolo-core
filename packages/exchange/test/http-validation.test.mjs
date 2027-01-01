@@ -19,6 +19,20 @@ test('httpsJson rejects non-https URLs, embedded credentials, and control charac
   );
 });
 
+test('httpsJson rejects an idle timeout that Node timers cannot honor', async () => {
+  // Node fires a delay above 2^31 - 1 after 1 ms.
+  for (const idleTimeoutMs of [0, 1.5, 2 ** 31]) {
+    await assert.rejects(
+      () =>
+        httpsJson('https://127.0.0.1:9/offer', {
+          method: 'GET',
+          idleTimeoutMs,
+        }),
+      /idleTimeoutMs must be an integer from 1 to 2147483647/
+    );
+  }
+});
+
 test('readLimitedBody rejects non-positive/non-safe-integer limits and still reads valid bodies', async () => {
   for (const badLimit of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
     const stream = Readable.from([Buffer.from('abc')]);

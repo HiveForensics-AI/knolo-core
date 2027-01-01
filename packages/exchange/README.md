@@ -40,6 +40,10 @@ Receive policy is `exchange.json`. An offer outside that policy is refused
 before the image bytes are kept. Shipped configs keep `adopt` at `deny`.
 The command runs only when that field is `allow`.
 
+`offer` and `pull` fail when the peer or relay sends nothing for 60 seconds.
+A pull that stops midway keeps the partial file, and the next pull of that
+offer resumes from it.
+
 A later pull of a different offer for a digest already in the cache checks
 the signature, recipient, expiry, and receive policy, then hashes the cached
 file. A match skips the blob route and still writes a receipt for that offer.
