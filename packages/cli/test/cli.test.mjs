@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { tableRows } from '../bin/query-table.mjs';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 
@@ -389,6 +390,7 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
     .filter(Boolean);
 
   assert.ok(entries.includes('package/bin/knolo.mjs'));
+  assert.ok(entries.includes('package/bin/query-table.mjs'));
   assert.ok(entries.includes('package/bin/registry/commands.mjs'));
   assert.ok(entries.includes('package/bin/registry/credentials.mjs'));
   assert.ok(entries.includes('package/bin/registry/http.mjs'));
@@ -2907,6 +2909,252 @@ for (const version of ['v4', 'v5']) {
     }
   });
 }
+
+test('query pairs a cell beyond the snippet with its headers on V4 and V5', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-table-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('../../core/dist/index.js');
+  const text = [
+    '| Stop | Weekday | Saturday | Sunday |',
+    '| --- | ---: | ---: | ---: |',
+    '| Linden | 15:00 | 14:10 | 11:20 |',
+    '| Mill | 15:01 | 14:12 | 11:22 |',
+    '| Elm | 15:02 | 14:13 | 11:23 |',
+    '| Dock | 15:03 | 14:14 | 11:24 |',
+    '| Cedarbank | 17:40 | 12:35 | 09:05 |',
+  ].join('\n');
+  const source = 'pickup.md';
+  writeFileSync(
+    path.join(cwd, 'v4.knolo'),
+    await core.buildPack([{ id: source, text }])
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(text),
+        meta: { source },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'v5.knolo'), image.bytes);
+
+  const eql = 'FROM chunk SEARCH "Cedarbank" LIMIT 1';
+  const receipt = path.join(cwd, 'receipt.json');
+  for (const args of [
+    ['query', 'Cedarbank', '--pack', 'v4.knolo'],
+    ['query', eql, '--pack', 'v5.knolo'],
+    ['v5', 'query', 'v5.knolo', eql],
+  ]) {
+    const query = [...args, '--json', '--receipt', 'receipt.json'];
+    const plain = JSON.parse(runCli(query, cwd));
+    assert.doesNotMatch(plain.hits[0].snippet, /Cedarbank|12:35/);
+    const before = readFileSync(receipt);
+    rmSync(receipt);
+    const flag = ['--table-row', 'Cedarbank'];
+    const shown = JSON.parse(runCli([...query, ...flag], cwd));
+    assert.deepEqual(readFileSync(receipt), before);
+    assert.deepEqual(shown.hits[0].tableRows, {
+      matches: [
+        {
+          line: 7,
+          cells: [
+            { header: 'Stop', value: 'Cedarbank' },
+            { header: 'Weekday', value: '17:40' },
+            { header: 'Saturday', value: '12:35' },
+            { header: 'Sunday', value: '09:05' },
+          ],
+        },
+      ],
+      truncated: false,
+    });
+    delete shown.hits[0].tableRows;
+    assert.deepEqual(shown, plain);
+    assert.match(
+      runCli([...args, ...flag], cwd),
+      /table line 7: "Stop"="Cedarbank".*"Saturday"="12:35"/
+    );
+  }
+});
+
+test('table rows keep empty cells, repeated headers and escaped pipes in order', () => {
+  const text = [
+    '| Area | Desk | Desk |',
+    '| :-- | --- | --: |',
+    '| East Annex | A | B |',
+    '| - | - | - |',
+    '| East | | A\\|B |',
+    '',
+    '| City | Area |',
+    '| --- | --- |',
+    '| 大田 | East |',
+  ].join('\r\n');
+  const { matches, truncated } = tableRows(text, 'East');
+  assert.equal(truncated, false);
+  assert.deepEqual(
+    matches.map((m) => m.line),
+    [5, 9]
+  );
+  assert.deepEqual(matches[0].cells, [
+    { header: 'Area', value: 'East' },
+    { header: 'Desk', value: '' },
+    { header: 'Desk', value: 'A|B' },
+  ]);
+  assert.deepEqual(matches[1].cells[0], { header: 'City', value: '大田' });
+  assert.deepEqual(tableRows(text, 'A|B').matches, [matches[0]]);
+  assert.deepEqual(tableRows(text, 'east').matches, []);
+});
+
+test('table rows skip fenced examples and ambiguous columns', () => {
+  const header = '| Stop | Time |\n| --- | --- |';
+  const example = header + '\n| Elm | 13:30 |';
+  const text = [
+    '~~~~md',
+    example,
+    '~~~',
+    example,
+    '~~~~',
+    '```markdown',
+    example,
+    '```',
+    '| Stop | Time |',
+    '| --- | --- | --- |',
+    '| Elm | 12:45 |',
+    '',
+    '| Stop | |',
+    '| --- | --- |',
+    '| Elm | 13:00 |',
+    '',
+    header,
+    '| Elm |',
+    '| Elm | 13:15 | extra |',
+    '',
+    '| Elm | 14:00 |',
+  ].join('\n');
+  assert.deepEqual(tableRows(text, 'Elm'), { matches: [], truncated: false });
+
+  for (const [prefix, marker] of [
+    ['- ', '```'],
+    ['1. ', '~~~'],
+    ['10) ', '````'],
+  ]) {
+    const pad = ' '.repeat(prefix.length);
+    const list = [
+      prefix + marker + 'md',
+      ...example.split('\n').map((line) => pad + line),
+      pad + marker,
+      '',
+      header,
+      '| Elm | 15:34 |',
+    ].join('\n');
+    const result = tableRows(list, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+    assert.equal(result.truncated, false);
+  }
+
+  const real = header + '\n| Elm | 15:34 |';
+  for (const lead of [
+    '```sample```',
+    '```md\n\t```\n' + example + '\n```',
+    '~~~`code`\n' + example + '\n~~~',
+    '- ```md\n  ' + example.replaceAll('\n', '\n  '),
+  ]) {
+    const result = tableRows(lead + '\n\n' + real, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+  }
+
+  for (const [label, pad, extra] of [
+    ['- Example:', '  ', '  '],
+    ['1. Example:\n', '   ', ' '],
+    ['* - Example:', '    ', '   '],
+    ['-\tExample:', '\t', ' '],
+    ['  + Example:', '    ', ''],
+  ]) {
+    const block = [
+      label,
+      pad + extra + '```md',
+      ...example.split('\n').map((line) => pad + line),
+      pad + '```',
+      '',
+      real,
+    ].join('\n');
+    const result = tableRows(block, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+    assert.equal(result.truncated, false);
+  }
+
+  const nested = '- Timetable:\n\n    ' + real.replaceAll('\n', '\n    ');
+  assert.equal(tableRows(nested, 'Elm').matches[0].line, 5);
+  assert.deepEqual(
+    tableRows('    ' + example.replaceAll('\n', '\n    '), 'Elm').matches,
+    []
+  );
+  const siblings = '- | Stop | Time |\n  | --- | --- |\n- | Elm | 00:11 |';
+  assert.deepEqual(tableRows(siblings, 'Elm').matches, []);
+});
+
+test('table rows flag a fourth match and never show a cut-off row', () => {
+  const header = '| Stop | Time |\n| --- | --- |\n';
+  const row = '| Elm | 12:00 |\n';
+  const four = tableRows(header + row.repeat(4), 'Elm');
+  assert.deepEqual(
+    four.matches.map((m) => m.line),
+    [3, 4, 5]
+  );
+  assert.equal(four.truncated, true);
+  assert.equal(tableRows(header + row.repeat(3), 'Elm').truncated, false);
+  const prefix = '\n'.repeat(256 * 1024 - header.length - row.length + 1);
+  for (const text of [
+    prefix + header + row + 'more',
+    header + '| Elm |' + 'x'.repeat(512) + '|',
+  ]) {
+    assert.deepEqual(tableRows(text, 'Elm'), { matches: [], truncated: true });
+  }
+
+  const longRow = '| Dock | ' + 'x'.repeat(512) + ' |\n';
+  const later = tableRows(header + longRow + row, 'Elm');
+  assert.equal(later.truncated, true);
+  assert.deepEqual(later.matches, [
+    {
+      line: 4,
+      cells: [
+        { header: 'Stop', value: 'Elm' },
+        { header: 'Time', value: '12:00' },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    tableRows(longRow + '| --- | --- |\n' + row, 'Elm').matches,
+    []
+  );
+});
+
+test('query requires a cell value for --table-row before opening a pack', () => {
+  for (const args of [
+    ['query', 'elm'],
+    ['v5', 'query', 'test.v5', 'FROM chunk LIMIT 1'],
+  ]) {
+    for (const tail of [[], ['   '], ['--json']]) {
+      const result = spawnSync(
+        process.execPath,
+        [cliPath, ...args, '--table-row', ...tail],
+        { encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Missing value for --table-row/);
+      assert.equal(result.stdout, '');
+    }
+  }
+});
 
 test('query rejects missing flag values before using the default pack', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-flags-'));

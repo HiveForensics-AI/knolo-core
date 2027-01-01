@@ -32,6 +32,7 @@ import {
   runHubWhoami,
   runHubYank,
 } from './registry/commands.mjs';
+import { printTableRows, tableRows } from './query-table.mjs';
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
@@ -299,7 +300,7 @@ ${describeRegistryListPages('packs')}
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
     build: 'Usage: knolo build',
     query:
-      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
+      'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--table-row <value>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.\n--table-row shows up to three Markdown rows per hit with an exact, case-sensitive cell match.',
     inspect: 'Usage: knolo inspect <pack.knolo>',
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
@@ -324,7 +325,7 @@ A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
-    v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
+    v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>] [--table-row <value>].',
     kar: 'Usage: knolo kar <evaluate|verify|explain|inspect|graph|package|produce|domain|dossier|coverage|benchmark|demo|conformance> [options]\n\nKnolo Adversarial Retrieval. Semantics are frozen at kar-1-research-1.\n\n  knolo kar evaluate --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..."\n  knolo kar verify   --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --result result.json\n  knolo kar explain  --result result.json\n  knolo kar inspect  --image knowledge.knolo --graph knowledge.kar.json [--plan plan.json]\n  knolo kar graph build --image knowledge.knolo --source knowledge.ceg.yaml --out knowledge.kar.json\n  knolo kar package --image knowledge.knolo --graph knowledge.kar.json --out dist/my-knowledge-kar/\n  knolo kar produce rules --image knowledge.knolo --domain domains/contracts-v4 --out proposals.json\n  knolo kar domain validate domains/contracts-v4\n  knolo kar dossier build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out dossier/\n  knolo kar dossier verify dossier/\n  knolo kar coverage build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out coverage/\n  knolo kar coverage verify coverage/\n  knolo kar benchmark annotate --packet packet.json --decisions decisions.json --out labels.json --role human --reviewer-id <id>\n  knolo kar demo\n  knolo kar conformance\n\n--json prints the machine-readable result. verify exits non-zero when the certificate does not match. Abstention is a result and exits 0. graph and package author a Committed Evidence Graph without changing retrieval. produce proposes CEG Source and does not write committed bytes. dossier packages one evaluation and fails closed when committed fields change. coverage reports met requirements, gaps, and plans that did not decide. A gap is not a false claim. benchmark labels gold without showing producer output. demo and conformance run from a knolo-core checkout.',
     compose:
       'Usage: knolo compose <create|verify|excerpt|query> [options]\n\nOffline composition of Knowledge Images, packs, KAR sidecars, Domain Packs, and bounded excerpts.\n\n  knolo compose create --members members.json --out composition/ [--host knowledge.knolo] [--availability material|digest] [--policy policy.json]\n  knolo compose verify composition/ [--require-material] [--member alias=path]\n  knolo compose excerpt --image knowledge.knolo --object <id> --out excerpt.json\n  knolo compose query --composition composition/ --eql "FROM chunk SEARCH \\"valve\\"" [--question "..."] [--json]\n\ncompositionRoot does not change a V5 state root or a KAR root. statement used means a query or evaluation ran. It does not mean SATISFIED, and it does not mean a claim is true or false. Hub attested: true is a listing flag and is not an attestation root. The CLI does not fetch Hub.',
@@ -1078,12 +1079,19 @@ async function cmdIcp(args) {
   }
 }
 
+function tableRowValue(value) {
+  if (!value?.trim() || value.startsWith('--'))
+    throw createError('Missing value for --table-row');
+  return value.trim();
+}
+
 function parseQueryArgs(args) {
   const opts = { json: false };
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') opts.json = true;
+    else if (arg === '--table-row') opts.tableRow = tableRowValue(args[++i]);
     else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
       const value = args[++i];
       if (!value || value.startsWith('--'))
@@ -1104,12 +1112,18 @@ function querySnippet(text) {
   return normalized.slice(0, splitPair ? limit - 1 : limit);
 }
 
+function queryDisplay(text, opts) {
+  const display = { snippet: querySnippet(text) };
+  if (opts.tableRow) display.tableRows = tableRows(text, opts.tableRow);
+  return display;
+}
+
 async function cmdQuery(core, args) {
   const { positional, opts } = parseQueryArgs(args);
   const question = positional.join(' ').trim();
   if (!question)
     throw createError(
-      'Usage: knolo query <question> [--pack <path>] [--k <number>] [--json]'
+      'Usage: knolo query <question> [--pack <path>] [--k <number>] [--table-row <value>] [--json]'
     );
 
   const config = existsSync(path.resolve(process.cwd(), CONFIG_FILE))
@@ -1151,7 +1165,7 @@ async function cmdQuery(core, args) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
     score: Number(hit.score.toFixed(4)),
-    snippet: querySnippet(hit.text),
+    ...queryDisplay(hit.text, opts),
   }));
 
   if (opts.json) {
@@ -1191,6 +1205,7 @@ async function cmdQuery(core, args) {
     console.log(`   source: ${hit.source}`);
     console.log(`   score: ${hit.score}`);
     console.log(`   snippet: ${hit.snippet}`);
+    printTableRows(hit.tableRows);
   });
 }
 
@@ -1206,9 +1221,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const objects = new Map(image.objects.map((object) => [object.id, object]));
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
-    const text = object
-      ? querySnippet(new TextDecoder().decode(object.bytes))
-      : '';
+    const text = object ? new TextDecoder().decode(object.bytes) : '';
     const metadata = object?.meta ?? {};
     const source =
       typeof metadata.source === 'string'
@@ -1220,7 +1233,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
       objectId: hit.objectId,
       kind: hit.kind,
       source,
-      snippet: text,
+      ...queryDisplay(text, opts),
       joinedObjectIds: hit.joinedObjectIds,
     };
   });
@@ -1248,6 +1261,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
     console.log(`\n${index + 1}. ${hit.kind} ${hit.objectId}`);
     console.log(`   source: ${hit.source}`);
     console.log(`   snippet: ${hit.snippet}`);
+    printTableRows(hit.tableRows);
   });
 }
 
@@ -1502,6 +1516,8 @@ function parseV5Args(args, subcommand) {
     const arg = args[i];
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
+    else if (subcommand === 'query' && arg === '--table-row')
+      flags.tableRow = tableRowValue(args[++i]);
     else if (subcommand === 'compress' && arg === '--index')
       throw createError(
         'v5 compress does not take --index. Use --attach-index to attach a query index.'
@@ -1557,7 +1573,7 @@ async function cmdV5(core, args) {
       .trim();
     if (!expression)
       throw createError(
-        'Usage: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>]'
+        'Usage: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>] [--table-row <value>]'
       );
     const bytes = Uint8Array.from(readFileSync(imagePath));
     if (!core.isKnowledgeImageV5?.(bytes))
