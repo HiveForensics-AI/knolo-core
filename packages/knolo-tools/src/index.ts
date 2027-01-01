@@ -11,6 +11,7 @@ import {
 import * as path from 'node:path';
 import {
   canonicalCbor,
+  KNOLO_RECEIPT_BUNDLE_VERSION,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   knowledgePolicyRootV5,
@@ -25,7 +26,13 @@ import {
   type KnowledgeQueryResultV1,
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
+  type KnoloReceiptBundleV1,
 } from '@knolo/core';
+import {
+  citeReceiptBundle,
+  MAX_RAW_BUNDLE_BYTES,
+  type KnoloVerifiedAnswerV1,
+} from './receipt.js';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
@@ -190,6 +197,16 @@ export type KnoloSearchResult = {
     planRoot: string;
     resultRoot: string;
     match: KnoloSearchMatch;
+  }>;
+};
+
+export type KnoloCitedSearch = {
+  result: KnoloSearchResult;
+  sources: Array<{
+    receiptId: string;
+    imageId: string;
+    bundle: Uint8Array;
+    answer: KnoloVerifiedAnswerV1;
   }>;
 };
 
@@ -413,10 +430,86 @@ export class KnoloOpenClawService {
     this.#mounts = nextMounts;
   }
 
-  async search(
+  search(
     request: KnoloSearchRequest,
     caller: KnoloCaller,
     assertCurrent?: () => void
+  ): Promise<KnoloSearchResult> {
+    return this.#search(request, caller, assertCurrent);
+  }
+
+  /**
+   * For trusted hosts only. Keep sources out of model output: even caller-
+   * redacted receipt bundles include the query, policy and principal.
+   */
+  async searchWithCitations(
+    request: KnoloSearchRequest,
+    caller: KnoloCaller,
+    maxBundleBytes: number,
+    assertCurrent?: () => void
+  ): Promise<KnoloCitedSearch> {
+    if (
+      !Number.isSafeInteger(maxBundleBytes) ||
+      maxBundleBytes < 1 ||
+      maxBundleBytes > MAX_RAW_BUNDLE_BYTES
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `maxBundleBytes must be an integer from 1 to ${MAX_RAW_BUNDLE_BYTES}.`
+      );
+    }
+    const mounts = this.#mounts;
+    const check = () => {
+      assertCurrent?.();
+      if (mounts !== this.#mounts) {
+        throw new KnoloPluginError(
+          'IMAGE_UNAVAILABLE',
+          'Knolo mounts changed during search.'
+        );
+      }
+    };
+    const sources: KnoloCitedSearch['sources'] = [];
+    let remaining = maxBundleBytes;
+    const result = await this.#search(
+      request,
+      caller,
+      check,
+      (record, mount) => {
+        check();
+        const { caller: _caller, recordDigest: _digest, ...receipt } = record;
+        const { receiptId, imageId, byteSha256, stateRoot } = receipt;
+        const data: KnoloReceiptBundleV1 = {
+          version: KNOLO_RECEIPT_BUNDLE_VERSION,
+          type: receipt.version,
+          pack: { byteSha256, stateRoot },
+          principal: receipt.authorization.principal,
+          policy: mount.policy,
+          redacted: { caller: true },
+          receipt,
+        };
+        // Match the file bytes of 'knolo receipt export --redact' without a pack ref.
+        const json = JSON.stringify(data, null, 2) + '\n';
+        if (Buffer.byteLength(json) > remaining) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'Receipt bundles exceed maxBundleBytes.'
+          );
+        }
+        const bundle = new TextEncoder().encode(json);
+        remaining -= bundle.byteLength;
+        const { answer } = citeReceiptBundle(data, mount.image.bytes, bundle);
+        sources.push({ receiptId, imageId, bundle, answer });
+      }
+    );
+    check();
+    return { result, sources };
+  }
+
+  async #search(
+    request: KnoloSearchRequest,
+    caller: KnoloCaller,
+    assertCurrent?: () => void,
+    capture?: (record: KnoloQueryReceiptV1, mount: MountSnapshot) => void
   ): Promise<KnoloSearchResult> {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
@@ -504,6 +597,7 @@ export class KnoloOpenClawService {
         },
         assertCurrent
       );
+      capture?.(receipt, mount);
       receipts.push({
         imageId: mount.config.id,
         receiptId: receipt.receiptId,

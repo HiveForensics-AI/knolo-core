@@ -37,6 +37,54 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+## Save a citation at search time
+
+A host runs two searches before rendering a reply. The first receipt can
+leave the active audit directory before the host decides which hit to cite.
+A journal may keep an archived copy until it is pruned.
+Use `searchWithCitations` if the host is allowed to keep a separate copy.
+Use `search` for the ordinary result alone.
+
+```js
+const { result, sources } = await service.searchWithCitations(
+  { query: 'refunds' },
+  caller,
+  256 * 1024
+);
+const source = sources.find((s) => s.receiptId === result.hits[0]?.receiptId);
+if (source) {
+  // Private host storage. Save the exact file, including the final newline.
+  await saveForReview(source.bundle, source.answer);
+}
+```
+
+The host supplies the caller and a total bundle budget from 1 to 16,777,216
+UTF-8 bytes. Only pass `result` to the model. Each source includes the query,
+principal and policy. Apply your own retention rules to saved copies. No
+adapters or MCP tools turn this on.
+
+For every successfully audited mount, including a miss, the service creates
+a caller-redacted [portable bundle](../../docs/guides/receipt-bundle.md) in
+memory, verifies it against the mounted image and cites those bytes. The
+format matches `knolo receipt export --redact` without a publisher reference.
+The extra replay costs time. Audit retention still runs. Cancellation, a
+reload during the call, a failed write, an invalid bundle or insufficient
+budget rejects the whole call. Earlier audit writes can remain.
+
+The byte budget is per call. If the host chooses a passage after several
+searches, keep a private map of sources for that turn keyed by `receiptId`.
+Two questions can return the same object and byte range. Look up the receipt
+of the chosen hit, then release the other copies. For a shared budget, deduct
+every source's `bundle.byteLength` before the next sequential call.
+
+One source covers the whole query on that mount, including the returned
+ranges of other hits. Keep it only if you may retain that complete record.
+
+Keep the image and the trusted citation separately. The citation identifies
+the file. It does not establish that an answer is correct.
+
+## Runtime and KITE
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

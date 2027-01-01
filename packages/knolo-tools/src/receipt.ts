@@ -33,7 +33,7 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 const PACK_REF = /^[a-z0-9-]+\/[a-z0-9-]+@[^@\s]+$/;
 const MAX_JSON_DEPTH = 64;
-const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
+export const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
