@@ -15,6 +15,7 @@ export {
   decodeCanonicalCbor,
   V5_MAX_CBOR_DEPTH,
   createKnowledgeImageV5,
+  diffKnowledgeChunkPathsV5,
   digestBytes,
   digestDomain,
   inspectKnowledgeImageV5,
@@ -68,6 +69,7 @@ export type {
 } from './knowledge_freshness_v5.js';
 export type {
   CompressKnowledgeImageV5Options,
+  KnowledgeChunkPathDiffV5,
   KnowledgeImageReaderV5,
   VqfCompressionMode,
 } from './knowledge_image_v5.js';

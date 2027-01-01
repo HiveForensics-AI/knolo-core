@@ -95,6 +95,29 @@ console.log(
 );
 ```
 
+To review a Box rebuild, compare the packed chunks before replacing a pin:
+
+```ts
+import { diffKnowledgeChunkPathsV5 } from '@knolo/core';
+
+const diff = diffKnowledgeChunkPathsV5(previousBytes, rebuiltBytes);
+for (const { path, added, removed, retained } of diff.changes) {
+  console.log(path, added.length, removed.length, retained);
+}
+```
+
+The helper verifies both V5 images and returns `beforeStateRoot`,
+`afterStateRoot` and only the paths whose chunk IDs changed. Each entry lists
+sorted `added` and `removed` IDs and counts the `retained` IDs. Paths are exact
+`meta.path` labels in UTF-8 order, with missing, empty or non-string labels
+grouped under `null` last. No files are opened. Treat labels as potentially
+sensitive when sharing a report.
+
+Chunk IDs cover bytes and metadata, so a citation line change counts and a
+rename appears as removal and addition. Recompression alone does not count.
+An empty list means the same chunk IDs, not identical files, policies, other
+objects or image pins.
+
 `checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions
 such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
 parentheses: removing them can change the license terms. The check validates
