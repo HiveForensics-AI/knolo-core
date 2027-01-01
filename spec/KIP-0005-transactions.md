@@ -13,7 +13,10 @@ The child commit:
 - increments `sequence` by one;
 - retains all prior objects and events;
 - appends events for staged objects;
-- recomputes object, event, transaction, view, commit, and state roots.
+- recomputes object, event, transaction, commit, and state roots;
+- derives fresh views when objects are staged. An empty transaction retains
+  the base commit's view names and digests because its objects and events
+  are unchanged.
 
 Commit rejects a transaction that is not the store's active writer or whose base
 commit is no longer current. Rollback releases the writer slot without changing

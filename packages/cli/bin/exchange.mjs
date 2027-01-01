@@ -186,18 +186,19 @@ export async function runExchangeCli(argv) {
       );
     const registry = resolveRegistryUrl({ value: flags.registry });
     const response = await fetch(
-      registryApiUrl(registry, ['publishers', handle])
+      registryApiUrl(registry, ['publishers', handle]),
+      {
+        redirect: 'error',
+        signal: AbortSignal.timeout(DISCOVER_TIMEOUT_MS),
+      }
     );
-    if (!response.ok)
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
       throw new Error(
         `V5 exchange discover failed with status ${response.status}.`
       );
-    let body;
-    try {
-      body = await response.json();
-    } catch {
-      throw new Error('V5 exchange discover returned invalid JSON.');
     }
+    const body = await readDiscoverJson(response);
     const publisher =
       isPlainRecord(body) && Object.hasOwn(body, 'publisher')
         ? body.publisher
@@ -317,11 +318,72 @@ function readTruncateHook() {
   return parseStrictInteger(raw, 1, 'V5 exchange truncate hook is invalid.');
 }
 
+const DISCOVER_MAX_BYTES = 1024 * 1024;
+const DISCOVER_TIMEOUT_MS = 15_000;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+async function readDiscoverJson(response) {
+  const declaredLength = response.headers?.get?.('content-length');
+  if (declaredLength && /^\d+$/.test(declaredLength.trim())) {
+    if (Number(declaredLength.trim()) > DISCOVER_MAX_BYTES) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new Error('V5 exchange discover response exceeds size limit.');
+    }
+  }
+  let bytes;
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : Buffer.from(value);
+        total += chunk.byteLength;
+        if (total > DISCOVER_MAX_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('V5 exchange discover response exceeds size limit.');
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    bytes = Buffer.concat(chunks, total);
+  } else {
+    bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > DISCOVER_MAX_BYTES) {
+      throw new Error('V5 exchange discover response exceeds size limit.');
+    }
+  }
+  let text;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error('V5 exchange discover returned invalid JSON.');
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('V5 exchange discover returned invalid JSON.');
+  }
+}
+
 function parse(argv) {
+  if (!Array.isArray(argv)) {
+    throw new Error('Exchange arguments must be an array of strings.');
+  }
   const positional = [];
   const flags = {};
   for (let i = 0; i < argv.length; i += 1) {
+    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+      throw new Error('Exchange arguments must be strings.');
+    }
     const arg = argv[i];
+    if (arg.includes('\0')) {
+      throw new Error('Exchange arguments must not contain NUL bytes.');
+    }
     if (
       arg === '--config' ||
       arg === '--to' ||
@@ -338,10 +400,14 @@ function parse(argv) {
       const key = arg.slice(2);
       if (Object.hasOwn(flags, key))
         throw new Error(`Duplicate flag for exchange: ${arg}`);
-      const value = argv[i + 1];
+      const hasValue = Object.hasOwn(argv, i + 1);
+      const value = hasValue ? argv[i + 1] : undefined;
       const numericFlag = arg === '--now' || arg === '--ttl';
       if (
+        !hasValue ||
+        typeof value !== 'string' ||
         !value ||
+        value.includes('\0') ||
         (!numericFlag &&
           (!value.trim() || (value.startsWith('-') && value.length > 1))) ||
         value.startsWith('--')
@@ -349,7 +415,10 @@ function parse(argv) {
         throw new Error(`Missing value for ${arg}`);
       flags[key] = value;
       i += 1;
-    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+    } else if (
+      arg.startsWith('--') ||
+      (arg.startsWith('-') && arg.length > 1)
+    ) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
   }

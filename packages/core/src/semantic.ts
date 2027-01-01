@@ -9,19 +9,39 @@ function isNumericVector(value: unknown): value is ArrayLike<number> {
   if (Array.isArray(value)) return true;
   if (!ArrayBuffer.isView(value)) return false;
   const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
-  return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
+  return (
+    typeof tag === 'string' &&
+    tag !== 'BigInt64Array' &&
+    tag !== 'BigUint64Array'
+  );
 }
 
-export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedVector {
+export function quantizeEmbeddingInt8L2Norm(
+  embedding: Float32Array
+): QuantizedVector {
   if (!isNumericVector(embedding)) {
-    throw new TypeError('Embedding input must be a numeric array or typed array.');
+    throw new TypeError(
+      'Embedding input must be a numeric array or typed array.'
+    );
   }
   const dims = embedding.length;
   // Snapshot once: a getter-backed array can return a different value on each read.
   // Float64 keeps doubles such as Number.MAX_VALUE finite; Float32 would overflow.
+  const isArray = Array.isArray(embedding);
   const values = new Float64Array(dims);
   for (let i = 0; i < dims; i++) {
+    if (isArray) {
+      if (embedding.length !== dims) {
+        throw new TypeError('Embedding array mutated during quantization.');
+      }
+      if (!Object.prototype.hasOwnProperty.call(embedding, i)) {
+        throw new TypeError('Embedding array must not contain sparse holes.');
+      }
+    }
     const v = embedding[i];
+    if (isArray && embedding.length !== dims) {
+      throw new TypeError('Embedding array mutated during quantization.');
+    }
     if (typeof v !== 'number' || !Number.isFinite(v)) {
       return { q: new Int8Array(dims), scale: 0 };
     }
@@ -81,8 +101,15 @@ export function decodeScaleF16(encoded: number): number {
   if (typeof encoded !== 'number') {
     throw new TypeError('Encoded float16 value must be a number.');
   }
-  if (!Number.isInteger(encoded) || encoded < 0 || encoded > 0xffff) {
-    throw new RangeError('Encoded float16 value must be an integer between 0 and 65535.');
+  if (
+    !Number.isInteger(encoded) ||
+    encoded < 0 ||
+    Object.is(encoded, -0) ||
+    encoded > 0xffff
+  ) {
+    throw new RangeError(
+      'Encoded float16 value must be an integer between 0 and 65535.'
+    );
   }
   return float16ToFloat32(encoded);
 }
@@ -120,17 +147,26 @@ function float32ToFloat16(value: number): number {
 
   if (halfExp <= 0) {
     if (halfExp < -10) return sign;
-    mantissa = (mantissa | 0x800000) >>> (1 - halfExp);
-    if (mantissa & 0x1000) mantissa += 0x2000;
-    return sign | (mantissa >>> 13);
+    // Round the full 24-bit significand to the half subnormal grid, ties to
+    // even, matching IEEE 754 binary16 conversion.
+    const full = mantissa | 0x800000;
+    const shift = 14 - halfExp;
+    const roundBit = 1 << (shift - 1);
+    const retained = full >>> shift;
+    const remainder = full & (roundBit - 1);
+    const roundUp =
+      (full & roundBit) !== 0 && (remainder !== 0 || (retained & 1) === 1);
+    return sign | (retained + (roundUp ? 1 : 0));
   }
 
   if (mantissa & 0x1000) {
-    mantissa += 0x2000;
-    if (mantissa & 0x800000) {
-      mantissa = 0;
-      halfExp += 1;
-      if (halfExp >= 0x1f) return sign | 0x7c00;
+    if ((mantissa & 0xfff) !== 0 || (mantissa & 0x2000) !== 0) {
+      mantissa += 0x2000;
+      if (mantissa & 0x800000) {
+        mantissa = 0;
+        halfExp += 1;
+        if (halfExp >= 0x1f) return sign | 0x7c00;
+      }
     }
   }
 
@@ -138,7 +174,7 @@ function float32ToFloat16(value: number): number {
 }
 
 function float16ToFloat32(bits: number): number {
-  const sign = (bits & 0x8000) ? -1 : 1;
+  const sign = bits & 0x8000 ? -1 : 1;
   const exp = (bits >>> 10) & 0x1f;
   const frac = bits & 0x03ff;
 

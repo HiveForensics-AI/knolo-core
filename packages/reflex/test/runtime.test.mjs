@@ -436,3 +436,84 @@ test('uses a verified offline MRS frontier in the fast runtime path', async () =
   assert.ok(selection.receipt.mrsFrontierEntryDigest);
   verifyReflexSelectionReceiptV1(session, selection.receipt, 'recovery');
 });
+
+test('snapshots runtime config/MRS/bytes, blocks inherited contribution keys, and rejects invalid token counts and sparse outputs', async () => {
+  const built = buildReflexImageV1({
+    namespace: 'support',
+    atoms: [
+      {
+        schema: 'knolo.reflex.atom/v1',
+        type: 'intent',
+        key: 'toString',
+        scope: { namespace: 'support', requiredInputs: ['ticket'] },
+        requires: [],
+        conflicts: [],
+        sourceIds: [],
+        body: { phrases: ['recovery'] },
+      },
+    ],
+    bundles: [
+      {
+        schema: 'knolo.reflex.bundle/v1',
+        key: 'support.toString.default',
+        namespace: 'support',
+        requiredAtomKeys: ['toString'],
+        triggerAtomKeys: ['toString'],
+        outputSchema: { type: 'object' },
+        renderer: 'reflex-renderer-v1',
+      },
+    ],
+  });
+  const availableInputs = ['ticket'];
+  const mrs = {
+    successThreshold: 0.7,
+    contributionByAtomKey: {},
+  };
+  const imageCopy = built.image.bytes.slice();
+  const session = await openReflexSessionV1(imageCopy, {
+    namespace: 'support',
+    availableInputs,
+    mrs,
+  });
+  // Mutating caller inputs after open must not alter the session.
+  availableInputs.length = 0;
+  mrs.contributionByAtomKey.toString = 99;
+  imageCopy.fill(0);
+  const selection = selectReflexContextV1(session, 'recovery');
+  // Atom key 'toString' must not inherit Object.prototype.toString or read mutated contribution.
+  assert.equal(selection.disposition, 'no_applicable_bundle');
+
+  const inputCopy = ['ticket'];
+  const plainSession = await openReflexSessionV1(built.image.bytes, {
+    namespace: 'support',
+    availableInputs: inputCopy,
+  });
+  inputCopy.length = 0;
+  assert.equal(
+    selectReflexContextV1(plainSession, 'recovery').disposition,
+    'ready'
+  );
+
+  const nanSession = await openReflexSessionV1(built.image.bytes, {
+    namespace: 'support',
+    availableInputs: ['ticket'],
+    tokenizerId: 'bad-counter',
+    countTokens: () => Number.NaN,
+  });
+  assert.throws(
+    () => selectReflexContextV1(nanSession, 'recovery'),
+    /non-negative safe integer/
+  );
+
+  assert.throws(
+    () => verifyReflexSelectionReceiptV1(null, 'q', 'c'),
+    /Unsupported Reflex receipt schema/
+  );
+
+  const sparseOutput = ['ok'];
+  sparseOutput.length = 2;
+  const outputCheck = validateReflexOutputV1(sparseOutput, {
+    schema: { type: 'array', items: { type: 'string' } },
+  });
+  assert.equal(outputCheck.valid, false);
+});

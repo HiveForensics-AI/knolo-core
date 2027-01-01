@@ -45,10 +45,6 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
     ['absolute path', filePath],
     ['relative path', path.relative(process.cwd(), filePath)],
     ['file URL', pathToFileURL(filePath).href],
-    [
-      'data URL',
-      `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`,
-    ],
   ];
   for (const [name, packPath] of sources) {
     await t.test(name, async () => {
@@ -64,6 +60,15 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
       assert.equal(typeof results[0].node.metadata.id, 'number');
     });
   }
+
+  await t.test('data URL', async () => {
+    const packPath = `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`;
+    const retriever = new KnoLoRetriever({ packPath, topK: 1 });
+    await assert.rejects(
+      () => retriever.retrieve('refund'),
+      /Unsupported mountPack URL protocol: data:/
+    );
+  });
 });
 
 for (const option of ['packPath', 'imagePath']) {

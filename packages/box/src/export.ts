@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -135,16 +135,129 @@ export async function exportBox(input: {
   };
   if (!report.ok) return report;
 
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
-  }
-  await writeFile(
+  const destinations = [
+    ...copies.map((copy) => copy.destination),
     path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
-  );
+  ];
+  // Refuse an --out that is not an existing directory (or absent) before any
+  // write, so a symlinked/regular-file --out can never redirect the export.
+  await checkExportDirectory(out);
+  // Every destination is checked before the first byte is written: a rejected
+  // target leaves the export directory exactly as it was.
+  for (const destination of destinations) {
+    await checkExportDestination(destination);
+  }
+
+  const artifacts: Array<{ destination: string; bytes: Uint8Array }> = [
+    ...copies,
+    {
+      destination: path.join(out, 'export-report.json'),
+      bytes: new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`),
+    },
+  ];
+  // The report is published last, after every accepted image landed.
+  const temps: string[] = [];
+  try {
+    for (const artifact of artifacts) {
+      const temp = await writeExportTemp(out, artifact.bytes);
+      temps.push(temp);
+      await rename(temp, artifact.destination);
+      temps.pop();
+    }
+  } finally {
+    await Promise.all(temps.map((temp) => rm(temp, { force: true })));
+  }
   return report;
+}
+
+/**
+ * Refuse an `--out` that already exists as anything other than a real
+ * directory. Only `out` itself is inspected: OS-level symlinks in ancestor
+ * paths (for example /var -> /private/var on macOS) stay accepted.
+ */
+async function checkExportDirectory(out: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(out);
+  } catch (error) {
+    if (isEnoent(error)) {
+      await mkdir(out, { recursive: true, mode: 0o700 });
+      return;
+    }
+    throw error;
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `--out ${out} must be a directory or absent. It is a ${
+        info.isSymbolicLink() ? 'symlink' : 'non-directory entry'
+      }. No export image or report was written.`
+    );
+  }
+}
+
+/**
+ * Refuse any pre-existing destination that is not a regular file. `lstat`
+ * never follows the final component, so a symlink (including a dangling one)
+ * is caught here instead of being written through. FIFOs, sockets, devices,
+ * and directories are refused for the same reason.
+ */
+async function checkExportDestination(destination: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(destination);
+  } catch (error) {
+    if (isEnoent(error)) return;
+    throw error;
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `Export destination ${path.basename(destination)} must be a regular file or absent. It is a ${
+        info.isSymbolicLink() ? 'symlink' : 'non-regular entry'
+      }. No export image or report was written.`
+    );
+  }
+}
+
+/**
+ * Write one artifact to a unique sibling temp file created exclusively
+ * (`wx`, mode 0600) so a racing writer cannot share it, and return its path
+ * for the caller to rename into place.
+ *
+ * Windows note: `rename` over an existing file fails with EPERM/EACCES when
+ * the destination is open elsewhere, and unlike POSIX it will not replace a
+ * destination that appeared as a symlink between the check and the rename; on
+ * POSIX the rename replaces the link itself and never writes through it. Both
+ * outcomes leave the export refusing to follow a link.
+ */
+async function writeExportTemp(
+  out: string,
+  bytes: Uint8Array
+): Promise<string> {
+  const temp = path.join(
+    out,
+    `.${randomBytes(6).toString('hex')}.knolo-export.tmp`
+  );
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    await handle.writeFile(bytes);
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  await handle.close();
+  return temp;
+}
+
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as NodeJS.ErrnoException).code === 'ENOENT'
+  );
 }
 
 function selectScopes(

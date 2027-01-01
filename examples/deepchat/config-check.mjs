@@ -16,7 +16,7 @@ export function checkDeepChatConfig(example) {
     server.args.filter((a) => /^@knolo\/mcp(@|$)/.test(a)).length, 1,
     'exactly one @knolo/mcp package arg'
   );
-  assert.ok(server.args.includes('@knolo/mcp@0.2.5'), 'must pin @knolo/mcp@0.2.5 (no floating latest)');
+  assert.ok(server.args.includes('@knolo/mcp@0.2.7'), 'must pin @knolo/mcp@0.2.7 (no floating latest)');
   const flags = server.args.filter((a) => a === '--config');
   assert.equal(flags.length, 1, 'exactly one --config flag');
   const configPath = server.args[server.args.indexOf('--config') + 1];
@@ -31,7 +31,7 @@ export function checkDeepChatConfig(example) {
   // DeepChat spawns this command on the user's machine, so anything beyond
   // the four known args is a supply-chain surprise, not a convenience.
   assert.equal(server.args.length, 4,
-    'args must be exactly [-y, @knolo/mcp@0.2.5, --config, <abs path>]');
+    'args must be exactly [-y, @knolo/mcp@0.2.7, --config, <abs path>]');
   assert.ok(!/^[a-z][a-z0-9+.-]*:\/\//i.test(configPath),
     '--config must be a local file path, not a URL');
   for (const arg of server.args) {
@@ -40,5 +40,5 @@ export function checkDeepChatConfig(example) {
   }
   const extraKeys = Object.keys(server).filter((k) => !['command', 'args', 'env'].includes(k));
   assert.deepEqual(extraKeys, [], 'no extra server keys beyond command/args/env');
-  return { ok: true, package: '@knolo/mcp@0.2.5', configPath };
+  return { ok: true, package: '@knolo/mcp@0.2.7', configPath };
 }

@@ -43,7 +43,9 @@ export function knsDistance(a: KNSSignature, b: KNSSignature): number {
       typeof av !== 'number' ||
       typeof bv !== 'number' ||
       !Number.isFinite(av) ||
-      !Number.isFinite(bv)
+      !Number.isFinite(bv) ||
+      Object.is(av, -0) ||
+      Object.is(bv, -0)
     ) {
       throw new RangeError('KNS signature elements must be finite numbers.');
     }

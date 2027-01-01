@@ -1,3 +1,4 @@
+import { toOffsetLexicalPostings } from './compression/vqf1/lexical_postings.js';
 import type { Pack, PackChunk } from './pack.runtime.js';
 import type { BuildInputDoc } from './builder.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
@@ -8,8 +9,9 @@ import { analyzerProfileDigest, resolveAnalyzerProfile } from './analyzer.js';
 export const PACK_V4_MAGIC = 'KNLOV4\0\0';
 const DIGEST_FIELD = 80;
 const FIXED_HEADER = 32 + DIGEST_FIELD * 2;
-const MAX_HEADER = 16 * 1024 * 1024;
 const MAX_SECTION = 512 * 1024 * 1024;
+// The header repeats the manifest section, which has one entry per source.
+const MAX_HEADER = MAX_SECTION;
 const REQUIRED_SECTIONS = ['metadata', 'lexicon', 'postings', 'chunks', 'manifest'] as const;
 const KNOWN_SECTIONS = new Set<string>([...REQUIRED_SECTIONS, 'semantic', 'claims']);
 
@@ -34,7 +36,7 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const sections: Section[] = [
     { name: 'metadata', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify({ ...pack.meta, version: 4, format: 'v4' })) },
     { name: 'lexicon', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify([...pack.lexicon.entries()])) },
-    { name: 'postings', schema: 1, encoding: 'raw', required: true, capabilities: [], bytes: u32Bytes(pack.postings) },
+    { name: 'postings', schema: 1, encoding: 'raw', required: true, capabilities: [], bytes: u32Bytes(toOffsetLexicalPostings(pack.postings, { offsetBlockIds: (pack.meta.version ?? 1) >= 3 })) },
     { name: 'chunks', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(pack.blocks.map((text, i) => analyzeChunk(text, i, pack)))) },
     { name: 'manifest', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(manifest)) },
   ];
@@ -43,19 +45,25 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   }
   if (pack.claimGraph) sections.push({ name: 'claims', schema: 1, encoding: 'json', required: false, capabilities: ['claims'], bytes: enc.encode(JSON.stringify(pack.claimGraph)) });
 
-  const manifestDigest = `sha256-${sha256Hex(sections.find((s) => s.name === 'manifest')!.bytes)}`;
+  const manifestBytes = sections.find((s) => s.name === 'manifest')!.bytes;
+  const manifestDigest = `sha256-${sha256Hex(manifestBytes)}`;
   let directory: DirectoryEntry[] = [];
+  let dirBytes: Uint8Array = new Uint8Array(0);
   let headerLength = FIXED_HEADER;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let converged = false;
+  const maxAttempts = sections.length + 8;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let offset = headerLength;
     directory = sections.map((s) => { const entry = { name: s.name, schema: s.schema, encoding: s.encoding, required: s.required, capabilities: s.capabilities, offset, length: s.bytes.byteLength, digest: `sha256-${sha256Hex(s.bytes)}` }; offset += s.bytes.byteLength; return entry; });
-    const dirBytes = enc.encode(JSON.stringify(directory));
-    const next = FIXED_HEADER + enc.encode(JSON.stringify(manifest)).byteLength + dirBytes.byteLength;
-    if (next === headerLength) break;
+    dirBytes = enc.encode(JSON.stringify(directory));
+    const next = FIXED_HEADER + manifestBytes.byteLength + dirBytes.byteLength;
+    if (next === headerLength) {
+      converged = true;
+      break;
+    }
     headerLength = next;
   }
-  const dirBytes = enc.encode(JSON.stringify(directory));
-  const manifestBytes = enc.encode(JSON.stringify(manifest));
+  if (!converged) throw new Error('Failed to converge v4 pack header length.');
   const sectionBytes = sections.reduce((n, s) => n + s.bytes.byteLength, 0);
   const total = headerLength + sectionBytes;
   const out = new Uint8Array(total);

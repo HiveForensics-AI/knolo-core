@@ -183,3 +183,17 @@ test('a null-prototype registry routes the same way', () => {
     false
   );
 });
+
+test('equal-score candidates are ordered bytewise, not by locale collation', () => {
+  const ids = ['a', 'A'];
+  const bytewise = [...ids].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0
+  );
+  // Sanity: the two orders differ for this set on any host locale.
+  assert.notDeepEqual([...ids].sort((l, r) => l.localeCompare(r)), bytewise);
+  const result = selectAgentIdFromRouteDecisionV1(
+    decision('missing', ids.map((agentId) => ({ agentId, score: 1 }))),
+    { A: agent('A'), a: agent('a') }
+  );
+  assert.deepEqual(result, { agentId: bytewise[0], reason: 'top_candidate' });
+});

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createKnowledgeImageV5 } from '../dist/index.js';
 import {
   applyChanges,
   combinations,
   subsetCount,
 } from '../dist/kite/counterfactual.js';
 import { KiteError } from '../dist/kite/errors.js';
+import { createKiteSession, evaluateKiteSession } from '../dist/kite/index.js';
 
 test('subsetCount rejects negative, -0, NaN, Infinity, and non-integer inputs', () => {
   for (const [n, k] of [
@@ -88,6 +90,65 @@ test('combinations rejects negative/non-integer size, sparse arrays, hostile Pro
   ]);
   assert.deepEqual(combinations(['a', 'b'], 0), [[]]);
   assert.deepEqual(combinations(['a', 'b'], 5), []);
+});
+
+test('a variant search inside the budget runs with more than 1024 changes', async () => {
+  const many = Array.from({ length: 2047 }, (_, i) => i);
+  assert.equal(combinations(many, 1).length, 2047);
+
+  const image = createKnowledgeImageV5({
+    actor: 'kite-test',
+    sequence: 1,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('The security policy forbids contractor access.\n'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+  const evaluate = (count) =>
+    evaluateKiteSession(
+      createKiteSession({
+        image: image.bytes,
+        contract: {
+          format: 'knolo-kite-contract-1',
+          question: 'Can contractor A access production?',
+          obligations: [
+            { id: 'policy', kind: 'authority', term: 'security policy' },
+          ],
+        },
+        rules: {
+          format: 'knolo-kite-rules-1',
+          proposition: 'contractor access',
+          support: [],
+          oppose: ['policy'],
+          require: [],
+          conflicts: [],
+          completeness: [],
+        },
+        changes: {
+          format: 'knolo-kite-changes-1',
+          changes: Array.from({ length: count }, (_, i) => ({
+            id: `c${i}`,
+            kind: 'amend',
+            obligationId: 'policy',
+          })),
+        },
+        bounds: { maxCounterfactualChanges: 1 },
+      })
+    );
+
+  // 1025 changes, one at a time, give 1026 variants: inside the 2048 budget.
+  const inside = await evaluate(1025);
+  assert.equal(inside.verdict, 'REFUTED_IN_SCOPE');
+  assert.equal(inside.worldsChecked, 1026);
+  assert.ok(inside.certificate);
+
+  // 2048 changes give 2049 variants: over the budget, so no certificate.
+  const over = await evaluate(2048);
+  assert.equal(over.verdict, 'BOUND_EXCEEDED');
+  assert.ok(!over.certificate);
 });
 
 test('applyChanges validates Map, dense array, own data properties, and strict KiteChangeKind', () => {

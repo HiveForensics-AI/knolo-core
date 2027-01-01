@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,9 +46,48 @@ async def assert_audit_unavailable(config_path: Path) -> None:
         except Exception as error:
             text = str(error)
         else:
+            if isinstance(result, dict) and not (
+                result.get("isError") or result.get("is_error")
+            ):
+                raise SystemExit(
+                    f"audit error did not fail closed: {json.dumps(result, default=str)}"
+                )
             text = json.dumps(result, default=str)
         if "AUDIT_UNAVAILABLE" not in text:
             raise SystemExit(f"audit error {text}")
+        if "Annual enterprise refunds" in text:
+            raise SystemExit(f"audit error leaked chunk text: {text}")
+
+
+def assert_startup_failure_clean(config_path: Path) -> None:
+    command = os.environ.get("KNOLO_MCP_COMMAND", "npx")
+    args = server.server_args()
+    missing = config_path.parent / "missing-knolo-mcp.json"
+    invalid = config_path.parent / "knolo-mcp-invalid.json"
+    invalid.write_text("{not json", encoding="utf-8")
+    for target, expected_code in (
+        (missing, "IMAGE_UNAVAILABLE"),
+        (invalid, "IMAGE_INVALID"),
+    ):
+        completed = subprocess.run(
+            [command, *args, "--config", str(target)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if completed.returncode == 0:
+            raise SystemExit(f"{expected_code} config exited 0")
+        if completed.stdout != "":
+            raise SystemExit(
+                f"{expected_code} startup wrote to stdout: {completed.stdout!r}"
+            )
+        if expected_code not in completed.stderr:
+            raise SystemExit(completed.stderr or f"missing {expected_code}")
+        if "serving stdio" in completed.stderr:
+            raise SystemExit(
+                f"server served tools after {expected_code} config"
+            )
 
 
 def search_body(result: object) -> dict:
@@ -123,6 +164,7 @@ async def main() -> None:
         if receipt.get("version") != "openclaw-knolo-query-v1":
             raise SystemExit(f"receipt version {receipt.get('version')!r}")
         await assert_audit_unavailable(config_path)
+        assert_startup_failure_clean(config_path)
         json.dump(
             {
                 "tools": names,

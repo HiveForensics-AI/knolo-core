@@ -16,7 +16,7 @@ the server does not listen on a port.
 2. In DeepChat, open **Settings → MCP → Add Server** and add a stdio server
    named `knolo`:
    - Command: `npx`
-   - Args: `-y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json`
+   - Args: `-y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.json`
 3. Replace `/absolute/knolo-mcp.json` with the absolute path from step 1.
    A missing or relative path fails closed.
 4. Enable the server in a conversation and ask DeepChat to search the

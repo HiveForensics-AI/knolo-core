@@ -1,5 +1,6 @@
 import { normalize, tokenize } from '../tokenize.js';
 import type { Pack } from '../pack.runtime.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 function cmpStr(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -33,7 +34,20 @@ export type ClaimGraph = {
 
 export function normalizeClaimLabel(label: string, maxLen = 200): string {
   const compact = normalize(label).replace(/\s+/g, ' ').trim();
-  return compact.slice(0, maxLen);
+  if (!Number.isFinite(maxLen)) {
+    return maxLen === Infinity ? compact : '';
+  }
+  let limit = Math.trunc(maxLen);
+  if (limit <= 0) return '';
+  if (limit >= compact.length) return compact;
+  const lastCode = compact.charCodeAt(limit - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    const nextCode = compact.charCodeAt(limit);
+    if (nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      limit -= 1;
+    }
+  }
+  return compact.slice(0, limit).trimEnd();
 }
 
 export function computeNodeId(label: string): string {
@@ -50,14 +64,60 @@ export function computeEdgeId(
   return `e_${hash32Hex(`${from}\n${p}\n${to}\n${evidenceCsv}`)}`;
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_KEYS = Object.keys;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(HAS_OWN, value, [key]);
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return hasBuiltInSlot(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
@@ -85,12 +145,28 @@ function pushEdge(
 }
 
 export function canonicalEvidence(evidence?: number[]): number[] {
-  if (!Array.isArray(evidence) || evidence.length === 0) return [];
+  if (!isArraySafe(evidence)) return [];
+  let len: number;
+  try {
+    len = evidence.length;
+  } catch {
+    return [];
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len <= 0 ||
+    Object.is(len, -0)
+  ) {
+    return [];
+  }
   const unique = new Set<number>();
-  for (let i = 0; i < evidence.length; i++) {
+  for (let i = 0; i < len; i++) {
     if (!hasOwn(evidence, i)) continue;
     const n = evidence[i];
-    if (Number.isInteger(n) && n >= 0) unique.add(n === 0 ? 0 : n);
+    if (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) {
+      unique.add(n === 0 ? 0 : n);
+    }
   }
   return Array.from(unique).sort((a, b) => a - b);
 }
@@ -131,7 +207,7 @@ function copyStringProps(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return undefined;
   if (!isPlainObject(value)) return undefined;
   const props: Record<string, string> = {};
-  for (const key of Object.keys(value)) {
+  for (const key of OBJ_KEYS(value)) {
     const entry = value[key];
     if (typeof entry !== 'string') return undefined;
     setOwn(props, key, entry);
@@ -140,76 +216,123 @@ function copyStringProps(value: unknown): Record<string, string> | undefined {
 }
 
 export function validateClaimGraph(input: unknown): ClaimGraph | null {
-  if (!isPlainObject(input)) return null;
-  if (
-    !hasOwn(input, 'version') ||
-    input.version !== 1 ||
-    !hasOwn(input, 'nodes') ||
-    !Array.isArray(input.nodes) ||
-    !hasOwn(input, 'edges') ||
-    !Array.isArray(input.edges)
-  ) {
+  try {
+    if (!isPlainObject(input)) return null;
+    if (
+      !hasOwn(input, 'version') ||
+      !hasOwn(input, 'nodes') ||
+      !hasOwn(input, 'edges')
+    ) {
+      return null;
+    }
+    const version = input.version;
+    const rawNodes = input.nodes;
+    const rawEdges = input.edges;
+    if (version !== 1 || !isArraySafe(rawNodes) || !isArraySafe(rawEdges)) {
+      return null;
+    }
+    const nodeLen = rawNodes.length;
+    if (
+      typeof nodeLen !== 'number' ||
+      !Number.isSafeInteger(nodeLen) ||
+      nodeLen < 0 ||
+      Object.is(nodeLen, -0)
+    ) {
+      return null;
+    }
+    const nodes: ClaimNode[] = [];
+    for (let i = 0; i < nodeLen; i++) {
+      if (!hasOwn(rawNodes, i)) return null;
+      const raw = rawNodes[i];
+      if (rawNodes.length !== nodeLen) return null;
+      if (!isPlainObject(raw) || !hasOwn(raw, 'id') || !hasOwn(raw, 'label')) {
+        return null;
+      }
+      const id = raw.id;
+      const label = raw.label;
+      if (typeof id !== 'string' || typeof label !== 'string') {
+        return null;
+      }
+      const node: ClaimNode = { id, label };
+      if (hasOwn(raw, 'props')) {
+        const rawProps = raw.props;
+        if (rawProps !== undefined) {
+          const props = copyStringProps(rawProps);
+          if (!props) return null;
+          node.props = props;
+        }
+      }
+      nodes.push(node);
+    }
+    const edgeLen = rawEdges.length;
+    if (
+      typeof edgeLen !== 'number' ||
+      !Number.isSafeInteger(edgeLen) ||
+      edgeLen < 0 ||
+      Object.is(edgeLen, -0)
+    ) {
+      return null;
+    }
+    const edges: ClaimEdge[] = [];
+    for (let i = 0; i < edgeLen; i++) {
+      if (!hasOwn(rawEdges, i)) return null;
+      const raw = rawEdges[i];
+      if (rawEdges.length !== edgeLen) return null;
+      if (
+        !isPlainObject(raw) ||
+        !hasOwn(raw, 'id') ||
+        !hasOwn(raw, 'from') ||
+        !hasOwn(raw, 'p') ||
+        !hasOwn(raw, 'to')
+      ) {
+        return null;
+      }
+      const id = raw.id;
+      const from = raw.from;
+      const p = raw.p;
+      const to = raw.to;
+      if (
+        typeof id !== 'string' ||
+        typeof from !== 'string' ||
+        typeof p !== 'string' ||
+        typeof to !== 'string'
+      ) {
+        return null;
+      }
+      const edge: ClaimEdge = { id, from, p, to };
+      if (hasOwn(raw, 'evidence')) {
+        const rawEvidence = raw.evidence;
+        if (rawEvidence !== undefined) {
+          if (!isArraySafe(rawEvidence)) return null;
+          edge.evidence = canonicalEvidence(rawEvidence as number[]);
+        }
+      }
+      if (hasOwn(raw, 'actor')) {
+        const rawActor = raw.actor;
+        if (rawActor !== undefined) {
+          if (typeof rawActor !== 'string') return null;
+          edge.actor = rawActor;
+        }
+      }
+      if (hasOwn(raw, 'ts')) {
+        const rawTs = raw.ts;
+        if (rawTs !== undefined) {
+          if (
+            typeof rawTs !== 'number' ||
+            !Number.isFinite(rawTs) ||
+            Object.is(rawTs, -0)
+          ) {
+            return null;
+          }
+          edge.ts = rawTs;
+        }
+      }
+      edges.push(edge);
+    }
+    return finalizeGraph({ version: 1, nodes, edges });
+  } catch {
     return null;
   }
-  const nodes: ClaimNode[] = [];
-  for (let i = 0; i < input.nodes.length; i++) {
-    if (!hasOwn(input.nodes, i)) return null;
-    const raw = input.nodes[i];
-    if (
-      !isPlainObject(raw) ||
-      !hasOwn(raw, 'id') ||
-      typeof raw.id !== 'string' ||
-      !hasOwn(raw, 'label') ||
-      typeof raw.label !== 'string'
-    ) {
-      return null;
-    }
-    const node: ClaimNode = { id: raw.id, label: raw.label };
-    if (hasOwn(raw, 'props') && raw.props !== undefined) {
-      const props = copyStringProps(raw.props);
-      if (!props) return null;
-      node.props = props;
-    }
-    nodes.push(node);
-  }
-  const edges: ClaimEdge[] = [];
-  for (let i = 0; i < input.edges.length; i++) {
-    if (!hasOwn(input.edges, i)) return null;
-    const raw = input.edges[i];
-    if (
-      !isPlainObject(raw) ||
-      !hasOwn(raw, 'id') ||
-      typeof raw.id !== 'string' ||
-      !hasOwn(raw, 'from') ||
-      typeof raw.from !== 'string' ||
-      !hasOwn(raw, 'p') ||
-      typeof raw.p !== 'string' ||
-      !hasOwn(raw, 'to') ||
-      typeof raw.to !== 'string'
-    ) {
-      return null;
-    }
-    const edge: ClaimEdge = {
-      id: raw.id,
-      from: raw.from,
-      p: raw.p,
-      to: raw.to,
-    };
-    if (hasOwn(raw, 'evidence') && raw.evidence !== undefined) {
-      if (!Array.isArray(raw.evidence)) return null;
-      edge.evidence = canonicalEvidence(raw.evidence as number[]);
-    }
-    if (hasOwn(raw, 'actor') && raw.actor !== undefined) {
-      if (typeof raw.actor !== 'string') return null;
-      edge.actor = raw.actor;
-    }
-    if (hasOwn(raw, 'ts') && raw.ts !== undefined) {
-      if (typeof raw.ts !== 'number' || !Number.isFinite(raw.ts)) return null;
-      edge.ts = raw.ts;
-    }
-    edges.push(edge);
-  }
-  return finalizeGraph({ version: 1, nodes, edges });
 }
 
 export function expandLabelToTerms(label: string): string[] {

@@ -151,7 +151,7 @@ function evaluateSubset(
     })
   )
     return null;
-  const tokenCost = selected.reduce((sum, atom) => sum + atom.tokenCost, 0);
+  const tokenCost = exactSum(selected.map((atom) => atom.tokenCost));
   const maxTokenCost = own(problem, 'maxTokenCost')
     ? problem.maxTokenCost
     : undefined;
@@ -159,20 +159,23 @@ function evaluateSubset(
   const interactions = own(problem, 'interactions')
     ? (problem.interactions ?? [])
     : [];
-  const logit =
-    problem.intercept +
-    selected.reduce((sum, atom) => sum + atom.contribution, 0) +
-    interactions.reduce(
-      (sum, interaction) =>
-        sum +
-        (selectedIds.has(interaction.atomIds[0]) &&
-        selectedIds.has(interaction.atomIds[1])
-          ? interaction.contribution
-          : 0),
-      0
-    );
+  const logitTerms = [problem.intercept];
+  for (const atom of selected) logitTerms.push(atom.contribution);
+  for (const interaction of interactions) {
+    if (
+      selectedIds.has(interaction.atomIds[0]) &&
+      selectedIds.has(interaction.atomIds[1])
+    ) {
+      logitTerms.push(interaction.contribution);
+    }
+  }
+  const logit = exactSum(logitTerms);
   const predictedSuccess = sigmoid(logit);
-  if (predictedSuccess + Number.EPSILON < problem.successThreshold) return null;
+  if (
+    !Number.isFinite(predictedSuccess) ||
+    predictedSuccess + Number.EPSILON < problem.successThreshold
+  )
+    return null;
   return {
     selectedAtomIds: selected.map((atom) => atom.id),
     tokenCost,
@@ -355,6 +358,81 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
       Object.is(problem.maxTokenCost, -0))
   )
     throw new Error('MRS maxTokenCost must be non-negative and finite.');
+}
+
+const FLOAT64_VIEW = new DataView(new ArrayBuffer(8));
+
+function bitLength(value: bigint): number {
+  let length = 0;
+  let current = value;
+  while (current > 0n) {
+    if (current >= 0x100000000n) {
+      current >>= 32n;
+      length += 32;
+    } else {
+      length += 32 - Math.clz32(Number(current));
+      break;
+    }
+  }
+  return length;
+}
+
+/**
+ * Sum IEEE-754 binary64 numbers exactly before rounding once to the nearest
+ * representable number, preventing intermediate overflow/cancellation to
+ * Infinity or NaN.
+ */
+function exactSum(values: number[]): number {
+  let total = 0n;
+  let infSign = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (!Number.isFinite(value)) {
+      if (Number.isNaN(value)) return Number.NaN;
+      const sign = value > 0 ? 1 : -1;
+      if (infSign !== 0 && infSign !== sign) return Number.NaN;
+      infSign = sign;
+      continue;
+    }
+    if (value === 0) continue;
+    FLOAT64_VIEW.setFloat64(0, value, false);
+    const bits = FLOAT64_VIEW.getBigUint64(0, false);
+    const biasedExp = Number((bits >> 52n) & 0x7ffn);
+    const frac = bits & 0xfffffffffffffn;
+    const mantissa = biasedExp === 0 ? frac : 0x10000000000000n | frac;
+    const shift = biasedExp === 0 ? 0 : biasedExp - 1;
+    const term = mantissa << BigInt(shift);
+    total = bits >> 63n !== 0n ? total - term : total + term;
+  }
+  if (infSign !== 0) return infSign > 0 ? Infinity : -Infinity;
+  if (total === 0n) return 0;
+  const negative = total < 0n;
+  const abs = negative ? -total : total;
+  const length = bitLength(abs);
+  if (length <= 53) {
+    const value = Number(abs) * 2 ** -1074;
+    return negative ? -value : value;
+  }
+  let drop = length - 53;
+  const dropBig = BigInt(drop);
+  let significand = abs >> dropBig;
+  const remainder = abs & ((1n << dropBig) - 1n);
+  const half = 1n << BigInt(drop - 1);
+  if (remainder > half || (remainder === half && (significand & 1n) === 1n)) {
+    significand += 1n;
+  }
+  if (significand === 0x20000000000000n) {
+    significand >>= 1n;
+    drop += 1;
+  }
+  const biasedExp = drop + 1;
+  if (biasedExp >= 2047) return negative ? -Infinity : Infinity;
+  const packed =
+    (negative ? 0x8000000000000000n : 0n) |
+    (BigInt(biasedExp) << 52n) |
+    (significand & 0xfffffffffffffn);
+  FLOAT64_VIEW.setBigUint64(0, packed, false);
+  return FLOAT64_VIEW.getFloat64(0, false);
 }
 
 function sigmoid(value: number): number {

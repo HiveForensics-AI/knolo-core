@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RegistryError } from '../bin/registry/errors.mjs';
 import {
   REGISTRY_LIST_MAX_PAGES,
   REGISTRY_LIST_PAGE_SIZE,
+  collectRegistryList,
   describeRegistryListPages,
 } from '../bin/registry/pages.mjs';
 import { runHubSearch } from '../bin/registry/commands.mjs';
@@ -488,9 +490,8 @@ test('command help and the docs describe registry list pagination', () => {
 });
 
 test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy causes, missing options, and inherited body.error', async () => {
-  const { RegistryNetworkError, registryErrorMessage } = await import(
-    '../bin/registry/errors.mjs'
-  );
+  const { RegistryNetworkError, registryErrorMessage } =
+    await import('../bin/registry/errors.mjs');
   const errZero = new RegistryError('boom', { status: 500, cause: 0 });
   assert.equal(errZero.cause, 0);
   const errEmpty = new RegistryNetworkError('net', {
@@ -515,4 +516,149 @@ test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy
     registryErrorMessage({ status: 404, body: arrayBody }),
     'Registry resource not found.'
   );
+});
+
+test('collectRegistryList canonicalizes filter/sort query params before page 1 and keeps them byte-identical across pages', async () => {
+  const mutableParams = {
+    sort: 'downloads',
+    format: 'V5',
+    official: 'true',
+    q: 'refund policy',
+    empty: '',
+    skipped: undefined,
+    nullish: null,
+  };
+  const seenUrls = [];
+  const res = await collectRegistryList({
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    searchParams: mutableParams,
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      if (seenUrls.length === 1) {
+        // Mutating caller object after page 1 must not alter page 2 parameters.
+        mutableParams.sort = 'newest';
+        mutableParams.extra = 'injected';
+        return jsonResponse({ packs: [pack('acme/one')], nextCursor: 'c-2' });
+      }
+      return jsonResponse({ packs: [pack('acme/two')] });
+    },
+  });
+
+  assert.equal(res.items.length, 2);
+  assert.equal(seenUrls.length, 2);
+  const page1 = new URL(seenUrls[0]);
+  const page2 = new URL(seenUrls[1]);
+  assert.deepEqual(
+    [...page1.searchParams.keys()],
+    ['format', 'official', 'q', 'sort', 'limit']
+  );
+  assert.equal(page2.searchParams.get('cursor'), 'c-2');
+  page2.searchParams.delete('cursor');
+  assert.equal(page2.search, page1.search);
+});
+
+test('collectRegistryList rejects non-string nextCursor types and multi-page cursor cycles before hitting the page cap', async () => {
+  for (const badCursor of [0, 42, true, false, { token: 'c2' }, ['c2']]) {
+    let calls = 0;
+    await assert.rejects(
+      () =>
+        collectRegistryList({
+          registry,
+          segments: ['packs'],
+          itemKey: 'packs',
+          fetchImpl: async () => {
+            calls += 1;
+            return jsonResponse({
+              packs: [pack('acme/one')],
+              nextCursor: badCursor,
+            });
+          },
+        }),
+      /Registry returned an invalid list cursor/
+    );
+    assert.equal(calls, 1);
+  }
+
+  let cycleCalls = 0;
+  const cursors = ['c1', 'c2', 'c1'];
+  await assert.rejects(
+    () =>
+      collectRegistryList({
+        registry,
+        segments: ['packs'],
+        itemKey: 'packs',
+        fetchImpl: async () => {
+          const nextCursor = cursors[cycleCalls];
+          cycleCalls += 1;
+          return jsonResponse({
+            packs: [pack(`acme/p${cycleCalls}`)],
+            nextCursor,
+          });
+        },
+      }),
+    /Registry repeated a list cursor/
+  );
+  assert.equal(cycleCalls, 3);
+});
+
+test('knolo search subprocess produces zero partial stdout on cursor cycle and invalid_cursor', async () => {
+  for (const mode of ['cycle', 'invalid_cursor']) {
+    let requestCount = 0;
+    const server = createServer((req, res) => {
+      requestCount += 1;
+      res.setHeader('content-type', 'application/json');
+      if (requestCount === 1) {
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify({
+            packs: [pack('acme/one')],
+            nextCursor: 'page-2',
+          })
+        );
+        return;
+      }
+      if (mode === 'cycle') {
+        res.statusCode = 200;
+        res.end(
+          JSON.stringify({
+            packs: [pack('acme/two')],
+            nextCursor: 'page-2',
+          })
+        );
+        return;
+      }
+      res.statusCode = 400;
+      res.end(JSON.stringify({ code: 'invalid_cursor', error: 'bad cursor' }));
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+      const child = await new Promise((resolve, reject) => {
+        const proc = spawn(
+          process.execPath,
+          [cliPath, 'search', 'docs', '--registry', baseUrl],
+          { encoding: 'utf8' }
+        );
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (chunk) => {
+          stdout += chunk;
+        });
+        proc.stderr.on('data', (chunk) => {
+          stderr += chunk;
+        });
+        proc.on('error', reject);
+        proc.on('close', (status) => resolve({ status, stdout, stderr }));
+      });
+      assert.notEqual(child.status, 0);
+      assert.equal(child.stdout, '');
+      assert.match(child.stderr, /Refusing to return a partial list/);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
 });

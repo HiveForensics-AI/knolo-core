@@ -12,7 +12,7 @@ runtime so `npx`-based stdio servers work without a separate Node install.
 Add a stdio server named `knolo` with:
 
 - Command: `npx`
-- Args: `-y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json`
+- Args: `-y @knolo/mcp@0.2.7 --config /absolute/knolo-mcp.json`
 
 The equivalent `mcpServers` JSON block is [`mcp_config.json`](mcp_config.json),
 for DeepChat's JSON import / one-click install flows:
@@ -22,7 +22,7 @@ for DeepChat's JSON import / one-click install flows:
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }

@@ -7,9 +7,6 @@ import {
 import { sha256Hex } from './utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
-const SPDX_LICENSE =
-  /^(?:[A-Za-z0-9][A-Za-z0-9.+-]{0,63})(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$/u;
-
 const EMAIL_ADDRESS = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/u;
 
 const HOME_PATH =
@@ -156,7 +153,7 @@ export function checkKnowledgePublishV5(
   const image = mountKnowledgeImageV5(bytes);
   const findings: KnowledgePublishFindingV5[] = [];
   const license = rawLicense?.trim() ?? '';
-  if (!SPDX_LICENSE.test(license)) {
+  if (!isSpdxExpression(license)) {
     findings.push({
       code: 'license',
       detail: 'license must be an SPDX expression',
@@ -292,6 +289,35 @@ export function checkKnowledgePublishV5(
     confirmations,
     findings,
   };
+}
+
+function isSpdxExpression(license: string): boolean {
+  const identifier = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/u;
+  let depth = 0;
+  let expect: 'license' | 'exception' | 'operator' = 'license';
+  let canAddException = false;
+  for (const [token] of license.matchAll(/[()]|[^ ()]+/gu)) {
+    if (token === '(') {
+      if (expect !== 'license') return false;
+      depth++;
+    } else if (token === ')') {
+      if (expect !== 'operator' || depth === 0) return false;
+      depth--;
+      canAddException = false;
+    } else if (token === 'AND' || token === 'OR') {
+      if (expect !== 'operator') return false;
+      expect = 'license';
+    } else if (token === 'WITH') {
+      // WITH applies only to a single license, never a group or an exception.
+      if (expect !== 'operator' || !canAddException) return false;
+      expect = 'exception';
+    } else {
+      if (expect === 'operator' || !identifier.test(token)) return false;
+      canAddException = expect === 'license';
+      expect = 'operator';
+    }
+  }
+  return depth === 0 && expect === 'operator';
 }
 
 function pathFinding(

@@ -261,6 +261,35 @@ test('rebuild in place diffs against the previous graph, not the new one', (t) =
   );
 });
 
+test('rebuild writes nothing when the previous JSON is not a committed graph', (t) => {
+  const dir = rebuildFixture(t);
+  const previous = path.join(dir, 'previous.json');
+  const out = path.join(dir, 'new.kar.json');
+  const build = path.join(dir, 'new.kar.build.json');
+  writeFileSync(previous, JSON.stringify({ readable: true }));
+  const result = run(
+    [
+      'kar',
+      'graph',
+      'rebuild',
+      '--image',
+      'knowledge.knolo',
+      '--source',
+      'changed.ceg.yaml',
+      '--previous',
+      'previous.json',
+      '--out',
+      'new.kar.json',
+      '--json',
+    ],
+    dir
+  );
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stdout, /CEG_SOURCE_INVALID/);
+  assert.equal(existsSync(out), false);
+  assert.equal(existsSync(build), false);
+});
+
 test('rebuild writes nothing when --previous is missing or unreadable', (t) => {
   const dir = rebuildFixture(t);
   const base = [

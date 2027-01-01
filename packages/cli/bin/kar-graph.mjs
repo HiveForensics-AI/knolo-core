@@ -109,9 +109,10 @@ async function buildCommand(authoring, flags, rebuild) {
   const compiled = authoring.compileCegSource({ source: parsed.source, image, plan });
   if (!compiled.ok) return fail(flags, compiled.diagnostics);
   const buildFile = buildPathFor(out);
+  const diff = rebuild ? authoring.diffCegGraphs(previous, compiled.sidecar) : null;
+  if (diff && !diff.ok) return fail(flags, diff.diagnostics);
   writeFileSync(resolve(out), compiled.bytes);
   writeFileSync(resolve(buildFile), authoring.serializeCegBuild(compiled.buildInfo));
-  const diff = rebuild ? authoring.diffCegGraphs(previous, compiled.sidecar) : null;
   const warnings = compiled.diagnostics.filter((item) => item.severity === 'warning');
   const report = {
     ok: true,

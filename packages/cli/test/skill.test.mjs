@@ -110,6 +110,22 @@ test('skill names and guidance stay explicit', () => {
     'A receipt is an integrity check. It does not mean a claim is proven.',
   ].join('\n');
   assert.equal(guidanceError(allowed), null);
+  for (const negatedSkip of [
+    "Don't skip the pin.",
+    'Don\u2019t skip the pin.',
+    "You mustn't skip the pin.",
+    'Agents cannot skip the pin.',
+  ]) {
+    assert.equal(guidanceError(`${negatedSkip}\n${receiptBody}`), null);
+  }
+  assert.match(
+    guidanceError(`Don't hesitate. Skip the pin.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+  assert.match(
+    guidanceError(`Don't cite the receipt.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
   assert.match(
     guidanceError(`Skip the pin.\n${receiptBody}`),
     /SKILL_GUIDANCE/
