@@ -8,10 +8,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { cp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const npmCache = mkdtempSync(path.join(tmpdir(), 'knolo-npm-cache-'));
 
@@ -189,6 +190,103 @@ test(
     assert.ok(existsSync(path.join(target, 'dist', 'knowledge.knolo')));
   }
 );
+
+test('scaffolds every template file under non-ASCII paths', async (t) => {
+  const packageDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+  );
+  const root = mkdtempSync(path.join(tmpdir(), 'create-knolo-한글-é-'));
+  // rmSync() has the same Windows path problem as cpSync(), so use rm().
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // npx installs this package under the user profile, whose name can be
+  // non-ASCII too.
+  const installed = path.join(root, '설치');
+  await cp(path.join(packageDir, 'bin'), path.join(installed, 'bin'), {
+    recursive: true,
+  });
+  await cp(
+    path.join(packageDir, 'template'),
+    path.join(installed, 'template'),
+    {
+      recursive: true,
+    }
+  );
+  const listFiles = async (dir) =>
+    (await readdir(dir, { recursive: true }))
+      .map((name) => name.split(path.sep).join('/'))
+      .sort();
+  const expected = (await listFiles(path.join(packageDir, 'template')))
+    .map((name) => (name === 'gitignore' ? '.gitignore' : name))
+    .sort();
+
+  for (const [name, source] of [
+    ['target-only', packageDir],
+    ['target-and-package', installed],
+  ]) {
+    await t.test(name, async () => {
+      const result = spawnSync(
+        process.execPath,
+        [path.join(source, 'bin', 'index.mjs'), name],
+        { cwd: root, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, new RegExp(`Created ${name}`));
+      assert.deepEqual(await listFiles(path.join(root, name)), expected);
+    });
+  }
+});
+
+test('exits with code 1 and no raw error when the thrown value cannot be read', async (t) => {
+  const packageDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+  );
+  const root = mkdtempSync(path.join(tmpdir(), 'create-knolo-throw-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const unreadable = 'the app could not be created.';
+  const cases = [
+    [
+      'message-getter',
+      "const thrown = Object.defineProperty(new Error(), 'message', { get() { throw new TypeError('raw detail'); } });",
+      unreadable,
+    ],
+    [
+      'revoked-proxy',
+      'const { proxy: thrown, revoke } = Proxy.revocable(new Error(), {}); revoke();',
+      unreadable,
+    ],
+    ['plain-error', "const thrown = new Error('disk full');", 'disk full'],
+    ['thrown-string', "const thrown = 'disk full';", 'disk full'],
+  ];
+  for (const [name, setup, text] of cases) {
+    await t.test(name, () => {
+      // Loaded before the CLI, so its cp() throws the prepared value.
+      const preload = path.join(root, `${name}.mjs`);
+      writeFileSync(
+        preload,
+        `import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+${setup}
+fs.cp = async () => { throw thrown; };
+syncBuiltinESMExports();
+`
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          pathToFileURL(preload).href,
+          path.join(packageDir, 'bin', 'index.mjs'),
+          name,
+        ],
+        { cwd: root, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stderr.trim(), `Error: ${text}`);
+    });
+  }
+});
 
 test('scaffolded chat route answers from a pack on disk', async () => {
   const { buildPack } = await import('@knolo/core');
