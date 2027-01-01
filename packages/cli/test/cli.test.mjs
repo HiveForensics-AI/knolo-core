@@ -3068,6 +3068,38 @@ test('table rows skip fenced examples and ambiguous columns', () => {
       ['15:34']
     );
   }
+
+  for (const [label, pad, extra] of [
+    ['- Example:', '  ', '  '],
+    ['1. Example:\n', '   ', ' '],
+    ['* - Example:', '    ', '   '],
+    ['-\tExample:', '\t', ' '],
+    ['  + Example:', '    ', ''],
+  ]) {
+    const block = [
+      label,
+      pad + extra + '```md',
+      ...example.split('\n').map((line) => pad + line),
+      pad + '```',
+      '',
+      real,
+    ].join('\n');
+    const result = tableRows(block, 'Elm');
+    assert.deepEqual(
+      result.matches.map((m) => m.cells[1].value),
+      ['15:34']
+    );
+    assert.equal(result.truncated, false);
+  }
+
+  const nested = '- Timetable:\n\n    ' + real.replaceAll('\n', '\n    ');
+  assert.equal(tableRows(nested, 'Elm').matches[0].line, 5);
+  assert.deepEqual(
+    tableRows('    ' + example.replaceAll('\n', '\n    '), 'Elm').matches,
+    []
+  );
+  const siblings = '- | Stop | Time |\n  | --- | --- |\n- | Elm | 00:11 |';
+  assert.deepEqual(tableRows(siblings, 'Elm').matches, []);
 });
 
 test('table rows flag a fourth match and never show a cut-off row', () => {

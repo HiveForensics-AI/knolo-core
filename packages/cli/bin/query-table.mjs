@@ -1,10 +1,10 @@
 // Read explicit pipe tables within one hit. Keep the source text for inline
 // markup, except for the backslash that keeps a pipe inside a cell.
 function cells(line) {
-  if (!/^ {0,3}\|/.test(line) || !line.trimEnd().endsWith('|')) return null;
+  if (!line.trimEnd().endsWith('|')) return null;
   const row = [];
   let value = '';
-  for (let i = line.indexOf('|') + 1; i < line.length; i++) {
+  for (let i = 1; i < line.length; i++) {
     const ch = line[i];
     if (ch === '\\' && line[i + 1] === '\\') {
       value += '\\\\';
@@ -20,22 +20,52 @@ function cells(line) {
   return !value.trim() && row.length >= 2 ? row : null;
 }
 
-function columns(space, column = 0) {
-  for (const ch of space) column += ch === '\t' ? 4 - (column % 4) : 1;
-  return column;
-}
+function tableLine(line, block) {
+  let i = 0;
+  let column = 0;
+  function skipSpaces() {
+    while (line[i] === ' ' || line[i] === '\t') {
+      column += line[i++] === '\t' ? 4 - (column % 4) : 1;
+    }
+  }
+  skipSpaces();
+  if (i === line.length) return null;
 
-function openingFence(line) {
-  const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?=[ \t])/.exec(line);
-  const start = list?.[0].length ?? 0;
-  const open = /^([ \t]*)(`{3,}|~{3,})/.exec(line.slice(start));
-  if (!open) return null;
-  const indent = columns(open[1], start);
-  if (indent - start > (list ? 4 : 3)) return null;
+  if (block.fence) {
+    const { indent, marker } = block.fence;
+    if (column >= indent) {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(line.slice(i));
+      if (column <= indent + 3 && close?.[1].startsWith(marker))
+        block.fence = null;
+      return null;
+    }
+    // A dedent ends a list item, including any unclosed fence in it.
+    block.fence = null;
+  }
+
+  // A fence may start several lines after its list marker. Measure its
+  // indentation from the item's content column, not the start of the line.
+  const { lists } = block;
+  while (lists.at(-1).indent > column) lists.pop();
+  while (column <= lists.at(-1).indent + 3) {
+    const item = /^(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)/.exec(line.slice(i));
+    if (!item) break;
+    i += item[0].length;
+    column += item[0].length;
+    const end = column;
+    skipSpaces();
+    lists.push({
+      indent: i === line.length || column > end + 4 ? end + 1 : column,
+    });
+  }
+  const { indent } = lists.at(-1);
+  if (column > indent + 3) return null;
+  const content = line.slice(i);
+  const marker = /^(`{3,}|~{3,})/.exec(content)?.[1];
   // A backtick in the info string can make this an inline code span.
-  if (open[2][0] === '`' && line.includes('`', start + open[0].length))
-    return null;
-  return { marker: open[2], indent: list ? indent : 0 };
+  if (marker && (marker[0] !== '`' || !content.includes('`', marker.length)))
+    block.fence = { marker, indent };
+  return content.startsWith('|') ? content : null;
 }
 
 const scanLimit = 256 * 1024;
@@ -48,30 +78,23 @@ export function tableRows(text, target) {
   const lines = text.slice(0, scanLimit).split(/\r\n?|\n/);
   if (truncated) lines.pop(); // Do not interpret a partial last row.
 
-  let fence = null;
+  const block = { lists: [{ indent: 0 }], fence: null };
   let header = null;
   let previous = null;
   for (const [i, line] of lines.entries()) {
-    if (fence) {
-      const space = /^[ \t]*/.exec(line)[0];
-      const indent = columns(space);
-      if (indent >= fence.indent || space.length === line.length) {
-        const close = /^(`{3,}|~{3,})[ \t]*$/.exec(line.slice(space.length));
-        if (indent <= fence.indent + 3 && close?.[1].startsWith(fence.marker))
-          fence = null;
-        continue;
-      }
-      // A dedent ends a list item, including any unclosed fence in it.
-    }
-    fence = openingFence(line);
+    const parent = block.lists.at(-1);
+    const content = tableLine(line, block);
+    if (content === null || parent !== block.lists.at(-1))
+      header = previous = null;
+    if (content === null) continue;
 
-    if (line.length > lineLimit && /^ {0,3}\|/.test(line)) {
+    if (line.length > lineLimit) {
       truncated = true;
       previous = null;
-      if (!line.trimEnd().endsWith('|')) header = null;
+      if (!content.trimEnd().endsWith('|')) header = null;
       continue;
     }
-    const row = cells(line);
+    const row = cells(content);
     if (!row) {
       header = previous = null;
       continue;
