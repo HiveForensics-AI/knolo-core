@@ -358,10 +358,9 @@ test('watch roots are resolved, sorted, and listed once', () => {
       transcripts: { roots: ['/tmp/c/../b'] },
     },
   };
-  assert.deepEqual(watchRoots(config), [
-    path.resolve('/tmp/a'),
-    path.resolve('/tmp/b'),
-  ]);
+  // Box stores paths with forward slashes on every system.
+  const stored = (value) => path.resolve(value).split(path.sep).join('/');
+  assert.deepEqual(watchRoots(config), [stored('/tmp/a'), stored('/tmp/b')]);
 });
 
 test('watch rejects a bad debounce or interval', async () => {
