@@ -137,20 +137,88 @@ export function fastForwardKnowledgeImageV5(
   return { image: remoteImage, plan };
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get as ((this: unknown) => string | undefined) | undefined;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer === 'function'
+    ? (Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get as ((this: unknown) => number) | undefined)
+    : undefined;
+
+function isBinaryBytes(value: unknown): value is Uint8Array | ArrayBufferLike {
+  if (!value || typeof value !== 'object') return false;
+  if (typedArrayTagGetter) {
+    try {
+      if (typedArrayTagGetter.call(value) === 'Uint8Array') return true;
+    } catch {
+      // Not a TypedArray.
+    }
+  }
+  if (arrayBufferByteLengthGetter) {
+    try {
+      arrayBufferByteLengthGetter.call(value);
+      return true;
+    } catch {
+      // Not an ArrayBuffer.
+    }
+  }
+  if (sharedArrayBufferByteLengthGetter) {
+    try {
+      sharedArrayBufferByteLengthGetter.call(value);
+      return true;
+    } catch {
+      // Not a SharedArrayBuffer.
+    }
+  }
+  return false;
+}
+
+function ownDataValue(
+  record: object,
+  key: string
+): { ok: true; value: unknown } | { ok: false } {
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    return { ok: false };
+  }
+  if (descriptor === undefined) return { ok: true, value: undefined };
+  if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { ok: true, value: descriptor.value };
+  }
+  if (typeof descriptor.get === 'function') {
+    try {
+      return { ok: true, value: descriptor.get.call(record) };
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: false };
+}
+
 function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
   if (isKnowledgeImage(input)) {
-    const bytes = ownProp(input, 'bytes');
-    const stateRoot = ownProp(input, 'stateRoot');
-    const commitDigest = ownProp(input, 'commitDigest');
+    const bytes = ownDataValue(input, 'bytes');
+    const stateRoot = ownDataValue(input, 'stateRoot');
+    const commitDigest = ownDataValue(input, 'commitDigest');
     if (
-      !(bytes instanceof Uint8Array)
-      && !(bytes instanceof ArrayBuffer)
-      && (typeof SharedArrayBuffer === 'undefined' || !(bytes instanceof SharedArrayBuffer))
+      !bytes.ok ||
+      !stateRoot.ok ||
+      !commitDigest.ok ||
+      !isBinaryBytes(bytes.value)
     ) {
       throw new Error('Malformed V5 remote knowledge image bytes.');
     }
-    const mounted = mountKnowledgeImageV5(bytes);
-    if (mounted.stateRoot !== stateRoot || mounted.commitDigest !== commitDigest) {
+    const mounted = mountKnowledgeImageV5(bytes.value);
+    if (mounted.stateRoot !== stateRoot.value || mounted.commitDigest !== commitDigest.value) {
       throw new Error('V5 fast-forward remote image does not match its bytes.');
     }
     return mounted;
