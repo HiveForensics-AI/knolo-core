@@ -6,7 +6,12 @@ import {
   verifyReceipt,
   type Pack,
 } from '@knolo/core';
-import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
+import {
+  buildCodeImage,
+  isCodeImageStale,
+  loadCodeImage,
+  type CodePin,
+} from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
 import type { CodeKind } from './scan.js';
 
@@ -40,6 +45,7 @@ export type CodeToolResult = {
   packDigest?: string;
   fileSha256?: string;
   built?: boolean;
+  stale?: boolean;
   docs?: number;
   chunkers?: string[];
   truncated?: boolean;
@@ -84,12 +90,17 @@ export function estimateTokens(text: string): number {
 }
 
 export async function codeImageStatus(
-  root?: string
+  root?: string,
+  checkSources = false
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
+    if (typeof checkSources !== 'boolean') {
+      throw new CodeImageError('CODE_QUERY', 'checkSources must be a boolean.');
+    }
     const loaded = await loadCodeImage(resolveRoot(root));
     return baseResult('code_image_status', [], {
       built: true,
+      ...(checkSources ? { stale: await isCodeImageStale(loaded) } : {}),
       packDigest: loaded.pin.packDigest,
       fileSha256: loaded.pin.fileSha256,
       docs: loaded.pin.docs,

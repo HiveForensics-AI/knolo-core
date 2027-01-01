@@ -24,13 +24,15 @@ export function createCodeMcpServer(): McpServer {
     'code_image_status',
     {
       description:
-        'Report whether the local code Knowledge Image pin exists. Call this before reading whole source files.',
+        'Check the local code image pin. Set checkSources to rescan the workspace and report whether the index is stale without rebuilding it.',
       inputSchema: z.object({
         root: z.string().min(1).optional(),
+        checkSources: z.boolean().optional(),
       }),
       annotations: readOnly,
     },
-    async ({ root }) => respond(await codeImageStatus(root))
+    async ({ root, checkSources }) =>
+      respond(await codeImageStatus(root, checkSources))
   );
 
   server.registerTool(

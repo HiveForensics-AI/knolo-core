@@ -15,7 +15,7 @@ const USAGE = `knolo-code <command>
 
 Commands:
   build [--root dir]
-  status [--root dir]
+  status [--root dir] [--check-sources]
   query [--root dir] [--top-k 5] [--path file] [--type kind] <text>
   structure [--root dir] <path-or-symbol>
   expand [--root dir] [--start n] [--end n] <chunk-id>
@@ -34,11 +34,13 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error('knolo-code: serving stdio');
     return 0;
   }
-  const parsed = parseArgs(rest);
+  const parsed = parseArgs(rest, command);
   try {
     const result = await run(command ?? '', parsed);
     console.log(JSON.stringify(result));
-    return result.ok ? 0 : 1;
+    if (!result.ok) return 1;
+    if (parsed.checkSources && (!result.built || result.stale)) return 1;
+    return 0;
   } catch {
     const failed: CodeToolFailure = {
       ok: false,
@@ -55,7 +57,9 @@ async function run(
   parsed: ParsedArgs
 ): Promise<CodeToolResult | CodeToolFailure> {
   if (command === 'build') return codeImageBuild(parsed.root);
-  if (command === 'status') return codeImageStatus(parsed.root);
+  if (command === 'status') {
+    return codeImageStatus(parsed.root, parsed.checkSources);
+  }
   if (command === 'query') {
     const query = parsed.positionals.join(' ');
     if (!query) {
@@ -109,6 +113,7 @@ async function run(
 
 type ParsedArgs = {
   root?: string;
+  checkSources?: boolean;
   path?: string;
   type?: CodeKind;
   topK?: number;
@@ -117,7 +122,7 @@ type ParsedArgs = {
   positionals: string[];
 };
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
+function parseArgs(argv: readonly string[], command?: string): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
@@ -125,6 +130,8 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     if (token === '--root' && next) {
       parsed.root = next;
       index += 1;
+    } else if (command === 'status' && token === '--check-sources') {
+      parsed.checkSources = true;
     } else if (token === '--path' && next) {
       parsed.path = next;
       index += 1;
