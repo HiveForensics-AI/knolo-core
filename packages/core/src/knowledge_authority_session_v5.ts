@@ -464,7 +464,12 @@ function snapshotExpression(raw: unknown): string | KnowledgeQueryPlanV1 {
   return clonePlainRecord(raw, new Set()) as unknown as KnowledgeQueryPlanV1;
 }
 
-function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
+const MAX_SNAPSHOT_DEPTH = 64;
+
+function clonePlainRecord(value: unknown, seen: Set<object>, depth = 0): unknown {
+  if (depth > MAX_SNAPSHOT_DEPTH) {
+    throw new Error('Malformed V5 authority session expression.');
+  }
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') {
     return value;
   }
@@ -480,7 +485,7 @@ function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
         if (!hasOwn(value, i)) {
           throw new Error('Malformed V5 authority session expression.');
         }
-        out[i] = clonePlainRecord(value[i], seen);
+        out[i] = clonePlainRecord(value[i], seen, depth + 1);
       }
       return out;
     }
@@ -521,7 +526,7 @@ function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
         propValue = undefined;
       }
       Object.defineProperty(out, key, {
-        value: clonePlainRecord(propValue, seen),
+        value: clonePlainRecord(propValue, seen, depth + 1),
         enumerable: true,
         writable: true,
         configurable: true,
